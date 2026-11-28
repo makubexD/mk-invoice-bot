@@ -17,8 +17,8 @@ amounts:   # field -> keywords; the first keyword (in list order) with a match w
     - 'TOTAL\s+A\s+PAGAR'
     - 'TOTAL\s+VENTA'
     - '(?<!SUB)(?<!SUB[-\s])\bTOTAL\b(?!\s*(?:GRAVAD|IGV|DESC|EXONER|INAFEC))'
-  base: ['OP\.?\s*GRAVADAS?']
-  igv: ['\bI\.?G\.?V\.?\b']
+  base: ['\b[OD0]\s?P\s?\.?\s?\.?\s?GRAVADAS?']
+  igv: ['\b[IT1]\.?\s?G\.?\s?V\.?\b']
   service_charge: ['RECARGO']
   icbper: ['ICBPER']
   discounts: ['DESCUENTOS?']

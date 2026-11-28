@@ -317,6 +317,33 @@ def test_parse_ocr_amount_line_not_misread(
         assert fields[field] == expected
 
 
+@pytest.mark.parametrize(
+    ("line", "field", "expected"),
+    [
+        pytest.param("IGV 18% 17.20", "igv", "17.20", id="igv-plain"),
+        pytest.param("TGV 18% 17.20", "igv", "17.20", id="igv-t-for-i"),
+        pytest.param("1GV 17.20", "igv", "17.20", id="igv-one-for-i"),
+        pytest.param("I.G.V. 17.20", "igv", "17.20", id="igv-dotted"),
+        pytest.param("OP. GRAVADA 95.60", "base", "95.60", id="base-op-dot"),
+        pytest.param("DP. GRAVADA 95.60", "base", "95.60", id="base-d-for-o"),
+        pytest.param("OP .GRAVADA 95.60", "base", "95.60", id="base-space-before-dot"),
+        pytest.param("0P GRAVADAS 95.60", "base", "95.60", id="base-zero-for-o"),
+        pytest.param("TOTAL IGV 17.20", "total", None, id="total-igv-is-not-total"),
+        pytest.param("GRAVADA 95.60", "base", None, id="gravada-without-op-is-no-base"),
+    ],
+)
+def test_parse_ocr_ocr_misread_igv_and_base_labels(
+    rules: ParsingRules, line: str, field: str, expected: str | None
+) -> None:
+    """D216: an OCR-garbled IGV or OP. GRAVADA label is still read; TOTAL IGV and a bare GRAVADA are not."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    if expected is None:
+        assert field not in fields
+    else:
+        assert fields[field] == expected
+
+
 def test_parse_ocr_dash_date_becomes_iso(rules: ParsingRules) -> None:
     """R-2.3: a dd-mm-yyyy date is read as an ISO date."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Fecha: 13-11-2026"), rules)
