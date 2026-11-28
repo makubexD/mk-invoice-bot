@@ -70,3 +70,24 @@ Two causes, verified offline on #64's own bytes:
 - **Even then 3 fields stay doubtful**: `serie` and `numero` at 0.61 (one read, the pair's lower confidence) and
   `fecha_emision` at 0.72. Nothing in D216 confirms them on this ticket: its QR does not decode, and no step corroborates
   the date or the número.
+
+## Variant comparison
+
+Before choosing the fix, each candidate ran as a throwaway patch over the same 8 photos: the set plus #64's bytes as
+Telegram delivered them (`live-64-tg`). Each reading went through the helper, the live padrón's issuer name and the
+pipeline's doubtful rule. Every run repeated exactly; V0 reproduced live #64 (4 doubtful fields).
+
+| Variant                                   | Right and sure | Right but doubtful | Wrong but sure | Largest Revisa |
+| ----------------------------------------- | -------------: | -----------------: | -------------: | -------------: |
+| V0: branch at `2e833fb`                   |             39 |                  9 |              0 |              4 |
+| V1: the issuer name moves with the issuer |             40 |                  8 |              0 |              3 |
+| V2: V1 + two passes that agree confirm    |             42 |                  6 |              0 |              3 |
+| V3: V1 + `review_threshold` 0.7           |             44 |                  4 |              0 |              2 |
+
+- On #64 the passes really disagree: 3 reads of the serie/número pair give 3 different pairs, and of 4 date reads 3
+  give one date and 1 another, the right one being the 1. A majority vote would pick the wrong date.
+- V2 gains only on a clean photo and keeps the #58 risk (every pass misreading the same digit alike), so it stays out.
+- V3 reaches 2 only by showing the disputed date as sure; "wrong but sure" stays 0 only because the best pass happened
+  to be right. The set has no wrong required reads, so it cannot show that risk.
+- Chosen: V1, plus a disagreement between passes flagged `conflict` (plan steps 17 and 18). On this ticket 3 Revisa
+  fields is the honest result; the target becomes "every Revisa field is doubtful or disputed".
