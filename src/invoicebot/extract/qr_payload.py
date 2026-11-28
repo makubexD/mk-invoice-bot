@@ -14,11 +14,21 @@ from __future__ import annotations
 import re
 from datetime import date
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, RUC_LENGTH, Field, Flag, Reading, finite_decimal
+from invoicebot.extract.fields import (
+    FULL_CONFIDENCE,
+    MAX_PRINTED_URL_CHARS,
+    RUC_LENGTH,
+    Field,
+    Flag,
+    Reading,
+    finite_decimal,
+)
 from invoicebot.extract.validate import is_valid_ruc
 
 PIPE = "|"
+QUERY_URL_MAX_CHARS = MAX_PRINTED_URL_CHARS * 4
 URL_PREFIXES = ("http://", "https://")
 REQUIRED_PART_COUNT = 7
 TIPO_DOC_ADQ_INDEX = 7
@@ -43,11 +53,13 @@ def parse_qr_payload(text: str) -> Reading | None:
     Never raises: a shorter payload, a non-numeric RUC, a serie or numero of the wrong shape, an
     unparseable date or amount, and an amount with more than ten integer digits or two decimals
     all return ``None``. Buyer fields of the wrong shape are dropped, and an invalid buyer type
-    is inferred from a valid buyer number.
+    is inferred from a valid buyer number. A URL payload keeps ``document_url`` and also yields
+    the fields of its query (``doc_type``, ``doc_serie``, ``doc_number``, ``issue_date``,
+    ``total``, ``client_number``), each dropped alone when its shape is wrong (D216).
     """
     stripped = text.strip()
     if stripped.startswith(URL_PREFIXES):
-        return Reading(fields={}, document_url=stripped)
+        return Reading(fields=_url_query_fields(stripped), document_url=stripped)
 
     parts = [part.strip() for part in stripped.split(PIPE)]
     if len(parts) < REQUIRED_PART_COUNT:
@@ -80,6 +92,34 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
+
+
+def _url_query_fields(url: str) -> dict[str, Field]:
+    """Return the fields in the query of a URL payload (D216).
+
+    Only the first :data:`QUERY_URL_MAX_CHARS` characters are parsed. A repeated key takes its
+    first value; keys are matched as given.
+    """
+    try:
+        query = parse_qs(urlsplit(url[:QUERY_URL_MAX_CHARS]).query)
+    except ValueError:
+        return {}
+    first = {key: values[0].strip() for key, values in query.items() if values}
+    fields: dict[str, Field] = {}
+    serie = first.get("doc_serie", "")
+    if QR_SERIE_SHAPE.fullmatch(serie) is not None:
+        fields["serie"] = _field(serie)
+    if "doc_type" in first and (tipo := _document_type(first["doc_type"], serie)) is not None:
+        fields["tipo"] = tipo
+    numero = first.get("doc_number", "")
+    if NUMERO_PATTERN.fullmatch(numero) is not None:
+        fields["numero"] = _field(canonical_numero(numero))
+    if (fecha := parse_date(first.get("issue_date", ""))) is not None:
+        fields["fecha_emision"] = _field(fecha)
+    if (total := parse_amount(first.get("total", ""))) is not None:
+        fields["total"] = _field(str(total))
+    fields.update(_buyer_from_parts("", first.get("client_number", "")))
+    return fields
 
 
 def _field(value: str, confidence: float = FULL_CONFIDENCE, flag: Flag | None = None) -> Field:
@@ -120,6 +160,11 @@ def _buyer_fields(parts: list[str]) -> dict[str, Field]:
     """Return the buyer fields, inferring the type from a word or the number (D79)."""
     tipo_text = parts[TIPO_DOC_ADQ_INDEX] if len(parts) > TIPO_DOC_ADQ_INDEX else ""
     num_text = parts[NUM_DOC_ADQ_INDEX] if len(parts) > NUM_DOC_ADQ_INDEX else ""
+    return _buyer_from_parts(tipo_text, num_text)
+
+
+def _buyer_from_parts(tipo_text: str, num_text: str) -> dict[str, Field]:
+    """Return the buyer fields from the type and number texts, dropping a wrong shape (D79)."""
     tipo_doc = tipo_text if TIPO_DOC_ADQ_PATTERN.fullmatch(tipo_text) else ""
     num_doc = num_text if NUM_DOC_ADQ_PATTERN.fullmatch(num_text) else ""
 
