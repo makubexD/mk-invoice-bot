@@ -2048,7 +2048,7 @@ async def test_if_doubtful_holds_a_doubtful_mail_with_the_revisa_line(
     assert invoice == ("BATCHED", "BR-D19")
     assert text.split("\n")[:2] == [
         f"📧 Revisa el correo de {SERIE}-{NUMERO} antes de enviarlo.",
-        "⚠️ Revisa: serie",
+        "⚠️ Revisa: serie F001",
     ]
 
 

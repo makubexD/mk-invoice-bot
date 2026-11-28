@@ -18,7 +18,7 @@ from invoicebot.channels.base import Button
 from invoicebot.config.models import Config
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import summary_buttons
-from invoicebot.pipeline.summary import flow_line, summary_text
+from invoicebot.pipeline.summary import flow_line, review_fields, summary_text
 from invoicebot.rules.messages_es import SUMMARY_MOVING, SUMMARY_MOVING_QUIET, SUMMARY_TAP_HINT
 from invoicebot.states import EDITABLE
 from invoicebot.store.clock import owner_today
@@ -71,12 +71,14 @@ async def post_summary(
     if invoice is None or reading is None or flow is None:
         raise RuntimeError(f"invoice {invoice_id} has no reading or routed flow")
     rule_id = str(saved["rule_id"])
-    buttons = summary_buttons(invoice_id, reading) if invoice.state in EDITABLE else []
+    today = await owner_today(conn, cfg.owner.timezone)
+    review = review_fields(reading, cfg.extraction, today)
+    buttons = summary_buttons(invoice_id, reading, review) if invoice.state in EDITABLE else []
     tail = _tail(found_lines, buttons)
     text = summary_text(
         reading,
         flow_line(flow, rule_id),
-        await owner_today(conn, cfg.owner.timezone),
+        today,
         cfg.extraction,
         (*saved["extra_lines"], *tail),
     )

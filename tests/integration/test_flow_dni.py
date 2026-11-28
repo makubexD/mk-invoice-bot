@@ -222,6 +222,7 @@ async def _read_photo(
             PARSING_RULES_PATH,
             frozenset({cfg.owner.ruc, cfg.work.ruc}),
             cfg.routing,
+            cfg.owner.ruc,
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=(),

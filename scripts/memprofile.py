@@ -376,6 +376,7 @@ def _handlers(pool: Pool, setup: _Setup, media: FakeChannel, http: httpx.AsyncCl
                 PARSING_RULES,
                 frozenset({cfg.owner.ruc, cfg.work.ruc}),
                 cfg.routing,
+                cfg.owner.ruc,
             ),
             GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
             helper_prefix=(),

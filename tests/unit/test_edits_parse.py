@@ -2,8 +2,9 @@
 
 import pytest
 
-from invoicebot.pipeline.edits import EditError, Edits, error_text, parse_edits
+from invoicebot.pipeline.edits import EditError, Edits, error_text, parse_edits, parse_field
 from invoicebot.pipeline.overrides import MAX_OVERRIDE_CHARS
+from invoicebot.rules.messages_es import EDIT_INVALID
 from invoicebot.text import has_unsafe_char
 
 VALID_RUC = "20000000001"
@@ -292,3 +293,53 @@ def test_parse_edits_finds_pairs_after_any_whitespace_run() -> None:
     assert edits.fields["serie"] == "F001"
     assert edits.fields["numero"] == "123"
     assert edits.errors == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "value", "expected"),
+    [
+        ("total", " 45,90 ", {"total": "45.90"}),
+        ("serie", "b001", {"serie": "B001", "tipo": "03"}),
+        ("num_doc_adq", "20000000001", {"num_doc_adq": "20000000001"}),
+    ],
+)
+def test_parse_field_validates_one_value_like_an_edit_line(
+    name: str, value: str, expected: dict[str, str]
+) -> None:
+    """D215: a single field's value goes through the same validators as ``campo=valor``."""
+    edits = parse_field(name, value)
+
+    assert edits.fields == expected
+    assert edits.errors == ()
+
+
+@pytest.mark.parametrize(
+    ("name", "value"),
+    [
+        ("total", "10.00 numero=9"),
+        ("total", "10.00\nserie=F009"),
+        ("total", "10.00\r\nnumero=9"),
+        ("fecha_emision", "05/11/2026\n06/11/2026"),
+    ],
+)
+def test_parse_field_never_reads_a_value_as_more_fields(name: str, value: str) -> None:
+    """D215: a value holding `=` or a second line is one rejected value and sets no field."""
+    edits = parse_field(name, value)
+
+    assert edits.fields == {}
+    assert [error.field for error in edits.errors] == [name]
+
+
+def test_parse_field_error_echoes_only_the_senders_value() -> None:
+    """D215, R-12.8: the reply to a bad value shows that value, not a synthesized `campo=valor`."""
+    error = parse_field("total", "abc").errors[0]
+
+    assert error_text(error) == EDIT_INVALID.format(line="abc")
+
+
+def test_parse_field_reports_a_value_over_the_cap() -> None:
+    """D215: a value longer than the cap is an error, not a stored field."""
+    edits = parse_field("total", "1" * (MAX_OVERRIDE_CHARS + 1))
+
+    assert edits.fields == {}
+    assert len(edits.errors) == 1

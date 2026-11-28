@@ -498,17 +498,17 @@ async def test_profile_without_the_flow_is_cancelled(
 
 
 async def test_old_date_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D80, D126: a confirmed date 400 days old routes, and the summary's warning line names the date."""
+    """D80, D126, D215: a date 400 days old routes; the warning line names the date and its value."""
     old = await _today(db_pool) - timedelta(days=OLD_INVOICE_DAYS)
 
     row, texts = await _route_and_validate_one(db_pool, _reading(old), answers={"confirmed": True})
 
     assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
-    assert texts[0].splitlines()[-2:] == ["⚠️ Revisa: fecha", SUMMARY_MOVING_QUIET]
+    assert texts[0].splitlines()[-2:] == [f"⚠️ Revisa: fecha {old:%d/%m/%Y}", SUMMARY_MOVING_QUIET]
 
 
 async def test_conflict_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D80: a summary for a reading with one conflict still routes, naming that field's label."""
+    """D80, D215: a reading with one conflict still routes, naming that field and its value."""
     base = _reading(await _today(db_pool))
     reading = Reading(
         fields={**base.fields, "numero": _field(base.value("numero") or "", flag="conflict")},
@@ -518,7 +518,7 @@ async def test_conflict_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConn
     row, texts = await _route_and_validate_one(db_pool, reading)
 
     assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
-    assert texts[0].splitlines()[-2:] == ["⚠️ Revisa: número", SUMMARY_MOVING_QUIET]
+    assert texts[0].splitlines()[-2:] == [f"⚠️ Revisa: número {base.value('numero')}", SUMMARY_MOVING_QUIET]
 
 
 async def test_inferred_tipo_is_named(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
@@ -810,6 +810,28 @@ async def test_inferred_ocr_buyer_asks_confirmation_at_high_confidence(
         outbox = await _outbox(conn, profile_id)
     assert row == ("CONFIRMING", "BR-R04", OWNER_FLOW)
     assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
+
+
+async def test_inferred_padron_owner_buyer_routes_without_asking(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: an inferred owner.ruc buyer the padrón name vouched for routes to the summary, no BR-R04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    fields = dict(reading.fields)
+    fields["num_doc_adq"] = _field(OWNER_RUC, source="padron", confidence=0.95, flag="inferred")
+    invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert row[0] != "CONFIRMING"
+    assert row[1] == "BR-R01"
+    assert row[2] == OWNER_FLOW
+    assert "BR-R04" not in [rule_id for _, rule_id, _ in outbox]
 
 
 async def test_uninferred_ocr_buyer_at_high_confidence_routes_silently(

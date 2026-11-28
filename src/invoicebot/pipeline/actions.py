@@ -2,7 +2,8 @@
 
 A button id names the invoice and the action (R-3.5). :func:`handle_press` checks the
 press against :data:`VALID_STATES` and runs the handler in :data:`ACTIONS`; adding an
-action is a new entry in both mappings, not a new branch. ``replies.resolve_reply``
+action is a new entry in both mappings, not a new branch; an action that needs the
+field-ask setup is bound to it in :func:`handle_press` instead (D215). ``replies.resolve_reply``
 answers a stale or foreign press with BR-S02 (BR-S02).
 
 A routing question's answer is stored in the invoice's flow data under ``answers``; the
@@ -21,8 +22,9 @@ releases are returned, not deleted: the caller removes them after committing (R-
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, replace
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,10 +32,22 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
+from invoicebot.config.models import Extraction
+from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.field_ask import (
+    ASK_ACTION,
+    ASKABLE_FIELDS,
+    FIELD_CHOICES_KEY,
+    FIELD_MENU_KEY,
+    VALUE_ACTION,
+    field_prompt,
+    likely_values,
+    picker,
+)
 from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
@@ -55,9 +69,10 @@ from invoicebot.pipeline.questions import (
     WAIT_MAIL_ACTION,
     YES_ACTION,
     Action,
+    next_menu,
     unreadable_buttons,
 )
-from invoicebot.pipeline.replies import choice_at, resolve_reply
+from invoicebot.pipeline.replies import ask_press_is_live, choice_at, resolve_reply
 from invoicebot.pipeline.review import REVIEW_BATCH_STATE, REVIEWED_KEY
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.steps import (
@@ -68,6 +83,7 @@ from invoicebot.pipeline.steps import (
     RESEND_LAPTOP_STEP,
     SEND_DOCUMENTS_STEP,
 )
+from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import last_rule
@@ -78,7 +94,6 @@ from invoicebot.rules.messages_es import (
     BUTTON_SEND,
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
-    EDIT_PROMPT,
     MESSAGES,
 )
 from invoicebot.states import (
@@ -97,6 +112,7 @@ from invoicebot.states import (
     ROUTING,
     TERMINAL,
 )
+from invoicebot.store.clock import owner_today
 from invoicebot.store.flow_b import (
     BOUNCED_BATCH_STATE,
     get_batch_state,
@@ -108,11 +124,13 @@ from invoicebot.store.flow_b import (
 )
 from invoicebot.store.invoices import (
     clear_editing,
+    editing_field,
     get_state_rule,
     load_flow,
     load_invoice_head,
     load_reading,
     mark_editing,
+    save_reading,
     set_state,
     start_fetch_round,
 )
@@ -140,6 +158,9 @@ RULE_HELD = "BR-D20"
 #: BR-D21: [Enviar] sends the reviewed mail (D194).
 RULE_SENDING = "BR-D21"
 
+#: BR-E09: the prompt for one field the sender corrects (D215).
+RULE_FIELD_ASK = "BR-E09"
+
 PREPARED_BATCH_STATE: Literal["prepared"] = "prepared"
 SENT_BATCH_STATE = "sent"
 
@@ -154,6 +175,8 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     CANCEL_ACTION: CANCELLABLE,
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    VALUE_ACTION: EDITABLE - frozenset({PENDING_USER}),
     INVALID_OK_ACTION: frozenset({CONFIRM_INVALID}),
     # A bounced mail leaves the invoice DONE with a bounced batch (D207).
     SENT_ACTION: frozenset({BATCHED, DONE}),
@@ -188,6 +211,10 @@ ASKED_RULES: Mapping[str, frozenset[str]] = {
 }
 
 
+#: Stores a typed or pressed value for a pinned field: ``(conn, msg, invoice_id, field, text)`` (D215).
+FieldAnswerer = Callable[[AsyncConnection[Any], InboundMessage, int, str, str], Awaitable[None]]
+
+
 @dataclass(frozen=True)
 class PressResult:
     """What one button press did: its invoice and the photo files to delete after commit."""
@@ -196,25 +223,53 @@ class PressResult:
     photo_paths: tuple[Path, ...] = ()
 
 
+@dataclass(frozen=True)
+class FieldAskSetup:
+    """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
+    tipos, the extraction settings (review threshold) and the owner's timezone (D215)."""
+
+    own_rucs: frozenset[str]
+    tipos: tuple[str, ...]
+    extraction: Extraction
+    timezone: str
+
+
 async def handle_press(
-    conn: AsyncConnection[Any], msg: InboundMessage, laptop_flows: frozenset[str]
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    laptop_flows: frozenset[str],
+    field_ask: FieldAskSetup | None,
+    answer_field: FieldAnswerer,
 ) -> PressResult:
     """Apply one button press in the caller's transaction (R-3.5, R-7.8, R-7.13).
 
     A press that does not resolve changes nothing and returns no invoice; a stale one has
     already been answered with BR-S02 by :func:`resolve_reply`. The returned photo paths
     are the files whose rows the action cleared: the caller deletes them after committing.
-    ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109).
+    ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109);
+    ``field_ask`` is the setup [Corregir]'s picker needs, None for a caller without config (D215).
+    ``answer_field`` stores a value press's answer for the pinned field (D215). It is passed in
+    because the edit module imports this one.
     """
     resolved = await resolve_reply(conn, msg, VALID_STATES, ASKED_RULES)
     if resolved is None:
         return PressResult(invoice_id=None)
-    # Any press but a read-only one ends a pending [Editar] on its invoice; [Editar]
-    # itself pins it again (D90, D188).
-    if resolved.action not in READ_ONLY_ACTIONS:
+    # Any press but one in KEEPS_PIN_ACTIONS ends a pending [Editar] on its invoice; [Editar]
+    # itself pins it again (D90, D188). A value press reads the pinned field first (D215).
+    if resolved.action not in KEEPS_PIN_ACTIONS:
         await clear_editing(conn, resolved.invoice_id)
-    photo_paths = await ACTIONS[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
+    actions: dict[str, Action] = {
+        **ACTIONS,
+        EDIT_ACTION: partial(_edit, field_ask=field_ask),
+        ASK_ACTION: partial(_ask, field_ask=field_ask),
+        VALUE_ACTION: partial(_value, answer_field=answer_field),
+    }
+    photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
+
+
+#: The reading fields BR-R04 asks the sender to confirm (D215).
+BUYER_FIELDS = ("num_doc_adq", "tipo_doc_adq")
 
 
 async def _pick(
@@ -246,11 +301,29 @@ async def _yes(
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is right, so routing skips BR-R04 (BR-R04)."""
+    """Record that the buyer is right, so routing skips BR-R04, and confirm its fields (BR-R04, D215)."""
     if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[YES_ACTION]):
         return ()
+    await _confirm_buyer_fields(conn, invoice_id)
     await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": True})
     return ()
+
+
+async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Save the buyer's document fields the reading has as ``user`` at full confidence (D215).
+
+    A field the reading lacks stays missing; with no reading nothing is saved.
+    """
+    reading = await load_reading(conn, invoice_id)
+    if reading is None:
+        return
+    confirmed = {
+        name: Field(reading.fields[name].value, "user", FULL_CONFIDENCE)
+        for name in BUYER_FIELDS
+        if name in reading.fields
+    }
+    if confirmed:
+        await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
 
 
 async def _change(
@@ -379,16 +452,20 @@ async def _edit(
     msg: InboundMessage,
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
 ) -> tuple[Path, ...]:
-    """Ask the sender for ``campo=valor`` edits and pin this invoice as their target (R-3.4, R-3.5, D90).
+    """Send D215's field picker and pin this invoice as the sender's edit target (R-3.4, R-3.5, D90, D215).
+
+    The picker lists the doubtful fields first; without a ``field_ask`` setup it has none.
 
     A failed invoice still missing required fields gets BR-E01's text again, listing the
     fields it read and the ones still missing, with the same buttons (BR-E01, D188),
     whichever failure rule it is on.
     """
-    await mark_editing(conn, msg.profile_id, invoice_id)
+    await mark_editing(conn, msg.profile_id, invoice_id, None)
     state, _ = await _invoice_state(conn, invoice_id)
-    reading = await load_reading(conn, invoice_id) if state == EXTRACT_FAILED else None
+    reading = await load_reading(conn, invoice_id)
     if state == EXTRACT_FAILED and (reading is None or reading.missing_required()):
         text = unreadable_text(invoice_id, reading)
         await _reply(
@@ -400,7 +477,73 @@ async def _edit(
             buttons=unreadable_buttons(invoice_id),
         )
         return ()
-    await _reply(conn, msg, invoice_id, None, EDIT_PROMPT)
+    review: tuple[str, ...] = ()
+    if field_ask is not None and reading is not None:
+        today = await owner_today(conn, field_ask.timezone)
+        review = review_fields(reading, field_ask.extraction, today)
+    text, buttons = picker(invoice_id, review)
+    await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
+    return ()
+
+
+async def _ask(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Send BR-E09 for the field the press names and pin the invoice on it (BR-E09, D215).
+
+    The likely values become the stored choices of a fresh field menu, kept apart from the
+    routing menu's, so their buttons answer only this prompt. A press whose field index is not
+    askable is a stale button (BR-S02).
+    """
+    if not ask_press_is_live(press) or press.choice is None:
+        await send_stale(conn, msg, invoice_id)
+        return ()
+    name = ASKABLE_FIELDS[press.choice]
+    reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
+    own_rucs = field_ask.own_rucs if field_ask is not None else frozenset[str]()
+    tipos = field_ask.tipos if field_ask is not None else ()
+    values = likely_values(name, reading, own_rucs, tipos)
+    menu = next_menu(await load_flow_data(conn, invoice_id), FIELD_MENU_KEY)
+    await merge_flow_data(conn, invoice_id, {FIELD_CHOICES_KEY: values, FIELD_MENU_KEY: menu})
+    await mark_editing(conn, msg.profile_id, invoice_id, name)
+    text, buttons = field_prompt(invoice_id, name, reading, values, menu)
+    await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
+    return ()
+
+
+async def _value(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    answer_field: FieldAnswerer,
+) -> tuple[Path, ...]:
+    """Answer the pinned field with the likely value the press names (BR-E09, BR-S02, D215).
+
+    Only BR-E09's own values count, never a routing menu's choices. No pinned field, or a choice
+    from another menu, is a stale button: BR-S02, no change.
+    """
+    field = await editing_field(conn, invoice_id)
+    value = await choice_at(
+        conn,
+        invoice_id,
+        press.choice,
+        press.menu,
+        choices_key=FIELD_CHOICES_KEY,
+        menu_key=FIELD_MENU_KEY,
+    )
+    if field is None or not isinstance(value, str):
+        await send_stale(conn, msg, invoice_id)
+        return ()
+    await answer_field(conn, msg, invoice_id, field, value)
     return ()
 
 
@@ -708,7 +851,8 @@ async def _reply(
     )
 
 
-#: The action each button runs; its keys match :data:`VALID_STATES`.
+#: The action each button runs; with [Editar], bound in :func:`handle_press`, its keys match
+#: :data:`VALID_STATES` (D215).
 ACTIONS: Mapping[str, Action] = {
     PICK_ACTION: _pick,
     YES_ACTION: _yes,
@@ -718,7 +862,6 @@ ACTIONS: Mapping[str, Action] = {
     CONFIRM_ACTION: _confirm,
     INVALID_OK_ACTION: _invalid_ok,
     CANCEL_ACTION: _cancel,
-    EDIT_ACTION: _edit,
     STATUS_ACTION: _status,
     DOCS_ACTION: _docs,
     SENT_ACTION: _sent,
@@ -732,5 +875,11 @@ ACTIONS: Mapping[str, Action] = {
     WAIT_MAIL_ACTION: wait_mail,
     TEACH_PORTAL_ACTION: teach_portal,
 }
-#: Actions that only answer and change nothing, so a press keeps a pending [Editar] (D188, D189).
-READ_ONLY_ACTIONS = frozenset({STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION})
+#: Actions that run with the pin still set, so a pending [Editar] or BR-E09 pin is not ended by the
+#: press itself (D90, D188, D189, D215): [Ver #id], [📎 Ver documentos], [⏳] and [🔗] leave it be; a value
+#: press reads the pinned field and :func:`apply_fields` clears the pin once the answer is stored or
+#: confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is asked, and clears it
+#: itself once that guard passes.
+KEEPS_PIN_ACTIONS = frozenset(
+    {STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION, SEND_PDF_ACTION, VALUE_ACTION}
+)

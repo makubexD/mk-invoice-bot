@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import MENU_MAX, Button
+from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
 from invoicebot.extract.fields import Reading
@@ -47,6 +47,7 @@ from invoicebot.pipeline.questions import (
     cap_question,
     confirm_buttons,
     flow_question,
+    next_menu,
 )
 from invoicebot.pipeline.summary import flow_line, issuer_desc, summary_text
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -167,7 +168,7 @@ def make_route_handler(
             raise RuntimeError(f"invoice {job.invoice_id} has an unknown profile")
         raw_answers = flow_data.get("answers")
         answers: Mapping[str, Any] = raw_answers if isinstance(raw_answers, dict) else {}
-        menu = _next_menu(flow_data)
+        menu = next_menu(flow_data)
         async with pool.connection() as conn, conn.transaction():
             # An edit that committed a newer route job leaves this run nothing to do (D95).
             await lock_invoice(conn, job.invoice_id)
@@ -490,19 +491,6 @@ def _ruc_int(value: str | None) -> int | None:
     if value is None or len(value) != 11 or not value.isdecimal():
         return None
     return int(value)
-
-
-def _next_menu(flow_data: Mapping[str, Any]) -> int:
-    """Return the menu number of the question about to be asked (R-3.5).
-
-    It is the stored menu plus one, so a press on an older menu is recognisably stale; an
-    invoice that has not asked yet, or whose stored menu is not an int, starts at 0. It
-    wraps after ``MENU_MAX`` so the button id stays valid.
-    """
-    menu = flow_data.get("menu")
-    if isinstance(menu, bool) or not isinstance(menu, int):
-        return 0
-    return (menu + 1) % (MENU_MAX + 1)
 
 
 async def _reply(

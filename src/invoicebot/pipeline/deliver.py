@@ -110,7 +110,7 @@ from invoicebot.pipeline.steps import (
     RESEND_LAPTOP_STEP,
 )
 from invoicebot.pipeline.steps import DELIVER_STEP as DELIVER_STEP
-from invoicebot.pipeline.summary import review_fields
+from invoicebot.pipeline.summary import review_fields, shown_value
 from invoicebot.pipeline.values import invoice_values
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.queue.outbox import has_pending_document
@@ -408,12 +408,12 @@ async def _deliver(
 
 def _held(
     mailer: MailerSink, reading: Reading, extraction: Extraction, today: date
-) -> tuple[str, ...] | None:
-    """Return the doubtful field names of a mail held for review, or None when it is not held (D203).
+) -> tuple[tuple[str, str | None], ...] | None:
+    """Return the doubtful fields of a mail held for review with their shown values, or None (D203, D215).
 
     ``review`` always holds, with no names; ``auto`` never does. ``if_doubtful`` holds
     when the summary's review set (D203) is not empty or a required field is missing,
-    and names those fields.
+    and names those fields, each with the value the summary shows for it (D215).
     """
     if mailer.send == "auto":
         return None
@@ -421,7 +421,7 @@ def _held(
         return ()
     names = review_fields(reading, extraction, today)
     names += tuple(name for name in reading.missing_required() if name not in names)
-    return names or None
+    return tuple((name, shown_value(reading, name)) for name in names) or None
 
 
 def _was_reviewed(flow_data: Mapping[str, Any], mail: OutgoingMail) -> bool:
@@ -807,7 +807,10 @@ async def _assisted(context: DeliverContext, delivery: _Delivery, prepared: _Val
 
 
 async def _review(
-    context: DeliverContext, delivery: _Delivery, prepared: _Values, doubtful: Sequence[str]
+    context: DeliverContext,
+    delivery: _Delivery,
+    prepared: _Values,
+    doubtful: Sequence[tuple[str, str | None]],
 ) -> None:
     """Post the built mail for the owner to check, sending nothing (D194, D203, D88, D89).
 

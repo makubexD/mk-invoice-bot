@@ -43,7 +43,7 @@ RULES: dict[str, Rule] = {
     "BR-E06": Rule("BR-E06", None, None),
     "BR-E07": Rule("BR-E07", "CANCELLED", "BR-E07"),
     "BR-E08": Rule("BR-E08", "EXTRACT_FAILED", "BR-E08"),
-    "BR-E09": Rule("BR-E09", "CONFIRMING", "BR-E09"),
+    "BR-E09": Rule("BR-E09", None, "BR-E09"),
     "BR-V01": Rule("BR-V01", None, "BR-V01"),
     "BR-V02": Rule("BR-V02", "CONFIRM_INVALID", "BR-V02"),
     "BR-V03": Rule("BR-V03", None, "BR-V03"),

@@ -80,9 +80,10 @@ MESSAGES: dict[str, str] = {
         "hasta {image_mb} MB) o el PDF del comprobante (hasta {pdf_mb} MB)."
     ),
     "BR-E09": (
-        "Revisa estos datos antes de seguir: {fields_desc}. Si están bien, confírmalos; "
-        "si no, corrígelos así: campo=valor."
+        "✏️ Comprobante #{id}: leí {field_desc} {value}. Si está bien, toca ✅; "
+        "si no, escríbeme el valor correcto."
     ),
+    "BR-E09_ok": "✅ Listo, queda confirmado: {fields_desc}.",
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -447,7 +448,7 @@ SOURCE_DESC: dict[str, str] = {
 #: Summary line naming the fields repaired from the QR payload (D79).
 SUMMARY_INFERRED = "ℹ️ Deducido del comprobante: {fields_desc}"
 #: Summary line naming the doubtful fields; the invoice still goes on in this phase (D80).
-SUMMARY_REVIEW = "⚠️ Revisa: {fields_desc}"
+SUMMARY_REVIEW = "⚠️ Revisa: {fields_values_desc}"
 #: The last line of a summary whose invoice goes on without waiting, so its buttons read
 #: as corrections, not as a question (D188).
 #: Sent before the fetchers run, so it does not claim filing (D190).
@@ -521,6 +522,13 @@ def tipos_desc(tipos: Sequence[str]) -> str:
 def fields_desc(names: Sequence[str]) -> str:
     """Return ``{fields_desc}``: the fields' es-PE names, comma separated."""
     return ", ".join(FIELD_DESC.get(name, name) for name in names)
+
+
+def fields_values_desc(pairs: Sequence[tuple[str, str | None]]) -> str:
+    """Return ``{fields_values_desc}``: each field's name and shown value, ``?`` when missing (D215)."""
+    return ", ".join(
+        f"{FIELD_DESC.get(name, name)} {'?' if value is None else value}" for name, value in pairs
+    )
 
 
 def buyer_desc(tipo: str, tipo_doc: str, num_doc: str) -> str:
@@ -625,6 +633,9 @@ BUTTON_EDIT = "Editar"
 #: The summary's correction buttons while the invoice goes on: same actions as [Editar]
 #: and [Cancelar], worded so nothing reads as pending (D188).
 BUTTON_FIX = "✏️ Corregir"
+#: A summary or picker button that asks one field alone (BR-E09, D215); ``{field}`` is its FIELD_DESC.
+#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
+BUTTON_ASK = "✏️ {field}"
 BUTTON_VOID = "✖️ Anular"
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).
 BUTTON_STATUS = "Ver #{id}"
@@ -668,12 +679,9 @@ EDIT_INVALID = (
 #: The reply when an edit arrives in a state that no longer accepts one (R-3.5, D97).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 EDIT_LATE = "El comprobante #{id} ya está {state_desc}; ya no puedo cambiar sus datos."
-#: What [Editar] on the routed summary asks the sender for (R-3.4).
+#: What [✏️ Corregir] sends: a button per field the sender can fix, the doubtful ones first (D215).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
-EDIT_PROMPT = (
-    "Envíame los cambios, uno por línea, así: campo=valor. Por ejemplo: total=45.50 o "
-    "fecha=05/11/2026. Puedes cambiar ruc, serie, numero, fecha, total y cliente."
-)
+FIELD_PICK = "✏️ Comprobante #{id}: ¿qué dato corrijo?"
 #: The first line of the command list (R-10.1).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 HELP_HEADER = "Envíame la foto de un comprobante y yo me encargo. También entiendo:"
