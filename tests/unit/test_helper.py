@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from collections.abc import Callable
+from decimal import Decimal
 from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
@@ -60,6 +61,32 @@ def _fake_ocr(monkeypatch: pytest.MonkeyPatch, reading: Reading) -> None:
     monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: None)
     monkeypatch.setattr(helper, "read_text", lambda _image, _cfg, **_kwargs: OCR_TEXT)
     monkeypatch.setattr(helper, "parse_ocr", lambda _text, _rules: OcrReading(reading=reading))
+
+
+def _tuning_argv(threshold: str, rates: str) -> list[str]:
+    """Return a photo argv carrying the given review threshold and IGV rates (D216)."""
+    return ["2000", "1000", "tesseract", "spa", "6", "5", str(RULES_PATH), threshold, rates]
+
+
+def test_argv_with_threshold_and_rates_parses() -> None:
+    """D216: a threshold and comma-separated rates reach the options."""
+    options = helper._parse_arguments(_tuning_argv("0.8", "0.18,0.10"))
+
+    assert options is not None
+    assert options.review_threshold == 0.8
+    assert options.igv_rates == (Decimal("0.18"), Decimal("0.10"))
+
+
+@pytest.mark.parametrize("threshold", ["1.5", "-0.1", "x", "nan", "inf"])
+def test_argv_with_a_bad_review_threshold_is_refused(threshold: str) -> None:
+    """D216: a threshold outside [0, 1] or not a number is a bad invocation."""
+    assert helper._parse_arguments(_tuning_argv(threshold, "0.18")) is None
+
+
+@pytest.mark.parametrize("rates", ["", "0.18,x", "0.18,1.5", "nan", "0.18,"])
+def test_argv_with_bad_igv_rates_is_refused(rates: str) -> None:
+    """D216: empty, non-decimal or out-of-range rates are a bad invocation."""
+    assert helper._parse_arguments(_tuning_argv("0.8", rates)) is None
 
 
 async def test_helper_exiting_before_reading_its_input_raises_its_exit_code() -> None:

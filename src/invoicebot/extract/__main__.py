@@ -1,7 +1,9 @@
 """Extract helper process: read one invoice photo or PDF from stdin and print one JSON line (D78, D122).
 
 The extract handler starts this module as ``python -m invoicebot.extract <max_px> <max_bytes>
-<engine> <lang> <psm> <timeout_s> <rules_path>``, optionally followed by
+<engine> <lang> <psm> <timeout_s> <rules_path> <review_threshold> <igv_rates>``, where
+``review_threshold`` is a float in [0, 1] and ``igv_rates`` is a comma-separated list of decimals in
+[0, 1] (D216), optionally followed by
 ``<kind> <max_pdf_pages> <pdf_min_text_chars>`` where ``kind`` is ``photo`` or ``pdf``. With no
 trailing arguments the input is a photo, which keeps the original call working. The file's bytes
 arrive on stdin and the helper never opens a path under the data root (D158). It loads the
@@ -25,11 +27,13 @@ unreadable PDF, is reported the same way, as an unreadable input (BR-E01).
 from __future__ import annotations
 
 import json
+import math
 import resource
 import sys
 import time
 from collections.abc import Iterator
 from dataclasses import dataclass, replace
+from decimal import Decimal, InvalidOperation
 from pathlib import Path
 from typing import Any
 
@@ -51,8 +55,8 @@ from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, read_url_strip
 
 #: Exit code for a bad invocation or an unreadable rules file; the handler retries these (R-9.4).
 EXIT_FAILURE = 1
-#: Pixel cap, byte cap, OCR engine, language, PSM, timeout and rules path.
-ARGUMENT_COUNT = 7
+#: Pixel cap, byte cap, OCR engine, language, PSM, timeout, rules path, review threshold and IGV rates.
+ARGUMENT_COUNT = 9
 #: Optional input kind, PDF page cap and text-layer threshold after those arguments (D122).
 OPTIONAL_ARGUMENT_COUNT = 3
 DEFAULT_INPUT_KIND = "photo"
@@ -92,6 +96,8 @@ class _Options:
     max_bytes: int
     ocr: Ocr
     rules: ParsingRules
+    review_threshold: float
+    igv_rates: tuple[Decimal, ...]
     kind: str
     max_pdf_pages: int
     pdf_min_text_chars: int
@@ -134,17 +140,37 @@ def _parse_arguments(args: list[str]) -> _Options | None:
         max_bytes = int(args[1])
         ocr_cfg = Ocr(engine=args[2], lang=args[3], psm=int(args[4]), timeout_s=int(args[5]))
         rules = load_rules(Path(args[6]))
-    except (OSError, ValueError, yaml.YAMLError):
+        review_threshold = _unit_float(args[7])
+        igv_rates = _igv_rates(args[8])
+    except (OSError, ValueError, InvalidOperation, yaml.YAMLError):
         return None
     return _Options(
         max_px=max_px,
         max_bytes=max_bytes,
         ocr=ocr_cfg,
         rules=rules,
+        review_threshold=review_threshold,
+        igv_rates=igv_rates,
         kind=kind,
         max_pdf_pages=max_pdf_pages,
         pdf_min_text_chars=pdf_min_text_chars,
     )
+
+
+def _unit_float(text: str) -> float:
+    """Return ``text`` as a finite float in [0, 1], or raise ``ValueError`` (D216)."""
+    value = float(text)
+    if not math.isfinite(value) or not 0 <= value <= 1:
+        raise ValueError("value outside [0, 1]")
+    return value
+
+
+def _igv_rates(text: str) -> tuple[Decimal, ...]:
+    """Return the comma-separated finite decimals in [0, 1], at least one (D216)."""
+    rates = tuple(Decimal(part) for part in text.split(","))
+    if not all(rate.is_finite() and 0 <= rate <= 1 for rate in rates):
+        raise ValueError("rate outside [0, 1]")
+    return rates
 
 
 def _trailing_options(args: list[str]) -> tuple[str, int, int] | None:

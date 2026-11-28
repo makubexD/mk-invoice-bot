@@ -132,6 +132,8 @@ def _argv(kind: str) -> list[str]:
         str(HELPER_PSM),
         str(HELPER_TIMEOUT_S),
         RULES_PATH,
+        "0.5",
+        "0.18",
         kind,
         str(MAX_PDF_PAGES),
         str(PDF_MIN_TEXT_CHARS),

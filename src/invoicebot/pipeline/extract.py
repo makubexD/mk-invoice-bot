@@ -353,6 +353,8 @@ def helper_argv(
         str(extraction_cfg.ocr.psm),
         str(extraction_cfg.ocr.timeout_s),
         str(rules_path),
+        str(extraction_cfg.review_threshold),
+        ",".join(str(rate) for rate in extraction_cfg.igv_rates),
         kind,
         str(media.max_pdf_pages),
         str(extraction_cfg.pdf_min_text_chars),

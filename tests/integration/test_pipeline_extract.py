@@ -58,6 +58,7 @@ from invoicebot.pipeline.extract import (
     _HelperResult,
     _parse_result,
     extract_helper_env,
+    helper_argv,
     make_extract_handler,
 )
 from invoicebot.pipeline.gaps import RULE_GAP_ADMIN, GapContext
@@ -663,6 +664,14 @@ def _write_prefix_script(tmp_path: Path) -> tuple[Path, Path, Path]:
     )
     script.chmod(0o755)
     return script, marker, stdin_path
+
+
+async def test_helper_argv_carries_the_configured_review_threshold_and_igv_rates() -> None:
+    """D216: the helper command passes the configured threshold and rates after the rules path."""
+    argv = helper_argv("photo", _config(), MEDIA, RULES_PATH)
+
+    rules_at = argv.index(str(RULES_PATH))
+    assert argv[rules_at + 1 : rules_at + 3] == ["0.8", "0.18,0.105,0.10"]
 
 
 async def test_helper_prefix_wraps_the_extract_helper(
