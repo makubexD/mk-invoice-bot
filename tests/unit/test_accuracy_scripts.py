@@ -5,6 +5,7 @@ from __future__ import annotations
 import importlib.util
 import json
 import sys
+from datetime import date
 from pathlib import Path
 from types import ModuleType
 
@@ -13,7 +14,10 @@ import pytest
 # The hardened UBL fixture; its RUCs are the synthetic ones in tests/synthetic_rucs.txt.
 from test_extract_ubl import FULL_FIELDS, _invoice_xml
 
-from invoicebot.extract.accuracy import EXPECTED_FIELDS, load_expected
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config
+from invoicebot.extract.accuracy import EXPECTED_FIELDS, Expected, Summary, load_expected
+from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 
 ROOT = Path(__file__).resolve().parents[2]
 REPORT_SCRIPT = ROOT / "scripts" / "accuracy_report.py"
@@ -106,3 +110,92 @@ def test_expected_from_xml_no_qr_sets_has_qr_false(
     assert expected_from_xml.main([str(xml_path), "--no-qr"]) == 0
 
     assert json.loads(capsys.readouterr().out)["has_qr"] is False
+
+
+# Synthetic values only (config/example.yaml).
+RUC = "20123456789"
+PADRON_NAME = "RESTAURANT EL CANGREJO DORADO S.A.C."
+HINT = "RESTAURANT EL CANGREJO DORADO SAC"
+TODAY = date(2026, 11, 28)
+LOW = 0.6
+SURE = 0.95
+
+
+def _cfg() -> Config:
+    return load_config(ROOT / "config" / "example.yaml")
+
+
+def _reading(**fields: tuple[str, float]) -> Reading:
+    return Reading(
+        fields={name: Field(value, "ocr", confidence) for name, (value, confidence) in fields.items()},
+        document_url=None,
+    )
+
+
+def test_right_field_under_the_threshold_is_right_but_doubtful() -> None:
+    """D216: a right field below the review threshold counts as right-but-doubtful."""
+    reading = _reading(ruc_emisor=(RUC, LOW))
+    expected = Expected(has_qr=False, fields={"ruc_emisor": RUC})
+
+    revisa = accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
+
+    assert (revisa.right_but_doubtful, revisa.wrong_but_sure) == (1, 0)
+    assert revisa.largest >= 1
+
+
+def test_wrong_field_above_the_threshold_is_wrong_but_sure() -> None:
+    """D216: a wrong field above the review threshold counts as wrong-but-sure."""
+    reading = _reading(ruc_emisor=("20999999999", SURE))
+    expected = Expected(has_qr=False, fields={"ruc_emisor": RUC, "serie": "F001"})
+
+    revisa = accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
+
+    assert (revisa.right_but_doubtful, revisa.wrong_but_sure) == (0, 1)
+
+
+def test_padron_confirms_an_ocr_issuer_whose_hint_matches() -> None:
+    """D216: --padron confirms an OCR issuer whose name hint matches the padrón name."""
+    reading = _reading(ruc_emisor=(RUC, LOW), nombre_emisor=(HINT, 0.8))
+
+    confirmed = accuracy_report.apply_padron(reading, {RUC: PADRON_NAME})
+
+    assert confirmed is not None
+    assert confirmed.fields["ruc_emisor"].confidence == FULL_CONFIDENCE
+    assert confirmed.value("razon_social") == PADRON_NAME
+
+
+def test_report_lines_keep_the_earlier_lines_above_the_revisa_line() -> None:
+    """D216: without --padron the earlier lines are unchanged and revisa follows the per-field rates."""
+    summary = Summary(qr_rate=1.0, required_rate=1.0)
+    report = accuracy_report.Report(
+        pairs=2,
+        summary=summary,
+        fields=(accuracy_report.FieldRate(name="serie", right=1, total=2),),
+        revisa=accuracy_report.Revisa(1, 2, 3),
+    )
+
+    lines = accuracy_report.report_lines(report, TODAY)
+
+    assert lines[:5] == [
+        "accuracy report: 2 pair(s), 2026-11-28",
+        "qr rate: 100.0%",
+        "ocr-only required-field rate: 100.0%",
+        "per-field rates:",
+        "  serie: 50.0% (1/2)",
+    ]
+    assert lines[5] == "revisa: right-but-doubtful 1, wrong-but-sure 2, largest 3"
+    assert lines[6].startswith("pass: ")
+
+
+def test_load_padron_coerces_int_keys_and_rejects_bad_files(tmp_path: Path) -> None:
+    """D216: an unquoted RUC key loads as text; a bad key or value is refused with no echo."""
+    good = tmp_path / "good.yaml"
+    good.write_text(f"{RUC}: {PADRON_NAME}\n", encoding="utf-8")
+    assert accuracy_report.load_padron(good) == {RUC: PADRON_NAME}
+
+    for text in ("'123': X\n", f"'{RUC}': ''\n", "- a\n"):
+        bad = tmp_path / "bad.yaml"
+        bad.write_text(text, encoding="utf-8")
+        with pytest.raises(ValueError, match="padron") as excinfo:
+            accuracy_report.load_padron(bad)
+        assert "123" not in str(excinfo.value)
