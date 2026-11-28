@@ -154,7 +154,7 @@ async def _collect(
     order: list[int] = []
     arrived = asyncio.Event()
 
-    def on_message(event: Any) -> None:
+    async def on_message(event: Any) -> None:  # Telethon awaits every handler
         arrived.set()
         if event.message.id not in latest:
             order.append(event.message.id)
