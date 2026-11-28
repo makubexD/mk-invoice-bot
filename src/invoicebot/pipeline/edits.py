@@ -137,6 +137,25 @@ def parse_edits(text: str) -> Edits:
     return Edits(MappingProxyType(fields), tuple(errors))
 
 
+def parse_field(name: str, value: str) -> Edits:
+    """Return ``value`` validated as the one field ``name``, never read as an edit line (D215).
+
+    ``value`` is a typed or pressed answer, so an ``=`` in it is part of the value and never
+    starts another field. A value over :data:`MAX_OVERRIDE_CHARS` or on more than one line is
+    an error that echoes the value. A serie without a well-formed ``tipo`` gets one from its
+    first letter, as in :func:`parse_edits`.
+    """
+    fields: dict[str, str] = {}
+    errors: list[EditError] = []
+    text = value.strip()
+    if len(text.splitlines()) > 1 or len(text) > MAX_OVERRIDE_CHARS:
+        errors.append(EditError(None, text, name, text))
+    else:
+        _apply(fields, errors, name, text, text)
+    _infer_tipo(fields)
+    return Edits(MappingProxyType(fields), tuple(errors))
+
+
 def _split_pairs(line: str) -> list[str]:
     """Return the ``key=value`` pair texts of one stripped edit line (D188).
 
@@ -183,6 +202,24 @@ async def apply_edits(
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return invoice_id
     return await apply_fields(conn, msg, invoice_id, edits.fields)
+
+
+async def answer_field(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    invoice_id: int,
+    field: str,
+    text: str,
+) -> None:
+    """Validate ``text`` as the value of the pinned ``field`` and apply it (BR-E02, BR-E03, D215).
+
+    A rejected value gets the edit error's text and the pin stays, so the sender can answer again.
+    """
+    edits = parse_field(field, text)
+    if edits.errors:
+        await _reply_error(conn, msg, invoice_id, edits.errors[0])
+        return
+    await apply_fields(conn, msg, invoice_id, edits.fields)
 
 
 async def apply_fields(

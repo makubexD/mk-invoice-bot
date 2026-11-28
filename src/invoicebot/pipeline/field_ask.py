@@ -16,6 +16,10 @@ ASK_ACTION = "ask"
 VALUE_ACTION = "value"
 #: An ask press's menu is fixed; its choice is the field's index in ASKABLE_FIELDS.
 ASK_MENU = 0
+#: The flow-data keys BR-E09's likely values and their menu number live under; the routing
+#: questions' ``choices``/``menu`` stay theirs alone, so one never makes the other stale.
+FIELD_CHOICES_KEY = "field_choices"
+FIELD_MENU_KEY = "field_menu"
 #: The most values a BR-E09 prompt offers as buttons.
 MAX_LIKELY_VALUES = 3
 #: A BR-E09 value button; the copy is pending the owner's review (D215).

@@ -100,16 +100,24 @@ async def _choice_still_offered(conn: AsyncConnection[Any], invoice_id: int, pre
 
 
 async def choice_at(
-    conn: AsyncConnection[Any], invoice_id: int, choice: int | None, menu: int | None
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    choice: int | None,
+    menu: int | None,
+    *,
+    choices_key: str = "choices",
+    menu_key: str = "menu",
 ) -> Any | None:
-    """Return ``choices[choice]`` from the invoice's flow data, or None when it is stale (BR-S02).
+    """Return the stored choice the press names, or None when it is stale (BR-S02).
 
-    A missing or out-of-range choice is stale, and so is a choice from another menu: the
-    stored ``menu`` must be an int equal to the press's, so an older menu is a stale button.
+    The choices and menu live under ``choices_key`` and ``menu_key``: the routing questions'
+    by default, BR-E09's likely values under their own. A missing or out-of-range choice is
+    stale, and so is a choice from another menu: the stored menu must be an int equal to the
+    press's, so an older menu is a stale button.
     """
     flow_data = await load_flow_data(conn, invoice_id)
-    choices = flow_data.get("choices")
-    stored_menu = flow_data.get("menu")
+    choices = flow_data.get(choices_key)
+    stored_menu = flow_data.get(menu_key)
     if isinstance(stored_menu, bool) or not isinstance(stored_menu, int) or menu != stored_menu:
         return None
     if choice is None or not isinstance(choices, list) or not 0 <= choice < len(choices):

@@ -33,6 +33,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_SELF_SEND,
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
+    EDIT_INVALID,
     FIELD_PICK,
     MESSAGES,
     STATUS,
@@ -954,9 +955,10 @@ async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
         flow_data = await load_flow_data(conn, invoice_id)
         messages = await _messages(conn, profile_id)
 
-    text, buttons = field_prompt(invoice_id, "total", reading, ["10.00"], flow_data["menu"])
+    text, buttons = field_prompt(invoice_id, "total", reading, ["10.00"], flow_data["field_menu"])
     assert flow_data["editing"] == "total"
-    assert flow_data["choices"] == ["10.00"]
+    assert flow_data["field_choices"] == ["10.00"]
+    assert "choices" not in flow_data
     assert len(messages) == 1
     rule_id, sent_text, sent_buttons = messages[0]
     assert (rule_id, sent_text) == ("BR-E09", text)
@@ -1014,7 +1016,7 @@ async def test_value_press_on_a_pinned_total_confirms_it(
     reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
     async with db_pool.connection() as conn, conn.transaction():
         await save_reading(conn, invoice_id, reading)
-        await merge_flow_data(conn, invoice_id, {"choices": ["10.00"], "menu": 3})
+        await merge_flow_data(conn, invoice_id, {"field_choices": ["10.00"], "field_menu": 3})
         await mark_editing(conn, profile_id, invoice_id, "total")
     msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
 
@@ -1038,7 +1040,7 @@ async def test_value_press_with_no_pin_is_stale(
     profile_id = _profile()
     invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
     async with db_pool.connection() as conn, conn.transaction():
-        await merge_flow_data(conn, invoice_id, {"choices": ["10.00"], "menu": 3})
+        await merge_flow_data(conn, invoice_id, {"field_choices": ["10.00"], "field_menu": 3})
     msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
 
     async with db_pool.connection() as conn:
@@ -1052,6 +1054,128 @@ async def test_value_press_with_no_pin_is_stale(
     assert texts == [
         ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)))
     ]
+
+
+async def _handle_with_field_ask(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], msg: InboundMessage
+) -> None:
+    """Run one message through intake with D215's field-ask setup."""
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE_CONFIG)))
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+
+
+async def _br_r03_invoice_with_a_total(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str
+) -> int:
+    """Create a CONFIRMING BR-R03 invoice, menu 0, whose reading holds a doubtful total."""
+    invoice_id = await _confirming_invoice(pool, profile_id, RULE_ASK, choices=FLOW_CHOICES)
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+    return invoice_id
+
+
+async def test_a_field_press_keeps_the_routing_menu_alive(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-R03: [✏️ total] on a BR-R03 invoice leaves the routing menu answerable."""
+    profile_id = _profile()
+    invoice_id = await _br_r03_invoice_with_a_total(db_pool, profile_id)
+    await _handle_with_field_ask(
+        db_pool, _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("total"), menu=0)
+    )
+    await _handle_with_field_ask(db_pool, _press(invoice_id, "pick", profile_id, choice=1, menu=0))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert flow_data["answers"]["flow"] == FLOW_CHOICES[1]
+    assert flow_data["choices"] == list(FLOW_CHOICES)
+    assert invoice == (ROUTING, RULE_ASK)
+    assert jobs == ["route"]
+    assert [rule_id for rule_id, _ in texts] == ["BR-E09"]
+
+
+async def test_a_value_press_after_a_field_press_confirms_on_a_br_r03_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-E09_ok: with a routing menu stored, the field's own value button still confirms."""
+    profile_id = _profile()
+    invoice_id = await _br_r03_invoice_with_a_total(db_pool, profile_id)
+    await _handle_with_field_ask(
+        db_pool, _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("total"), menu=0)
+    )
+    async with db_pool.connection() as conn:
+        field_menu = (await load_flow_data(conn, invoice_id))["field_menu"]
+    await _handle_with_field_ask(db_pool, _press(invoice_id, "value", profile_id, choice=0, menu=field_menu))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (CONFIRMING, RULE_ASK)
+    assert "editing" not in flow_data
+    assert [rule_id for rule_id, _ in texts] == ["BR-E09", "BR-E09_ok"]
+
+
+async def test_a_value_press_on_a_routing_menu_never_becomes_a_field_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-S02: a crafted value press naming the routing menu's flow id answers BR-S02, not an edit."""
+    profile_id = _profile()
+    invoice_id = await _br_r03_invoice_with_a_total(db_pool, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, "total")
+    await _handle_with_field_ask(db_pool, _press(invoice_id, "value", profile_id, choice=0, menu=0))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (CONFIRMING, RULE_ASK)
+    assert flow_data["editing"] == "total"
+    assert [rule_id for rule_id, _ in texts] == ["BR-S02"]
+
+
+async def test_a_pressed_value_with_an_equals_sign_sets_no_second_field(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, EDIT_INVALID: a pressed value like `10.00 numero=9` is one bad total, not two fields."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    value = "10.00 numero=9"
+    reading = Reading(
+        fields={"total": Field("10.00", "ocr", 0.1), "numero": Field("5", "ocr", 0.9)}, document_url=None
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+        await merge_flow_data(conn, invoice_id, {"field_choices": [value], "field_menu": 3})
+        await mark_editing(conn, profile_id, invoice_id, "total")
+    await _handle_with_field_ask(db_pool, _press(invoice_id, "value", profile_id, choice=0, menu=3))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        stored = await load_reading(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert stored == reading
+    assert invoice == (FETCHING_DOCS, None)
+    assert flow_data["editing"] == "total"
+    assert texts == [(None, EDIT_INVALID.format(line=value))]
 
 
 async def test_edit_on_an_extract_failed_invoice_lists_the_missing_fields(

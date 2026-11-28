@@ -232,6 +232,34 @@ async def last_text(conn: AsyncConnection[Any], invoice_id: int, rule_id: str) -
     return str(row[0])
 
 
+async def newest_id(
+    conn: AsyncConnection[Any],
+    recipient: str,
+    rule_ids: Collection[str],
+    *,
+    invoice_id: int | None = None,
+) -> int | None:
+    """Return the id of the newest row to ``recipient`` whose rule id is one of ``rule_ids``, or None.
+
+    With ``invoice_id`` only that invoice's rows count. Comparing two ids tells which message
+    was queued later (D215). Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT id
+        FROM outbox
+        WHERE "to" = %(recipient)s
+          AND payload_json->>'rule_id' = ANY(%(rule_ids)s)
+          AND (%(invoice_id)s::bigint IS NULL OR invoice_id = %(invoice_id)s::bigint)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        {"recipient": recipient, "rule_ids": list(rule_ids), "invoice_id": invoice_id},
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
 async def last_rule(conn: AsyncConnection[Any], invoice_id: int, ignore: str) -> str | None:
     """Return the newest rule id stored for invoice_id, skipping ``ignore`` (BR-S02).
 

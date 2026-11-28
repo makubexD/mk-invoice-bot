@@ -41,6 +41,8 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.field_ask import (
     ASK_ACTION,
     ASKABLE_FIELDS,
+    FIELD_CHOICES_KEY,
+    FIELD_MENU_KEY,
     VALUE_ACTION,
     field_prompt,
     likely_values,
@@ -237,7 +239,7 @@ async def handle_press(
     msg: InboundMessage,
     laptop_flows: frozenset[str],
     field_ask: FieldAskSetup | None,
-    answer_field: FieldAnswerer | None = None,
+    answer_field: FieldAnswerer,
 ) -> PressResult:
     """Apply one button press in the caller's transaction (R-3.5, R-7.8, R-7.13).
 
@@ -246,13 +248,13 @@ async def handle_press(
     are the files whose rows the action cleared: the caller deletes them after committing.
     ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109);
     ``field_ask`` is the setup [Corregir]'s picker needs, None for a caller without config (D215).
-    ``answer_field`` stores a value press's answer for the pinned field; without it such a
-    press is stale (D215). It is passed in because the edit module imports this one.
+    ``answer_field`` stores a value press's answer for the pinned field (D215). It is passed in
+    because the edit module imports this one.
     """
     resolved = await resolve_reply(conn, msg, VALID_STATES, ASKED_RULES)
     if resolved is None:
         return PressResult(invoice_id=None)
-    # Any press but a read-only one ends a pending [Editar] on its invoice; [Editar]
+    # Any press but one in KEEPS_PIN_ACTIONS ends a pending [Editar] on its invoice; [Editar]
     # itself pins it again (D90, D188). A value press reads the pinned field first (D215).
     if resolved.action not in KEEPS_PIN_ACTIONS:
         await clear_editing(conn, resolved.invoice_id)
@@ -495,8 +497,9 @@ async def _ask(
 ) -> tuple[Path, ...]:
     """Send BR-E09 for the field the press names and pin the invoice on it (BR-E09, D215).
 
-    The likely values become the stored choices of a fresh menu, so their buttons answer
-    only this prompt. A press whose field index is not askable is a stale button (BR-S02).
+    The likely values become the stored choices of a fresh field menu, kept apart from the
+    routing menu's, so their buttons answer only this prompt. A press whose field index is not
+    askable is a stale button (BR-S02).
     """
     if not ask_press_is_live(press) or press.choice is None:
         await send_stale(conn, msg, invoice_id)
@@ -506,8 +509,8 @@ async def _ask(
     own_rucs = field_ask.own_rucs if field_ask is not None else frozenset[str]()
     tipos = field_ask.tipos if field_ask is not None else ()
     values = likely_values(name, reading, own_rucs, tipos)
-    menu = next_menu(await load_flow_data(conn, invoice_id))
-    await merge_flow_data(conn, invoice_id, {"choices": values, "menu": menu})
+    menu = next_menu(await load_flow_data(conn, invoice_id), FIELD_MENU_KEY)
+    await merge_flow_data(conn, invoice_id, {FIELD_CHOICES_KEY: values, FIELD_MENU_KEY: menu})
     await mark_editing(conn, msg.profile_id, invoice_id, name)
     text, buttons = field_prompt(invoice_id, name, reading, values, menu)
     await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
@@ -521,15 +524,23 @@ async def _value(
     press: ButtonPress,
     _laptop_flows: frozenset[str],
     *,
-    answer_field: FieldAnswerer | None,
+    answer_field: FieldAnswerer,
 ) -> tuple[Path, ...]:
     """Answer the pinned field with the likely value the press names (BR-E09, BR-S02, D215).
 
-    No pinned field, or a choice from another menu, is a stale button: BR-S02, no change.
+    Only BR-E09's own values count, never a routing menu's choices. No pinned field, or a choice
+    from another menu, is a stale button: BR-S02, no change.
     """
     field = await editing_field(conn, invoice_id)
-    value = await choice_at(conn, invoice_id, press.choice, press.menu)
-    if answer_field is None or field is None or not isinstance(value, str):
+    value = await choice_at(
+        conn,
+        invoice_id,
+        press.choice,
+        press.menu,
+        choices_key=FIELD_CHOICES_KEY,
+        menu_key=FIELD_MENU_KEY,
+    )
+    if field is None or not isinstance(value, str):
         await send_stale(conn, msg, invoice_id)
         return ()
     await answer_field(conn, msg, invoice_id, field, value)
@@ -864,8 +875,11 @@ ACTIONS: Mapping[str, Action] = {
     WAIT_MAIL_ACTION: wait_mail,
     TEACH_PORTAL_ACTION: teach_portal,
 }
-#: Actions that only answer and change nothing, so a press keeps a pending [Editar] (D188, D189).
-READ_ONLY_ACTIONS = frozenset({STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION})
-#: Actions that keep the pin: a value press needs the pinned field, and :func:`apply_fields`
-#: clears the pin itself once the answer is stored or confirmed (D215).
-KEEPS_PIN_ACTIONS = READ_ONLY_ACTIONS | {VALUE_ACTION}
+#: Actions that run with the pin still set, so a pending [Editar] or BR-E09 pin is not ended by the
+#: press itself (D90, D188, D189, D215): [Ver #id], [📎 Ver documentos], [⏳] and [🔗] leave it be; a value
+#: press reads the pinned field and :func:`apply_fields` clears the pin once the answer is stored or
+#: confirmed; [📎 Enviar PDF] sees it first, since BR-F13 is stale while a field is asked, and clears it
+#: itself once that guard passes.
+KEEPS_PIN_ACTIONS = frozenset(
+    {STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION, SEND_PDF_ACTION, VALUE_ACTION}
+)

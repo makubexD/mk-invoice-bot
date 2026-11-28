@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.pipeline.actions import FieldAskSetup, PressResult, handle_press
+from invoicebot.pipeline.actions import RULE_FIELD_ASK, FieldAskSetup, PressResult, handle_press
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.commands import (
     CommandContext,
@@ -24,26 +24,34 @@ from invoicebot.pipeline.commands import (
     handle_command,
     parse_command,
 )
-from invoicebot.pipeline.edits import apply_edits, apply_fields, error_text, parse_edits
+from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
-from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, answer
+from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, RULE_WRITE_PORTAL, answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
 from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.steps import DOWNLOAD_STEP as DOWNLOAD_STEP
 from invoicebot.pipeline.teach import (
     BUTTON_ID_PREFIX as TEACH_BUTTON_PREFIX,
 )
-from invoicebot.pipeline.teach import TeachSetup
+from invoicebot.pipeline.teach import RULE_ASK_PORTAL, TeachSetup
 from invoicebot.pipeline.teach import (
     handle_press as handle_teach_press,
 )
 from invoicebot.queue.jobs import enqueue
+from invoicebot.queue.outbox import newest_id
 from invoicebot.rules.messages_es import MESSAGES, REJECTION_DESC
+from invoicebot.states import EDITABLE
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import count_active_jobs, create_invoice, editing_field, touch_window
+from invoicebot.store.invoices import (
+    count_active_jobs,
+    create_invoice,
+    editing_field,
+    get_state_rule,
+    touch_window,
+)
 from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     link_message_to_invoice,
@@ -337,36 +345,13 @@ async def _store_with_overrides(
     return IntakeResult(status="stored", invoice_id=invoice_id)
 
 
-async def answer_field(
-    conn: AsyncConnection[Any],
-    msg: InboundMessage,
-    invoice_id: int,
-    field: str,
-    text: str,
-) -> None:
-    """Validate ``text`` as the value of the pinned ``field`` and apply it (BR-E02, BR-E03, D215).
-
-    A rejected value gets the edit error's text and the pin stays, so the sender can answer again.
-    """
-    edits = parse_edits(f"{field}={text.strip()}")
-    if edits.errors:
-        error = edits.errors[0]
-        await queue_message(
-            conn,
-            Addressee(msg.channel, msg.profile_id),
-            error_text(error),
-            invoice_id=invoice_id,
-            rule_id=error.rule_id,
-        )
-        return
-    await apply_fields(conn, msg, invoice_id, edits.fields)
-
-
 async def _answer_pinned_field(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
     """Take a bare text as the answer to the field BR-E09 pinned and return its invoice (D215).
 
     A text with ``=`` is an edit, and a target with no pinned field leaves the text to the
-    portal answer: both return None.
+    portal answer: both return None. So does a stale pin: an invoice that left ``EDITABLE``, or
+    one whose BR-E09 is older than the sender's newest BR-F02 or BR-F15 question, which that
+    question's answer takes instead.
     """
     if "=" in msg.text:
         return None
@@ -376,8 +361,25 @@ async def _answer_pinned_field(conn: AsyncConnection[Any], msg: InboundMessage) 
     field = await editing_field(conn, invoice_id)
     if field is None:
         return None
+    current = await get_state_rule(conn, invoice_id)
+    if current is None or current[0] not in EDITABLE:
+        return None
+    if not await _field_ask_is_newest(conn, msg.profile_id, invoice_id):
+        return None
     await answer_field(conn, msg, invoice_id, field, msg.text)
     return invoice_id
+
+
+async def _field_ask_is_newest(conn: AsyncConnection[Any], profile_id: str, invoice_id: int) -> bool:
+    """Return whether the invoice's BR-E09 is newer than the sender's newest BR-F02 or BR-F15 (D215).
+
+    With no such portal question the pin is current, as is one asked since it.
+    """
+    portal = await newest_id(conn, profile_id, (RULE_ASK_PORTAL, RULE_WRITE_PORTAL))
+    if portal is None:
+        return True
+    asked = await newest_id(conn, profile_id, (RULE_FIELD_ASK,), invoice_id=invoice_id)
+    return asked is not None and asked > portal
 
 
 async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:

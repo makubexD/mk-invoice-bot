@@ -253,14 +253,14 @@ def retry_button(invoice_id: int) -> Button:
     return Button(id=command_button_id("reprocesar", str(invoice_id)), title=BUTTON_RETRY)
 
 
-def next_menu(flow_data: Mapping[str, Any]) -> int:
+def next_menu(flow_data: Mapping[str, Any], menu_key: str = "menu") -> int:
     """Return the menu number of the question about to be asked (R-3.5).
 
-    It is the stored menu plus one, so a press on an older menu is recognisably stale; an
+    It is the menu stored under ``menu_key`` plus one, so a press on an older menu is recognisably stale; an
     invoice that has not asked yet, or whose stored menu is not an int, starts at 0. It
     wraps after ``MENU_MAX`` so the button id stays valid.
     """
-    menu = flow_data.get("menu")
+    menu = flow_data.get(menu_key)
     if isinstance(menu, bool) or not isinstance(menu, int):
         return 0
     return (menu + 1) % (MENU_MAX + 1)
