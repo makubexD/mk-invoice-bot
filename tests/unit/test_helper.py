@@ -36,6 +36,7 @@ STRIP = "hitps.//portal.example"
 CANVAS = (200, 600)
 WHITE = 255
 MAX_PX = 2000
+THRESHOLD = 0.6
 OCR_CONFIG = Ocr(engine="tesseract", lang="spa", psm=6, timeout_s=5)
 OCR_TEXT = OcrText(lines=((OcrWord(text="RUC", confidence=0.9),),))
 
@@ -104,7 +105,7 @@ def test_photo_without_printed_url_keeps_the_re_read_strip(
     _fake_ocr(monkeypatch, _ocr_reading())
     monkeypatch.setattr(helper, "read_url_strip", lambda _straight, _text, _rules, _cfg: STRIP)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert payload["reading"]["url_strip"] == STRIP
 
@@ -120,7 +121,7 @@ def test_photo_with_printed_url_does_not_re_read_the_strip(
 
     monkeypatch.setattr(helper, "read_url_strip", unexpected)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert payload["reading"]["printed_url"] == PRINTED_URL
     assert "url_strip" not in payload["reading"]
@@ -138,7 +139,7 @@ def test_photo_re_read_error_keeps_the_reading_without_a_strip(
 
     monkeypatch.setattr(helper, "read_url_strip", explode)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert "url_strip" not in payload["reading"]
     assert payload["reading"]["fields"]["ruc_emisor"]["value"] == SYNTHETIC_RUC
@@ -205,7 +206,7 @@ def test_photo_first_read_with_every_required_field_runs_no_other_read(
     """D198: a first read that has every required field runs no retry and never crops."""
     spy = _Spy(monkeypatch, [_reading_with(FULL_FIELDS), _reading_with({})], crop_shape=SMALL)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 1
     assert spy.calls[0][1] is None
@@ -218,7 +219,7 @@ def test_photo_plain_full_read_that_completes_is_kept_without_cropping(
     """D198: a plain read of the whole photo that has every required field ends the retries."""
     spy = _Spy(monkeypatch, [_reading_with({}), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 2
@@ -241,7 +242,7 @@ def test_photo_crop_read_is_the_fallback_when_the_full_reads_miss_fields(
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert [image.shape for image, _ in spy.calls] == [CANVAS, CANVAS, UPSCALED, UPSCALED, SMALL]
@@ -258,7 +259,7 @@ def test_photo_crop_with_the_same_shape_adds_no_read(
         crop_shape=CANVAS,
     )
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 4
     assert spy.crops == 1
@@ -272,7 +273,7 @@ def test_photo_first_read_that_used_the_budget_runs_no_retry(
     ticks: Callable[[], float] = iter((0.0, OCR_CONFIG.timeout_s - 0.5)).__next__
     monkeypatch.setattr(helper.time, "monotonic", ticks)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 1
     assert spy.crops == 0
@@ -301,7 +302,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 6
     assert list(payload["reading"]["fields"]) == [one, "ruc_emisor", "tipo", "total"]
@@ -325,7 +326,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 6
     assert [image.shape for image in strip_images] == [SMALL]
@@ -346,7 +347,7 @@ def test_photo_upscaled_read_that_completes_is_kept_and_the_strip_gets_the_upsca
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 3
@@ -361,7 +362,7 @@ def test_photo_block_mode_read_of_the_upscaled_photo_is_kept_without_cropping(
     """D198: with the first three reads incomplete, the block-mode read of the upscaled photo is kept."""
     spy = _Spy(monkeypatch, [*[_reading_with({})] * 3, _reading_with(FULL_FIELDS)], crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 4
@@ -395,7 +396,7 @@ def test_photo_retries_fill_gaps_across_reads(monkeypatch: pytest.MonkeyPatch, r
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     fields = payload["reading"]["fields"]
     assert set(fields) == set(REQUIRED)
@@ -415,17 +416,73 @@ def test_photo_retries_stop_once_the_fills_leave_nothing_missing(
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 3
+
+
+def _with_numero(confidence: float) -> Reading:
+    """Return a reading with every required field at 0.9 except número, at ``confidence``."""
+    numero = Field(value="numero", source="ocr", confidence=confidence)
+    return _reading_with({**FULL_FIELDS, "numero": numero})
+
+
+def test_photo_doubtful_field_runs_the_next_candidates_and_a_later_read_wins_it(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a required field at 0.18 is retried; a later read with it at 0.9 wins that field."""
+    spy = _Spy(monkeypatch, [_with_numero(0.18), _with_numero(0.3), _with_numero(0.9)], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
+
+    assert len(spy.calls) == 3
+    assert payload["reading"]["fields"]["numero"]["confidence"] == 0.9
+
+
+def test_photo_first_read_at_or_above_the_threshold_runs_no_retry(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: every required field at or above the threshold ends the reads after the first."""
+    spy = _Spy(monkeypatch, [_with_numero(THRESHOLD), _reading_with({})], crop_shape=SMALL)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
+
+    assert len(spy.calls) == 1
+    assert spy.crops == 0
+
+
+def test_photo_doubtful_field_the_qr_gives_runs_no_retry(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a field the QR gives does not trigger a retry, whatever its OCR confidence."""
+    spy = _Spy(monkeypatch, [_with_numero(0.05), _reading_with({})], crop_shape=SMALL)
+    _fake_qr(monkeypatch, "numero")
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
+
+    assert len(spy.calls) == 1
+
+
+def test_photo_doubtful_field_retries_stop_at_the_budget(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a doubtful field gets no retry once less than MIN_RETRY_S of the budget is left."""
+    spy = _Spy(monkeypatch, [_with_numero(0.18), _with_numero(0.9)], crop_shape=SMALL)
+    spent = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S - helper.MIN_RETRY_S / 2
+    _clock(monkeypatch, 0.0, spent)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
+
+    assert len(spy.calls) == 1
+    assert payload["reading"]["fields"]["numero"]["confidence"] == 0.18
 
 
 def test_photo_field_no_read_has_stays_missing(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
     """D200: with no read having fecha_emision, the payload lacks only that field."""
     spy = _Spy(monkeypatch, [_without("fecha_emision")] * 6, crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED) - {"fecha_emision"}
     assert len(spy.calls) == 6
@@ -474,7 +531,7 @@ def test_photo_first_read_missing_only_what_the_qr_has_runs_no_retry(
     spy = _Spy(monkeypatch, [_fields(*others), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
     _fake_qr(monkeypatch, "ruc_emisor")
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 1
 
@@ -487,7 +544,7 @@ def test_photo_retry_is_judged_with_the_qr_reading_and_the_ocr_one_is_kept(
     spy = _Spy(monkeypatch, [_fields(*others), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
     _fake_qr(monkeypatch, "ruc_emisor")
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 2
     assert payload["reading"]["fields"]["total"]["value"] == FULL_FIELDS["total"].value
@@ -506,7 +563,7 @@ def test_photo_retries_keep_the_strip_timeout_out_of_the_budget(
     spent = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S - helper.MIN_RETRY_S / 2
     _clock(monkeypatch, 0.0, spent)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 1
 
@@ -519,7 +576,7 @@ def test_photo_candidate_build_time_is_not_handed_to_the_read(
     budget = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S
     _clock(monkeypatch, 0.0, 0.0, budget - helper.MIN_RETRY_S / 2)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 1
 
@@ -533,7 +590,7 @@ def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: 
 
     monkeypatch.setattr(helper, "crop_receipt", explode)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert len(spy.calls) == 4
 
@@ -551,7 +608,7 @@ def test_photo_crop_that_cannot_be_binarized_still_reads_the_plain_crop(
 
     monkeypatch.setattr(helper, "binarize", binarize)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert [image.shape for image, _ in spy.calls][-1] == SMALL
@@ -575,7 +632,7 @@ def test_photo_retry_read_that_runs_out_of_memory_is_skipped(
 
     monkeypatch.setattr(helper, "read_text", flaky_read)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert reads == 3

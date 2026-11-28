@@ -8,9 +8,10 @@ The extract handler starts this module as ``python -m invoicebot.extract <max_px
 trailing arguments the input is a photo, which keeps the original call working. The file's bytes
 arrive on stdin and the helper never opens a path under the data root (D158). It loads the
 input once, reads its SUNAT QR, reads its text and parses the fields with the configured rules,
-then merges both readings (D81). A photo whose first read misses a required field is read again
-on the plain deskewed photo, then on that photo upscaled, then on the upscaled photo in block
-mode, then on a crop of the receipt, within the OCR budget (D198).
+then merges both readings (D81). A photo whose first read misses a required field, or holds one
+the QR does not give below the review threshold, is read again on the plain deskewed photo, then
+on that photo upscaled, then on the upscaled photo in block mode, then on a crop of the receipt,
+within the OCR budget (D198, D216).
 A text-layer PDF is parsed directly and its fields carry the
 ``pdf`` source; a PDF without enough text is rendered on page 1 and read as a photo (R-2.15).
 It writes exactly one JSON object to stdout: ``{"reading": {...} | null, "variant": ...,
@@ -31,9 +32,10 @@ import math
 import resource
 import sys
 import time
-from collections.abc import Iterator
+from collections.abc import Callable, Iterator
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -43,7 +45,7 @@ import yaml
 from pypdfium2 import PdfDocument
 
 from invoicebot.config.models import Ocr
-from invoicebot.extract.fields import FULL_CONFIDENCE, Reading, reading_to_json
+from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
 from invoicebot.extract.merge import best_of_reads, merge
 from invoicebot.extract.ocr import OcrText, binarize, deskew, preprocess, read_text
@@ -194,10 +196,12 @@ def _read_invoice(data: bytes, options: _Options) -> dict[str, Any]:
     """Read the input as a photo or a PDF and return the helper result (R-2.1, R-2.15)."""
     if options.kind == PDF_INPUT_KIND:
         return _read_pdf(data, options)
-    return _read_photo(data, options.max_px, options.ocr, options.rules)
+    return _read_photo(data, options.max_px, options.ocr, options.rules, options.review_threshold)
 
 
-def _read_photo(data: bytes, max_px: int, ocr_cfg: Ocr, rules: ParsingRules) -> dict[str, Any]:
+def _read_photo(
+    data: bytes, max_px: int, ocr_cfg: Ocr, rules: ParsingRules, review_threshold: float
+) -> dict[str, Any]:
     """Read one photo from its bytes and return the helper result (R-2.1, R-2.13, D198)."""
     started = time.monotonic()
     try:
@@ -215,7 +219,12 @@ def _read_photo(data: bytes, max_px: int, ocr_cfg: Ocr, rules: ParsingRules) -> 
         text, ocr_reading = None, None
     qr_reading = None if hit is None else hit.reading
     text, ocr_reading, source = _retries(
-        gray, ocr_cfg, rules, started, (text, ocr_reading, straight), qr_reading
+        _candidates(gray, straight),
+        partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules),
+        started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S,
+        (text, ocr_reading, straight),
+        qr_reading,
+        review_threshold,
     )
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
@@ -229,6 +238,22 @@ def _missing_count(ocr: Reading | None, qr: Reading | None) -> int:
     A field the QR reading has is not missing; no reading at all lacks every field.
     """
     return len(merge(ocr, qr).missing_required())
+
+
+def _doubtful_count(reading: Reading | None, qr: Reading | None, threshold: float) -> int:
+    """Return how many required fields of ``reading`` outside ``qr`` are below ``threshold`` (D216).
+
+    A field the QR reading gives is never doubtful, whatever its OCR confidence; a field the
+    reading lacks is missing, not doubtful.
+    """
+    if reading is None:
+        return 0
+    qr_names = frozenset() if qr is None else frozenset(qr.fields)
+    return sum(
+        1
+        for name in REQUIRED
+        if name not in qr_names and name in reading.fields and reading.fields[name].confidence < threshold
+    )
 
 
 #: One retry read: the image to read, its deskewed image and the PSM to read it with
@@ -292,7 +317,7 @@ def _candidates(gray: np.ndarray, straight: np.ndarray) -> Iterator[_Candidate]:
 
 
 def _read_candidate(
-    image: np.ndarray, ocr_cfg: Ocr, rules: ParsingRules, left: float, psm: int | None
+    image: np.ndarray, left: float, psm: int | None, *, ocr_cfg: Ocr, rules: ParsingRules
 ) -> tuple[OcrText | None, Reading | None] | None:
     """Return the text and reading of ``image`` read in ``left`` seconds, or ``None`` on failure.
 
@@ -305,45 +330,47 @@ def _read_candidate(
         return None
 
 
-def _left(budget: float, started: float) -> float:
-    """Return the seconds of ``budget`` left after ``started`` (D198)."""
-    return budget - (time.monotonic() - started)
+#: Reads an image within the given seconds and PSM: ``_read_candidate`` bound to its config.
+_CandidateReader = Callable[[np.ndarray, float, int | None], tuple[OcrText | None, Reading | None] | None]
+
+
+def _left(deadline: float) -> float:
+    """Return the seconds left before the monotonic time ``deadline`` (D198)."""
+    return deadline - time.monotonic()
 
 
 def _retries(
-    gray: np.ndarray,
-    ocr_cfg: Ocr,
-    rules: ParsingRules,
-    started: float,
+    candidates: Iterator[_Candidate],
+    read_image: _CandidateReader,
+    deadline: float,
     first: tuple[OcrText | None, Reading | None, np.ndarray],
     qr_reading: Reading | None,
+    threshold: float,
 ) -> tuple[OcrText | None, Reading | None, np.ndarray]:
-    """Return the best of ``first`` and the retry reads, with the deskewed image it came from (D198, D200).
+    """Return the best of ``first`` and the ``candidates`` reads, with the deskewed image it came from (D216).
 
-    While the best reading misses a required field, the candidates run in order, each only with
-    at least ``MIN_RETRY_S`` of the retry budget left after ``started`` (the helper's start) and
-    with only that time. The budget is ``ocr_cfg.timeout_s`` less ``STRIP_TIMEOUT_S``, kept for
-    the strip re-read that follows. The best has the fewest missing required fields once merged
-    with ``qr_reading``, a tie keeping the earlier reading; the reading kept is the OCR one,
-    unmerged, with each field taking its best pass among the reads (D212), and the
-    retries stop once that leaves nothing missing. ``first`` carries the deskewed image it
+    While the filled reading, merged with ``qr_reading``, misses a required field or holds one
+    outside the QR's fields with a confidence below ``threshold`` (D216), the candidates run in
+    order, each only with at least ``MIN_RETRY_S`` left before ``deadline`` (the retry budget's
+    end, which keeps ``STRIP_TIMEOUT_S`` for the strip re-read that follows) and with only that
+    time. The best has the fewest missing required fields once merged with ``qr_reading``, a tie
+    keeping the earlier reading; the reading kept is the OCR one, unmerged, with each field taking
+    its best pass among the reads (D212), and the retries stop once that leaves nothing missing or
+    doubtful. ``first`` carries the deskewed image it
     came from; the image returned is the best read's.
     """
     best = first
     reads = [] if first[1] is None else [first[1]]
-    candidates = _candidates(gray, first[2])
-    budget = ocr_cfg.timeout_s - STRIP_TIMEOUT_S
     # Time is checked before a candidate is built, so a skipped crop is never made, and again after,
     # so the time the build took is not handed to the read.
-    while (
-        _missing_count(_filled(best[1], reads, qr_reading), qr_reading) > 0
-        and _left(budget, started) >= MIN_RETRY_S
+    while _needs_retry(_filled(best[1], reads, qr_reading), qr_reading, threshold) and (
+        _left(deadline) >= MIN_RETRY_S
     ):
         candidate = next(candidates, None)
-        left = _left(budget, started)
+        left = _left(deadline)
         if candidate is None or left < MIN_RETRY_S:
             break
-        read = _read_candidate(candidate[0], ocr_cfg, rules, left, candidate[2])
+        read = read_image(candidate[0], left, candidate[2])
         if read is None:
             continue
         if read[1] is not None:
@@ -351,6 +378,11 @@ def _retries(
         if _missing_count(read[1], qr_reading) < _missing_count(best[1], qr_reading):
             best = (*read, candidate[1])
     return best[0], _filled(best[1], reads, qr_reading), best[2]
+
+
+def _needs_retry(filled: Reading | None, qr: Reading | None, threshold: float) -> bool:
+    """Return whether ``filled`` still misses a required field or holds a doubtful one (D198, D216)."""
+    return _missing_count(filled, qr) > 0 or _doubtful_count(filled, qr, threshold) > 0
 
 
 def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> Reading | None:
