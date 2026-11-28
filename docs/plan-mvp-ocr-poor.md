@@ -409,9 +409,12 @@ Files: `specs/spikes/ocr-poor.md`.
   and the revisa line. Pass: no per-field rate below the before row, wrong-but-sure 0, and on the shadowed ticket every
   Revisa field is below the threshold or `conflict` (the spike's V1 gave 3: `serie`, `numero`, `fecha_emision`).
 - Deploy the branch image with a rollback tag (`live-<date>-pre-ocr-poor`).
-- With the Telethon client, send a poor photo the live data does not hold yet (#63's ticket is held by #62; ask the
-  owner for a new one if none of the private photos is unsent). Check that BR-R04 does not ask for the own buyer, that
-  the Revisa list equals the report's for the received bytes (copied from the container's `/data/tmp`), and that a
-  doubtful número is asked through its field button. Record the aggregates. Roll back if a check fails.
+- With the Telethon client, send #63's photo again. BR-E04 cancels it as #62's duplicate after the reading is saved
+  (the duplicate key is RUC + serie + número, so an altered copy of the photo cannot avoid it), so check the saved
+  reading: the buyer's source is `padron` (BR-R04 would not ask), and `review_fields` over it equals the report's list
+  for the received bytes (copied from the container's `/data/tmp`). Record the aggregates. Roll back if a check fails.
+- The doubtful-número button needs a receipt that reaches the summary: when the owner sends the same ticket from
+  another angle, check that the summary's Revisa list matches the report for those bytes and that a doubtful número is
+  asked through its field button. Until then, record that check as pending.
 
 Test: `npx prettier --check specs/spikes/ocr-poor.md`.
