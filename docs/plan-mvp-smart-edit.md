@@ -189,39 +189,63 @@ Test: `uv run pytest -q tests/integration/test_invoices_store.py`.
 
 Files: `src/invoicebot/pipeline/route.py`, `src/invoicebot/pipeline/questions.py`.
 
-- Move `route._next_menu` to `questions.next_menu` (public, same body and docstring). `route.py` imports it. Step 8
+- Move `route._next_menu` to `questions.next_menu` (public, same body and docstring). `route.py` imports it. Step 9
   is its second caller.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_route.py tests/unit/test_questions.py`.
 
-## Step 8: [✏️ Corregir] sends the picker; a field press sends BR-E09 `[worker]`
+## Step 8: button actions get the field-ask setup; [✏️ Corregir] sends the picker `[worker]`
+
+Files: `src/invoicebot/pipeline/actions.py`, `src/invoicebot/pipeline/intake.py`,
+`src/invoicebot/pipeline/intake_config.py`, `tests/integration/test_pipeline_actions.py`.
+
+Button actions get no config today (`handle_press(conn, msg, laptop_flows)`), and D215's picker and field prompt need
+the review threshold, the owner's clock, the own RUCs and the tipos. They arrive as one setup, passed in (DIP); the
+shared `Action` signature does not change.
+
+- `actions.py`:
+  - `@dataclass(frozen=True) class FieldAskSetup`: `own_rucs: frozenset[str]`, `tipos: tuple[str, ...]`,
+    `extraction: Extraction`, `timezone: str`, with a docstring (D215).
+  - `handle_press(conn, msg, laptop_flows, field_ask: FieldAskSetup | None)`. At dispatch it binds `field_ask` with
+    `functools.partial` only into the actions that take it (today `_edit`); `ACTIONS` keeps the plain `Action` shape.
+  - `_edit`: the `EXTRACT_FAILED` branch is unchanged. Otherwise it sends `picker(...)` with its buttons, the review
+    from `review_fields(reading, field_ask.extraction, owner_today(...))`, or `()` when `field_ask` is None (a caller
+    without config). Keep `mark_editing(..., None)`. Drop `EDIT_PROMPT` from `actions.py` and from
+    `rules/messages_es.py` when nothing else uses it.
+- `intake.py`: `IntakeRoles` gains `field_ask: FieldAskSetup | None = None` (docstring: None for a caller without
+  config, as `NO_ROLES`); `_handle_press` passes `roles.field_ask` to `handle_press`.
+- `intake_config.py`: `field_ask_setup(cfg) -> FieldAskSetup` from `cfg.owner.ruc`, `cfg.work.ruc`,
+  `cfg.extraction.supported_tipos`, `cfg.extraction` and `cfg.owner.timezone`; `intake_settings` sets it.
+- Other `handle_press` callers (`tests/integration/test_ops_forget.py`) pass `None`.
+- Tests (`D215`):
+  - (a) [Corregir] in `FETCHING_DOCS` sends the picker with the doubtful fields first. This replaces
+    `test_edit_in_fetching_docs_sends_the_edit_prompt`.
+  - (b) The existing BR-E01 edit tests still pass.
+
+Test: `uv run pytest -q tests/integration/test_pipeline_actions.py tests/integration/test_intake.py tests/integration/test_ops_forget.py`.
+
+## Step 9: a field press sends BR-E09 `[worker]`
 
 Files: `src/invoicebot/pipeline/actions.py`, `src/invoicebot/pipeline/replies.py`,
 `tests/integration/test_pipeline_actions.py`.
 
-- `replies.py`: an `ASK_ACTION` press is live when its menu is `ASK_MENU` and its choice indexes `ASKABLE_FIELDS`. It
-  is checked there, not against the stored choices. The state gate is unchanged.
-- `actions.py`:
-  - `_edit`: the `EXTRACT_FAILED` branch is unchanged. Otherwise it sends `picker(...)`, with the review from
-    `review_fields`, instead of `EDIT_PROMPT`. Keep the `mark_editing` call.
-  - New `ask` action, valid in `EDITABLE - {PENDING_USER}`:
-    1. `likely_values` (own RUCs and `extraction.supported_tipos` from cfg);
-    2. a fresh menu from `questions.next_menu` (step 7);
-    3. store `{"choices": values, "menu": menu}`;
-    4. `mark_editing(..., field=name)`;
-    5. send `field_prompt` with rule id `BR-E09`.
-  - Drop `EDIT_PROMPT` if nothing else uses it.
+- `replies.py`: `ask_press_is_live(press)`: an `ASK_ACTION` press is live when its menu is `ASK_MENU` and its choice
+  indexes `ASKABLE_FIELDS`; it is checked there, not against the stored choices. The state gate is unchanged.
+- `actions.py`: a new `ask` action, valid in `EDITABLE - {PENDING_USER}`, bound to `field_ask` as `_edit` is. A press
+  that fails `ask_press_is_live` answers BR-S02. Then:
+  1. `likely_values` (`field_ask.own_rucs`, `field_ask.tipos`; empty when `field_ask` is None);
+  2. a fresh menu from `questions.next_menu` (step 7);
+  3. store `{"choices": values, "menu": menu}`;
+  4. `mark_editing(..., field=name)`;
+  5. send `field_prompt` with rule id `BR-E09`.
 - Tests (`D215`):
-  - (a) [Corregir] in `FETCHING_DOCS` sends the picker with the doubtful fields first. This replaces
-    `test_edit_in_fetching_docs_sends_the_edit_prompt`.
-  - (b) An ask press for `total` sends BR-E09 with `✅ <total>`, pins `total` and stores the choices.
-  - (c) An ask press with choice 9 is stale (BR-S02).
-  - (d) An ask press in `DONE` is stale.
-  - (e) The existing BR-E01 edit tests still pass.
+  - (a) An ask press for `total` sends BR-E09 with `✅ <total>`, pins `total` and stores the choices.
+  - (b) An ask press with choice 9 is stale (BR-S02).
+  - (c) An ask press in `DONE` is stale.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_actions.py tests/integration/test_pipeline_route.py`.
 
-## Step 9: one field's answer is checked, then confirms or edits `[worker]`
+## Step 10: one field's answer is checked, then confirms or edits `[worker]`
 
 Files: `src/invoicebot/pipeline/edits.py`, `tests/integration/test_intake.py`.
 
@@ -241,7 +265,7 @@ Files: `src/invoicebot/pipeline/edits.py`, `tests/integration/test_intake.py`.
 
 Test: `uv run pytest -q tests/integration/test_intake.py`.
 
-## Step 10: a value press or a bare typed answer answers the pinned field `[worker]`
+## Step 11: a value press or a bare typed answer answers the pinned field `[worker]`
 
 Files: `src/invoicebot/pipeline/intake.py`, `src/invoicebot/pipeline/actions.py`, `tests/integration/test_intake.py`,
 `tests/integration/test_pipeline_actions.py`.
@@ -264,7 +288,7 @@ Files: `src/invoicebot/pipeline/intake.py`, `src/invoicebot/pipeline/actions.py`
 
 Test: `uv run pytest -q tests/integration/test_intake.py tests/integration/test_pipeline_actions.py`.
 
-## Step 11: BR-R04 [Sí] confirms the buyer `[worker]`
+## Step 12: BR-R04 [Sí] confirms the buyer `[worker]`
 
 Files: `src/invoicebot/pipeline/actions.py`, `tests/integration/test_pipeline_actions.py`.
 
@@ -277,7 +301,7 @@ Files: `src/invoicebot/pipeline/actions.py`, `tests/integration/test_pipeline_ac
 
 Test: `uv run pytest -q tests/integration/test_pipeline_actions.py`.
 
-## Step 12: BR-F13 once per invoice, gated while a field is asked `[worker]`
+## Step 13: BR-F13 once per invoice, gated while a field is asked `[worker]`
 
 Files: `src/invoicebot/pipeline/fetch.py`, `src/invoicebot/pipeline/docs_help.py`,
 `tests/integration/test_pipeline_fetch.py`, `tests/integration/test_pipeline_docs_help.py`.
@@ -296,7 +320,7 @@ Files: `src/invoicebot/pipeline/fetch.py`, `src/invoicebot/pipeline/docs_help.py
 
 Test: `uv run pytest -q tests/integration/test_pipeline_fetch.py tests/integration/test_pipeline_docs_help.py`.
 
-## Step 13: end-to-end conversation `[worker]`
+## Step 14: end-to-end conversation `[worker]`
 
 Files: `tests/integration/test_conversation_fake.py`.
 
@@ -309,7 +333,7 @@ Files: `tests/integration/test_conversation_fake.py`.
 
 Test: `uv run pytest -q tests/integration/test_conversation_fake.py`.
 
-## Step 14: live check `[inline: live run, needs the owner's Telegram]`
+## Step 15: live check `[inline: live run, needs the owner's Telegram]`
 
 Files: `specs/spikes/ocr-harden.md` (a `smart-edit` section, aggregates only).
 
