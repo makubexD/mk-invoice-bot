@@ -29,3 +29,13 @@ printed_url_anchor: '\bconsult\w*\b.*\ben\s*[:;.,]?\s*$'
 # SEÑOR(ES) and SR(ES) start the line and the separator follows, so an issuer named "EL SEÑOR DE ..." is no buyer;
 # CLIENTE and ADQUIRIENTE may follow other text when the separator follows them (D213).
 buyer_label: '^\W*(?:SE[ÑN]OR(?:\(?ES\)?)?|SR(?:\(?ES\)?)?\.?)\s*[:;.,!|]|\b(?:CLIENTE|ADQUIRIENTE)\s*[:;.,!|]'
+# hosts whose QR URL query is trusted in full (D217)
+qr_url_hosts:
+  - apisunat.com
+  - asp401r.paperless.com.pe
+  - asp402r.paperless.com.pe
+  - comprobantes.facturactiva.com
+  - consulta.miwally.com
+  - idbiperu.pse.pe
+  - sy.ecomprobantes.pe
+  - www.infofactperu.pe
