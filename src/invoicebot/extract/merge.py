@@ -18,6 +18,7 @@ from invoicebot.extract.fields import (
     AMOUNT_FIELDS,
     BUYER_NAME,
     FULL_CONFIDENCE,
+    ISSUER_NAME,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -119,7 +120,6 @@ _SERIE_NUMERO = ("serie", "numero")
 
 #: The buyer hints, carried only without a buyer RUC (D213).
 _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
-# shortcut: nombre_emisor stays kept's when ruc_emisor moves to another read; it is only a hint.
 #: A buyer moves with its document type, so a rule on ``tipo_doc_adq`` still sees it.
 _BUYER = ("num_doc_adq", "tipo_doc_adq")
 
@@ -150,9 +150,11 @@ def best_of_reads(
     ``kept``'s; taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
     hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each taken from their highest-confidence
     read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
-    neither hint is carried (D213).
+    neither hint is carried (D213). The issuer name hint (``nombre_emisor``) follows ``ruc_emisor``: it
+    comes from the read the RUC is taken from, and is dropped when that read has none (D216).
     """
     taken: dict[str, Field] = {}
+    issuer_read = kept
     singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
     groups = [(name,) for name in singles] + [_SERIE_NUMERO]
     buyer = kept.value("num_doc_adq")
@@ -161,10 +163,16 @@ def best_of_reads(
             read = _best_read(names, kept, others, buyer)
             if read is not kept:
                 taken.update({name: read.fields[name] for name in names})
+                if names == ("ruc_emisor",):
+                    issuer_read = read
                 brings_buyer = names == ("ruc_emisor",) and buyer is None and "num_doc_adq" not in qr_names
                 if brings_buyer and read.value("num_doc_adq") is not None:
                     taken.update({name: read.fields[name] for name in _BUYER if name in read.fields})
     fields = _with_buyer_hints({**kept.fields, **taken}, kept, others, "num_doc_adq" in qr_names)
+    if issuer_read is not kept:
+        fields.pop(ISSUER_NAME, None)
+        if ISSUER_NAME in issuer_read.fields:
+            fields[ISSUER_NAME] = issuer_read.fields[ISSUER_NAME]
     if fields == kept.fields:
         return kept
     return replace(kept, fields=fields)
