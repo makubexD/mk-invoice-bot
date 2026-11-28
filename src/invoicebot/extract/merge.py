@@ -147,19 +147,18 @@ def best_of_reads(
     ``icbper``, ``discounts``, each on its own) comes from the read that gives it at the highest
     confidence among ``kept`` and ``others``; a tie keeps ``kept``'s, then the earlier read's, and a
     missing field scores lower than any confidence. ``serie`` and ``numero`` move together from one read,
-    scored by the
-    lower of their two confidences; a read with only one of them has no pair and never splits one.
-    A field named in ``qr_names`` (the QR reading's fields) is never taken, so the QR value is the
-    one the merge keeps, and the pair is not taken when the QR has either part. A ``ruc_emisor``
-    from another read that equals ``kept``'s buyer ``num_doc_adq`` is skipped, and a ``ruc_emisor``
-    taken from another read brings that read's ``num_doc_adq`` and its ``tipo_doc_adq``, or none (D217),
-    when neither ``kept`` nor the QR has a buyer, so D199 can still swap them. Fields outside ``REQUIRED``,
-    the amounts and the URLs stay ``kept``'s; taken fields replace in place, and with nothing better
-    ``kept`` itself is returned. The buyer hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each
-    taken from their highest-confidence
-    read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
-    neither hint is carried (D213). The issuer name hint (``nombre_emisor``) follows ``ruc_emisor``: it
-    comes from the read the RUC is taken from, and is dropped when that read has none (D216).
+    scored by the lower of their two confidences; a read with only one of them has no pair and never
+    splits one. A field named in ``qr_names`` (the names of the trusted QR fields) is never taken, so the
+    QR value is the one the merge keeps, and the pair is not taken when the QR has either part. A
+    ``ruc_emisor`` from another read that equals ``kept``'s buyer ``num_doc_adq`` is skipped, and a
+    ``ruc_emisor`` taken from another read brings that read's ``num_doc_adq`` and its ``tipo_doc_adq``,
+    or none (D217), when neither ``kept`` nor the QR has a buyer, so D199 can still swap them. Fields
+    outside ``REQUIRED``, the amounts and the URLs stay ``kept``'s; taken fields replace in place, and
+    with nothing better ``kept`` itself is returned. The buyer hints (``num_doc_adq_unchecked``,
+    ``nombre_adq``) are each taken from their highest-confidence read (a tie keeps ``kept``'s) when the
+    result, or the QR, has no ``num_doc_adq``; otherwise neither hint is carried (D213). The issuer name
+    hint (``nombre_emisor``) follows ``ruc_emisor``: it comes from the read the RUC is taken from, and is
+    dropped when that read has none (D216).
     Agreement never confirms a field, but a disagreement is flagged: when the result's ``tipo``,
     ``fecha_emision``, ``total`` or ``serie``/``numero`` pair came from OCR and any read gives it
     another value (``same_value``; a pair compares as one, and only a read with both parts counts),

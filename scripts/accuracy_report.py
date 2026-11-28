@@ -141,11 +141,17 @@ def revisa_counts(reading: Reading | None, expected: Expected, cfg: Config, toda
     """Return this pair's Revisa noise; a missing field counts in neither tally (D216).
 
     A pair's date age is judged against its expected date, so an old golden ticket is not noise (D217).
+
+    Raises:
+        ValueError: The expected ``fecha_emision`` is not an ISO date.
     """
     if reading is None:
         return Revisa()
     emitted = expected.fields.get("fecha_emision")
-    judged_on = today if emitted is None else date.fromisoformat(emitted)
+    try:
+        judged_on = today if emitted is None else date.fromisoformat(emitted)
+    except ValueError:
+        raise ValueError("expected fecha_emision is not an ISO date") from None
     doubtful = set(review_fields(reading, cfg.extraction, judged_on))
     right_but_doubtful = 0
     wrong_but_sure = 0

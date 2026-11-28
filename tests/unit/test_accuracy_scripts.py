@@ -241,3 +241,15 @@ def test_an_old_golden_date_read_at_low_confidence_is_still_doubtful() -> None:
     revisa = accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
 
     assert revisa.right_but_doubtful == 1
+
+
+def test_a_non_iso_expected_date_is_a_named_error_that_echoes_nothing() -> None:
+    """D217: an expected fecha_emision that is not an ISO date raises a fixed ValueError, not date's own."""
+    reading = _reading(fecha_emision=(OLD_DATE, 1.0))
+    expected = Expected(has_qr=False, fields={"fecha_emision": "15/01/2020"})
+
+    with pytest.raises(ValueError, match="expected fecha_emision is not an ISO date") as excinfo:
+        accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
+
+    assert "15/01/2020" not in str(excinfo.value)
+    assert excinfo.value.__cause__ is None

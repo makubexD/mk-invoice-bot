@@ -538,8 +538,9 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
     return MESSAGES[RULE_UNMATCHED].format(buyer_desc=buyer)
 
 
-#: The readers whose text D212 repairs and D213 matches a buyer from: an OCR read or a PDF text layer.
-_INFERRING_SOURCES = frozenset({"ocr", "pdf"})
+#: The readers whose buyer D212 repairs or D213 matches from text: an OCR read or a PDF text layer, or a QR
+#: from a URL host not in ``qr_url_hosts`` (D217).
+_INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 
 def _sighted_buyer(reading: Reading) -> str | None:

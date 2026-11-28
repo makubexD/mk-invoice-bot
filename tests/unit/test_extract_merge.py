@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
 from invoicebot.extract.merge import best_of_reads, merge
+from invoicebot.extract.qr_payload import parse_qr_payload
 
 OCR_CONFIDENCE = 0.7
 DOCUMENT_URL = "https://example.test/invoice"
@@ -672,3 +673,16 @@ def test_merge_adds_an_inferred_qr_field_the_ocr_lacks() -> None:
     merged = merge(_reading({"total": _ocr_field("12.50")}), _reading({"serie": qr_serie}))
 
     assert merged.fields["serie"] == qr_serie
+
+
+def test_merge_inferred_pipe_payload_tipo_does_not_win_a_disagreement() -> None:
+    """D217: a pipe payload `tipo` inferred from the serie leaves a different OCR `tipo` as conflict."""
+    qr = parse_qr_payload("20000000001|XX|F001|123|1.00|2.00|2026-11-13")
+    assert qr is not None
+    assert qr.fields["tipo"].flag == "inferred"
+
+    merged = merge(_reading({"tipo": _ocr_field("03")}), qr)
+
+    assert merged.fields["tipo"] == Field(
+        value="03", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
+    )

@@ -155,3 +155,23 @@ def test_identity_at_mode_0600_loads(config_dir: Path) -> None:
     (config_dir / "identity.txt").chmod(0o600)
 
     assert e2e._load_identity() is not None
+
+
+def test_identity_symlink_is_refused(config_dir: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D217: an identity path that is a symlink is refused, even to a 0600 file."""
+    link = config_dir / "identity-link.txt"
+    link.symlink_to(config_dir / "identity.txt")
+    monkeypatch.setattr(e2e, "IDENTITY_PATH", link)
+
+    with pytest.raises(ValueError, match="must not be a symlink"):
+        e2e._load_identity()
+
+
+def test_identity_that_is_not_a_regular_file_is_refused(
+    config_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D217: an identity path that is a directory is refused."""
+    monkeypatch.setattr(e2e, "IDENTITY_PATH", config_dir)
+
+    with pytest.raises(ValueError, match="must be a regular file"):
+        e2e._load_identity()

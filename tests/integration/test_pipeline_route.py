@@ -813,6 +813,44 @@ async def test_inferred_ocr_buyer_asks_confirmation_at_high_confidence(
     assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
 
 
+async def test_inferred_qr_buyer_asks_confirmation_at_full_confidence(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D217: a buyer from a QR URL host not in qr_url_hosts is inferred, so it asks BR-R04 like an OCR one."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    fields = dict(reading.fields)
+    fields["num_doc_adq"] = _field(OWNER_RUC, source="qr", confidence=0.9, flag="inferred")
+    invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert row == ("CONFIRMING", "BR-R04", OWNER_FLOW)
+    assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
+
+
+async def test_trusted_qr_buyer_routes_without_a_buyer_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D217: a QR buyer that is not inferred routes silently (BR-R01), as before."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    invoice_id = await _routing_invoice(db_pool, profile_id, _reading(await _today(db_pool), buyer=OWNER_RUC))
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert row[0] != "CONFIRMING"
+    assert row[1] == "BR-R01"
+    assert all(rule_id != "BR-R04" for _, rule_id, _ in outbox)
+
+
 #: The owner's padrón name and the RUC read for it, 2 digits off and failing its check digit, as in live #63.
 OWN_NAME = "PERSONA DE EJEMPLO"
 OWNER_HINT = "20000300301"

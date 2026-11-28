@@ -444,3 +444,26 @@ def test_with_url_trust_treats_a_url_without_host_as_untrusted() -> None:
     result = with_url_trust(reading, TRUSTED_HOSTS)
     assert result.fields["serie"].flag == "inferred"
     assert result.fields["serie"].confidence == INFERRED
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        pytest.param("https://x@sy.ecomprobantes.pe/?doc_serie=F001", id="userinfo"),
+        pytest.param("https://evil.com\\@sy.ecomprobantes.pe/?doc_serie=F001", id="backslash"),
+        pytest.param("http://sy.ecomprobantes.pe/?doc_serie=F001", id="plain-http"),
+        pytest.param("https://sy.ecomprobantes.pe:abc/?doc_serie=F001", id="bad-port"),
+    ],
+)
+def test_with_url_trust_marks_an_ambiguous_or_insecure_url_inferred(url: str) -> None:
+    """D217: a listed host is not trusted with credentials, a backslash, a bad port or a non-https scheme."""
+    fields = {"serie": Field(value="F001", source="qr", confidence=FULL, flag=None)}
+    result = with_url_trust(Reading(fields=fields, document_url=url), TRUSTED_HOSTS)
+    assert result.fields["serie"].flag == "inferred"
+    assert result.fields["serie"].confidence == INFERRED
+
+
+def test_with_url_trust_keeps_a_listed_host_with_an_explicit_port() -> None:
+    """D217: a valid port on a listed https host does not make the URL untrusted."""
+    reading = _parsed(f"https://sy.ecomprobantes.pe:443/{TRUST_QUERY}")
+    assert with_url_trust(reading, TRUSTED_HOSTS) is reading
