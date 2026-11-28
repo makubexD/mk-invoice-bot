@@ -386,7 +386,7 @@ async def _edit(
     fields it read and the ones still missing, with the same buttons (BR-E01, D188),
     whichever failure rule it is on.
     """
-    await mark_editing(conn, msg.profile_id, invoice_id)
+    await mark_editing(conn, msg.profile_id, invoice_id, None)
     state, _ = await _invoice_state(conn, invoice_id)
     reading = await load_reading(conn, invoice_id) if state == EXTRACT_FAILED else None
     if state == EXTRACT_FAILED and (reading is None or reading.missing_required()):

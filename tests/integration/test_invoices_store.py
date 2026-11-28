@@ -27,8 +27,10 @@ from invoicebot.store.invoices import (
     InvoiceRef,
     add_file,
     claim_natural_key,
+    clear_editing,
     count_active_jobs,
     create_invoice,
+    editing_field,
     fetch_round_started_within,
     get_file_path,
     get_state,
@@ -42,6 +44,7 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     lock_sunat_rechecks,
+    mark_editing,
     park_stale,
     record_upload_rejection,
     resume_pending_auth,
@@ -1160,3 +1163,53 @@ async def test_list_recent_in_batch_state_keeps_only_batched_invoices_on_that_ba
 
     assert {by_batch[row.id] for row in rows if row.id in by_batch} == listed
     assert failed in {row.id for row in rows}
+
+
+async def test_editing_field_reads_back_the_pinned_field(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a pin that names a field reads back that field."""
+    profile_id = f"profile-{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        invoice_id = await create_invoice(conn, profile_id, CHANNEL)
+        await mark_editing(conn, profile_id, invoice_id, "total")
+        assert await editing_field(conn, invoice_id) == "total"
+
+
+async def test_editing_field_is_none_for_a_plain_pin_or_none(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a plain pin, and an invoice with no pin, name no field."""
+    profile_id = f"profile-{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        pinned = await create_invoice(conn, profile_id, CHANNEL)
+        unpinned = await create_invoice(conn, f"profile-{uuid4().hex}", CHANNEL)
+        await mark_editing(conn, profile_id, pinned, None)
+        assert await editing_field(conn, pinned) is None
+        assert await editing_field(conn, unpinned) is None
+
+
+async def test_pinning_another_invoice_clears_the_field_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, D90: pinning a second invoice of the profile clears the first one's field pin."""
+    profile_id = f"profile-{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        first = await create_invoice(conn, profile_id, CHANNEL)
+        second = await create_invoice(conn, profile_id, CHANNEL)
+        await mark_editing(conn, profile_id, first, "total")
+        await mark_editing(conn, profile_id, second, "fecha_emision")
+        assert await editing_field(conn, first) is None
+        assert await editing_field(conn, second) == "fecha_emision"
+
+
+async def test_clear_editing_clears_a_field_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: clear_editing removes a pin that names a field."""
+    profile_id = f"profile-{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        invoice_id = await create_invoice(conn, profile_id, CHANNEL)
+        await mark_editing(conn, profile_id, invoice_id, "total")
+        await clear_editing(conn, invoice_id)
+        assert await editing_field(conn, invoice_id) is None
