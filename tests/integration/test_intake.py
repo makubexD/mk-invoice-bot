@@ -669,6 +669,37 @@ async def test_edit_reroutes_a_confirming_invoice(
     assert row == (Decimal("10.00"), {"flow": WORK_FLOW})
 
 
+async def test_edit_is_applied_while_a_captcha_ask_is_newest(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D209, D192: total=10.00 typed while a BR-F18 captcha ask is newest is an edit, not an answer."""
+    profile_id = _profile()
+    waiting_id = await _invoice_in(db_pool, profile_id, "WAITING_CAPTCHA", None, rule_id="BR-F18")
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "CONFIRMING",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=waiting_id, rule_id="BR-F18"
+        )
+    msg = _message(profile_id, external_id=_external_id(), text="total=10.00")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        total = await _field(conn, invoice_id, "total")
+        replies = await _replies(conn, profile_id)
+
+    assert total == ("10.00", "user")
+    assert all(rule != "BR-F20_shape" for _, rule in replies)
+
+
 async def test_editar_pin_targets_the_pressed_invoice_then_the_newest_again(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

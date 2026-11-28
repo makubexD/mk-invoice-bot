@@ -37,10 +37,10 @@ async def answer(conn: AsyncConnection[Any], profile_id: str, msg: InboundMessag
 
     Only while that invoice is ``WAITING_CAPTCHA``. A text of one to twelve letters and
     digits is stored; a live ask moves the invoice to ``FETCHING_DOCS`` and queues the
-    fetch step, an expired one gets BR-F19. Any other text gets BR-F20_shape and the
-    invoice keeps waiting. After the timeout's BR-F05 a late answer of letters and digits
-    gets BR-F19 too; any other text is not handled. Returns True when the text was
-    handled. The caller owns the transaction.
+    fetch step, an expired one is taken without a reply (its timeout sends BR-F05). Any
+    other text gets BR-F20_shape and the invoice keeps waiting. After the timeout's BR-F05
+    a late answer of letters and digits gets BR-F19; any other text is not handled.
+    Returns True when the text was handled. The caller owns the transaction.
     """
     question = await outbox.last_question(conn, profile_id, NOT_QUESTIONS)
     if question is None or not msg.text:
@@ -65,11 +65,11 @@ async def _answer_live(conn: AsyncConnection[Any], to: Addressee, invoice_id: in
     if re.fullmatch(CAPTCHA_ANSWER_PATTERN, text) is None:
         await queue_message(conn, to, MESSAGES[RULE_BAD_SHAPE], invoice_id=invoice_id, rule_id=RULE_BAD_SHAPE)
         return True
+    # An expired ask gets no reply here: its timeout job is due and sends BR-F05, so a BR-F19
+    # now would say the chain moved on before it has; a resend after BR-F05 gets BR-F19.
     if await captchas.set_answer(conn, invoice_id, text):
         await set_state(conn, invoice_id, FETCHING_DOCS, rule_id=RULE_ASK, expected=WAITING_CAPTCHA)
         await enqueue(conn, invoice_id, FETCH_STEP)
-    else:
-        await _queue_expired(conn, to, invoice_id)
     return True
 
 

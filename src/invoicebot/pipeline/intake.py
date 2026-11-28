@@ -313,7 +313,8 @@ async def _store_with_overrides(
 
     A text starting with ``/`` is a command and is answered before anything else
     (R-10.1). A text that answers the sender's newest BR-F15 or BR-F02 question is taken
-    by the portal answer, unless it is an edit (R-11.4, D191, D192): it holds
+    by the portal answer, and one answering a captcha ask by the captcha answer, unless it is an edit (R-11.4,
+    D191, D192, D209): it holds
     ``campo=valor`` fields, a known field whose value was rejected, or a
     ``motivo``/``descripcion`` override (D70, D90, D97). An unknown key (an error with no field) is not an
     edit and still reaches the portal answer. Each edit and override is applied
@@ -330,7 +331,7 @@ async def _store_with_overrides(
     edits = parse_edits(msg.text)
     overrides = parse_overrides(msg.text)
     is_edit = bool(edits.fields or overrides) or any(error.field is not None for error in edits.errors)
-    if await answer_captcha(conn, msg.profile_id, msg):
+    if not is_edit and await answer_captcha(conn, msg.profile_id, msg):
         return IntakeResult(status="stored", invoice_id=None)
     pinned = await _answer_pinned_field(conn, msg)
     if pinned is not None:

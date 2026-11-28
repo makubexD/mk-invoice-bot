@@ -72,9 +72,10 @@ async def _ask(
     path = out_dir / CAPTCHA_FILE_NAME
     saved.append(path)
     await page.locator(captcha.image).screenshot(path=path, type="png")
-    data = path.read_bytes()
-    if len(data) > MAX_CAPTCHA_IMAGE_BYTES:
+    # A page can blow the element up to megabytes: check the size before reading it.
+    if path.stat().st_size > MAX_CAPTCHA_IMAGE_BYTES:
         raise TechnicalFailure
+    data = path.read_bytes()
     form = await _read_form(page, portal.submit, captcha.input)
     try:
         return CaptchaChallenge(path=path, size=len(data), sha256=hashlib.sha256(data).hexdigest(), form=form)
@@ -99,5 +100,5 @@ async def _read_form(page: Page, submit: str, captcha_input: str) -> CaptchaForm
             submit_name=name,
             submit_value=value or "",
         )
-    except ValueError:
+    except (ValueError, KeyError, TypeError, IndexError):  # the page's script result is untrusted
         raise TechnicalFailure from None

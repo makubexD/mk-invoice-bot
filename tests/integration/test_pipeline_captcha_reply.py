@@ -18,7 +18,6 @@ from invoicebot.pipeline.captcha_timeout import RULE_ID as RULE_TIMED_OUT
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import FETCH_STEP
-from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store import captchas
 from invoicebot.store.fetch_attempts import list_attempts, record_attempt
 from invoicebot.store.invoices import create_invoice, set_state
@@ -127,19 +126,13 @@ async def test_answer_after_a_shape_nudge_resumes_the_fetch(
     assert (await _facts(db_pool, invoice_id))[:3] == ("FETCHING_DOCS", "AB12", 1)
 
 
-async def test_answer_after_expiry_sends_br_f19(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D209: an answer to an expired ask gets BR-F19 and the state is unchanged."""
+async def test_answer_after_expiry_before_the_timeout_gets_no_reply(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-F19: an answer to an expired ask before its timeout ran gets no reply; the state stays."""
     invoice_id = await _waiting(db_pool, timeout_s=0)
     assert await _answer(db_pool, _text("AB12"))
-    assert await _facts(db_pool, invoice_id) == ("WAITING_CAPTCHA", None, 0, ["BR-F18", "BR-F19"])
-    async with db_pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT payload_json->>'text' FROM outbox WHERE invoice_id = %s ORDER BY id DESC LIMIT 1",
-            (invoice_id,),
-        )
-        row = await cur.fetchone()
-    assert row is not None
-    assert row[0] == MESSAGES["BR-F19"]
+    assert await _facts(db_pool, invoice_id) == ("WAITING_CAPTCHA", None, 0, ["BR-F18"])
 
 
 async def test_answer_when_another_question_is_newest_is_not_handled(
