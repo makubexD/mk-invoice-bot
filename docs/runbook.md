@@ -71,6 +71,28 @@ Use this for a gap issue of kind `PORTAL_MISSING`, or for a new issuer.
    closes and its GitHub issue is commented and closed. If the fetch fails again, the gap goes back to `reported`,
    without a second issue.
 
+### A portal with an image captcha (D209)
+
+The sender reads the captcha; the bot never guesses it. In the portal file:
+
+```yaml
+captcha:
+  image: "img[src*='CaptchaImage.axd']" # the captcha picture
+  input: "#ctl00_bodyContentPlace_txtCaptcha" # the box its text is typed into
+  solver: [user]
+```
+
+1. Find the two selectors in the browser's inspector on the consult form: `image` is the `<img>` (or element) that
+   shows the captcha, `input` the text box beside it. Prefer a stable id or a `src` fragment over a position.
+2. Measure how long the site keeps a captcha valid: open the form, wait, then submit a right answer (the PEBSA spike
+   in `specs/spikes/portal-guide.md` found 180 to 240 s). `retrieval.captcha.ask_user_timeout_s` in `config.yaml` must
+   stay below that, with margin for the replay (150 s for PEBSA). It is one setting for every portal, so the shortest
+   captcha life wins.
+3. What the sender sees: the captcha picture with BR-F18, and a reply with the text resumes the search. A malformed answer
+   gets `BR-F20_shape` and may answer again; a rejected one gets BR-F20 and a new picture, up to `ask_user_tries` asks
+   in the round, after which the chain moves to the next fetcher. No answer within
+   `ask_user_timeout_s` gives BR-F05 and the next fetcher. An answer after that gets BR-F19.
+
 ## 3. Install or replace the Excel template (D86, R-7.10)
 
 Use this for a gap issue of kind `TEMPLATE_INVALID`, or when the reimbursement form changes. The template is the
