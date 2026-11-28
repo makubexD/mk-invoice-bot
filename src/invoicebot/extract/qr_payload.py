@@ -12,6 +12,8 @@ mark them.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
@@ -92,6 +94,47 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
+
+
+def with_url_trust(reading: Reading, hosts: Collection[str]) -> Reading:
+    """Return ``reading``, or a copy with every field marked inferred when its URL is not trusted (D217).
+
+    A reading without a document URL, or one whose URL is ``https``, has no credentials, no backslash
+    and a valid port, and whose host is in ``hosts`` (lower-case names), is returned as is. Any other
+    URL, including an unparseable one or one with no host, caps every field at the inferred
+    confidence and flags it ``"inferred"``; ``document_url`` is kept.
+
+    Args:
+        reading: A reading from :func:`parse_qr_payload`.
+        hosts: Lower-case host names whose URL query is trusted in full.
+
+    Returns:
+        ``reading`` itself when trusted, else a copy with inferred fields.
+    """
+    if reading.document_url is None or _is_trusted_url(reading.document_url, hosts):
+        return reading
+    fields = {
+        name: replace(field, confidence=min(field.confidence, INFERRED_CONFIDENCE), flag="inferred")
+        for name, field in reading.fields.items()
+    }
+    return replace(reading, fields=fields)
+
+
+def _is_trusted_url(url: str, hosts: Collection[str]) -> bool:
+    """Return whether ``url`` is a plain ``https`` URL on one of ``hosts`` (D217).
+
+    A backslash, a username or password, or an unusable port makes the host ambiguous between
+    parsers, so such a URL is never trusted.
+    """
+    if "\\" in url:
+        return False
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises ValueError for a bad port
+    except ValueError:
+        return False
+    no_credentials = parts.username is None and parts.password is None
+    return parts.scheme == "https" and no_credentials and parts.hostname in hosts
 
 
 def _url_query_fields(url: str) -> dict[str, Field]:

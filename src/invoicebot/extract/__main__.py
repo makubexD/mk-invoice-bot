@@ -54,6 +54,7 @@ from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
 from invoicebot.extract.qr import QrHit, read_invoice_qr
+from invoicebot.extract.qr_payload import with_url_trust
 from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, read_url_strip
 
 #: Exit code for a bad invocation or an unreadable rules file; the handler retries these (R-9.4).
@@ -225,14 +226,14 @@ def _read_photo(
     except MemoryError:
         # OCR ran out of memory: keep any QR reading, as when OCR does not run (BR-E01).
         text, ocr_reading = None, None
-    qr_reading = None if hit is None else hit.reading
+    qr_reading = None if hit is None else with_url_trust(hit.reading, rules.qr_url_hosts)
     text, ocr_reading, source = _retries(
         _candidates(gray, straight),
         partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules),
         started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S,
         (text, ocr_reading, straight),
         qr_reading,
-        review_threshold,
+        partial(_needs_retry, qr=qr_reading, threshold=review_threshold, rates=igv_rates),
     )
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
@@ -248,15 +249,22 @@ def _missing_count(ocr: Reading | None, qr: Reading | None) -> int:
     return len(merge(ocr, qr).missing_required())
 
 
-def _doubtful_count(reading: Reading | None, qr: Reading | None, threshold: float) -> int:
-    """Return how many required fields of ``reading`` outside ``qr`` are below ``threshold`` (D216).
+def _trusted_qr_names(qr: Reading | None) -> frozenset[str]:
+    """Return the names of the QR fields that decide their value, those not flagged inferred (D217)."""
+    if qr is None:
+        return frozenset()
+    return frozenset(name for name, field in qr.fields.items() if field.flag != "inferred")
 
-    A field the QR reading gives is never doubtful, whatever its OCR confidence; a field the
+
+def _doubtful_count(reading: Reading | None, qr: Reading | None, threshold: float) -> int:
+    """Return how many required fields of ``reading`` outside the trusted QR ones are doubtful (D216).
+
+    A field a trusted QR field gives is never doubtful, whatever its OCR confidence; a field the
     reading lacks is missing, not doubtful.
     """
     if reading is None:
         return 0
-    qr_names = frozenset() if qr is None else frozenset(qr.fields)
+    qr_names = _trusted_qr_names(qr)
     return sum(
         1
         for name in REQUIRED
@@ -353,12 +361,12 @@ def _retries(
     deadline: float,
     first: tuple[OcrText | None, Reading | None, np.ndarray],
     qr_reading: Reading | None,
-    threshold: float,
+    needs_retry: Callable[[Reading | None], bool],
 ) -> tuple[OcrText | None, Reading | None, np.ndarray]:
     """Return the best of ``first`` and the ``candidates`` reads, with the deskewed image it came from (D216).
 
     While the filled reading, merged with ``qr_reading``, misses a required field or holds one
-    outside the QR's fields with a confidence below ``threshold`` (D216), the candidates run in
+    outside the QR's trusted fields below the review threshold once corroborated (D217), the candidates run in
     order, each only with at least ``MIN_RETRY_S`` left before ``deadline`` (the retry budget's
     end, which keeps ``STRIP_TIMEOUT_S`` for the strip re-read that follows) and with only that
     time. The best has the fewest missing required fields once merged with ``qr_reading``, a tie
@@ -371,9 +379,7 @@ def _retries(
     reads = [] if first[1] is None else [first[1]]
     # Time is checked before a candidate is built, so a skipped crop is never made, and again after,
     # so the time the build took is not handed to the read.
-    while _needs_retry(_filled(best[1], reads, qr_reading), qr_reading, threshold) and (
-        _left(deadline) >= MIN_RETRY_S
-    ):
+    while needs_retry(_filled(best[1], reads, qr_reading)) and _left(deadline) >= MIN_RETRY_S:
         candidate = next(candidates, None)
         left = _left(deadline)
         if candidate is None or left < MIN_RETRY_S:
@@ -388,20 +394,22 @@ def _retries(
     return best[0], _filled(best[1], reads, qr_reading), best[2]
 
 
-def _needs_retry(filled: Reading | None, qr: Reading | None, threshold: float) -> bool:
-    """Return whether ``filled`` still misses a required field or holds a doubtful one (D198, D216)."""
-    return _missing_count(filled, qr) > 0 or _doubtful_count(filled, qr, threshold) > 0
+def _needs_retry(
+    filled: Reading | None, *, qr: Reading | None, threshold: float, rates: Sequence[Decimal]
+) -> bool:
+    """Return whether ``filled`` misses a field or has one below the review threshold once corroborated."""
+    judged = None if filled is None else corroborate(merge(filled, qr), rates)
+    return _missing_count(filled, qr) > 0 or _doubtful_count(judged, qr, threshold) > 0
 
 
 def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> Reading | None:
-    """Return ``best`` with each field ``qr`` lacks taken from its best pass in ``reads`` (D200, D212).
+    """Return ``best`` with each field no trusted ``qr`` field gives taken from its best read (D200, D212).
 
     With no ``best`` there is nothing to improve and ``None`` is returned.
     """
     if best is None:
         return None
-    qr_names = frozenset() if qr is None else frozenset(qr.fields)
-    return best_of_reads(best, [read for read in reads if read is not best], qr_names)
+    return best_of_reads(best, [read for read in reads if read is not best], _trusted_qr_names(qr))
 
 
 def _with_url_strip(
@@ -443,7 +451,7 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
         hit = read_invoice_qr(gray)
     except (ValueError, cv2.error):
         return _unreadable(ocr=False)
-    qr_reading = None if hit is None else hit.reading
+    qr_reading = None if hit is None else with_url_trust(hit.reading, options.rules.qr_url_hosts)
     if _non_space_chars(layer) >= options.pdf_min_text_chars:
         reading = corroborate(merge(_pdf_reading(layer, options.rules), qr_reading), options.igv_rates)
         return _payload(reading, hit, ocr_ran=False)

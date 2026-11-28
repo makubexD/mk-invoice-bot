@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
 from invoicebot.extract.merge import best_of_reads, merge
+from invoicebot.extract.qr_payload import parse_qr_payload
 
 OCR_CONFIDENCE = 0.7
 DOCUMENT_URL = "https://example.test/invoice"
@@ -520,6 +521,20 @@ def test_best_of_reads_issuer_from_another_pass_brings_its_buyer_document_type()
     assert best_of_reads(kept, [other]).value("tipo_doc_adq") == "6"
 
 
+def test_best_of_reads_brought_buyer_without_a_type_drops_the_kept_type() -> None:
+    """D217: a brought `num_doc_adq` without `tipo_doc_adq` leaves no `tipo_doc_adq` from `kept`.
+
+    The both-parts case is covered by the D212 test above.
+    """
+    kept = _reading(
+        {"ruc_emisor": _ocr_field(OTHER_RUC, 0.2, flag="inferred"), "tipo_doc_adq": _ocr_field("6")}
+    )
+    other = _reading({"ruc_emisor": _ocr_field("20000000028", 0.95), "num_doc_adq": _ocr_field(BUYER_RUC)})
+    result = best_of_reads(kept, [other])
+    assert result.value("num_doc_adq") == BUYER_RUC
+    assert "tipo_doc_adq" not in result.fields
+
+
 def test_best_of_reads_issuer_hint_moves_with_taken_ruc() -> None:
     """D216: `ruc_emisor` taken from a read brings that read's `nombre_emisor` over a kept without a RUC."""
     kept = _reading({"nombre_emisor": _ocr_field("OLD SAC")})
@@ -622,3 +637,52 @@ def test_best_of_reads_inferred_field_keeps_inferred_flag() -> None:
     result = best_of_reads(kept, [other])
 
     assert result.fields["tipo"].flag == "inferred"
+
+
+def test_merge_inferred_qr_serie_does_not_win_a_disagreement() -> None:
+    """D217: an inferred QR `serie` F002 against OCR F001 leaves the OCR value flagged conflict."""
+    merged = merge(
+        _reading({"serie": _ocr_field("F001")}), _reading({"serie": _qr_field("F002", flag="inferred")})
+    )
+
+    assert merged.fields["serie"] == Field(
+        value="F001", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
+    )
+
+
+def test_merge_non_inferred_qr_serie_still_wins_a_disagreement() -> None:
+    """D217: a non-inferred QR `serie` F002 against OCR F001 still replaces the OCR value."""
+    merged = merge(_reading({"serie": _ocr_field("F001")}), _reading({"serie": _qr_field("F002")}))
+
+    assert merged.fields["serie"] == _qr_field("F002")
+
+
+def test_merge_inferred_qr_total_equal_to_ocr_confirms_it() -> None:
+    """D217: an inferred QR `total` equal to the OCR one confirms it at full confidence, no flag."""
+    merged = merge(
+        _reading({"total": _ocr_field("12.50")}), _reading({"total": _qr_field("12.5", flag="inferred")})
+    )
+
+    assert merged.fields["total"] == Field(value="12.50", source="ocr", confidence=FULL_CONFIDENCE, flag=None)
+
+
+def test_merge_adds_an_inferred_qr_field_the_ocr_lacks() -> None:
+    """D217: an inferred QR field the OCR does not have is added as given."""
+    qr_serie = _qr_field("F002", flag="inferred")
+
+    merged = merge(_reading({"total": _ocr_field("12.50")}), _reading({"serie": qr_serie}))
+
+    assert merged.fields["serie"] == qr_serie
+
+
+def test_merge_inferred_pipe_payload_tipo_does_not_win_a_disagreement() -> None:
+    """D217: a pipe payload `tipo` inferred from the serie leaves a different OCR `tipo` as conflict."""
+    qr = parse_qr_payload("20000000001|XX|F001|123|1.00|2.00|2026-11-13")
+    assert qr is not None
+    assert qr.fields["tipo"].flag == "inferred"
+
+    merged = merge(_reading({"tipo": _ocr_field("03")}), qr)
+
+    assert merged.fields["tipo"] == Field(
+        value="03", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
+    )

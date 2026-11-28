@@ -129,3 +129,30 @@ them and printed 6 where the summary shows 3. The live check passes, so the imag
 
 The finish review moved the hint stripping into `extract/fields.py`, and the report now uses it too. Rerun on the same
 set: `right-but-doubtful 8, wrong-but-sure 0, largest 3`, the same as #65's stored Revisa.
+
+## 9t9 follow-ups (D217)
+
+Date: 2026-11-28. Branch `feat/ocr-followups`. `scripts/accuracy_report.py` on the same private golden set (8 pairs)
+and padrón, before step 3 and after step 8. The two runs print the same lines:
+
+```text
+accuracy report: 8 pair(s), 2026-11-28
+qr rate: 75.0%
+ocr-only required-field rate: 0.0%
+per-field rates:
+  base: 25.0% (2/8)
+  fecha_emision: 100.0% (8/8)
+  igv: 100.0% (8/8)
+  num_doc_adq: 75.0% (6/8)
+  numero: 100.0% (8/8)
+  ruc_emisor: 100.0% (8/8)
+  serie: 100.0% (8/8)
+  tipo: 100.0% (8/8)
+  total: 100.0% (8/8)
+revisa: right-but-doubtful 8, wrong-but-sure 0, largest 3
+pass: no
+```
+
+No field rate moved, wrong-but-sure stays 0 and right-but-doubtful stays 8, so the golden set's QR readings come from
+a pipe payload or a listed host, and none of its 8 right-but-doubtful fields was date-age noise. `pass: no` is still
+only the R-2.9 OCR-only gate (the set has no OCR-only member).

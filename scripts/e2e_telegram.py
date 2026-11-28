@@ -17,7 +17,9 @@ from __future__ import annotations
 import argparse
 import asyncio
 import contextlib
+import errno
 import os
+import stat
 import sys
 import tempfile
 import time
@@ -35,6 +37,7 @@ IDENTITY_PATH = CONFIG_DIR / "identity.txt"
 DEFAULT_WAIT = 60.0
 DEFAULT_IDLE = 10.0
 RECENT_MESSAGES = 20
+GROUP_OTHER_BITS = 0o077
 
 
 @dataclass(frozen=True)
@@ -94,8 +97,35 @@ def _required_text(data: Mapping[str, object], key: str) -> str:
     return value
 
 
+def _identity_text() -> str:
+    """Return the identity file's text, refusing a symlink or a file that is not the owner's alone.
+
+    The file is opened once and every check runs on that descriptor, so the file checked is the
+    file read. The messages name no path or value.
+    """
+    try:
+        descriptor = os.open(IDENTITY_PATH, os.O_RDONLY | os.O_NOFOLLOW)
+    except OSError as error:
+        if error.errno == errno.ELOOP:
+            raise ValueError("the identity file must not be a symlink") from None
+        raise
+    try:
+        status = os.fstat(descriptor)
+        if not stat.S_ISREG(status.st_mode):
+            raise ValueError("the identity file must be a regular file")
+        if status.st_uid != os.getuid():
+            raise ValueError("the identity file must be owned by the current user")
+        if status.st_mode & GROUP_OTHER_BITS:
+            raise ValueError("the identity file must be readable only by its owner (chmod 600)")
+    except ValueError:
+        os.close(descriptor)
+        raise
+    with os.fdopen(descriptor, encoding="utf-8") as handle:
+        return handle.read()
+
+
 def _load_identity() -> Any:
-    for line in IDENTITY_PATH.read_text(encoding="utf-8").splitlines():
+    for line in _identity_text().splitlines():
         candidate = line.strip()
         if candidate and not candidate.startswith("#"):
             try:

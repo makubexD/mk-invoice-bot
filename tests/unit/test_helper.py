@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Callable
 from decimal import Decimal
+from functools import partial
 from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
@@ -15,7 +17,7 @@ import pytest
 
 from invoicebot.config.models import Ocr
 from invoicebot.extract import __main__ as helper
-from invoicebot.extract.fields import REQUIRED, Field, Reading
+from invoicebot.extract.fields import REQUIRED, Field, Flag, Reading
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import OcrReading
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
@@ -638,3 +640,180 @@ def test_photo_retry_read_that_runs_out_of_memory_is_skipped(
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert reads == 3
     assert [image.shape for image, _ in spy.calls] == [CANVAS, UPSCALED]
+
+
+DOUBTFUL = THRESHOLD - 0.1
+
+
+def _amounts_reading(igv: str, *, without: str | None = None) -> Reading:
+    """Return a reading with the amount trio at DOUBTFUL and the rest at 1.0, minus ``without``."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    for name, value in (("total", "118.00"), ("base", "100.00"), ("igv", igv)):
+        fields[name] = Field(value=value, source="ocr", confidence=DOUBTFUL)
+    if without is not None:
+        del fields[without]
+    return _reading_with(fields)
+
+
+def _run_retries(first: Reading, qr: Reading | None, candidate: Reading | None) -> tuple[int, Reading | None]:
+    """Run `_retries` on ``first`` and ``qr``; return the candidate reads made and the reading kept.
+
+    Each candidate read gives ``candidate`` (or nothing when it is ``None``).
+    """
+    calls: list[float] = []
+
+    def read_image(
+        _image: np.ndarray, left: float, _psm: int | None
+    ) -> tuple[OcrText | None, Reading | None]:
+        calls.append(left)
+        return (None, None) if candidate is None else (OCR_TEXT, candidate)
+
+    image = np.full(CANVAS, WHITE, dtype=np.uint8)
+    candidates = iter([(image, image, None)] * 3)
+    _text, kept, _image = helper._retries(
+        candidates,
+        read_image,
+        time.monotonic() + 100,
+        (OCR_TEXT, first, image),
+        qr,
+        partial(helper._needs_retry, qr=qr, threshold=THRESHOLD, rates=RATES),
+    )
+    return len(calls), kept
+
+
+def _retry_calls(first: Reading) -> int:
+    """Run `_retries` on ``first`` with no QR and return how many candidate reads it made."""
+    return _run_retries(first, None, None)[0]
+
+
+def test_retries_amounts_corroborated_by_the_rate_run_no_candidate_read() -> None:
+    """D217: total, base and igv below the threshold but agreeing at 18% are confirmed, so no retry runs."""
+    assert _retry_calls(_amounts_reading("18.00")) == 0
+
+
+def test_retries_amounts_that_disagree_still_run_a_candidate_read() -> None:
+    """D217: the same amounts with an igv that does not agree stay doubtful, so a retry runs."""
+    assert _retry_calls(_amounts_reading("17.00")) >= 1
+
+
+def test_retries_first_read_missing_a_required_field_runs_a_candidate_read() -> None:
+    """D217: a first read missing ruc_emisor still retries, whatever the corroboration."""
+    assert _retry_calls(_amounts_reading("18.00", without="ruc_emisor")) >= 1
+
+
+QR_TOTAL = "46.50"
+OCR_TOTAL = "45.50"
+
+
+def _qr_total(confidence: float, flag: Flag | None) -> Reading:
+    """Return a QR reading whose only field is ``total`` 46.50."""
+    field = Field(value=QR_TOTAL, source="qr", confidence=confidence, flag=flag)
+    return _reading_with({"total": field})
+
+
+def _ocr_with_total(value: str, confidence: float) -> Reading:
+    """Return an OCR reading with every required field at 1.0 and ``total`` as given."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    fields["total"] = Field(value=value, source="ocr", confidence=confidence)
+    return _reading_with(fields)
+
+
+def test_retries_total_the_inferred_qr_disagrees_on_is_retried_and_the_better_read_wins() -> None:
+    """D217: an inferred QR total does not decide the field: a doubtful OCR total is retried and replaced."""
+    candidate = _ocr_with_total(QR_TOTAL, 0.95)
+
+    calls, kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _qr_total(0.9, "inferred"), candidate)
+
+    assert calls == 1
+    assert kept is not None
+    assert kept.fields["total"].value == QR_TOTAL
+
+
+def test_retries_total_the_trusted_qr_gives_runs_no_candidate_read() -> None:
+    """D217: a QR total that is not inferred decides the field, so a doubtful OCR total triggers no retry."""
+    candidate = _ocr_with_total(QR_TOTAL, 0.95)
+
+    calls, _kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _qr_total(1.0, None), candidate)
+
+    assert calls == 0
+
+
+def test_retries_amounts_a_trusted_qr_total_confirms_run_no_candidate_read() -> None:
+    """D217: a trusted QR total of 118.00 decides total; base and igv agree at 18%, so no retry."""
+    first = _amounts_reading("18.00")
+    qr = Reading(fields={"total": Field(value="118.00", source="qr", confidence=1.0)}, document_url=None)
+
+    calls, _kept = _run_retries(first, qr, _amounts_reading("18.00"))
+
+    assert calls == 0
+
+
+QR_URL_PATH = "/consulta?doc_serie=F001"
+OCR_SERIE = "F002"
+QR_SERIE = "F001"
+
+
+def _qr_hit_on(host: str) -> Any:
+    """Return a QR hit whose reading gives serie F001 and a document URL on ``host``."""
+    reading = Reading(
+        fields={"serie": Field(value=QR_SERIE, source="qr", confidence=1.0)},
+        document_url=f"https://{host}{QR_URL_PATH}",
+    )
+    return helper.QrHit(reading=reading, variant="original", decoder="zxing")
+
+
+def _text_reading(source: str) -> Reading:
+    """Return a reading with every required field at 0.9, ``serie`` F002, as read by ``source``."""
+    fields = {name: Field(value="x", source=source, confidence=0.9) for name in REQUIRED}
+    fields["serie"] = Field(value=OCR_SERIE, source=source, confidence=0.9)
+    return _reading_with(fields)
+
+
+URL_TRUST_CASES = [
+    pytest.param("example.com", OCR_SERIE, "conflict", id="unlisted-host-keeps-the-text"),
+    pytest.param("sy.ecomprobantes.pe", QR_SERIE, None, id="listed-host-wins"),
+]
+
+
+@pytest.mark.parametrize(("host", "value", "flag"), URL_TRUST_CASES)
+def test_photo_qr_url_host_decides_whether_the_qr_beats_the_ocr(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, host: str, value: str, flag: str | None
+) -> None:
+    """D217: a QR URL on a host outside qr_url_hosts never overrides a different OCR value."""
+    _fake_ocr(monkeypatch, _text_reading("ocr"))
+    monkeypatch.setattr(helper, "read_url_strip", lambda *_args: None)
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    serie = payload["reading"]["fields"]["serie"]
+    assert (serie["value"], serie["flag"]) == (value, flag)
+
+
+@pytest.mark.parametrize(("host", "value", "flag"), URL_TRUST_CASES)
+def test_pdf_qr_url_host_decides_whether_the_qr_beats_the_text_layer(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, host: str, value: str, flag: str | None
+) -> None:
+    """D217: a QR URL on a host outside qr_url_hosts never overrides a different PDF text value."""
+    options = helper._Options(
+        max_px=MAX_PX,
+        max_bytes=1,
+        ocr=OCR_CONFIG,
+        rules=rules,
+        review_threshold=THRESHOLD,
+        igv_rates=RATES,
+        kind="pdf",
+        max_pdf_pages=1,
+        pdf_min_text_chars=1,
+    )
+    monkeypatch.setattr(helper, "page_text", lambda _document: "layer text")
+    monkeypatch.setattr(helper, "render_gray", lambda _document, _max_px: np.full(CANVAS, WHITE, np.uint8))
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+    monkeypatch.setattr(helper, "_pdf_reading", lambda _layer, _rules: _text_reading("pdf"))
+
+    payload = helper._pdf_payload(object(), options)
+
+    serie = payload["reading"]["fields"]["serie"]
+    assert (serie["value"], serie["flag"]) == (value, flag)
