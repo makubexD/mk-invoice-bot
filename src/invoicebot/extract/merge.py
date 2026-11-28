@@ -122,8 +122,10 @@ _SERIE_NUMERO = ("serie", "numero")
 
 #: The buyer hints, carried only without a buyer RUC (D213).
 _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
+#: The buyer's document type, dropped with a brought buyer that has none (D217).
+_BUYER_TYPE = "tipo_doc_adq"
 #: A buyer moves with its document type, so a rule on ``tipo_doc_adq`` still sees it.
-_BUYER = ("num_doc_adq", "tipo_doc_adq")
+_BUYER = ("num_doc_adq", _BUYER_TYPE)
 
 #: The fields whose disagreement between passes is flagged; a pair is compared as one (D216).
 _DISAGREEMENT_GROUPS = (("tipo",), ("fecha_emision",), ("total",), _SERIE_NUMERO)
@@ -150,10 +152,11 @@ def best_of_reads(
     A field named in ``qr_names`` (the QR reading's fields) is never taken, so the QR value is the
     one the merge keeps, and the pair is not taken when the QR has either part. A ``ruc_emisor``
     from another read that equals ``kept``'s buyer ``num_doc_adq`` is skipped, and a ``ruc_emisor``
-    taken from another read brings that read's ``num_doc_adq`` when neither ``kept`` nor the QR has
-    a buyer, so D199 can still swap them. Fields outside ``REQUIRED``, the amounts and the URLs stay
-    ``kept``'s; taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
-    hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each taken from their highest-confidence
+    taken from another read brings that read's ``num_doc_adq`` and its ``tipo_doc_adq``, or none (D217),
+    when neither ``kept`` nor the QR has a buyer, so D199 can still swap them. Fields outside ``REQUIRED``,
+    the amounts and the URLs stay ``kept``'s; taken fields replace in place, and with nothing better
+    ``kept`` itself is returned. The buyer hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each
+    taken from their highest-confidence
     read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
     neither hint is carried (D213). The issuer name hint (``nombre_emisor``) follows ``ruc_emisor``: it
     comes from the read the RUC is taken from, and is dropped when that read has none (D216).
@@ -164,6 +167,7 @@ def best_of_reads(
     ``qr_names`` and ``ruc_emisor`` (the padron confirms it, D212) are never flagged (D216).
     """
     taken: dict[str, Field] = {}
+    dropped: set[str] = set()
     issuer_read = kept
     singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
     groups = [(name,) for name in singles] + [_SERIE_NUMERO]
@@ -178,7 +182,10 @@ def best_of_reads(
                 brings_buyer = names == ("ruc_emisor",) and buyer is None and "num_doc_adq" not in qr_names
                 if brings_buyer and read.value("num_doc_adq") is not None:
                     taken.update({name: read.fields[name] for name in _BUYER if name in read.fields})
-    fields = _with_buyer_hints({**kept.fields, **taken}, kept, others, "num_doc_adq" in qr_names)
+                    if _BUYER_TYPE not in read.fields:
+                        dropped.add(_BUYER_TYPE)
+    fields = {name: field for name, field in {**kept.fields, **taken}.items() if name not in dropped}
+    fields = _with_buyer_hints(fields, kept, others, "num_doc_adq" in qr_names)
     fields = _flag_disagreements(fields, [kept, *others], qr_names)
     if issuer_read is not kept:
         fields.pop(ISSUER_NAME, None)

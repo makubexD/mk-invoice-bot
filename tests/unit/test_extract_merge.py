@@ -520,6 +520,20 @@ def test_best_of_reads_issuer_from_another_pass_brings_its_buyer_document_type()
     assert best_of_reads(kept, [other]).value("tipo_doc_adq") == "6"
 
 
+def test_best_of_reads_brought_buyer_without_a_type_drops_the_kept_type() -> None:
+    """D217: a brought `num_doc_adq` without `tipo_doc_adq` leaves no `tipo_doc_adq` from `kept`.
+
+    The both-parts case is covered by the D212 test above.
+    """
+    kept = _reading(
+        {"ruc_emisor": _ocr_field(OTHER_RUC, 0.2, flag="inferred"), "tipo_doc_adq": _ocr_field("6")}
+    )
+    other = _reading({"ruc_emisor": _ocr_field("20000000028", 0.95), "num_doc_adq": _ocr_field(BUYER_RUC)})
+    result = best_of_reads(kept, [other])
+    assert result.value("num_doc_adq") == BUYER_RUC
+    assert "tipo_doc_adq" not in result.fields
+
+
 def test_best_of_reads_issuer_hint_moves_with_taken_ruc() -> None:
     """D216: `ruc_emisor` taken from a read brings that read's `nombre_emisor` over a kept without a RUC."""
     kept = _reading({"nombre_emisor": _ocr_field("OLD SAC")})
