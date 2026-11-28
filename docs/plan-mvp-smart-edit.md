@@ -61,8 +61,8 @@ Files: `specs/05-open-questions.md`, `specs/02-requirements.md`, `specs/06-busin
     value (D215).
 - `specs/06-business-rules.md`:
   - BR-E09 row. Condition: "A field button was pressed (D215)". State: `—`. Text:
-    `✏️ Comprobante #{id}: ¿{field_desc}? Leí {value}. Si está bien, tócalo; si no, envíame el valor correcto.`
-    with the likely values as buttons. Add a sub-row `BR-E09_ok`: `✅ {field_desc} confirmado.`
+    `✏️ Comprobante #{id}: leí {field_desc} {value}. Si está bien, toca ✅; si no, escríbeme el valor correcto.`
+    with the likely values as buttons. Add a sub-row `BR-E09_ok`: `✅ Listo, queda confirmado: {fields_desc}.`
   - BR-R04 condition: also "not an own buyer matched at ≥ 0.9 (D215)".
   - Summary line 7: `⚠️ Revisa: {fields_values_desc}`. Rewrite the buttons paragraph for the field buttons, and
     line 111's BR-F13 sentence to "once per invoice (D215)".
@@ -231,7 +231,7 @@ Files: `src/invoicebot/pipeline/edits.py`, `tests/integration/test_intake.py`.
 - In `apply_fields`, when every field's value equals the stored reading's value:
   - save them as `Field(value, "user", FULL_CONFIDENCE)`;
   - `clear_editing`;
-  - reply `BR-E09_ok` per field (one message, lines joined);
+  - reply `BR-E09_ok` once, with `fields_desc` of the confirmed fields;
   - do not drop answers, change state or enqueue.
 - Tests (`D215`):
   - (a) `total=<same value>` in `FETCHING_DOCS` saves source `user`, keeps the state and answers, enqueues nothing,
