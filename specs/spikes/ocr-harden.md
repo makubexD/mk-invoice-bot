@@ -128,3 +128,35 @@ interactively; reach the printed site even when the store has no portal entry, a
   live buttons; [✏️ Corregir] and [✏️ Lo escribo] can both be open with no sign which one a text answers.
 - **Spec drift**: BR-E09 (`06`) and R-2.x (`02`, line 75) still say a required field below `review_threshold` goes to
   `CONFIRMING`; since D80, D126 and D189 the code lists it under `⚠️ Revisa` and the invoice goes on.
+
+## Live check of smart-edit (D215, step 15)
+
+Image `212a8ea6bced`; rollback tag `live-2026-11-28-pre-smart-edit`. The owner resent #62's photo as #63; the field
+steps ran through Telegram Web driven by Claude in Chrome. No QR decoded; OCR only.
+
+| #   | check                                    | result                                                                                                                     |
+| --- | ---------------------------------------- | -------------------------------------------------------------------------------------------------------------------------- |
+| a   | own buyer routes without BR-R04          | fail, by threshold: the read name scored 0.867 against the padrón name, under `MIN_OWN_BUYER_NAME_RATIO` 0.9; BR-R04 asked |
+| b   | `⚠️ Revisa` shows the values             | pass: six fields, each with its value; after [Sí] the buyer is no longer listed under Revisa or Deducido                   |
+| c   | tap a field, then correct one            | pass: [✏️ número] sent BR-E09 with `✅ 2890`; `numero=2830` re-routed and found #62 (BR-E04, #63 cancelled)                |
+| d   | one BR-F13                               | pass: one BR-F13 summary in the outbox after the fetch round                                                               |
+| e   | BR-F13 buttons BR-S02 while a field asks | fail: [📎] answered while `numero` was pinned, because `handle_press` clears the pin before `send_pdf` checks it           |
+
+No rollback: (a) is the OCR read, not the smart-edit code, and (e) is fixed in the finish review. The stale `✅ 2890`
+after (e) answered BR-S02 as a callback toast.
+
+Diagnosis of #63 by re-running the helper on the photo (aggregates; the next phase, `ocr-poor`, takes them up):
+
+- **QR**: detected in every variant, never decoded (about 4 px a module, glare and shadow; zxing checksum error). More
+  than 200 decoder and preprocessing combinations, the WeChat detector included, read nothing; a fitted-grid sampler
+  read it once in 450 tries. Its payload is a URL whose query names type, serie, número, date, buyer and total, and
+  `parse_qr_payload` keeps only the URL.
+- **Retries stop early**: `_retries` stops once no required field is missing; the crop pass that reads número right
+  (0.61) never ran.
+- **Amount labels**: Tesseract reads `IGV` as `TGV` and `OP. GRAVADA` as `DP. GRAVADA`, so IGV is never found and the
+  totals check passes without checking.
+- **Nothing confirms a field**: base + IGV = total, the SUB TOTAL, card and amount-in-words lines, the serie letter
+  against the header, and the issuer's check digit with its padrón name all agree on this ticket and none lowers
+  Revisa, which would drop from eight fields to two.
+- **Own buyer**: 485 valid RUCs lie within two digits of the read; the owner scores 0.867 and the best other 0.381. A
+  margin over that neighbour set, or an exact valid read of `owner.ruc`, replaces the fixed 0.9.
