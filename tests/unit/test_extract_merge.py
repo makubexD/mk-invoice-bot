@@ -234,12 +234,12 @@ def test_best_of_reads_takes_absent_required_field() -> None:
 
 
 def test_best_of_reads_keeps_present_field_and_returns_kept() -> None:
-    """D200: `kept` has `total` 49.90 and `others[0]` has 12.50: `kept` is returned itself."""
+    """D200: `kept` has `total` 49.90 and `others[0]` has 12.50: `kept`'s stays, conflict (D216)."""
     kept = _reading({"total": _ocr_field("49.90")})
 
     result = best_of_reads(kept, [_reading({"total": _ocr_field("12.50")})])
 
-    assert result is kept
+    assert result.fields == {"total": _ocr_field("49.90", flag="conflict")}
     assert result.fields["total"].value == "49.90"
 
 
@@ -392,12 +392,12 @@ def test_best_of_reads_takes_a_better_field_over_a_present_one() -> None:
 
 
 def test_best_of_reads_tie_keeps_kept() -> None:
-    """D212: equal confidence keeps `kept`'s field and returns `kept` itself."""
+    """D212: equal confidence keeps `kept`'s value, flagged conflict since the reads differ (D216)."""
     kept = _reading({"total": _ocr_field("49.90", 0.7)})
 
     result = best_of_reads(kept, [_reading({"total": _ocr_field("12.50", 0.7)})])
 
-    assert result is kept
+    assert result.fields == {"total": _ocr_field("49.90", 0.7, flag="conflict")}
 
 
 def test_best_of_reads_tie_between_others_takes_the_earlier() -> None:
@@ -420,11 +420,14 @@ def test_best_of_reads_does_not_split_a_pair_for_a_lone_numero() -> None:
 
 
 def test_best_of_reads_pair_is_scored_by_its_lower_confidence() -> None:
-    """D212: `others[0]` pair scores 0.4 (its lower part), below `kept`'s 0.5: `kept` stays."""
+    """D212: `others[0]` pair scores 0.4, below `kept`'s 0.5: `kept`'s stays, conflict (D216)."""
     kept = _reading({"serie": _ocr_field("F001", 0.5), "numero": _ocr_field("15", 0.5)})
     other = _reading({"serie": _ocr_field("F002", 0.99), "numero": _ocr_field("16", 0.4)})
 
-    assert best_of_reads(kept, [other]) is kept
+    assert best_of_reads(kept, [other]).fields == {
+        "serie": _ocr_field("F001", 0.5, flag="conflict"),
+        "numero": _ocr_field("15", 0.5, flag="conflict"),
+    }
 
 
 def test_best_of_reads_never_takes_a_qr_field_at_higher_confidence() -> None:
@@ -547,3 +550,75 @@ def test_best_of_reads_issuer_hint_stays_when_ruc_stays_kept() -> None:
     merged = best_of_reads(kept, [other])
 
     assert merged is kept
+
+
+def test_best_of_reads_different_dates_flag_conflict() -> None:
+    """D216: two OCR reads with different `fecha_emision` leave the result's date flagged conflict."""
+    kept = _reading({"fecha_emision": _ocr_field("2026-02-22")})
+    other = _reading({"fecha_emision": _ocr_field("2026-02-23", confidence=0.5)})
+
+    result = best_of_reads(kept, [other])
+
+    assert result.fields["fecha_emision"] == Field(
+        value="2026-02-22", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
+    )
+
+
+def test_best_of_reads_different_serie_same_numero_flags_both_pair_fields() -> None:
+    """D216: reads with the same `numero` but different `serie` flag both pair fields conflict."""
+    kept = _reading({"serie": _ocr_field("E001"), "numero": _ocr_field("123")})
+    other = _reading({"serie": _ocr_field("F001"), "numero": _ocr_field("123")})
+
+    result = best_of_reads(kept, [other])
+
+    assert result.fields["serie"].flag == "conflict"
+    assert result.fields["numero"].flag == "conflict"
+
+
+def test_best_of_reads_agreeing_reads_add_no_flag() -> None:
+    """D216: reads that agree (an amount as the same number) keep the result unflagged, same confidence."""
+    kept = _reading({"total": _ocr_field("12.50"), "serie": _ocr_field("E001"), "numero": _ocr_field("1")})
+    other = _reading(
+        {"total": _ocr_field("12.5", confidence=0.9), "serie": _ocr_field("e001"), "numero": _ocr_field("1")}
+    )
+
+    result = best_of_reads(kept, [other])
+
+    assert result.fields["total"].flag is None
+    assert result.fields["serie"].flag is None
+    assert result.fields["total"].confidence == 0.9
+
+
+def test_best_of_reads_read_lacking_total_is_no_disagreement() -> None:
+    """D216: a read without `total` does not flag the other read's `total`."""
+    kept = _reading({"total": _ocr_field("12.50"), "fecha_emision": _ocr_field("2026-02-22")})
+
+    assert best_of_reads(kept, [_reading({"fecha_emision": _ocr_field("2026-02-22")})]) is kept
+
+
+def test_best_of_reads_qr_field_is_never_flagged() -> None:
+    """D216: a field named in `qr_names` is not flagged even when another read differs."""
+    kept = _reading({"fecha_emision": _ocr_field("2026-02-22")})
+    other = _reading({"fecha_emision": _ocr_field("2026-02-23")})
+
+    result = best_of_reads(kept, [other], frozenset({"fecha_emision"}))
+
+    assert result is kept
+
+
+def test_best_of_reads_differing_ruc_emisor_is_not_flagged() -> None:
+    """D216: reads with different `ruc_emisor` leave it unflagged (D212's padron check decides)."""
+    kept = _reading({"ruc_emisor": _ocr_field("20100070970")})
+    other = _reading({"ruc_emisor": _ocr_field("20100070971")})
+
+    assert best_of_reads(kept, [other]) is kept
+
+
+def test_best_of_reads_inferred_field_keeps_inferred_flag() -> None:
+    """D216: a field already flagged `inferred` keeps that flag when another read differs."""
+    kept = _reading({"tipo": _ocr_field("01", flag="inferred")})
+    other = _reading({"tipo": _ocr_field("03", flag="inferred")})
+
+    result = best_of_reads(kept, [other])
+
+    assert result.fields["tipo"].flag == "inferred"

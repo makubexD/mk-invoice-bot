@@ -14,6 +14,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date
 
+from invoicebot.extract.confirm import CONFLICT
 from invoicebot.extract.fields import (
     AMOUNT_FIELDS,
     BUYER_NAME,
@@ -123,6 +124,9 @@ _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
 #: A buyer moves with its document type, so a rule on ``tipo_doc_adq`` still sees it.
 _BUYER = ("num_doc_adq", "tipo_doc_adq")
 
+#: The fields whose disagreement between passes is flagged; a pair is compared as one (D216).
+_DISAGREEMENT_GROUPS = (("tipo",), ("fecha_emision",), ("total",), _SERIE_NUMERO)
+
 #: The score of a read that lacks a field (or half a pair): lower than any confidence.
 _MISSING = (-1, -1.0)
 #: A value OCR printed outranks one it repaired or inferred, whatever their confidences (D212).
@@ -152,6 +156,11 @@ def best_of_reads(
     read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
     neither hint is carried (D213). The issuer name hint (``nombre_emisor``) follows ``ruc_emisor``: it
     comes from the read the RUC is taken from, and is dropped when that read has none (D216).
+    Agreement never confirms a field, but a disagreement is flagged: when the result's ``tipo``,
+    ``fecha_emision``, ``total`` or ``serie``/``numero`` pair came from OCR and any read gives it
+    another value (``same_value``; a pair compares as one, and only a read with both parts counts),
+    the field, or both pair fields, get flag ``conflict`` unless already flagged. A field named in
+    ``qr_names`` and ``ruc_emisor`` (the padron confirms it, D212) are never flagged (D216).
     """
     taken: dict[str, Field] = {}
     issuer_read = kept
@@ -169,6 +178,7 @@ def best_of_reads(
                 if brings_buyer and read.value("num_doc_adq") is not None:
                     taken.update({name: read.fields[name] for name in _BUYER if name in read.fields})
     fields = _with_buyer_hints({**kept.fields, **taken}, kept, others, "num_doc_adq" in qr_names)
+    fields = _flag_disagreements(fields, [kept, *others], qr_names)
     if issuer_read is not kept:
         fields.pop(ISSUER_NAME, None)
         if ISSUER_NAME in issuer_read.fields:
@@ -176,6 +186,30 @@ def best_of_reads(
     if fields == kept.fields:
         return kept
     return replace(kept, fields=fields)
+
+
+def _flag_disagreements(
+    fields: dict[str, Field], reads: Sequence[Reading], qr_names: frozenset[str]
+) -> dict[str, Field]:
+    """Return ``fields`` with ``conflict`` on each OCR value that another read gives differently (D216)."""
+    flagged = dict(fields)
+    for names in _DISAGREEMENT_GROUPS:
+        if qr_names.isdisjoint(names) and _disagrees(names, fields, reads):
+            for name in names:
+                if flagged[name].flag is None:
+                    flagged[name] = replace(flagged[name], flag=CONFLICT)
+    return flagged
+
+
+def _disagrees(names: tuple[str, ...], fields: dict[str, Field], reads: Sequence[Reading]) -> bool:
+    """Return whether a read with all of ``names`` differs from the OCR value ``fields`` holds for them."""
+    if not all(name in fields and fields[name].source == "ocr" for name in names):
+        return False
+    return any(
+        not all(same_value(name, fields[name].value, read.fields[name].value) for name in names)
+        for read in reads
+        if all(read.value(name) is not None for name in names)
+    )
 
 
 def _with_buyer_hints(
