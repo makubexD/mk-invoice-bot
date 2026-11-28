@@ -105,6 +105,7 @@ def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
 
     identity = tmp_path / "identity.txt"
     identity.write_text(f"# test identity\n{pyrage.x25519.Identity.generate()}\n", encoding="utf-8")
+    identity.chmod(0o600)
     monkeypatch.setattr(e2e, "IDENTITY_PATH", identity)
     monkeypatch.setattr(e2e, "CREDENTIALS_PATH", tmp_path / "e2e.age")
     return tmp_path
@@ -139,3 +140,18 @@ def test_bad_identity_exits_2_without_echoing_it(
     err = capsys.readouterr().err
     assert "no valid age identity" in err
     assert "AGE-SECRET-KEY-NOT-VALID" not in err
+
+
+def test_identity_readable_by_others_is_refused(config_dir: Path) -> None:
+    """D217: an identity file at mode 0644 is refused with a chmod 600 message."""
+    (config_dir / "identity.txt").chmod(0o644)
+
+    with pytest.raises(ValueError, match="readable only by its owner"):
+        e2e._load_identity()
+
+
+def test_identity_at_mode_0600_loads(config_dir: Path) -> None:
+    """D217: an identity file at mode 0600 loads."""
+    (config_dir / "identity.txt").chmod(0o600)
+
+    assert e2e._load_identity() is not None

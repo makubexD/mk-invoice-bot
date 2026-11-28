@@ -218,3 +218,26 @@ def test_load_padron_coerces_int_keys_and_rejects_bad_files(tmp_path: Path) -> N
         with pytest.raises(ValueError, match="padron") as excinfo:
             accuracy_report.load_padron(bad)
         assert "123" not in str(excinfo.value)
+
+
+OLD_DATE = "2020-01-15"
+
+
+def test_an_old_golden_date_is_not_doubtful_against_its_expected_date() -> None:
+    """D217: a pair's date age is judged against its expected date, so an old ticket is not noise."""
+    reading = _reading(fecha_emision=(OLD_DATE, 1.0))
+    expected = Expected(has_qr=False, fields={"fecha_emision": OLD_DATE})
+
+    revisa = accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
+
+    assert revisa.right_but_doubtful == 0
+
+
+def test_an_old_golden_date_read_at_low_confidence_is_still_doubtful() -> None:
+    """D217: judging against the expected date keeps the confidence check: 0.5 is right-but-doubtful."""
+    reading = _reading(fecha_emision=(OLD_DATE, 0.5))
+    expected = Expected(has_qr=False, fields={"fecha_emision": OLD_DATE})
+
+    revisa = accuracy_report.revisa_counts(reading, expected, _cfg(), TODAY)
+
+    assert revisa.right_but_doubtful == 1

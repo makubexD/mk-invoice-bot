@@ -138,10 +138,15 @@ def _field_hits(reading: Reading | None, expected: Expected) -> dict[str, tuple[
 
 
 def revisa_counts(reading: Reading | None, expected: Expected, cfg: Config, today: date) -> Revisa:
-    """Return this pair's Revisa noise; a missing field counts in neither tally (D216)."""
+    """Return this pair's Revisa noise; a missing field counts in neither tally (D216).
+
+    A pair's date age is judged against its expected date, so an old golden ticket is not noise (D217).
+    """
     if reading is None:
         return Revisa()
-    doubtful = set(review_fields(reading, cfg.extraction, today))
+    emitted = expected.fields.get("fecha_emision")
+    judged_on = today if emitted is None else date.fromisoformat(emitted)
+    doubtful = set(review_fields(reading, cfg.extraction, judged_on))
     right_but_doubtful = 0
     wrong_but_sure = 0
     for name, (right, _total) in _field_hits(reading, expected).items():

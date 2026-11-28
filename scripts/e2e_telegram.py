@@ -35,6 +35,7 @@ IDENTITY_PATH = CONFIG_DIR / "identity.txt"
 DEFAULT_WAIT = 60.0
 DEFAULT_IDLE = 10.0
 RECENT_MESSAGES = 20
+GROUP_OTHER_BITS = 0o077
 
 
 @dataclass(frozen=True)
@@ -95,6 +96,8 @@ def _required_text(data: Mapping[str, object], key: str) -> str:
 
 
 def _load_identity() -> Any:
+    if IDENTITY_PATH.stat().st_mode & GROUP_OTHER_BITS:
+        raise ValueError("the identity file must be readable only by its owner (chmod 600)")
     for line in IDENTITY_PATH.read_text(encoding="utf-8").splitlines():
         candidate = line.strip()
         if candidate and not candidate.startswith("#"):
