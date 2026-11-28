@@ -43,7 +43,7 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.store import portal_candidates, taught_links
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import create_invoice, lock_invoice, save_reading, set_state
+from invoicebot.store.invoices import create_invoice, lock_invoice, mark_editing, save_reading, set_state
 from invoicebot.store.messages import link_message_to_invoice, store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -1971,3 +1971,86 @@ async def test_br_f15_free_text_still_gets_the_retry(
     assert result.invoice_id is None
     assert total == ("49.90", "qr")
     assert replies[-1] == (MESSAGES["BR-F15_retry"], "BR-F15")
+
+
+async def _pinned_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, field: str
+) -> int:
+    """Create a FETCHING_DOCS invoice with a full reading, pinned on ``field`` as BR-E09 leaves it."""
+    invoice_id = await _invoice_in(
+        pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    async with pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, field)
+    return invoice_id
+
+
+async def test_typed_amount_on_a_pinned_total_reroutes_with_the_canonical_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a bare 45,90 on a pinned total stores 45.90, clears the pin and routes again."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "total")
+    msg = _message(profile_id, external_id=_external_id(), text="45,90")
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        flow_data = await _flow_data(conn, invoice_id)
+
+    assert result.invoice_id == invoice_id
+    assert state_rule == ("ROUTING", None)
+    assert jobs == ["route"]
+    assert total == ("45.90", "user")
+    assert "editing" not in flow_data
+
+
+async def test_invalid_typed_amount_on_a_pinned_total_answers_edit_invalid_and_keeps_the_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a bare abc on a pinned total answers EDIT_INVALID, changes nothing and keeps the pin."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "total")
+    msg = _message(profile_id, external_id=_external_id(), text="abc")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        flow_data = await _flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert total == ("49.90", "qr")
+    assert flow_data["editing"] == "total"
+    assert replies == [(EDIT_INVALID.format(line="total=abc"), None)]
+
+
+async def test_impossible_typed_date_on_a_pinned_fecha_answers_br_e03(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-E03: a bare 31/02/2026 on a pinned fecha answers BR-E03 and keeps the pin."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "fecha_emision")
+    msg = _message(profile_id, external_id=_external_id(), text="31/02/2026")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        flow_data = await _flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert flow_data["editing"] == "fecha_emision"
+    assert replies == [(MESSAGES["BR-E03"].format(fecha="31/02/2026"), "BR-E03")]

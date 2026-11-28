@@ -22,7 +22,7 @@ releases are returned, not deleted: the caller removes them after committing (R-
 
 from __future__ import annotations
 
-from collections.abc import Mapping, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -38,7 +38,14 @@ from invoicebot.extract.validate import RULE_BAD_DATE
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
-from invoicebot.pipeline.field_ask import ASK_ACTION, ASKABLE_FIELDS, field_prompt, likely_values, picker
+from invoicebot.pipeline.field_ask import (
+    ASK_ACTION,
+    ASKABLE_FIELDS,
+    VALUE_ACTION,
+    field_prompt,
+    likely_values,
+    picker,
+)
 from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
@@ -115,6 +122,7 @@ from invoicebot.store.flow_b import (
 )
 from invoicebot.store.invoices import (
     clear_editing,
+    editing_field,
     get_state_rule,
     load_flow,
     load_invoice_head,
@@ -165,6 +173,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
     ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    VALUE_ACTION: EDITABLE - frozenset({PENDING_USER}),
     INVALID_OK_ACTION: frozenset({CONFIRM_INVALID}),
     # A bounced mail leaves the invoice DONE with a bounced batch (D207).
     SENT_ACTION: frozenset({BATCHED, DONE}),
@@ -199,6 +208,10 @@ ASKED_RULES: Mapping[str, frozenset[str]] = {
 }
 
 
+#: Stores a typed or pressed value for a pinned field: ``(conn, msg, invoice_id, field, text)`` (D215).
+FieldAnswerer = Callable[[AsyncConnection[Any], InboundMessage, int, str, str], Awaitable[None]]
+
+
 @dataclass(frozen=True)
 class PressResult:
     """What one button press did: its invoice and the photo files to delete after commit."""
@@ -223,6 +236,7 @@ async def handle_press(
     msg: InboundMessage,
     laptop_flows: frozenset[str],
     field_ask: FieldAskSetup | None,
+    answer_field: FieldAnswerer | None = None,
 ) -> PressResult:
     """Apply one button press in the caller's transaction (R-3.5, R-7.8, R-7.13).
 
@@ -231,18 +245,21 @@ async def handle_press(
     are the files whose rows the action cleared: the caller deletes them after committing.
     ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109);
     ``field_ask`` is the setup [Corregir]'s picker needs, None for a caller without config (D215).
+    ``answer_field`` stores a value press's answer for the pinned field; without it such a
+    press is stale (D215). It is passed in because the edit module imports this one.
     """
     resolved = await resolve_reply(conn, msg, VALID_STATES, ASKED_RULES)
     if resolved is None:
         return PressResult(invoice_id=None)
     # Any press but a read-only one ends a pending [Editar] on its invoice; [Editar]
-    # itself pins it again (D90, D188).
-    if resolved.action not in READ_ONLY_ACTIONS:
+    # itself pins it again (D90, D188). A value press reads the pinned field first (D215).
+    if resolved.action not in KEEPS_PIN_ACTIONS:
         await clear_editing(conn, resolved.invoice_id)
     actions: dict[str, Action] = {
         **ACTIONS,
         EDIT_ACTION: partial(_edit, field_ask=field_ask),
         ASK_ACTION: partial(_ask, field_ask=field_ask),
+        VALUE_ACTION: partial(_value, answer_field=answer_field),
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
@@ -471,6 +488,28 @@ async def _ask(
     await mark_editing(conn, msg.profile_id, invoice_id, name)
     text, buttons = field_prompt(invoice_id, name, reading, values, menu)
     await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
+    return ()
+
+
+async def _value(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    answer_field: FieldAnswerer | None,
+) -> tuple[Path, ...]:
+    """Answer the pinned field with the likely value the press names (BR-E09, BR-S02, D215).
+
+    No pinned field, or a choice from another menu, is a stale button: BR-S02, no change.
+    """
+    field = await editing_field(conn, invoice_id)
+    value = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if answer_field is None or field is None or not isinstance(value, str):
+        await send_stale(conn, msg, invoice_id)
+        return ()
+    await answer_field(conn, msg, invoice_id, field, value)
     return ()
 
 
@@ -804,3 +843,6 @@ ACTIONS: Mapping[str, Action] = {
 }
 #: Actions that only answer and change nothing, so a press keeps a pending [Editar] (D188, D189).
 READ_ONLY_ACTIONS = frozenset({STATUS_ACTION, DOCS_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION})
+#: Actions that keep the pin: a value press needs the pinned field, and :func:`apply_fields`
+#: clears the pin itself once the answer is stored or confirmed (D215).
+KEEPS_PIN_ACTIONS = READ_ONLY_ACTIONS | {VALUE_ACTION}

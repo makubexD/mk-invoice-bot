@@ -24,10 +24,10 @@ from invoicebot.pipeline.commands import (
     handle_command,
     parse_command,
 )
-from invoicebot.pipeline.edits import apply_edits, parse_edits
+from invoicebot.pipeline.edits import apply_edits, apply_fields, error_text, parse_edits
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.overrides import apply_overrides, parse_overrides
+from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
 from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
@@ -43,7 +43,7 @@ from invoicebot.pipeline.teach import (
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES, REJECTION_DESC
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import count_active_jobs, create_invoice, touch_window
+from invoicebot.store.invoices import count_active_jobs, create_invoice, editing_field, touch_window
 from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     link_message_to_invoice,
@@ -202,7 +202,7 @@ async def _handle_press(
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)
         return None
-    return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask)
+    return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask, answer_field)
 
 
 async def _handle_non_press(
@@ -324,6 +324,9 @@ async def _store_with_overrides(
     is_edit = bool(edits.fields or overrides) or any(error.field is not None for error in edits.errors)
     if await answer_captcha(conn, msg.profile_id, msg):
         return IntakeResult(status="stored", invoice_id=None)
+    pinned = await _answer_pinned_field(conn, msg)
+    if pinned is not None:
+        return IntakeResult(status="stored", invoice_id=pinned)
     if roles.teach is not None and not is_edit and await answer(conn, roles.teach, msg):
         return IntakeResult(status="stored", invoice_id=None)
     invoice_id = None
@@ -332,6 +335,49 @@ async def _store_with_overrides(
     if overrides:
         invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
     return IntakeResult(status="stored", invoice_id=invoice_id)
+
+
+async def answer_field(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    invoice_id: int,
+    field: str,
+    text: str,
+) -> None:
+    """Validate ``text`` as the value of the pinned ``field`` and apply it (BR-E02, BR-E03, D215).
+
+    A rejected value gets the edit error's text and the pin stays, so the sender can answer again.
+    """
+    edits = parse_edits(f"{field}={text.strip()}")
+    if edits.errors:
+        error = edits.errors[0]
+        await queue_message(
+            conn,
+            Addressee(msg.channel, msg.profile_id),
+            error_text(error),
+            invoice_id=invoice_id,
+            rule_id=error.rule_id,
+        )
+        return
+    await apply_fields(conn, msg, invoice_id, edits.fields)
+
+
+async def _answer_pinned_field(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
+    """Take a bare text as the answer to the field BR-E09 pinned and return its invoice (D215).
+
+    A text with ``=`` is an edit, and a target with no pinned field leaves the text to the
+    portal answer: both return None.
+    """
+    if "=" in msg.text:
+        return None
+    invoice_id = await edit_target(conn, msg)
+    if invoice_id is None:
+        return None
+    field = await editing_field(conn, invoice_id)
+    if field is None:
+        return None
+    await answer_field(conn, msg, invoice_id, field, msg.text)
+    return invoice_id
 
 
 async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:

@@ -48,6 +48,7 @@ from invoicebot.store.invoices import (
     add_file,
     create_invoice,
     get_file_path,
+    mark_editing,
     save_reading,
     set_flow,
     set_state,
@@ -903,6 +904,55 @@ async def test_ask_press_in_done_is_stale(
 
     assert invoice == (DONE, None)
     assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(DONE)))]
+
+
+async def test_value_press_on_a_pinned_total_confirms_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-E09_ok: a value press on a pinned total confirms the stored value and clears the pin."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+        await merge_flow_data(conn, invoice_id, {"choices": ["10.00"], "menu": 3})
+        await mark_editing(conn, profile_id, invoice_id, "total")
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (FETCHING_DOCS, None)
+    assert "editing" not in flow_data
+    assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
+
+
+async def test_value_press_with_no_pin_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-S02: a value press on an invoice with no pinned field answers BR-S02 and changes nothing."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    async with db_pool.connection() as conn, conn.transaction():
+        await merge_flow_data(conn, invoice_id, {"choices": ["10.00"], "menu": 3})
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (FETCHING_DOCS, None)
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)))
+    ]
 
 
 async def test_edit_on_an_extract_failed_invoice_lists_the_missing_fields(
