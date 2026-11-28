@@ -80,9 +80,10 @@ MESSAGES: dict[str, str] = {
         "hasta {image_mb} MB) o el PDF del comprobante (hasta {pdf_mb} MB)."
     ),
     "BR-E09": (
-        "Revisa estos datos antes de seguir: {fields_desc}. Si están bien, confírmalos; "
-        "si no, corrígelos así: campo=valor."
+        "✏️ Comprobante #{id}: leí {field_desc} {value}. Si está bien, toca ✅; "
+        "si no, escríbeme el valor correcto."
     ),
+    "BR-E09_ok": "✅ Listo, queda confirmado: {fields_desc}.",
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -625,6 +626,9 @@ BUTTON_EDIT = "Editar"
 #: The summary's correction buttons while the invoice goes on: same actions as [Editar]
 #: and [Cancelar], worded so nothing reads as pending (D188).
 BUTTON_FIX = "✏️ Corregir"
+#: A summary or picker button that asks one field alone (BR-E09, D215); ``{field}`` is its FIELD_DESC.
+#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
+BUTTON_ASK = "✏️ {field}"
 BUTTON_VOID = "✖️ Anular"
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).
 BUTTON_STATUS = "Ver #{id}"
@@ -668,6 +672,9 @@ EDIT_INVALID = (
 #: The reply when an edit arrives in a state that no longer accepts one (R-3.5, D97).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 EDIT_LATE = "El comprobante #{id} ya está {state_desc}; ya no puedo cambiar sus datos."
+#: What [✏️ Corregir] sends: a button per field the sender can fix, the doubtful ones first (D215).
+#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
+FIELD_PICK = "✏️ Comprobante #{id}: ¿qué dato corrijo?"
 #: What [Editar] on the routed summary asks the sender for (R-3.4).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 EDIT_PROMPT = (
