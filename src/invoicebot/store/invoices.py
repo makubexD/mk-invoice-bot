@@ -583,11 +583,14 @@ async def count_active_jobs(conn: AsyncConnection[Any], profile_id: str) -> int:
 EDITING_KEY = "editing"
 
 
-async def mark_editing(conn: AsyncConnection[Any], profile_id: str, invoice_id: int) -> None:
+async def mark_editing(
+    conn: AsyncConnection[Any], profile_id: str, invoice_id: int, field: str | None
+) -> None:
     """Pin invoice_id as its profile's edit target, clearing the profile's other pins (R-3.5, D90).
 
     A ``campo=valor`` message without a quote reaches the pinned invoice even when a newer
-    one is open. Does not commit.
+    one is open. ``field`` names the field BR-E09 asks, so a bare answer fills it (D215);
+    None pins the invoice alone. Does not commit.
     """
     await conn.execute(
         """
@@ -606,8 +609,23 @@ async def mark_editing(conn: AsyncConnection[Any], profile_id: str, invoice_id: 
         WHERE id = %s
           AND profile_id = %s
         """,
-        (Jsonb({EDITING_KEY: True}), invoice_id, profile_id),
+        (Jsonb({EDITING_KEY: field or True}), invoice_id, profile_id),
     )
+
+
+async def editing_field(conn: AsyncConnection[Any], invoice_id: int) -> str | None:
+    """Return the field BR-E09 pinned on invoice_id, or None for a plain pin or none (D215)."""
+    cur = await conn.execute(
+        """
+        SELECT flow_data_json->>%s
+        FROM invoices
+        WHERE id = %s
+          AND jsonb_typeof(flow_data_json->%s) = 'string'
+        """,
+        (EDITING_KEY, invoice_id, EDITING_KEY),
+    )
+    row = await cur.fetchone()
+    return None if row is None else str(row[0])
 
 
 async def clear_editing(conn: AsyncConnection[Any], invoice_id: int) -> None:

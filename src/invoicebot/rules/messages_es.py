@@ -80,9 +80,10 @@ MESSAGES: dict[str, str] = {
         "hasta {image_mb} MB) o el PDF del comprobante (hasta {pdf_mb} MB)."
     ),
     "BR-E09": (
-        "Revisa estos datos antes de seguir: {fields_desc}. Si están bien, confírmalos; "
-        "si no, corrígelos así: campo=valor."
+        "✏️ Comprobante #{id}: leí {field_desc} {value}. Si está bien, toca ✅; "
+        "si no, escríbeme el valor correcto."
     ),
+    "BR-E09_ok": "✅ Listo, queda confirmado: {fields_desc}.",
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -118,6 +119,12 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F16": f"{FOUND_LINE}\n{CONFIRMED_LINE}",
     "BR-F17": FETCH_PROGRESS,
+    "BR-F18": (
+        "🔐 El portal de {portal} pide un captcha. Escríbeme las letras de la imagen (tienes {minutes} min)."
+    ),
+    "BR-F19": "⌛ Ese captcha ya venció; seguí con otras opciones.",
+    "BR-F20": "🔁 No pude con ese captcha. Escríbeme las letras de esta nueva imagen.",
+    "BR-F20_shape": "✏️ Escríbeme solo las letras y números de la imagen.",
     "BR-F12": "🔄 Ya puedo continuar con tu comprobante #{id}; lo estoy procesando de nuevo.",
     "BR-F13": (
         "⏳ Comprobante #{id}: no pude descargar {docs_desc}.\n"
@@ -278,14 +285,18 @@ MESSAGES: dict[str, str] = {
 }
 
 #: BR-E01's text when the reading kept some required fields: the fields read, with
-#: their values, and the lines to type for the ones still missing (D188).
+#: their values, any read below the review threshold (D212), and the lines to type for
+#: the ones still missing (D188).
 UNREADABLE_PARTIAL = (
     "Leí parte del comprobante #{id}.\n"
     "✅ Leído: {read_desc}\n"
+    "{doubtful_line}"
     "❓ Falta: {missing_desc}\n"
     "Envíame otra foto más cerca y con buena luz, o escríbeme solo lo que falta, un dato por línea:\n"
     "{missing_lines}"
 )
+#: BR-E01's ``{doubtful_line}``: the printed fields read below the review threshold (D212).
+UNREADABLE_DOUBTFUL_LINE = "⚠️ Dudoso (revísalo): {doubtful_desc}\n"
 
 #: BR-F07's ``{gap_line}`` when a PORTAL_MISSING gap is linked to the invoice (spec 06 §1).
 GAP_LINE_PORTAL = "Ya avisé para agregar este portal; cuando esté listo lo reintento solo."
@@ -437,7 +448,7 @@ SOURCE_DESC: dict[str, str] = {
 #: Summary line naming the fields repaired from the QR payload (D79).
 SUMMARY_INFERRED = "ℹ️ Deducido del comprobante: {fields_desc}"
 #: Summary line naming the doubtful fields; the invoice still goes on in this phase (D80).
-SUMMARY_REVIEW = "⚠️ Revisa: {fields_desc}"
+SUMMARY_REVIEW = "⚠️ Revisa: {fields_values_desc}"
 #: The last line of a summary whose invoice goes on without waiting, so its buttons read
 #: as corrections, not as a question (D188).
 #: Sent before the fetchers run, so it does not claim filing (D190).
@@ -489,6 +500,9 @@ BUYER_DESC: dict[str, str] = {
 }
 _OTHER_BUYER_DESC = "del documento {num}"
 _NO_BUYER_DESC = "de ningún cliente (boleta sin datos)"
+#: A factura always names its buyer, so one without a buyer is a buyer OCR could not read (D213).
+_FACTURA_TIPO = "01"
+_UNREAD_BUYER_DESC = "de un cliente que no pude leer"
 
 
 def tipo_phrase(tipo: str) -> str:
@@ -510,14 +524,21 @@ def fields_desc(names: Sequence[str]) -> str:
     return ", ".join(FIELD_DESC.get(name, name) for name in names)
 
 
-def buyer_desc(tipo_doc: str, num_doc: str) -> str:
-    """Return ``{buyer_desc}`` for BR-R03 and BR-R07.
+def fields_values_desc(pairs: Sequence[tuple[str, str | None]]) -> str:
+    """Return ``{fields_values_desc}``: each field's name and shown value, ``?`` when missing (D215)."""
+    return ", ".join(
+        f"{FIELD_DESC.get(name, name)} {'?' if value is None else value}" for name, value in pairs
+    )
+
+
+def buyer_desc(tipo: str, tipo_doc: str, num_doc: str) -> str:
+    """Return ``{buyer_desc}`` for BR-R03 and BR-R07; a factura with no buyer was misread (D213).
 
     shortcut: the spec adds the buyer's razón social after a RUC; that needs the padrón,
     which arrives in ``read-more``.
     """
     if not num_doc:
-        return _NO_BUYER_DESC
+        return _UNREAD_BUYER_DESC if tipo == _FACTURA_TIPO else _NO_BUYER_DESC
     template = BUYER_DESC.get(tipo_doc, _OTHER_BUYER_DESC)
     return template.format(num=num_doc)
 
@@ -612,6 +633,9 @@ BUTTON_EDIT = "Editar"
 #: The summary's correction buttons while the invoice goes on: same actions as [Editar]
 #: and [Cancelar], worded so nothing reads as pending (D188).
 BUTTON_FIX = "✏️ Corregir"
+#: A summary or picker button that asks one field alone (BR-E09, D215); ``{field}`` is its FIELD_DESC.
+#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
+BUTTON_ASK = "✏️ {field}"
 BUTTON_VOID = "✖️ Anular"
 #: The [Ver #{id}] button that answers like ``/estado {id}`` (D188).
 BUTTON_STATUS = "Ver #{id}"
@@ -655,12 +679,9 @@ EDIT_INVALID = (
 #: The reply when an edit arrives in a state that no longer accepts one (R-3.5, D97).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 EDIT_LATE = "El comprobante #{id} ya está {state_desc}; ya no puedo cambiar sus datos."
-#: What [Editar] on the routed summary asks the sender for (R-3.4).
+#: What [✏️ Corregir] sends: a button per field the sender can fix, the doubtful ones first (D215).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
-EDIT_PROMPT = (
-    "Envíame los cambios, uno por línea, así: campo=valor. Por ejemplo: total=45.50 o "
-    "fecha=05/11/2026. Puedes cambiar ruc, serie, numero, fecha, total y cliente."
-)
+FIELD_PICK = "✏️ Comprobante #{id}: ¿qué dato corrijo?"
 #: The first line of the command list (R-10.1).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 HELP_HEADER = "Envíame la foto de un comprobante y yo me encargo. También entiendo:"

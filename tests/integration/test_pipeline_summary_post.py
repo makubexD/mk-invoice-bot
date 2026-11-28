@@ -12,9 +12,11 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.fields import Field, Reading, Source
+from invoicebot.pipeline.field_ask import ASK_ACTION, ASK_MENU, ASKABLE_FIELDS
 from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
 from invoicebot.rules.messages_es import SUMMARY_MOVING_QUIET, SUMMARY_TAP_HINT
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
@@ -150,6 +152,24 @@ async def test_found_lines_end_with_the_tap_hint_and_buttons(
     ((text, buttons),) = await _outbox(db_pool, profile_id)
     assert text.endswith(f"{FOUND}\n{SUMMARY_TAP_HINT}")
     assert [b["title"] for b in buttons] == ["✏️ Corregir", "✖️ Anular"]
+
+
+async def test_a_doubtful_total_adds_its_ask_button_before_corregir(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a posted summary with a doubtful total carries the ``ask`` button for ``total`` first."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id)
+    reading = _reading(await _today(db_pool), total_source="ocr")
+    doubtful_total = Field(value="49.90", source="ocr", confidence=0.1)
+    reading = Reading(fields={**reading.fields, "total": doubtful_total}, document_url=None)
+    invoice_id = await _invoice(db_pool, profile_id, reading, saved=True)
+
+    assert await _post(db_pool, cfg, invoice_id) is True
+
+    ((_text, buttons),) = await _outbox(db_pool, profile_id)
+    ask_total = button_id(invoice_id, ASK_ACTION, ASKABLE_FIELDS.index("total"), ASK_MENU)
+    assert [b["id"] for b in buttons] == [ask_total, f"{invoice_id}:edit", f"{invoice_id}:cancel"]
 
 
 async def test_xml_confirmed_reading_has_no_review_line_or_buttons(

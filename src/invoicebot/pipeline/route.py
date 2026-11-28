@@ -25,7 +25,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import MENU_MAX, Button
+from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
 from invoicebot.extract.fields import Reading
@@ -47,6 +47,7 @@ from invoicebot.pipeline.questions import (
     cap_question,
     confirm_buttons,
     flow_question,
+    next_menu,
 )
 from invoicebot.pipeline.summary import flow_line, issuer_desc, summary_text
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -167,7 +168,7 @@ def make_route_handler(
             raise RuntimeError(f"invoice {job.invoice_id} has an unknown profile")
         raw_answers = flow_data.get("answers")
         answers: Mapping[str, Any] = raw_answers if isinstance(raw_answers, dict) else {}
-        menu = _next_menu(flow_data)
+        menu = next_menu(flow_data)
         async with pool.connection() as conn, conn.transaction():
             # An edit that committed a newer route job leaves this run nothing to do (D95).
             await lock_invoice(conn, job.invoice_id)
@@ -300,7 +301,7 @@ def _resolve_flow(decision: _Decision) -> _Resolved | _Step:
             buttons,
             choices=tuple(flow_id for flow_id, _ in candidates),
             menu=decision.menu,
-            unrouted_buyer=reading.value("num_doc_adq"),
+            unrouted_buyer=_sighted_buyer(reading),
         )
     return _Resolved(
         flow_id=cast(str, result.flow),
@@ -492,19 +493,6 @@ def _ruc_int(value: str | None) -> int | None:
     return int(value)
 
 
-def _next_menu(flow_data: Mapping[str, Any]) -> int:
-    """Return the menu number of the question about to be asked (R-3.5).
-
-    It is the stored menu plus one, so a press on an older menu is recognisably stale; an
-    invoice that has not asked yet, or whose stored menu is not an int, starts at 0. It
-    wraps after ``MENU_MAX`` so the button id stays valid.
-    """
-    menu = flow_data.get("menu")
-    if isinstance(menu, bool) or not isinstance(menu, int):
-        return 0
-    return (menu + 1) % (MENU_MAX + 1)
-
-
 async def _reply(
     conn: AsyncConnection[Any],
     invoice: InvoiceHead,
@@ -544,11 +532,35 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
             flow=flow,
             accepted_desc=tipos_desc(flow.accepted_tipos),
         )
-    buyer = buyer_desc(reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or "")
+    buyer = buyer_desc(
+        reading.value("tipo") or "", reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or ""
+    )
     return MESSAGES[RULE_UNMATCHED].format(buyer_desc=buyer)
 
 
-def _doubtful_buyer(reading: Reading, threshold: float) -> bool:
-    """Return whether the buyer was read by OCR below the review threshold (BR-R04)."""
+#: The readers whose buyer D212 repairs or D213 matches from text: an OCR read or a PDF text layer, or a QR
+#: from a URL host not in ``qr_url_hosts`` (D217).
+_INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
+
+
+def _sighted_buyer(reading: Reading) -> str | None:
+    """Return the buyer RUC an UNROUTED_BUYER sighting counts (BR-R06), or None for an inferred one.
+
+    A repaired or inferred buyer may exist only through OCR, so it never raises the gap (D213).
+    """
     buyer = reading.fields.get("num_doc_adq")
-    return buyer is not None and buyer.source == "ocr" and buyer.confidence < threshold
+    return None if buyer is None or buyer.flag == "inferred" else buyer.value
+
+
+def _doubtful_buyer(reading: Reading, threshold: float) -> bool:
+    """Return whether the buyer was read by OCR below the review threshold or inferred (BR-R04).
+
+    An inferred buyer (D212, D213) is matched from a misread RUC and a name, so it is asked
+    about whatever its confidence.
+    """
+    buyer = reading.fields.get("num_doc_adq")
+    if buyer is None:
+        return False
+    if buyer.flag == "inferred" and buyer.source in _INFERRING_SOURCES:
+        return True
+    return buyer.source == "ocr" and buyer.confidence < threshold

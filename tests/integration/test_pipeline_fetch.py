@@ -33,6 +33,7 @@ from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
 from invoicebot.pipeline.manual_message import portal_for
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
     SEND_PDF_ACTION,
@@ -70,6 +71,8 @@ EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 STORE_RUC = "20000000001"
 # A synthetic issuer the store directory does not know.
 UNKNOWN_RUC = "20000000010"
+#: The text of a BR-F13 queued by an earlier round (D215).
+EARLIER_BR_F13 = "BR-F13 from an earlier round"
 PORTAL_KEY = "synthetic_portal"
 PORTAL_URL = "https://portal.ejemplo.pe/consulta"
 TAUGHT_URL = "https://portal.ejemplo.pe/ensenado"
@@ -1282,6 +1285,30 @@ async def test_inbox_first_wait_offers_the_docs_needed_buttons(
             f"{invoice_id}:{TEACH_PORTAL_ACTION}",
             f"{invoice_id}:{SEND_PDF_ACTION}",
         ]
+    ]
+
+
+async def test_a_second_fetch_round_sends_no_second_br_f13(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D215, BR-F13: an invoice already asked BR-F13 gets none at a later round's first inbox wait."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn,
+            Addressee("whatsapp", profile_id),
+            EARLIER_BR_F13,
+            invoice_id=invoice_id,
+            rule_id=RULE_DOCS_NEEDED,
+        )
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert [(text, rule_id) for text, rule_id in outbox if rule_id == RULE_DOCS_NEEDED] == [
+        (EARLIER_BR_F13, RULE_DOCS_NEEDED)
     ]
 
 

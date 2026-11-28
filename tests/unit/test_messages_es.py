@@ -6,7 +6,16 @@ from datetime import UTC, date, datetime
 import pytest
 
 from invoicebot.config.checks import BUTTON_TITLE_MAX
-from invoicebot.rules.messages_es import BUTTON_DOCS, DOCS_GONE, FETCH_PROGRESS, MESSAGES, when_desc
+from invoicebot.rules.catalog import RULES
+from invoicebot.rules.messages_es import (
+    BUTTON_DOCS,
+    DOCS_GONE,
+    FETCH_PROGRESS,
+    MESSAGES,
+    buyer_desc,
+    fields_values_desc,
+    when_desc,
+)
 
 
 @pytest.mark.parametrize(
@@ -38,3 +47,49 @@ def test_d206_progress_and_gone_notes_name_the_invoice() -> None:
 def test_d206_docs_button_fits_the_title_limit() -> None:
     """D206: the [📎 Ver documentos] button title fits BUTTON_TITLE_MAX."""
     assert len(BUTTON_DOCS) <= BUTTON_TITLE_MAX
+
+
+@pytest.mark.parametrize("rule_id", ["BR-F18", "BR-F19", "BR-F20"])
+def test_d209_captcha_rules_are_in_the_catalog(rule_id: str) -> None:
+    """D209: the captcha messages BR-F18, BR-F19 and BR-F20 are registered rules."""
+    assert rule_id in RULES
+
+
+@pytest.mark.parametrize("message_id", ["BR-F18", "BR-F19", "BR-F20", "BR-F20_shape"])
+def test_d209_captcha_messages_format_with_their_placeholders(message_id: str) -> None:
+    """D209: each captcha message formats with only its placeholders (BR-F18: portal, minutes)."""
+    text = MESSAGES[message_id].format(portal="PEBSA", minutes=3)
+    assert text
+    if message_id == "BR-F18":
+        assert "PEBSA" in text
+        assert "3 min" in text
+    else:
+        assert text == MESSAGES[message_id]
+
+
+@pytest.mark.parametrize(
+    ("tipo", "tipo_doc", "num_doc", "expected"),
+    [
+        ("01", "", "", "de un cliente que no pude leer"),
+        ("03", "", "", "de ningún cliente (boleta sin datos)"),
+        ("01", "6", "20000000001", "del RUC 20000000001"),
+    ],
+)
+def test_buyer_desc_names_an_unread_factura_buyer(
+    tipo: str, tipo_doc: str, num_doc: str, expected: str
+) -> None:
+    """D213: a factura with no buyer says the buyer was not read; a boleta keeps "sin datos"."""
+    assert buyer_desc(tipo, tipo_doc, num_doc) == expected
+
+
+def test_fields_values_desc_one_pair() -> None:
+    """D215: one pair reads as its name and value; a missing value shows ``?``."""
+    assert fields_values_desc([("total", "45.50")]) == "total 45.50"
+    assert fields_values_desc([("fecha_emision", None)]) == "fecha ?"
+
+
+def test_fields_values_desc_three_pairs() -> None:
+    """D215: three pairs are comma separated, in the order given."""
+    pairs = [("total", "45.50"), ("fecha_emision", "29/10/2026"), ("serie", None)]
+
+    assert fields_values_desc(pairs) == "total 45.50, fecha 29/10/2026, serie ?"

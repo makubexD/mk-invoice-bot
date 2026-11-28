@@ -7,7 +7,7 @@ sender handing each message to :class:`FakeChannel`.
 
 import itertools
 from collections.abc import Callable
-from datetime import UTC, date, datetime
+from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
 from typing import Any, cast
 from uuid import uuid4
@@ -17,7 +17,7 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import Attachment, InboundMessage
+from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.channels.whatsapp.client import WhatsAppClient
@@ -31,6 +31,7 @@ from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.pipeline.park import park_stale_questions
 from invoicebot.pipeline.replies import resolve_reply
 from invoicebot.pipeline.route import make_route_handler
@@ -42,7 +43,7 @@ from invoicebot.queue.jobs import Job
 from invoicebot.queue.outbox import OutboxSender
 from invoicebot.queue.worker import Handler
 from invoicebot.routing.router import compile_rules
-from invoicebot.rules.messages_es import FETCH_NOT_FOUND_LINE, MESSAGES, fetcher_desc
+from invoicebot.rules.messages_es import BUTTON_ASK, BUTTON_FIX, FETCH_NOT_FOUND_LINE, MESSAGES, fetcher_desc
 from invoicebot.store.invoices import create_invoice, save_reading, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -754,3 +755,161 @@ async def test_manual_portal_exhausts_the_chain_then_uploads_deliver(
 
     async with db_pool.connection() as conn:
         assert await _state_rule(conn, invoice_id) == ("DELIVERING", None)
+
+
+SMART_EDIT_TOTAL = "45.90"
+DOUBTFUL_CONFIDENCE = 0.5
+REVIEW_LINE = "⚠️ Revisa"
+DOCS_NEEDED_RULE = "BR-F13"
+
+
+def _doubtful_total_reading(fecha: date, numero: int) -> Reading:
+    """Build a reading whose only doubtful field is a total read by OCR below the threshold."""
+    reading = _reading(fecha, numero)
+    fields = {**reading.fields, "total": Field(TOTAL, "ocr", DOUBTFUL_CONFIDENCE)}
+    return Reading(fields=fields, document_url=None)
+
+
+async def _inbound(pool: AsyncConnectionPool[AsyncConnection[Any]], cfg: Config, msg: InboundMessage) -> None:
+    """Hand msg to intake with the config's roles, as the webhook would."""
+    settings = intake_settings(cfg)
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=settings.max_queued_per_sender,
+            media_max_bytes=settings.media_max_bytes,
+            timezone=settings.timezone,
+            roles=settings.roles,
+        )
+
+
+def _button(message: OutboundMessage, title: str) -> str:
+    """Return the id of the button titled ``title`` on message."""
+    return next(button.id for button in message.buttons if button.title == title)
+
+
+async def _fetch_waits(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], cfg: Config, invoice_id: int, data_dir: Path
+) -> None:
+    """Run an unknown issuer's portal look and then its inbox wait (BR-F13's first send)."""
+    directory = StoreDirectory(stores={}, portals={})
+    fetchers = {
+        WORK_FLOW: {
+            "portal_registry": PortalFetcher(
+                directory, cfg.limits.media.max_bytes, cfg.retrieval.portal_timeout_s
+            ),
+            "email_inbox": _NotFoundInbox(),
+        }
+    }
+    handler = make_fetch_handler(pool, cfg, directory, fetchers, data_dir)
+    for _ in range(2):
+        await handler(_job(await _newest_job_id(pool, invoice_id, FETCH_STEP), invoice_id, FETCH_STEP))
+
+
+async def test_a_doubtful_total_is_asked_by_its_button_and_confirmed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a doubtful total has a ✏️ button; BR-E09 asks it, ✅ confirms it and nothing is reposted."""
+    fake = FakeChannel()
+    profile_id = _profile()
+    cfg = _config(profile_id)
+    sender = _sender(db_pool, fake)
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+    invoice_id = await _photo_invoice(
+        db_pool, profile_id, cfg, _doubtful_total_reading(await _today(db_pool), next(_NEXT_NUMERO))
+    )
+    assert await sender.send_pending() == 2
+    summary = fake.sent[-1]
+    assert f"{REVIEW_LINE}: total {TOTAL}" in summary.text
+
+    await _inbound(
+        db_pool, cfg, _message(profile_id, button_id=_button(summary, BUTTON_ASK.format(field="total")))
+    )
+    assert await sender.send_pending() == 1
+    assert fake.rule_ids()[-1] == "BR-E09"
+    prompt = fake.sent[-1]
+
+    await _inbound(db_pool, cfg, _message(profile_id, button_id=_button(prompt, f"✅ {TOTAL}")))
+    assert await sender.send_pending() == 1
+
+    async with db_pool.connection() as conn:
+        assert await _state_rule(conn, invoice_id) == ("FETCHING_DOCS", "BR-R02")
+    assert fake.rule_ids() == ["BR-S09", "BR-R02", "BR-E09", "BR-E09_ok"]
+    assert await sender.send_pending() == 0
+
+
+async def test_a_typed_total_reposts_a_clean_summary_and_br_f13_stays_single(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D215: a typed new total reposts the summary without ⚠️ Revisa; the outbox holds one BR-F13."""
+    fake = FakeChannel()
+    profile_id = _profile()
+    cfg = _config(profile_id)
+    sender = _sender(db_pool, fake)
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+    invoice_id = await _photo_invoice(
+        db_pool, profile_id, cfg, _doubtful_total_reading(await _today(db_pool), next(_NEXT_NUMERO))
+    )
+    await _fetch_waits(db_pool, cfg, invoice_id, tmp_path)
+    assert await sender.send_pending() > 0
+    assert fake.rule_ids().count(DOCS_NEEDED_RULE) == 1
+    summary = next(msg for msg in fake.sent if msg.rule_id == "BR-R02")
+
+    await _inbound(
+        db_pool, cfg, _message(profile_id, button_id=_button(summary, BUTTON_ASK.format(field="total")))
+    )
+    await _inbound(db_pool, cfg, _message(profile_id, text=SMART_EDIT_TOTAL.replace(".", ",")))
+    async with db_pool.connection() as conn:
+        assert await _state_rule(conn, invoice_id) == ("ROUTING", None)
+    await _run_route(db_pool, cfg, invoice_id)
+    await _fetch_waits(db_pool, cfg, invoice_id, tmp_path)
+    await sender.send_pending()
+
+    async with db_pool.connection() as conn:
+        assert await _state_rule(conn, invoice_id) == ("FETCHING_DOCS", "BR-R02")
+    reposted = [msg for msg in fake.sent if msg.rule_id == "BR-R02"][-1]
+    assert reposted is not summary
+    assert f"Total: S/ {SMART_EDIT_TOTAL}" in reposted.text
+    assert REVIEW_LINE not in reposted.text
+    assert fake.rule_ids().count(DOCS_NEEDED_RULE) == 1
+
+
+async def test_corregir_then_a_field_then_a_typed_date_reroutes_with_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: [✏️ Corregir] sends the picker, ``fecha`` asks the date and a typed date re-routes with it."""
+    fake = FakeChannel()
+    profile_id = _profile()
+    cfg = _config(profile_id)
+    sender = _sender(db_pool, fake)
+    today = await _today(db_pool)
+    new_fecha = today - timedelta(days=1)
+    async with db_pool.connection() as conn:
+        await _clear_outbox(conn)
+    invoice_id = await _photo_invoice(
+        db_pool, profile_id, cfg, _doubtful_total_reading(today, next(_NEXT_NUMERO))
+    )
+    assert await sender.send_pending() == 2
+
+    await _inbound(db_pool, cfg, _message(profile_id, button_id=_button(fake.sent[-1], BUTTON_FIX)))
+    assert await sender.send_pending() == 1
+    picker = fake.sent[-1]
+
+    await _inbound(
+        db_pool, cfg, _message(profile_id, button_id=_button(picker, BUTTON_ASK.format(field="fecha")))
+    )
+    assert await sender.send_pending() == 1
+    assert fake.rule_ids()[-1] == "BR-E09"
+
+    await _inbound(db_pool, cfg, _message(profile_id, text=new_fecha.strftime("%d/%m/%Y")))
+    async with db_pool.connection() as conn:
+        assert await _state_rule(conn, invoice_id) == ("ROUTING", None)
+    await _run_route(db_pool, cfg, invoice_id)
+    assert await sender.send_pending() == 1
+
+    async with db_pool.connection() as conn:
+        assert await _state_rule(conn, invoice_id) == ("FETCHING_DOCS", "BR-R02")
+    assert new_fecha.strftime("%d/%m/%Y") in fake.texts()[-1]

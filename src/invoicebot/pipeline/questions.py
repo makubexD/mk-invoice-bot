@@ -13,10 +13,11 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ButtonPress, InboundMessage
+from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.pipeline.field_ask import field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
     BUTTON_CANCEL,
@@ -104,7 +105,9 @@ def flow_question(
 
     Menu number ``menu`` tells a press on this question apart from one on an older ask (R-3.5).
     """
-    buyer = buyer_desc(reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or "")
+    buyer = buyer_desc(
+        reading.value("tipo") or "", reading.value("tipo_doc_adq") or "", reading.value("num_doc_adq") or ""
+    )
     buttons = [
         Button(id=button_id(invoice_id, PICK_ACTION, choice, menu), title=flow.label)
         for choice, (_flow_id, flow) in enumerate(candidates)
@@ -161,19 +164,22 @@ def invalid_question(invoice_id: int, rule_id: str) -> tuple[str, list[Button]]:
     return MESSAGES[rule_id], buttons
 
 
-def summary_buttons(invoice_id: int, reading: Reading) -> list[Button]:
-    """Return the moving summary's [✏️ Corregir] and [✖️ Anular] buttons, or none (R-3.4, D189).
+def summary_buttons(invoice_id: int, reading: Reading, review: Sequence[str]) -> list[Button]:
+    """Return the moving summary's field buttons, [✏️ Corregir] and [✖️ Anular], or none (R-3.4, D189, D215).
 
     The buttons appear only when a required field (R-2.13) was read from the printed
-    text. A summary whose required fields all came from the QR, an XML, the padrón or the
-    sender is not asking the sender for anything, so it carries no buttons; ``/cancelar
-    {id}`` still works.
+    text. Then there is one ``✏️ {field_desc}`` button per field of ``⚠️ Revisa`` (``review``,
+    from ``review_fields``), in its order, before the two. A summary whose required fields
+    all came from the QR, an XML, the padrón or the sender is not asking the sender for
+    anything, so it carries no buttons; ``/cancelar {id}`` still works.
     """
     printed = any(
         (field := reading.fields.get(name)) is not None and field.source in PRINTED_SOURCES
         for name in REQUIRED
     )
-    return _edit_cancel(invoice_id, BUTTON_FIX, BUTTON_VOID) if printed else []
+    if not printed:
+        return []
+    return [*field_buttons(invoice_id, review), *_edit_cancel(invoice_id, BUTTON_FIX, BUTTON_VOID)]
 
 
 def unreadable_buttons(invoice_id: int) -> list[Button]:
@@ -245,3 +251,16 @@ def _edit_cancel(invoice_id: int, edit_title: str, cancel_title: str) -> list[Bu
 def retry_button(invoice_id: int) -> Button:
     """Return [🔄 Reintentar], which runs ``/reprocesar <invoice_id>`` (BR-F07, BR-D03, BR-S03, D190)."""
     return Button(id=command_button_id("reprocesar", str(invoice_id)), title=BUTTON_RETRY)
+
+
+def next_menu(flow_data: Mapping[str, Any], menu_key: str = "menu") -> int:
+    """Return the menu number of the question about to be asked (R-3.5).
+
+    It is the menu stored under ``menu_key`` plus one, so a press on an older menu is recognisably stale; an
+    invoice that has not asked yet, or whose stored menu is not an int, starts at 0. It
+    wraps after ``MENU_MAX`` so the button id stays valid.
+    """
+    menu = flow_data.get(menu_key)
+    if isinstance(menu, bool) or not isinstance(menu, int):
+        return 0
+    return (menu + 1) % (MENU_MAX + 1)

@@ -14,6 +14,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.ops.forget import HELD_LINE, ForgetRefused, ForgetRequest, forget
 from invoicebot.pipeline.actions import SEND_ACTION, handle_press
+from invoicebot.pipeline.edits import answer_field
 from invoicebot.sinks.onedrive import GraphError
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -395,7 +396,7 @@ async def test_enviar_after_forgetting_a_held_invoice_is_stale(
         received_at=datetime.now(UTC),
     )
     async with db_pool.connection() as conn, conn.transaction():
-        result = await handle_press(conn, press, frozenset())
+        result = await handle_press(conn, press, frozenset(), None, answer_field)
     assert result.invoice_id is None
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))

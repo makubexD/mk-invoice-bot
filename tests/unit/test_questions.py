@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Brand, Flow, Store
 from invoicebot.extract.fields import REQUIRED, Field, Reading, Source
+from invoicebot.pipeline.field_ask import ASK_ACTION, ASK_MENU, ASKABLE_FIELDS
 from invoicebot.pipeline.questions import (
     brand_question,
     buyer_question,
@@ -120,12 +122,12 @@ def _reading_with_sources(**sources: Source) -> Reading:
 
 def test_summary_buttons_are_empty_when_every_required_field_came_from_the_qr() -> None:
     """D189, R-3.4: a summary read fully from the QR carries no buttons."""
-    assert summary_buttons(42, _reading_with_sources()) == []
+    assert summary_buttons(42, _reading_with_sources(), []) == []
 
 
 def test_summary_buttons_are_offered_when_one_required_field_came_from_ocr() -> None:
     """D189, R-3.4: one OCR required field makes the summary offer [Corregir] and [Anular]."""
-    buttons = summary_buttons(42, _reading_with_sources(total="ocr"))
+    buttons = summary_buttons(42, _reading_with_sources(total="ocr"), [])
 
     assert [button.id for button in buttons] == ["42:edit", "42:cancel"]
     assert [button.title for button in buttons] == [BUTTON_FIX, BUTTON_VOID]
@@ -133,7 +135,7 @@ def test_summary_buttons_are_offered_when_one_required_field_came_from_ocr() -> 
 
 def test_summary_buttons_are_offered_when_one_required_field_came_from_the_llm() -> None:
     """D189, R-3.4: one LLM required field makes the summary offer both buttons."""
-    buttons = summary_buttons(42, _reading_with_sources(fecha_emision="llm"))
+    buttons = summary_buttons(42, _reading_with_sources(fecha_emision="llm"), [])
 
     assert [button.id for button in buttons] == ["42:edit", "42:cancel"]
     assert [button.title for button in buttons] == [BUTTON_FIX, BUTTON_VOID]
@@ -144,12 +146,36 @@ def test_summary_buttons_ignore_a_non_required_field_from_ocr() -> None:
     reading = _reading_with_sources()
     fields = {**reading.fields, "igv": Field(value="7.61", source="ocr", confidence=1.0)}
 
-    assert summary_buttons(42, Reading(fields=fields, document_url=None)) == []
+    assert summary_buttons(42, Reading(fields=fields, document_url=None), []) == []
 
 
 def test_summary_buttons_are_empty_when_required_fields_came_from_qr_and_sender() -> None:
     """D189, R-3.4: required fields from the QR and from the sender carry no buttons."""
-    assert summary_buttons(42, _reading_with_sources(ruc_emisor="user", numero="user")) == []
+    assert summary_buttons(42, _reading_with_sources(ruc_emisor="user", numero="user"), []) == []
+
+
+def test_summary_buttons_put_one_field_button_per_doubtful_field_before_corregir_and_anular() -> None:
+    """D215: two doubtful fields give field, field, [Corregir], [Anular], in that order."""
+    buttons = summary_buttons(42, _reading_with_sources(total="ocr"), ["total", "fecha_emision"])
+
+    assert [button.id for button in buttons] == [
+        button_id(42, ASK_ACTION, ASKABLE_FIELDS.index("total"), ASK_MENU),
+        button_id(42, ASK_ACTION, ASKABLE_FIELDS.index("fecha_emision"), ASK_MENU),
+        "42:edit",
+        "42:cancel",
+    ]
+
+
+def test_summary_buttons_without_a_doubtful_field_are_corregir_and_anular_only() -> None:
+    """D215: no doubtful field leaves [Corregir] and [Anular]."""
+    buttons = summary_buttons(42, _reading_with_sources(total="ocr"), [])
+
+    assert [button.id for button in buttons] == ["42:edit", "42:cancel"]
+
+
+def test_summary_buttons_stay_empty_for_a_confirmed_reading_with_doubtful_names() -> None:
+    """D215, D189: a reading without printed required fields has no buttons, doubtful or not."""
+    assert summary_buttons(42, _reading_with_sources(), ["total"]) == []
 
 
 def test_candidate_flows_keeps_config_order() -> None:

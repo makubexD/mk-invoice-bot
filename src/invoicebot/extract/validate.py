@@ -132,7 +132,7 @@ def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
     if total is None and "total" in reading.fields:
         failed.append("total")
     elif total is not None:
-        charges = _sum_amounts(reading, CHARGE_FIELDS)
+        charges = sum_amounts(reading, CHARGE_FIELDS)
         discounts = reading.amount("discounts")
         if not check_totals(total, base, igv, charges, discounts):
             failed.append("total")
@@ -142,7 +142,7 @@ def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
     return failed
 
 
-def _sum_amounts(reading: Reading, names: Sequence[str]) -> Decimal | None:
+def sum_amounts(reading: Reading, names: Sequence[str]) -> Decimal | None:
     """Return the sum of the present amounts in ``names``, or ``None`` when none is present."""
     present = [amount for name in names if (amount := reading.amount(name)) is not None]
     return sum(present, ZERO) if present else None

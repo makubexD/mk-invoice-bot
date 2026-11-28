@@ -13,7 +13,10 @@ from datetime import date
 from decimal import Decimal
 from enum import StrEnum
 from pathlib import Path
-from typing import Literal, Protocol
+from typing import TYPE_CHECKING, Literal, Protocol
+
+if TYPE_CHECKING:
+    from invoicebot.fetchers.browser.protocol import CaptchaChallenge
 
 #: A UTF-8 BOM may precede the first byte of a document.
 UTF8_BOM = b"\xef\xbb\xbf"
@@ -45,6 +48,12 @@ class FetchReason(StrEnum):
     NO_WEBSITE = "no_website"
     #: The portal shows a captcha the bot cannot solve (D99, R-5.4).
     CAPTCHA_UNSOLVABLE = "captcha_unsolvable"
+    #: The sender was asked to type the portal's captcha and has not answered yet (D209).
+    CAPTCHA_ASKED = "captcha_asked"
+    #: The portal refused the sender's captcha answer; the bot may ask again (D209).
+    CAPTCHA_WRONG = "captcha_wrong"
+    #: The sender did not answer the captcha in time (D209).
+    CAPTCHA_TIMEOUT = "captcha_timeout"
     #: The source needs credentials the bot does not have (R-5.4).
     AUTH_REQUIRED = "auth_required"
     NO_PORTAL = "no_portal"
@@ -78,6 +87,8 @@ class FetchResult:
     reason: FetchReason
     files: tuple[FetchedFile, ...]
     portal_key: str | None
+    #: The captcha the sender must answer; set only with ``CAPTCHA_ASKED`` (D209).
+    challenge: CaptchaChallenge | None = None
 
     @property
     def ok(self) -> bool:

@@ -67,6 +67,8 @@ def _argv(*, max_bytes: int = MAX_BYTES) -> list[str]:
         str(HELPER_PSM),
         str(HELPER_TIMEOUT_S),
         RULES_PATH,
+        "0.5",
+        "0.18",
     ]
 
 

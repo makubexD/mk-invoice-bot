@@ -22,6 +22,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, RoutingRule, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.net.guard import Resolver
+from invoicebot.pipeline.edits import error_text, parse_field
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
@@ -43,7 +44,7 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.store import portal_candidates, taught_links
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import create_invoice, lock_invoice, save_reading, set_state
+from invoicebot.store.invoices import create_invoice, lock_invoice, mark_editing, save_reading, set_state
 from invoicebot.store.messages import link_message_to_invoice, store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -668,6 +669,37 @@ async def test_edit_reroutes_a_confirming_invoice(
     assert row == (Decimal("10.00"), {"flow": WORK_FLOW})
 
 
+async def test_edit_is_applied_while_a_captcha_ask_is_newest(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D209, D192: total=10.00 typed while a BR-F18 captcha ask is newest is an edit, not an answer."""
+    profile_id = _profile()
+    waiting_id = await _invoice_in(db_pool, profile_id, "WAITING_CAPTCHA", None, rule_id="BR-F18")
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "CONFIRMING",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=waiting_id, rule_id="BR-F18"
+        )
+    msg = _message(profile_id, external_id=_external_id(), text="total=10.00")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        total = await _field(conn, invoice_id, "total")
+        replies = await _replies(conn, profile_id)
+
+    assert total == ("10.00", "user")
+    assert all(rule != "BR-F20_shape" for _, rule in replies)
+
+
 async def test_editar_pin_targets_the_pressed_invoice_then_the_newest_again(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -871,6 +903,96 @@ async def test_buyer_edit_drops_the_flow_and_buyer_answers(
         row = await cur.fetchone()
 
     assert row == ({"comercio": "Local Uno"},)
+
+
+async def test_same_total_confirms_without_routing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: total=<the stored value> saves source user, keeps state and answers, queues only BR-E09_ok."""
+    profile_id = _profile()
+    answers = {"flow": WORK_FLOW, "buyer_ok": True, "cap_ok": True}
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers=answers,
+    )
+    msg = _message(profile_id, external_id=_external_id(), text="total=49.90")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert jobs == []
+    assert total == ("49.90", "user")
+    assert stored == answers
+    assert replies == [("✅ Listo, queda confirmado: total.", "BR-E09_ok")]
+
+
+async def test_new_total_in_fetching_docs_still_reroutes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: total=<a new value> is a real edit, so it drops the cap answer and routes again."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    msg = _message(profile_id, external_id=_external_id(), text="total=10.00")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+
+    assert state_rule == ("ROUTING", None)
+    assert jobs == ["route"]
+    assert total == ("10.00", "user")
+
+
+async def test_same_buyer_ruc_keeps_buyer_ok_and_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: cliente=<the stored RUC> confirms, so buyer_ok and flow stay."""
+    profile_id = _profile()
+    answers = {"flow": WORK_FLOW, "buyer_ok": True}
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers=answers,
+    )
+    msg = _message(profile_id, external_id=_external_id(), text=f"cliente={WORK_RUC}")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert stored == answers
+    assert [rule for _, rule in replies] == ["BR-E09_ok"]
 
 
 async def test_complete_edit_reroutes_an_extract_failed_invoice(
@@ -1881,3 +2003,215 @@ async def test_br_f15_free_text_still_gets_the_retry(
     assert result.invoice_id is None
     assert total == ("49.90", "qr")
     assert replies[-1] == (MESSAGES["BR-F15_retry"], "BR-F15")
+
+
+async def _pinned_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, field: str
+) -> int:
+    """Create a FETCHING_DOCS invoice with a full reading, pinned on ``field`` as BR-E09 leaves it."""
+    invoice_id = await _invoice_in(
+        pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    async with pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, field)
+    return invoice_id
+
+
+async def test_typed_amount_on_a_pinned_total_reroutes_with_the_canonical_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a bare 45,90 on a pinned total stores 45.90, clears the pin and routes again."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "total")
+    msg = _message(profile_id, external_id=_external_id(), text="45,90")
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        flow_data = await _flow_data(conn, invoice_id)
+
+    assert result.invoice_id == invoice_id
+    assert state_rule == ("ROUTING", None)
+    assert jobs == ["route"]
+    assert total == ("45.90", "user")
+    assert "editing" not in flow_data
+
+
+async def test_invalid_typed_amount_on_a_pinned_total_answers_edit_invalid_and_keeps_the_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a bare abc on a pinned total answers EDIT_INVALID, changes nothing and keeps the pin."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "total")
+    msg = _message(profile_id, external_id=_external_id(), text="abc")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        flow_data = await _flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert total == ("49.90", "qr")
+    assert flow_data["editing"] == "total"
+    assert replies == [(EDIT_INVALID.format(line="abc"), None)]
+
+
+async def test_impossible_typed_date_on_a_pinned_fecha_answers_br_e03(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-E03: a bare 31/02/2026 on a pinned fecha answers BR-E03 and keeps the pin."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "fecha_emision")
+    msg = _message(profile_id, external_id=_external_id(), text="31/02/2026")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        flow_data = await _flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert flow_data["editing"] == "fecha_emision"
+    assert replies == [(MESSAGES["BR-E03"].format(fecha="31/02/2026"), "BR-E03")]
+
+
+async def test_multiline_text_on_a_pinned_total_answers_edit_invalid_and_keeps_the_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a two-line bare answer is one bad total: nothing is stored and the pin stays."""
+    profile_id = _profile()
+    invoice_id = await _pinned_invoice(db_pool, profile_id, "total")
+    text = "45.90\nnumero hola"
+    msg = _message(profile_id, external_id=_external_id(), text=text)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        flow_data = await _flow_data(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert total == ("49.90", "qr")
+    assert flow_data["editing"] == "total"
+    assert replies == [(error_text(parse_field("total", text).errors[0]), None)]
+
+
+async def _ask_field(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> None:
+    """Queue BR-E09 for the invoice, as the [✏️ field] press does."""
+    async with pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "BR-E09 asks", invoice_id=invoice_id, rule_id="BR-E09"
+        )
+
+
+@pytest.mark.parametrize("portal_question", ["BR-F02", "BR-F15"])
+async def test_a_url_typed_for_a_newer_portal_question_is_not_a_pinned_answer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    portal_question: str,
+) -> None:
+    """D215, BR-F02, BR-F15: a pin older than another invoice's portal question leaves the URL to it."""
+    profile_id = _profile()
+    pinned_id = await _pinned_invoice(db_pool, profile_id, "total")
+    await _ask_field(db_pool, profile_id, pinned_id)
+    asked_id = await _invoice_in(
+        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
+    )
+    async with db_pool.connection() as conn:
+        if portal_question == "BR-F15":
+            await _queue_br_f15(conn, profile_id, asked_id)
+        else:
+            await _queue_br_f02(conn, profile_id, asked_id, _issuer())
+    url = "https://portal.example.pe/consulta"
+    msg = _message(profile_id, external_id=_external_id(), text=url)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=_teach_roles(profile_id),
+        )
+        candidate = await portal_candidates.get(conn, asked_id)
+        total = await _field(conn, pinned_id, "total")
+        flow_data = await _flow_data(conn, pinned_id)
+        replies = await _replies(conn, profile_id)
+
+    assert candidate == url
+    assert total == ("49.90", "qr")
+    assert flow_data["editing"] == "total"
+    assert EDIT_INVALID.format(line="total=" + url) not in [text for text, _rule_id in replies]
+    assert replies[-1][1] == "BR-F14"
+
+
+async def test_a_pin_asked_after_a_portal_question_still_takes_the_text(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: BR-E09 newer than the sender's BR-F15 is the question the bare text answers."""
+    profile_id = _profile()
+    asked_id = await _invoice_in(
+        db_pool, profile_id, "MANUAL_REQUIRED", _reading(await _today(db_pool)), rule_id="BR-F07"
+    )
+    async with db_pool.connection() as conn:
+        await _queue_br_f15(conn, profile_id, asked_id)
+    pinned_id = await _pinned_invoice(db_pool, profile_id, "total")
+    await _ask_field(db_pool, profile_id, pinned_id)
+    msg = _message(profile_id, external_id=_external_id(), text="45,90")
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=_teach_roles(profile_id),
+        )
+        total = await _field(conn, pinned_id, "total")
+
+    assert result.invoice_id == pinned_id
+    assert total == ("45.90", "user")
+
+
+async def test_text_is_not_a_pinned_answer_once_the_invoice_left_editable(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: a bare gracias does not reach a pinned invoice that is already DELIVERING."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "DELIVERING", _reading(await _today(db_pool)), rule_id="BR-D21"
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, "total")
+    await _ask_field(db_pool, profile_id, invoice_id)
+    msg = _message(profile_id, external_id=_external_id(), text="gracias")
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        total = await _field(conn, invoice_id, "total")
+        replies = await _replies(conn, profile_id)
+
+    assert result.invoice_id is None
+    assert total == ("49.90", "qr")
+    assert [rule_id for _, rule_id in replies] == ["BR-E09"]

@@ -16,33 +16,42 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.pipeline.actions import PressResult, handle_press
+from invoicebot.pipeline.actions import RULE_FIELD_ASK, FieldAskSetup, PressResult, handle_press
+from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.commands import (
     CommandContext,
     PaymentFlow,
     handle_command,
     parse_command,
 )
-from invoicebot.pipeline.edits import apply_edits, parse_edits
+from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
 from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.overrides import apply_overrides, parse_overrides
+from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
-from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, answer
+from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, RULE_WRITE_PORTAL, answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
 from invoicebot.pipeline.steps import ATTACH_STEP
 from invoicebot.pipeline.steps import DOWNLOAD_STEP as DOWNLOAD_STEP
 from invoicebot.pipeline.teach import (
     BUTTON_ID_PREFIX as TEACH_BUTTON_PREFIX,
 )
-from invoicebot.pipeline.teach import TeachSetup
+from invoicebot.pipeline.teach import RULE_ASK_PORTAL, TeachSetup
 from invoicebot.pipeline.teach import (
     handle_press as handle_teach_press,
 )
 from invoicebot.queue.jobs import enqueue
+from invoicebot.queue.outbox import newest_id
 from invoicebot.rules.messages_es import MESSAGES, REJECTION_DESC
+from invoicebot.states import EDITABLE
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import count_active_jobs, create_invoice, touch_window
+from invoicebot.store.invoices import (
+    count_active_jobs,
+    create_invoice,
+    editing_field,
+    get_state_rule,
+    touch_window,
+)
 from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     link_message_to_invoice,
@@ -93,6 +102,7 @@ class IntakeRoles:
     is the least time between two fetch rounds ``/reprocesar`` may start, 0 for no
     wait (D171). It has no default, as in ``CommandContext``, so roles built by hand
     cannot drop D171's brake; ``NO_ROLES`` (tests, callers without config) has none.
+    ``field_ask`` is D215's field-picker setup, None for a caller without config, as ``NO_ROLES``.
     """
 
     reprocess_min_interval_s: int
@@ -101,6 +111,7 @@ class IntakeRoles:
     laptop_flows: frozenset[str] = frozenset()
     review_flows: frozenset[str] = frozenset()
     teach: TeachSetup | None = None
+    field_ask: FieldAskSetup | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -199,7 +210,7 @@ async def _handle_press(
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)
         return None
-    return await handle_press(conn, msg, roles.laptop_flows)
+    return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask, answer_field)
 
 
 async def _handle_non_press(
@@ -302,7 +313,8 @@ async def _store_with_overrides(
 
     A text starting with ``/`` is a command and is answered before anything else
     (R-10.1). A text that answers the sender's newest BR-F15 or BR-F02 question is taken
-    by the portal answer, unless it is an edit (R-11.4, D191, D192): it holds
+    by the portal answer, and one answering a captcha ask by the captcha answer, unless it is an edit (R-11.4,
+    D191, D192, D209): it holds
     ``campo=valor`` fields, a known field whose value was rejected, or a
     ``motivo``/``descripcion`` override (D70, D90, D97). An unknown key (an error with no field) is not an
     edit and still reaches the portal answer. Each edit and override is applied
@@ -319,6 +331,11 @@ async def _store_with_overrides(
     edits = parse_edits(msg.text)
     overrides = parse_overrides(msg.text)
     is_edit = bool(edits.fields or overrides) or any(error.field is not None for error in edits.errors)
+    if not is_edit and await answer_captcha(conn, msg.profile_id, msg):
+        return IntakeResult(status="stored", invoice_id=None)
+    pinned = await _answer_pinned_field(conn, msg)
+    if pinned is not None:
+        return IntakeResult(status="stored", invoice_id=pinned)
     if roles.teach is not None and not is_edit and await answer(conn, roles.teach, msg):
         return IntakeResult(status="stored", invoice_id=None)
     invoice_id = None
@@ -327,6 +344,43 @@ async def _store_with_overrides(
     if overrides:
         invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
     return IntakeResult(status="stored", invoice_id=invoice_id)
+
+
+async def _answer_pinned_field(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
+    """Take a bare text as the answer to the field BR-E09 pinned and return its invoice (D215).
+
+    A text with ``=`` is an edit, and a target with no pinned field leaves the text to the
+    portal answer: both return None. So does a stale pin: an invoice that left ``EDITABLE``, or
+    one whose BR-E09 is older than the sender's newest BR-F02 or BR-F15 question, which that
+    question's answer takes instead.
+    """
+    if "=" in msg.text:
+        return None
+    invoice_id = await edit_target(conn, msg)
+    if invoice_id is None:
+        return None
+    field = await editing_field(conn, invoice_id)
+    if field is None:
+        return None
+    current = await get_state_rule(conn, invoice_id)
+    if current is None or current[0] not in EDITABLE:
+        return None
+    if not await _field_ask_is_newest(conn, msg.profile_id, invoice_id):
+        return None
+    await answer_field(conn, msg, invoice_id, field, msg.text)
+    return invoice_id
+
+
+async def _field_ask_is_newest(conn: AsyncConnection[Any], profile_id: str, invoice_id: int) -> bool:
+    """Return whether the invoice's BR-E09 is newer than the sender's newest BR-F02 or BR-F15 (D215).
+
+    With no such portal question the pin is current, as is one asked since it.
+    """
+    portal = await newest_id(conn, profile_id, (RULE_ASK_PORTAL, RULE_WRITE_PORTAL))
+    if portal is None:
+        return True
+    asked = await newest_id(conn, profile_id, (RULE_FIELD_ASK,), invoice_id=invoice_id)
+    return asked is not None and asked > portal
 
 
 async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:

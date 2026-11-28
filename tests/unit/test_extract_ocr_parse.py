@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from invoicebot.extract.ocr import OcrText, OcrWord
-from invoicebot.extract.ocr_parse import parse_ocr
+from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, MAX_ISSUER_NAME_CHARS, parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -23,6 +23,9 @@ WRONG_CHECK_DIGIT_RUC = "20000000002"
 DEFAULT_CONFIDENCE = 0.95
 LONG_FILLER = "A" * 100_000
 RULE_MATCH_CAP = 50
+RUC_CHECK_MODULUS = 11
+RUC_CHECK_DIGIT_WRAP = 10
+LONG_NAME_LETTERS = 150
 LONG_URL = "https://portal.example.pe/" + "a" * 224
 
 
@@ -192,6 +195,30 @@ def test_parse_ocr_four_digit_serie_is_read_without_a_letter_serie(rules: Parsin
     assert (fields["serie"], fields["numero"]) == ("0001", "123")
 
 
+def test_parse_ocr_date_with_a_lost_hyphen_is_not_a_serie(rules: ParsingRules) -> None:
+    """D211: a date read as 2026-0222, with a hyphen lost, is not read as serie 2026 and numero 222."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "2026-0222 00 17:34"), rules)
+
+    assert "serie" not in fields
+    assert "numero" not in fields
+
+
+@pytest.mark.parametrize(
+    ("line", "serie", "numero"),
+    [
+        pytest.param("0001-0222", "0001", "222", id="not-year-shaped"),
+        pytest.param("2026-1399", "2026", "1399", id="not-a-valid-date"),
+    ],
+)
+def test_parse_ocr_four_digit_serie_that_is_not_a_date_is_read(
+    rules: ParsingRules, line: str, serie: str, numero: str
+) -> None:
+    """D211: a four-digit serie and numero that do not form a yyyy-mmdd date are still read."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert (fields["serie"], fields["numero"]) == (serie, numero)
+
+
 def test_parse_ocr_alphanumeric_letter_serie_outranks_an_address(rules: ParsingRules) -> None:
     """R-2.4: a valid letter serie with letters after the first, such as FA01, is still a letter serie."""
     fields = _fields(_ocr("JR. PUNO 1050 - 201", "FA01-55"), rules)
@@ -290,11 +317,56 @@ def test_parse_ocr_amount_line_not_misread(
         assert fields[field] == expected
 
 
+@pytest.mark.parametrize(
+    ("line", "field", "expected"),
+    [
+        pytest.param("IGV 18% 17.20", "igv", "17.20", id="igv-plain"),
+        pytest.param("TGV 18% 17.20", "igv", "17.20", id="igv-t-for-i"),
+        pytest.param("1GV 17.20", "igv", "17.20", id="igv-one-for-i"),
+        pytest.param("I.G.V. 17.20", "igv", "17.20", id="igv-dotted"),
+        pytest.param("OP. GRAVADA 95.60", "base", "95.60", id="base-op-dot"),
+        pytest.param("DP. GRAVADA 95.60", "base", "95.60", id="base-d-for-o"),
+        pytest.param("OP .GRAVADA 95.60", "base", "95.60", id="base-space-before-dot"),
+        pytest.param("0P GRAVADAS 95.60", "base", "95.60", id="base-zero-for-o"),
+        pytest.param("TOTAL IGV 17.20", "total", None, id="total-igv-is-not-total"),
+        pytest.param("GRAVADA 95.60", "base", None, id="gravada-without-op-is-no-base"),
+    ],
+)
+def test_parse_ocr_ocr_misread_igv_and_base_labels(
+    rules: ParsingRules, line: str, field: str, expected: str | None
+) -> None:
+    """D216: an OCR-garbled IGV or OP. GRAVADA label is still read; TOTAL IGV and a bare GRAVADA are not."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    if expected is None:
+        assert field not in fields
+    else:
+        assert fields[field] == expected
+
+
 def test_parse_ocr_dash_date_becomes_iso(rules: ParsingRules) -> None:
     """R-2.3: a dd-mm-yyyy date is read as an ISO date."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Fecha: 13-11-2026"), rules)
 
     assert fields["fecha_emision"] == "2026-11-13"
+
+
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("FECHA DE EMISION: 29- 10- 2026 01: 32 PM", "2026-10-29", id="spaced-dd-mm-yyyy"),
+        pytest.param("FECHA: 2026 -10- 29", "2026-10-29", id="spaced-iso"),
+        pytest.param("FECHA: 29-10-2026", "2026-10-29", id="unspaced"),
+        pytest.param("FECHA: 29 10 2026", None, id="no-separator"),
+    ],
+)
+def test_parse_ocr_date_with_spaces_around_separators(
+    rules: ParsingRules, line: str, expected: str | None
+) -> None:
+    """D212: spaces around a date separator are tolerated; a date with no separator is not read."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields.get("fecha_emision") == expected
 
 
 @pytest.mark.parametrize(
@@ -546,3 +618,140 @@ def test_parse_ocr_labelled_buyer_wins_over_a_second_unlabelled_ruc(rules: Parsi
 
     assert fields["ruc_emisor"] == SYNTHETIC_RUC
     assert fields["num_doc_adq"] == BUYER_RUC
+
+
+def test_parse_ocr_ruc_with_letter_o_is_repaired_and_inferred(rules: ParsingRules) -> None:
+    """D212: letters O read in place of zeros are repaired and the RUC is flagged inferred."""
+    field = parse_ocr(_ocr("RUC: 2OOOOOOOOO1"), rules).reading.fields["ruc_emisor"]
+
+    assert field.value == SYNTHETIC_RUC
+    assert field.flag == "inferred"
+
+
+def test_parse_ocr_ruc_with_slash_reads_as_seven(rules: ParsingRules) -> None:
+    """D212: a slash read in place of a 7 is repaired and the RUC is flagged inferred."""
+    field = parse_ocr(_ocr("RUC: 200000000/9"), rules).reading.fields["ruc_emisor"]
+
+    assert field.value == "20000000079"
+    assert field.flag == "inferred"
+
+
+def test_parse_ocr_repaired_ruc_failing_check_digit_is_not_read(rules: ParsingRules) -> None:
+    """D212: a repaired RUC that fails the check digit is dropped."""
+    assert "ruc_emisor" not in _fields(_ocr("RUC: 2OOOOOOOOO2"), rules)
+
+
+def test_parse_ocr_clean_ruc_is_not_flagged(rules: ParsingRules) -> None:
+    """D212: a RUC read as 11 digits is unchanged and carries no flag."""
+    field = parse_ocr(_ocr(f"RUC: {SYNTHETIC_RUC}"), rules).reading.fields["ruc_emisor"]
+
+    assert field.value == SYNTHETIC_RUC
+    assert field.flag is None
+
+
+def test_parse_ocr_bare_ruc_with_letters_is_not_repaired(rules: ParsingRules) -> None:
+    """D212: without the RUC keyword a letter-bearing string is never repaired."""
+    assert "ruc_emisor" not in _fields(_ocr("2OOOOOOOOO1"), rules)
+
+
+def test_parse_ocr_repaired_ruc_under_buyer_label_is_the_buyer(rules: ParsingRules) -> None:
+    """D212: a repaired RUC under CLIENTE goes to num_doc_adq, flagged inferred."""
+    fields = parse_ocr(_ocr("CLIENTE: EMPRESA SAC", "RUC: 2OOOOOOOOO1"), rules).reading.fields
+
+    assert "ruc_emisor" not in fields
+    assert fields["num_doc_adq"].value == SYNTHETIC_RUC
+    assert fields["num_doc_adq"].flag == "inferred"
+
+
+def _with_check_digit(body: str) -> str:
+    """Return the synthetic ten-digit ``body`` with the RUC check digit appended (D213)."""
+    weights = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
+    total = sum(int(digit) * weight for digit, weight in zip(body, weights, strict=True))
+    return body + str((RUC_CHECK_MODULUS - total % RUC_CHECK_MODULUS) % RUC_CHECK_DIGIT_WRAP)
+
+
+@pytest.mark.parametrize(
+    "line",
+    ["XX AN CLIENTE: RK EXPORT PERU SAC", "CLIENTE: X", "Señor(es): X", "SR.: X", "ADQUIRIENTE; X"],
+)
+def test_buyer_label_matches_clients_after_text_and_line_start_forms(rules: ParsingRules, line: str) -> None:
+    """D213: CLIENTE may follow other text; the existing line-start forms still match."""
+    assert rules.buyer_label.search(line)
+
+
+@pytest.mark.parametrize("line", ["MI CLIENTE", "XX SR.: EMPRESA"])
+def test_buyer_label_refuses_unpunctuated_cliente_and_mid_line_sr(rules: ParsingRules, line: str) -> None:
+    """D213: CLIENTE needs its punctuation and SR stays at the line start."""
+    assert not rules.buyer_label.search(line)
+
+
+def test_parse_ocr_failed_buyer_ruc_keeps_unchecked_ruc_and_name(rules: ParsingRules) -> None:
+    """D213: a buyer RUC failing the check digit and the name are kept as inferred hints."""
+    fields = parse_ocr(
+        _ocr("CLIENTE: RC EXPORT PLRU SAC", f"RUC: {WRONG_CHECK_DIGIT_RUC}"), rules
+    ).reading.fields
+
+    assert "num_doc_adq" not in fields
+    assert fields["num_doc_adq_unchecked"].value == WRONG_CHECK_DIGIT_RUC
+    assert fields["num_doc_adq_unchecked"].flag == "inferred"
+    assert fields["nombre_adq"].value == "RC EXPORT PLRU SAC"
+    assert fields["nombre_adq"].flag == "inferred"
+    assert fields["nombre_adq"].source == "ocr"
+
+
+def test_parse_ocr_valid_buyer_ruc_adds_no_hints(rules: ParsingRules) -> None:
+    """D213: a buyer RUC that passes the check digit gives num_doc_adq and neither hint."""
+    valid = _with_check_digit("2012345678")
+    fields = _fields(_ocr("CLIENTE: EMPRESA SAC", f"RUC: {valid}"), rules)
+
+    assert fields["num_doc_adq"] == valid
+    assert "num_doc_adq_unchecked" not in fields
+    assert "nombre_adq" not in fields
+
+
+def test_parse_ocr_buyer_label_without_a_name_gives_no_nombre(rules: ParsingRules) -> None:
+    """D213: CLIENTE: - holds fewer than three letters, so there is no nombre_adq."""
+    assert "nombre_adq" not in _fields(_ocr("CLIENTE: -"), rules)
+
+
+def test_parse_ocr_long_buyer_name_is_cut(rules: ParsingRules) -> None:
+    """D213: a 150-letter name is cut to MAX_BUYER_NAME_CHARS characters."""
+    fields = _fields(_ocr("CLIENTE: " + "A" * LONG_NAME_LETTERS), rules)
+
+    assert len(fields["nombre_adq"]) == MAX_BUYER_NAME_CHARS
+
+
+def test_parse_ocr_mid_line_cliente_label_does_not_make_a_valid_ruc_the_buyer(rules: ParsingRules) -> None:
+    """D213: a RUC under ATENCION AL CLIENTE: is not the buyer's; only a line-start label marks one."""
+    fields = _fields(_ocr("ATENCION AL CLIENTE: 0800 12345", f"RUC: {BUYER_RUC}"), rules)
+    assert fields.get("ruc_emisor") == BUYER_RUC
+    assert "num_doc_adq" not in fields
+
+
+def test_parse_ocr_buyer_name_skips_a_label_line_without_a_name(rules: ParsingRules) -> None:
+    """D213: ATENCION AL CLIENTE: with a phone number gives no name; the later CLIENTE: line does."""
+    fields = _fields(_ocr("ATENCION AL CLIENTE: 0800 12345", "CLIENTE: ACME SAC"), rules)
+    assert fields.get("nombre_adq") == "ACME SAC"
+
+
+def test_parse_ocr_issuer_name_joins_the_lines_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: two name lines above RUC: 20... join, with a space, into the nombre_emisor hint."""
+    fields = parse_ocr(
+        _ocr("ACME COMERCIAL", "SOCIEDAD ANONIMA CERRADA", f"RUC: {SYNTHETIC_RUC}"), rules
+    ).reading.fields
+    assert fields["nombre_emisor"].value == "ACME COMERCIAL SOCIEDAD ANONIMA CERRADA"
+    assert fields["nombre_emisor"].flag == "inferred"
+    assert fields["nombre_emisor"].confidence == DEFAULT_CONFIDENCE
+
+
+def test_parse_ocr_issuer_name_needs_a_line_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: a RUC on the first line has nothing above it, so there is no nombre_emisor hint."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", "ACME COMERCIAL"), rules)
+    assert fields["ruc_emisor"] == SYNTHETIC_RUC
+    assert "nombre_emisor" not in fields
+
+
+def test_parse_ocr_issuer_name_is_cut_to_the_cap(rules: ParsingRules) -> None:
+    """D216: a 300-character line above the RUC is cut to MAX_ISSUER_NAME_CHARS characters."""
+    fields = _fields(_ocr("A" * 300, f"RUC: {SYNTHETIC_RUC}"), rules)
+    assert len(fields["nombre_emisor"]) == MAX_ISSUER_NAME_CHARS == 120

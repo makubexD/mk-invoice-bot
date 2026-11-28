@@ -12,13 +12,16 @@ from pathlib import Path
 from typing import Annotated, Self
 
 import yaml
-from pydantic import BaseModel, BeforeValidator, ConfigDict, PrivateAttr, model_validator
+from pydantic import BaseModel, BeforeValidator, ConfigDict, PrivateAttr, field_validator, model_validator
 
 from invoicebot.extract.fields import AMOUNT_FIELDS
 from invoicebot.extract.qr_payload import DOCUMENT_TYPE_BY_SERIE_LETTER
 
 #: The document type codes the OCR reader can map a ``tipo`` rule to.
 DOCUMENT_TYPE_CODES = frozenset(DOCUMENT_TYPE_BY_SERIE_LETTER.values())
+
+#: A lower-case host name with at least one dot: no scheme, path, port or upper case (D217).
+HOST_NAME_PATTERN = re.compile(r"[a-z0-9-]+(\.[a-z0-9-]+)+")
 
 
 def _compile_rule(value: object, required_groups: tuple[str, ...]) -> re.Pattern[str]:
@@ -69,6 +72,7 @@ class ParsingRules(BaseModel):
     amounts: dict[str, tuple[KeywordPattern, ...]]
     printed_url_anchor: str
     buyer_label: KeywordPattern
+    qr_url_hosts: tuple[str, ...]
 
     _amount_patterns: dict[str, tuple[re.Pattern[str], ...]] = PrivateAttr()
     _anchor_pattern: re.Pattern[str] = PrivateAttr()
@@ -83,6 +87,20 @@ class ParsingRules(BaseModel):
         if unknown_types:
             raise ValueError(f"unknown document type code(s) {', '.join(unknown_types)}")
         return self
+
+    @field_validator("qr_url_hosts")
+    @classmethod
+    def _check_qr_url_hosts(cls, hosts: tuple[str, ...]) -> tuple[str, ...]:
+        """Reject an empty list, a value that is not a plain lower-case host, or a duplicate (D217)."""
+        if not hosts:
+            raise ValueError("qr_url_hosts must list at least one host")
+        for host in hosts:
+            if not HOST_NAME_PATTERN.fullmatch(host):
+                raise ValueError(f"qr_url_hosts entry {host!r} is not a lower-case host name")
+        duplicates = sorted({host for host in hosts if hosts.count(host) > 1})
+        if duplicates:
+            raise ValueError(f"qr_url_hosts entry {duplicates[0]!r} is listed twice")
+        return hosts
 
     @model_validator(mode="after")
     def _build_amount_patterns(self) -> Self:

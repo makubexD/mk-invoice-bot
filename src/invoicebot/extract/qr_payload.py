@@ -12,19 +12,30 @@ mark them.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
+from urllib.parse import parse_qs, urlsplit
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading, finite_decimal
+from invoicebot.extract.fields import (
+    FULL_CONFIDENCE,
+    MAX_PRINTED_URL_CHARS,
+    RUC_LENGTH,
+    Field,
+    Flag,
+    Reading,
+    finite_decimal,
+)
 from invoicebot.extract.validate import is_valid_ruc
 
 PIPE = "|"
+QUERY_URL_MAX_CHARS = MAX_PRINTED_URL_CHARS * 4
 URL_PREFIXES = ("http://", "https://")
 REQUIRED_PART_COUNT = 7
 TIPO_DOC_ADQ_INDEX = 7
 NUM_DOC_ADQ_INDEX = 8
 INFERRED_CONFIDENCE = 0.9
-RUC_LENGTH = 11
 DNI_LENGTH = 8
 DOCUMENT_TYPE_BY_SERIE_LETTER = {"F": "01", "B": "03"}
 BUYER_TYPE_BY_WORD = {"RUC": "6", "DNI": "1"}
@@ -44,11 +55,13 @@ def parse_qr_payload(text: str) -> Reading | None:
     Never raises: a shorter payload, a non-numeric RUC, a serie or numero of the wrong shape, an
     unparseable date or amount, and an amount with more than ten integer digits or two decimals
     all return ``None``. Buyer fields of the wrong shape are dropped, and an invalid buyer type
-    is inferred from a valid buyer number.
+    is inferred from a valid buyer number. A URL payload keeps ``document_url`` and also yields
+    the fields of its query (``doc_type``, ``doc_serie``, ``doc_number``, ``issue_date``,
+    ``total``, ``client_number``), each dropped alone when its shape is wrong (D216).
     """
     stripped = text.strip()
     if stripped.startswith(URL_PREFIXES):
-        return Reading(fields={}, document_url=stripped)
+        return Reading(fields=_url_query_fields(stripped), document_url=stripped)
 
     parts = [part.strip() for part in stripped.split(PIPE)]
     if len(parts) < REQUIRED_PART_COUNT:
@@ -81,6 +94,75 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
+
+
+def with_url_trust(reading: Reading, hosts: Collection[str]) -> Reading:
+    """Return ``reading``, or a copy with every field marked inferred when its URL is not trusted (D217).
+
+    A reading without a document URL, or one whose URL is ``https``, has no credentials, no backslash
+    and a valid port, and whose host is in ``hosts`` (lower-case names), is returned as is. Any other
+    URL, including an unparseable one or one with no host, caps every field at the inferred
+    confidence and flags it ``"inferred"``; ``document_url`` is kept.
+
+    Args:
+        reading: A reading from :func:`parse_qr_payload`.
+        hosts: Lower-case host names whose URL query is trusted in full.
+
+    Returns:
+        ``reading`` itself when trusted, else a copy with inferred fields.
+    """
+    if reading.document_url is None or _is_trusted_url(reading.document_url, hosts):
+        return reading
+    fields = {
+        name: replace(field, confidence=min(field.confidence, INFERRED_CONFIDENCE), flag="inferred")
+        for name, field in reading.fields.items()
+    }
+    return replace(reading, fields=fields)
+
+
+def _is_trusted_url(url: str, hosts: Collection[str]) -> bool:
+    """Return whether ``url`` is a plain ``https`` URL on one of ``hosts`` (D217).
+
+    A backslash, a username or password, or an unusable port makes the host ambiguous between
+    parsers, so such a URL is never trusted.
+    """
+    if "\\" in url:
+        return False
+    try:
+        parts = urlsplit(url)
+        _ = parts.port  # raises ValueError for a bad port
+    except ValueError:
+        return False
+    no_credentials = parts.username is None and parts.password is None
+    return parts.scheme == "https" and no_credentials and parts.hostname in hosts
+
+
+def _url_query_fields(url: str) -> dict[str, Field]:
+    """Return the fields in the query of a URL payload (D216).
+
+    Only the first :data:`QUERY_URL_MAX_CHARS` characters are parsed. A repeated key takes its
+    first value; keys are matched as given.
+    """
+    try:
+        query = parse_qs(urlsplit(url[:QUERY_URL_MAX_CHARS]).query)
+    except ValueError:
+        return {}
+    first = {key: values[0].strip() for key, values in query.items() if values}
+    fields: dict[str, Field] = {}
+    serie = first.get("doc_serie", "")
+    if QR_SERIE_SHAPE.fullmatch(serie) is not None:
+        fields["serie"] = _field(serie)
+    if "doc_type" in first and (tipo := _document_type(first["doc_type"], serie)) is not None:
+        fields["tipo"] = tipo
+    numero = first.get("doc_number", "")
+    if NUMERO_PATTERN.fullmatch(numero) is not None:
+        fields["numero"] = _field(canonical_numero(numero))
+    if (fecha := parse_date(first.get("issue_date", ""))) is not None:
+        fields["fecha_emision"] = _field(fecha)
+    if (total := parse_amount(first.get("total", ""))) is not None:
+        fields["total"] = _field(str(total))
+    fields.update(_buyer_from_parts("", first.get("client_number", "")))
+    return fields
 
 
 def _field(value: str, confidence: float = FULL_CONFIDENCE, flag: Flag | None = None) -> Field:
@@ -121,6 +203,11 @@ def _buyer_fields(parts: list[str]) -> dict[str, Field]:
     """Return the buyer fields, inferring the type from a word or the number (D79)."""
     tipo_text = parts[TIPO_DOC_ADQ_INDEX] if len(parts) > TIPO_DOC_ADQ_INDEX else ""
     num_text = parts[NUM_DOC_ADQ_INDEX] if len(parts) > NUM_DOC_ADQ_INDEX else ""
+    return _buyer_from_parts(tipo_text, num_text)
+
+
+def _buyer_from_parts(tipo_text: str, num_text: str) -> dict[str, Field]:
+    """Return the buyer fields from the type and number texts, dropping a wrong shape (D79)."""
     tipo_doc = tipo_text if TIPO_DOC_ADQ_PATTERN.fullmatch(tipo_text) else ""
     num_doc = num_text if NUM_DOC_ADQ_PATTERN.fullmatch(num_text) else ""
 

@@ -3,7 +3,10 @@
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Callable
+from decimal import Decimal
+from functools import partial
 from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
@@ -14,7 +17,7 @@ import pytest
 
 from invoicebot.config.models import Ocr
 from invoicebot.extract import __main__ as helper
-from invoicebot.extract.fields import REQUIRED, Field, Reading
+from invoicebot.extract.fields import REQUIRED, Field, Flag, Reading
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import OcrReading
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
@@ -35,6 +38,8 @@ STRIP = "hitps.//portal.example"
 CANVAS = (200, 600)
 WHITE = 255
 MAX_PX = 2000
+THRESHOLD = 0.6
+RATES = (Decimal("0.18"),)
 OCR_CONFIG = Ocr(engine="tesseract", lang="spa", psm=6, timeout_s=5)
 OCR_TEXT = OcrText(lines=((OcrWord(text="RUC", confidence=0.9),),))
 
@@ -62,6 +67,32 @@ def _fake_ocr(monkeypatch: pytest.MonkeyPatch, reading: Reading) -> None:
     monkeypatch.setattr(helper, "parse_ocr", lambda _text, _rules: OcrReading(reading=reading))
 
 
+def _tuning_argv(threshold: str, rates: str) -> list[str]:
+    """Return a photo argv carrying the given review threshold and IGV rates (D216)."""
+    return ["2000", "1000", "tesseract", "spa", "6", "5", str(RULES_PATH), threshold, rates]
+
+
+def test_argv_with_threshold_and_rates_parses() -> None:
+    """D216: a threshold and comma-separated rates reach the options."""
+    options = helper._parse_arguments(_tuning_argv("0.8", "0.18,0.10"))
+
+    assert options is not None
+    assert options.review_threshold == 0.8
+    assert options.igv_rates == (Decimal("0.18"), Decimal("0.10"))
+
+
+@pytest.mark.parametrize("threshold", ["1.5", "-0.1", "x", "nan", "inf"])
+def test_argv_with_a_bad_review_threshold_is_refused(threshold: str) -> None:
+    """D216: a threshold outside [0, 1] or not a number is a bad invocation."""
+    assert helper._parse_arguments(_tuning_argv(threshold, "0.18")) is None
+
+
+@pytest.mark.parametrize("rates", ["", "0.18,x", "0.18,1.5", "nan", "0.18,"])
+def test_argv_with_bad_igv_rates_is_refused(rates: str) -> None:
+    """D216: empty, non-decimal or out-of-range rates are a bad invocation."""
+    assert helper._parse_arguments(_tuning_argv("0.8", rates)) is None
+
+
 async def test_helper_exiting_before_reading_its_input_raises_its_exit_code() -> None:
     """R-9.2: a helper that exits unread surfaces its exit code, not a broken pipe."""
     argv = [sys.executable, "-c", f"import sys; sys.exit({EARLY_EXIT_CODE})"]
@@ -77,7 +108,7 @@ def test_photo_without_printed_url_keeps_the_re_read_strip(
     _fake_ocr(monkeypatch, _ocr_reading())
     monkeypatch.setattr(helper, "read_url_strip", lambda _straight, _text, _rules, _cfg: STRIP)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert payload["reading"]["url_strip"] == STRIP
 
@@ -93,7 +124,7 @@ def test_photo_with_printed_url_does_not_re_read_the_strip(
 
     monkeypatch.setattr(helper, "read_url_strip", unexpected)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert payload["reading"]["printed_url"] == PRINTED_URL
     assert "url_strip" not in payload["reading"]
@@ -111,7 +142,7 @@ def test_photo_re_read_error_keeps_the_reading_without_a_strip(
 
     monkeypatch.setattr(helper, "read_url_strip", explode)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert "url_strip" not in payload["reading"]
     assert payload["reading"]["fields"]["ruc_emisor"]["value"] == SYNTHETIC_RUC
@@ -178,7 +209,7 @@ def test_photo_first_read_with_every_required_field_runs_no_other_read(
     """D198: a first read that has every required field runs no retry and never crops."""
     spy = _Spy(monkeypatch, [_reading_with(FULL_FIELDS), _reading_with({})], crop_shape=SMALL)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 1
     assert spy.calls[0][1] is None
@@ -191,7 +222,7 @@ def test_photo_plain_full_read_that_completes_is_kept_without_cropping(
     """D198: a plain read of the whole photo that has every required field ends the retries."""
     spy = _Spy(monkeypatch, [_reading_with({}), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 2
@@ -214,7 +245,7 @@ def test_photo_crop_read_is_the_fallback_when_the_full_reads_miss_fields(
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert [image.shape for image, _ in spy.calls] == [CANVAS, CANVAS, UPSCALED, UPSCALED, SMALL]
@@ -231,7 +262,7 @@ def test_photo_crop_with_the_same_shape_adds_no_read(
         crop_shape=CANVAS,
     )
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 4
     assert spy.crops == 1
@@ -245,7 +276,7 @@ def test_photo_first_read_that_used_the_budget_runs_no_retry(
     ticks: Callable[[], float] = iter((0.0, OCR_CONFIG.timeout_s - 0.5)).__next__
     monkeypatch.setattr(helper.time, "monotonic", ticks)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 1
     assert spy.crops == 0
@@ -274,7 +305,7 @@ def test_photo_tied_reads_keep_the_earlier_and_re_read_the_strip_on_its_image(
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 6
     assert list(payload["reading"]["fields"]) == [one, "ruc_emisor", "tipo", "total"]
@@ -298,7 +329,7 @@ def test_photo_better_crop_reading_re_reads_the_strip_on_the_crop(
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 6
     assert [image.shape for image in strip_images] == [SMALL]
@@ -319,7 +350,7 @@ def test_photo_upscaled_read_that_completes_is_kept_and_the_strip_gets_the_upsca
 
     monkeypatch.setattr(helper, "read_url_strip", fake_strip)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 3
@@ -334,7 +365,7 @@ def test_photo_block_mode_read_of_the_upscaled_photo_is_kept_without_cropping(
     """D198: with the first three reads incomplete, the block-mode read of the upscaled photo is kept."""
     spy = _Spy(monkeypatch, [*[_reading_with({})] * 3, _reading_with(FULL_FIELDS)], crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 4
@@ -368,7 +399,7 @@ def test_photo_retries_fill_gaps_across_reads(monkeypatch: pytest.MonkeyPatch, r
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     fields = payload["reading"]["fields"]
     assert set(fields) == set(REQUIRED)
@@ -388,17 +419,73 @@ def test_photo_retries_stop_once_the_fills_leave_nothing_missing(
         crop_shape=SMALL,
     )
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert len(spy.calls) == 3
+
+
+def _with_numero(confidence: float) -> Reading:
+    """Return a reading with every required field at 0.9 except número, at ``confidence``."""
+    numero = Field(value="numero", source="ocr", confidence=confidence)
+    return _reading_with({**FULL_FIELDS, "numero": numero})
+
+
+def test_photo_doubtful_field_runs_the_next_candidates_and_a_later_read_wins_it(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a required field at 0.18 is retried; a later read with it at 0.9 wins that field."""
+    spy = _Spy(monkeypatch, [_with_numero(0.18), _with_numero(0.3), _with_numero(0.9)], crop_shape=SMALL)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 3
+    assert payload["reading"]["fields"]["numero"]["confidence"] == 0.9
+
+
+def test_photo_first_read_at_or_above_the_threshold_runs_no_retry(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: every required field at or above the threshold ends the reads after the first."""
+    spy = _Spy(monkeypatch, [_with_numero(THRESHOLD), _reading_with({})], crop_shape=SMALL)
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 1
+    assert spy.crops == 0
+
+
+def test_photo_doubtful_field_the_qr_gives_runs_no_retry(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a field the QR gives does not trigger a retry, whatever its OCR confidence."""
+    spy = _Spy(monkeypatch, [_with_numero(0.05), _reading_with({})], crop_shape=SMALL)
+    _fake_qr(monkeypatch, "numero")
+
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 1
+
+
+def test_photo_doubtful_field_retries_stop_at_the_budget(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules
+) -> None:
+    """D216: a doubtful field gets no retry once less than MIN_RETRY_S of the budget is left."""
+    spy = _Spy(monkeypatch, [_with_numero(0.18), _with_numero(0.9)], crop_shape=SMALL)
+    spent = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S - helper.MIN_RETRY_S / 2
+    _clock(monkeypatch, 0.0, spent)
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    assert len(spy.calls) == 1
+    assert payload["reading"]["fields"]["numero"]["confidence"] == 0.18
 
 
 def test_photo_field_no_read_has_stays_missing(monkeypatch: pytest.MonkeyPatch, rules: ParsingRules) -> None:
     """D200: with no read having fecha_emision, the payload lacks only that field."""
     spy = _Spy(monkeypatch, [_without("fecha_emision")] * 6, crop_shape=SMALL)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED) - {"fecha_emision"}
     assert len(spy.calls) == 6
@@ -447,7 +534,7 @@ def test_photo_first_read_missing_only_what_the_qr_has_runs_no_retry(
     spy = _Spy(monkeypatch, [_fields(*others), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
     _fake_qr(monkeypatch, "ruc_emisor")
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 1
 
@@ -460,7 +547,7 @@ def test_photo_retry_is_judged_with_the_qr_reading_and_the_ocr_one_is_kept(
     spy = _Spy(monkeypatch, [_fields(*others), _reading_with(FULL_FIELDS)], crop_shape=SMALL)
     _fake_qr(monkeypatch, "ruc_emisor")
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 2
     assert payload["reading"]["fields"]["total"]["value"] == FULL_FIELDS["total"].value
@@ -479,7 +566,7 @@ def test_photo_retries_keep_the_strip_timeout_out_of_the_budget(
     spent = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S - helper.MIN_RETRY_S / 2
     _clock(monkeypatch, 0.0, spent)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 1
 
@@ -492,7 +579,7 @@ def test_photo_candidate_build_time_is_not_handed_to_the_read(
     budget = OCR_CONFIG.timeout_s - helper.STRIP_TIMEOUT_S
     _clock(monkeypatch, 0.0, 0.0, budget - helper.MIN_RETRY_S / 2)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 1
 
@@ -506,7 +593,7 @@ def test_photo_failed_crop_adds_no_read(monkeypatch: pytest.MonkeyPatch, rules: 
 
     monkeypatch.setattr(helper, "crop_receipt", explode)
 
-    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert len(spy.calls) == 4
 
@@ -524,7 +611,7 @@ def test_photo_crop_that_cannot_be_binarized_still_reads_the_plain_crop(
 
     monkeypatch.setattr(helper, "binarize", binarize)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert [image.shape for image, _ in spy.calls][-1] == SMALL
@@ -548,8 +635,185 @@ def test_photo_retry_read_that_runs_out_of_memory_is_skipped(
 
     monkeypatch.setattr(helper, "read_text", flaky_read)
 
-    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules)
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
 
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert reads == 3
     assert [image.shape for image, _ in spy.calls] == [CANVAS, UPSCALED]
+
+
+DOUBTFUL = THRESHOLD - 0.1
+
+
+def _amounts_reading(igv: str, *, without: str | None = None) -> Reading:
+    """Return a reading with the amount trio at DOUBTFUL and the rest at 1.0, minus ``without``."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    for name, value in (("total", "118.00"), ("base", "100.00"), ("igv", igv)):
+        fields[name] = Field(value=value, source="ocr", confidence=DOUBTFUL)
+    if without is not None:
+        del fields[without]
+    return _reading_with(fields)
+
+
+def _run_retries(first: Reading, qr: Reading | None, candidate: Reading | None) -> tuple[int, Reading | None]:
+    """Run `_retries` on ``first`` and ``qr``; return the candidate reads made and the reading kept.
+
+    Each candidate read gives ``candidate`` (or nothing when it is ``None``).
+    """
+    calls: list[float] = []
+
+    def read_image(
+        _image: np.ndarray, left: float, _psm: int | None
+    ) -> tuple[OcrText | None, Reading | None]:
+        calls.append(left)
+        return (None, None) if candidate is None else (OCR_TEXT, candidate)
+
+    image = np.full(CANVAS, WHITE, dtype=np.uint8)
+    candidates = iter([(image, image, None)] * 3)
+    _text, kept, _image = helper._retries(
+        candidates,
+        read_image,
+        time.monotonic() + 100,
+        (OCR_TEXT, first, image),
+        qr,
+        partial(helper._needs_retry, qr=qr, threshold=THRESHOLD, rates=RATES),
+    )
+    return len(calls), kept
+
+
+def _retry_calls(first: Reading) -> int:
+    """Run `_retries` on ``first`` with no QR and return how many candidate reads it made."""
+    return _run_retries(first, None, None)[0]
+
+
+def test_retries_amounts_corroborated_by_the_rate_run_no_candidate_read() -> None:
+    """D217: total, base and igv below the threshold but agreeing at 18% are confirmed, so no retry runs."""
+    assert _retry_calls(_amounts_reading("18.00")) == 0
+
+
+def test_retries_amounts_that_disagree_still_run_a_candidate_read() -> None:
+    """D217: the same amounts with an igv that does not agree stay doubtful, so a retry runs."""
+    assert _retry_calls(_amounts_reading("17.00")) >= 1
+
+
+def test_retries_first_read_missing_a_required_field_runs_a_candidate_read() -> None:
+    """D217: a first read missing ruc_emisor still retries, whatever the corroboration."""
+    assert _retry_calls(_amounts_reading("18.00", without="ruc_emisor")) >= 1
+
+
+QR_TOTAL = "46.50"
+OCR_TOTAL = "45.50"
+
+
+def _qr_total(confidence: float, flag: Flag | None) -> Reading:
+    """Return a QR reading whose only field is ``total`` 46.50."""
+    field = Field(value=QR_TOTAL, source="qr", confidence=confidence, flag=flag)
+    return _reading_with({"total": field})
+
+
+def _ocr_with_total(value: str, confidence: float) -> Reading:
+    """Return an OCR reading with every required field at 1.0 and ``total`` as given."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    fields["total"] = Field(value=value, source="ocr", confidence=confidence)
+    return _reading_with(fields)
+
+
+def test_retries_total_the_inferred_qr_disagrees_on_is_retried_and_the_better_read_wins() -> None:
+    """D217: an inferred QR total does not decide the field: a doubtful OCR total is retried and replaced."""
+    candidate = _ocr_with_total(QR_TOTAL, 0.95)
+
+    calls, kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _qr_total(0.9, "inferred"), candidate)
+
+    assert calls == 1
+    assert kept is not None
+    assert kept.fields["total"].value == QR_TOTAL
+
+
+def test_retries_total_the_trusted_qr_gives_runs_no_candidate_read() -> None:
+    """D217: a QR total that is not inferred decides the field, so a doubtful OCR total triggers no retry."""
+    candidate = _ocr_with_total(QR_TOTAL, 0.95)
+
+    calls, _kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _qr_total(1.0, None), candidate)
+
+    assert calls == 0
+
+
+def test_retries_amounts_a_trusted_qr_total_confirms_run_no_candidate_read() -> None:
+    """D217: a trusted QR total of 118.00 decides total; base and igv agree at 18%, so no retry."""
+    first = _amounts_reading("18.00")
+    qr = Reading(fields={"total": Field(value="118.00", source="qr", confidence=1.0)}, document_url=None)
+
+    calls, _kept = _run_retries(first, qr, _amounts_reading("18.00"))
+
+    assert calls == 0
+
+
+QR_URL_PATH = "/consulta?doc_serie=F001"
+OCR_SERIE = "F002"
+QR_SERIE = "F001"
+
+
+def _qr_hit_on(host: str) -> Any:
+    """Return a QR hit whose reading gives serie F001 and a document URL on ``host``."""
+    reading = Reading(
+        fields={"serie": Field(value=QR_SERIE, source="qr", confidence=1.0)},
+        document_url=f"https://{host}{QR_URL_PATH}",
+    )
+    return helper.QrHit(reading=reading, variant="original", decoder="zxing")
+
+
+def _text_reading(source: str) -> Reading:
+    """Return a reading with every required field at 0.9, ``serie`` F002, as read by ``source``."""
+    fields = {name: Field(value="x", source=source, confidence=0.9) for name in REQUIRED}
+    fields["serie"] = Field(value=OCR_SERIE, source=source, confidence=0.9)
+    return _reading_with(fields)
+
+
+URL_TRUST_CASES = [
+    pytest.param("example.com", OCR_SERIE, "conflict", id="unlisted-host-keeps-the-text"),
+    pytest.param("sy.ecomprobantes.pe", QR_SERIE, None, id="listed-host-wins"),
+]
+
+
+@pytest.mark.parametrize(("host", "value", "flag"), URL_TRUST_CASES)
+def test_photo_qr_url_host_decides_whether_the_qr_beats_the_ocr(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, host: str, value: str, flag: str | None
+) -> None:
+    """D217: a QR URL on a host outside qr_url_hosts never overrides a different OCR value."""
+    _fake_ocr(monkeypatch, _text_reading("ocr"))
+    monkeypatch.setattr(helper, "read_url_strip", lambda *_args: None)
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+
+    payload = helper._read_photo(b"photo", MAX_PX, OCR_CONFIG, rules, THRESHOLD, RATES)
+
+    serie = payload["reading"]["fields"]["serie"]
+    assert (serie["value"], serie["flag"]) == (value, flag)
+
+
+@pytest.mark.parametrize(("host", "value", "flag"), URL_TRUST_CASES)
+def test_pdf_qr_url_host_decides_whether_the_qr_beats_the_text_layer(
+    monkeypatch: pytest.MonkeyPatch, rules: ParsingRules, host: str, value: str, flag: str | None
+) -> None:
+    """D217: a QR URL on a host outside qr_url_hosts never overrides a different PDF text value."""
+    options = helper._Options(
+        max_px=MAX_PX,
+        max_bytes=1,
+        ocr=OCR_CONFIG,
+        rules=rules,
+        review_threshold=THRESHOLD,
+        igv_rates=RATES,
+        kind="pdf",
+        max_pdf_pages=1,
+        pdf_min_text_chars=1,
+    )
+    monkeypatch.setattr(helper, "page_text", lambda _document: "layer text")
+    monkeypatch.setattr(helper, "render_gray", lambda _document, _max_px: np.full(CANVAS, WHITE, np.uint8))
+    monkeypatch.setattr(helper, "read_invoice_qr", lambda _gray: _qr_hit_on(host))
+    monkeypatch.setattr(helper, "_pdf_reading", lambda _layer, _rules: _text_reading("pdf"))
+
+    payload = helper._pdf_payload(object(), options)
+
+    serie = payload["reading"]["fields"]["serie"]
+    assert (serie["value"], serie["flag"]) == (value, flag)

@@ -70,11 +70,11 @@ def _add_text(page: pdfium.PdfPage, document: pdfium.PdfDocument, text: str, top
     raw.FPDFPage_InsertObject(page.raw, text_object)
 
 
-def _write_text_pdf(path: Path) -> None:
-    """Write a one-page PDF whose lines are drawn with pdfium's text API."""
+def _write_text_pdf(path: Path, lines: tuple[str, ...] = TEXT_LAYER_LINES) -> None:
+    """Write a one-page PDF whose ``lines`` are drawn with pdfium's text API."""
     document = pdfium.PdfDocument.new()
     page = document.new_page(width=TEXT_PAGE[0], height=TEXT_PAGE[1])
-    for index, line in enumerate(TEXT_LAYER_LINES):
+    for index, line in enumerate(lines):
         _add_text(page, document, line, FIRST_LINE_TOP - index * LINE_HEIGHT)
     page.gen_content()
     document.save(str(path))
@@ -132,6 +132,8 @@ def _argv(kind: str) -> list[str]:
         str(HELPER_PSM),
         str(HELPER_TIMEOUT_S),
         RULES_PATH,
+        "0.5",
+        "0.18",
         kind,
         str(MAX_PDF_PAGES),
         str(PDF_MIN_TEXT_CHARS),
@@ -173,6 +175,21 @@ def test_text_pdf_yields_fields_from_its_text_layer(
     for name in ("ruc_emisor", "serie", "numero", "total"):
         assert fields[name]["source"] == "pdf"
         assert fields[name]["confidence"] == FULL_CONFIDENCE
+
+
+def test_text_pdf_card_line_is_consumed_and_never_returned(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D216: a PDF's card payment line is a corroboration hint, so ``card_total`` never leaves the helper."""
+    pdf = tmp_path / "invoice.pdf"
+    _write_text_pdf(pdf, (*TEXT_LAYER_LINES, "TARJETA VISA S/ 49.90"))
+
+    payload = _run_helper(monkeypatch, capsys, pdf)
+
+    assert payload["error"] is None
+    fields = payload["reading"]["fields"]
+    assert fields["total"]["value"] == "49.90"
+    assert "card_total" not in fields
 
 
 def test_image_only_pdf_is_read_through_ocr(
