@@ -39,6 +39,7 @@ from invoicebot.config.models import Extraction, MediaLimits, MediaMaxBytes, Ocr
 from invoicebot.extract.fields import (
     BUYER_NAME,
     FULL_CONFIDENCE,
+    ISSUER_NAME,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -58,6 +59,7 @@ from invoicebot.pipeline.extract import (
     _HelperResult,
     _parse_result,
     extract_helper_env,
+    helper_argv,
     make_extract_handler,
 )
 from invoicebot.pipeline.gaps import RULE_GAP_ADMIN, GapContext
@@ -451,6 +453,7 @@ def _reading_with_buyer_hints(buyer_name: str) -> Reading:
     hints = {
         UNCHECKED_BUYER_RUC: Field(MISREAD_BUYER_RUC, "ocr", 0.9),
         BUYER_NAME: Field(buyer_name, "ocr", 0.9),
+        ISSUER_NAME: Field("ACME COMERCIAL SAC", "ocr", 0.9),
     }
     return replace(reading, fields={**kept, **hints})
 
@@ -487,6 +490,7 @@ async def test_near_buyer_ruc_and_close_name_store_the_routing_ruc(
     buyer = reading.fields["num_doc_adq"]
     assert (buyer.value, buyer.source, buyer.flag) == (ROUTING_BUYER_RUC, "ocr", "inferred")
     assert UNCHECKED_BUYER_RUC not in reading.fields
+    assert ISSUER_NAME not in reading.fields, "D216: the issuer name hint is never stored"
 
 
 async def test_near_buyer_ruc_and_far_name_store_no_buyer(
@@ -663,6 +667,14 @@ def _write_prefix_script(tmp_path: Path) -> tuple[Path, Path, Path]:
     )
     script.chmod(0o755)
     return script, marker, stdin_path
+
+
+async def test_helper_argv_carries_the_configured_review_threshold_and_igv_rates() -> None:
+    """D216: the helper command passes the configured threshold and rates after the rules path."""
+    argv = helper_argv("photo", _config(), MEDIA, RULES_PATH)
+
+    rules_at = argv.index(str(RULES_PATH))
+    assert argv[rules_at + 1 : rules_at + 3] == ["0.8", "0.18,0.105,0.10"]
 
 
 async def test_helper_prefix_wraps_the_extract_helper(

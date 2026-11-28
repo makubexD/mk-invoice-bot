@@ -4,8 +4,8 @@ Two jobs. ``merge`` joins the OCR and QR readings (D81): OCR is the primary read
 confirms it. A field both readers give with the same value reaches full confidence, a field they
 disagree on takes the QR's field unless the QR is contradicted, and then keeps the OCR value
 flagged ``conflict`` (D210, D211), and a field only one reader gives keeps that reader's confidence
-and flag (R-2.6). ``best_of_reads`` takes each required field from the best of
-several OCR reads of the same document, by confidence (D200, D212).
+and flag (R-2.6). ``best_of_reads`` takes each required field, and each other amount, from the best
+of several OCR reads of the same document, by confidence (D200, D212, D216).
 """
 
 from __future__ import annotations
@@ -14,10 +14,12 @@ from collections.abc import Sequence
 from dataclasses import replace
 from datetime import date
 
+from invoicebot.extract.confirm import CONFLICT
 from invoicebot.extract.fields import (
     AMOUNT_FIELDS,
     BUYER_NAME,
     FULL_CONFIDENCE,
+    ISSUER_NAME,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -122,46 +124,92 @@ _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
 #: A buyer moves with its document type, so a rule on ``tipo_doc_adq`` still sees it.
 _BUYER = ("num_doc_adq", "tipo_doc_adq")
 
+#: The fields whose disagreement between passes is flagged; a pair is compared as one (D216).
+_DISAGREEMENT_GROUPS = (("tipo",), ("fecha_emision",), ("total",), _SERIE_NUMERO)
+
 #: The score of a read that lacks a field (or half a pair): lower than any confidence.
 _MISSING = (-1, -1.0)
 #: A value OCR printed outranks one it repaired or inferred, whatever their confidences (D212).
 _PRINTED, _INFERRED = 1, 0
+#: The amounts besides ``total`` (a required field): each takes its best read on its own (D216).
+_OTHER_AMOUNTS = tuple(sorted(AMOUNT_FIELDS - set(REQUIRED)))
 
 
 def best_of_reads(
     kept: Reading, others: Sequence[Reading], qr_names: frozenset[str] = frozenset()
 ) -> Reading:
-    """Return ``kept`` with each required field replaced by the best read of it (D200, D212).
+    """Return ``kept`` with each required field and amount replaced by the best read of it (D200, D212, D216).
 
-    Each required field comes from the read that gives it at the highest confidence among ``kept``
-    and ``others``; a tie keeps ``kept``'s, then the earlier read's, and a missing field scores
-    lower than any confidence. ``serie`` and ``numero`` move together from one read, scored by the
+    Each required field and each amount in ``AMOUNT_FIELDS`` (``base``, ``igv``, ``service_charge``,
+    ``icbper``, ``discounts``, each on its own) comes from the read that gives it at the highest
+    confidence among ``kept`` and ``others``; a tie keeps ``kept``'s, then the earlier read's, and a
+    missing field scores lower than any confidence. ``serie`` and ``numero`` move together from one read,
+    scored by the
     lower of their two confidences; a read with only one of them has no pair and never splits one.
     A field named in ``qr_names`` (the QR reading's fields) is never taken, so the QR value is the
     one the merge keeps, and the pair is not taken when the QR has either part. A ``ruc_emisor``
     from another read that equals ``kept``'s buyer ``num_doc_adq`` is skipped, and a ``ruc_emisor``
     taken from another read brings that read's ``num_doc_adq`` when neither ``kept`` nor the QR has
-    a buyer, so D199 can still swap them. Fields outside ``REQUIRED`` and the URLs stay ``kept``'s;
-    taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
+    a buyer, so D199 can still swap them. Fields outside ``REQUIRED``, the amounts and the URLs stay
+    ``kept``'s; taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
     hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each taken from their highest-confidence
     read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
-    neither hint is carried (D213).
+    neither hint is carried (D213). The issuer name hint (``nombre_emisor``) follows ``ruc_emisor``: it
+    comes from the read the RUC is taken from, and is dropped when that read has none (D216).
+    Agreement never confirms a field, but a disagreement is flagged: when the result's ``tipo``,
+    ``fecha_emision``, ``total`` or ``serie``/``numero`` pair came from OCR and any read gives it
+    another value (``same_value``; a pair compares as one, and only a read with both parts counts),
+    the field, or both pair fields, get flag ``conflict`` unless already flagged. A field named in
+    ``qr_names`` and ``ruc_emisor`` (the padron confirms it, D212) are never flagged (D216).
     """
     taken: dict[str, Field] = {}
-    groups = [(name,) for name in REQUIRED if name not in _SERIE_NUMERO] + [_SERIE_NUMERO]
+    issuer_read = kept
+    singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
+    groups = [(name,) for name in singles] + [_SERIE_NUMERO]
     buyer = kept.value("num_doc_adq")
     for names in groups:
         if qr_names.isdisjoint(names):
             read = _best_read(names, kept, others, buyer)
             if read is not kept:
                 taken.update({name: read.fields[name] for name in names})
+                if names == ("ruc_emisor",):
+                    issuer_read = read
                 brings_buyer = names == ("ruc_emisor",) and buyer is None and "num_doc_adq" not in qr_names
                 if brings_buyer and read.value("num_doc_adq") is not None:
                     taken.update({name: read.fields[name] for name in _BUYER if name in read.fields})
     fields = _with_buyer_hints({**kept.fields, **taken}, kept, others, "num_doc_adq" in qr_names)
+    fields = _flag_disagreements(fields, [kept, *others], qr_names)
+    if issuer_read is not kept:
+        fields.pop(ISSUER_NAME, None)
+        if ISSUER_NAME in issuer_read.fields:
+            fields[ISSUER_NAME] = issuer_read.fields[ISSUER_NAME]
     if fields == kept.fields:
         return kept
     return replace(kept, fields=fields)
+
+
+def _flag_disagreements(
+    fields: dict[str, Field], reads: Sequence[Reading], qr_names: frozenset[str]
+) -> dict[str, Field]:
+    """Return ``fields`` with ``conflict`` on each OCR value that another read gives differently (D216)."""
+    flagged = dict(fields)
+    for names in _DISAGREEMENT_GROUPS:
+        if qr_names.isdisjoint(names) and _disagrees(names, fields, reads):
+            for name in names:
+                if flagged[name].flag is None:
+                    flagged[name] = replace(flagged[name], flag=CONFLICT)
+    return flagged
+
+
+def _disagrees(names: tuple[str, ...], fields: dict[str, Field], reads: Sequence[Reading]) -> bool:
+    """Return whether a read with all of ``names`` differs from the OCR value ``fields`` holds for them."""
+    if not all(name in fields and fields[name].source == "ocr" for name in names):
+        return False
+    return any(
+        not all(same_value(name, fields[name].value, read.fields[name].value) for name in names)
+        for read in reads
+        if all(read.value(name) is not None for name in names)
+    )
 
 
 def _with_buyer_hints(

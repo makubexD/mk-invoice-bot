@@ -339,3 +339,30 @@ delivery report and tells the sender in the chat.
    watch ends there; the mail was already sent, so nothing else changes.
 5. **The sign-in.** The watch reads the inbox and writes the draft with `Mail.ReadWrite`, new with D207. Run §1's
    `auth-microsoft --account personal` once after the deploy that brings it.
+
+## 16. Live checks from the terminal (D216)
+
+`scripts/e2e_telegram.py` talks to the live bot from the owner's own Telegram account, so a live check runs from the
+terminal instead of the phone. It is a dev tool: nothing in `src/` imports it.
+
+1. **Files.** Everything lives outside the repo, in `~/.config/invoicebot-e2e/`: `identity.txt` (an age identity) and
+   `e2e.age`, a YAML mapping encrypted to it with `api_id`, `api_hash`, `bot` (the bot's `@username`) and, after the
+   login, `session`. The script decrypts it, writes it back with mode 0600 and never prints a credential.
+2. **Set up once.** Create an API id and hash at <https://my.telegram.org> (API development tools), then:
+
+   ```sh
+   mkdir -p -m 700 ~/.config/invoicebot-e2e && cd ~/.config/invoicebot-e2e
+   age-keygen -o identity.txt && chmod 600 identity.txt
+   read -rp 'api_id: ' ID; read -rsp 'api_hash: ' HASH; echo; read -rp 'bot username (no @): ' BOT
+   printf 'api_id: %s\napi_hash: %s\nbot: "@%s"\n' "$ID" "$HASH" "$BOT" \
+       | age -r "$(age-keygen -y identity.txt)" -o e2e.age && chmod 600 e2e.age; unset HASH
+   uv run python scripts/e2e_telegram.py login    # from the repo; asks for the phone number and the code
+   ```
+
+3. **Use.** `send PHOTO` sends a photo, `text TEXT` a message, `press LABEL` taps the inline button with that exact
+   text on the newest bot message that has one (exit 2 when there is none). Each prints the bot's new and edited
+   messages, buttons as `[label]` lines, until `--wait` seconds (60) pass or `--idle` seconds (10) pass with nothing
+   new. Example: `uv run python scripts/e2e_telegram.py text /ayuda`.
+4. **The session is the account.** The stored session grants full access to the owner's Telegram account. Revoke it
+   under Telegram's Settings → Devices (active sessions) when it is no longer needed or the file may have leaked; a
+   revoked session makes the script exit 2 asking for `login` again. Don't commit a transcript of a run.

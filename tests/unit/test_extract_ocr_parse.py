@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from invoicebot.extract.ocr import OcrText, OcrWord
-from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, parse_ocr
+from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, MAX_ISSUER_NAME_CHARS, parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -309,6 +309,33 @@ def test_parse_ocr_amount_line_not_misread(
     rules: ParsingRules, line: str, field: str, expected: str | None
 ) -> None:
     """R-2.14: a printed rate, sub-total or service line does not hide the amount behind it."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    if expected is None:
+        assert field not in fields
+    else:
+        assert fields[field] == expected
+
+
+@pytest.mark.parametrize(
+    ("line", "field", "expected"),
+    [
+        pytest.param("IGV 18% 17.20", "igv", "17.20", id="igv-plain"),
+        pytest.param("TGV 18% 17.20", "igv", "17.20", id="igv-t-for-i"),
+        pytest.param("1GV 17.20", "igv", "17.20", id="igv-one-for-i"),
+        pytest.param("I.G.V. 17.20", "igv", "17.20", id="igv-dotted"),
+        pytest.param("OP. GRAVADA 95.60", "base", "95.60", id="base-op-dot"),
+        pytest.param("DP. GRAVADA 95.60", "base", "95.60", id="base-d-for-o"),
+        pytest.param("OP .GRAVADA 95.60", "base", "95.60", id="base-space-before-dot"),
+        pytest.param("0P GRAVADAS 95.60", "base", "95.60", id="base-zero-for-o"),
+        pytest.param("TOTAL IGV 17.20", "total", None, id="total-igv-is-not-total"),
+        pytest.param("GRAVADA 95.60", "base", None, id="gravada-without-op-is-no-base"),
+    ],
+)
+def test_parse_ocr_ocr_misread_igv_and_base_labels(
+    rules: ParsingRules, line: str, field: str, expected: str | None
+) -> None:
+    """D216: an OCR-garbled IGV or OP. GRAVADA label is still read; TOTAL IGV and a bare GRAVADA are not."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
 
     if expected is None:
@@ -705,3 +732,26 @@ def test_parse_ocr_buyer_name_skips_a_label_line_without_a_name(rules: ParsingRu
     """D213: ATENCION AL CLIENTE: with a phone number gives no name; the later CLIENTE: line does."""
     fields = _fields(_ocr("ATENCION AL CLIENTE: 0800 12345", "CLIENTE: ACME SAC"), rules)
     assert fields.get("nombre_adq") == "ACME SAC"
+
+
+def test_parse_ocr_issuer_name_joins_the_lines_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: two name lines above RUC: 20... join, with a space, into the nombre_emisor hint."""
+    fields = parse_ocr(
+        _ocr("ACME COMERCIAL", "SOCIEDAD ANONIMA CERRADA", f"RUC: {SYNTHETIC_RUC}"), rules
+    ).reading.fields
+    assert fields["nombre_emisor"].value == "ACME COMERCIAL SOCIEDAD ANONIMA CERRADA"
+    assert fields["nombre_emisor"].flag == "inferred"
+    assert fields["nombre_emisor"].confidence == DEFAULT_CONFIDENCE
+
+
+def test_parse_ocr_issuer_name_needs_a_line_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: a RUC on the first line has nothing above it, so there is no nombre_emisor hint."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", "ACME COMERCIAL"), rules)
+    assert fields["ruc_emisor"] == SYNTHETIC_RUC
+    assert "nombre_emisor" not in fields
+
+
+def test_parse_ocr_issuer_name_is_cut_to_the_cap(rules: ParsingRules) -> None:
+    """D216: a 300-character line above the RUC is cut to MAX_ISSUER_NAME_CHARS characters."""
+    fields = _fields(_ocr("A" * 300, f"RUC: {SYNTHETIC_RUC}"), rules)
+    assert len(fields["nombre_emisor"]) == MAX_ISSUER_NAME_CHARS == 120

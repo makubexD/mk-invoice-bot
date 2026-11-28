@@ -8,12 +8,14 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.store.padron import LOOKUP_SQL, PadronRow, lookup
+from invoicebot.store.padron import LOOKUP_SQL, MAX_PADRON_BATCH, PadronRow, lookup, names
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 #: The synthetic issuer RUC tests/synthetic_rucs.txt uses.
 RUC = "20000000001"
+#: A second synthetic RUC the padrón carries, for batch lookups.
+OTHER_RUC = "20000000002"
 #: A RUC the test padrón never carries.
 UNKNOWN_RUC = "20999999999"
 #: Ten digits: not a RUC.
@@ -71,6 +73,41 @@ async def test_lookup_short_ruc_is_none(
         found = await lookup(conn, SHORT_RUC)
 
     assert found is None
+
+
+async def test_names_batch_returns_names_for_known_rucs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D216: a batch returns the razón social of the RUCs the padrón carries, and omits the rest."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES "
+            "(%s, 'EMPRESA DE PRUEBA', 'ACTIVO', 'HABIDO'), (%s, 'OTRA EMPRESA', 'ACTIVO', 'HABIDO')",
+            (int(RUC), int(OTHER_RUC)),
+        )
+        found = await names(conn, [RUC, UNKNOWN_RUC, OTHER_RUC])
+
+    assert found == {RUC: "EMPRESA DE PRUEBA", OTHER_RUC: "OTRA EMPRESA"}
+
+
+async def test_names_empty_batch_is_empty_dict(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D216: an empty batch gives an empty dict without a query."""
+    async with db_pool.connection() as conn:
+        found = await names(conn, [])
+
+    assert found == {}
+
+
+async def test_names_over_batch_limit_raises(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D216: a batch larger than MAX_PADRON_BATCH raises ValueError."""
+    too_many = [RUC] * (MAX_PADRON_BATCH + 1)
+    async with db_pool.connection() as conn:
+        with pytest.raises(ValueError, match="at most"):
+            await names(conn, too_many)
 
 
 async def test_lookup_plan_uses_padron_pkey_index(
