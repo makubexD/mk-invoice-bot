@@ -32,7 +32,7 @@ import math
 import resource
 import sys
 import time
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass, replace
 from decimal import Decimal, InvalidOperation
 from functools import partial
@@ -45,6 +45,7 @@ import yaml
 from pypdfium2 import PdfDocument
 
 from invoicebot.config.models import Ocr
+from invoicebot.extract.corroborate import corroborate
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
 from invoicebot.extract.merge import best_of_reads, merge
@@ -196,11 +197,18 @@ def _read_invoice(data: bytes, options: _Options) -> dict[str, Any]:
     """Read the input as a photo or a PDF and return the helper result (R-2.1, R-2.15)."""
     if options.kind == PDF_INPUT_KIND:
         return _read_pdf(data, options)
-    return _read_photo(data, options.max_px, options.ocr, options.rules, options.review_threshold)
+    return _read_photo(
+        data, options.max_px, options.ocr, options.rules, options.review_threshold, options.igv_rates
+    )
 
 
 def _read_photo(
-    data: bytes, max_px: int, ocr_cfg: Ocr, rules: ParsingRules, review_threshold: float
+    data: bytes,
+    max_px: int,
+    ocr_cfg: Ocr,
+    rules: ParsingRules,
+    review_threshold: float,
+    igv_rates: Sequence[Decimal],
 ) -> dict[str, Any]:
     """Read one photo from its bytes and return the helper result (R-2.1, R-2.13, D198)."""
     started = time.monotonic()
@@ -228,7 +236,7 @@ def _read_photo(
     )
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
-    reading = merge(ocr_reading, qr_reading)
+    reading = corroborate(merge(ocr_reading, qr_reading), igv_rates)
     return _payload(reading, hit, ocr_ran=text is not None)
 
 
