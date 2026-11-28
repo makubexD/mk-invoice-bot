@@ -36,3 +36,22 @@ RUCs or images are recorded here.
 - Two of three forms opened in parallel showed the same captcha text; each answer is still checked against its own
   session.
 - The auto-mode classifier refuses the replay POST from the assistant's shell; the owner ran the timed replays.
+
+## Live check (step 19)
+
+The only PEBSA ticket at hand is not in PEBSA's portal (the owner searched it by hand and got `No hay registros`), so
+the owner put PEBSA out of scope until the SUNAT fallback (9t5) exists (2026-11-28). The rows the live runs reached:
+
+| Row                                          | Result                                                                                       |
+| -------------------------------------------- | -------------------------------------------------------------------------------------------- |
+| (a) the captcha PNG arrives with BR-F18      | pass on live #54 (image 64525d85b08d) and #66 (image 60653d3c8d2e); the answer was accepted  |
+| (b) the right answer gives files, delivery   | deferred: the portal answered `not_found_yet` for the only ticket at hand                    |
+| (c) a wrong answer gives BR-F20, a new image | deferred with (b): no further PEBSA live run                                                 |
+| (d) no answer gives BR-F05, next fetcher     | deferred with (b)                                                                            |
+| (e) a late answer gives BR-F19               | deferred with (b)                                                                            |
+| (f) flow B untouched                         | pass by the full suite: flow B's tests unchanged; no flow B invoice reached a captcha portal |
+
+## Deferred
+
+- Rows (b) to (e) and the result page with its download buttons (Findings row (d)) wait for a PEBSA ticket the portal
+  knows, or for 9t5's live row "PEBSA 2026-02-22 ticket falls through to SUNAT".
