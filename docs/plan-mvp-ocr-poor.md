@@ -283,7 +283,7 @@ Files: `src/invoicebot/extract/padron.py`, `src/invoicebot/extract/buyer_match.p
   `MIN_BUYER_NAME_RATIO` (import it). The razón social still comes from the padrón as today.
 - `pipeline/extract.py`: `_with_padron` keeps the hint until `with_padron` ran, then the hint is dropped (step 12's
   removal runs after it).
-- Tests (`D216`): (a) hint "RESTAURANT LA CHOZA NAUTICA MINKA SAC" against the padrón's name with a different legal
+- Tests (`D216`): (a) hint "RESTAURANT EL CANGREJO DORADO SAC" against the padrón's name with a different legal
   suffix spelling: confirmed; (b) an unrelated name: unchanged; (c) no hint: unchanged; (d) a `qr` issuer: unchanged;
   (e) the buyer-match tests still pass with the moved `squash_name`. Synthetic names only.
 
@@ -346,14 +346,72 @@ Files: `src/invoicebot/extract/qr_payload.py`, `tests/unit/test_extract_qr_paylo
 
 Test: `uv run pytest -q tests/unit/test_extract_qr_payload.py`.
 
-## Step 17: measure after and live check `[inline: private photos and the owner's live bot]`
+## Step 17: the issuer name moves with the issuer `[worker]`
+
+Files: `src/invoicebot/extract/merge.py`, `tests/unit/test_extract_merge.py`.
+
+Live #64 (spike, "Live check"): `best_of_reads` took `ruc_emisor` from a retry pass while `nombre_emisor` stayed the
+kept read's, and the kept read had no RUC, so the padrón never saw a hint (step 12's `shortcut:`).
+
+- `best_of_reads`: when `ruc_emisor` is taken from another read, `nombre_emisor` comes from that same read, and is
+  dropped when that read has none. When `ruc_emisor` stays `kept`'s, so does the hint. Remove the `shortcut:` comment
+  and add the hint to the docstring.
+- Tests (`D216`): (a) `kept` without a RUC, another read with RUC and hint: the result carries that read's hint; (b)
+  the other read has the RUC but no hint, `kept` has a hint: no hint in the result; (c) the RUC stays `kept`'s: `kept`'s
+  hint stays.
+
+Test: `uv run pytest -q tests/unit/test_extract_merge.py`.
+
+## Step 18: passes that disagree flag a conflict `[worker]`
+
+Files: `src/invoicebot/extract/merge.py`, `tests/unit/test_extract_merge.py`.
+
+The spike's comparison (V2) showed #64's passes reading 3 different serie/número pairs and 2 different dates, with the
+right date the minority. Agreement between passes still never confirms a field (out of scope above, #58); a
+disagreement now always reaches `⚠️ Revisa`.
+
+- `best_of_reads`: for `tipo`, `fecha_emision`, `total` and the `serie`/`numero` pair (compared as one), when the
+  result's value came from OCR and any read in `kept` or `others` gives that field (or the whole pair) a different
+  value, the result's field gets flag `conflict` (both pair fields). Values compare as `same_value` does. A read
+  lacking the field is no disagreement. A field already flagged keeps its flag, a field named in `qr_names` is never
+  flagged, and `ruc_emisor` is left out: its `inferred` flag drives D212's padrón check and the padrón confirms it.
+- Tests (`D216`): (a) two reads with different `fecha_emision`: the result's is `conflict`; (b) two reads with the
+  same `numero` but different `serie`: both pair fields `conflict`; (c) reads that agree: no flag, confidence
+  unchanged; (d) one read lacks `total`: no flag; (e) a QR field is never flagged; (f) differing `ruc_emisor` reads:
+  no flag; (g) an `inferred` field keeps `inferred`.
+
+Test: `uv run pytest -q tests/unit/test_extract_merge.py`.
+
+## Step 19: the accuracy report counts the Revisa noise `[worker]`
+
+Files: `scripts/accuracy_report.py`, `tests/unit/test_accuracy_scripts.py`.
+
+The spike's throwaway comparison becomes the report, so each later change is measured the same way before a deploy.
+
+- `--padron FILE`: an optional YAML mapping of RUC to razón social (private, kept beside the golden set, never in the
+  repo). When given, each reading goes through `extract.padron.with_padron` with its issuer's name, as the pipeline
+  does.
+- New output lines after the per-field rates: `revisa: right-but-doubtful N, wrong-but-sure N, largest M`, where a
+  field is doubtful when `pipeline.summary.review_fields` names it (today's date), counted over each pair's expected
+  fields. `--write` records them too. The pass verdict is unchanged.
+- Tests (`D216`): (a) a right field under the threshold counts as right-but-doubtful; (b) a wrong field above it
+  counts as wrong-but-sure; (c) `--padron` confirms an OCR issuer whose hint matches; (d) without `--padron` the
+  output keeps its earlier lines unchanged above the new one.
+
+Test: `uv run pytest -q tests/unit/test_accuracy_scripts.py`.
+
+## Step 20: measure after and live check `[inline: private photos and the owner's live bot]`
 
 Files: `specs/spikes/ocr-poor.md`.
 
-- Rerun step 5's report and the doubtful count on the same set: record the **after** row. No per-field rate may drop.
-- Deploy the branch image to the local host with a rollback tag (`live-<date>-pre-ocr-poor`).
-- With the Telethon client, send #63's photo: check that `⚠️ Revisa` lists at most 2 fields, that BR-R04 does not ask
-  for the own buyer, and that a doubtful número is asked through its field button. Record the aggregates. Roll back if
-  a check fails.
+- Write `padron.yaml` beside the golden set from the live padrón (the issuers of the set only). Rerun the report with
+  `--padron` on the set, which now holds #64's photo as Telegram delivered it (`live-64-tg`). Record the **after** row
+  and the revisa line. Pass: no per-field rate below the before row, wrong-but-sure 0, and on the shadowed ticket every
+  Revisa field is below the threshold or `conflict` (the spike's V1 gave 3: `serie`, `numero`, `fecha_emision`).
+- Deploy the branch image with a rollback tag (`live-<date>-pre-ocr-poor`).
+- With the Telethon client, send a poor photo the live data does not hold yet (#63's ticket is held by #62; ask the
+  owner for a new one if none of the private photos is unsent). Check that BR-R04 does not ask for the own buyer, that
+  the Revisa list equals the report's for the received bytes (copied from the container's `/data/tmp`), and that a
+  doubtful número is asked through its field button. Record the aggregates. Roll back if a check fails.
 
 Test: `npx prettier --check specs/spikes/ocr-poor.md`.
