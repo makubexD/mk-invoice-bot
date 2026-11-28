@@ -12,6 +12,8 @@ mark them.
 from __future__ import annotations
 
 import re
+from collections.abc import Collection
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from urllib.parse import parse_qs, urlsplit
@@ -92,6 +94,35 @@ def parse_qr_payload(text: str) -> Reading | None:
         fields["tipo"] = tipo
     fields.update(_buyer_fields(parts))
     return Reading(fields=fields, document_url=None)
+
+
+def with_url_trust(reading: Reading, hosts: Collection[str]) -> Reading:
+    """Return ``reading``, or a copy with every field marked inferred when its URL host is not trusted (D217).
+
+    A reading without a document URL, or one whose URL host is in ``hosts`` (lower-case names), is
+    returned as is. Any other host, including an unparseable URL or one with no host, caps every
+    field at the inferred confidence and flags it ``"inferred"``; ``document_url`` is kept.
+
+    Args:
+        reading: A reading from :func:`parse_qr_payload`.
+        hosts: Lower-case host names whose URL query is trusted in full.
+
+    Returns:
+        ``reading`` itself when trusted, else a copy with inferred fields.
+    """
+    if reading.document_url is None:
+        return reading
+    try:
+        host = urlsplit(reading.document_url).hostname
+    except ValueError:
+        host = None
+    if host is not None and host in hosts:
+        return reading
+    fields = {
+        name: replace(field, confidence=min(field.confidence, INFERRED_CONFIDENCE), flag="inferred")
+        for name, field in reading.fields.items()
+    }
+    return replace(reading, fields=fields)
 
 
 def _url_query_fields(url: str) -> dict[str, Field]:

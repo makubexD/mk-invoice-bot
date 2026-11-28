@@ -54,6 +54,7 @@ from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.extract.pdf import TooManyPages, open_pdf, page_text, render_gray, text_to_ocr
 from invoicebot.extract.qr import QrHit, read_invoice_qr
+from invoicebot.extract.qr_payload import with_url_trust
 from invoicebot.extract.url_strip import STRIP_TIMEOUT_S, read_url_strip
 
 #: Exit code for a bad invocation or an unreadable rules file; the handler retries these (R-9.4).
@@ -225,7 +226,7 @@ def _read_photo(
     except MemoryError:
         # OCR ran out of memory: keep any QR reading, as when OCR does not run (BR-E01).
         text, ocr_reading = None, None
-    qr_reading = None if hit is None else hit.reading
+    qr_reading = None if hit is None else with_url_trust(hit.reading, rules.qr_url_hosts)
     text, ocr_reading, source = _retries(
         _candidates(gray, straight),
         partial(_read_candidate, ocr_cfg=ocr_cfg, rules=rules),
@@ -443,7 +444,7 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
         hit = read_invoice_qr(gray)
     except (ValueError, cv2.error):
         return _unreadable(ocr=False)
-    qr_reading = None if hit is None else hit.reading
+    qr_reading = None if hit is None else with_url_trust(hit.reading, options.rules.qr_url_hosts)
     if _non_space_chars(layer) >= options.pdf_min_text_chars:
         reading = corroborate(merge(_pdf_reading(layer, options.rules), qr_reading), options.igv_rates)
         return _payload(reading, hit, ocr_ran=False)

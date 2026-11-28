@@ -6,7 +6,8 @@ from collections.abc import Mapping
 
 import pytest
 
-from invoicebot.extract.qr_payload import parse_qr_payload
+from invoicebot.extract.fields import Field, Reading
+from invoicebot.extract.qr_payload import parse_qr_payload, with_url_trust
 
 # Both values come from tests/synthetic_rucs.txt. The third is deliberately invalid.
 SYNTHETIC_RUC = "20000000001"
@@ -387,3 +388,59 @@ BROKEN_PAYLOADS = [
 def test_parse_qr_payload_returns_none_for_broken_payloads(payload: str) -> None:
     """R-2.2: a short or unparseable payload returns ``None`` instead of raising."""
     assert parse_qr_payload(payload) is None
+
+
+TRUSTED_HOSTS = ("sy.ecomprobantes.pe",)
+TRUST_QUERY = (
+    "consulta?doc_type=01&doc_serie=F001&doc_number=123&issue_date=2026-11-20"
+    f"&total=112,80&client_number={SYNTHETIC_RUC_OTHER}"
+)
+
+
+def _parsed(url: str) -> Reading:
+    reading = parse_qr_payload(url)
+    assert reading is not None
+    assert reading.fields
+    return reading
+
+
+def test_with_url_trust_keeps_a_listed_host() -> None:
+    """D217: a URL on a listed host comes back as the same reading."""
+    reading = _parsed(f"https://sy.ecomprobantes.pe/{TRUST_QUERY}")
+    assert with_url_trust(reading, TRUSTED_HOSTS) is reading
+
+
+def test_with_url_trust_marks_an_unlisted_host_inferred() -> None:
+    """D217: a URL on an unlisted host caps every field at 0.9, flags it inferred and keeps the URL."""
+    reading = _parsed(f"https://example.com/{TRUST_QUERY}")
+    result = with_url_trust(reading, TRUSTED_HOSTS)
+    assert result is not reading
+    assert result.document_url == reading.document_url
+    assert result.fields.keys() == reading.fields.keys()
+    for name, field in result.fields.items():
+        assert field.flag == "inferred"
+        assert field.confidence <= INFERRED
+        if reading.fields[name].confidence == FULL:
+            assert field.confidence == INFERRED
+
+
+def test_with_url_trust_ignores_host_case() -> None:
+    """D217: the host match does not depend on the case written in the URL."""
+    reading = _parsed(f"https://SY.ECOMPROBANTES.PE/{TRUST_QUERY}")
+    assert with_url_trust(reading, TRUSTED_HOSTS) is reading
+
+
+def test_with_url_trust_leaves_a_pipe_payload_alone() -> None:
+    """D217: a reading with no URL is returned unchanged."""
+    reading = parse_qr_payload(f"{SYNTHETIC_RUC}|01|F001|15160|7.36|49.90|2026-11-13")
+    assert reading is not None
+    assert with_url_trust(reading, TRUSTED_HOSTS) is reading
+
+
+def test_with_url_trust_treats_a_url_without_host_as_untrusted() -> None:
+    """D217: a URL with no host is unknown, so its fields are marked inferred."""
+    fields = {"serie": Field(value="F001", source="qr", confidence=FULL, flag=None)}
+    reading = Reading(fields=fields, document_url="https:///x?doc_serie=F001")
+    result = with_url_trust(reading, TRUSTED_HOSTS)
+    assert result.fields["serie"].flag == "inferred"
+    assert result.fields["serie"].confidence == INFERRED
