@@ -4,8 +4,8 @@ Two jobs. ``merge`` joins the OCR and QR readings (D81): OCR is the primary read
 confirms it. A field both readers give with the same value reaches full confidence, a field they
 disagree on takes the QR's field unless the QR is contradicted, and then keeps the OCR value
 flagged ``conflict`` (D210, D211), and a field only one reader gives keeps that reader's confidence
-and flag (R-2.6). ``best_of_reads`` takes each required field from the best of
-several OCR reads of the same document, by confidence (D200, D212).
+and flag (R-2.6). ``best_of_reads`` takes each required field, and each other amount, from the best
+of several OCR reads of the same document, by confidence (D200, D212, D216).
 """
 
 from __future__ import annotations
@@ -126,29 +126,34 @@ _BUYER = ("num_doc_adq", "tipo_doc_adq")
 _MISSING = (-1, -1.0)
 #: A value OCR printed outranks one it repaired or inferred, whatever their confidences (D212).
 _PRINTED, _INFERRED = 1, 0
+#: The amounts besides ``total`` (a required field): each takes its best read on its own (D216).
+_OTHER_AMOUNTS = tuple(sorted(AMOUNT_FIELDS - set(REQUIRED)))
 
 
 def best_of_reads(
     kept: Reading, others: Sequence[Reading], qr_names: frozenset[str] = frozenset()
 ) -> Reading:
-    """Return ``kept`` with each required field replaced by the best read of it (D200, D212).
+    """Return ``kept`` with each required field and amount replaced by the best read of it (D200, D212, D216).
 
-    Each required field comes from the read that gives it at the highest confidence among ``kept``
-    and ``others``; a tie keeps ``kept``'s, then the earlier read's, and a missing field scores
-    lower than any confidence. ``serie`` and ``numero`` move together from one read, scored by the
+    Each required field and each amount in ``AMOUNT_FIELDS`` (``base``, ``igv``, ``service_charge``,
+    ``icbper``, ``discounts``, each on its own) comes from the read that gives it at the highest
+    confidence among ``kept`` and ``others``; a tie keeps ``kept``'s, then the earlier read's, and a
+    missing field scores lower than any confidence. ``serie`` and ``numero`` move together from one read,
+    scored by the
     lower of their two confidences; a read with only one of them has no pair and never splits one.
     A field named in ``qr_names`` (the QR reading's fields) is never taken, so the QR value is the
     one the merge keeps, and the pair is not taken when the QR has either part. A ``ruc_emisor``
     from another read that equals ``kept``'s buyer ``num_doc_adq`` is skipped, and a ``ruc_emisor``
     taken from another read brings that read's ``num_doc_adq`` when neither ``kept`` nor the QR has
-    a buyer, so D199 can still swap them. Fields outside ``REQUIRED`` and the URLs stay ``kept``'s;
-    taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
+    a buyer, so D199 can still swap them. Fields outside ``REQUIRED``, the amounts and the URLs stay
+    ``kept``'s; taken fields replace in place, and with nothing better ``kept`` itself is returned. The buyer
     hints (``num_doc_adq_unchecked``, ``nombre_adq``) are each taken from their highest-confidence
     read (a tie keeps ``kept``'s) when the result, or the QR, has no ``num_doc_adq``; otherwise
     neither hint is carried (D213).
     """
     taken: dict[str, Field] = {}
-    groups = [(name,) for name in REQUIRED if name not in _SERIE_NUMERO] + [_SERIE_NUMERO]
+    singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
+    groups = [(name,) for name in singles] + [_SERIE_NUMERO]
     buyer = kept.value("num_doc_adq")
     for names in groups:
         if qr_names.isdisjoint(names):

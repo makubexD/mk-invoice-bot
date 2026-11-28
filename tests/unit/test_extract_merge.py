@@ -287,12 +287,39 @@ def test_best_of_reads_skips_buyer_ruc_as_issuer() -> None:
 
 
 def test_best_of_reads_ignores_optional_fields() -> None:
-    """D200: `kept` lacks `igv` (not required) and `others[0]` has it: `igv` stays missing."""
+    """D200: `kept` lacks `moneda` (not required, not an amount), `others[0]` has it: stays missing."""
+    kept = _reading({"total": _ocr_field("12.50")})
+
+    result = best_of_reads(kept, [_reading({"moneda": _ocr_field("PEN")})])
+
+    assert result is kept
+    assert "moneda" not in result.fields
+
+
+def test_best_of_reads_takes_absent_igv() -> None:
+    """D216: `kept` lacks `igv` and `others[0]` has it: `igv` is taken."""
     kept = _reading({"total": _ocr_field("12.50")})
 
     result = best_of_reads(kept, [_reading({"igv": _ocr_field("1.90")})])
 
-    assert result is kept
+    assert result.fields["igv"] == _ocr_field("1.90")
+
+
+def test_best_of_reads_takes_base_at_higher_confidence() -> None:
+    """D216: both reads have `base`, the other's at 0.9 against 0.6: the other's is taken."""
+    kept = _reading({"base": _ocr_field("10.00", 0.6)})
+
+    result = best_of_reads(kept, [_reading({"base": _ocr_field("10.50", 0.9)})])
+
+    assert result.fields["base"].value == "10.50"
+
+
+def test_best_of_reads_never_takes_an_amount_the_qr_gives() -> None:
+    """D216: the QR gives `igv`, so no OCR `igv` is taken, though `kept` lacks one."""
+    other = _reading({"igv": _ocr_field("1.90")})
+
+    result = best_of_reads(_reading({}), [other], frozenset({"igv"}))
+
     assert "igv" not in result.fields
 
 
