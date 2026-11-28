@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import COMMAND_BUTTON_PREFIX, is_button_command
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.pipeline.actions import PressResult, handle_press
+from invoicebot.pipeline.actions import FieldAskSetup, PressResult, handle_press
 from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.commands import (
     CommandContext,
@@ -94,6 +94,7 @@ class IntakeRoles:
     is the least time between two fetch rounds ``/reprocesar`` may start, 0 for no
     wait (D171). It has no default, as in ``CommandContext``, so roles built by hand
     cannot drop D171's brake; ``NO_ROLES`` (tests, callers without config) has none.
+    ``field_ask`` is D215's field-picker setup, None for a caller without config, as ``NO_ROLES``.
     """
 
     reprocess_min_interval_s: int
@@ -102,6 +103,7 @@ class IntakeRoles:
     laptop_flows: frozenset[str] = frozenset()
     review_flows: frozenset[str] = frozenset()
     teach: TeachSetup | None = None
+    field_ask: FieldAskSetup | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -200,7 +202,7 @@ async def _handle_press(
     if button_id.startswith(OFFER_BUTTON_PREFIX) and roles.teach is not None:
         await handle_offer_press(conn, msg, roles.teach)
         return None
-    return await handle_press(conn, msg, roles.laptop_flows)
+    return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask)
 
 
 async def _handle_non_press(

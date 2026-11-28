@@ -2,7 +2,8 @@
 
 A button id names the invoice and the action (R-3.5). :func:`handle_press` checks the
 press against :data:`VALID_STATES` and runs the handler in :data:`ACTIONS`; adding an
-action is a new entry in both mappings, not a new branch. ``replies.resolve_reply``
+action is a new entry in both mappings, not a new branch; an action that needs the
+field-ask setup is bound to it in :func:`handle_press` instead (D215). ``replies.resolve_reply``
 answers a stale or foreign press with BR-S02 (BR-S02).
 
 A routing question's answer is stored in the invoice's flow data under ``answers``; the
@@ -23,6 +24,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from typing import Any, Literal
 
@@ -30,10 +32,12 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
+from invoicebot.config.models import Extraction
 from invoicebot.extract.validate import RULE_BAD_DATE
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.field_ask import picker
 from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
@@ -68,6 +72,7 @@ from invoicebot.pipeline.steps import (
     RESEND_LAPTOP_STEP,
     SEND_DOCUMENTS_STEP,
 )
+from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.unreadable import RULE_UNREADABLE, unreadable_text
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import last_rule
@@ -78,7 +83,6 @@ from invoicebot.rules.messages_es import (
     BUTTON_SEND,
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
-    EDIT_PROMPT,
     MESSAGES,
 )
 from invoicebot.states import (
@@ -97,6 +101,7 @@ from invoicebot.states import (
     ROUTING,
     TERMINAL,
 )
+from invoicebot.store.clock import owner_today
 from invoicebot.store.flow_b import (
     BOUNCED_BATCH_STATE,
     get_batch_state,
@@ -196,15 +201,30 @@ class PressResult:
     photo_paths: tuple[Path, ...] = ()
 
 
+@dataclass(frozen=True)
+class FieldAskSetup:
+    """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
+    tipos, the extraction settings (review threshold) and the owner's timezone (D215)."""
+
+    own_rucs: frozenset[str]
+    tipos: tuple[str, ...]
+    extraction: Extraction
+    timezone: str
+
+
 async def handle_press(
-    conn: AsyncConnection[Any], msg: InboundMessage, laptop_flows: frozenset[str]
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    laptop_flows: frozenset[str],
+    field_ask: FieldAskSetup | None,
 ) -> PressResult:
     """Apply one button press in the caller's transaction (R-3.5, R-7.8, R-7.13).
 
     A press that does not resolve changes nothing and returns no invoice; a stale one has
     already been answered with BR-S02 by :func:`resolve_reply`. The returned photo paths
     are the files whose rows the action cleared: the caller deletes them after committing.
-    ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109).
+    ``laptop_flows`` names the flows whose mailer lists ``laptop_outlook`` (D109);
+    ``field_ask`` is the setup [Corregir]'s picker needs, None for a caller without config (D215).
     """
     resolved = await resolve_reply(conn, msg, VALID_STATES, ASKED_RULES)
     if resolved is None:
@@ -213,7 +233,8 @@ async def handle_press(
     # itself pins it again (D90, D188).
     if resolved.action not in READ_ONLY_ACTIONS:
         await clear_editing(conn, resolved.invoice_id)
-    photo_paths = await ACTIONS[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
+    actions: dict[str, Action] = {**ACTIONS, EDIT_ACTION: partial(_edit, field_ask=field_ask)}
+    photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
 
 
@@ -379,8 +400,12 @@ async def _edit(
     msg: InboundMessage,
     _press: ButtonPress,
     _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
 ) -> tuple[Path, ...]:
-    """Ask the sender for ``campo=valor`` edits and pin this invoice as their target (R-3.4, R-3.5, D90).
+    """Send D215's field picker and pin this invoice as the sender's edit target (R-3.4, R-3.5, D90, D215).
+
+    The picker lists the doubtful fields first; without a ``field_ask`` setup it has none.
 
     A failed invoice still missing required fields gets BR-E01's text again, listing the
     fields it read and the ones still missing, with the same buttons (BR-E01, D188),
@@ -388,7 +413,7 @@ async def _edit(
     """
     await mark_editing(conn, msg.profile_id, invoice_id, None)
     state, _ = await _invoice_state(conn, invoice_id)
-    reading = await load_reading(conn, invoice_id) if state == EXTRACT_FAILED else None
+    reading = await load_reading(conn, invoice_id)
     if state == EXTRACT_FAILED and (reading is None or reading.missing_required()):
         text = unreadable_text(invoice_id, reading)
         await _reply(
@@ -400,7 +425,12 @@ async def _edit(
             buttons=unreadable_buttons(invoice_id),
         )
         return ()
-    await _reply(conn, msg, invoice_id, None, EDIT_PROMPT)
+    review: tuple[str, ...] = ()
+    if field_ask is not None and reading is not None:
+        today = await owner_today(conn, field_ask.timezone)
+        review = review_fields(reading, field_ask.extraction, today)
+    text, buttons = picker(invoice_id, review)
+    await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
     return ()
 
 
@@ -708,7 +738,8 @@ async def _reply(
     )
 
 
-#: The action each button runs; its keys match :data:`VALID_STATES`.
+#: The action each button runs; with [Editar], bound in :func:`handle_press`, its keys match
+#: :data:`VALID_STATES` (D215).
 ACTIONS: Mapping[str, Action] = {
     PICK_ACTION: _pick,
     YES_ACTION: _yes,
@@ -718,7 +749,6 @@ ACTIONS: Mapping[str, Action] = {
     CONFIRM_ACTION: _confirm,
     INVALID_OK_ACTION: _invalid_ok,
     CANCEL_ACTION: _cancel,
-    EDIT_ACTION: _edit,
     STATUS_ACTION: _status,
     DOCS_ACTION: _docs,
     SENT_ACTION: _sent,

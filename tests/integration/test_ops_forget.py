@@ -395,7 +395,7 @@ async def test_enviar_after_forgetting_a_held_invoice_is_stale(
         received_at=datetime.now(UTC),
     )
     async with db_pool.connection() as conn, conn.transaction():
-        result = await handle_press(conn, press, frozenset())
+        result = await handle_press(conn, press, frozenset(), None)
     assert result.invoice_id is None
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))

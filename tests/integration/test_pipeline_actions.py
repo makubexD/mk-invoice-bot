@@ -14,12 +14,15 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
+from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.actions import INVALID_OK_ACTION, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
+from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake_config import field_ask_setup
 from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
@@ -28,7 +31,7 @@ from invoicebot.rules.messages_es import (
     BUTTON_SELF_SEND,
     BUTTON_VIA_LAPTOP,
     CANCELLED_BY_USER,
-    EDIT_PROMPT,
+    FIELD_PICK,
     MESSAGES,
     STATUS,
     state_desc,
@@ -57,6 +60,7 @@ MAX_QUEUED = 10
 MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
 #: The owner timezone, for the dates a command prints (S11.4).
 TIMEZONE = "America/Lima"
+EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 FLOW = "work_microsoft"
 #: A flow whose modes are [inbox_rule, laptop_outlook] (D109).
 LAPTOP_FLOW = "inbox_rule_laptop"
@@ -763,27 +767,44 @@ async def test_cancel_in_fetching_docs_cancels_the_invoice(
     assert texts == [(None, CANCELLED_BY_USER.format(id=invoice_id))]
 
 
-async def test_edit_in_fetching_docs_sends_the_edit_prompt(
+async def test_edit_in_fetching_docs_sends_the_picker_with_doubtful_fields_first(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-3.4: [Editar] in FETCHING_DOCS queues EDIT_PROMPT and changes no state."""
+    """D215: [Corregir] in FETCHING_DOCS sends the picker, the doubtful fields first, and changes no state."""
     profile_id = _profile()
     invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    fields = dict(_partial_reading().fields)
+    fields["total"] = Field(value="10.00", source="ocr", confidence=0.1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, Reading(fields=fields, document_url=None))
     msg = _press(invoice_id, "edit", profile_id)
+    setup = field_ask_setup(load_config(EXAMPLE_CONFIG))
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=setup)
 
     async with db_pool.connection() as conn:
         result = await handle_inbound(
-            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
         )
         invoice = await _invoice_row(conn, invoice_id)
         jobs = await _jobs(conn, invoice_id)
-        texts = await _texts(conn, profile_id)
+        messages = await _messages(conn, profile_id)
 
+    first = ["total", "fecha_emision"]
+    rest = [name for name in ASKABLE_FIELDS if name not in first]
+    expected = [button.id for button in field_buttons(invoice_id, [*first, *rest])]
     assert result.status == "stored"
     assert result.invoice_id == invoice_id
     assert invoice == (FETCHING_DOCS, None)
     assert jobs == []
-    assert texts == [(None, EDIT_PROMPT)]
+    assert len(messages) == 1
+    rule_id, text, buttons = messages[0]
+    assert (rule_id, text) == (None, FIELD_PICK.format(id=invoice_id))
+    assert [button["id"] for button in buttons] == expected
 
 
 async def test_edit_in_done_is_stale(

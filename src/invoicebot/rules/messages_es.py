@@ -682,12 +682,6 @@ EDIT_LATE = "El comprobante #{id} ya está {state_desc}; ya no puedo cambiar sus
 #: What [✏️ Corregir] sends: a button per field the sender can fix, the doubtful ones first (D215).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 FIELD_PICK = "✏️ Comprobante #{id}: ¿qué dato corrijo?"
-#: What [Editar] on the routed summary asks the sender for (R-3.4).
-#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
-EDIT_PROMPT = (
-    "Envíame los cambios, uno por línea, así: campo=valor. Por ejemplo: total=45.50 o "
-    "fecha=05/11/2026. Puedes cambiar ruc, serie, numero, fecha, total y cliente."
-)
 #: The first line of the command list (R-10.1).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 HELP_HEADER = "Envíame la foto de un comprobante y yo me encargo. También entiendo:"
