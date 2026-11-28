@@ -498,17 +498,17 @@ async def test_profile_without_the_flow_is_cancelled(
 
 
 async def test_old_date_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D80, D126: a confirmed date 400 days old routes, and the summary's warning line names the date."""
+    """D80, D126, D215: a date 400 days old routes; the warning line names the date and its value."""
     old = await _today(db_pool) - timedelta(days=OLD_INVOICE_DAYS)
 
     row, texts = await _route_and_validate_one(db_pool, _reading(old), answers={"confirmed": True})
 
     assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
-    assert texts[0].splitlines()[-2:] == ["⚠️ Revisa: fecha", SUMMARY_MOVING_QUIET]
+    assert texts[0].splitlines()[-2:] == [f"⚠️ Revisa: fecha {old:%d/%m/%Y}", SUMMARY_MOVING_QUIET]
 
 
 async def test_conflict_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """D80: a summary for a reading with one conflict still routes, naming that field's label."""
+    """D80, D215: a reading with one conflict still routes, naming that field and its value."""
     base = _reading(await _today(db_pool))
     reading = Reading(
         fields={**base.fields, "numero": _field(base.value("numero") or "", flag="conflict")},
@@ -518,7 +518,7 @@ async def test_conflict_is_a_warning_line(db_pool: AsyncConnectionPool[AsyncConn
     row, texts = await _route_and_validate_one(db_pool, reading)
 
     assert row == ("FETCHING_DOCS", "BR-R02", WORK_FLOW)
-    assert texts[0].splitlines()[-2:] == ["⚠️ Revisa: número", SUMMARY_MOVING_QUIET]
+    assert texts[0].splitlines()[-2:] == [f"⚠️ Revisa: número {base.value('numero')}", SUMMARY_MOVING_QUIET]
 
 
 async def test_inferred_tipo_is_named(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:

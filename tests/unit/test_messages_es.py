@@ -13,6 +13,7 @@ from invoicebot.rules.messages_es import (
     FETCH_PROGRESS,
     MESSAGES,
     buyer_desc,
+    fields_values_desc,
     when_desc,
 )
 
@@ -79,3 +80,16 @@ def test_buyer_desc_names_an_unread_factura_buyer(
 ) -> None:
     """D213: a factura with no buyer says the buyer was not read; a boleta keeps "sin datos"."""
     assert buyer_desc(tipo, tipo_doc, num_doc) == expected
+
+
+def test_fields_values_desc_one_pair() -> None:
+    """D215: one pair reads as its name and value; a missing value shows ``?``."""
+    assert fields_values_desc([("total", "45.50")]) == "total 45.50"
+    assert fields_values_desc([("fecha_emision", None)]) == "fecha ?"
+
+
+def test_fields_values_desc_three_pairs() -> None:
+    """D215: three pairs are comma separated, in the order given."""
+    pairs = [("total", "45.50"), ("fecha_emision", "29/10/2026"), ("serie", None)]
+
+    assert fields_values_desc(pairs) == "total 45.50, fecha 29/10/2026, serie ?"

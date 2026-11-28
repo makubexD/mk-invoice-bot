@@ -448,7 +448,7 @@ SOURCE_DESC: dict[str, str] = {
 #: Summary line naming the fields repaired from the QR payload (D79).
 SUMMARY_INFERRED = "ℹ️ Deducido del comprobante: {fields_desc}"
 #: Summary line naming the doubtful fields; the invoice still goes on in this phase (D80).
-SUMMARY_REVIEW = "⚠️ Revisa: {fields_desc}"
+SUMMARY_REVIEW = "⚠️ Revisa: {fields_values_desc}"
 #: The last line of a summary whose invoice goes on without waiting, so its buttons read
 #: as corrections, not as a question (D188).
 #: Sent before the fetchers run, so it does not claim filing (D190).
@@ -522,6 +522,13 @@ def tipos_desc(tipos: Sequence[str]) -> str:
 def fields_desc(names: Sequence[str]) -> str:
     """Return ``{fields_desc}``: the fields' es-PE names, comma separated."""
     return ", ".join(FIELD_DESC.get(name, name) for name in names)
+
+
+def fields_values_desc(pairs: Sequence[tuple[str, str | None]]) -> str:
+    """Return ``{fields_values_desc}``: each field's name and shown value, ``?`` when missing (D215)."""
+    return ", ".join(
+        f"{FIELD_DESC.get(name, name)} {'?' if value is None else value}" for name, value in pairs
+    )
 
 
 def buyer_desc(tipo: str, tipo_doc: str, num_doc: str) -> str:

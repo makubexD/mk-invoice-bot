@@ -22,6 +22,7 @@ from invoicebot.rules.messages_es import (
     SUMMARY_SOURCES,
     TIPO_DESC,
     fields_desc,
+    fields_values_desc,
 )
 
 DATE_FIELD = "fecha_emision"
@@ -35,14 +36,13 @@ def summary_text(
     extra_lines: Sequence[str] = (),
 ) -> str:
     """Return the routed-invoice summary (spec 06 §1 "Summary message", D79, D80)."""
-    fecha = reading.fecha()
     tipo = reading.value("tipo") or ""
     lines = [
         SUMMARY.format(
             tipo_desc=TIPO_DESC.get(tipo, tipo),
             serie=reading.value("serie") or "",
             numero=reading.value("numero") or "",
-            fecha=(reading.value(DATE_FIELD) or "") if fecha is None else fecha.strftime(SUMMARY_DATE_FORMAT),
+            fecha=shown_value(reading, DATE_FIELD) or "",
             issuer=issuer_desc(reading),
             total=reading.value("total") or "",
             sources_line=SUMMARY_SOURCES.format(sources_desc=sources_desc(reading)),
@@ -54,9 +54,23 @@ def summary_text(
         lines.append(SUMMARY_INFERRED.format(fields_desc=fields_desc(inferred)))
     doubtful = review_fields(reading, extraction, today)
     if doubtful:
-        lines.append(SUMMARY_REVIEW.format(fields_desc=fields_desc(doubtful)))
+        pairs = [(name, shown_value(reading, name)) for name in doubtful]
+        lines.append(SUMMARY_REVIEW.format(fields_values_desc=fields_values_desc(pairs)))
     lines.extend(extra_lines)
     return "\n".join(lines)
+
+
+def shown_value(reading: Reading, name: str) -> str | None:
+    """Return a field as the summary's first lines show it, or None when it is missing (D215).
+
+    The date is ``dd/mm/yyyy`` (left as read when it is not a date); every other field is
+    shown as stored.
+    """
+    if name == DATE_FIELD:
+        fecha = reading.fecha()
+        if fecha is not None:
+            return fecha.strftime(SUMMARY_DATE_FORMAT)
+    return reading.value(name)
 
 
 def review_fields(reading: Reading, extraction: Extraction, today: date) -> tuple[str, ...]:

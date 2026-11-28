@@ -21,7 +21,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Document
 from invoicebot.pipeline.outgoing import Addressee, queue_document
-from invoicebot.rules.messages_es import MESSAGES, REVIEW_CC_LINE, SUMMARY_REVIEW, fields_desc
+from invoicebot.rules.messages_es import MESSAGES, REVIEW_CC_LINE, SUMMARY_REVIEW, fields_values_desc
 from invoicebot.sinks.base import Attachment, OutgoingMail
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 
@@ -108,13 +108,18 @@ def mail_digest(mail: OutgoingMail) -> str:
     return hashlib.sha256(text.encode("ascii")).hexdigest()
 
 
-def review_text(values: Mapping[str, object], mail: OutgoingMail, doubtful: Sequence[str]) -> str:
+def review_text(
+    values: Mapping[str, object], mail: OutgoingMail, doubtful: Sequence[tuple[str, str | None]]
+) -> str:
     """Render BR-D19 for the built mail: recipients, subject, body and file names (D194).
 
-    ``doubtful`` names the fields that hold the mail under ``send: if_doubtful``; when it
-    is not empty the summary's Revisa line goes under the heading, else no line (D203).
+    ``doubtful`` pairs each field that holds the mail under ``send: if_doubtful`` with its
+    shown value (D215); when it is not empty the summary's Revisa line goes under the
+    heading, else no line (D203).
     """
-    review_line = SUMMARY_REVIEW.format(fields_desc=fields_desc(doubtful)) + "\n" if doubtful else ""
+    review_line = (
+        SUMMARY_REVIEW.format(fields_values_desc=fields_values_desc(doubtful)) + "\n" if doubtful else ""
+    )
     cc_line = REVIEW_CC_LINE.format(cc=", ".join(mail.cc)) if mail.cc else ""
     return MESSAGES[RULE_REVIEW].format(
         serie=values["serie"],

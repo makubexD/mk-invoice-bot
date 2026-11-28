@@ -10,8 +10,8 @@ from typing import get_args
 from invoicebot.config.checks import ISSUER_NAME_MAX
 from invoicebot.config.models import Extraction, Ocr
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading, Source
-from invoicebot.pipeline.summary import issuer_desc, review_fields, summary_text
-from invoicebot.rules.messages_es import SOURCE_DESC
+from invoicebot.pipeline.summary import issuer_desc, review_fields, shown_value, summary_text
+from invoicebot.rules.messages_es import FIELD_DESC, SOURCE_DESC
 
 # From tests/synthetic_rucs.txt; no real RUC may appear here.
 SYNTHETIC_RUC = "20000000001"
@@ -144,7 +144,7 @@ def test_inferred_and_review_lines_still_follow_the_flow_line() -> None:
     assert lines[3] == "🔎 Leído de: QR"
     assert lines[4] == FLOW_LINE
     assert lines[5] == "ℹ️ Deducido del comprobante: tipo de comprobante"
-    assert lines[6] == "⚠️ Revisa: total"
+    assert lines[6] == "⚠️ Revisa: total 30.90"
 
 
 def test_issuer_desc_cuts_a_long_name() -> None:
@@ -185,3 +185,39 @@ def test_review_fields_names_an_old_date() -> None:
     reading = _reading(overrides={"fecha_emision": Field(old, "qr", FULL_CONFIDENCE)})
 
     assert "fecha_emision" in review_fields(reading, _extraction(), TODAY)
+
+
+def test_review_line_shows_the_doubtful_total_with_its_value() -> None:
+    """D215: a doubtful total reads in the Revisa line with the value the Total line shows."""
+    reading = _reading(overrides={"total": Field("45.50", "ocr", 0.5)})
+
+    assert _summary(reading).splitlines()[-1] == "⚠️ Revisa: total 45.50"
+
+
+def test_review_line_shows_a_missing_fecha_as_a_question_mark() -> None:
+    """D215: a missing fecha is named with ``?`` in the Revisa line."""
+    reading = _reading(missing=("fecha_emision",))
+
+    assert _summary(reading).splitlines()[-1] == "⚠️ Revisa: fecha ?"
+
+
+def test_review_line_shows_the_fecha_as_dd_mm_yyyy() -> None:
+    """D215: a doubtful fecha shows dd/mm/yyyy, as the first summary line does."""
+    old = TODAY - timedelta(days=400)
+    reading = _reading(overrides={"fecha_emision": Field(old.isoformat(), "ocr", FULL_CONFIDENCE)})
+
+    assert _summary(reading).splitlines()[-1] == f"⚠️ Revisa: fecha {old.strftime('%d/%m/%Y')}"
+
+
+def test_review_line_keeps_the_review_fields_order() -> None:
+    """D215: values follow review_fields' order: doubtful fields first, then the date."""
+    reading = _reading(
+        missing=("fecha_emision",),
+        overrides={"total": Field("45.50", "ocr", 0.5), "serie": Field("F001", "ocr", 0.5)},
+    )
+    names = review_fields(reading, _extraction(), TODAY)
+
+    assert _summary(reading).splitlines()[-1] == "⚠️ Revisa: " + ", ".join(
+        f"{FIELD_DESC[name]} {shown_value(reading, name) or '?'}" for name in names
+    )
+    assert names[-1] == "fecha_emision"
