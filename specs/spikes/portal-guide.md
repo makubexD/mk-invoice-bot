@@ -1,6 +1,6 @@
 # Spike: PEBSA captcha save and replay (9t4, step 1)
 
-Date: 2026-11-27. Plan: `docs/plan-mvp-portal-guide.md`. Headless Playwright from the project's environment (script in
+Date: 2026-11-27. Plan: `docs/archive/plan-mvp-portal-guide.md`. Headless Playwright from the project's environment (script in
 the session scratchpad, not the repo) and the owner's Chrome, with the PEBSA ticket from live #52. No invoice values,
 RUCs or images are recorded here.
 
