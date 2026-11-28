@@ -2,10 +2,10 @@
 
 Two jobs. ``merge`` joins the OCR and QR readings (D81): OCR is the primary reading and the QR
 confirms it. A field both readers give with the same value reaches full confidence, a field they
-disagree on takes the QR's field unless the QR is contradicted, and then keeps the OCR value
-flagged ``conflict`` (D210, D211), and a field only one reader gives keeps that reader's confidence
-and flag (R-2.6). ``best_of_reads`` takes each required field, and each other amount, from the best
-of several OCR reads of the same document, by confidence (D200, D212, D216).
+disagree on takes the QR's field unless the QR is contradicted or the field is ``inferred``, and
+then keeps the OCR value flagged ``conflict`` (D210, D211, D217), and a field only one reader gives
+keeps that reader's confidence and flag (R-2.6). ``best_of_reads`` takes each required field, and
+each other amount, from the best of several OCR reads of the same document, by confidence (D200, D212, D216).
 """
 
 from __future__ import annotations
@@ -82,13 +82,14 @@ def _merged_field(name: str, ocr_field: Field, qr_field: Field, qr_wins: bool) -
     """Return the merged field: confirmed, the QR's when it is not contradicted, or a conflict (D81, D211).
 
     When both readers inferred the field, their agreement is not independent evidence: it stays
-    ``inferred`` at the OCR confidence rather than reaching full confidence.
+    ``inferred`` at the OCR confidence rather than reaching full confidence. An ``inferred`` QR
+    field that disagrees leaves the OCR value flagged ``conflict`` (D217).
     """
     if same_value(name, ocr_field.value, qr_field.value):
         if ocr_field.flag == "inferred" and qr_field.flag == "inferred":
             return ocr_field
         return replace(ocr_field, confidence=FULL_CONFIDENCE, flag=None)
-    return qr_field if qr_wins else replace(ocr_field, flag="conflict")
+    return qr_field if qr_wins and qr_field.flag != "inferred" else replace(ocr_field, flag="conflict")
 
 
 def same_value(name: str, ocr_value: str, qr_value: str) -> bool:

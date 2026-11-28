@@ -622,3 +622,39 @@ def test_best_of_reads_inferred_field_keeps_inferred_flag() -> None:
     result = best_of_reads(kept, [other])
 
     assert result.fields["tipo"].flag == "inferred"
+
+
+def test_merge_inferred_qr_serie_does_not_win_a_disagreement() -> None:
+    """D217: an inferred QR `serie` F002 against OCR F001 leaves the OCR value flagged conflict."""
+    merged = merge(
+        _reading({"serie": _ocr_field("F001")}), _reading({"serie": _qr_field("F002", flag="inferred")})
+    )
+
+    assert merged.fields["serie"] == Field(
+        value="F001", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
+    )
+
+
+def test_merge_non_inferred_qr_serie_still_wins_a_disagreement() -> None:
+    """D217: a non-inferred QR `serie` F002 against OCR F001 still replaces the OCR value."""
+    merged = merge(_reading({"serie": _ocr_field("F001")}), _reading({"serie": _qr_field("F002")}))
+
+    assert merged.fields["serie"] == _qr_field("F002")
+
+
+def test_merge_inferred_qr_total_equal_to_ocr_confirms_it() -> None:
+    """D217: an inferred QR `total` equal to the OCR one confirms it at full confidence, no flag."""
+    merged = merge(
+        _reading({"total": _ocr_field("12.50")}), _reading({"total": _qr_field("12.5", flag="inferred")})
+    )
+
+    assert merged.fields["total"] == Field(value="12.50", source="ocr", confidence=FULL_CONFIDENCE, flag=None)
+
+
+def test_merge_adds_an_inferred_qr_field_the_ocr_lacks() -> None:
+    """D217: an inferred QR field the OCR does not have is added as given."""
+    qr_serie = _qr_field("F002", flag="inferred")
+
+    merged = merge(_reading({"total": _ocr_field("12.50")}), _reading({"serie": qr_serie}))
+
+    assert merged.fields["serie"] == qr_serie
