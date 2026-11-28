@@ -17,6 +17,7 @@ from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.pipeline.field_ask import field_buttons
 from invoicebot.routing.router import RULE_ASK
 from invoicebot.rules.messages_es import (
     BUTTON_CANCEL,
@@ -163,19 +164,22 @@ def invalid_question(invoice_id: int, rule_id: str) -> tuple[str, list[Button]]:
     return MESSAGES[rule_id], buttons
 
 
-def summary_buttons(invoice_id: int, reading: Reading) -> list[Button]:
-    """Return the moving summary's [✏️ Corregir] and [✖️ Anular] buttons, or none (R-3.4, D189).
+def summary_buttons(invoice_id: int, reading: Reading, review: Sequence[str]) -> list[Button]:
+    """Return the moving summary's field buttons, [✏️ Corregir] and [✖️ Anular], or none (R-3.4, D189, D215).
 
     The buttons appear only when a required field (R-2.13) was read from the printed
-    text. A summary whose required fields all came from the QR, an XML, the padrón or the
-    sender is not asking the sender for anything, so it carries no buttons; ``/cancelar
-    {id}`` still works.
+    text. Then there is one ``✏️ {field_desc}`` button per field of ``⚠️ Revisa`` (``review``,
+    from ``review_fields``), in its order, before the two. A summary whose required fields
+    all came from the QR, an XML, the padrón or the sender is not asking the sender for
+    anything, so it carries no buttons; ``/cancelar {id}`` still works.
     """
     printed = any(
         (field := reading.fields.get(name)) is not None and field.source in PRINTED_SOURCES
         for name in REQUIRED
     )
-    return _edit_cancel(invoice_id, BUTTON_FIX, BUTTON_VOID) if printed else []
+    if not printed:
+        return []
+    return [*field_buttons(invoice_id, review), *_edit_cancel(invoice_id, BUTTON_FIX, BUTTON_VOID)]
 
 
 def unreadable_buttons(invoice_id: int) -> list[Button]:
