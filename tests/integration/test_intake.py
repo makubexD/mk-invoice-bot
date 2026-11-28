@@ -873,6 +873,96 @@ async def test_buyer_edit_drops_the_flow_and_buyer_answers(
     assert row == ({"comercio": "Local Uno"},)
 
 
+async def test_same_total_confirms_without_routing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: total=<the stored value> saves source user, keeps state and answers, queues only BR-E09_ok."""
+    profile_id = _profile()
+    answers = {"flow": WORK_FLOW, "buyer_ok": True, "cap_ok": True}
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers=answers,
+    )
+    msg = _message(profile_id, external_id=_external_id(), text="total=49.90")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert jobs == []
+    assert total == ("49.90", "user")
+    assert stored == answers
+    assert replies == [("✅ Listo, queda confirmado: total.", "BR-E09_ok")]
+
+
+async def test_new_total_in_fetching_docs_still_reroutes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: total=<a new value> is a real edit, so it drops the cap answer and routes again."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers={"flow": WORK_FLOW, "cap_ok": True},
+    )
+    msg = _message(profile_id, external_id=_external_id(), text="total=10.00")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        total = await _field(conn, invoice_id, "total")
+
+    assert state_rule == ("ROUTING", None)
+    assert jobs == ["route"]
+    assert total == ("10.00", "user")
+
+
+async def test_same_buyer_ruc_keeps_buyer_ok_and_flow(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: cliente=<the stored RUC> confirms, so buyer_ok and flow stay."""
+    profile_id = _profile()
+    answers = {"flow": WORK_FLOW, "buyer_ok": True}
+    invoice_id = await _invoice_in(
+        db_pool,
+        profile_id,
+        "FETCHING_DOCS",
+        _reading(await _today(db_pool)),
+        rule_id="BR-R03",
+        answers=answers,
+    )
+    msg = _message(profile_id, external_id=_external_id(), text=f"cliente={WORK_RUC}")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        state_rule = await _state_rule(conn, invoice_id)
+        stored = (await _flow_data(conn, invoice_id)).get("answers")
+        replies = await _replies(conn, profile_id)
+
+    assert state_rule == ("FETCHING_DOCS", "BR-R03")
+    assert stored == answers
+    assert [rule for _, rule in replies] == ["BR-E09_ok"]
+
+
 async def test_complete_edit_reroutes_an_extract_failed_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

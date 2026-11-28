@@ -39,6 +39,7 @@ from invoicebot.rules.messages_es import (
     EDIT_INVALID,
     EDIT_LATE,
     MESSAGES,
+    fields_desc,
     state_desc,
 )
 from invoicebot.states import EDITABLE, EXTRACT_FAILED, PENDING_USER, ROUTING
@@ -92,6 +93,10 @@ class Edits:
 
     fields: Mapping[str, str]
     errors: tuple[EditError, ...]
+
+
+#: BR-E09_ok: one field's answer matched the reading and is confirmed (D215).
+RULE_FIELD_CONFIRMED = "BR-E09_ok"
 
 
 def parse_edits(text: str) -> Edits:
@@ -174,30 +179,36 @@ async def apply_edits(
     invoice_id = await edit_target(conn, msg)
     if invoice_id is None:
         return None
-    current = await get_state_rule(conn, invoice_id)
-    if current is None:
-        raise RuntimeError(f"invoice {invoice_id} does not exist")
-    state, _ = current
     if edits.errors:
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return invoice_id
-    if state == PENDING_USER:
-        await unpark(conn, invoice_id)
-        current = await get_state_rule(conn, invoice_id)
-        if current is None:
-            raise RuntimeError(f"invoice {invoice_id} does not exist")
-        state, _ = current
-    if state not in EDITABLE:
-        await _reply(
-            conn,
-            msg,
-            invoice_id,
-            EDIT_LATE.format(id=invoice_id, state_desc=state_desc(state)),
-        )
+    return await apply_fields(conn, msg, invoice_id, edits.fields)
+
+
+async def apply_fields(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    invoice_id: int,
+    fields: Mapping[str, str],
+) -> int:
+    """Store already validated ``fields`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
+
+    The state rules are those of :func:`apply_edits`. Outside ``EXTRACT_FAILED``, fields that
+    all equal the stored reading's values are only confirmed: they are saved with source
+    ``user``, the pin is cleared and ``BR-E09_ok`` is sent; answers, state and jobs stay.
+    """
+    state = await _editable_state(conn, msg, invoice_id)
+    if state is None:
         return invoice_id
-    reading = _edited_reading(await load_reading(conn, invoice_id), edits.fields)
+    stored = await load_reading(conn, invoice_id)
+    reading = _edited_reading(stored, fields)
     await save_reading(conn, invoice_id, reading)
-    await _drop_stale_answers(conn, invoice_id, edits.fields)
+    if state != EXTRACT_FAILED and _unchanged(stored, fields):
+        await clear_editing(conn, invoice_id)
+        text = MESSAGES[RULE_FIELD_CONFIRMED].format(fields_desc=fields_desc(list(fields)))
+        await _reply(conn, msg, invoice_id, text, rule_id=RULE_FIELD_CONFIRMED)
+        return invoice_id
+    await _drop_stale_answers(conn, invoice_id, fields)
     if state == EXTRACT_FAILED and reading.missing_required():
         # The pin stays: BR-E01 asks for more fields of this same invoice (D90).
         await _reply(
@@ -213,6 +224,36 @@ async def apply_edits(
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id
+
+
+async def _editable_state(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> str | None:
+    """Return the invoice's state after unparking, or None after replying ``EDIT_LATE`` (D94, D97)."""
+    state = await _state_of(conn, invoice_id)
+    if state == PENDING_USER:
+        await unpark(conn, invoice_id)
+        state = await _state_of(conn, invoice_id)
+    if state not in EDITABLE:
+        text = EDIT_LATE.format(id=invoice_id, state_desc=state_desc(state))
+        await _reply(conn, msg, invoice_id, text)
+        return None
+    return state
+
+
+async def _state_of(conn: AsyncConnection[Any], invoice_id: int) -> str:
+    """Return the invoice's state, or raise when it does not exist."""
+    current = await get_state_rule(conn, invoice_id)
+    if current is None:
+        raise RuntimeError(f"invoice {invoice_id} does not exist")
+    return current[0]
+
+
+def _unchanged(reading: Reading | None, fields: Mapping[str, str]) -> bool:
+    """Return whether every field already holds that value in the stored reading (D215)."""
+    if reading is None:
+        return False
+    return all(
+        name in reading.fields and reading.fields[name].value == value for name, value in fields.items()
+    )
 
 
 async def _drop_stale_answers(
