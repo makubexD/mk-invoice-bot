@@ -25,6 +25,7 @@ config does not override.
 | Run    | Pairs | QR rate     | OCR-only rate | ruc_emisor | tipo | serie | numero | fecha_emision | total | igv | base | num_doc_adq |
 | ------ | ----: | ----------- | ------------- | ---------: | ---: | ----: | -----: | ------------: | ----: | --: | ---: | ----------: |
 | before |     7 | 71.4% (5/7) | n/a           |        7/7 |  7/7 |   7/7 |    6/7 |           7/7 |   7/7 | 5/7 |  1/7 |         6/7 |
+| after  |     7 | 85.7% (6/7) | n/a           |        7/7 |  7/7 |   7/7 |    7/7 |           7/7 |   7/7 | 7/7 |  1/7 |         6/7 |
 
 - **OCR-only rate is n/a**: every member has a printed QR, so the script's OCR-only rate has nothing to count. The La
   Choza ticket, whose QR does not decode, is scored under the QR rate.
@@ -38,6 +39,34 @@ confidence under `review_threshold` or flagged, so the summary lists them in `�
 | Run    | Right fields | Right but doubtful | By field                                                                     |
 | ------ | -----------: | -----------------: | ---------------------------------------------------------------------------- |
 | before |      53 / 63 |                  9 | `serie` 3, `numero` 2, `ruc_emisor` 1, `tipo` 1, `fecha_emision` 1, `base` 1 |
+| after  |      56 / 63 |                  6 | `serie` 2, `numero` 2, `ruc_emisor` 1, `fecha_emision` 1                     |
 
 Five of the 9 are the La Choza ticket's; the other 4 come from two of the clean photos. The helper's reading is
 counted, before the pipeline's R-2.4 checks, so a failed check would add to it, never take away.
+
+The after row is branch `feat/ocr-poor` at `2e833fb`, same set and settings. No per-field rate dropped. Of the 6
+right-but-doubtful fields, 4 are the shadowed ticket's (`ruc_emisor`, `serie`, `numero`, `fecha_emision`) and 2 come
+from one clean photo (`serie`, `numero`).
+
+## Live check
+
+Image `2e833fb45ecd` deployed with rollback tag `live-2026-11-28-pre-ocr-poor`; the shadowed ticket sent through the
+Telethon client as live #64. Telegram recompresses a sent photo, so #64's bytes differ from the golden member's.
+
+| Check                                 | Result                                                                            |
+| ------------------------------------- | --------------------------------------------------------------------------------- |
+| `⚠️ Revisa` lists at most 2 fields    | **fail**: 4 stored fields under 0.8 (`ruc_emisor`, `serie`, `numero`, `fecha`)    |
+| BR-R04 does not ask for the own buyer | pass: buyer source `padron`, confidence 0.80                                      |
+| A doubtful número asked by its button | not reached: #64 matched #62's key and was cancelled by BR-E04 before the summary |
+
+Rolled back to `live-2026-11-28-pre-ocr-poor`. The summary was read from #64's stored reading, since BR-E04 cancels
+before it is sent. All four doubtful fields were right.
+
+Two causes, verified offline on #64's own bytes:
+
+- **The padrón never saw the issuer hint.** `merge.best_of_reads` took `ruc_emisor` from a retry pass, but
+  `nombre_emisor` stays the kept read's (step 12's `shortcut:`), and the kept read had no RUC, so no hint. Carrying
+  the hint with the issuer gives a window ratio of 1.0 against the padrón name, which would confirm `ruc_emisor`.
+- **Even then 3 fields stay doubtful**: `serie` and `numero` at 0.61 (one read, the pair's lower confidence) and
+  `fecha_emision` at 0.72. Nothing in D216 confirms them on this ticket: its QR does not decode, and no step corroborates
+  the date or the número.
