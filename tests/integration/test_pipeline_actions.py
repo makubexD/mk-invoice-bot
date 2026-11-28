@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -16,13 +17,14 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.extract.fields import Field, Reading
+from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.pipeline.actions import INVALID_OK_ACTION, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
+from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.rules.messages_es import (
     BUTTON_ARRIVED,
@@ -48,6 +50,7 @@ from invoicebot.store.invoices import (
     add_file,
     create_invoice,
     get_file_path,
+    load_reading,
     mark_editing,
     save_reading,
     set_flow,
@@ -592,6 +595,102 @@ async def test_yes_and_change_store_the_buyer_answer(
     assert flow_data["answers"]["buyer_ok"] is buyer_ok
     assert invoice == (ROUTING, RULE_BUYER)
     assert jobs == ["route"]
+
+
+def _doubtful_buyer_reading() -> Reading:
+    """Build a reading whose buyer fields are inferred and below the review threshold (D215)."""
+    doubtful = Field(value="20000000001", source="ocr", confidence=0.4, flag="inferred")
+    return Reading(
+        fields={
+            "serie": _field(SERIE),
+            "numero": _field(NUMERO),
+            "num_doc_adq": doubtful,
+            "tipo_doc_adq": replace(doubtful, value="6"),
+        },
+        document_url=None,
+    )
+
+
+async def _buyer_invoice_with_reading(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, reading: Reading
+) -> int:
+    """Create a BR-R04 invoice that holds reading."""
+    invoice_id = await _confirming_invoice(pool, profile_id, RULE_BUYER)
+    async with pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+    return invoice_id
+
+
+async def test_yes_confirms_the_buyer_fields_in_the_reposted_summary(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: after [Sí] the buyer fields are user-sourced and the summary no longer doubts them."""
+    profile_id = _profile()
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, _doubtful_buyer_reading())
+    cfg = load_config(EXAMPLE_CONFIG)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "yes", profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        reading = await load_reading(conn, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_summary_inputs(conn, invoice_id, rule_id="BR-R01", extra_lines=())
+        await post_summary(conn, cfg, invoice_id)
+    async with db_pool.connection() as conn:
+        summary = (await _texts(conn, profile_id))[-1][1]
+
+    assert reading is not None
+    for name in ("num_doc_adq", "tipo_doc_adq"):
+        assert reading.fields[name] == Field(
+            _doubtful_buyer_reading().fields[name].value, "user", FULL_CONFIDENCE
+        )
+    assert "ℹ️ Deducido" not in summary
+    assert "documento del cliente" not in summary
+
+
+async def test_yes_does_not_invent_a_missing_buyer_field(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: [Sí] confirms only the buyer fields the reading has."""
+    profile_id = _profile()
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, _reading())
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "yes", profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        reading = await load_reading(conn, invoice_id)
+
+    assert reading == _reading()
+
+
+async def test_change_leaves_the_buyer_fields_as_they_were(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: [Cambiar] does not confirm the buyer fields."""
+    profile_id = _profile()
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, _doubtful_buyer_reading())
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "change", profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        reading = await load_reading(conn, invoice_id)
+
+    assert reading == _doubtful_buyer_reading()
 
 
 async def test_brand_with_an_out_of_range_choice_is_stale(
