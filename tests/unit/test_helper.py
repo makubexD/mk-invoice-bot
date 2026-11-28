@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import sys
+import time
 from collections.abc import Callable
 from decimal import Decimal
+from functools import partial
 from itertools import chain, repeat
 from pathlib import Path
 from typing import Any
@@ -638,3 +640,55 @@ def test_photo_retry_read_that_runs_out_of_memory_is_skipped(
     assert set(payload["reading"]["fields"]) == set(REQUIRED)
     assert reads == 3
     assert [image.shape for image, _ in spy.calls] == [CANVAS, UPSCALED]
+
+
+DOUBTFUL = THRESHOLD - 0.1
+
+
+def _amounts_reading(igv: str, *, without: str | None = None) -> Reading:
+    """Return a reading with the amount trio at DOUBTFUL and the rest at 1.0, minus ``without``."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    for name, value in (("total", "118.00"), ("base", "100.00"), ("igv", igv)):
+        fields[name] = Field(value=value, source="ocr", confidence=DOUBTFUL)
+    if without is not None:
+        del fields[without]
+    return _reading_with(fields)
+
+
+def _retry_calls(first: Reading) -> int:
+    """Run `_retries` on ``first`` with no QR and return how many candidate reads it made."""
+    calls: list[float] = []
+
+    def read_image(
+        _image: np.ndarray, left: float, _psm: int | None
+    ) -> tuple[OcrText | None, Reading | None]:
+        calls.append(left)
+        return None, None
+
+    image = np.full(CANVAS, WHITE, dtype=np.uint8)
+    candidates = iter([(image, image, None)] * 3)
+    helper._retries(
+        candidates,
+        read_image,
+        time.monotonic() + 100,
+        (OCR_TEXT, first, image),
+        None,
+        partial(helper._needs_retry, qr=None, threshold=THRESHOLD, rates=RATES),
+    )
+    return len(calls)
+
+
+def test_retries_amounts_corroborated_by_the_rate_run_no_candidate_read() -> None:
+    """D217: total, base and igv below the threshold but agreeing at 18% are confirmed, so no retry runs."""
+    assert _retry_calls(_amounts_reading("18.00")) == 0
+
+
+def test_retries_amounts_that_disagree_still_run_a_candidate_read() -> None:
+    """D217: the same amounts with an igv that does not agree stay doubtful, so a retry runs."""
+    assert _retry_calls(_amounts_reading("17.00")) >= 1
+
+
+def test_retries_first_read_missing_a_required_field_runs_a_candidate_read() -> None:
+    """D217: a first read missing ruc_emisor still retries, whatever the corroboration."""
+    assert _retry_calls(_amounts_reading("18.00", without="ruc_emisor")) >= 1

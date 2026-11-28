@@ -233,7 +233,7 @@ def _read_photo(
         started + ocr_cfg.timeout_s - STRIP_TIMEOUT_S,
         (text, ocr_reading, straight),
         qr_reading,
-        review_threshold,
+        partial(_needs_retry, qr=qr_reading, threshold=review_threshold, rates=igv_rates),
     )
     if text is not None and ocr_reading is not None and ocr_reading.printed_url is None:
         ocr_reading = _with_url_strip(source, text, ocr_cfg, rules, ocr_reading)
@@ -354,12 +354,12 @@ def _retries(
     deadline: float,
     first: tuple[OcrText | None, Reading | None, np.ndarray],
     qr_reading: Reading | None,
-    threshold: float,
+    needs_retry: Callable[[Reading | None], bool],
 ) -> tuple[OcrText | None, Reading | None, np.ndarray]:
     """Return the best of ``first`` and the ``candidates`` reads, with the deskewed image it came from (D216).
 
     While the filled reading, merged with ``qr_reading``, misses a required field or holds one
-    outside the QR's fields with a confidence below ``threshold`` (D216), the candidates run in
+    outside the QR's fields doubtful once corroborated (D217), the candidates run in
     order, each only with at least ``MIN_RETRY_S`` left before ``deadline`` (the retry budget's
     end, which keeps ``STRIP_TIMEOUT_S`` for the strip re-read that follows) and with only that
     time. The best has the fewest missing required fields once merged with ``qr_reading``, a tie
@@ -372,9 +372,7 @@ def _retries(
     reads = [] if first[1] is None else [first[1]]
     # Time is checked before a candidate is built, so a skipped crop is never made, and again after,
     # so the time the build took is not handed to the read.
-    while _needs_retry(_filled(best[1], reads, qr_reading), qr_reading, threshold) and (
-        _left(deadline) >= MIN_RETRY_S
-    ):
+    while needs_retry(_filled(best[1], reads, qr_reading)) and _left(deadline) >= MIN_RETRY_S:
         candidate = next(candidates, None)
         left = _left(deadline)
         if candidate is None or left < MIN_RETRY_S:
@@ -389,9 +387,12 @@ def _retries(
     return best[0], _filled(best[1], reads, qr_reading), best[2]
 
 
-def _needs_retry(filled: Reading | None, qr: Reading | None, threshold: float) -> bool:
-    """Return whether ``filled`` still misses a required field or holds a doubtful one (D198, D216)."""
-    return _missing_count(filled, qr) > 0 or _doubtful_count(filled, qr, threshold) > 0
+def _needs_retry(
+    filled: Reading | None, *, qr: Reading | None, threshold: float, rates: Sequence[Decimal]
+) -> bool:
+    """Return whether ``filled`` misses a required field or holds a doubtful one once corroborated (D217)."""
+    judged = None if filled is None else corroborate(merge(filled, qr), rates)
+    return _missing_count(filled, qr) > 0 or _doubtful_count(judged, qr, threshold) > 0
 
 
 def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> Reading | None:
