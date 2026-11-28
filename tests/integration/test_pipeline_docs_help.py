@@ -11,12 +11,13 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
+from invoicebot.pipeline.docs_help import send_pdf
 from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
@@ -33,7 +34,14 @@ from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import MESSAGES, state_desc
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
+from invoicebot.store.invoices import (
+    clear_editing,
+    create_invoice,
+    mark_editing,
+    save_reading,
+    set_flow,
+    set_state,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -306,10 +314,10 @@ async def test_teach_portal_offers_the_printed_url_or_asks_for_it(
     assert jobs == queued_steps
 
 
-async def test_a_second_teach_portal_press_on_the_same_br_f13_is_stale(
+async def test_a_second_teach_portal_press_on_the_same_br_f13_answers_again(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-F14, D192: a second [🔗] on the same BR-F13 answers BR-S02 and queues no second check."""
+    """D215, BR-F14: BR-F13 stays answerable once sent, so a second [🔗] repeats BR-F14_checking."""
     profile_id = _profile()
     invoice_id = await _invoice(db_pool, profile_id, reading=_portal_reading(PRINTED_URL))
     await _ask_docs(db_pool, profile_id, invoice_id)
@@ -321,14 +329,10 @@ async def test_a_second_teach_portal_press_on_the_same_br_f13_is_stale(
         outbox = await _outbox(conn, profile_id)
         jobs = await _jobs(conn, invoice_id)
 
-    stale = MESSAGES[RULE_STALE_BUTTON].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS))
+    checking = (RULE_PORTAL_CHECKING, MESSAGES[RULE_PORTAL_CHECKING])
     assert invoice == (FETCHING_DOCS, None)
-    assert outbox == [
-        ASKED,
-        (RULE_PORTAL_CHECKING, MESSAGES[RULE_PORTAL_CHECKING]),
-        (RULE_STALE_BUTTON, stale),
-    ]
-    assert jobs == [PORTAL_CHECK_STEP]
+    assert outbox == [ASKED, checking, checking]
+    assert jobs == [PORTAL_CHECK_STEP, PORTAL_CHECK_STEP]
 
 
 async def test_send_pdf_on_a_delivering_invoice_is_stale(
@@ -353,19 +357,62 @@ async def test_send_pdf_on_a_delivering_invoice_is_stale(
 
 
 @pytest.mark.parametrize("action", [SEND_PDF_ACTION, WAIT_MAIL_ACTION, TEACH_PORTAL_ACTION])
-@pytest.mark.parametrize("newest_rule", [None, RULE_PORTAL_OFFER])
-async def test_docs_button_when_br_f13_is_not_the_newest_question_is_stale(
+async def test_docs_button_on_an_invoice_never_asked_br_f13_is_stale(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     action: str,
-    newest_rule: str | None,
 ) -> None:
-    """D189, BR-S02: a BR-F13 button on an invoice never asked BR-F13, or asked something since, is stale."""
+    """D189, BR-S02: a BR-F13 button on an invoice never asked BR-F13 is stale."""
     profile_id = _profile()
     invoice_id = await _invoice(db_pool, profile_id, reading=_portal_reading(PRINTED_URL))
-    if newest_rule is not None:
-        await _ask_docs(db_pool, profile_id, invoice_id)
-        await _ask_docs(db_pool, profile_id, invoice_id, newest_rule)
     await _handle(db_pool, _press(invoice_id, action, profile_id))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+
+    assert invoice == (FETCHING_DOCS, None)
+    assert outbox == [
+        (
+            RULE_STALE_BUTTON,
+            MESSAGES[RULE_STALE_BUTTON].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)),
+        )
+    ]
+
+
+async def test_send_pdf_after_a_reposted_summary_works(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: [📎] still answers when a summary was reposted after BR-F13."""
+    profile_id = _profile()
+    invoice_id = await _invoice(db_pool, profile_id)
+    await _ask_docs(db_pool, profile_id, invoice_id)
+    await _ask_docs(db_pool, profile_id, invoice_id, RULE_PORTAL_OFFER)
+    await _handle(db_pool, _press(invoice_id, SEND_PDF_ACTION, profile_id))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+
+    assert invoice == (MANUAL_REQUIRED, RULE_DOCS_NEEDED)
+    assert outbox[-1] == (RULE_DOCS_NEEDED, MESSAGES["BR-F13_upload"])
+
+
+async def test_send_pdf_while_a_field_is_pinned_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-S02: [📎] while BR-E09 pinned `total` answers BR-S02 and changes nothing.
+
+    The action is called directly: intake clears the pin before any docs press reaches it.
+    """
+    profile_id = _profile()
+    invoice_id = await _invoice(db_pool, profile_id)
+    await _ask_docs(db_pool, profile_id, invoice_id)
+    msg = _press(invoice_id, SEND_PDF_ACTION, profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, "total")
+        await send_pdf(
+            conn, invoice_id, msg, ButtonPress(invoice_id, SEND_PDF_ACTION, None, None), frozenset()
+        )
 
     async with db_pool.connection() as conn:
         invoice = await _invoice_row(conn, invoice_id)
@@ -376,4 +423,22 @@ async def test_docs_button_when_br_f13_is_not_the_newest_question_is_stale(
         RULE_STALE_BUTTON,
         MESSAGES[RULE_STALE_BUTTON].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)),
     )
-    assert len(outbox) == (1 if newest_rule is None else 3)
+    assert len(outbox) == 2
+
+
+async def test_send_pdf_after_the_pinned_answer_is_in_works(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: [📎] answers again once the pinned field is cleared."""
+    profile_id = _profile()
+    invoice_id = await _invoice(db_pool, profile_id)
+    await _ask_docs(db_pool, profile_id, invoice_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await mark_editing(conn, profile_id, invoice_id, "total")
+        await clear_editing(conn, invoice_id)
+    await _handle(db_pool, _press(invoice_id, SEND_PDF_ACTION, profile_id))
+
+    async with db_pool.connection() as conn:
+        invoice = await _invoice_row(conn, invoice_id)
+
+    assert invoice == (MANUAL_REQUIRED, RULE_DOCS_NEEDED)

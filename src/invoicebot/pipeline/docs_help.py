@@ -1,7 +1,9 @@
 """The actions behind BR-F13's buttons (D189).
 
-Each answers only while BR-F13 is the invoice's newest question; a press from an
-older message, or for an invoice that was never asked BR-F13, is stale (BR-S02).
+Each answers once BR-F13 was sent for the invoice, unless a field is pinned by
+BR-E09; a press for an invoice that was never asked BR-F13, or while a field is
+asked, is stale (BR-S02). A summary reposted after BR-F13 no longer makes its
+buttons stale (D215).
 """
 
 from __future__ import annotations
@@ -12,13 +14,13 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import ButtonPress, InboundMessage
-from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
+from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
 from invoicebot.pipeline.portal_offer import ask_portal
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED
-from invoicebot.queue.outbox import last_rule
+from invoicebot.queue.outbox import last_text
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store.invoices import load_reading, set_state
+from invoicebot.store.invoices import editing_field, load_reading, set_state
 
 
 async def send_pdf(
@@ -80,8 +82,11 @@ async def teach_portal(
 
 
 async def _still_asks_docs(conn: AsyncConnection[Any], invoice_id: int, msg: InboundMessage) -> bool:
-    """Return whether BR-F13 is the invoice's newest question, else answer BR-S02 (BR-S02, D189)."""
-    if await last_rule(conn, invoice_id, RULE_STALE_BUTTON) == RULE_DOCS_NEEDED:
+    """Return whether BR-F13 was sent and no field is asked, else answer BR-S02 (BR-S02, D189, D215)."""
+    if (
+        await last_text(conn, invoice_id, RULE_DOCS_NEEDED) is not None
+        and await editing_field(conn, invoice_id) is None
+    ):
         return True
     await queue_stale(conn, Addressee(msg.channel, msg.profile_id), invoice_id, FETCHING_DOCS)
     return False
