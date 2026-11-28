@@ -39,6 +39,7 @@ from invoicebot.config.models import Extraction, MediaLimits, MediaMaxBytes, Ocr
 from invoicebot.extract.fields import (
     BUYER_NAME,
     FULL_CONFIDENCE,
+    ISSUER_NAME,
     REQUIRED,
     UNCHECKED_BUYER_RUC,
     Field,
@@ -452,6 +453,7 @@ def _reading_with_buyer_hints(buyer_name: str) -> Reading:
     hints = {
         UNCHECKED_BUYER_RUC: Field(MISREAD_BUYER_RUC, "ocr", 0.9),
         BUYER_NAME: Field(buyer_name, "ocr", 0.9),
+        ISSUER_NAME: Field("ACME COMERCIAL SAC", "ocr", 0.9),
     }
     return replace(reading, fields={**kept, **hints})
 
@@ -488,6 +490,7 @@ async def test_near_buyer_ruc_and_close_name_store_the_routing_ruc(
     buyer = reading.fields["num_doc_adq"]
     assert (buyer.value, buyer.source, buyer.flag) == (ROUTING_BUYER_RUC, "ocr", "inferred")
     assert UNCHECKED_BUYER_RUC not in reading.fields
+    assert ISSUER_NAME not in reading.fields, "D216: the issuer name hint is never stored"
 
 
 async def test_near_buyer_ruc_and_far_name_store_no_buyer(

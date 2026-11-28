@@ -8,7 +8,7 @@ import pytest
 import yaml
 
 from invoicebot.extract.ocr import OcrText, OcrWord
-from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, parse_ocr
+from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, MAX_ISSUER_NAME_CHARS, parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -732,3 +732,26 @@ def test_parse_ocr_buyer_name_skips_a_label_line_without_a_name(rules: ParsingRu
     """D213: ATENCION AL CLIENTE: with a phone number gives no name; the later CLIENTE: line does."""
     fields = _fields(_ocr("ATENCION AL CLIENTE: 0800 12345", "CLIENTE: ACME SAC"), rules)
     assert fields.get("nombre_adq") == "ACME SAC"
+
+
+def test_parse_ocr_issuer_name_joins_the_lines_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: two name lines above RUC: 20... join, with a space, into the nombre_emisor hint."""
+    fields = parse_ocr(
+        _ocr("ACME COMERCIAL", "SOCIEDAD ANONIMA CERRADA", f"RUC: {SYNTHETIC_RUC}"), rules
+    ).reading.fields
+    assert fields["nombre_emisor"].value == "ACME COMERCIAL SOCIEDAD ANONIMA CERRADA"
+    assert fields["nombre_emisor"].flag == "inferred"
+    assert fields["nombre_emisor"].confidence == DEFAULT_CONFIDENCE
+
+
+def test_parse_ocr_issuer_name_needs_a_line_above_the_ruc(rules: ParsingRules) -> None:
+    """D216: a RUC on the first line has nothing above it, so there is no nombre_emisor hint."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", "ACME COMERCIAL"), rules)
+    assert fields["ruc_emisor"] == SYNTHETIC_RUC
+    assert "nombre_emisor" not in fields
+
+
+def test_parse_ocr_issuer_name_is_cut_to_the_cap(rules: ParsingRules) -> None:
+    """D216: a 300-character line above the RUC is cut to MAX_ISSUER_NAME_CHARS characters."""
+    fields = _fields(_ocr("A" * 300, f"RUC: {SYNTHETIC_RUC}"), rules)
+    assert len(fields["nombre_emisor"]) == MAX_ISSUER_NAME_CHARS == 120

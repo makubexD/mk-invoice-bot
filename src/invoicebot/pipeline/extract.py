@@ -30,6 +30,7 @@ from invoicebot.config.models import Extraction, MediaLimits, Routing
 from invoicebot.extract.buyer_match import match_buyer
 from invoicebot.extract.fields import (
     BUYER_NAME,
+    ISSUER_NAME,
     REQUIRED,
     RUC_LENGTH,
     UNCHECKED_BUYER_RUC,
@@ -453,22 +454,23 @@ async def _with_buyer_match(
     The hints are dropped either way, so a buyer's name read by OCR is never stored.
     """
     if UNCHECKED_BUYER_RUC not in reading.fields:
-        return _without_buyer_hints(reading)
+        return _without_hints(reading)
     names: dict[str, str] = {}
     for ruc in sorted(_routing_rucs(routing)):
         row = await lookup(conn, ruc)
         if row is not None:
             names[ruc] = row.razon_social
-    return _without_buyer_hints(match_buyer(reading, names, owner_ruc))
+    return _without_hints(match_buyer(reading, names, owner_ruc))
 
 
-def _without_buyer_hints(reading: Reading) -> Reading:
-    """Return ``reading`` without D213's buyer hints, so a buyer's name is never stored."""
-    if UNCHECKED_BUYER_RUC not in reading.fields and BUYER_NAME not in reading.fields:
+_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME)
+
+
+def _without_hints(reading: Reading) -> Reading:
+    """Return ``reading`` without D213's buyer hints and D216's issuer name, so no OCR name is stored."""
+    if not any(name in reading.fields for name in _HINTS):
         return reading
-    fields = {
-        name: field for name, field in reading.fields.items() if name not in (UNCHECKED_BUYER_RUC, BUYER_NAME)
-    }
+    fields = {name: field for name, field in reading.fields.items() if name not in _HINTS}
     return replace(reading, fields=fields)
 
 

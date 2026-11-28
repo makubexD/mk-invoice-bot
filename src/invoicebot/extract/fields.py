@@ -27,6 +27,8 @@ RUC_DOCUMENT_TYPE = "6"
 #: name after the buyer label (D213).
 UNCHECKED_BUYER_RUC = "num_doc_adq_unchecked"
 BUYER_NAME = "nombre_adq"
+#: The issuer hint: the lines above the issuer's RUC, read as its name and never stored (D216).
+ISSUER_NAME = "nombre_emisor"
 
 REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 

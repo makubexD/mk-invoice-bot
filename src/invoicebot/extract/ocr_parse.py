@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from invoicebot.extract.fields import (
     BUYER_NAME,
+    ISSUER_NAME,
     MAX_PRINTED_URL_CHARS,
     PRINTED_URL_PATH_CHARS,
     RUC_DOCUMENT_TYPE,
@@ -42,6 +43,9 @@ LINE_SEPARATOR = "\n"
 MAX_BUYER_NAME_CHARS = 100
 #: Fewest letters a buyer name needs, so a lone dash or digit string is no name (D213).
 MIN_BUYER_NAME_LETTERS = 3
+#: Most lines above the issuer's RUC read as its name, and the longest name kept (D216).
+ISSUER_NAME_LINES = 3
+MAX_ISSUER_NAME_CHARS = 120
 #: Lines after a buyer label whose RUC still belongs to the buyer (D198).
 BUYER_LINES = 2
 SERIE_FIX_LENGTH = 3
@@ -179,6 +183,7 @@ class _RucMatch:
     confidence: float
     is_buyer: bool
     repaired: bool
+    line: int
 
     def to_field(self) -> Field:
         """Return the RUC as an OCR field, flagged ``inferred`` when it was repaired (D212)."""
@@ -200,12 +205,31 @@ def _add_rucs(
     others = [match for match in found if not match.is_buyer]
     if others:
         fields["ruc_emisor"] = others[0].to_field()
+        name = _read_issuer_name(searched, spans, others[0].line)
+        if name is not None:
+            fields[ISSUER_NAME] = name
     buyer = buyers[0] if buyers else (others[1] if len(others) > 1 else None)
     if buyer is not None:
         fields["num_doc_adq"] = buyer.to_field()
         fields["tipo_doc_adq"] = _ocr_field(RUC_DOCUMENT_TYPE, buyer.confidence, flag="inferred")
     else:
         fields.update(_buyer_hints(searched, spans, rules))
+
+
+def _read_issuer_name(searched: str, spans: tuple[_WordSpan, ...], ruc_line: int) -> Field | None:
+    """Return the up to :data:`ISSUER_NAME_LINES` non-empty lines above the issuer RUC's line, or None (D216).
+
+    The lines are joined by a space and cut to :data:`MAX_ISSUER_NAME_CHARS`; the confidence is that of
+    their words and the field is flagged ``inferred``. A RUC on the first line has no name above it.
+    """
+    lines = searched.split(LINE_SEPARATOR)
+    starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
+    above = [number for number in range(ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
+    if not above:
+        return None
+    name = WORD_SEPARATOR.join(lines[number].strip() for number in above)[:MAX_ISSUER_NAME_CHARS].strip()
+    confidence = _confidence(spans, starts[above[0]], starts[above[-1]] + len(lines[above[-1]]))
+    return _ocr_field(name, confidence, flag="inferred")
 
 
 def _buyer_hints(
@@ -317,7 +341,7 @@ def _ruc_matches(
             seen.add(value)
             line = searched.count(LINE_SEPARATOR, 0, match.start("value"))
             confidence = _confidence(spans, *match.span("value"))
-            found.append(_RucMatch(value, confidence, line in buyer_lines, repaired))
+            found.append(_RucMatch(value, confidence, line in buyer_lines, repaired, line))
     return found
 
 

@@ -119,6 +119,7 @@ _SERIE_NUMERO = ("serie", "numero")
 
 #: The buyer hints, carried only without a buyer RUC (D213).
 _BUYER_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME)
+# shortcut: nombre_emisor stays kept's when ruc_emisor moves to another read; it is only a hint.
 #: A buyer moves with its document type, so a rule on ``tipo_doc_adq`` still sees it.
 _BUYER = ("num_doc_adq", "tipo_doc_adq")
 
