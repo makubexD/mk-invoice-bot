@@ -164,6 +164,25 @@ def test_padron_confirms_an_ocr_issuer_whose_hint_matches() -> None:
     assert confirmed.value("razon_social") == PADRON_NAME
 
 
+def test_as_stored_drops_the_ocr_hints_after_the_padron_lookup() -> None:
+    """D216: the report scores a reading without the OCR hints, as the pipeline stores it."""
+    reading = _reading(ruc_emisor=(RUC, LOW), nombre_emisor=(HINT, 0.4), nombre_adq=("COMPRADOR SAC", 0.2))
+
+    stored = accuracy_report.as_stored(reading, {RUC: PADRON_NAME})
+
+    assert stored is not None
+    assert stored.fields["ruc_emisor"].confidence == FULL_CONFIDENCE
+    assert set(stored.fields) == {"ruc_emisor", "razon_social"}
+
+
+def test_as_stored_without_padron_still_drops_the_hints() -> None:
+    """D216: with no --padron the hints are dropped all the same."""
+    stored = accuracy_report.as_stored(_reading(serie=("F001", SURE), nombre_emisor=(HINT, 0.4)), None)
+
+    assert stored is not None
+    assert set(stored.fields) == {"serie"}
+
+
 def test_report_lines_keep_the_earlier_lines_above_the_revisa_line() -> None:
     """D216: without --padron the earlier lines are unchanged and revisa follows the per-field rates."""
     summary = Summary(qr_rate=1.0, required_rate=1.0)

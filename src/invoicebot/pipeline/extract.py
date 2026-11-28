@@ -29,13 +29,12 @@ from invoicebot.channels.media_limits import max_bytes_for
 from invoicebot.config.models import Extraction, MediaLimits, Routing
 from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_match_distance
 from invoicebot.extract.fields import (
-    BUYER_NAME,
-    ISSUER_NAME,
     REQUIRED,
     RUC_LENGTH,
     UNCHECKED_BUYER_RUC,
     Reading,
     reading_from_json,
+    without_hints,
 )
 from invoicebot.extract.names import QrDecoder, QrVariant
 from invoicebot.extract.padron import with_padron
@@ -469,25 +468,14 @@ async def _with_buyer_match(
     """
     reading = await _with_padron(conn, reading)
     if UNCHECKED_BUYER_RUC not in reading.fields:
-        return _without_hints(reading)
+        return without_hints(reading)
     routing_names: dict[str, str] = {}
     for ruc in sorted(_routing_rucs(routing)):
         row = await lookup(conn, ruc)
         if row is not None:
             routing_names[ruc] = row.razon_social
     neighbours = await _neighbour_names(conn, reading, owner_ruc)
-    return _without_hints(match_buyer(reading, routing_names, owner_ruc, neighbours))
-
-
-_HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME)
-
-
-def _without_hints(reading: Reading) -> Reading:
-    """Return ``reading`` without D213's buyer hints and D216's issuer name, so no OCR name is stored."""
-    if not any(name in reading.fields for name in _HINTS):
-        return reading
-    fields = {name: field for name, field in reading.fields.items() if name not in _HINTS}
-    return replace(reading, fields=fields)
+    return without_hints(match_buyer(reading, routing_names, owner_ruc, neighbours))
 
 
 async def _finish(

@@ -9,7 +9,7 @@ from __future__ import annotations
 import math
 import re
 from collections.abc import Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal, InvalidOperation
 from typing import Any, Literal, cast, get_args
@@ -29,6 +29,8 @@ UNCHECKED_BUYER_RUC = "num_doc_adq_unchecked"
 BUYER_NAME = "nombre_adq"
 #: The issuer hint: the lines above the issuer's RUC, read as its name and never stored (D216).
 ISSUER_NAME = "nombre_emisor"
+#: The OCR hints the pipeline reads and then drops, so no name read by OCR is stored (D213, D216).
+HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME)
 
 REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 
@@ -260,3 +262,11 @@ def finite_decimal(text: str) -> Decimal | None:
     except InvalidOperation:
         return None
     return amount if amount.is_finite() else None
+
+
+def without_hints(reading: Reading) -> Reading:
+    """Return ``reading`` without the :data:`HINTS` fields, as the pipeline stores it (D213, D216)."""
+    if not any(name in reading.fields for name in HINTS):
+        return reading
+    fields = {name: field for name, field in reading.fields.items() if name not in HINTS}
+    return replace(reading, fields=fields)

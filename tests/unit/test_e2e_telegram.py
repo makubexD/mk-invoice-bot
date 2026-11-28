@@ -96,3 +96,46 @@ def test_load_credentials_refuses_bad_values(bad: dict[str, object], key: str) -
     for value in bad.values():
         if isinstance(value, str) and value:
             assert value not in message
+
+
+@pytest.fixture
+def config_dir(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> Path:
+    """Point the script's credentials and identity at a fresh ``tmp_path`` holding a new identity."""
+    import pyrage  # noqa: PLC0415  # only these tests need the age bindings
+
+    identity = tmp_path / "identity.txt"
+    identity.write_text(f"# test identity\n{pyrage.x25519.Identity.generate()}\n", encoding="utf-8")
+    monkeypatch.setattr(e2e, "IDENTITY_PATH", identity)
+    monkeypatch.setattr(e2e, "CREDENTIALS_PATH", tmp_path / "e2e.age")
+    return tmp_path
+
+
+def test_written_credentials_read_back_and_are_mode_0600(config_dir: Path) -> None:
+    """D216: the credentials round-trip through age and the file is readable by its owner only."""
+    e2e._write_document(FULL)
+
+    assert e2e._read_document() == FULL
+    assert (config_dir / "e2e.age").stat().st_mode & 0o777 == 0o600
+
+
+def test_undecryptable_credentials_exit_2_with_a_plain_error(
+    config_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D216: a credentials file the identity cannot open is a plain error, never a traceback."""
+    (config_dir / "e2e.age").write_bytes(b"not an age file")
+
+    assert e2e.main(["text", "hola"]) == 2
+    assert "cannot be decrypted" in capsys.readouterr().err
+
+
+def test_bad_identity_exits_2_without_echoing_it(
+    config_dir: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D216: an identity file without a valid age identity is a plain error that echoes nothing."""
+    e2e._write_document(FULL)
+    (config_dir / "identity.txt").write_text("AGE-SECRET-KEY-NOT-VALID\n", encoding="utf-8")
+
+    assert e2e.main(["text", "hola"]) == 2
+    err = capsys.readouterr().err
+    assert "no valid age identity" in err
+    assert "AGE-SECRET-KEY-NOT-VALID" not in err

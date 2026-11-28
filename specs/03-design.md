@@ -220,6 +220,7 @@ Terminal states: `DONE`, `CANCELLED`, `FAILED` (reprocessable).
    - A field both give with the same value gets confidence 1.0.
    - When they disagree, the OCR value stays and the field is flagged `conflict` (R-2.6), which the summary shows on the D80 warning line.
    - A field only one of them gives comes from that one, with its own confidence and flag.
+   - Between OCR passes (D216), the best pass wins each field, and a field another pass read differently is flagged `conflict` (`tipo`, `fecha_emision`, `total`, the `serie`/`numero` pair as one; never `ruc_emisor` or a QR field). Corroboration may raise its confidence but keeps the flag, so it stays on the warning line.
    - `document_url` comes from the QR.
 6. **XML and PDF:**
    - **XML** (the downloaded file, and the golden set's expected values): a light, hardened UBL read (`extract/ubl.py`, R-2.12) of the match fields and the amounts (R-2.7, D57). No signature checks in the MVP. Built in phase 3 (S7.3, S7.7 moved, D55).

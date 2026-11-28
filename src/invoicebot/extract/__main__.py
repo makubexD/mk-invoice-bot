@@ -436,7 +436,7 @@ def _read_pdf(data: bytes, options: _Options) -> dict[str, Any]:
 
 
 def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
-    """Merge the page-1 QR with the text layer or the OCR of its render (R-2.15, D122)."""
+    """Merge the page-1 QR with the text layer or its render's OCR, then corroborate (R-2.15, D122, D216)."""
     try:
         layer = page_text(document)
         gray = render_gray(document, options.max_px)
@@ -445,14 +445,16 @@ def _pdf_payload(document: PdfDocument, options: _Options) -> dict[str, Any]:
         return _unreadable(ocr=False)
     qr_reading = None if hit is None else hit.reading
     if _non_space_chars(layer) >= options.pdf_min_text_chars:
-        return _payload(merge(_pdf_reading(layer, options.rules), qr_reading), hit, ocr_ran=False)
+        reading = corroborate(merge(_pdf_reading(layer, options.rules), qr_reading), options.igv_rates)
+        return _payload(reading, hit, ocr_ran=False)
     try:
         processed = preprocess(gray)
     except cv2.error:
         return _unreadable(ocr=False)
     text = read_text(processed, options.ocr)
     ocr_reading = None if text is None else parse_ocr(text, options.rules).reading
-    return _payload(merge(ocr_reading, qr_reading), hit, ocr_ran=text is not None)
+    reading = corroborate(merge(ocr_reading, qr_reading), options.igv_rates)
+    return _payload(reading, hit, ocr_ran=text is not None)
 
 
 def _pdf_reading(text: str, rules: ParsingRules) -> Reading:

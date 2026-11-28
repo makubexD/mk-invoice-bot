@@ -98,12 +98,18 @@ def _load_identity() -> Any:
     for line in IDENTITY_PATH.read_text(encoding="utf-8").splitlines():
         candidate = line.strip()
         if candidate and not candidate.startswith("#"):
-            return pyrage.x25519.Identity.from_str(candidate)
+            try:
+                return pyrage.x25519.Identity.from_str(candidate)
+            except pyrage.IdentityError:
+                raise ValueError("the identity file holds no valid age identity") from None
     raise ValueError("no age identity found in the identity file")
 
 
 def _read_document() -> dict[str, object]:
-    plaintext = pyrage.decrypt(CREDENTIALS_PATH.read_bytes(), [_load_identity()])
+    try:
+        plaintext = pyrage.decrypt(CREDENTIALS_PATH.read_bytes(), [_load_identity()])
+    except pyrage.DecryptError:
+        raise ValueError("credentials file cannot be decrypted with the identity") from None
     try:
         document = yaml.safe_load(plaintext.decode("utf-8"))
     except yaml.YAMLError:
@@ -122,6 +128,8 @@ def _write_document(document: Mapping[str, object]) -> None:
         os.fchmod(fd, 0o600)
         with os.fdopen(fd, "wb") as handle:
             handle.write(ciphertext)
+            handle.flush()
+            os.fsync(handle.fileno())
         Path(name).replace(CREDENTIALS_PATH)
     except BaseException:
         with contextlib.suppress(OSError):
@@ -147,7 +155,10 @@ def _as_bot_message(message: Any) -> BotMessage:
 async def _collect(
     client: Any, bot: str, act: Callable[[], Awaitable[None]], wait: float, idle: float
 ) -> list[str]:
-    """Run ``act`` and gather the bot's new or edited messages until ``wait`` or ``idle`` seconds pass."""
+    """Run ``act`` and gather the bot's new or edited messages until ``wait`` or ``idle`` seconds pass.
+
+    The first reply may take the whole ``wait``; ``idle`` counts only once a message has arrived.
+    """
     from telethon import events  # noqa: PLC0415  # dev-only, loaded with the network code
 
     latest: dict[int, BotMessage] = {}
@@ -167,7 +178,7 @@ async def _collect(
     while (remaining := deadline - time.monotonic()) > 0:
         arrived.clear()
         try:
-            async with asyncio.timeout(min(idle, remaining)):
+            async with asyncio.timeout(min(idle, remaining) if order else remaining):
                 await arrived.wait()
         except TimeoutError:
             break

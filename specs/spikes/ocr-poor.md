@@ -123,6 +123,9 @@ Telethon client became live #65. Telegram delivered the same bytes as #64 (same 
 | A doubtful número asked by its button          | **pending**: needs the same ticket from another angle that reaches the summary             |
 
 The report's list for #65's bytes adds `nombre_emisor`, `nombre_adq` and `num_doc_adq_unchecked`. All three are
-inferred and below 0.8, and none of them is in the stored reading: the pipeline replaces them before saving it. They are not scored, so `right-but-doubtful` is unaffected, but `largest`
-counts them: it prints 6 where the summary shows 3. The live check passes, so the image stays deployed. `largest`
-should count only the fields the pipeline stores.
+inferred and below 0.8, and none of them is in the stored reading: they are the OCR hints the pipeline drops
+(`without_hints`) before saving it. They are not scored, so `right-but-doubtful` was unaffected, but `largest` counted
+them and printed 6 where the summary shows 3. The live check passes, so the image stays deployed.
+
+The finish review moved the hint stripping into `extract/fields.py`, and the report now uses it too. Rerun on the same
+set: `right-but-doubtful 8, wrong-but-sure 0, largest 3`, the same as #65's stored Revisa.

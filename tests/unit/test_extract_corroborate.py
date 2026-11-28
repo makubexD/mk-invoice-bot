@@ -58,6 +58,22 @@ def test_missing_igv_confirms_nothing() -> None:
     assert corroborate(reading, RATES) is reading
 
 
+def test_all_zero_amounts_confirm_nothing() -> None:
+    """D216: a total of 0.00 with base and IGV at 0.00 adds up at any rate, so nothing is confirmed."""
+    reading = _amounts(total="0.00", base="0.00", igv="0.00")
+
+    assert corroborate(reading, RATES) is reading
+
+
+def test_confirmed_conflict_field_keeps_its_conflict_flag() -> None:
+    """D216: a field the passes disagree on stays flagged ``conflict`` when its amounts confirm it."""
+    reading = _reading(total=_ocr("112.80", flag="conflict"), base=_ocr("95.60"), igv=_ocr("17.20"))
+
+    total = corroborate(reading, RATES).fields["total"]
+
+    assert (total.confidence, total.flag) == (FULL_CONFIDENCE, "conflict")
+
+
 def test_qr_total_keeps_its_source_and_confidence() -> None:
     """D216: a QR total stays `qr` at its own confidence while the OCR base and igv are confirmed."""
     qr_total = Field(value="112.80", source="qr", confidence=0.95)

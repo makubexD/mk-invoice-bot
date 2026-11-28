@@ -31,9 +31,12 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
 
 
 def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str, ...]:
-    """Return ``total``, ``base`` and ``igv`` when all three are present and agree with each other."""
+    """Return ``total``, ``base`` and ``igv`` when all three are read, the total is positive and they agree.
+
+    An all-zero trio agrees at any rate, so a misread ``0.00`` line confirms nothing.
+    """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
-    if total is None or base is None or igv is None:
+    if total is None or base is None or igv is None or total <= 0:
         return ()
     charges = sum_amounts(reading, CHARGE_FIELDS)
     discounts = reading.amount("discounts")

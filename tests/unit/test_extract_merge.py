@@ -523,29 +523,29 @@ def test_best_of_reads_issuer_from_another_pass_brings_its_buyer_document_type()
 def test_best_of_reads_issuer_hint_moves_with_taken_ruc() -> None:
     """D216: `ruc_emisor` taken from a read brings that read's `nombre_emisor` over a kept without a RUC."""
     kept = _reading({"nombre_emisor": _ocr_field("OLD SAC")})
-    other = _reading({"ruc_emisor": _ocr_field("20100070970"), "nombre_emisor": _ocr_field("NEW SAC")})
+    other = _reading({"ruc_emisor": _ocr_field("20000000001"), "nombre_emisor": _ocr_field("NEW SAC")})
 
     merged = best_of_reads(kept, [other])
 
-    assert merged.fields["ruc_emisor"].value == "20100070970"
+    assert merged.fields["ruc_emisor"].value == "20000000001"
     assert merged.fields["nombre_emisor"].value == "NEW SAC"
 
 
 def test_best_of_reads_issuer_hint_dropped_when_taken_read_has_none() -> None:
     """D216: `ruc_emisor` taken from a read without `nombre_emisor` leaves no issuer hint, kept's included."""
     kept = _reading({"nombre_emisor": _ocr_field("OLD SAC")})
-    other = _reading({"ruc_emisor": _ocr_field("20100070970")})
+    other = _reading({"ruc_emisor": _ocr_field("20000000001")})
 
     merged = best_of_reads(kept, [other])
 
-    assert merged.fields["ruc_emisor"].value == "20100070970"
+    assert merged.fields["ruc_emisor"].value == "20000000001"
     assert "nombre_emisor" not in merged.fields
 
 
 def test_best_of_reads_issuer_hint_stays_when_ruc_stays_kept() -> None:
     """D216: a `ruc_emisor` that stays kept's keeps kept's `nombre_emisor` whatever the other read's hint."""
-    kept = _reading({"ruc_emisor": _ocr_field("20100070970", 0.9), "nombre_emisor": _ocr_field("OLD SAC")})
-    other = _reading({"ruc_emisor": _ocr_field("20100070971", 0.5), "nombre_emisor": _ocr_field("NEW SAC")})
+    kept = _reading({"ruc_emisor": _ocr_field("20000000001", 0.9), "nombre_emisor": _ocr_field("OLD SAC")})
+    other = _reading({"ruc_emisor": _ocr_field("20000000010", 0.5), "nombre_emisor": _ocr_field("NEW SAC")})
 
     merged = best_of_reads(kept, [other])
 
@@ -608,8 +608,8 @@ def test_best_of_reads_qr_field_is_never_flagged() -> None:
 
 def test_best_of_reads_differing_ruc_emisor_is_not_flagged() -> None:
     """D216: reads with different `ruc_emisor` leave it unflagged (D212's padron check decides)."""
-    kept = _reading({"ruc_emisor": _ocr_field("20100070970")})
-    other = _reading({"ruc_emisor": _ocr_field("20100070971")})
+    kept = _reading({"ruc_emisor": _ocr_field("20000000001")})
+    other = _reading({"ruc_emisor": _ocr_field("20000000010")})
 
     assert best_of_reads(kept, [other]) is kept
 

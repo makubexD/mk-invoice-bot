@@ -10,7 +10,8 @@ counts, field names and the verdict only: no field value, RUC or file name is ev
 (R-9.16, D54).
 
 ``--padron FILE`` is a private YAML mapping of RUC to razón social, kept beside the golden set:
-each reading then goes through ``with_padron`` as the pipeline does (D216). The ``revisa:`` line
+each reading then goes through ``with_padron`` as the pipeline does (D216). Every reading then loses
+its OCR hints (``without_hints``), as the pipeline stores it. The ``revisa:`` line
 counts the ⚠️ Revisa noise: fields read right yet named by ``review_fields`` and fields read
 wrong yet not named, over each pair's expected fields (D216).
 """
@@ -32,7 +33,7 @@ from invoicebot.channels.base import AttachmentKind
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.accuracy import Expected, Score, Summary, load_expected, score, summarize
-from invoicebot.extract.fields import Reading, reading_from_json
+from invoicebot.extract.fields import Reading, reading_from_json, without_hints
 from invoicebot.extract.merge import same_value
 from invoicebot.extract.padron import with_padron
 from invoicebot.pipeline.extract import helper_argv
@@ -162,6 +163,15 @@ def apply_padron(reading: Reading | None, padron: Mapping[str, str]) -> Reading 
     return with_padron(reading, None if ruc is None else padron.get(ruc))
 
 
+def as_stored(reading: Reading | None, padron: Mapping[str, str] | None) -> Reading | None:
+    """Return ``reading`` as the pipeline stores it: the padrón lookup, if given, then no OCR hints (D216)."""
+    if reading is None:
+        return None
+    if padron is not None:
+        reading = apply_padron(reading, padron)
+    return None if reading is None else without_hints(reading)
+
+
 def load_padron(path: Path) -> dict[str, str]:
     """Return the RUC to razón social mapping in ``path``; raise ValueError, echoing nothing (D216)."""
     if path.stat().st_size > PADRON_MAX_BYTES:
@@ -192,9 +202,7 @@ def build_report(set_dir: Path, cfg: Config, today: date, padron: Mapping[str, s
     revisa = Revisa()
     for pair in pairs:
         expected = load_expected(pair.expected)
-        reading = _read_media(pair, cfg)
-        if padron is not None:
-            reading = apply_padron(reading, padron)
+        reading = as_stored(_read_media(pair, cfg), padron)
         revisa = revisa.plus(revisa_counts(reading, expected, cfg, today))
         scores.append(score(reading, expected))
         for name, (right, total) in _field_hits(reading, expected).items():
