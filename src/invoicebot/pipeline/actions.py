@@ -33,11 +33,12 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Extraction
+from invoicebot.extract.fields import Reading
 from invoicebot.extract.validate import RULE_BAD_DATE
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
-from invoicebot.pipeline.field_ask import picker
+from invoicebot.pipeline.field_ask import ASK_ACTION, ASKABLE_FIELDS, field_prompt, likely_values, picker
 from invoicebot.pipeline.outgoing import RULE_STALE_BUTTON, Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import (
     BRAND_ACTION,
@@ -59,9 +60,10 @@ from invoicebot.pipeline.questions import (
     WAIT_MAIL_ACTION,
     YES_ACTION,
     Action,
+    next_menu,
     unreadable_buttons,
 )
-from invoicebot.pipeline.replies import choice_at, resolve_reply
+from invoicebot.pipeline.replies import ask_press_is_live, choice_at, resolve_reply
 from invoicebot.pipeline.review import REVIEW_BATCH_STATE, REVIEWED_KEY
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.steps import (
@@ -145,6 +147,9 @@ RULE_HELD = "BR-D20"
 #: BR-D21: [Enviar] sends the reviewed mail (D194).
 RULE_SENDING = "BR-D21"
 
+#: BR-E09: the prompt for one field the sender corrects (D215).
+RULE_FIELD_ASK = "BR-E09"
+
 PREPARED_BATCH_STATE: Literal["prepared"] = "prepared"
 SENT_BATCH_STATE = "sent"
 
@@ -159,6 +164,7 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     CANCEL_ACTION: CANCELLABLE,
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
     INVALID_OK_ACTION: frozenset({CONFIRM_INVALID}),
     # A bounced mail leaves the invoice DONE with a bounced batch (D207).
     SENT_ACTION: frozenset({BATCHED, DONE}),
@@ -233,7 +239,11 @@ async def handle_press(
     # itself pins it again (D90, D188).
     if resolved.action not in READ_ONLY_ACTIONS:
         await clear_editing(conn, resolved.invoice_id)
-    actions: dict[str, Action] = {**ACTIONS, EDIT_ACTION: partial(_edit, field_ask=field_ask)}
+    actions: dict[str, Action] = {
+        **ACTIONS,
+        EDIT_ACTION: partial(_edit, field_ask=field_ask),
+        ASK_ACTION: partial(_ask, field_ask=field_ask),
+    }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
 
@@ -431,6 +441,36 @@ async def _edit(
         review = review_fields(reading, field_ask.extraction, today)
     text, buttons = picker(invoice_id, review)
     await _reply(conn, msg, invoice_id, None, text, buttons=buttons)
+    return ()
+
+
+async def _ask(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    msg: InboundMessage,
+    press: ButtonPress,
+    _laptop_flows: frozenset[str],
+    *,
+    field_ask: FieldAskSetup | None,
+) -> tuple[Path, ...]:
+    """Send BR-E09 for the field the press names and pin the invoice on it (BR-E09, D215).
+
+    The likely values become the stored choices of a fresh menu, so their buttons answer
+    only this prompt. A press whose field index is not askable is a stale button (BR-S02).
+    """
+    if not ask_press_is_live(press) or press.choice is None:
+        await send_stale(conn, msg, invoice_id)
+        return ()
+    name = ASKABLE_FIELDS[press.choice]
+    reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
+    own_rucs = field_ask.own_rucs if field_ask is not None else frozenset[str]()
+    tipos = field_ask.tipos if field_ask is not None else ()
+    values = likely_values(name, reading, own_rucs, tipos)
+    menu = next_menu(await load_flow_data(conn, invoice_id))
+    await merge_flow_data(conn, invoice_id, {"choices": values, "menu": menu})
+    await mark_editing(conn, msg.profile_id, invoice_id, name)
+    text, buttons = field_prompt(invoice_id, name, reading, values, menu)
+    await _reply(conn, msg, invoice_id, RULE_FIELD_ASK, text, buttons=buttons)
     return ()
 
 

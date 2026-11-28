@@ -19,7 +19,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.actions import INVALID_OK_ACTION, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
-from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons
+from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
@@ -827,6 +827,81 @@ async def test_edit_in_done_is_stale(
     assert result.invoice_id is None
     assert invoice == (DONE, None)
     assert jobs == []
+    assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(DONE)))]
+
+
+async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-E09: a field press sends the prompt, pins the field and stores the choices."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+    msg = _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("total"), menu=0)
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=field_ask_setup(load_config(EXAMPLE_CONFIG)))
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+            roles=roles,
+        )
+        flow_data = await load_flow_data(conn, invoice_id)
+        messages = await _messages(conn, profile_id)
+
+    text, buttons = field_prompt(invoice_id, "total", reading, ["10.00"], flow_data["menu"])
+    assert flow_data["editing"] == "total"
+    assert flow_data["choices"] == ["10.00"]
+    assert len(messages) == 1
+    rule_id, sent_text, sent_buttons = messages[0]
+    assert (rule_id, sent_text) == ("BR-E09", text)
+    assert [button.title for button in buttons] == ["✅ 10.00"]
+    assert [button["id"] for button in sent_buttons] == [button.id for button in buttons]
+    assert [button["title"] for button in sent_buttons] == ["✅ 10.00"]
+
+
+async def test_ask_press_with_an_unknown_field_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-S02: an ask press whose choice indexes no askable field answers BR-S02."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+    msg = _press(invoice_id, "ask", profile_id, choice=9, menu=0)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert "editing" not in flow_data
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)))
+    ]
+
+
+async def test_ask_press_in_done_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, BR-S02: an ask press in DONE answers BR-S02 and changes nothing."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, DONE)
+    msg = _press(invoice_id, "ask", profile_id, choice=0, menu=0)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (DONE, None)
     assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(DONE)))]
 
 

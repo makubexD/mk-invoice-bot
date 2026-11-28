@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import ButtonPress, InboundMessage
 from invoicebot.channels.buttons import parse_button_id
+from invoicebot.pipeline.field_ask import ASK_ACTION, ASK_MENU, ASKABLE_FIELDS
 from invoicebot.pipeline.outgoing import Addressee, queue_stale
 from invoicebot.states import PENDING_USER
 from invoicebot.store.flow_b import load_flow_data
@@ -114,6 +115,16 @@ async def choice_at(
     if choice is None or not isinstance(choices, list) or not 0 <= choice < len(choices):
         return None
     return choices[choice]
+
+
+def ask_press_is_live(press: ButtonPress) -> bool:
+    """Say whether an ask press names an askable field; the stored choices do not apply (D215)."""
+    return (
+        press.action == ASK_ACTION
+        and press.menu == ASK_MENU
+        and press.choice is not None
+        and 0 <= press.choice < len(ASKABLE_FIELDS)
+    )
 
 
 def _parse_press(
