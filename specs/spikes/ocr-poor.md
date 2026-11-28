@@ -26,6 +26,7 @@ config does not override.
 | ------ | ----: | ----------- | ------------- | ---------: | ---: | ----: | -----: | ------------: | ----: | --: | ---: | ----------: |
 | before |     7 | 71.4% (5/7) | n/a           |        7/7 |  7/7 |   7/7 |    6/7 |           7/7 |   7/7 | 5/7 |  1/7 |         6/7 |
 | after  |     7 | 85.7% (6/7) | n/a           |        7/7 |  7/7 |   7/7 |    7/7 |           7/7 |   7/7 | 7/7 |  1/7 |         6/7 |
+| final  |     8 | 75.0% (6/8) | n/a           |        8/8 |  8/8 |   8/8 |    8/8 |           8/8 |   8/8 | 8/8 |  2/8 |         6/8 |
 
 - **OCR-only rate is n/a**: every member has a printed QR, so the script's OCR-only rate has nothing to count. The La
   Choza ticket, whose QR does not decode, is scored under the QR rate.
@@ -91,3 +92,37 @@ pipeline's doubtful rule. Every run repeated exactly; V0 reproduced live #64 (4 
   to be right. The set has no wrong required reads, so it cannot show that risk.
 - Chosen: V1, plus a disagreement between passes flagged `conflict` (plan steps 17 and 18). On this ticket 3 Revisa
   fields is the honest result; the target becomes "every Revisa field is doubtful or disputed".
+
+## Final measurement and live check
+
+Branch `feat/ocr-poor` at `2bddefc` (V1 plus the `conflict` flag), same settings. The set now holds 8 photos: the 7
+above plus `live-64-tg`. `padron.yaml` beside the set maps its 4 issuers to their names in the live padrón, and the
+report ran with `--padron`. The _final_ row above is that run.
+
+- The two shadowed members (`live-63`, `live-64-tg`) are the 2 QR misses and the 2 `num_doc_adq` misses: the helper reads no buyer there, and the pipeline fills it from the padrón later. Over the first 7 photos the row
+  equals the _after_ row, so no per-field rate dropped. `base` gains `live-64-tg`'s.
+- The script prints `pass: no` because its R-2.9 gate needs OCR-only members and the set has none (the OCR-only rate
+  above is n/a, as before).
+- Revisa line: `right-but-doubtful 8, wrong-but-sure 0, largest 6`. The 8 are `serie` 3, `numero` 3, `fecha_emision`
+  2: 6 on the two shadowed members, 2 on `photo-1`. On each shadowed member all three are flagged `conflict`, so every
+  doubtful field of theirs is disputed.
+
+| Run   | Right fields | Right but doubtful | Wrong but sure | By field                                 |
+| ----- | -----------: | -----------------: | -------------: | ---------------------------------------- |
+| final |      64 / 72 |                  8 |              0 | `serie` 3, `numero` 3, `fecha_emision` 2 |
+
+Live: image `2bddefcf97dd` deployed, rollback tag `live-2026-11-28-pre-ocr-poor`. #63's photo sent again through the
+Telethon client became live #65. Telegram delivered the same bytes as #64 (same SHA-256 as `live-64-tg`).
+
+| Check                                          | Result                                                                                     |
+| ---------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| BR-E04 cancels #65 as #62's duplicate          | pass: `CANCELLED`, the duplicate reply names #62                                           |
+| BR-R04 does not ask for the own buyer          | pass: buyer source `padron`, confidence 0.80                                               |
+| Every stored Revisa field doubtful or disputed | pass: 3 fields, `serie` 0.61, `numero` 0.61, `fecha_emision` 0.72, each flagged `conflict` |
+| Stored Revisa equals the report's list         | pass on the stored fields; the report lists 3 more (below)                                 |
+| A doubtful número asked by its button          | **pending**: needs the same ticket from another angle that reaches the summary             |
+
+The report's list for #65's bytes adds `nombre_emisor`, `nombre_adq` and `num_doc_adq_unchecked`. All three are
+inferred and below 0.8, and none of them is in the stored reading: the pipeline replaces them before saving it. They are not scored, so `right-but-doubtful` is unaffected, but `largest`
+counts them: it prints 6 where the summary shows 3. The live check passes, so the image stays deployed. `largest`
+should count only the fields the pipeline stores.
