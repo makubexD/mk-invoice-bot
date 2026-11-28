@@ -812,6 +812,28 @@ async def test_inferred_ocr_buyer_asks_confirmation_at_high_confidence(
     assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
 
 
+async def test_inferred_padron_owner_buyer_routes_without_asking(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215: an inferred owner.ruc buyer the padrón name vouched for routes to the summary, no BR-R04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
+    fields = dict(reading.fields)
+    fields["num_doc_adq"] = _field(OWNER_RUC, source="padron", confidence=0.95, flag="inferred")
+    invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert row[0] != "CONFIRMING"
+    assert row[1] == "BR-R01"
+    assert row[2] == OWNER_FLOW
+    assert "BR-R04" not in [rule_id for _, rule_id, _ in outbox]
+
+
 async def test_uninferred_ocr_buyer_at_high_confidence_routes_silently(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

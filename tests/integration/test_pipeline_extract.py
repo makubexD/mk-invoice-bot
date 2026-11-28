@@ -83,6 +83,8 @@ HELPER_IMPORT_MAX_KIB = 448 * 1024
 SYNTHETIC_RUC = "20000000001"
 #: The synthetic employer RUC the handler files invoices for (D199).
 WORK_RUC = "20000000010"
+#: The owner RUC the extract handler gets; no test routes to it, so D215's own-buyer path stays off.
+OWNER_RUC = "20000000099"
 #: The same number with its last digit changed, so the check digit is deliberately wrong.
 BAD_CHECK_DIGIT_RUC = "20000000002"
 SERIE = "F001"
@@ -359,6 +361,7 @@ async def _run_handler(
             RULES_PATH,
             frozenset({WORK_RUC}),
             routing or _no_routing(),
+            OWNER_RUC,
         ),
         _gap_context(),
         helper_prefix=helper_prefix,

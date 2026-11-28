@@ -120,6 +120,8 @@ class ExtractInputs:
     rules_path: Path
     own_rucs: frozenset[str]
     routing: Routing
+    #: The owner's RUC; a near-RUC buyer match to it, vouched for by the padrón name, skips BR-R04 (D215).
+    owner_ruc: str
 
 
 class _HelperResult(BaseModel):
@@ -214,7 +216,7 @@ def make_extract_handler(
         if reading is not None:
             # Before the split, so a BR-E01 reading the user completes also routes on the matched buyer.
             async with pool.connection() as conn:
-                reading = await _with_buyer_match(conn, reading, inputs.routing)
+                reading = await _with_buyer_match(conn, reading, inputs.routing, inputs.owner_ruc)
         if rule_id is not None:
             await _finish(
                 pool,
@@ -438,11 +440,14 @@ def _routing_rucs(routing: Routing) -> frozenset[str]:
     )
 
 
-async def _with_buyer_match(conn: AsyncConnection[Any], reading: Reading, routing: Routing) -> Reading:
+async def _with_buyer_match(
+    conn: AsyncConnection[Any], reading: Reading, routing: Routing, owner_ruc: str
+) -> Reading:
     """Return ``reading`` with its buyer matched to a routing RUC by a near RUC and name (D213).
 
     Only a reading with the unchecked buyer RUC hint looks anything up, on the caller's
     connection, so a normal read costs no query. A routing RUC with no padrón row is skipped.
+    ``owner_ruc`` lets ``match_buyer`` vouch for the owner's own RUC by its padrón name (D215).
     The hints are dropped either way, so a buyer's name read by OCR is never stored.
     """
     if UNCHECKED_BUYER_RUC not in reading.fields:
@@ -452,7 +457,7 @@ async def _with_buyer_match(conn: AsyncConnection[Any], reading: Reading, routin
         row = await lookup(conn, ruc)
         if row is not None:
             names[ruc] = row.razon_social
-    return _without_buyer_hints(match_buyer(reading, names))
+    return _without_buyer_hints(match_buyer(reading, names, owner_ruc))
 
 
 def _without_buyer_hints(reading: Reading) -> Reading:
