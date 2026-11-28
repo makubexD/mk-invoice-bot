@@ -30,8 +30,12 @@ BUYER_NAME = "nombre_adq"
 
 REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 
+#: The card-slip amount OCR reads on a TARJETA/VISA line: a hint that confirms ``total`` and never leaves
+#: the corroboration step (D216).
+CARD_TOTAL = "card_total"
+
 #: The field names whose values compare as amounts.
-AMOUNT_FIELDS = frozenset({"total", "base", "igv", "service_charge", "icbper", "discounts"})
+AMOUNT_FIELDS = frozenset({"total", "base", "igv", "service_charge", "icbper", "discounts", CARD_TOTAL})
 
 #: Confidence of a value a reader took directly from the document (R-2.6).
 FULL_CONFIDENCE = 1.0

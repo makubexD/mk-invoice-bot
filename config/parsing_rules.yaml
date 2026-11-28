@@ -22,6 +22,7 @@ amounts:   # field -> keywords; the first keyword (in list order) with a match w
   service_charge: ['RECARGO']
   icbper: ['ICBPER']
   discounts: ['DESCUENTOS?']
+  card_total: ['\bTARJETA\b', '\bVISA\b', '\bMASTER\s?CARD\b']
 # The line just above a printed portal address; OCR may read the colon as `;` (D191, spike).
 printed_url_anchor: '\bconsult\w*\b.*\ben\s*[:;.,]?\s*$'
 # A line naming the buyer; a RUC on it or just below it is the buyer's, never the issuer's (D198).

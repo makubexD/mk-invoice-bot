@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Reading
 from invoicebot.extract.qr_payload import DOCUMENT_TYPE_BY_SERIE_LETTER
 from invoicebot.extract.validate import CHARGE_FIELDS, check_igv_rate, check_totals, sum_amounts
 
@@ -17,10 +17,12 @@ CONFIRMED_BY_READER = frozenset({"qr", "xml"})
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     """Return ``reading`` with the fields the ticket's own numbers and serie confirm at full confidence.
 
-    A confidence is never lowered, and ``reading`` itself comes back when nothing is confirmed.
+    A confidence is never lowered, and ``reading`` itself comes back when nothing is confirmed and no
+    ``card_total`` hint was read; that hint is consumed here and never returned.
     """
-    names = [*_confirmed_amounts(reading, rates), *_confirmed_tipo(reading)]
+    names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
     fields = dict(reading.fields)
+    fields.pop(CARD_TOTAL, None)
     for name in names:
         field = fields[name]
         if field.confidence < FULL_CONFIDENCE and field.source not in CONFIRMED_BY_READER:
@@ -38,6 +40,12 @@ def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str,
     if check_totals(total, base, igv, charges, discounts) and check_igv_rate(base, igv, rates):
         return AMOUNT_TRIO
     return ()
+
+
+def _confirmed_card_total(reading: Reading) -> tuple[str, ...]:
+    """Return ``total`` when the card line's amount equals it."""
+    card_total = reading.amount(CARD_TOTAL)
+    return ("total",) if card_total is not None and card_total == reading.amount("total") else ()
 
 
 def _confirmed_tipo(reading: Reading) -> tuple[str, ...]:

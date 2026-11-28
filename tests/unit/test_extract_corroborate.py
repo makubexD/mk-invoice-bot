@@ -3,13 +3,16 @@
 from __future__ import annotations
 
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
 from invoicebot.extract.corroborate import corroborate
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.parsing_rules import load_rules
 
 OCR_CONFIDENCE = 0.6
+RULES = Path(__file__).resolve().parents[2] / "config" / "parsing_rules.yaml"
 RATES = (Decimal("0.18"),)
 
 
@@ -84,3 +87,38 @@ def test_tipo_not_backed_by_the_serie_is_not_confirmed(tipo: str, flag: Flag | N
     reading = _reading(tipo=_ocr(tipo, flag), serie=_ocr("F001"))
 
     assert corroborate(reading, RATES) is reading
+
+
+def test_card_line_equal_to_total_confirms_it_and_is_dropped() -> None:
+    """D216: `VISA 112.80` against a total of 112.80 read at 0.5 confirms total, and card_total is dropped."""
+    total = Field(value="112.80", source="ocr", confidence=0.5)
+    reading = _reading(total=total, card_total=_ocr("112.80"))
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields == {"total": Field(value="112.80", source="ocr", confidence=FULL_CONFIDENCE)}
+
+
+def test_card_line_unequal_to_total_confirms_nothing_but_is_dropped() -> None:
+    """D216: `TARJETA 100.00` against a total of 112.80 leaves the total's confidence as read."""
+    total = Field(value="112.80", source="ocr", confidence=0.5)
+    reading = _reading(total=total, card_total=_ocr("100.00"))
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields == {"total": total}
+
+
+def test_no_card_line_leaves_the_reading_unchanged() -> None:
+    """D216: without a card line the same reading comes back."""
+    reading = _reading(total=_ocr("112.80"))
+
+    assert corroborate(reading, RATES) is reading
+
+
+def test_parsing_rules_file_names_the_card_total_keywords() -> None:
+    """D216: the shipped rules file loads and matches the card lines."""
+    patterns = load_rules(RULES).amount_patterns[CARD_TOTAL]
+
+    for line in ("VISA 112.80", "TARJETA 100.00", "MASTER CARD 5.00"):
+        assert any(pattern.search(line) for pattern in patterns)
