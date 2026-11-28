@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ButtonPress, InboundMessage
+from invoicebot.channels.base import MENU_MAX, Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.config.models import Flow, Store
 from invoicebot.extract.fields import REQUIRED, Reading
@@ -251,3 +251,16 @@ def _edit_cancel(invoice_id: int, edit_title: str, cancel_title: str) -> list[Bu
 def retry_button(invoice_id: int) -> Button:
     """Return [🔄 Reintentar], which runs ``/reprocesar <invoice_id>`` (BR-F07, BR-D03, BR-S03, D190)."""
     return Button(id=command_button_id("reprocesar", str(invoice_id)), title=BUTTON_RETRY)
+
+
+def next_menu(flow_data: Mapping[str, Any]) -> int:
+    """Return the menu number of the question about to be asked (R-3.5).
+
+    It is the stored menu plus one, so a press on an older menu is recognisably stale; an
+    invoice that has not asked yet, or whose stored menu is not an int, starts at 0. It
+    wraps after ``MENU_MAX`` so the button id stays valid.
+    """
+    menu = flow_data.get("menu")
+    if isinstance(menu, bool) or not isinstance(menu, int):
+        return 0
+    return (menu + 1) % (MENU_MAX + 1)
