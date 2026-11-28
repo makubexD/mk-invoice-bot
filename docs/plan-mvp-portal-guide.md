@@ -374,7 +374,12 @@ records the result page and download buttons step 1 deferred. Rows: (a) the capt
 `ask_user_timeout_s` gives BR-F05 and the next fetcher; (e) a late answer gives BR-F19; (f) flow B untouched. Record
 the rows, with image ids and no invoice values.
 
-Test: `npx prettier --check specs/spikes/portal-guide.md`.
+**Amended (owner, 2026-11-28):** the only PEBSA ticket at hand is not in PEBSA's portal, so PEBSA is out of scope until
+the SUNAT fallback (9t5, parked) exists, and no further PEBSA live run is made. This step records what the live runs
+already showed and defers the rest: row (a) passed on live #54 and #66 (captcha PNG with BR-F18, the answer accepted
+by the portal, which then answered `not_found_yet`); rows (b) to (e), and step 1's deferred result page and download
+buttons, wait for a PEBSA ticket the portal knows or the 9t5 live row; row (f) rests on the full suite (flow B's tests
+unchanged). Write a "Live check" section with these rows and the image ids, and a "Deferred" list naming 9t5.
 
 ## Step 20: runbook `[inline: user-facing docs]`
 
