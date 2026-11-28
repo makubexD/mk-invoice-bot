@@ -27,7 +27,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 from invoicebot.channels.base import AttachmentKind, Button
 from invoicebot.channels.media_limits import max_bytes_for
 from invoicebot.config.models import Extraction, MediaLimits, Routing
-from invoicebot.extract.buyer_match import match_buyer
+from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_match_distance
 from invoicebot.extract.fields import (
     BUYER_NAME,
     ISSUER_NAME,
@@ -66,7 +66,7 @@ from invoicebot.rules.messages_es import KIND_SUBJECT, MESSAGES, tipo_phrase
 from invoicebot.states import CANCELLED, EXTRACT_FAILED, EXTRACTING, RECEIVED, ROUTING, StateMoved
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import InvoiceHead, get_file_path, load_invoice_head, save_reading, set_state
-from invoicebot.store.padron import lookup
+from invoicebot.store.padron import lookup, names
 
 #: BR-E07 counts megapixels; OpenCV's decode cap counts pixels.
 PIXELS_PER_MEGAPIXEL = 1_000_000
@@ -121,7 +121,7 @@ class ExtractInputs:
     rules_path: Path
     own_rucs: frozenset[str]
     routing: Routing
-    #: The owner's RUC; a near-RUC buyer match to it, vouched for by the padrón name, skips BR-R04 (D215).
+    #: The owner's RUC; a near-RUC match to it that beats its padrón neighbours skips BR-R04 (D216).
     owner_ruc: str
 
 
@@ -442,6 +442,19 @@ def _routing_rucs(routing: Routing) -> frozenset[str]:
     )
 
 
+async def _neighbour_names(conn: AsyncConnection[Any], reading: Reading, owner_ruc: str) -> dict[str, str]:
+    """Return the padrón names of the valid RUCs as near the buyer hint as ``owner_ruc`` is (D216).
+
+    ``{}`` when the hint is not near ``owner_ruc``. The candidates are built in a thread: at
+    three digits that is a few tenths of a second of CPU.
+    """
+    distance = own_match_distance(reading, owner_ruc)
+    if distance is None:
+        return {}
+    hint = reading.fields[UNCHECKED_BUYER_RUC].value
+    return await names(conn, await asyncio.to_thread(neighbour_rucs, hint, distance))
+
+
 async def _with_buyer_match(
     conn: AsyncConnection[Any], reading: Reading, routing: Routing, owner_ruc: str
 ) -> Reading:
@@ -449,19 +462,21 @@ async def _with_buyer_match(
 
     The issuer's padrón lookup runs first, while the D216 issuer-name hint is present. Only a
     reading with the unchecked buyer RUC hint looks up the routing RUCs, on the caller's
-    connection. A routing RUC with no padrón row is skipped.
-    ``owner_ruc`` lets ``match_buyer`` vouch for the owner's own RUC by its padrón name (D215).
-    The hints are dropped either way, so a buyer's name read by OCR is never stored.
+    connection. A routing RUC with no padrón row is skipped. When the hint is near
+    ``owner_ruc``, the padrón names of its neighbours let ``match_buyer`` take the owner by
+    its name margin (D216). The hints are dropped either way, so a buyer's name read by OCR is
+    never stored.
     """
     reading = await _with_padron(conn, reading)
     if UNCHECKED_BUYER_RUC not in reading.fields:
         return _without_hints(reading)
-    names: dict[str, str] = {}
+    routing_names: dict[str, str] = {}
     for ruc in sorted(_routing_rucs(routing)):
         row = await lookup(conn, ruc)
         if row is not None:
-            names[ruc] = row.razon_social
-    return _without_hints(match_buyer(reading, names, owner_ruc))
+            routing_names[ruc] = row.razon_social
+    neighbours = await _neighbour_names(conn, reading, owner_ruc)
+    return _without_hints(match_buyer(reading, routing_names, owner_ruc, neighbours))
 
 
 _HINTS = (UNCHECKED_BUYER_RUC, BUYER_NAME, ISSUER_NAME)

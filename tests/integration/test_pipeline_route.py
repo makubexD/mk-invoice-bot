@@ -17,7 +17,8 @@ from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Brand, Config, MediaMaxBytes, Store, StoreDirectory
-from invoicebot.extract.fields import Field, Flag, Reading
+from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs
+from invoicebot.extract.fields import BUYER_NAME, UNCHECKED_BUYER_RUC, Field, Flag, Reading
 from invoicebot.extract.qr_payload import INFERRED_CONFIDENCE
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -812,16 +813,44 @@ async def test_inferred_ocr_buyer_asks_confirmation_at_high_confidence(
     assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
 
 
-async def test_inferred_padron_owner_buyer_routes_without_asking(
+#: The owner's padrón name and the RUC read for it, 2 digits off and failing its check digit, as in live #63.
+OWN_NAME = "PERSONA DE EJEMPLO"
+OWNER_HINT = "20000300301"
+#: An issuer that is neither the owner nor near the hint (tests/synthetic_rucs.txt).
+OTHER_ISSUER_RUC = "20000000010"
+
+
+def _own_buyer_reading(fecha: date, read_name: str, rival_name: str) -> Reading:
+    """Return a reading whose buyer ``match_buyer`` took from ``OWNER_HINT`` (D216).
+
+    Every valid RUC within 2 digits of the hint carries ``rival_name`` in the padrón, so the
+    owner's name margin is its ratio minus the rival's.
+    """
+    reading = _reading(fecha)
+    fields = {
+        name: field for name, field in reading.fields.items() if name not in ("num_doc_adq", "tipo_doc_adq")
+    }
+    fields["ruc_emisor"] = _field(OTHER_ISSUER_RUC)
+    fields[UNCHECKED_BUYER_RUC] = _field(OWNER_HINT, confidence=0.9, flag="inferred", source="ocr")
+    fields[BUYER_NAME] = _field(read_name, confidence=0.9, flag="inferred", source="ocr")
+    neighbours = dict.fromkeys(neighbour_rucs(OWNER_HINT, 2), rival_name)
+    return match_buyer(
+        Reading(fields=fields, document_url=None), {OWNER_RUC: OWN_NAME}, OWNER_RUC, neighbours
+    )
+
+
+async def test_own_buyer_taken_by_its_name_margin_routes_without_asking(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D215: an inferred owner.ruc buyer the padrón name vouched for routes to the summary, no BR-R04."""
+    """D216: the #63 shape, owner.ruc read 2 digits off at margin 0.475, routes to the summary with no BR-R04.
+
+    Under D215 this test stored a padrón-sourced buyer by hand; D216 builds it through the margin rule.
+    """
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
-    reading = _reading(await _today(db_pool), buyer=OWNER_RUC)
-    fields = dict(reading.fields)
-    fields["num_doc_adq"] = _field(OWNER_RUC, source="padron", confidence=0.95, flag="inferred")
-    invoice_id = await _routing_invoice(db_pool, profile_id, Reading(fields=fields, document_url=None))
+    reading = _own_buyer_reading(await _today(db_pool), "PERS0NA DE EJEMPL0", "PEREZ DE OLMOS SAC")
+    assert reading.fields["num_doc_adq"].source == "padron"
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading)
 
     await _run(db_pool, cfg, invoice_id)
 
@@ -832,6 +861,24 @@ async def test_inferred_padron_owner_buyer_routes_without_asking(
     assert row[1] == "BR-R01"
     assert row[2] == OWNER_FLOW
     assert "BR-R04" not in [rule_id for _, rule_id, _ in outbox]
+
+
+async def test_own_buyer_under_the_name_margin_asks_confirmation(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D216: owner.ruc read 2 digits off at margin 0.1 over a padrón neighbour asks BR-R04."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    reading = _own_buyer_reading(await _today(db_pool), "PERSONA DE EJEMPL0", "PERSONAL DE EJEMPLO SAC")
+    invoice_id = await _routing_invoice(db_pool, profile_id, reading)
+
+    await _run(db_pool, cfg, invoice_id)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, invoice_id)
+        outbox = await _outbox(conn, profile_id)
+    assert row == ("CONFIRMING", "BR-R04", OWNER_FLOW)
+    assert [rule_id for _, rule_id, _ in outbox] == ["BR-R04"]
 
 
 async def test_uninferred_ocr_buyer_at_high_confidence_routes_silently(
