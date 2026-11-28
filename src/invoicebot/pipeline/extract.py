@@ -233,7 +233,6 @@ def make_extract_handler(
             raise RuntimeError("extract helper returned neither a reading nor a rule")
 
         async with pool.connection() as conn, conn.transaction():
-            reading = await _with_padron(conn, reading)
             await save_reading(conn, job.invoice_id, reading)
             await set_state(conn, job.invoice_id, ROUTING, expected=EXTRACTING)
             await enqueue(conn, job.invoice_id, ROUTE_STEP)
@@ -423,8 +422,8 @@ async def _drop_unknown_repair(
 async def _with_padron(conn: AsyncConnection[Any], reading: Reading) -> Reading:
     """Return ``reading`` with its issuer's razón social from the padrón when it has one (R-2.5).
 
-    The lookup runs on the caller's connection, in the transaction that saves the reading,
-    so no extra connection is taken and the name cannot outlive a rolled-back save.
+    The lookup is read-only and runs on the caller's connection while the OCR issuer-name hint is
+    still present, so a matching name can confirm an OCR-read ``ruc_emisor`` (D216).
     """
     ruc = reading.value("ruc_emisor")
     if ruc is None:
@@ -446,13 +445,15 @@ def _routing_rucs(routing: Routing) -> frozenset[str]:
 async def _with_buyer_match(
     conn: AsyncConnection[Any], reading: Reading, routing: Routing, owner_ruc: str
 ) -> Reading:
-    """Return ``reading`` with its buyer matched to a routing RUC by a near RUC and name (D213).
+    """Return ``reading`` with its padrón name and its buyer matched to a routing RUC (R-2.5, D213).
 
-    Only a reading with the unchecked buyer RUC hint looks anything up, on the caller's
-    connection, so a normal read costs no query. A routing RUC with no padrón row is skipped.
+    The issuer's padrón lookup runs first, while the D216 issuer-name hint is present. Only a
+    reading with the unchecked buyer RUC hint looks up the routing RUCs, on the caller's
+    connection. A routing RUC with no padrón row is skipped.
     ``owner_ruc`` lets ``match_buyer`` vouch for the owner's own RUC by its padrón name (D215).
     The hints are dropped either way, so a buyer's name read by OCR is never stored.
     """
+    reading = await _with_padron(conn, reading)
     if UNCHECKED_BUYER_RUC not in reading.fields:
         return _without_hints(reading)
     names: dict[str, str] = {}

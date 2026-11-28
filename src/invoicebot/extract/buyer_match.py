@@ -2,8 +2,6 @@
 
 from __future__ import annotations
 
-import re
-import unicodedata
 from collections.abc import Mapping
 from dataclasses import replace
 from difflib import SequenceMatcher
@@ -17,20 +15,13 @@ from invoicebot.extract.fields import (
     Reading,
     Source,
 )
+from invoicebot.extract.padron import MIN_BUYER_NAME_RATIO, squash_name
 
 MAX_BUYER_RUC_DIGIT_DIFFS = 3
-MIN_BUYER_NAME_RATIO = 0.7
 #: Name ratio the owner's own RUC needs to be stored as a padrón-confirmed buyer, which skips BR-R04 (D215).
 MIN_OWN_BUYER_NAME_RATIO = 0.9
 #: Fewest characters a squashed padrón name needs to be compared at all, so an empty one never matches.
 MIN_EXPECTED_NAME_CHARS = 3
-_NOT_ALNUM = re.compile(r"[^A-Z0-9]")
-
-
-def _squash(name: str) -> str:
-    """Return ``name`` upper-cased with accents folded (Ñ to N) and all but ``A-Z0-9`` removed."""
-    folded = unicodedata.normalize("NFKD", name.upper())
-    return _NOT_ALNUM.sub("", "".join(char for char in folded if not unicodedata.combining(char)))
 
 
 def _name_ratio(ruc: str, expected_name: str, read_ruc: str, read_name: str) -> float | None:
@@ -39,10 +30,10 @@ def _name_ratio(ruc: str, expected_name: str, read_ruc: str, read_name: str) -> 
         return None
     if sum(a != b for a, b in zip(ruc, read_ruc, strict=True)) > MAX_BUYER_RUC_DIGIT_DIFFS:
         return None
-    expected = _squash(expected_name)
+    expected = squash_name(expected_name)
     if len(expected) < MIN_EXPECTED_NAME_CHARS:
         return None
-    ratio = SequenceMatcher(None, _squash(read_name)[: len(expected)], expected).ratio()
+    ratio = SequenceMatcher(None, squash_name(read_name)[: len(expected)], expected).ratio()
     return ratio if ratio >= MIN_BUYER_NAME_RATIO else None
 
 
