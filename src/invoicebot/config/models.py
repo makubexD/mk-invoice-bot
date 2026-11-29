@@ -1213,6 +1213,8 @@ class Portal(BaseModel):
     downloads: PortalDownloads | None = None
     not_found: str | None = None
     tipo_labels: dict[str, str] = Field(default_factory=dict)
+    # Buyer document type (SUNAT code) to the portal's option text (D218).
+    doc_adq_labels: dict[str, str] = Field(default_factory=dict)
     allow_http: bool = False
     retry_schedule: tuple[Delay, ...] = DEFAULT_RETRY_SCHEDULE
     notes: str = ""

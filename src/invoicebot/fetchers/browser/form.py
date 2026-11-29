@@ -30,9 +30,11 @@ from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, Fet
 type DownloadKind = Literal["pdf", "xml"]
 
 _FORMATTER = string.Formatter()
-_ALLOWED_NAMES = frozenset({"ruc_emisor", "tipo", "tipo_label", "serie", "numero", "fecha", "total"})
+_ALLOWED_NAMES = frozenset(
+    {"ruc_emisor", "tipo", "tipo_label", "serie", "numero", "fecha", "total", "num_doc_adq", "doc_adq_label"}
+)
 #: Only config and date values may build a selector; OCR fields must never reach one.
-_SELECTOR_NAMES = frozenset({"tipo_label", "fecha"})
+_SELECTOR_NAMES = frozenset({"tipo_label", "doc_adq_label", "fecha"})
 _CALENDAR_STEPS = 24
 _CHUNK_SIZE = 1024 * 1024
 #: A download named for the other kind is a stray from an earlier click: La Leña's PDF
@@ -64,9 +66,9 @@ def render_fields(portal: Portal, invoice: FetchInvoice) -> list[FieldAction]:
 
     Raises:
         ValueError: a template names a value it may not use (a pick or calendar
-            selector may name only ``tipo_label`` and ``fecha``), uses attribute
-            or item access, or needs ``tipo_label`` for a tipo the portal has no
-            label for.
+            selector may name only ``tipo_label``, ``doc_adq_label`` and ``fecha``), uses attribute
+            or item access, or needs a value this invoice lacks (``tipo_label`` or
+            ``doc_adq_label`` without a portal label, ``num_doc_adq`` without a buyer).
     """
     values = _values(portal, invoice)
     actions: list[FieldAction] = []
@@ -317,6 +319,12 @@ def _values(portal: Portal, invoice: FetchInvoice) -> dict[str, object]:
     label = portal.tipo_labels.get(invoice.tipo)
     if label is not None:
         values["tipo_label"] = label
+    if invoice.num_doc_adq is not None:
+        values["num_doc_adq"] = invoice.num_doc_adq
+    if invoice.tipo_doc_adq is not None:
+        adq_label = portal.doc_adq_labels.get(invoice.tipo_doc_adq)
+        if adq_label is not None:
+            values["doc_adq_label"] = adq_label
     return values
 
 
@@ -330,9 +338,7 @@ def _render(
     try:
         return _FORMATTER.vformat(template, (), values)
     except KeyError:
-        raise ValueError(
-            f"portal field template {template!r} uses tipo_label for an unlabelled tipo"
-        ) from None
+        raise ValueError(f"portal field template {template!r} names a value this invoice lacks") from None
 
 
 def _check_template(template: str, source: str, allowed: frozenset[str] = _ALLOWED_NAMES) -> None:
