@@ -26,6 +26,7 @@ from invoicebot.config.models import (
     SelectField,
 )
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.browser.zipped_xml import unzip_xml
 
 type DownloadKind = Literal["pdf", "xml"]
 
@@ -275,6 +276,11 @@ async def _download_one(
     path = out_dir / kind
     saved.append(path)
     await download.save_as(path)
+    if kind == "xml":
+        try:
+            unzip_xml(path, max_bytes.xml)
+        except ValueError:
+            raise TechnicalFailure from None
     size = path.stat().st_size
     if size > _limit(max_bytes, kind):
         raise TechnicalFailure
