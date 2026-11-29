@@ -194,6 +194,32 @@ async def test_a_page_with_nothing_is_no_download(page: Page, tmp_path: Path) ->
 
 
 @pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("text", ["No hay registros", "No encontramos ningún documento con estos datos"])
+async def test_d219_portal_phrases_are_not_found(page: Page, tmp_path: Path, text: str) -> None:
+    """D219: the activate portals' not-found texts end as not_found."""
+    seen = await _serve(page, _form(), f"<html><body><p>{text}</p></body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.NOT_FOUND
+    assert report.files == ()
+    assert len(seen.posts()) == 1
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_page_with_neither_phrase_is_no_download(page: Page, tmp_path: Path) -> None:
+    """D219: a page with neither new phrase and no link stays no_download."""
+    seen = await _serve(page, _form(), "<html><body><p>Consulta procesada</p></body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.NO_DOWNLOAD
+    assert len(seen.posts()) == 1
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_an_image_captcha_stops_before_typing(page: Page, tmp_path: Path) -> None:
     """D193: a captcha is reported, nothing is typed or posted."""
     seen = await _serve(page, _form(extra='<img id="captcha-image" src="/c.png" />'), "")

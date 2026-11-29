@@ -37,7 +37,9 @@ from invoicebot.fetchers.browser.protocol import HelperFile, error_class_of
 _WEBSOCKET = "WEBSOCKET"
 #: How often the result page is read while it settles (D193).
 _POLL_MS = 200
-_NOT_FOUND_PHRASES = ("no se encontr", "no existe")
+#: Not-found texts of the portals, lower case; the last two come from the D219 sites
+#: (specs/spikes/portal-activate.md).
+_NOT_FOUND_PHRASES = ("no se encontr", "no existe", "no hay registros", "no encontramos")
 _CONTROLS = 'a, button, input[type="submit"], input[type="button"], [role="button"]'
 _Kind = Literal["pdf", "xml"]
 _KINDS: tuple[_Kind, ...] = ("pdf", "xml")
