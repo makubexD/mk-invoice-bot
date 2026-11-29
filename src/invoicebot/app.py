@@ -87,7 +87,13 @@ from invoicebot.pipeline.deliver import (
 )
 from invoicebot.pipeline.deliver_dispatch import make_deliver_dispatch
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
-from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, make_extract_handler, run_extract_helper
+from invoicebot.pipeline.extract import (
+    ROUTE_STEP,
+    ExtractInputs,
+    flows_by_profile,
+    make_extract_handler,
+    run_extract_helper,
+)
 from invoicebot.pipeline.failed import notify_dead
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
@@ -372,6 +378,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     frozenset({cfg.owner.ruc, cfg.work.ruc}),
                     cfg.routing,
                     cfg.owner.ruc,
+                    flows_by_profile(cfg.profiles),
                 ),
                 GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
                 helper_prefix=prefixes.image,

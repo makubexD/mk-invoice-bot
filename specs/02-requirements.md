@@ -221,20 +221,20 @@ Flow B mirrors the owner's existing manual process for work meal reimbursements 
 
 ## R-10 · Commands (chat)
 
-| Command               | Purpose                                                                                                                                                             | Priority |
-| --------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
-| `/ayuda`              | List the commands                                                                                                                                                   | M        |
-| `/estado <id>`        | Show an invoice's status; without an id, the five newest invoices (D188)                                                                                            | S        |
-| `/pendientes`         | List invoices waiting for user input or in MANUAL_REQUIRED                                                                                                          | S        |
-| `/lote`               | Show the open flow B batch (count, total) _(post-MVP, with `on_command`)_                                                                                           | C        |
-| `/enviar`             | Send the open batch now _(post-MVP, with `on_command`)_                                                                                                             | C        |
-| `/pagado dd/mm monto` | Record a flow B reimbursement and mark its folders PAID (R-7.12); `#id` list form also accepted                                                                     | M        |
-| `/reprocesar <id>`    | Re-run fetch and delivery, or the reading of a `FAILED` invoice that never got a flow (D190); without an id, the sender's invoices it can act on, as buttons (D189) | S        |
-| `/revisar <id>`       | _(admin)_ Show a mail prepared before review was on, to send it with [Enviar] (D194, BR-D22)                                                                        | M        |
-| `/cancelar <id>`      | Cancel an invoice; without an id, the sender's cancellable invoices, as buttons (D189)                                                                              | S        |
-| `/portal <ruc> <url>` | Teach the portal link for an issuer. Same effect as answering the BR-F02 question                                                                                   | S        |
-| `/gaps`               | _(admin)_ List open gaps with their issue links                                                                                                                     | S        |
-| `/gap ignorar <id>`   | _(admin)_ Stop alerting for one gap fingerprint                                                                                                                     | S        |
+| Command               | Purpose                                                                                                                                                                 | Priority |
+| --------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------- | -------- |
+| `/ayuda`              | List the commands                                                                                                                                                       | M        |
+| `/estado <id>`        | Show an invoice's status; without an id, the five newest invoices (D188)                                                                                                | S        |
+| `/pendientes`         | List invoices waiting for user input or in MANUAL_REQUIRED, and those whose batch bounced: `#{id} · {issuer} · el correo rebotó; reenvíalo y toca [Ya lo envié]` (D225) | S        |
+| `/lote`               | Show the open flow B batch (count, total) _(post-MVP, with `on_command`)_                                                                                               | C        |
+| `/enviar`             | Send the open batch now _(post-MVP, with `on_command`)_                                                                                                                 | C        |
+| `/pagado dd/mm monto` | Record a flow B reimbursement and mark its folders PAID (R-7.12); `#id` list form also accepted                                                                         | M        |
+| `/reprocesar <id>`    | Re-run fetch and delivery, or the reading of a `FAILED` invoice that never got a flow (D190); without an id, the sender's invoices it can act on, as buttons (D189)     | S        |
+| `/revisar <id>`       | _(admin)_ Show a mail prepared before review was on, to send it with [Enviar] (D194, BR-D22)                                                                            | M        |
+| `/cancelar <id>`      | Cancel an invoice; without an id, the sender's cancellable invoices, as buttons (D189)                                                                                  | S        |
+| `/portal <ruc> <url>` | Teach the portal link for an issuer. Same effect as answering the BR-F02 question                                                                                       | S        |
+| `/gaps`               | _(admin)_ List open gaps with their issue links                                                                                                                         | S        |
+| `/gap ignorar <id>`   | _(admin)_ Stop alerting for one gap fingerprint                                                                                                                         | S        |
 
 - **R-10.1 (M)** Commands SHALL act only on the sender profile's own invoices, unless the sender is an admin. An id that doesn't exist or belongs to another profile SHALL get the same answer (BR-S07), so ids can't be probed.
 - **R-10.2 (M)** A portal link taught with `/portal` or as an answer to BR-F02 SHALL be used only after the **owner approves it** in chat (BR-S06).

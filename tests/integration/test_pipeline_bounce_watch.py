@@ -24,6 +24,7 @@ from invoicebot.config.models import Config, MailerSink
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.done import MAIL_INVOICE_KEY
+from invoicebot.pipeline.pending_auth import MICROSOFT, RULE_AUTH_ADMIN
 from invoicebot.pipeline.steps import BOUNCE_CHECK_STEP
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue
 from invoicebot.rules.messages_es import (
@@ -32,6 +33,7 @@ from invoicebot.rules.messages_es import (
     BOUNCED_NO_DRAFT,
     BUTTON_OPEN_DRAFT,
     BUTTON_SENT,
+    MESSAGES,
 )
 from invoicebot.sinks.mail_bounce import Bounce, DraftUnavailable
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
@@ -374,6 +376,42 @@ async def test_a_blocked_inbox_read_logs_and_changes_nothing(
     assert await _invoice_state(db_pool, invoice_id) == "DONE"
     assert await _jobs(db_pool, invoice_id) == []
     assert await _outbox(db_pool, profile_id) == []
+
+
+async def _admin_outbox(pool: DbPool, cfg: Config) -> dict[str, list[dict[str, Any]]]:
+    """Return the outbox payloads of every admin profile, by profile id."""
+    return {pid: await _outbox(pool, pid) for pid, profile in cfg.profiles.items() if profile.admin}
+
+
+async def test_a_missing_sign_in_tells_every_admin_and_changes_nothing_else(db_pool: DbPool) -> None:
+    """D225: AuthRequired queues BR-D01_admin for each admin; the batch and the invoice stay put."""
+    cfg = _config()
+    before = await _admin_outbox(db_pool, cfg)
+    assert before
+    profile_id = f"bounce-{uuid4().hex}"
+    invoice_id = await _sent_invoice(db_pool, profile_id)
+
+    await _run(db_pool, invoice_id, FakeReader(bounce=AuthRequired(ACCOUNT)), cfg=cfg)
+
+    expected = MESSAGES[RULE_AUTH_ADMIN].format(provider=MICROSOFT, account=ACCOUNT)
+    after = await _admin_outbox(db_pool, cfg)
+    for admin_id, rows in after.items():
+        alerts = [row for row in rows if row["text"] == expected]
+        assert len(alerts) == len([row for row in before[admin_id] if row["text"] == expected]) + 1
+    assert await _batch_state(db_pool, invoice_id) == "sent"
+    assert await _invoice_state(db_pool, invoice_id) == "DONE"
+    assert await _outbox(db_pool, profile_id) == []
+
+
+async def test_a_graph_error_does_not_tell_the_admins(db_pool: DbPool) -> None:
+    """D225: a final GraphError only logs, so no admin alert is queued."""
+    cfg = _config()
+    before = await _admin_outbox(db_pool, cfg)
+    invoice_id = await _sent_invoice(db_pool, f"bounce-{uuid4().hex}")
+
+    await _run(db_pool, invoice_id, FakeReader(bounce=GraphError(403)), cfg=cfg)
+
+    assert await _admin_outbox(db_pool, cfg) == before
 
 
 async def test_a_transient_inbox_error_propagates_to_the_retry(db_pool: DbPool) -> None:
