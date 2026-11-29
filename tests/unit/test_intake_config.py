@@ -5,7 +5,7 @@ from typing import Literal
 
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MailerSink
-from invoicebot.pipeline.intake_config import intake_settings, review_flow_ids
+from invoicebot.pipeline.intake_config import field_ask_setup, intake_settings, review_flow_ids
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 
@@ -44,3 +44,26 @@ def test_review_flow_ids_name_the_flows_whose_mailer_waits_for_review() -> None:
     assert review_flow_ids(with_send("review")) == mailer_flows
     assert review_flow_ids(with_send("if_doubtful")) == mailer_flows
     assert review_flow_ids(with_send("auto")) == frozenset()
+
+
+def test_own_rucs_by_profile_follow_the_rules_of_each_profiles_flows() -> None:
+    """BR-E09, D220: a profile is offered the own RUCs its flows route, not every own RUC."""
+    cfg = load_config(EXAMPLE)
+
+    own = field_ask_setup(cfg).own_rucs_by_profile
+
+    assert own["yo"] == frozenset({cfg.owner.ruc, cfg.work.ruc})
+    assert own["asistente"] == frozenset({cfg.owner.ruc})
+
+
+def test_own_rucs_by_profile_leave_out_a_flow_routed_by_dni() -> None:
+    """BR-E09, D220: a profile whose only flow routes by the DNI is offered no own RUC."""
+    cfg = load_config(EXAMPLE)
+    profiles = {
+        **cfg.profiles,
+        "asistente": cfg.profiles["asistente"].model_copy(update={"flows": ["personal_dni"]}),
+    }
+
+    own = field_ask_setup(cfg.model_copy(update={"profiles": profiles})).own_rucs_by_profile
+
+    assert own["asistente"] == frozenset()

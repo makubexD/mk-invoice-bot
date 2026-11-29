@@ -228,9 +228,12 @@ class PressResult:
 @dataclass(frozen=True)
 class FieldAskSetup:
     """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
-    tipos, the extraction settings (review threshold) and the owner's timezone (D215)."""
+    tipos, the extraction settings (review threshold) and the owner's timezone (D215).
 
-    own_rucs: frozenset[str]
+    ``own_rucs_by_profile`` holds, per profile id, the own RUCs that profile's flows route (D220).
+    """
+
+    own_rucs_by_profile: Mapping[str, frozenset[str]]
     tipos: tuple[str, ...]
     extraction: Extraction
     timezone: str
@@ -502,7 +505,11 @@ async def _ask(
         return ()
     name = ASKABLE_FIELDS[press.choice]
     reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
-    own_rucs = field_ask.own_rucs if field_ask is not None else frozenset[str]()
+    own_rucs = (
+        field_ask.own_rucs_by_profile.get(msg.profile_id, frozenset[str]())
+        if field_ask is not None
+        else frozenset[str]()
+    )
     tipos = field_ask.tipos if field_ask is not None else ()
     values = likely_values(name, reading, own_rucs, tipos)
     menu = next_menu(await load_flow_data(conn, invoice_id), FIELD_MENU_KEY)

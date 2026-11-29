@@ -18,7 +18,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.pipeline.actions import INVALID_OK_ACTION, send_not_confirmed
+from invoicebot.pipeline.actions import INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -1045,6 +1045,44 @@ async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
     assert [button.title for button in buttons] == ["✅ 10.00"]
     assert [button["id"] for button in sent_buttons] == [button.id for button in buttons]
     assert [button["title"] for button in sent_buttons] == ["✅ 10.00"]
+
+
+async def test_field_press_for_the_buyer_offers_only_the_senders_own_rucs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E09, D220: a num_doc_adq press offers the read value and the sender's own RUCs, no one else's."""
+    cfg = load_config(EXAMPLE_CONFIG)
+    mapped, unmapped = _profile(), _profile()
+    setup = FieldAskSetup(
+        own_rucs_by_profile={mapped: frozenset({cfg.owner.ruc})},
+        tipos=tuple(cfg.extraction.supported_tipos),
+        extraction=cfg.extraction,
+        timezone=cfg.owner.timezone,
+    )
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=setup)
+    read = "20999999999"
+    choices: dict[str, list[str]] = {}
+    for profile_id in (mapped, unmapped):
+        invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+        reading = Reading(
+            fields={"num_doc_adq": Field(value=read, source="ocr", confidence=0.1)}, document_url=None
+        )
+        async with db_pool.connection() as conn, conn.transaction():
+            await save_reading(conn, invoice_id, reading)
+        msg = _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("num_doc_adq"), menu=0)
+        async with db_pool.connection() as conn:
+            await handle_inbound(
+                conn,
+                msg,
+                max_queued_per_sender=MAX_QUEUED,
+                media_max_bytes=MEDIA_MAX_BYTES,
+                timezone=TIMEZONE,
+                roles=roles,
+            )
+            choices[profile_id] = (await load_flow_data(conn, invoice_id))["field_choices"]
+
+    assert choices[mapped] == [read, cfg.owner.ruc]
+    assert choices[unmapped] == [read]
 
 
 async def test_ask_press_with_an_unknown_field_is_stale(
