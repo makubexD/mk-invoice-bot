@@ -1337,6 +1337,7 @@ dependencies = [
     { name = "playwright" },
     { name = "psycopg", extra = ["binary"] },
     { name = "psycopg-pool" },
+    { name = "publicsuffixlist" },
     { name = "pydantic" },
     { name = "pydantic-settings" },
     { name = "pyjwt", extra = ["crypto"] },
@@ -1375,6 +1376,7 @@ requires-dist = [
     { name = "playwright", specifier = "==1.64.1" },
     { name = "psycopg", extras = ["binary"], specifier = ">=3.2" },
     { name = "psycopg-pool", specifier = ">=3.2" },
+    { name = "publicsuffixlist", specifier = "==1.1.2.20261128" },
     { name = "pydantic", specifier = ">=2.9" },
     { name = "pydantic-settings", specifier = ">=2.6" },
     { name = "pyjwt", extras = ["crypto"], specifier = "==2.15.1" },
@@ -1858,6 +1860,15 @@ dependencies = [
 sdist = { url = "https://files.pythonhosted.org/packages/74/5e/c0664b968b102ff68b811d999c728546c48d5c1eec03e3bbaf88c0cb4472/psycopg_pool-3.3.3.tar.gz", hash = "sha256:df87b5d9d0ad7db37f6cdad4fa8ce113d250f5997f6db38e9a99192fb67f9e1d", size = 32006, upload-time = "2026-09-22T15:53:24.947Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5d/b4/452c6607a0f479465cd8a9b0d9956919fcb150050c1f83f9f11e6b8ee8dc/psycopg_pool-3.3.3-py3-none-any.whl", hash = "sha256:9b9cd6a4fcec47a410f7e82d408540e7f77b478509e91b44c1a5457a13e5ff37", size = 40304, upload-time = "2026-09-22T15:53:23.712Z" },
+]
+
+[[package]]
+name = "publicsuffixlist"
+version = "1.1.2.20261128"
+source = { registry = "https://pypi.org/simple" }
+sdist = { url = "https://files.pythonhosted.org/packages/33/56/c4eef083d48616915a8720db647c0cab6d019eddcfe8f229bfcbea855247/publicsuffixlist-1.1.2.20261128.tar.gz", hash = "sha256:fa0e6cf3d36bf5a9f0fd0110394f21043404152d8c7eedaaa34a1f4ea613f737", size = 108942, upload-time = "2026-11-28T11:37:07.627Z" }
+wheels = [
+    { url = "https://files.pythonhosted.org/packages/1f/91/9eeccfb3608913e0bb6d50bde6d82b0594e4fd20ef24e1b4750d315dd4a4/publicsuffixlist-1.1.2.20261128-py3-none-any.whl", hash = "sha256:c76f074a66d8d601e029063257cbba7b722569027d390f91800997ba9feced43", size = 111694, upload-time = "2026-11-28T11:37:06.234Z" },
 ]
 
 [[package]]
