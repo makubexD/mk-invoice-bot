@@ -23,7 +23,8 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import SMTP_MODE, Config, MailerSink
 from invoicebot.pipeline.actions import SENT_ACTION
 from invoicebot.pipeline.done import MAIL_INVOICE_KEY
-from invoicebot.pipeline.outgoing import Addressee, outbound, queue_outbound, safe_links
+from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
+from invoicebot.pipeline.pending_auth import MICROSOFT, RULE_AUTH_ADMIN
 from invoicebot.pipeline.steps import BOUNCE_CHECK_STEP, FOLDER_STATUS_STEP
 from invoicebot.queue.jobs import Job, db_now_plus, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
@@ -33,6 +34,7 @@ from invoicebot.rules.messages_es import (
     BOUNCED_NO_DRAFT,
     BUTTON_OPEN_DRAFT,
     BUTTON_SENT,
+    MESSAGES,
 )
 from invoicebot.sinks.mail_bounce import Bounce, DraftUnavailable
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
@@ -109,7 +111,8 @@ def make_bounce_check_handler(pool: Pool, cfg: Config, readers: Mapping[str, Bou
     (a forked chain) or unless the batch is ``sent`` with a Message-ID.
     The inbox read and the draft run with no transaction held. A final Graph error or a
     missing sign-in logs ``bounce watch blocked`` and ends the watch without touching the
-    batch or the invoice; a transient error propagates to the worker's retry. With no
+    batch or the invoice; a missing sign-in also tells the owner (D225); a transient
+    error propagates to the worker's retry. With no
     report, the job schedules itself ``limits.bounce_check_every_s`` later until
     ``limits.bounce_watch_s`` after the send. With one, a failed draft, transient errors
     included, or a link the outbound check drops only means BR-D27 instead of BR-D26. The
@@ -140,6 +143,7 @@ def make_bounce_check_handler(pool: Pool, cfg: Config, readers: Mapping[str, Bou
             return
         except AuthRequired:
             _blocked(job.invoice_id, _AUTH_REQUIRED)
+            await _tell_owner(pool, cfg, watch.account)
             return
         if bounce is None:
             await _watch_on(pool, cfg, job.invoice_id, watch)
@@ -192,6 +196,13 @@ def _smtp_mailer(cfg: Config, flow_name: str | None) -> MailerSink | None:
     return next(
         (sink for sink in flow.sinks if isinstance(sink, MailerSink) and SMTP_MODE in sink.modes), None
     )
+
+
+async def _tell_owner(pool: Pool, cfg: Config, account: str) -> None:
+    """Queue BR-D01_admin: the watched account must sign in again (D225)."""
+    text = MESSAGES[RULE_AUTH_ADMIN].format(provider=MICROSOFT, account=account)
+    async with pool.connection() as conn, conn.transaction():
+        await queue_admin_alert(conn, cfg.profiles, RULE_AUTH_ADMIN, text)
 
 
 def _blocked(invoice_id: int, status: str) -> None:
