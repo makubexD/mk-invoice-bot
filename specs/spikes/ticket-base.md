@@ -56,3 +56,11 @@ through `scripts/e2e_telegram.py send --as-file`.
   filed the same way.
 - Found in passing: the `invoices.base` column is NULL on every live row (9 of 9) while `fields_json` holds the base.
   It predates this phase; a follow-up.
+
+## After the finish review
+
+The review found that a derived pair can fit a reduced rate to the cent with an unread charge (an S/0.50 ICBPER on a
+base near S/100 at 10% fits 10.5%), so a wrong IGV was stored as sure. By the owner's decision a derived base or IGV
+is now always doubtful (confidence 0), and `RC` is a charge only with `:`, `;` or `(` after it (an item like RC Cola
+is not). Rerun at `90549d9`: every rate as at HEAD above, right-but-doubtful 21 (one derived base now asked),
+wrong-but-sure **0**, 97.0 s.
