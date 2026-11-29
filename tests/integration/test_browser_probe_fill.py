@@ -24,7 +24,7 @@ from invoicebot.fetchers.browser.probe_fill import probe
 from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport, ProbeRequest
 
 _PORTAL = "https://portal.example.test"
-_OTHER = "https://other.example.test"
+_OTHER = "https://elsewhere.test"
 _PDF = b"%PDF-1.4 synthetic pdf bytes"
 _XML = b"<?xml version='1.0'?><Invoice/>"
 _FIELDS = """

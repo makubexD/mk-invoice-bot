@@ -311,7 +311,7 @@ async def test_a_redirect_to_another_host_is_other_host(page: Page) -> None:
     await _serve(
         page,
         {
-            "/": _Served(redirect="https://other.example.test/landing"),
+            "/": _Served(redirect="https://elsewhere.test/landing"),
             "/landing": _Served(body="<html><body>other</body></html>"),
         },
         requested,
@@ -320,7 +320,7 @@ async def test_a_redirect_to_another_host_is_other_host(page: Page) -> None:
     found = await read_form(page, _PORTAL)
 
     assert found.outcome is ProbeOutcome.OTHER_HOST
-    assert "https://other.example.test/landing" in requested
+    assert "https://elsewhere.test/landing" in requested
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -330,7 +330,7 @@ async def test_a_link_to_another_host_is_not_requested(page: Page) -> None:
     await _serve(
         page,
         {
-            "/": _Served(body='<a href="https://other.example.test/form">Consulta</a>'),
+            "/": _Served(body='<a href="https://elsewhere.test/form">Consulta</a>'),
             "/form": _Served(body=_FORM),
         },
         requested,
@@ -339,7 +339,7 @@ async def test_a_link_to_another_host_is_not_requested(page: Page) -> None:
     found = await read_form(page, _PORTAL)
 
     assert found.outcome is ProbeOutcome.NO_FORM
-    assert not any("other.example.test" in url for url in requested)
+    assert not any("elsewhere.test" in url for url in requested)
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -555,3 +555,27 @@ async def test_two_controls_with_the_same_id_are_left_out(page: Page) -> None:
 
     assert found.outcome is None
     assert [(field.selector, field.value_name) for field in found.fields] == [("#numero", "numero")]
+
+
+@pytest.mark.parametrize(
+    ("host", "approved", "expected"),
+    [
+        ("comprobantes.facturactiva.com", "comprobantes.facturactiva.com", True),
+        ("api.terceros.facturactiva.com", "comprobantes.facturactiva.com", True),
+        ("facturactiva.com", "comprobantes.facturactiva.com", True),
+        ("evil-facturactiva.com", "comprobantes.facturactiva.com", False),
+        ("facturactiva.com.evil.pe", "comprobantes.facturactiva.com", False),
+        ("otra.com.pe", "tienda.com.pe", False),
+        ("pagos.tienda.com.pe", "tienda.com.pe", True),
+        ("other.azurewebsites.net", "portal.azurewebsites.net", False),
+        ("api.portal.azurewebsites.net", "portal.azurewebsites.net", True),
+        ("anything.com.pe", "com.pe", False),
+        ("com.pe", "com.pe", True),
+        ("10.0.0.2", "10.0.0.1", False),
+        ("10.0.0.1", "10.0.0.1", True),
+        ("someone.github.io", "me.github.io", False),
+    ],
+)
+def test_is_approved_host_allows_only_the_taught_hosts_site(host: str, approved: str, expected: bool) -> None:
+    """D193, D221: a host passes only inside the taught host's registrable domain."""
+    assert probe_form.is_approved_host(host, approved) is expected

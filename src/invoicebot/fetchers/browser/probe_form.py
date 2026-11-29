@@ -9,8 +9,10 @@ the form; filling it is another module's job.
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import re
 from dataclasses import dataclass
+from functools import cache
 from string import Template
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -18,6 +20,7 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
+from publicsuffixlist import PublicSuffixList
 from pydantic import BaseModel, ConfigDict, Field
 
 from invoicebot.fetchers.browser.field_match import fold
@@ -352,9 +355,30 @@ def _page_host_outcome(page_url: str, approved_host: str) -> ProbeOutcome | None
     return ProbeOutcome.OTHER_HOST
 
 
+@cache
+def _suffix_list() -> PublicSuffixList:
+    """Return the bundled Public Suffix List, loaded once (D221)."""
+    return PublicSuffixList()
+
+
 def is_approved_host(host: str, approved_host: str) -> bool:
-    """Return whether *host* is the approved host or a subdomain of it (D193)."""
-    return host == approved_host or host.endswith(f".{approved_host}")
+    """Return whether *host* is in the taught host's site (D193, D221).
+
+    The taught host's site: its registrable domain under the Public Suffix List (D193, D221).
+    An IP literal or a bare public suffix has no site, so only that exact host passes.
+    """
+    if host == approved_host:
+        return True
+    try:
+        ipaddress.ip_address(approved_host)
+    except ValueError:
+        pass
+    else:
+        return False
+    site = _suffix_list().privatesuffix(approved_host)
+    if site is None:
+        return False
+    return host == site or host.endswith(f".{site}")
 
 
 def _status_outcome(response: Response | None) -> ProbeOutcome | None:

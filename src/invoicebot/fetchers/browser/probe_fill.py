@@ -250,7 +250,8 @@ def _stopped(run: _Run, outcome: ProbeOutcome, field_name: str | None) -> ProbeR
 
 
 async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
-    """From the first fill on, abort every request and WebSocket to a host other than the approved one (D193).
+    """From the first fill on, abort every request and WebSocket to
+    a host outside the approved host's site (D193, D221).
 
     Once invoice values are in the page, a GET form, a navigation or page script could carry them
     anywhere, so no method is let through to another host. The routes are the context's, so a popup
