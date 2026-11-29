@@ -392,3 +392,31 @@ Files: `specs/spikes/portal-generic.md` (new).
   deferred in the spike file and mention it in the finish message. It is not a blocker.
 
 Test: the spike file exists and names each site's outcome.
+
+## Step 15: picks read the ARIA combobox, as the live sites need `[inline: debugging against the live DOM]`
+
+Files: `src/invoicebot/fetchers/browser/probe_values.py`, `src/invoicebot/fetchers/browser/probe_protocol.py`,
+`tests/integration/test_browser_probe_values.py`, `specs/spikes/portal-generic.md`.
+
+Step 14 found that La Leña and apisunat (both rc-select) stop at `unmatched_field`. Their `[role=option]` elements
+are an accessibility list that holds the option values (`01`, `03`), not the labels, and only a few at a time; the
+label is the option's `aria-label`. The page-wide `role=option` read also mixed two dropdowns on apisunat.
+
+- A pick's options are read from the control itself. When the opened control has `aria-activedescendant`, step
+  through it with ArrowDown and read each active option's `aria-label` (its text when there is none), until an id
+  repeats or `MAX_OPTIONS`. Otherwise read the visible `role=option` texts inside the listbox the control's
+  `aria-controls` names, or page-wide when it names none.
+- The option template is the first candidate that matches exactly one visible element once the dropdown is open:
+  `[role='option']:text-is('{label}')`, then rc-select's `[class*='-item-option'][title='{label}']`. The probe clicks
+  that rendered selector, as the fetch does. `OPTION_TEMPLATE_PATTERN` accepts both.
+- Rerun the step-14 script; record the new outcomes in the spike file.
+
+Tests (docstrings start with `D219`):
+
+| case                                                                           | expected                                                            |
+| ------------------------------------------------------------------------------ | ------------------------------------------------------------------- |
+| an rc-select page (codes in `role=option`, labels in `aria-label` and `title`) | Factura picked; `labels == {"01": "Factura"}`; the `title` template |
+| two rc-select picks on one page (tipo, buyer type)                             | each reads only its own options                                     |
+| the existing role=option and MUI pick tests                                    | pass unchanged                                                      |
+
+Test: `uv run pytest -q tests/integration/test_browser_probe_values.py tests/unit/test_portal_draft.py`.
