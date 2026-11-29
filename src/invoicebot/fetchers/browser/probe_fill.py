@@ -23,6 +23,7 @@ from invoicebot.fetchers.browser.field_match import fold
 from invoicebot.fetchers.browser.form import file_sha256
 from invoicebot.fetchers.browser.probe_form import FormRead, approved_host_of, is_approved_host, read_form
 from invoicebot.fetchers.browser.probe_protocol import (
+    NOT_FOUND_PHRASES,
     SELECTOR_PATTERN,
     ProbedField,
     ProbeOutcome,
@@ -37,9 +38,6 @@ from invoicebot.fetchers.browser.protocol import HelperFile, error_class_of
 _WEBSOCKET = "WEBSOCKET"
 #: How often the result page is read while it settles (D193).
 _POLL_MS = 200
-#: Not-found texts of the portals, lower case; the last two come from the D219 sites
-#: (specs/spikes/portal-activate.md).
-_NOT_FOUND_PHRASES = ("no se encontr", "no existe", "no hay registros", "no encontramos")
 _CONTROLS = 'a, button, input[type="submit"], input[type="button"], [role="button"]'
 _Kind = Literal["pdf", "xml"]
 _KINDS: tuple[_Kind, ...] = ("pdf", "xml")
@@ -295,7 +293,7 @@ async def _read_result(page: Page) -> _Result:
         for kind in _KINDS:
             if kind in haystack and kind not in links:
                 links[kind] = _Link(control.index, control.id, control.name)
-    return _Result(any(phrase in text for phrase in _NOT_FOUND_PHRASES), links)
+    return _Result(any(phrase in text for phrase in NOT_FOUND_PHRASES), links)
 
 
 async def _download(page: Page, request: ProbeRequest, run: _Run, result: _Result) -> ProbeReport:

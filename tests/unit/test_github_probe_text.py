@@ -29,28 +29,33 @@ FULL_TEXT = """\
 Borrador de `config/portals/<clave>.yaml`:
 
 ```yaml
-url: https://portal.example.pe/consulta
 adapter: generic_form
-captcha: none
-status: todo
+url: https://portal.example.pe/consulta
+status: active
 fields:
   '#tipo':
     select: '{tipo_label}'
   '#serie': '{serie}'
   '#numero': '{numero}'
-  '#fecha': '{fecha:%d/%m/%Y}'
+  '#fecha': '{fecha:%Y-%m-%d}'
   '#total': '{total:.2f}'
   '#ruc': '{ruc_emisor}'
 submit: '#buscar'
 downloads:
-  pdf: '#pdf'
   xml: '#xml'
+  pdf: '#pdf'
+not_found: text=/no se encontr|no existe|no hay registros|no encontramos/i
+tipo_labels:
+  '01': Factura
+notes: Learned by the portal probe (D219); the owner approves it before it is committed.
 ```"""
 
 
-def _field(selector: str, kind: str, label: str, value_name: str | None) -> ProbedField:
+def _field(
+    selector: str, kind: str, label: str, value_name: str | None, labels: dict[str, str] | None = None
+) -> ProbedField:
     return ProbedField.model_validate(
-        {"selector": selector, "kind": kind, "label": label, "value_name": value_name}
+        {"selector": selector, "kind": kind, "label": label, "value_name": value_name, "labels": labels or {}}
     )
 
 
@@ -59,7 +64,7 @@ def _full_report(**overrides: Any) -> ProbeReport:
         "outcome": ProbeOutcome.OK,
         "captcha": "none",
         "fields": [
-            _field("#tipo", "select", "Tipo de comprobante", "tipo"),
+            _field("#tipo", "select", "Tipo de comprobante", "tipo", {"01": "Factura"}),
             _field("#serie", "text", "Serie", "serie"),
             _field("#numero", "text", "Numero", "numero"),
             _field("#fecha", "date", "Fecha de emision", "fecha"),
@@ -179,3 +184,26 @@ def test_a_field_with_no_value_name_is_in_the_table_but_not_the_draft() -> None:
     assert text is not None
     assert "| Observacion | text | sin dato |" in text
     assert "#obs" not in _draft(text)["fields"]
+
+
+def test_an_ok_report_gives_a_draft_the_portal_model_accepts() -> None:
+    """D219: the YAML of an ok report loads as an active Portal once a key is added."""
+    text = render_probe(URL, _full_report())
+
+    assert text is not None
+    portal = Portal.model_validate({"key": "learned-x", **_draft(text)})
+    assert portal.status == "active"
+    assert portal.tipo_labels == {"01": "Factura"}
+
+
+def test_a_report_without_labels_keeps_the_partial_todo_draft() -> None:
+    """D219: a report that cannot make a full entry keeps ``status: todo`` and what was found."""
+    report = _full_report(
+        fields=(_field("#tipo", "select", "Tipo", "tipo"), _field("#serie", "text", "Serie", "serie"))
+    )
+    text = render_probe(URL, report)
+
+    assert text is not None
+    draft = _draft(text)
+    assert draft["status"] == "todo"
+    assert draft["fields"] == {"#tipo": {"select": "{tipo_label}"}, "#serie": "{serie}"}

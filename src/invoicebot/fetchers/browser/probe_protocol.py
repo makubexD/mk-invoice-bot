@@ -30,6 +30,9 @@ SELECTOR_PATTERN = (
 )
 #: The option of a custom dropdown, by role, with its visible text left as a placeholder (D219).
 OPTION_TEMPLATE_PATTERN = r"^\[role='option'\]:text-is\('\{(tipo|doc_adq)_label\}'\)$"
+#: The portals' not-found texts, lower case; the last two come from the D219 sites
+#: (specs/spikes/portal-activate.md). One home: the probe reads them, a draft entry matches them.
+NOT_FOUND_PHRASES = ("no se encontr", "no existe", "no hay registros", "no encontramos")
 #: How long a safe label or option may be (D193, R-11.12).
 _SAFE_TEXT_MAX_LENGTH = 60
 #: The characters a label or option keeps, one home for the pattern and ``safe_text`` (D193, R-11.12).
