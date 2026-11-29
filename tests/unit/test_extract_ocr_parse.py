@@ -880,10 +880,12 @@ def test_parse_ocr_igv_label_variants_read_amount(rules: ParsingRules, line: str
     [
         pytest.param("TOYOTA 15.25", id="toyota"),
         pytest.param("IGVA 15.25", id="igva"),
+        pytest.param("PILA 10V 2.50", id="pila-10v"),
+        pytest.param("CARGADOR 1 0V 2.50", id="cargador-1-0v"),
     ],
 )
 def test_parse_ocr_igv_lookalike_words_are_not_igv(rules: ParsingRules, line: str) -> None:
-    """D223: a longer word that merely starts like the IGV label is not read as IGV."""
+    """D223, D224: a longer word, or a `10V` item, that only looks like the IGV label is not read as IGV."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
 
     assert "igv" not in fields
