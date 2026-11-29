@@ -40,8 +40,14 @@ REQUIRED = ("ruc_emisor", "tipo", "serie", "numero", "fecha_emision", "total")
 #: the corroboration step (D216).
 CARD_TOTAL = "card_total"
 
+#: The amount OCR reads on a SUB TOTAL line: a hint that becomes ``base`` only when it makes the amounts
+#: add up, and never leaves the corroboration step (D223).
+SUB_TOTAL = "sub_total"
+
 #: The field names whose values compare as amounts.
-AMOUNT_FIELDS = frozenset({"total", "base", "igv", "service_charge", "icbper", "discounts", CARD_TOTAL})
+AMOUNT_FIELDS = frozenset(
+    {"total", "base", "igv", "service_charge", "icbper", "discounts", CARD_TOTAL, SUB_TOTAL}
+)
 
 #: Confidence of a value a reader took directly from the document (R-2.6).
 FULL_CONFIDENCE = 1.0

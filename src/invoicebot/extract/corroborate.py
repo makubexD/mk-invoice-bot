@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 
-from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Reading
 from invoicebot.extract.qr_payload import DOCUMENT_TYPE_BY_SERIE_LETTER
 from invoicebot.extract.validate import CHARGE_FIELDS, check_igv_rate, check_totals, sum_amounts
 
@@ -18,16 +18,28 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     """Return ``reading`` with the fields the ticket's own numbers and serie confirm at full confidence.
 
     A confidence is never lowered, and ``reading`` itself comes back when nothing is confirmed and no
-    ``card_total`` hint was read; that hint is consumed here and never returned.
+    ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
+    ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
     """
+    reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
     fields = dict(reading.fields)
     fields.pop(CARD_TOTAL, None)
+    fields.pop(SUB_TOTAL, None)
     for name in names:
         field = fields[name]
         if field.confidence < FULL_CONFIDENCE and field.source not in CONFIRMED_BY_READER:
             fields[name] = replace(field, confidence=FULL_CONFIDENCE)
     return reading if fields == dict(reading.fields) else replace(reading, fields=fields)
+
+
+def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Reading:
+    """Return ``reading`` with a ``sub_total`` as the missing ``base`` when the trio then agrees."""
+    hint = reading.fields.get(SUB_TOTAL)
+    if hint is None or reading.value("base") is not None:
+        return reading
+    candidate = replace(reading, fields={**reading.fields, "base": replace(hint, flag=None)})
+    return candidate if _confirmed_amounts(candidate, rates) else reading
 
 
 def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str, ...]:

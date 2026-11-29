@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from invoicebot.extract.corroborate import corroborate
-from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Field, Flag, Reading
 from invoicebot.extract.parsing_rules import load_rules
 
 OCR_CONFIDENCE = 0.6
@@ -138,3 +138,45 @@ def test_parsing_rules_file_names_the_card_total_keywords() -> None:
 
     for line in ("VISA 112.80", "TARJETA 100.00", "MASTER CARD 5.00"):
         assert any(pattern.search(line) for pattern in patterns)
+
+
+def test_sub_total_becomes_the_missing_base_when_the_amounts_add_up() -> None:
+    """D223: total 100.00, igv 15.25 and sub total 84.75 give base 84.75, all three at full confidence."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("84.75")})
+
+    result = corroborate(reading, RATES)
+
+    assert SUB_TOTAL not in result.fields
+    for name, value in (("total", "100.00"), ("base", "84.75"), ("igv", "15.25")):
+        assert result.fields[name] == Field(value=value, source="ocr", confidence=FULL_CONFIDENCE)
+
+
+def test_sub_total_that_does_not_add_up_is_dropped() -> None:
+    """D223: a sub total of 90.00 does not fit total 100.00 and igv 15.25, so no base appears."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("90.00")})
+
+    result = corroborate(reading, RATES)
+
+    assert "base" not in result.fields
+    assert SUB_TOTAL not in result.fields
+    assert result.fields["total"].confidence == OCR_CONFIDENCE
+    assert result.fields["igv"].confidence == OCR_CONFIDENCE
+
+
+def test_sub_total_never_replaces_a_read_base() -> None:
+    """D223: a base that was read stays as read and the sub total hint is dropped."""
+    reading = _reading(
+        total=_ocr("100.00"), base=_ocr("84.75"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("90.00")}
+    )
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields["base"].value == "84.75"
+    assert SUB_TOTAL not in result.fields
+
+
+def test_no_sub_total_and_nothing_confirmed_returns_the_same_reading() -> None:
+    """D223: without a sub total hint and with nothing to confirm, the very same reading comes back."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("15.25"))
+
+    assert corroborate(reading, RATES) is reading
