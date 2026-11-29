@@ -26,7 +26,7 @@ from pydantic import BaseModel, ConfigDict, ValidationError
 
 from invoicebot.channels.base import AttachmentKind, Button
 from invoicebot.channels.media_limits import max_bytes_for
-from invoicebot.config.models import Extraction, MediaLimits, Routing
+from invoicebot.config.models import Extraction, MediaLimits, Profile, Routing
 from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_match_distance
 from invoicebot.extract.fields import (
     REQUIRED,
@@ -124,6 +124,11 @@ class ExtractInputs:
     owner_ruc: str
     #: Per profile id, the flows it may route to; a buyer match uses only their rules' RUCs (D225).
     flows_by_profile: Mapping[str, frozenset[str]]
+
+
+def flows_by_profile(profiles: Mapping[str, Profile]) -> dict[str, frozenset[str]]:
+    """Return each profile's flows, the ``ExtractInputs.flows_by_profile`` value (D225)."""
+    return {pid: frozenset(p.flows) for pid, p in profiles.items()}
 
 
 class _HelperResult(BaseModel):

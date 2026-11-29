@@ -26,7 +26,7 @@ from invoicebot.channels.fake import FakeChannel
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config as AppConfig
 from invoicebot.config.models import MediaMaxBytes, RoutingRule, StoreDirectory
-from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, make_extract_handler
+from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, flows_by_profile, make_extract_handler
 from invoicebot.pipeline.gaps import GapContext
 from invoicebot.pipeline.handlers import EXTRACT_STEP, MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
@@ -270,7 +270,7 @@ def read_conversation(db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_pa
                 frozenset({cfg.owner.ruc, cfg.work.ruc}),
                 cfg.routing,
                 cfg.owner.ruc,
-                {pid: frozenset(p.flows) for pid, p in cfg.profiles.items()},
+                flows_by_profile(cfg.profiles),
             ),
             GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
             helper_prefix=(),

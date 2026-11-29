@@ -31,7 +31,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.pipeline.deliver_dispatch import make_deliver_dispatch
 from invoicebot.pipeline.deliver_google import GoogleDeliverContext, make_google_deliver_handler
-from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, make_extract_handler
+from invoicebot.pipeline.extract import ROUTE_STEP, ExtractInputs, flows_by_profile, make_extract_handler
 from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
 from invoicebot.pipeline.gaps import GapContext
 from invoicebot.pipeline.handlers import EXTRACT_STEP
@@ -223,7 +223,7 @@ async def _read_photo(
             frozenset({cfg.owner.ruc, cfg.work.ruc}),
             cfg.routing,
             cfg.owner.ruc,
-            {pid: frozenset(p.flows) for pid, p in cfg.profiles.items()},
+            flows_by_profile(cfg.profiles),
         ),
         GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
         helper_prefix=(),
