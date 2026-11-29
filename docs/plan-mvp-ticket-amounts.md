@@ -1,6 +1,6 @@
 # Plan: MVP phase 9t14 · ticket-amounts
 
-Roadmap: `docs/plan-mvp.md`, new row 9t14 (D223). Branch `feat/ticket-amounts`, from `main`. One live run (step 8) on
+Roadmap: `docs/plan-mvp.md`, new row 9t14 (D223). Branch `feat/ticket-amounts`, from `main`. One live run (step 9) on
 the owner's own Telegram chat through `scripts/e2e_telegram.py`.
 
 Golden-set diagnosis, 2026-11-29 (11 pairs, per pair, field names only; scratchpad scripts, nothing in the repo):
@@ -140,7 +140,23 @@ Files: `scripts/accuracy_report.py`, `tests/unit/test_accuracy_scripts.py`.
 
 Test: `uv run pytest -q tests/unit/test_accuracy_scripts.py`
 
-## Step 8: measure, then a live check `[inline: private golden set and live run on the owner's chat]`
+## Step 8: a sum that fails flags its amounts `[inline: judgment, found by the step-9 measurement]`
+
+Files: `src/invoicebot/extract/validate.py`, `tests/unit/test_extract_validate.py`, `specs/05-open-questions.md`.
+
+Found by the first measurement run (2026-11-29): with the IGV keyword widened (step 3), one OCR pass of
+`live-70-file` reads an IGV at the configured 10% rate where the ticket's is 10.5%. `total` is flagged because
+`base + igv ≠ total`, but the IGV passes its rate check, so it was a wrong-but-sure field. D223 gains: when the totals
+check fails, `base` and `igv` read below full confidence are doubtful too, not only `total`.
+
+- `_failed_checks`: when `check_totals` fails, also add `base` and `igv` when present with confidence below
+  `FULL_CONFIDENCE` (a QR or confirmed value stays trusted). Keep `doubtful_fields`' order rules. Update the docstring.
+- Tests (docstrings `D223:`): totals fail with base and igv from OCR below full confidence → `total`, `base`, `igv`
+  doubtful; totals fail with igv at full confidence → `igv` not doubtful; totals agree → no amount doubtful.
+
+Test: `uv run pytest -q tests/unit/test_extract_validate.py tests/unit/test_extract_corroborate.py`
+
+## Step 9: measure, then a live check `[inline: private golden set and live run on the owner's chat]`
 
 Files: `specs/spikes/ticket-amounts.md`.
 
