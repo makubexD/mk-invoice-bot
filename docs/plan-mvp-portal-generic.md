@@ -396,7 +396,9 @@ Test: the spike file exists and names each site's outcome.
 ## Step 15: picks read the ARIA combobox, as the live sites need `[inline: debugging against the live DOM]`
 
 Files: `src/invoicebot/fetchers/browser/probe_values.py`, `src/invoicebot/fetchers/browser/probe_protocol.py`,
-`tests/integration/test_browser_probe_values.py`, `specs/spikes/portal-generic.md`.
+`src/invoicebot/fetchers/browser/probe_controls.py`, `src/invoicebot/fetchers/browser/field_match.py`,
+`src/invoicebot/fetchers/browser/probe_fill.py`, their tests, `specs/spikes/portal-generic.md`. (The last three were
+added at run time: the live reruns found three more causes, recorded in the spike file.)
 
 Step 14 found that La Leña and apisunat (both rc-select) stop at `unmatched_field`. Their `[role=option]` elements
 are an accessibility list that holds the option values (`01`, `03`), not the labels, and only a few at a time; the
