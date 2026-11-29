@@ -848,6 +848,8 @@ def fetch_invoice(reading: Reading, invoice_id: int) -> FetchInvoice:
         numero=numero,
         fecha=fecha,
         total=total,
+        tipo_doc_adq=reading.value("tipo_doc_adq"),
+        num_doc_adq=reading.value("num_doc_adq"),
         document_url=reading.document_url,
     )
 

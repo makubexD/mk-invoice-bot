@@ -93,6 +93,14 @@ captcha:
    in the round, after which the chain moves to the next fetcher. No answer within
    `ask_user_timeout_s` gives BR-F05 and the next fetcher. An answer after that gets BR-F19.
 
+### A portal that asks for the buyer, or serves a zipped XML (D218)
+
+A form that requires the buyer's document takes `{num_doc_adq}` in a field, and `{doc_adq_label}` for its type: map
+each SUNAT document type to the site's option text in `doc_adq_labels: { "6": "RUC", "1": "DNI" }`, as `tipo_labels`
+does for the tipo (`config/portals/apisunat.yaml`). An invoice without a buyer, or with a type the map lacks, fails
+that portal's fetch as a technical failure. An XML download that comes as a zip needs no setting: the helper opens
+it, takes its one `.xml` entry within the XML size limit and the zip limits, and rejects anything else.
+
 ## 3. Install or replace the Excel template (D86, R-7.10)
 
 Use this for a gap issue of kind `TEMPLATE_INVALID`, or when the reimbursement form changes. The template is the

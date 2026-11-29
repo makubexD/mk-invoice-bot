@@ -1,6 +1,25 @@
 url: "http://comprobantes.ddns.net/webcomprobantes/formularios/frmAutentificacionEstandar.aspx"
 adapter: generic_form
-captcha: image
+captcha:
+  image: "img[src*='CaptchaImage.axd']"
+  input: "#bodyContentPlace_txtCaptcha"
+  solver: [user]
 allow_http: true  # D76: this site has no https
-status: todo  # fields, submit and downloads are added when the adapter is built (S10.2)
-notes: "Asks: emisor, serie, correlativo, tipo, fecha, monto and an image captcha. Plain http, allowed for this host only (D76)."
+status: active
+# The site's own name for each SUNAT tipo, shown in its tipo dropdown.
+tipo_labels: { "01": "FACTURA ELECTRONICA", "03": "BOLETA DE VENTA" }
+fields:
+  # The emisor dropdown has one option.
+  "#bodyContentPlace_cboEmisor": { select: "La Lucha Partners" }
+  "#bodyContentPlace_txtSerie": "{serie}"
+  "#bodyContentPlace_txtCorrelativo": "{numero}"
+  "#bodyContentPlace_cboTipoDoc": { select: "{tipo_label}" }
+  "#bodyContentPlace_txtFecha": "{fecha:%Y-%m-%d}"
+  "#bodyContentPlace_txtMonto": "{total:.2f}"
+submit: "#bodyContentPlace_btnBuscar"
+# Not yet seen on a real result page, as with PEBSA: a fresh ticket confirms or fixes them.
+downloads:
+  pdf: "a:has-text('PDF'), input[value*='PDF']"
+  xml: "a:has-text('XML'), input[value*='XML']"
+not_found: "td:has-text('No hay registros')"
+notes: "specs/spikes/portal-activate.md, 2026-11-28: PEBSA's software with bodyContentPlace_ ids; the captcha was read and accepted; an older ticket gave 'No hay registros' (the portal lacks it, as with PEBSA). Downloads unverified until a fresh ticket. Plain http, allowed for this host only (D76)."

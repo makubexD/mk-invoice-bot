@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import asyncio
 import hashlib
+import io
+import zipfile
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -29,6 +31,19 @@ from invoicebot.fetchers.browser.form import fill_and_download, render_fields
 PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
 XML_BYTES = b"<invoice><id>F001-123</id></invoice>\n"
 LARGE_XML_BYTES = b"x" * (3 * 1024 * 1024)
+#: Not a zip past its magic, so the helper must reject it (D218).
+BAD_ZIP_BYTES = b"PK\x03\x04 not really a zip"
+
+
+def _zipped(name: str, body: bytes) -> bytes:
+    """A zip holding one entry, as apisunat serves its XML (D218)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        archive.writestr(name, body)
+    return buffer.getvalue()
+
+
+ZIPPED_XML_BYTES = _zipped("F001-123.XML", XML_BYTES)
 MAX_BYTES = MediaMaxBytes(
     image=10 * 1024 * 1024,
     pdf=1024 * 1024,
@@ -41,6 +56,8 @@ _RESULTS = {
     "no_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a>',
     "not_found": '<div id="nf">No encontrado</div>',
     "large_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>',
+    "zipped_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.zip">XML</a>',
+    "bad_zip": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.zip">XML</a>',
     # The XML control first fires a stray PDF download, as La Leña's doubled PDF event does.
     "stray_pdf": (
         '<a id="pdf" href="/files/doc.pdf">PDF</a>'
@@ -224,6 +241,10 @@ async def _fulfill(route: Route, mode: str) -> None:
         body = LARGE_XML_BYTES if mode == "large_xml" else XML_BYTES
         await _serve_bytes(route, body, "doc.xml", "application/xml")
         return
+    if path == "/files/doc.zip":
+        body = ZIPPED_XML_BYTES if mode == "zipped_xml" else BAD_ZIP_BYTES
+        await _serve_bytes(route, body, "doc.zip", "application/zip")
+        return
     await route.fulfill(status=404, body=b"not found")
 
 
@@ -354,3 +375,28 @@ def test_render_fields_rejects_attribute_access() -> None:
 
     with pytest.raises(ValueError, match=r"\{fecha\.year\}"):
         render_fields(portal, _invoice())
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_zipped_xml_download_is_saved_unpacked(page: Page, tmp_path: Path) -> None:
+    """D218: an XML served inside a zip is saved as the XML, with the XML's size and SHA-256."""
+    await _serve(page, "zipped_xml")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    xml = result.files[1]
+    assert (xml.kind, xml.path.read_bytes()) == ("xml", XML_BYTES)
+    assert (xml.size, xml.sha256) == (len(XML_BYTES), hashlib.sha256(XML_BYTES).hexdigest())
+    assert sorted(path.name for path in await asyncio.to_thread(_files_in, tmp_path)) == ["pdf", "xml"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_bad_zip_download_is_technical(page: Page, tmp_path: Path) -> None:
+    """D218: a zipped XML download that is not a valid zip is technical and leaves no files."""
+    await _serve(page, "bad_zip")
+
+    result = await fill_and_download(page, _portal(), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert await asyncio.to_thread(_files_in, tmp_path) == []
