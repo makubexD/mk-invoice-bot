@@ -490,3 +490,32 @@ async def test_unquoted_upload_asks_which_invoice(
     assert await _invoice_jobs(db_pool, first) == []
     assert await _invoice_jobs(db_pool, second) == []
     assert list(inbox_dir(tmp_path).iterdir()) == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("name", [None, "photo.png"])
+async def test_text_over_the_cap_is_refused_and_writes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    test_database_url: str,
+    tmp_path: Path,
+    name: str | None,
+) -> None:
+    """R-1.9, D220: a text over 4096 characters is refused before any inbox file or row is written."""
+    profile_id = _profile_id()
+    cfg = _config(profile_id)
+
+    with pytest.raises(RehearseError, match="4096-character cap"):
+        await rehearse_send(
+            tmp_path,
+            test_database_url,
+            cfg,
+            intake_settings(cfg),
+            RehearseSend(text="x" * 4097, name=name),
+            io.BytesIO(b"photo bytes"),
+        )
+
+    assert not inbox_dir(tmp_path).exists()
+    invoices, jobs, outbox = await _rows(db_pool, profile_id)
+    assert invoices == []
+    assert jobs == []
+    assert outbox == []

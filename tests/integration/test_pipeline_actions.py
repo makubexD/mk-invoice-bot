@@ -1208,10 +1208,13 @@ async def test_value_press_on_a_parked_invoice_confirms_the_stored_value(
         invoice = await _invoice_row(conn, invoice_id)
         flow_data = await load_flow_data(conn, invoice_id)
         texts = await _texts(conn, profile_id)
+        reading = await load_reading(conn, invoice_id)
 
     assert invoice == (CONFIRMING, "BR-R04")
     assert "editing" not in flow_data
     assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
+    assert reading is not None
+    assert reading.fields["total"].source == "user"
 
 
 async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(
@@ -1235,6 +1238,27 @@ async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(
     assert reading is not None
     assert reading.fields["total"].value == "12.00"
     assert reading.fields["total"].source == "user"
+
+
+async def test_value_press_on_a_parked_invoice_with_an_invalid_value_keeps_the_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: an offered value that fails validation stays parked and pinned, with the edit error."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["not-a-total"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert "editing" in flow_data
+    assert texts == [(None, EDIT_INVALID.format(line="not-a-total"))]
 
 
 async def test_value_press_on_a_parked_invoice_with_no_pin_is_stale(
