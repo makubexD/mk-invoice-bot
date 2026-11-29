@@ -163,7 +163,7 @@ async def _read_target(deps: ProbeDeps, job: Job, queued: portal_probes.PortalPr
     """Return what the probe needs, or None when the probe can no longer run (D193)."""
     async with deps.pool.connection() as conn:
         head = await load_invoice_head(conn, job.invoice_id)
-        url = await taught_links.approved_url(conn, queued.ruc_emisor, queued.link_version)
+        url = await taught_links.probe_url(conn, queued.ruc_emisor, queued.link_version)
         reading = await load_reading(conn, job.invoice_id)
         flow_name = await load_flow(conn, job.invoice_id)
     flow = None if flow_name is None else deps.cfg.flows.get(flow_name)

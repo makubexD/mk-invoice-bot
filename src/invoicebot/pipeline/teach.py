@@ -136,6 +136,7 @@ async def teach(
     proposed = await taught_links.propose(conn, ruc_emisor, url, ctx.sender.profile_id)
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
     if proposed is not None:
+        await _start_probe(conn, ruc_emisor, proposed)
         await queue_admin_alert(
             conn,
             ctx.profiles,
@@ -143,6 +144,18 @@ async def teach(
             _owner_text(ctx, razon_social, ruc_emisor, url),
             buttons=_decision_buttons(ruc_emisor, proposed),
         )
+
+
+async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:
+    """Probe the proposed link at once on the issuer's newest waiting invoice, if any (D219).
+
+    A new version replaces the earlier probe row. The caller owns the transaction.
+    """
+    invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
+    if invoice_id is None:
+        return
+    await portal_probes.start(conn, ruc_emisor, version, invoice_id)
+    await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)
 
 
 async def dont_know_reply(
@@ -219,7 +232,9 @@ async def _apply_decision(
 
     Rejection releases the gap's held issue. Approval records the hint, then starts the
     probe on the issuer's newest waiting invoice (BR-S06_approved_probe), or, with none,
-    releases the issue (BR-S06_approved). The caller owns the transaction.
+    releases the issue (BR-S06_approved). A probe already at the link's version (started by
+    :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
+    end releases the issue. The caller owns the transaction.
     """
     ruc_emisor = link.ruc_emisor
     if not approved:
@@ -229,6 +244,9 @@ async def _apply_decision(
     invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
+        return RULE_APPROVED
+    probe = await portal_probes.get(conn, ruc_emisor)
+    if probe is not None and probe.link_version == link.version:
         return RULE_APPROVED
     await portal_probes.start(conn, ruc_emisor, link.version, invoice_id)
     await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)

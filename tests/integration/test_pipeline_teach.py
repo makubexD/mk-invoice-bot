@@ -1357,3 +1357,68 @@ async def test_dont_know_releases_the_issuers_issue(
 
     assert handled is True
     assert held is False
+
+
+async def test_teach_with_a_waiting_invoice_starts_the_probe_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: teaching a link with a waiting invoice queues the probe row and one job."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert (probe.state, probe.link_version, probe.invoice_id) == ("queued", 1, invoice_id)
+
+
+async def test_teach_without_a_waiting_invoice_starts_no_probe(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: teaching a link with no waiting invoice queues no probe and no job."""
+    async with db_pool.connection() as conn:
+        await _waiting_invoice(conn, DONE)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == []
+    assert probe is None
+
+
+async def test_approve_after_the_at_once_probe_starts_no_second_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] after the at-once probe queues no second job and answers BR-S06_approved."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        admin_rows = await _outbox(conn, ADMIN)
+
+    expected = MESSAGES["BR-S06_approved"].format(ruc_emisor=ISSUER_RUC)
+    assert jobs == [invoice_id]
+    assert admin_rows[-1:] == [(expected, "BR-S06_approved", [])]
+
+
+async def test_approve_with_no_probe_at_that_version_starts_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] with a probe row at an older version starts a probe at the approved version."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await _propose_and_hold(conn)
+        await portal_probes.start(conn, ISSUER_RUC, 0, invoice_id)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+        admin_rows = await _outbox(conn, ADMIN)
+
+    expected = MESSAGES["BR-S06_approved_probe"].format(ruc_emisor=ISSUER_RUC)
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert probe.link_version == 1
+    assert admin_rows == [(expected, "BR-S06_approved_probe", [])]

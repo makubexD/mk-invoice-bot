@@ -535,7 +535,7 @@ async def test_prober_exception_ends_the_probe_and_leaves_the_invoice_waiting(
 async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """D193, R-11.4: a link no longer approved ends the probe as technical and releases the issue."""
+    """D193, D219: a rejected link ends the probe as technical, files nothing, releases the issue."""
     invoice_id = await _world(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE taught_links SET state = 'rejected'")
@@ -549,6 +549,22 @@ async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
     assert probe is not None
     assert (probe.state, probe.outcome) == ("done", "technical")
     assert prober.urls == []
+
+
+async def test_probe_runs_while_the_link_is_still_proposed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a probe started at once on a link still `proposed` runs."""
+    invoice_id = await _world(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE taught_links SET state = 'proposed', approved_at = NULL")
+    prober = FakeProber()
+    await _handler(db_pool, prober, tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert prober.urls == [LINK_URL]
+    assert probe is not None
+    assert (probe.state, probe.outcome) == ("done", "ok")
 
 
 async def test_probe_uses_the_approved_link_without_a_session(
