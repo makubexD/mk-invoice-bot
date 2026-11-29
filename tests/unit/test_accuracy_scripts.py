@@ -17,6 +17,7 @@ from test_extract_ubl import FULL_FIELDS, _invoice_xml
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.accuracy import EXPECTED_FIELDS, Expected, Summary, load_expected
+from invoicebot.extract.buyer_match import neighbour_rucs
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -296,3 +297,51 @@ def test_a_bad_own_ruc_is_an_argparse_error(tmp_path: Path) -> None:
     """D222: an --own-ruc that is not 11 digits exits with an argparse error."""
     with pytest.raises(SystemExit):
         accuracy_report.main(["--set", str(tmp_path), "--own-ruc", "123"])
+
+
+BUYER_RUC = "20123456789"
+BUYER_NAME = "PERSONA DE EJEMPLO"
+READ_BUYER_RUC = "".join(str((int(c) + 1) % 10) for c in BUYER_RUC[:1]) + BUYER_RUC[1:]
+
+
+def _buyer_hint_reading() -> Reading:
+    """Return a reading with the unchecked buyer RUC one digit off and the buyer name hint."""
+    return _reading(
+        serie=("F001", SURE),
+        num_doc_adq_unchecked=(READ_BUYER_RUC, 0.9),
+        nombre_adq=(BUYER_NAME, 0.8),
+    )
+
+
+def test_as_stored_infers_the_owner_as_the_buyer_from_the_hints() -> None:
+    """D223: a buyer RUC one digit off the owner's, named as in the padrón, becomes the owner's RUC."""
+    stored = accuracy_report.as_stored(
+        _buyer_hint_reading(), {BUYER_RUC: BUYER_NAME}, frozenset({BUYER_RUC}), BUYER_RUC
+    )
+
+    assert stored is not None
+    assert stored.value("num_doc_adq") == BUYER_RUC
+    assert stored.fields["num_doc_adq"].flag == "inferred"
+    assert set(stored.fields) == {"serie", "num_doc_adq", "tipo_doc_adq"}
+
+
+def test_as_stored_without_an_owner_ruc_infers_no_buyer() -> None:
+    """D223: with no owner RUC given the buyer is not matched and the hints are dropped."""
+    stored = accuracy_report.as_stored(
+        _buyer_hint_reading(), {BUYER_RUC: BUYER_NAME}, frozenset({BUYER_RUC}), None
+    )
+
+    assert stored is not None
+    assert stored.value("num_doc_adq") is None
+    assert set(stored.fields) == {"serie"}
+
+
+def test_as_stored_a_neighbour_named_as_well_as_the_owner_is_not_padron_sourced() -> None:
+    """D223: a valid RUC one digit off the read value, named like the owner, takes the margin away."""
+    neighbour = next(ruc for ruc in neighbour_rucs(READ_BUYER_RUC, 1) if ruc != BUYER_RUC)
+    padron = {BUYER_RUC: BUYER_NAME, neighbour: BUYER_NAME}
+
+    stored = accuracy_report.as_stored(_buyer_hint_reading(), padron, frozenset({BUYER_RUC}), BUYER_RUC)
+
+    assert stored is not None
+    assert stored.fields["num_doc_adq"].source == "ocr"

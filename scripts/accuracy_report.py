@@ -11,7 +11,9 @@ counts, field names and the verdict only: no field value, RUC or file name is ev
 (R-9.16, D54).
 
 ``--own-ruc RUC`` (repeatable) gives our own RUCs: an own RUC read as the issuer becomes the buyer first,
-as in the pipeline (D222). A report with any wrong-but-sure field prints ``pass: no`` (D222).
+as in the pipeline (D222). The first one given is the owner's: a buyer RUC read up to three digits off
+it, with a buyer name that matches its padrón name, becomes the buyer (D223).
+A report with any wrong-but-sure field prints ``pass: no`` (D222).
 
 ``--padron FILE`` is a private YAML mapping of RUC to razón social, kept beside the golden set:
 each reading then goes through ``with_padron`` as the pipeline does (D216). Every reading then loses
@@ -37,7 +39,8 @@ from invoicebot.channels.base import AttachmentKind
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.accuracy import Expected, Score, Summary, load_expected, score, summarize
-from invoicebot.extract.fields import Reading, reading_from_json, without_hints
+from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs, own_match_distance
+from invoicebot.extract.fields import UNCHECKED_BUYER_RUC, Reading, reading_from_json, without_hints
 from invoicebot.extract.merge import same_value
 from invoicebot.extract.padron import with_padron
 from invoicebot.extract.parties import with_own_buyer
@@ -179,18 +182,41 @@ def apply_padron(reading: Reading | None, padron: Mapping[str, str]) -> Reading 
     return with_padron(reading, None if ruc is None else padron.get(ruc))
 
 
-def as_stored(
-    reading: Reading | None, padron: Mapping[str, str] | None, own_rucs: frozenset[str] = frozenset()
-) -> Reading | None:
-    """Return ``reading`` as the pipeline stores it, in its order (D216, D222).
+def _with_buyer_match(
+    reading: Reading, padron: Mapping[str, str], own_rucs: frozenset[str], owner_ruc: str
+) -> Reading:
+    """Return ``reading`` with its buyer matched to an own RUC of the private padrón (D223).
 
-    Our own RUC read as the issuer moves to the buyer, then the padrón lookup, if given, then no OCR hints.
+    Mirrors ``pipeline.extract._with_buyer_match`` over the private padrón mapping. That file
+    holds few neighbours of the owner's RUC, so the name-margin check is looser than live.
+    """
+    names_by_ruc = {ruc: padron[ruc] for ruc in sorted(own_rucs) if ruc in padron}
+    neighbours: dict[str, str] = {}
+    distance = own_match_distance(reading, owner_ruc)
+    if distance is not None:
+        hint = reading.fields[UNCHECKED_BUYER_RUC].value
+        neighbours = {ruc: padron[ruc] for ruc in neighbour_rucs(hint, distance) if ruc in padron}
+    return match_buyer(reading, names_by_ruc, owner_ruc, neighbours)
+
+
+def as_stored(
+    reading: Reading | None,
+    padron: Mapping[str, str] | None,
+    own_rucs: frozenset[str] = frozenset(),
+    owner_ruc: str | None = None,
+) -> Reading | None:
+    """Return ``reading`` as the pipeline stores it, in its order (D216, D222, D223).
+
+    Our own RUC read as the issuer moves to the buyer, then the padrón lookup, if given, then the
+    buyer match against the own RUCs found in the padrón (only with ``owner_ruc``), then no OCR hints.
     """
     if reading is None:
         return None
     reading = with_own_buyer(reading, own_rucs)
     if padron is not None:
         reading = apply_padron(reading, padron)
+        if reading is not None and owner_ruc is not None and UNCHECKED_BUYER_RUC in reading.fields:
+            reading = _with_buyer_match(reading, padron, own_rucs, owner_ruc)
     return None if reading is None else without_hints(reading)
 
 
@@ -222,6 +248,7 @@ def build_report(
     today: date,
     padron: Mapping[str, str] | None = None,
     own_rucs: frozenset[str] = frozenset(),
+    owner_ruc: str | None = None,
 ) -> Report:
     """Score every pair in ``set_dir`` and return the set's aggregate report (R-2.9)."""
     pairs = _pairs(set_dir)
@@ -230,7 +257,7 @@ def build_report(
     revisa = Revisa()
     for pair in pairs:
         expected = load_expected(pair.expected)
-        reading = as_stored(_read_media(pair, cfg), padron, own_rucs)
+        reading = as_stored(_read_media(pair, cfg), padron, own_rucs, owner_ruc)
         revisa = revisa.plus(revisa_counts(reading, expected, cfg, today))
         scores.append(score(reading, expected))
         for name, (right, total) in _field_hits(reading, expected).items():
@@ -325,7 +352,10 @@ def _parser() -> argparse.ArgumentParser:
         type=_own_ruc,
         action="append",
         default=[],
-        help="one of our own RUCs (11 digits, repeatable); read as the issuer it becomes the buyer (D222)",
+        help=(
+            "one of our own RUCs (11 digits, repeatable); read as the issuer it becomes the buyer (D222); "
+            "the first is the owner's, for the buyer match (D223)"
+        ),
     )
     parser.add_argument(
         "--write",
@@ -351,7 +381,14 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)  # a fixed message that echoes no value
         return 1
     try:
-        report = build_report(args.set, load_config(CONFIG_PATH), today, padron, frozenset(args.own_ruc))
+        report = build_report(
+            args.set,
+            load_config(CONFIG_PATH),
+            today,
+            padron,
+            frozenset(args.own_ruc),
+            args.own_ruc[0] if args.own_ruc else None,
+        )
     except subprocess.SubprocessError:
         print("error: the extract helper failed for one pair", file=sys.stderr)
         return 1
