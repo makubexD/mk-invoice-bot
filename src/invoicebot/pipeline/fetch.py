@@ -57,6 +57,7 @@ from invoicebot.fetchers.chain import (
     retry_delay,
     technical_retry_delay,
 )
+from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
@@ -101,7 +102,7 @@ from invoicebot.rules.messages_es import (
     fields_desc,
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import captchas, taught_links
+from invoicebot.store import captchas, learned_portals, taught_links
 from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
@@ -536,12 +537,31 @@ async def _record_found(
             ),
         )
     await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
+    await _prove_learned_entry(conn, result.portal_key)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
     repo = inputs.cfg.gaps.github.repo
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
+
+
+async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | None) -> None:
+    """Move the learned entry a found fetch ran through from ``trial`` to ``worked`` (D219).
+
+    An entry in any other state keeps it, and a directory entry has no learned row. The
+    caller owns the transaction.
+    """
+    if portal_key is None or not portal_key.startswith(LEARNED_KEY_PREFIX):
+        return
+    ruc_emisor = portal_key.removeprefix(LEARNED_KEY_PREFIX)
+    if not ruc_emisor.isdecimal():
+        return
+    row = await learned_portals.get(conn, int(ruc_emisor))
+    if row is not None:
+        await learned_portals.set_state(
+            conn, row.ruc_emisor, row.link_version, (learned_portals.TRIAL,), learned_portals.WORKED
+        )
 
 
 async def _record_wait(

@@ -61,6 +61,7 @@ from invoicebot.rules.messages_es import (
     when_desc,
 )
 from invoicebot.states import StateMoved
+from invoicebot.store import learned_portals
 from invoicebot.store.fetch_attempts import record_attempt
 from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
 
@@ -485,6 +486,7 @@ async def _clean_gap_state(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -
         await conn.execute("DELETE FROM invoice_gaps")
         await conn.execute("DELETE FROM gaps")
         await conn.execute("DELETE FROM taught_links")
+        await conn.execute("DELETE FROM learned_portals")
     yield
 
 
@@ -2166,3 +2168,63 @@ async def test_first_technical_retry_posts_the_summary_and_schedules_the_retry(
     assert [rule_id for _text, rule_id in outbox] == [SUMMARY_RULE]
     assert outbox[0][0].endswith(SUMMARY_MOVING_QUIET)
     assert len(jobs) == 1
+
+
+class KeyedFetcher(FakeFetcher):
+    """An ok fetcher that reports the portal key it ran through."""
+
+    def __init__(self, portal_key: str) -> None:
+        super().__init__(FetchReason.OK)
+        self.portal_key = portal_key
+
+    async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
+        result = await super().fetch(invoice, out_dir)
+        return FetchResult(result.reason, result.files, self.portal_key)
+
+
+async def _save_learned(conn: AsyncConnection[Any], state: str) -> None:
+    """Save a learned entry for STORE_RUC at link version 1 in ``state``."""
+    entry = Portal(key=f"learned-{STORE_RUC}", adapter="generic_form", status="active")
+    await learned_portals.save(conn, int(STORE_RUC), 1, entry, state)
+
+
+async def _learned_state(conn: AsyncConnection[Any]) -> str | None:
+    """Return the learned entry's state for STORE_RUC, or None without a row."""
+    row = await learned_portals.get(conn, int(STORE_RUC))
+    return None if row is None else row.state
+
+
+@pytest.mark.parametrize(
+    ("start", "expected"),
+    [
+        (learned_portals.TRIAL, learned_portals.WORKED),
+        (learned_portals.APPROVED, learned_portals.APPROVED),
+    ],
+)
+async def test_found_through_a_learned_entry_proves_a_trial_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, start: str, expected: str
+) -> None:
+    """D219: a found fetch through the learned entry makes a trial row worked and keeps an approved one."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    async with db_pool.connection() as conn:
+        await _save_learned(conn, start)
+
+    await _run(db_pool, KeyedFetcher(f"learned-{STORE_RUC}"), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        assert await _learned_state(conn) == expected
+        assert (await _invoice(conn, invoice_id))[0] == "DELIVERING"
+
+
+async def test_found_through_a_directory_entry_leaves_the_learned_row(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a found fetch through a directory entry touches no learned row."""
+    invoice_id = await _fetching_invoice(db_pool, f"fetch-{uuid4().hex}")
+    async with db_pool.connection() as conn:
+        await _save_learned(conn, learned_portals.TRIAL)
+
+    await _run(db_pool, FakeFetcher(FetchReason.OK), invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        assert await _learned_state(conn) == learned_portals.TRIAL
