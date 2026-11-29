@@ -11,16 +11,17 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
+from typing import Any, cast
 from urllib.parse import urlsplit
 
 import pytest
 import pytest_asyncio
-from playwright.async_api import Browser, Page, Request, Route, async_playwright
+from playwright.async_api import Browser, Page, Request, Route, WebSocketRoute, async_playwright
 
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser import probe_form
-from invoicebot.fetchers.browser.probe_fill import probe
+from invoicebot.fetchers.browser.probe_fill import _WEBSOCKET, _guard, probe
 from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport, ProbeRequest
 
 _PORTAL = "https://portal.example.test"
@@ -466,3 +467,109 @@ async def test_a_pdf_over_the_limit_is_technical_and_leaves_no_file(page: Page, 
     assert not any(True for _ in os.scandir(tmp_path))
     assert len(seen.posts()) == 1
     _clean(report)
+
+
+_APPROVED = "comprobantes.facturactiva.com"
+
+
+class _FakeContext:
+    """Captures the handlers the guard registers on the context."""
+
+    def __init__(self) -> None:
+        self.handlers: dict[str, Any] = {}
+
+    async def route(self, pattern: str, handler: Any) -> None:
+        self.handlers["http"] = handler
+
+    async def route_web_socket(self, pattern: str, handler: Any) -> None:
+        self.handlers["ws"] = handler
+
+
+class _FakePage:
+    def __init__(self) -> None:
+        self.context = _FakeContext()
+
+
+@dataclass
+class _FakeRequest:
+    url: str
+    method: str
+
+
+@dataclass
+class _FakeRoute:
+    request: _FakeRequest
+    calls: list[str] = field(default_factory=list)
+
+    async def fallback(self) -> None:
+        self.calls.append("fallback")
+
+    async def abort(self) -> None:
+        self.calls.append("abort")
+
+
+@dataclass
+class _FakeSocket:
+    url: str
+    calls: list[str] = field(default_factory=list)
+
+    def connect_to_server(self) -> None:
+        self.calls.append("connect")
+
+    async def close(self) -> None:
+        self.calls.append("close")
+
+
+async def _guarded() -> tuple[_FakeContext, list[str]]:
+    page = _FakePage()
+    blocked: list[str] = []
+    await _guard(cast("Page", page), _APPROVED, blocked)
+    return page.context, blocked
+
+
+async def _send(context: _FakeContext, url: str, method: str = "GET") -> _FakeRoute:
+    route = _FakeRoute(_FakeRequest(url, method))
+    await context.handlers["http"](cast("Route", route))
+    return route
+
+
+async def _connect(context: _FakeContext, url: str) -> _FakeSocket:
+    socket = _FakeSocket(url)
+    await context.handlers["ws"](cast("WebSocketRoute", socket))
+    return socket
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d193_d221_a_sibling_host_of_the_same_site_is_let_through() -> None:
+    """D193, D221: a request to another host of the taught host's site falls back, not blocked."""
+    context, blocked = await _guarded()
+
+    route = await _send(context, "https://api.terceros.facturactiva.com/x")
+
+    assert route.calls == ["fallback"]
+    assert blocked == []
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d193_d221_a_lookalike_host_is_aborted_and_noted_by_method() -> None:
+    """D193, D221: a request to a lookalike host is aborted and only its method is noted."""
+    context, blocked = await _guarded()
+
+    route = await _send(context, "https://evil-facturactiva.com/x", "POST")
+
+    assert route.calls == ["abort"]
+    assert blocked == ["POST"]
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d193_d221_websockets_follow_the_same_site_rule() -> None:
+    """D193, D221: a WebSocket to the same site connects, one to another site is closed and noted."""
+    context, blocked = await _guarded()
+
+    same = await _connect(context, "wss://api.terceros.facturactiva.com/s")
+    assert same.calls == ["connect"]
+    assert blocked == []
+
+    other = await _connect(context, "wss://other.example/s")
+    assert other.calls == ["close"]
+    assert blocked == [_WEBSOCKET]
