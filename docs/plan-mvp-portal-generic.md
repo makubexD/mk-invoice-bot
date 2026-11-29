@@ -422,3 +422,32 @@ Tests (docstrings start with `D219`):
 | the existing role=option and MUI pick tests                                    | pass unchanged                                                      |
 
 Test: `uv run pytest -q tests/integration/test_browser_probe_values.py tests/unit/test_portal_draft.py`.
+
+## Step 16: the probe learns a read-only date picker `[inline: debugging against the live DOM]`
+
+Files: `src/invoicebot/fetchers/browser/probe_values.py`, `src/invoicebot/fetchers/browser/probe_protocol.py`,
+`src/invoicebot/fetchers/portal_draft.py`, `tests/integration/test_browser_probe_values.py`,
+`tests/unit/test_portal_draft.py`, `specs/spikes/portal-generic.md`.
+
+La Leña's `#fecha` is a `readonly` Ant date picker (step 15's spike notes); typing into it times out and the probe ends
+`no_download`. Its hand-written file uses `calendar: {cell: ".ant-picker-dropdown td[title='{fecha:%Y-%m-%d}']", prev:
+".ant-picker-dropdown .ant-picker-header-prev-btn"}`, which `form.py` `_calendar` already performs.
+
+- A `fecha` text field that is `readonly`: click it; when a visible calendar shows day cells whose `title` is an ISO
+  date, plan a calendar fill: step back with the visible prev-month button until the invoice's cell shows, then click
+  it. Reuse `form.py`'s `_calendar` logic (extract a shared function if it is private). Learn the two selectors as
+  templates that `ProbedField` carries, validated by a strict pattern (R-11.12), and `draft_portal` writes a
+  `CalendarField`. A read-only date with no such calendar stays `unmatched_field` as today.
+- Rerun the step-14 script (`live_probe.py` in the scratchpad pattern: probe, `draft_portal`, then `PortalFetcher`
+  with the learned entry) on La Leña; record the result in the spike file.
+
+Tests (docstrings start with `D219`):
+
+| case                                                            | expected                                                   |
+| --------------------------------------------------------------- | ---------------------------------------------------------- |
+| a read-only date with an Ant-like calendar (`td[title]` + prev) | the invoice's day clicked; field carries the two templates |
+| the same, invoice a month back                                  | prev clicked once, then the day                            |
+| a read-only date with no calendar                               | `unmatched_field` naming it                                |
+| `draft_portal` with a calendar field                            | a `CalendarField` with the two templates                   |
+
+Test: `uv run pytest -q tests/integration/test_browser_probe_values.py tests/unit/test_portal_draft.py`.
