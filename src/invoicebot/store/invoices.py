@@ -285,11 +285,12 @@ async def _read_state(conn: AsyncConnection[Any], invoice_id: int) -> str | None
 
 
 async def file_holder(conn: AsyncConnection[Any], invoice_id: int, profile_id: str) -> Duplicate | None:
-    """Return the oldest other invoice of profile_id that holds a photo or PDF of invoice_id (BR-E04, D222).
+    """Return the oldest older invoice of profile_id that holds a photo or PDF of invoice_id (BR-E04, D222).
 
     The same bytes (equal ``sha256``) are the same document whatever number was read
     from them. A ``FAILED`` or ``CANCELLED`` holder does not count, and neither does an
-    XML or spreadsheet. Does not commit.
+    XML or spreadsheet. Only an older invoice holds the file, so a resend still in flight
+    never cancels the invoice it repeats. Does not commit.
     """
     cur = await conn.execute(
         """
@@ -300,7 +301,7 @@ async def file_holder(conn: AsyncConnection[Any], invoice_id: int, profile_id: s
                        AND mine.invoice_id = %s
                        AND mine.kind IN ('photo', 'pdf')
         WHERE i.profile_id = %s
-          AND i.id <> %s
+          AND i.id < %s
           AND i.state NOT IN (%s, %s)
         ORDER BY i.created_at, i.id
         LIMIT 1

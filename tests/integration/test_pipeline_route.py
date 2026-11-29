@@ -1577,6 +1577,25 @@ async def test_same_photo_under_another_numero_is_a_duplicate(
     assert f"(#{first})" in texts[0]
 
 
+async def test_a_younger_resend_in_flight_does_not_cancel_the_older_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D222, BR-E04: A routes while B, a younger invoice with A's photo, still waits in ROUTING."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    sha = uuid4().hex
+    first = await _routing_invoice(db_pool, profile_id, _reading(today))
+    await _attach(db_pool, first, "photo", sha)
+    second = await _routing_invoice(db_pool, profile_id, _reading(today))
+    await _attach(db_pool, second, "photo", sha)
+    await _run(db_pool, cfg, first)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, first)
+    assert row[0] != "CANCELLED"
+
+
 async def test_same_photo_of_a_cancelled_invoice_is_not_a_duplicate(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
