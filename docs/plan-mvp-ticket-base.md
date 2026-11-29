@@ -30,10 +30,8 @@ alone, the sharp-photo review leftovers.
 2026-11-29; extends D223). The service-charge keyword also takes `RC` and `R.CONS` (with an optional `DL 25988`), the
 labels restaurants print for the recargo al consumo. The base or IGV derived from the other two (D223) also works when a
 service charge, ICBPER or discount is read: `base = total − igv − charges + discounts` (and so for `igv`), at the lowest
-confidence of the fields it came from, still fitting a rate to the cent. The D198 retries also run, within the same
-budget, while `base` or `igv` is still missing once the passes so far are corroborated. The IGV keyword no longer takes
-`0` for `G`, so `10V` is not an IGV line (amends D223). A derived amount never counts as confirming the trio it came
-from. Every amount field has a Spanish name in the replies.
+confidence of the fields it came from, still fitting a rate to the cent. The D198 retries also run, within the same budget, while the amounts are half read: one of `base` and `igv` is there and the other still missing once the passes so far are corroborated. A ticket with neither keeps today's retries. The IGV keyword no longer takes
+`0` for `G`, so `10V` is not an IGV line (amends D223). Every amount field has a Spanish name in the replies.
 
 ## Step 1: D224, roadmap row, spike correction `[inline: spec text]`
 
@@ -85,12 +83,14 @@ Test: `uv run pytest -q tests/unit/test_extract_corroborate.py`
 
 Files: `src/invoicebot/extract/__main__.py`, `tests/unit/test_helper.py`.
 
-- `_needs_retry` also returns `True` when the corroborated `judged` reading has no `base` or no `igv`, a derived one
-  counting as present. Name the pair in a module constant (`RETRY_AMOUNTS = ("base", "igv")`) with a one-line comment
+- `_needs_retry` also returns `True` when the corroborated `judged` reading has exactly one of `base` and `igv` (a
+  derived one counting as present, so a derivable pair is whole). With neither, nothing changes: 15 existing tests
+  hold only the required fields and keep their meaning. Name the pair in a module constant (`RETRY_AMOUNTS = ("base", "igv")`) with a one-line comment
   citing D224. `_missing_count` and `_doubtful_count` do not change. Update `_needs_retry`'s docstring.
 - Tests (docstrings `D224:`), next to the existing `_needs_retry` tests in `test_helper.py`, built the same way:
   - every required field sure, total and igv read, no base, total minus igv off every rate → `True`;
   - the same with base read and the trio agreeing → `False`;
+  - every required field sure, no base and no igv → `False`;
   - every required field sure, QR total and igv that derive a base at a rate → `False`.
 
 Test: `uv run pytest -q tests/unit/test_helper.py`
@@ -118,12 +118,9 @@ Test: `uv run pytest -q tests/unit/test_extract_ocr_parse.py tests/unit/test_ext
 
 ## Step 7: a derived amount confirms nothing `[worker:low]`
 
-Files: `src/invoicebot/extract/corroborate.py`, `tests/unit/test_extract_corroborate.py`.
-
-- `_confirmed_amounts` returns `()` when any of `total`, `base`, `igv` has `flag == "inferred"`. One line in its
-  docstring.
-- Test (docstring `D224:`): total 110.00 (ocr 0.9) and base 100.00 (ocr 0.7) corroborated once gives igv `10.00` at 0.7;
-  corroborated again gives the same reading (`==`), igv still at 0.7 and total and base unchanged.
+Done, then reverted in review: an `inferred` member also marks every field of an untrusted QR (`with_url_trust`), so the
+check stopped OCR base and IGV from confirming against such a QR total. `corroborate` runs once per reading; that is a
+`shortcut:` note in its docstring, and `test_untrusted_qr_total_still_confirms_the_ocr_amounts` pins the QR case.
 
 Test: `uv run pytest -q tests/unit/test_extract_corroborate.py`
 
