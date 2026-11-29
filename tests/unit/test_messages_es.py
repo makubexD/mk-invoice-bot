@@ -6,11 +6,15 @@ from datetime import UTC, date, datetime
 import pytest
 
 from invoicebot.config.checks import BUTTON_TITLE_MAX
+from invoicebot.extract.corroborate import AMOUNT_TRIO
+from invoicebot.extract.fields import REQUIRED
+from invoicebot.extract.validate import CHARGE_FIELDS
 from invoicebot.rules.catalog import RULES
 from invoicebot.rules.messages_es import (
     BUTTON_DOCS,
     DOCS_GONE,
     FETCH_PROGRESS,
+    FIELD_DESC,
     MESSAGES,
     buyer_desc,
     fields_values_desc,
@@ -93,3 +97,11 @@ def test_fields_values_desc_three_pairs() -> None:
     pairs = [("total", "45.50"), ("fecha_emision", "29/10/2026"), ("serie", None)]
 
     assert fields_values_desc(pairs) == "total 45.50, fecha 29/10/2026, serie ?"
+
+
+def test_every_amount_field_has_a_spanish_name() -> None:
+    """D224: every field a question or a summary can name has a ``FIELD_DESC`` entry."""
+    names = {*REQUIRED, *AMOUNT_TRIO, *CHARGE_FIELDS, "discounts", "tipo_doc_adq", "num_doc_adq"}
+
+    assert names <= FIELD_DESC.keys()
+    assert fields_values_desc([("discounts", "0.00")]) == "descuentos 0.00"
