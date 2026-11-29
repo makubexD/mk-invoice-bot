@@ -278,7 +278,7 @@ async def _download_one(
     await download.save_as(path)
     if kind == "xml":
         try:
-            unzip_xml(path, max_bytes.xml)
+            unzip_xml(path, max_bytes.xml, max_bytes.zip)
         except ValueError:
             raise TechnicalFailure from None
     size = path.stat().st_size

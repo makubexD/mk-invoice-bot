@@ -23,3 +23,18 @@ sample A's values read from its XML and never printed; no chat was involved.
 | (b) apisunat, made-up número | pass: reason `not_found_yet`, no files                                                                                                                 |
 | lalucha                      | waits for a fresh La Lucha ticket (owner, when one comes)                                                                                              |
 | infofact                     | stays `todo`; waits for a real Huancahuasi ticket                                                                                                      |
+
+## Finish review notes
+
+- lalucha's download selectors are PEBSA's comma unions (`a:has-text('PDF'), input[value*='PDF']`). If a fresh
+  result page shows both a link and a button, the click fails Playwright's strict mode and the fetch is technical;
+  narrow them when the first fresh ticket shows the page.
+- apisunat requires the buyer's document: a reading without one, or with a type outside `doc_adq_labels`, fails as a
+  technical failure on each retry, as D218 says.
+- Left for later: a download is written whole before any size check (true of the PDF too, before this phase); the
+  zip's own size is now checked against `max_bytes.zip` before it is opened. Files from the plain-http lalucha portal
+  are trusted as any portal's (D76), and their XML is still matched against the invoice.
+- Plan deviations: the template tests live in `tests/unit/test_browser_form_render.py` (the plan's name is the
+  integration test's); an unknown template name is rejected at render, as before, not at load; `unzip_xml` raises
+  `ValueError`, which `form.py` turns into its `TechnicalFailure`, so the exception keeps its home and no import cycle
+  forms.
