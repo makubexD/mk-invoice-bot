@@ -21,7 +21,7 @@ Rates only; no values from the set.
 | pass                         | no             | no                    |
 
 `num_doc_adq` rises because the report now runs the buyer match (the four `live-*` pairs whose buyer was missing at
-`main`). The QR rate is the report's own figure for each tree; this branch did not touch QR decoding.
+`main`). The QR rate rises for the same reason: `qr_rate` counts QR pairs with every field right, and the buyer match made three more of them right.
 
 Per pair, the fields that differ between the runs (R right, D right but doubtful, w wrong but doubtful, M missing):
 

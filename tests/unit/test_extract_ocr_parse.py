@@ -261,6 +261,29 @@ def test_parse_ocr_reads_charges_when_printed(rules: ParsingRules) -> None:
     assert fields["icbper"] == "0.50"
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("RC: S/ 2.03", "2.03", id="rc-colon"),
+        pytest.param("RC; S/ 1.24", "1.24", id="rc-semicolon"),
+        pytest.param("RC (4.0%): S/ 1.01", "1.01", id="rc-rate"),
+        pytest.param("R.Cons DL25988 10.00% S/ : 2.80", "2.80", id="r-cons-dl"),
+        pytest.param("ARC 2.03", None, id="arc-is-not-rc"),
+        pytest.param("RCP 2.03", None, id="rcp-is-not-rc"),
+        pytest.param("PRC: 2.03", None, id="prc-is-not-rc"),
+        pytest.param("RC COLA 2.50", None, id="rc-cola-item-is-not-rc"),
+        pytest.param("RC EXPORT SAC 2.50", None, id="rc-name-is-not-rc"),
+    ],
+)
+def test_parse_ocr_reads_recargo_al_consumo_labels(
+    rules: ParsingRules, line: str, expected: str | None
+) -> None:
+    """D224: RC and R.Cons DL labels read as service_charge; look-alikes and a bare RC do not."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields.get("service_charge") == expected
+
+
 def test_parse_ocr_low_confidence_words_lower_field_confidence(rules: ParsingRules) -> None:
     """R-2.6: a field's confidence is the mean confidence of the words its match covers."""
     text = OcrText(
@@ -859,10 +882,12 @@ def test_parse_ocr_igv_label_variants_read_amount(rules: ParsingRules, line: str
     [
         pytest.param("TOYOTA 15.25", id="toyota"),
         pytest.param("IGVA 15.25", id="igva"),
+        pytest.param("PILA 10V 2.50", id="pila-10v"),
+        pytest.param("CARGADOR 1 0V 2.50", id="cargador-1-0v"),
     ],
 )
 def test_parse_ocr_igv_lookalike_words_are_not_igv(rules: ParsingRules, line: str) -> None:
-    """D223: a longer word that merely starts like the IGV label is not read as IGV."""
+    """D223, D224: a longer word, or a `10V` item, that only looks like the IGV label is not read as IGV."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
 
     assert "igv" not in fields

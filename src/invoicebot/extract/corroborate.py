@@ -16,6 +16,9 @@ CONFIRMED_BY_READER = frozenset({"qr", "xml"})
 #: A derived pair must fit a rate to the cent: the usual 0.05 slack would let an unread S/0.50 ICBPER
 #: line on a 10% ticket pass into the base (D223).
 DERIVED_TOLERANCE = AMOUNT_STEP
+ADJUSTMENT_FIELDS = (*CHARGE_FIELDS, "discounts")
+#: A derived amount was not read from the image, so it is always doubtful and the owner confirms it (D224).
+DERIVED_CONFIDENCE = 0.0
 
 
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
@@ -25,8 +28,11 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
     ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
     After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
-    when no charge or discount is read and the pair fits a rate to the cent; it is ``inferred`` and never
-    confirmed, and it takes the source and confidence of the weaker input.
+    after the read charges and discounts when the pair fits a rate to the cent (D224); it is ``inferred``,
+    never confirmed and always doubtful (``DERIVED_CONFIDENCE``), with the source of the weakest input.
+
+    shortcut: run once per reading; a second run would see the derived member as read and confirm the
+    trio. The ``inferred`` flag cannot mark it, since an untrusted QR flags its own fields so (D224).
     """
     reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
@@ -42,27 +48,40 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
 
 
 def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str, Field]:
-    """Return the missing ``base`` or ``igv`` as ``total`` minus the other when that is safe (D223)."""
+    """Return the missing ``base`` or ``igv`` from ``total``, the other member, charges and discounts (D224).
+
+    The member is ``total`` minus the known one and the read charges, plus the read discounts; it must be
+    positive and fit a rate to the cent, and nothing is derived while a charge or discount is read with an
+    unparseable value. It is ``inferred`` at ``DERIVED_CONFIDENCE``, with the source of the
+    weakest of ``total``, the known member and every charge or discount read with a non-zero amount.
+    """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
-    if total is None or total <= 0 or (base is None) == (igv is None):
+    if total is None or total <= 0 or (base is None) == (igv is None) or _unparsed_adjustment(reading):
         return {}
-    if sum_amounts(reading, CHARGE_FIELDS) or reading.amount("discounts"):
-        return {}
+    charges = sum_amounts(reading, CHARGE_FIELDS) or 0
+    discounts = reading.amount("discounts") or 0
+    rest = total - charges + discounts
     if base is None and igv is not None:
-        name, known, derived, pair = "base", "igv", total - igv, (total - igv, igv)
+        name, known, derived, pair = "base", "igv", rest - igv, (rest - igv, igv)
     elif base is not None:
-        name, known, derived, pair = "igv", "base", total - base, (base, total - base)
+        name, known, derived, pair = "igv", "base", rest - base, (base, rest - base)
     else:
         return {}
     if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
         return {}
-    weakest = _weaker_of(reading.fields["total"], reading.fields[known])
-    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
+    weakest = _weakest_of(reading, ("total", known, *ADJUSTMENT_FIELDS))
+    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, DERIVED_CONFIDENCE, "inferred")}
 
 
-def _weaker_of(total: Field, other: Field) -> Field:
-    """Return the lower-confidence field; ``total`` on a tie."""
-    return other if other.confidence < total.confidence else total
+def _unparsed_adjustment(reading: Reading) -> bool:
+    """Return whether a charge or discount was read with a value that is not an amount (D224)."""
+    return any(name in reading.fields and reading.amount(name) is None for name in ADJUSTMENT_FIELDS)
+
+
+def _weakest_of(reading: Reading, names: Sequence[str]) -> Field:
+    """Return the lowest-confidence field among the ``names`` read with a non-zero amount (first on a tie)."""
+    used = [reading.fields[name] for name in names if name in reading.fields and reading.amount(name) != 0]
+    return min(used, key=lambda field: field.confidence)
 
 
 def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Reading:

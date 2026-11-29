@@ -81,6 +81,9 @@ UPSCALE_MAX_SIDE = 4000
 #: The page segmentation mode of the block-mode retry read of the upscaled photo; it reads the page as one
 #: uniform block of text, which can catch what the configured mode splits wrongly (D198).
 RETRY_PSM = 6
+#: A retry read goes on while exactly one of these is read: the amounts are half read (D224). With
+#: neither, the ticket likely prints no breakdown and the retries stay as before.
+RETRY_AMOUNTS = ("base", "igv")
 #: Address space one decode may use (R-9.1). OpenCV maps about 1.5 GiB for its bundled
 #: codecs before it decodes one pixel, and its thread pool reserves more per core, so a
 #: 512 MiB cap makes every decode fail to allocate. This value leaves headroom over the
@@ -371,8 +374,8 @@ def _retries(
     end, which keeps ``STRIP_TIMEOUT_S`` for the strip re-read that follows) and with only that
     time. The best has the fewest missing required fields once merged with ``qr_reading``, a tie
     keeping the earlier reading; the reading kept is the OCR one, unmerged, with each field taking
-    its best pass among the reads (D212), and the retries stop once that leaves nothing missing or
-    doubtful. ``first`` carries the deskewed image it
+    its best pass among the reads (D212), and the retries stop once ``needs_retry`` no longer holds:
+    nothing missing or doubtful and the amounts not half read (D224). ``first`` carries the deskewed image it
     came from; the image returned is the best read's.
     """
     best = first
@@ -397,9 +400,16 @@ def _retries(
 def _needs_retry(
     filled: Reading | None, *, qr: Reading | None, threshold: float, rates: Sequence[Decimal]
 ) -> bool:
-    """Return whether ``filled`` misses a field or has one below the review threshold once corroborated."""
+    """Return whether ``filled`` misses a field, has one below the review threshold or half its amounts.
+
+    The checks use the corroborated reading; a derived base or igv counts as present, and a reading with
+    neither base nor igv is not half read (D224).
+    """
     judged = None if filled is None else corroborate(merge(filled, qr), rates)
-    return _missing_count(filled, qr) > 0 or _doubtful_count(judged, qr, threshold) > 0
+    # shortcut: a ticket whose other member can never be derived (an unread charge, an exonerated part) spends
+    # the whole retry budget here; the budget caps it, and stopping on an unchanged retry is not measured yet.
+    half_read = judged is not None and sum(judged.amount(name) is not None for name in RETRY_AMOUNTS) == 1
+    return _missing_count(filled, qr) > 0 or _doubtful_count(judged, qr, threshold) > 0 or half_read
 
 
 def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> Reading | None:

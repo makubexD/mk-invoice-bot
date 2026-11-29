@@ -495,6 +495,10 @@ FIELD_DESC: dict[str, str] = {
     "fecha_emision": "fecha",
     "total": "total",
     "igv": "IGV",
+    "base": "base imponible",
+    "service_charge": "recargo al consumo",
+    "icbper": "ICBPER",
+    "discounts": "descuentos",
     "tipo_doc_adq": "tipo de documento del cliente",
     "num_doc_adq": "documento del cliente",
 }
