@@ -164,7 +164,6 @@ RULE_SENDING = "BR-D21"
 #: BR-E09: the prompt for one field the sender corrects (D215).
 RULE_FIELD_ASK = "BR-E09"
 
-
 #: The invoice states each action applies to; another state gets BR-S02 (R-3.5, BR-S02).
 VALID_STATES: Mapping[str, frozenset[str]] = {
     PICK_ACTION: frozenset({CONFIRMING}),

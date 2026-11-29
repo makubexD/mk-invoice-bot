@@ -388,6 +388,8 @@ async def _insert_claim(
         "UPDATE invoices SET razon_social = %s WHERE id = %s",
         (claim.razon_social, invoice_id),
     )
+    # open_batch only starts a batch as prepared; the imported mail already went out, so it closes as sent
+    # (R-7.5).
     batch_id = await open_batch(conn, invoice_id, target.flow_id, PREPARED_BATCH_STATE)
     await set_batch_state(conn, batch_id, SENT_BATCH_STATE)
     await set_flow(conn, invoice_id, target.flow_id)
