@@ -205,7 +205,8 @@ def _add_rucs(
     others = [match for match in found if not match.is_buyer]
     if others:
         fields["ruc_emisor"] = others[0].to_field()
-        name = _read_issuer_name(searched, spans, others[0].line)
+        labels = _buyer_label_lines(searched, rules, starting_line=True)
+        name = _read_issuer_name(searched, spans, others[0].line, labels)
         if name is not None:
             fields[ISSUER_NAME] = name
     buyer = buyers[0] if buyers else (others[1] if len(others) > 1 else None)
@@ -216,15 +217,22 @@ def _add_rucs(
         fields.update(_buyer_hints(searched, spans, rules))
 
 
-def _read_issuer_name(searched: str, spans: tuple[_WordSpan, ...], ruc_line: int) -> Field | None:
+def _read_issuer_name(
+    searched: str,
+    spans: tuple[_WordSpan, ...],
+    ruc_line: int,
+    buyer_labels: list[int],
+) -> Field | None:
     """Return the up to :data:`ISSUER_NAME_LINES` non-empty lines above the issuer RUC's line, or None (D216).
 
     The lines are joined by a space and cut to :data:`MAX_ISSUER_NAME_CHARS`; the confidence is that of
-    their words and the field is flagged ``inferred``. A RUC on the first line has no name above it.
+    their words and the field is flagged ``inferred``. A RUC on the first line has no name above it, and
+    a buyer-label line and everything above it are the buyer's, never the issuer's name (D222).
     """
     lines = searched.split(LINE_SEPARATOR)
     starts = list(itertools.accumulate((len(line) + len(LINE_SEPARATOR) for line in lines), initial=0))
-    above = [number for number in range(ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
+    first = max((number + 1 for number in buyer_labels if number < ruc_line), default=0)
+    above = [number for number in range(first, ruc_line) if lines[number].strip()][-ISSUER_NAME_LINES:]
     if not above:
         return None
     name = WORD_SEPARATOR.join(lines[number].strip() for number in above)[:MAX_ISSUER_NAME_CHARS].strip()
@@ -295,17 +303,26 @@ def _read_buyer_name(
 
 
 def _buyer_line_numbers(searched: str, rules: ParsingRules, *, starting_line: bool) -> set[int]:
-    """Return the line numbers of buyer-label lines and the :data:`BUYER_LINES` lines after each (D198).
+    """Return the line numbers of buyer-label lines and the :data:`BUYER_LINES` lines after each (D198)."""
+    return {
+        number
+        for label in _buyer_label_lines(searched, rules, starting_line=starting_line)
+        for number in range(label, label + BUYER_LINES + 1)
+    }
+
+
+def _buyer_label_lines(searched: str, rules: ParsingRules, *, starting_line: bool) -> list[int]:
+    """Return the line numbers of the buyer-label lines, in text order (D198, D222).
 
     With ``starting_line``, only a label that starts its line counts: a mid-line ``CLIENTE:``
     (``ATENCION AL CLIENTE:``) may give D213's hints but never makes a valid RUC the buyer.
     """
-    numbers: set[int] = set()
-    for number, line in enumerate(searched.split(LINE_SEPARATOR)):
-        label = rules.buyer_label.search(line)
-        if label is not None and not (starting_line and _WORD_CHAR.search(line, 0, label.start())):
-            numbers.update(range(number, number + BUYER_LINES + 1))
-    return numbers
+    return [
+        number
+        for number, line in enumerate(searched.split(LINE_SEPARATOR))
+        if (label := rules.buyer_label.search(line)) is not None
+        and not (starting_line and _WORD_CHAR.search(line, 0, label.start()))
+    ]
 
 
 def _repair_ruc(raw: str) -> tuple[str, bool] | None:

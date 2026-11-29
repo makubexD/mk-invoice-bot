@@ -744,6 +744,21 @@ def test_parse_ocr_issuer_name_joins_the_lines_above_the_ruc(rules: ParsingRules
     assert fields["nombre_emisor"].confidence == DEFAULT_CONFIDENCE
 
 
+def test_parse_ocr_issuer_name_stops_at_a_buyer_label(rules: ParsingRules) -> None:
+    """D222: the issuer-name hint takes only the lines after a buyer label, never the buyer's name."""
+    fields = _fields(
+        _ocr("ACME COMERCIAL", "CLIENTE: ACME SAC", "MOZO: X", "CAJA 1", f"RUC: {SYNTHETIC_RUC}"), rules
+    )
+    assert fields["ruc_emisor"] == SYNTHETIC_RUC
+    assert fields["nombre_emisor"] == "MOZO: X CAJA 1"
+
+
+def test_parse_ocr_issuer_name_without_a_buyer_label_keeps_three_lines(rules: ParsingRules) -> None:
+    """D222: with no buyer label, the three lines above the RUC are the issuer-name hint, as before."""
+    fields = _fields(_ocr("ACME", "COMERCIAL", "SAC", f"RUC: {SYNTHETIC_RUC}"), rules)
+    assert fields["nombre_emisor"] == "ACME COMERCIAL SAC"
+
+
 def test_parse_ocr_issuer_name_needs_a_line_above_the_ruc(rules: ParsingRules) -> None:
     """D216: a RUC on the first line has nothing above it, so there is no nombre_emisor hint."""
     fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", "ACME COMERCIAL"), rules)
