@@ -261,6 +261,27 @@ def test_parse_ocr_reads_charges_when_printed(rules: ParsingRules) -> None:
     assert fields["icbper"] == "0.50"
 
 
+@pytest.mark.parametrize(
+    ("line", "expected"),
+    [
+        pytest.param("RC: S/ 2.03", "2.03", id="rc-colon"),
+        pytest.param("RC; S/ 1.24", "1.24", id="rc-semicolon"),
+        pytest.param("RC (4.0%): S/ 1.01", "1.01", id="rc-rate"),
+        pytest.param("R.Cons DL25988 10.00% S/ : 2.80", "2.80", id="r-cons-dl"),
+        pytest.param("ARC 2.03", None, id="arc-is-not-rc"),
+        pytest.param("RCP 2.03", None, id="rcp-is-not-rc"),
+        pytest.param("PRC: 2.03", None, id="prc-is-not-rc"),
+    ],
+)
+def test_parse_ocr_reads_recargo_al_consumo_labels(
+    rules: ParsingRules, line: str, expected: str | None
+) -> None:
+    """D224: RC and R.Cons DL labels read as service_charge; look-alike words do not."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields.get("service_charge") == expected
+
+
 def test_parse_ocr_low_confidence_words_lower_field_confidence(rules: ParsingRules) -> None:
     """R-2.6: a field's confidence is the mean confidence of the words its match covers."""
     text = OcrText(
