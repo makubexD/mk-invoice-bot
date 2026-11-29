@@ -29,6 +29,7 @@ from invoicebot.states import (
     WAITING_FOR_USER,
     StateMoved,
 )
+from invoicebot.store.flow_b import BOUNCED_BATCH_STATE
 
 #: Length of the WhatsApp customer-service window, in hours (R-1.10).
 WINDOW_HOURS = 24
@@ -94,6 +95,7 @@ class PendingRow:
     batch_prepared_at: date | None
     serie: str | None
     numero: str | None
+    batch_bounced: bool
 
 
 async def create_invoice(conn: AsyncConnection[Any], profile_id: str, origin_channel: ChannelName) -> int:
@@ -446,7 +448,9 @@ async def list_pending(
     A row waits on the sender when it is ``PENDING_USER``, ``WAITING_FOR_USER`` or
     ``MANUAL_REQUIRED``, or when it is ``BATCHED`` on a ``waiting_batch_states`` batch
     that has sat at least ``remind_days`` days (S4.8, S11.4). Those states are a draft the
-    sender must send and a mail posted for review (D194). ``limit`` caps the rows
+    sender must send and a mail posted for review (D194). A row in a ``bounced`` batch is
+    listed at once, with no ``remind_days`` wait, and flagged ``batch_bounced``
+    (D225). ``limit`` caps the rows
     returned; the count covers every match. ``timezone`` is the owner's zone: a batch's
     ``batch_prepared_at`` is its ``updated_at`` as a date there. The database clock
     measures a batch's age, and ``updated_at`` stamps it because nothing updates a
@@ -463,7 +467,8 @@ async def list_pending(
                (i.updated_at AT TIME ZONE %s)::date,
                count(*) OVER () AS total_count,
                i.serie,
-               i.numero
+               i.numero,
+               COALESCE(b.state = %s, false)
         FROM invoices AS i
         LEFT JOIN batches AS b ON b.id = i.batch_id
         LEFT JOIN padron AS p ON p.ruc = i.ruc_emisor
@@ -475,17 +480,20 @@ async def list_pending(
                     AND b.state = ANY(%s)
                     AND i.updated_at <= now() - make_interval(days => %s)
                 )
+                OR b.state = %s
               )
         ORDER BY i.updated_at ASC, i.id ASC
         LIMIT %s
         """,
         (
             timezone,
+            BOUNCED_BATCH_STATE,
             profile_id,
             [PENDING_USER, MANUAL_REQUIRED, *WAITING_FOR_USER],
             BATCHED,
             list(waiting_batch_states),
             remind_days,
+            BOUNCED_BATCH_STATE,
             limit,
         ),
     )
@@ -501,6 +509,7 @@ async def list_pending(
             batch_prepared_at=cast(date, row[6]) if str(row[1]) == BATCHED else None,
             serie=None if row[8] is None else str(row[8]),
             numero=None if row[9] is None else str(row[9]),
+            batch_bounced=bool(row[10]),
         )
         for row in raw
     ]
@@ -534,6 +543,7 @@ def _pending_row(row: Sequence[Any]) -> PendingRow:
         batch_prepared_at=None,
         serie=None if row[6] is None else str(row[6]),
         numero=None if row[7] is None else str(row[7]),
+        batch_bounced=False,
     )
 
 

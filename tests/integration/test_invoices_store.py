@@ -884,6 +884,76 @@ async def test_list_pending_lists_a_prepared_or_review_batch_after_the_reminder_
     assert (total, [row.id for row in rows]) == ((1, [invoice_id]) if listed else (0, []))
 
 
+async def _done_in_batch(conn: AsyncConnection[Any], profile_id: str, batch_state: str) -> int:
+    """Create a DONE invoice in a batch of ``batch_state`` for ``profile_id``."""
+    invoice_id = await create_invoice(conn, profile_id, CHANNEL)
+    await set_flow(conn, invoice_id, "work_microsoft")
+    batch_id = await open_batch(conn, invoice_id, "work_microsoft", "prepared")
+    await set_batch_state(conn, batch_id, batch_state)
+    await set_state(conn, invoice_id, "DONE")
+    return invoice_id
+
+
+async def test_list_pending_lists_a_bounced_batch_at_once_and_flags_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D225: an invoice in a bounced batch is listed with no reminder wait, flagged batch_bounced."""
+    profile_id = f"profile-{uuid4().hex}"
+
+    async with db_pool.connection() as conn:
+        invoice_id = await _done_in_batch(conn, profile_id, "bounced")
+        rows, total = await list_pending(
+            conn,
+            profile_id,
+            limit=20,
+            remind_days=2,
+            waiting_batch_states=("prepared", "review"),
+            timezone="UTC",
+        )
+
+    assert (total, [(row.id, row.batch_bounced) for row in rows]) == (1, [(invoice_id, True)])
+
+
+async def test_list_pending_skips_a_done_invoice_in_a_sent_batch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D225: only a bounced batch lists a DONE invoice; a sent one does not."""
+    profile_id = f"profile-{uuid4().hex}"
+
+    async with db_pool.connection() as conn:
+        await _done_in_batch(conn, profile_id, "sent")
+        rows, total = await list_pending(
+            conn,
+            profile_id,
+            limit=20,
+            remind_days=2,
+            waiting_batch_states=("prepared", "review"),
+            timezone="UTC",
+        )
+
+    assert (total, rows) == (0, [])
+
+
+async def test_list_pending_skips_another_profiles_bounced_batch(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D225: the bounced branch stays inside the profile filter."""
+    profile_id = f"profile-{uuid4().hex}"
+
+    async with db_pool.connection() as conn:
+        await _done_in_batch(conn, f"other-{uuid4().hex}", "bounced")
+        rows, total = await list_pending(
+            conn,
+            profile_id,
+            limit=20,
+            remind_days=2,
+            waiting_batch_states=("prepared", "review"),
+            timezone="UTC",
+        )
+
+    assert (total, rows) == (0, [])
+
+
 async def test_record_upload_rejection_hides_only_its_upload(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
