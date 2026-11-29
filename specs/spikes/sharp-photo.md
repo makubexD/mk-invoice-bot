@@ -40,3 +40,17 @@ confidence 1.0. At HEAD `ruc_emisor` for #70 is missing instead, so the rate sta
 `pass: no` in both runs comes from the existing bars (QR rate and the OCR-only rate), not from wrong-but-sure; the
 candidates named in the plan's "Not in this phase" (La Choza QR, IGV misread, padrón-assisted RUC repair) are what
 would move them.
+
+## Live check (step 9, 2026-11-29)
+
+Image `9d482e9237aa` (this branch) deployed with `deploy/deploy-live.sh`; sends through
+`scripts/e2e_telegram.py send --as-file` from the owner's chat.
+
+- `live-70-file.jpg` as a file → #72 `EXTRACT_FAILED` / BR-E01. The reply lists tipo and total as read, serie, número
+  and fecha as doubtful, and asks for **RUC del emisor** (`ruc=…`); the owner's RUC was not offered as the issuer.
+  Cancelled with [Cancelar] (`🚫 Cancelado`).
+- `live-68-tg.jpg` as a file → #73 `CANCELLED` / BR-E04 at once, naming #68 ("ya lo registré el 29/11 (#68)" with
+  [Ver #68]). #73 has no natural key: the file holder returned before the key claim, so the match was the SHA-256 of
+  the photo, the same bytes #68 and #69 hold. The second send the plan planned was not needed, because #68 (live
+  #68, still `FETCHING_DOCS`) already holds those bytes. #68 is the owner's real invoice and was left alone, not
+  cancelled.
