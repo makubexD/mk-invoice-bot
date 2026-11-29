@@ -1,5 +1,23 @@
 url: "https://apisunat.com/buscar"
 adapter: generic_form
 captcha: none
-status: todo  # fields, submit and downloads are added when the adapter is built (S10.2)
-notes: "Asks: RUC del emisor, tipo, serie, numero, tipo and number of the buyer's document. Not submitted yet."
+status: active
+# The site's own name for each SUNAT tipo, shown in its tipo dropdown.
+tipo_labels: { "01": "Factura", "03": "Boleta de Venta" }
+# The site's own name for each buyer document type (SUNAT code), shown in its dropdown (D218).
+doc_adq_labels: { "6": "RUC", "1": "DNI" }
+fields:
+  "#buscar_doc_ruc": "{ruc_emisor}"
+  # rc-select dropdowns: click the field, then the option.
+  "#buscar_doc_type": { pick: ".light-select-item-option[title='{tipo_label}']" }
+  "#buscar_doc_serie": "{serie}"
+  "#buscar_doc_numero": "{numero}"
+  # The buyer's document is required (D218).
+  "#buscar_adquirente_tipo_id": { pick: ".light-select-item-option[title='{doc_adq_label}']" }
+  "#buscar_adquirente_id": "{num_doc_adq}"
+submit: "button[type=submit]"
+downloads:
+  pdf: "a:has-text('Descargar PDF')"
+  xml: "a:has-text('Descargar XML')"
+not_found: "text=No encontramos ningún documento"
+notes: "specs/spikes/portal-activate.md, 2026-11-28: a real invoice was found; the PDF is a direct download, the XML comes as a zip holding one .XML entry, unpacked by the helper (D218). An unknown número shows 'No encontramos ningún documento con estos datos'."
