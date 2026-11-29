@@ -57,7 +57,7 @@ Test: `uv run python -c "import publicsuffixlist"` and `uv run mypy src`.
 ## Step 3: the site check `[worker]`
 
 Files: `src/invoicebot/fetchers/browser/probe_form.py`, `src/invoicebot/fetchers/browser/probe_fill.py`,
-`tests/unit/test_browser_probe_form.py`.
+`tests/integration/test_browser_probe_form.py`.
 
 - `probe_form.is_approved_host(host, approved_host)` keeps its signature. New rule, in order:
   1. `host == approved_host` → True.
@@ -85,13 +85,16 @@ Files: `src/invoicebot/fetchers/browser/probe_form.py`, `src/invoicebot/fetchers
   - `10.0.0.1`, `10.0.0.1` → True
   - `someone.github.io`, `me.github.io` → False
 
-Test: `uv run pytest -q tests/unit/test_browser_probe_form.py tests/unit/test_browser_probe_fill.py`
+Test: `uv run pytest -q tests/integration/test_browser_probe_form.py tests/integration/test_browser_probe_fill.py`
 
 ## Step 4: the guard lets a sibling through end to end `[worker]`
 
-Files: `tests/unit/test_browser_probe_fill.py`.
+Files: `tests/integration/test_browser_probe_fill.py`.
 
-Next to the existing `_guard` tests, using their page/route fakes (docstrings `D193, D221:`):
+Call `_guard` directly (docstrings `D193, D221:`), with the smallest fake `Route`/`WebSocketRoute` the handler
+needs (an object with `request.url`, `request.method`, `fallback()`, `abort()`; `url`, `connect_to_server()`,
+`close()`), capturing the handlers passed to `page.context.route` and `route_web_socket` on a fake page. The tests
+go in the integration file because a unit file of the same basename clashes at collection; they need no browser.
 
 - with the approved host `comprobantes.facturactiva.com`, a request to `https://api.terceros.facturactiva.com/x` falls
   back (is let through) and `blocked` stays empty;
@@ -99,11 +102,7 @@ Next to the existing `_guard` tests, using their page/route fakes (docstrings `D
 - a WebSocket to `wss://api.terceros.facturactiva.com/s` connects; one to `wss://other.example/s` closes and `blocked`
   gets the WebSocket marker.
 
-If `_guard` has no tests and no fakes to reuse, write them against the smallest fake `Route`/`WebSocketRoute` that the
-handler needs (an object with `request.url`, `request.method`, `fallback()`, `abort()`; `url`, `connect_to_server()`,
-`close()`), capturing the handlers passed to `page.context.route` and `route_web_socket`.
-
-Test: `uv run pytest -q tests/unit/test_browser_probe_fill.py`
+Test: `uv run pytest -q tests/integration/test_browser_probe_fill.py`
 
 ## Step 5: La Leña live run `[inline: live run against a public portal]`
 
