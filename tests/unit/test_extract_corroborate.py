@@ -315,8 +315,28 @@ def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
             "qr",
             1.0,
         ),
+        (
+            {"total": _field("118.50"), "igv": _field("18.00"), "icbper": _field("0.50", "ocr", 0.85)},
+            "base",
+            "100.00",
+            "ocr",
+            0.85,
+        ),
+        (
+            {"total": _field("118.00"), "igv": _field("18.00"), "discounts": _field("0.00", "ocr", 0.3)},
+            "base",
+            "100.00",
+            "qr",
+            1.0,
+        ),
     ],
-    ids=["base-after-charge", "igv-after-charge", "base-after-discount"],
+    ids=[
+        "base-after-charge",
+        "igv-after-charge",
+        "base-after-discount",
+        "base-after-icbper",
+        "zero-discount-ignored",
+    ],
 )
 def test_derivation_counts_charges_and_discounts(
     fields: dict[str, Field], name: str, value: str, source: Source, confidence: float
@@ -337,3 +357,11 @@ def test_discount_that_breaks_the_rate_fills_nothing() -> None:
     reading = _reading(total=_field("100.00"), igv=_field("15.25"), discounts=_field("10.00"))
 
     assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize("name", ["service_charge", "icbper", "discounts"])
+def test_unparseable_charge_or_discount_fills_nothing(name: str) -> None:
+    """D224: a charge or discount read with no parseable amount blocks the derivation; never zero."""
+    reading = _reading(total=_field("118.00"), igv=_field("18.00"), **{name: _field("2.8O", "ocr", 0.9)})
+
+    assert "base" not in corroborate(reading, DERIVE_RATES).fields

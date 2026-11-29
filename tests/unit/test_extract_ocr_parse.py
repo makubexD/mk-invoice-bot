@@ -271,12 +271,14 @@ def test_parse_ocr_reads_charges_when_printed(rules: ParsingRules) -> None:
         pytest.param("ARC 2.03", None, id="arc-is-not-rc"),
         pytest.param("RCP 2.03", None, id="rcp-is-not-rc"),
         pytest.param("PRC: 2.03", None, id="prc-is-not-rc"),
+        pytest.param("RC COLA 2.50", None, id="rc-cola-item-is-not-rc"),
+        pytest.param("RC EXPORT SAC 2.50", None, id="rc-name-is-not-rc"),
     ],
 )
 def test_parse_ocr_reads_recargo_al_consumo_labels(
     rules: ParsingRules, line: str, expected: str | None
 ) -> None:
-    """D224: RC and R.Cons DL labels read as service_charge; look-alike words do not."""
+    """D224: RC and R.Cons DL labels read as service_charge; look-alikes and a bare RC do not."""
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
 
     assert fields.get("service_charge") == expected

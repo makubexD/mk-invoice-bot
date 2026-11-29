@@ -16,6 +16,7 @@ CONFIRMED_BY_READER = frozenset({"qr", "xml"})
 #: A derived pair must fit a rate to the cent: the usual 0.05 slack would let an unread S/0.50 ICBPER
 #: line on a 10% ticket pass into the base (D223).
 DERIVED_TOLERANCE = AMOUNT_STEP
+ADJUSTMENT_FIELDS = (*CHARGE_FIELDS, "discounts")
 
 
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
@@ -48,11 +49,12 @@ def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str
     """Return the missing ``base`` or ``igv`` from ``total``, the other member, charges and discounts (D224).
 
     The member is ``total`` minus the known one and the read charges, plus the read discounts; it must be
-    positive and fit a rate to the cent. It is ``inferred`` and takes the weakest source and confidence of
+    positive and fit a rate to the cent, and nothing is derived while a charge or discount is read with an
+    unparseable value. It is ``inferred`` and takes the weakest source and confidence of
     ``total``, the known member and every charge or discount read with a non-zero amount.
     """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
-    if total is None or total <= 0 or (base is None) == (igv is None):
+    if total is None or total <= 0 or (base is None) == (igv is None) or _unparsed_adjustment(reading):
         return {}
     charges = sum_amounts(reading, CHARGE_FIELDS) or 0
     discounts = reading.amount("discounts") or 0
@@ -65,8 +67,13 @@ def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str
         return {}
     if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
         return {}
-    weakest = _weakest_of(reading, ("total", known, *CHARGE_FIELDS, "discounts"))
+    weakest = _weakest_of(reading, ("total", known, *ADJUSTMENT_FIELDS))
     return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
+
+
+def _unparsed_adjustment(reading: Reading) -> bool:
+    """Return whether a charge or discount was read with a value that is not an amount (D224)."""
+    return any(name in reading.fields and reading.amount(name) is None for name in ADJUSTMENT_FIELDS)
 
 
 def _weakest_of(reading: Reading, names: Sequence[str]) -> Field:

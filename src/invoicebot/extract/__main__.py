@@ -374,8 +374,8 @@ def _retries(
     end, which keeps ``STRIP_TIMEOUT_S`` for the strip re-read that follows) and with only that
     time. The best has the fewest missing required fields once merged with ``qr_reading``, a tie
     keeping the earlier reading; the reading kept is the OCR one, unmerged, with each field taking
-    its best pass among the reads (D212), and the retries stop once that leaves nothing missing or
-    doubtful. ``first`` carries the deskewed image it
+    its best pass among the reads (D212), and the retries stop once ``needs_retry`` no longer holds:
+    nothing missing or doubtful and the amounts not half read (D224). ``first`` carries the deskewed image it
     came from; the image returned is the best read's.
     """
     best = first
@@ -406,7 +406,9 @@ def _needs_retry(
     neither base nor igv is not half read (D224).
     """
     judged = None if filled is None else corroborate(merge(filled, qr), rates)
-    half_read = judged is not None and sum(name in judged.fields for name in RETRY_AMOUNTS) == 1
+    # shortcut: a ticket whose other member can never be derived (an unread charge, an exonerated part) spends
+    # the whole retry budget here; the budget caps it, and stopping on an unchanged retry is not measured yet.
+    half_read = judged is not None and sum(judged.amount(name) is not None for name in RETRY_AMOUNTS) == 1
     return _missing_count(filled, qr) > 0 or _doubtful_count(judged, qr, threshold) > 0 or half_read
 
 
