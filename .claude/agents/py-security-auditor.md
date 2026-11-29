@@ -96,7 +96,7 @@ Python version: <from pyproject.toml requires-python>
 ### Findings
 
 #### Critical
-- `file.py:line` — <issue>. **Attack vector:** <how it's exploited>. **Fix:** <concrete remediation>.
+- `file.py:line` — <issue>. **Attack vector:** <how it's exploited>. **Fix:** <concrete remediation>. rule: `<rule>`
 
 #### High
 ...
@@ -110,6 +110,10 @@ Python version: <from pyproject.toml requires-python>
 ### Verdict
 <One sentence: release-ready / needs remediation before release. Mention Critical and High counts.>
 ```
+
+End every finding with `rule:` and the name of the installed rule it breaks, as the rule's file is
+named without its extension. Write `rule: none` when no installed rule covers the finding. Name one
+rule per finding, and only a rule you have read.
 
 Omit tiers with no findings. If there are no findings, write "No issues found."
 
