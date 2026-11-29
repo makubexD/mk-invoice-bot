@@ -90,6 +90,18 @@ def test_qr_total_keeps_its_source_and_confidence() -> None:
     assert result.fields["igv"].confidence == FULL_CONFIDENCE
 
 
+def test_untrusted_qr_total_still_confirms_the_ocr_amounts() -> None:
+    """D216, D224: an inferred QR total at 0.9 that agrees confirms the OCR base and igv; it stays as read."""
+    qr_total = Field(value="112.80", source="qr", confidence=0.9, flag="inferred")
+    reading = _reading(total=qr_total, base=_ocr("95.60"), igv=_ocr("17.20"))
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields["total"] == qr_total
+    assert result.fields["base"].confidence == FULL_CONFIDENCE
+    assert result.fields["igv"].confidence == FULL_CONFIDENCE
+
+
 def test_tipo_read_from_header_matching_serie_is_confirmed() -> None:
     """D216: header `01` with serie F001 confirms tipo at full confidence."""
     result = corroborate(_reading(tipo=_ocr("01"), serie=_ocr("F001")), RATES)

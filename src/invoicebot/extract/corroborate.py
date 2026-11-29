@@ -27,6 +27,9 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
     after the read charges and discounts when the pair fits a rate to the cent (D224); it is ``inferred``
     and never confirmed, and it takes the source and confidence of the weakest input.
+
+    shortcut: run once per reading; a second run would see the derived member as read and confirm the
+    trio. The ``inferred`` flag cannot mark it, since an untrusted QR flags its own fields so (D224).
     """
     reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
