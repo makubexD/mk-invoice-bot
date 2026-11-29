@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pytest
 
-from invoicebot.extract.corroborate import corroborate
+from invoicebot.extract.corroborate import DERIVED_CONFIDENCE, corroborate
 from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Field, Flag, Reading, Source
 from invoicebot.extract.parsing_rules import load_rules
 
@@ -59,7 +59,7 @@ def test_missing_igv_confirms_nothing() -> None:
 
     assert result.fields["total"].confidence == OCR_CONFIDENCE
     assert result.fields["base"].confidence == OCR_CONFIDENCE
-    assert result.fields["igv"] == Field("17.20", "ocr", OCR_CONFIDENCE, "inferred")
+    assert result.fields["igv"] == Field("17.20", "ocr", DERIVED_CONFIDENCE, "inferred")
 
 
 def test_all_zero_amounts_confirm_nothing() -> None:
@@ -173,7 +173,7 @@ def test_sub_total_that_does_not_add_up_is_dropped() -> None:
 
     result = corroborate(reading, RATES)
 
-    assert result.fields["base"] == Field("84.75", "ocr", OCR_CONFIDENCE, "inferred")
+    assert result.fields["base"] == Field("84.75", "ocr", DERIVED_CONFIDENCE, "inferred")
     assert SUB_TOTAL not in result.fields
     assert result.fields["total"].confidence == OCR_CONFIDENCE
     assert result.fields["igv"].confidence == OCR_CONFIDENCE
@@ -207,21 +207,25 @@ def _field(value: str, source: Source = "qr", confidence: float = 1.0) -> Field:
 
 
 def test_missing_base_is_derived_from_total_and_igv() -> None:
-    """D223: total 100.00 minus igv 15.25 fills base 84.75, inferred, with the qr source and confidence."""
+    """D223, D224: total 100.00 minus igv 15.25 fills base 84.75, inferred, doubtful, qr."""
     reading = _reading(total=_field("100.00"), igv=_field("15.25"))
 
     result = corroborate(reading, DERIVE_RATES)
 
-    assert result.fields["base"] == Field(value="84.75", source="qr", confidence=1.0, flag="inferred")
+    assert result.fields["base"] == Field(
+        value="84.75", source="qr", confidence=DERIVED_CONFIDENCE, flag="inferred"
+    )
 
 
-def test_missing_igv_takes_the_weaker_input() -> None:
-    """D223: total 110.00 (0.9) minus base 100.00 (0.7) fills igv 10.00 with the ocr source at 0.7."""
-    reading = _reading(total=_field("110.00", "ocr", 0.9), base=_field("100.00", "ocr", 0.7))
+def test_missing_igv_takes_the_weaker_inputs_source() -> None:
+    """D223, D224: total 110.00 (qr) minus base 100.00 (ocr, 0.7) fills igv 10.00, doubtful, ocr."""
+    reading = _reading(total=_field("110.00"), base=_field("100.00", "ocr", 0.7))
 
     result = corroborate(reading, DERIVE_RATES)
 
-    assert result.fields["igv"] == Field(value="10.00", source="ocr", confidence=0.7, flag="inferred")
+    assert result.fields["igv"] == Field(
+        value="10.00", source="ocr", confidence=DERIVED_CONFIDENCE, flag="inferred"
+    )
 
 
 def test_derived_pair_off_every_rate_fills_nothing() -> None:
@@ -284,7 +288,7 @@ def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
 
 
 @pytest.mark.parametrize(
-    ("fields", "name", "value", "source", "confidence"),
+    ("fields", "name", "value", "source"),
     [
         (
             {
@@ -295,7 +299,6 @@ def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
             "base",
             "25.33",
             "ocr",
-            0.7,
         ),
         (
             {
@@ -306,28 +309,24 @@ def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
             "igv",
             "5.05",
             "ocr",
-            0.6,
         ),
         (
             {"total": _field("95.00"), "igv": _field("15.25"), "discounts": _field("5.00")},
             "base",
             "84.75",
             "qr",
-            1.0,
         ),
         (
             {"total": _field("118.50"), "igv": _field("18.00"), "icbper": _field("0.50", "ocr", 0.85)},
             "base",
             "100.00",
             "ocr",
-            0.85,
         ),
         (
             {"total": _field("118.00"), "igv": _field("18.00"), "discounts": _field("0.00", "ocr", 0.3)},
             "base",
             "100.00",
             "qr",
-            1.0,
         ),
     ],
     ids=[
@@ -339,16 +338,16 @@ def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
     ],
 )
 def test_derivation_counts_charges_and_discounts(
-    fields: dict[str, Field], name: str, value: str, source: Source, confidence: float
+    fields: dict[str, Field], name: str, value: str, source: Source
 ) -> None:
-    """D224: the missing member is total minus the other and charges, plus discounts, at the weakest input."""
+    """D224: the missing member is total minus the other and charges, plus discounts; doubtful."""
     derived = corroborate(_reading(**fields), DERIVE_RATES).fields[name]
 
     assert (derived.value, derived.flag, derived.source, derived.confidence) == (
         value,
         "inferred",
         source,
-        confidence,
+        DERIVED_CONFIDENCE,
     )
 
 

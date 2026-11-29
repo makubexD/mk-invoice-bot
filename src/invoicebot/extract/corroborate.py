@@ -17,6 +17,8 @@ CONFIRMED_BY_READER = frozenset({"qr", "xml"})
 #: line on a 10% ticket pass into the base (D223).
 DERIVED_TOLERANCE = AMOUNT_STEP
 ADJUSTMENT_FIELDS = (*CHARGE_FIELDS, "discounts")
+#: A derived amount was not read from the image, so it is always doubtful and the owner confirms it (D224).
+DERIVED_CONFIDENCE = 0.0
 
 
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
@@ -26,8 +28,8 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
     ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
     After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
-    after the read charges and discounts when the pair fits a rate to the cent (D224); it is ``inferred``
-    and never confirmed, and it takes the source and confidence of the weakest input.
+    after the read charges and discounts when the pair fits a rate to the cent (D224); it is ``inferred``,
+    never confirmed and always doubtful (``DERIVED_CONFIDENCE``), with the source of the weakest input.
 
     shortcut: run once per reading; a second run would see the derived member as read and confirm the
     trio. The ``inferred`` flag cannot mark it, since an untrusted QR flags its own fields so (D224).
@@ -50,8 +52,8 @@ def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str
 
     The member is ``total`` minus the known one and the read charges, plus the read discounts; it must be
     positive and fit a rate to the cent, and nothing is derived while a charge or discount is read with an
-    unparseable value. It is ``inferred`` and takes the weakest source and confidence of
-    ``total``, the known member and every charge or discount read with a non-zero amount.
+    unparseable value. It is ``inferred`` at ``DERIVED_CONFIDENCE``, with the source of the
+    weakest of ``total``, the known member and every charge or discount read with a non-zero amount.
     """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
     if total is None or total <= 0 or (base is None) == (igv is None) or _unparsed_adjustment(reading):
@@ -68,7 +70,7 @@ def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str
     if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
         return {}
     weakest = _weakest_of(reading, ("total", known, *ADJUSTMENT_FIELDS))
-    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
+    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, DERIVED_CONFIDENCE, "inferred")}
 
 
 def _unparsed_adjustment(reading: Reading) -> bool:
