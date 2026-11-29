@@ -214,14 +214,18 @@ def download_selectors(portal: Portal) -> list[tuple[DownloadKind, str]]:
 
 
 async def _wait_for_result(page: Page, portal: Portal, first_download: str) -> bool:
-    """Wait for a download control or the not-found marker; ``True`` means not found."""
+    """Wait for a download control or the not-found marker; ``True`` means not found.
+
+    A shown download wins over a shown marker: a learned marker matches loose phrases that a
+    result page's help text may hold (D219).
+    """
     download = page.locator(first_download)
     if portal.not_found is None:
         await download.first.wait_for(state="visible")
         return False
     not_found = page.locator(portal.not_found)
     await download.or_(not_found).first.wait_for(state="visible")
-    return await not_found.is_visible()
+    return await not_found.first.is_visible() and not await download.first.is_visible()
 
 
 async def _perform(page: Page, action: FieldAction) -> None:
@@ -241,16 +245,27 @@ async def _perform(page: Page, action: FieldAction) -> None:
 
 async def _calendar(page: Page, action: FieldAction) -> None:
     """Open the date picker and step back until the invoice's day shows, then click it."""
-    if action.prev is None:
+    if action.prev is None or not await click_calendar_day(page, action.selector, action.value, action.prev):
         raise TechnicalFailure
-    await page.locator(action.selector).click()
-    cell = page.locator(action.value)
+
+
+async def click_calendar_day(page: Page, control: str, cell: str, prev: str) -> bool:
+    """Open a date picker, step back with ``prev`` until ``cell`` shows, then click it.
+
+    Returns False when the cell has not shown after two years of steps; the probe
+    shares this with the fetch (D219).
+
+    Raises:
+        PlaywrightError: the picker could not be opened or stepped.
+    """
+    await page.locator(control).click()
+    day = page.locator(cell)
     for _ in range(_CALENDAR_STEPS):
-        if await cell.count() > 0:
-            await cell.click()
-            return
-        await page.locator(action.prev).click()
-    raise TechnicalFailure
+        if await day.count() > 0:
+            await day.click()
+            return True
+        await page.locator(prev).click()
+    return False
 
 
 async def _download_one(

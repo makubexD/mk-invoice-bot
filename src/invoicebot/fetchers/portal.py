@@ -18,6 +18,7 @@ import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Protocol
 from urllib.parse import urlsplit
 
 from pydantic import ValidationError
@@ -51,6 +52,26 @@ MAX_HELPER_OUTPUT_BYTES = 64 * 1024
 HASH_CHUNK_BYTES = 64 * 1024
 
 
+class LearnedPortals(Protocol):
+    """Where a portal the bot learned by itself is looked up (D219).
+
+    Implementers return the learned entry for ``ruc_emisor``, or ``None`` when there is none or
+    it was rejected, and must not hold a resource across the caller's helper run.
+    """
+
+    async def portal_for(self, ruc_emisor: str) -> Portal | None:
+        """Return the usable learned entry of ``ruc_emisor``, or ``None``."""
+        ...
+
+
+class NoLearnedPortals:
+    """A ``LearnedPortals`` with no entries, for callers that have no database (the ``portal-test`` CLI)."""
+
+    async def portal_for(self, ruc_emisor: str) -> Portal | None:  # noqa: ARG002  # port signature
+        """Return ``None``: nothing is learned."""
+        return None
+
+
 class PortalFetcher:
     """The ``portal_registry`` fetcher: one browser-helper run per fetch (S10.2, D82)."""
 
@@ -60,9 +81,11 @@ class PortalFetcher:
         max_bytes: MediaMaxBytes,
         helper_timeout_s: float,
         *,
+        learned: LearnedPortals,
         helper_command: Sequence[str] = DEFAULT_HELPER_COMMAND,
     ) -> None:
         self._directory = directory
+        self._learned = learned
         self._max_bytes = max_bytes
         self._helper_timeout_s = helper_timeout_s
         self._helper_command = helper_command
@@ -79,7 +102,7 @@ class PortalFetcher:
 
     async def _fetch(self, invoice: FetchInvoice, out_dir: Path, resume: CaptchaResume | None) -> FetchResult:
         """Run the helper for ``invoice``, check its output; ``resume`` continues a stopped fetch (D209)."""
-        portal = self._portal_for(invoice.ruc_emisor)
+        portal = await self._portal_for(invoice.ruc_emisor)
         if isinstance(portal, FetchResult):
             return portal
         if resume is not None and not _https_on_host_of(resume.form.action_url, portal):
@@ -91,14 +114,14 @@ class PortalFetcher:
             return _asked_result(output.captcha, out_dir, self._max_bytes, portal)
         return result_from(output, out_dir, invoice, self._max_bytes, portal.key)
 
-    def _portal_for(self, ruc: str) -> Portal | FetchResult:
-        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99)."""
+    async def _portal_for(self, ruc: str) -> Portal | FetchResult:
+        """Return the store's usable portal, or why the fetch cannot run (R-5.8, S10.10, D99, D219)."""
         store = self._directory.stores.get(ruc)
-        if store is None or store.portal is None:
-            return FetchResult(FetchReason.NO_PORTAL, (), None)
-        if store.portal == MANUAL_PORTAL:
+        if store is not None and store.portal == MANUAL_PORTAL:
             return FetchResult(FetchReason.NO_WEBSITE, (), None)
-        portal = self._directory.portals.get(store.portal)
+        portal = self._directory_portal(store.portal) if store is not None else None
+        if portal is None:
+            portal = await self._learned.portal_for(ruc)
         if portal is None:
             return FetchResult(FetchReason.NO_PORTAL, (), None)
         if portal.captcha != "none" and not isinstance(portal.captcha, PortalCaptcha):
@@ -107,6 +130,10 @@ class PortalFetcher:
         if portal.status != "active":
             return FetchResult(FetchReason.PORTAL_INACTIVE, (), portal.key)
         return portal
+
+    def _directory_portal(self, key: str | None) -> Portal | None:
+        """Return the directory's portal for a store's ``key``, or ``None`` when it names none."""
+        return None if key is None else self._directory.portals.get(key)
 
     async def _run(
         self,

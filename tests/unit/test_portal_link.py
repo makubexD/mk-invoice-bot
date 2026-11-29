@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from invoicebot.config.models import Portal
+from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
-from invoicebot.pipeline.portal_link import open_portal_link
+from invoicebot.pipeline.portal_link import copy_values_line, open_portal_link
 from invoicebot.rules.messages_es import LINK_OPEN_PORTAL
 
 PORTAL_URL = "https://portal.ejemplo.pe/consulta"
@@ -85,3 +86,40 @@ def test_last_portal_attempt_decides() -> None:
     link = open_portal_link(attempts, _portal(), None)
     assert link is not None
     assert link.url == PORTAL_URL
+
+
+def _reading(**values: str) -> Reading:
+    return Reading(
+        fields={k: Field(value=v, source="qr", confidence=FULL_CONFIDENCE) for k, v in values.items()},
+        document_url=None,
+    )
+
+
+_FULL = {
+    "ruc_emisor": "20000000001",
+    "tipo": "01",
+    "serie": "F001",
+    "numero": "123",
+    "fecha_emision": "2026-11-20",
+    "total": "45.5",
+}
+
+
+def test_copy_values_line_of_a_full_reading() -> None:
+    """D219: BR-F21 lists the RUC, the document, the date and the total with two decimals."""
+    assert copy_values_line(_reading(**_FULL)) == (
+        "Copia estos datos: RUC 20000000001 · Factura F001-123 · 20/11/2026 · S/ 45.50"
+    )
+
+
+def test_copy_values_line_without_a_total_leaves_out_its_separator() -> None:
+    """D219: a missing total drops its part with the separator."""
+    values = {k: v for k, v in _FULL.items() if k != "total"}
+    assert copy_values_line(_reading(**values)) == (
+        "Copia estos datos: RUC 20000000001 · Factura F001-123 · 20/11/2026"
+    )
+
+
+def test_copy_values_line_with_no_values_is_empty() -> None:
+    """D219: no known value gives no line."""
+    assert copy_values_line(_reading()) == ""

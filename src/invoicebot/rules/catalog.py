@@ -69,6 +69,8 @@ RULES: dict[str, Rule] = {
     "BR-F18": Rule("BR-F18", "WAITING_CAPTCHA", "BR-F18"),
     "BR-F19": Rule("BR-F19", None, "BR-F19"),
     "BR-F20": Rule("BR-F20", None, "BR-F20"),
+    "BR-F21": Rule("BR-F21", None, "BR-F21"),
+    "BR-F22": Rule("BR-F22", None, "BR-F22"),
     "BR-F07": Rule("BR-F07", "MANUAL_REQUIRED", "BR-F07"),
     "BR-D01": Rule("BR-D01", "PENDING_AUTH", "BR-D01"),
     "BR-D02": Rule("BR-D02", "MANUAL_REQUIRED", "BR-D02"),

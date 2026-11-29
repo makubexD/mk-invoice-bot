@@ -9,7 +9,7 @@ approved one is aborted. No invoice value is put in the report, a log or an exce
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -23,6 +23,7 @@ from invoicebot.fetchers.browser.field_match import fold
 from invoicebot.fetchers.browser.form import file_sha256
 from invoicebot.fetchers.browser.probe_form import FormRead, approved_host_of, is_approved_host, read_form
 from invoicebot.fetchers.browser.probe_protocol import (
+    NOT_FOUND_PHRASES,
     SELECTOR_PATTERN,
     ProbedField,
     ProbeOutcome,
@@ -32,12 +33,12 @@ from invoicebot.fetchers.browser.probe_protocol import (
 )
 from invoicebot.fetchers.browser.probe_values import apply_fills, plan_fills
 from invoicebot.fetchers.browser.protocol import HelperFile, error_class_of
+from invoicebot.fetchers.browser.zipped_xml import unzip_xml
 
 #: How a closed WebSocket is noted among the blocked requests (D193).
 _WEBSOCKET = "WEBSOCKET"
 #: How often the result page is read while it settles (D193).
 _POLL_MS = 200
-_NOT_FOUND_PHRASES = ("no se encontr", "no existe")
 _CONTROLS = 'a, button, input[type="submit"], input[type="button"], [role="button"]'
 _Kind = Literal["pdf", "xml"]
 _KINDS: tuple[_Kind, ...] = ("pdf", "xml")
@@ -51,13 +52,13 @@ _MAX_CONTROL_TEXT = 200
 _READ_RESULT_JS = """(selector) => {
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const controls = [...document.querySelectorAll(selector)].map((el, index) => ({
-    index, id: el.id || '', name: el.getAttribute('name') || '',
+    index, tag: el.tagName.toLowerCase().slice(0, 20), id: el.id || '', name: el.getAttribute('name') || '',
     text: (el.innerText || el.value || '').slice(0, 200),
     href: (el.getAttribute('href') || '').slice(0, 200),
     shown: visible(el),
   })).filter((c) => c.shown && /pdf|xml/i.test(c.text + ' ' + c.href)).slice(0, 200)
-    .map(({index, id, name, text, href}) => ({
-      index, id: id.slice(0, 200), name: name.slice(0, 200), text, href,
+    .map(({index, tag, id, name, text, href}) => ({
+      index, tag, id: id.slice(0, 200), name: name.slice(0, 200), text, href,
     }));
   return {text: (document.body ? document.body.innerText : '').slice(0, 20000), controls};
 }"""
@@ -69,6 +70,7 @@ class _RawResultControl(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     index: int = Field(ge=0)
+    tag: str = Field(max_length=_MAX_CONTROL_TEXT)
     id: str = Field(max_length=_MAX_CONTROL_TEXT)
     name: str = Field(max_length=_MAX_CONTROL_TEXT)
     text: str = Field(max_length=_MAX_CONTROL_TEXT)
@@ -84,8 +86,8 @@ class _RawResult(BaseModel):
     controls: tuple[_RawResultControl, ...] = Field(max_length=_MAX_RESULT_CONTROLS)
 
 
-class _TooBig(Exception):
-    """A downloaded file passed the size limit."""
+class _FileRejected(Exception):
+    """A downloaded file passed the size limit, or its zip was rejected."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,8 @@ class _Link:
     index: int
     control_id: str
     name: str
+    tag: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -124,7 +128,7 @@ async def probe(page: Page, request: ProbeRequest) -> ProbeReport:
     run = _Run()
     try:
         report = await _run(page, request, run)
-    except _TooBig:
+    except _FileRejected:
         report = _report(run, ProbeOutcome.TECHNICAL)
     except PlaywrightTimeoutError:
         report = _report(run, ProbeOutcome.BUSY if run.form is None else ProbeOutcome.NO_DOWNLOAD)
@@ -146,11 +150,14 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     form = await read_form(page, request.url)
     run.form = form
     stop = _stop_outcome(form)
+    if stop is ProbeOutcome.CAPTCHA:
+        return await _stopped_at_captcha(page, request, run, form)
     if stop is not None:
         return _stopped(run, stop, form.unmatched)
     plan = await plan_fills(page, form.fields, request.invoice)
     if plan.blocked is not None:
         return _stopped(run, ProbeOutcome.UNMATCHED_FIELD, _field_name(plan.blocked))
+    run.form = replace(form, fields=plan.fields)
     await _guard(page, approved_host_of(request.url), run.blocked)
     await apply_fills(page, plan.fills)
     await page.locator(str(form.submit)).click()
@@ -160,6 +167,24 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     if result.not_found and not result.links:
         return _report(run, ProbeOutcome.NOT_FOUND)
     return await _download(page, request, run, result)
+
+
+async def _stopped_at_captcha(page: Page, request: ProbeRequest, run: _Run, form: FormRead) -> ProbeReport:
+    """Map the other fields without typing, then report the captcha (D219).
+
+    The plan types nothing, so the report says whether the form is complete: a required
+    field with no value, or a field the plan cannot fill, is named in ``stopped_at`` and
+    the form stays as read. Nothing goes into the captcha or the form, and nothing is
+    submitted.
+    """
+    if form.required_unmatched:
+        return _stopped(run, ProbeOutcome.CAPTCHA, form.unmatched)
+    if form.fields:
+        plan = await plan_fills(page, form.fields, request.invoice)
+        if plan.blocked is not None:
+            return _stopped(run, ProbeOutcome.CAPTCHA, _field_name(plan.blocked))
+        run.form = replace(form, fields=plan.fields)
+    return _report(run, ProbeOutcome.CAPTCHA)
 
 
 def _stop_outcome(form: FormRead) -> ProbeOutcome | None:
@@ -199,6 +224,8 @@ def _report(
         captcha=form.captcha,
         fields=form.fields,
         submit=form.submit,
+        captcha_image=form.captcha_image,
+        captcha_input=form.captcha_input,
         pdf=pdf,
         xml=xml,
         files=files,
@@ -206,10 +233,18 @@ def _report(
     )
 
 
+#: The outcomes whose report may name the field that stopped the probe (D193, D219).
+_NAMES_ITS_FIELD = frozenset({ProbeOutcome.UNMATCHED_FIELD, ProbeOutcome.CAPTCHA})
+
+
 def _stopped(run: _Run, outcome: ProbeOutcome, field_name: str | None) -> ProbeReport:
-    """Build the report of a probe stopped before typing; ``unmatched_field`` names its field (D193)."""
+    """Build the report of a probe stopped before typing (D193).
+
+    ``unmatched_field`` names its field, and so does a ``captcha`` stop whose form is
+    incomplete (D219).
+    """
     report = _report(run, outcome)
-    if outcome is not ProbeOutcome.UNMATCHED_FIELD or not field_name:
+    if outcome not in _NAMES_ITS_FIELD or not field_name:
         return report
     return ProbeReport.model_validate(report.model_dump() | {"stopped_at": field_name})
 
@@ -218,8 +253,9 @@ async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
     """From the first fill on, abort every request and WebSocket to a host other than the approved one (D193).
 
     Once invoice values are in the page, a GET form, a navigation or page script could carry them
-    anywhere, so no method is let through to another host. Each abort is noted in *blocked* by
-    method only, never by URL.
+    anywhere, so no method is let through to another host. The routes are the context's, so a popup
+    the page opens is guarded too (``page.route`` would miss it). Each abort is noted in *blocked*
+    by method only, never by URL.
     """
 
     async def handle(route: Route) -> None:
@@ -237,8 +273,8 @@ async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
             blocked.append(_WEBSOCKET)
             await socket.close()
 
-    await page.route("**/*", handle)
-    await page.route_web_socket("**/*", handle_socket)
+    await page.context.route("**/*", handle)
+    await page.context.route_web_socket("**/*", handle_socket)
 
 
 async def _wait_result(page: Page, timeout_ms: int) -> _Result | None:
@@ -261,8 +297,8 @@ async def _read_result(page: Page) -> _Result:
         haystack = f"{control.text} {control.href}".casefold()
         for kind in _KINDS:
             if kind in haystack and kind not in links:
-                links[kind] = _Link(control.index, control.id, control.name)
-    return _Result(any(phrase in text for phrase in _NOT_FOUND_PHRASES), links)
+                links[kind] = _Link(control.index, control.id, control.name, control.tag, control.text)
+    return _Result(any(phrase in text for phrase in NOT_FOUND_PHRASES), links)
 
 
 async def _download(page: Page, request: ProbeRequest, run: _Run, result: _Result) -> ProbeReport:
@@ -283,7 +319,7 @@ async def _save(page: Page, request: ProbeRequest, run: _Run, kind: _Kind, link:
     """Click one link and save its download; None when no download starts (D193).
 
     Raises:
-        _TooBig: the file is over the limit for its kind.
+        _FileRejected: the file is over the limit for its kind, or a zipped XML was rejected.
     """
 
     def is_this_kind(download: Download) -> bool:
@@ -298,15 +334,26 @@ async def _save(page: Page, request: ProbeRequest, run: _Run, kind: _Kind, link:
     path = request.out_dir / kind
     run.saved.append(path)
     await download.save_as(path)
+    if kind == "xml":
+        # Some portals serve the XML zipped (D218); the fetch unzips it the same way.
+        try:
+            unzip_xml(path, request.max_bytes.xml, request.max_bytes.zip)
+        except ValueError:
+            raise _FileRejected from None
     size = path.stat().st_size
     if size > (request.max_bytes.pdf if kind == "pdf" else request.max_bytes.xml):
-        raise _TooBig
+        raise _FileRejected
     return HelperFile(kind=kind, path=path, size=size, sha256=file_sha256(path))
 
 
 async def _selector(page: Page, link: _Link) -> str | None:
-    """Return ``#id`` or ``[name=...]`` when exactly one element matches, else None (D193)."""
-    candidates = (f"#{link.control_id}", f"[name='{link.name}']")
+    """Return ``#id``, ``[name=...]`` or the control by its text when exactly one element matches, else None.
+
+    A link with neither id nor name, as apisunat's, is named by its tag and visible text
+    (D193, D219).
+    """
+    text = " ".join(link.text.split())
+    candidates = (f"#{link.control_id}", f"[name='{link.name}']", f"{link.tag}:has-text('{text}')")
     for candidate in candidates:
         if re.fullmatch(SELECTOR_PATTERN, candidate) and await page.locator(candidate).count() == 1:
             return candidate

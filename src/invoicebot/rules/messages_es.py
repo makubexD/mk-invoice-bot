@@ -133,6 +133,8 @@ MESSAGES: dict[str, str] = {
         "si llega, lo archivo solo y te aviso.\n"
         "¿Cómo seguimos?"
     ),
+    "BR-F21": ("Copia estos datos: RUC {ruc_emisor} · {tipo_label} {serie}-{numero} · {fecha} · S/ {total}"),
+    "BR-F22": "No pude consultar el portal de {razon_social} automáticamente. Ábrelo y búscalo:",
     "BR-F13_upload": "Envíame el PDF aquí, como archivo, y lo completo.",
     "BR-F13_wait": "Listo. Sigo revisando tu correo y te aviso cuando llegue el PDF.",
     "BR-F14": "¿Es este el portal de {razon_social}?\n{url}",
@@ -365,6 +367,10 @@ PROBE_FIELD_DESC = "no sé llenar el campo «{field}»"
 #: ``{draft_note}`` in ``BR-S06_probe_form``: the report went to the portal's issue, or waits for it (D193).
 PROBE_DRAFT_POSTED = "El borrador va en el issue."
 PROBE_DRAFT_KEPT = "Guardo el borrador para el issue del portal."
+#: The second line of ``BR-S06_probe_filed`` when the probe saved how to query the portal (D219).
+PROBE_LEARNED_WORKED = "Guardé cómo consultarlo; con [Aprobar] queda como el portal de la tienda."
+#: The same line when the taught link is already approved (D219).
+PROBE_LEARNED_APPROVED = "Guardé cómo consultarlo: ya es el portal de la tienda."
 
 STATE_DESC: dict[str, str] = {
     "RECEIVED": "recibido",

@@ -16,7 +16,7 @@ import pytest
 from invoicebot.config.models import Brand, MediaMaxBytes, Portal, PortalCaptcha, Store, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.browser.protocol import CaptchaForm
-from invoicebot.fetchers.portal import PortalFetcher
+from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
 SYNTHETIC_RUC = "20000000001"
@@ -260,6 +260,22 @@ def _invoice(ruc: str = SYNTHETIC_RUC) -> FetchInvoice:
     )
 
 
+class _FakeLearned:
+    """A ``LearnedPortals`` at the port: one learned entry per RUC."""
+
+    def __init__(self, entries: dict[str, Portal]) -> None:
+        self._entries = entries
+
+    async def portal_for(self, ruc_emisor: str) -> Portal | None:
+        """Return the entry of ``ruc_emisor`` or ``None``."""
+        return self._entries.get(ruc_emisor)
+
+
+def _learned_portal(url: str = "https://learned.example/", captcha: str | PortalCaptcha = "none") -> Portal:
+    """Return an active learned entry on ``url``."""
+    return Portal(key="learned", adapter="generic_form", url=url, status="active", captcha=captcha)
+
+
 def _fetcher(
     tmp_path: Path,
     mode: str,
@@ -267,6 +283,7 @@ def _fetcher(
     helper_timeout_s: float = HELPER_TIMEOUT_S,
     max_bytes: MediaMaxBytes = MEDIA_MAX_BYTES,
     extra_args: tuple[str, ...] = (),
+    learned: LearnedPortals | None = None,
 ) -> PortalFetcher:
     """Return a fetcher whose helper is the fake script in its ``mode``."""
     script = tmp_path / "helper.py"
@@ -275,6 +292,7 @@ def _fetcher(
         _directory(),
         max_bytes,
         helper_timeout_s,
+        learned=learned or NoLearnedPortals(),
         helper_command=(sys.executable, str(script), mode, *extra_args),
     )
 
@@ -657,3 +675,77 @@ async def test_resume_with_an_action_on_another_host_is_technical(tmp_path: Path
 
     assert result.reason is FetchReason.TECHNICAL
     assert not (tmp_path / "x").exists()
+
+
+async def test_fetch_without_a_directory_entry_uses_the_learned_portal(tmp_path: Path) -> None:
+    """D219: no directory entry and a learned active entry: the helper runs with the learned portal."""
+    learned = _FakeLearned({UNKNOWN_RUC: _learned_portal()})
+
+    result = await _fetcher(tmp_path, "match", learned=learned).fetch(
+        _invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME
+    )
+
+    # The fake helper's XML names SYNTHETIC_RUC, so a run for another RUC ends in xml_mismatch:
+    # reaching it, under the learned key, proves the helper ran with the learned portal.
+    assert result.reason is FetchReason.XML_MISMATCH
+    assert result.portal_key == "learned"
+
+
+async def test_fetch_without_a_directory_entry_or_learned_one_has_no_portal(tmp_path: Path) -> None:
+    """D219: no directory entry and the fake returns None: no_portal, as before."""
+    result = await _fetcher(tmp_path, "match", learned=_FakeLearned({})).fetch(
+        _invoice(UNKNOWN_RUC), tmp_path / OUT_DIR_NAME
+    )
+
+    assert result.reason is FetchReason.NO_PORTAL
+    assert result.portal_key is None
+
+
+async def test_fetch_prefers_the_directory_entry_over_a_learned_one(tmp_path: Path) -> None:
+    """D219: a directory entry and a learned one: the directory entry is used."""
+    learned = _FakeLearned({SYNTHETIC_RUC: _learned_portal()})
+
+    result = await _fetcher(tmp_path, "match", learned=learned).fetch(
+        _invoice(SYNTHETIC_RUC), tmp_path / OUT_DIR_NAME
+    )
+
+    assert result.reason is FetchReason.OK
+    assert result.portal_key == "synthetic"
+
+
+async def test_fetch_for_a_manual_store_ignores_a_learned_entry(tmp_path: Path) -> None:
+    """D219: store portal manual and a learned entry: no_website."""
+    learned = _FakeLearned({MANUAL_RUC: _learned_portal()})
+
+    result = await _fetcher(tmp_path, "match", learned=learned).fetch(
+        _invoice(MANUAL_RUC), tmp_path / OUT_DIR_NAME
+    )
+
+    assert result.reason is FetchReason.NO_WEBSITE
+
+
+async def test_resume_with_a_learned_entry_and_an_action_on_another_host_is_technical(
+    tmp_path: Path,
+) -> None:
+    """D219: resume checks the form action against the learned entry's host."""
+    learned = _FakeLearned({UNKNOWN_RUC: _learned_portal()})
+    form = _form().model_copy(update={"action_url": "https://other.example/go"})
+
+    result = await _fetcher(
+        tmp_path, "echo_resume", extra_args=(str(tmp_path / "x"),), learned=learned
+    ).resume(_invoice(UNKNOWN_RUC), form, "AB12", tmp_path / OUT_DIR_NAME)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert not (tmp_path / "x").exists()
+
+
+async def test_fetch_with_a_learned_captcha_entry_asks_the_sender(tmp_path: Path) -> None:
+    """D219: a learned entry with a PortalCaptcha takes the ask path, as a directory one does."""
+    captcha = PortalCaptcha(image="img", input="input", solver=("user",))
+    learned = _FakeLearned({UNKNOWN_RUC: _learned_portal("https://ask.example/", captcha)})
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "asked", learned=learned).fetch(_invoice(UNKNOWN_RUC), out_dir)
+
+    assert result.reason is FetchReason.CAPTCHA_ASKED
+    assert result.challenge is not None

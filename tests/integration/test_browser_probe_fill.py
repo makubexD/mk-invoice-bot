@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -95,14 +97,14 @@ def _short_settle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe_form, "SETTLE_MS", 300)
 
 
-async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF) -> _Seen:
+async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF, xml: bytes = _XML) -> _Seen:
     """Serve the form at /consulta, the result at POST /buscar and two downloads (D193)."""
     seen = _Seen()
 
     async def portal(route: Route) -> None:
         seen.portal.append(route.request)
         path = urlsplit(route.request.url).path
-        files = {"/doc.pdf": (pdf, "doc.pdf"), "/doc.xml": (_XML, "doc.xml")}
+        files = {"/doc.pdf": (pdf, "doc.pdf"), "/doc.xml": (xml, "doc.xml")}
         if path in files:
             body, name = files[path]
             headers = {"Content-Disposition": f'attachment; filename="{name}"'}
@@ -116,8 +118,8 @@ async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF) -> _Seen
         seen.other.append(route.request)
         await route.fulfill(body="elsewhere", content_type="text/html")
 
-    await page.route(f"{_PORTAL}/**", portal)
-    await page.route(f"{_OTHER}/**", other)
+    await page.context.route(f"{_PORTAL}/**", portal)
+    await page.context.route(f"{_OTHER}/**", other)
     return seen
 
 
@@ -153,6 +155,54 @@ async def test_pdf_and_xml_are_saved_with_their_hashes(page: Page, tmp_path: Pat
     assert len(seen.posts()) == 1
     assert not seen.leaked()
     _clean(report)
+
+
+def _zipped(data: bytes) -> bytes:
+    """A zip holding one XML entry, as apisunat serves its XML (D218)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("20123456789-01-F001-123.XML", data)
+    return buffer.getvalue()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_zipped_xml_is_saved_unzipped(page: Page, tmp_path: Path) -> None:
+    """D219: an XML served as a zip is unzipped, as the fetch does, so it can match the invoice."""
+    await _serve(page, _form(), f"<html><body>{_LINKS}</body></html>", xml=_zipped(_XML))
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.OK
+    xml = next(f for f in report.files if f.kind == "xml")
+    assert xml.size == len(_XML)
+    assert xml.sha256 == hashlib.sha256(_XML).hexdigest()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_bad_zip_is_technical_and_leaves_no_file(page: Page, tmp_path: Path) -> None:
+    """D219: a zip with no XML entry is rejected as technical and its file removed."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("readme.txt", b"no xml here")
+    await _serve(page, _form(), f"<html><body>{_LINKS}</body></html>", xml=buffer.getvalue())
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.TECHNICAL
+    assert report.files == ()
+    assert not any(True for _ in os.scandir(tmp_path))
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_links_without_id_or_name_are_named_by_their_text(page: Page, tmp_path: Path) -> None:
+    """D219: download links with no id or name, as apisunat's, are recorded by tag and visible text."""
+    links = '<a href="/doc.pdf">Descargar PDF</a><a href="/doc.xml">Descargar XML</a>'
+    await _serve(page, _form(), f"<html><body>{links}</body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.OK
+    assert (report.pdf, report.xml) == ("a:has-text('Descargar PDF')", "a:has-text('Descargar XML')")
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -194,6 +244,32 @@ async def test_a_page_with_nothing_is_no_download(page: Page, tmp_path: Path) ->
 
 
 @pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize("text", ["No hay registros", "No encontramos ningún documento con estos datos"])
+async def test_d219_portal_phrases_are_not_found(page: Page, tmp_path: Path, text: str) -> None:
+    """D219: the activate portals' not-found texts end as not_found."""
+    seen = await _serve(page, _form(), f"<html><body><p>{text}</p></body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.NOT_FOUND
+    assert report.files == ()
+    assert len(seen.posts()) == 1
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_page_with_neither_phrase_is_no_download(page: Page, tmp_path: Path) -> None:
+    """D219: a page with neither new phrase and no link stays no_download."""
+    seen = await _serve(page, _form(), "<html><body><p>Consulta procesada</p></body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.NO_DOWNLOAD
+    assert len(seen.posts()) == 1
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_an_image_captcha_stops_before_typing(page: Page, tmp_path: Path) -> None:
     """D193: a captcha is reported, nothing is typed or posted."""
     seen = await _serve(page, _form(extra='<img id="captcha-image" src="/c.png" />'), "")
@@ -205,6 +281,56 @@ async def test_an_image_captcha_stops_before_typing(page: Page, tmp_path: Path) 
     assert seen.posts() == []
     assert not seen.leaked()
     _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_captcha_report_maps_every_other_field(page: Page, tmp_path: Path) -> None:
+    """D219: a PEBSA-like image captcha ends captcha with both selectors and every field mapped."""
+    extra = (
+        '<img src="/CaptchaImage.axd?guid=1" /><label for="cod">Código</label><input id="cod" name="cod" />'
+    )
+    seen = await _serve(page, _form(extra=extra), "")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.CAPTCHA
+    assert (report.captcha_image, report.captcha_input) == ("img[src*='captcha' i]", "#cod")
+    assert [f.value_name for f in report.fields] == ["tipo", "serie", "numero", "fecha", "total"]
+    tipo = report.fields[0]
+    assert tipo.labels == {"01": "FACTURA ELECTRONICA"}
+    assert seen.posts() == []
+    assert not seen.leaked()
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_captcha_form_with_an_unfillable_field_names_it(page: Page, tmp_path: Path) -> None:
+    """D219: a captcha form whose tipo has no fitting option ends captcha and names that field."""
+    form = _form(
+        extra='<img src="/CaptchaImage.axd?guid=1" /><label for="cod">Código</label><input id="cod" />'
+    )
+    seen = await _serve(page, form.replace("FACTURA ELECTRONICA", "GUIA DE REMISION"), "")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.CAPTCHA
+    assert report.stopped_at == "Tipo de Documento"
+    assert seen.posts() == []
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_date_field_reports_its_format(page: Page, tmp_path: Path) -> None:
+    """D219: a date input filled as yyyy-mm-dd reports %Y-%m-%d, a text one its placeholder's format."""
+    text_date = _form().replace('type="date"', 'placeholder="dd/mm/yyyy"')
+    await _serve(page, text_date, '<html><body><a id="pdf" href="/doc.pdf">PDF</a></body></html>')
+    text_report = await probe(page, _request(tmp_path))
+    await _serve(page, _form(), '<html><body><a id="pdf" href="/doc.pdf">PDF</a></body></html>')
+    date_report = await probe(page, _request(tmp_path))
+
+    assert [f.date_format for f in date_report.fields if f.value_name == "fecha"] == ["%Y-%m-%d"]
+    assert [f.date_format for f in text_report.fields if f.value_name == "fecha"] == ["%d/%m/%Y"]
+    assert [f.date_format for f in date_report.fields if f.value_name != "fecha"] == [None] * 4
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -303,6 +429,23 @@ async def test_page_script_sending_a_value_to_another_host_is_aborted(page: Page
         "}, true);</script>"
     )
     seen = await _serve(page, _form(extra=beacon), "<html><body>nada</body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert seen.other == []
+    assert not seen.leaked()
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_popup_sending_a_value_to_another_host_is_aborted(page: Page, tmp_path: Path) -> None:
+    """D193: a popup the page opens with a typed value in its URL reaches nothing either."""
+    popup = (
+        "<script>document.addEventListener('submit', () => {"
+        f"window.open('{_OTHER}/p?v=' + document.getElementById('serie').value);"
+        "}, true);</script>"
+    )
+    seen = await _serve(page, _form(extra=popup), "<html><body>nada</body></html>")
 
     report = await probe(page, _request(tmp_path))
 

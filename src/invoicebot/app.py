@@ -52,6 +52,7 @@ from invoicebot.config.models import (
     GoogleSheetsSink,
     Mail,
     OneDriveFolderSink,
+    Portal,
     StoreDirectory,
     SunatSolSite,
     smtp_send_accounts,
@@ -61,7 +62,7 @@ from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
-from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, PortalFetcher
+from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, PortalFetcher
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
@@ -147,6 +148,7 @@ from invoicebot.sinks.mailer import DryRun, LaptopOutlook, MailerSend, mail_mode
 from invoicebot.sinks.mailer_graph import GraphMailer
 from invoicebot.sinks.mailer_smtp import SmtpEndpoint, SmtpMailer
 from invoicebot.sinks.onedrive import GraphDrive
+from invoicebot.store import learned_portals
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
@@ -385,7 +387,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     directory,
                     guarded_http,
                     _InboxDeps(http, google_tokens),
-                    _BrowserDeps(_sol_fetcher(cfg, directory, store, prefixes), prefixes),
+                    _BrowserDeps(
+                        _sol_fetcher(cfg, directory, store, prefixes), prefixes, PoolLearnedPortals(pool)
+                    ),
                 ),
                 settings.data_dir,
                 schedules=_fetch_schedules(directory),
@@ -1139,12 +1143,30 @@ class _InboxDeps:
     google_tokens: Mapping[str, GoogleTokens]
 
 
+class PoolLearnedPortals:
+    """``LearnedPortals`` over the pool: a connection only during the lookup, not the helper run (D219)."""
+
+    def __init__(self, pool: Pool) -> None:
+        self._pool = pool
+
+    async def portal_for(self, ruc_emisor: str) -> Portal | None:
+        """Return the learned entry of ``ruc_emisor``; ``None`` when missing, rejected or not numeric."""
+        if not ruc_emisor.isdecimal():
+            return None
+        async with self._pool.connection() as conn:
+            learned = await learned_portals.get(conn, int(ruc_emisor))
+        if learned is None or learned.state == learned_portals.REJECTED:
+            return None
+        return learned.entry
+
+
 @dataclass(frozen=True)
 class _BrowserDeps:
     """What the browser-backed fetchers share: the SOL fetcher and the sandbox prefixes (D147)."""
 
     sol: SunatSolFetcher | None
     prefixes: HelperPrefixes
+    learned: LearnedPortals
 
 
 def _sol_fetcher(
@@ -1199,6 +1221,7 @@ def _fetcher_builders(
         directory,
         cfg.limits.media.max_bytes,
         cfg.retrieval.portal_timeout_s,
+        learned=browser.learned,
         helper_command=browser_command(browser.prefixes, DEFAULT_HELPER_COMMAND),
     )
     qr_url = QrUrlFetcher(

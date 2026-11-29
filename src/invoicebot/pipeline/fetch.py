@@ -57,6 +57,7 @@ from invoicebot.fetchers.chain import (
     retry_delay,
     technical_retry_delay,
 )
+from invoicebot.fetchers.portal_draft import LEARNED_KEY_PREFIX
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
@@ -74,7 +75,7 @@ from invoicebot.pipeline.manual_message import (
     portal_for,
 )
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
-from invoicebot.pipeline.portal_link import open_portal_link
+from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
     ask_portal_buttons,
@@ -101,7 +102,7 @@ from invoicebot.rules.messages_es import (
     fields_desc,
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import captchas, taught_links
+from invoicebot.store import captchas, learned_portals, taught_links
 from invoicebot.store.captchas import PendingCaptcha
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
@@ -536,12 +537,31 @@ async def _record_found(
             ),
         )
     await set_state(conn, inputs.job.invoice_id, DELIVERING, expected=FETCHING_DOCS)
+    await _prove_learned_entry(conn, result.portal_key)
     await _found_notice(conn, inputs, reading, fetcher, result)
     await enqueue(conn, inputs.job.invoice_id, DELIVER_STEP)
     # The invoice got past the fetch step, so its fixed portal gaps close (R-11.9).
     repo = inputs.cfg.gaps.github.repo
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_MISSING, repo)
     await close_if_fixed(conn, inputs.job.invoice_id, PORTAL_BROKEN, repo)
+
+
+async def _prove_learned_entry(conn: AsyncConnection[Any], portal_key: str | None) -> None:
+    """Move the learned entry a found fetch ran through from ``trial`` to ``worked`` (D219).
+
+    An entry in any other state keeps it, and a directory entry has no learned row. The
+    caller owns the transaction.
+    """
+    if portal_key is None or not portal_key.startswith(LEARNED_KEY_PREFIX):
+        return
+    ruc_emisor = portal_key.removeprefix(LEARNED_KEY_PREFIX)
+    if not ruc_emisor.isdecimal():
+        return
+    row = await learned_portals.get(conn, int(ruc_emisor))
+    if row is not None:
+        await learned_portals.set_state(
+            conn, row.ruc_emisor, row.link_version, (learned_portals.TRIAL,), learned_portals.WORKED
+        )
 
 
 async def _record_wait(
@@ -647,14 +667,8 @@ async def _wait_notice(
         looks,
     )
     offer_portal = await _offer_portal(conn, inputs, reading)
-    await _notify(
-        conn,
-        inputs,
-        RULE_DOCS_NEEDED,
-        text,
-        docs_needed_buttons(invoice_id, offer_portal),
-        _portal_links(inputs, reading, taught_url),
-    )
+    text, links = _portal_links(text, inputs, reading, taught_url)
+    await _notify(conn, inputs, RULE_DOCS_NEEDED, text, docs_needed_buttons(invoice_id, offer_portal), links)
 
 
 async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> str | None:
@@ -666,12 +680,13 @@ async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> st
     return link.url if link is not None and link.state == "approved" else None
 
 
-def _portal_links(inputs: _Inputs, reading: Reading, taught_url: str | None) -> Sequence[Link]:
-    """Return the one "open the portal" link D208 offers for this reading, or no link."""
+def _portal_links(
+    text: str, inputs: _Inputs, reading: Reading, taught_url: str | None
+) -> tuple[str, Sequence[Link]]:
+    """Return ``text`` and the "open the portal" link D208 offers, with BR-F21's line when there is one."""
     ruc_emisor = reading.value("ruc_emisor")
     portal = None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
-    link = open_portal_link(inputs.attempts, portal, taught_url)
-    return () if link is None else (link,)
+    return portal_offer(text, inputs.attempts, portal, taught_url, reading)
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
@@ -718,6 +733,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
+        text, links = _portal_links(text, inputs, reading, taught_url)
         await _notify(
             conn,
             inputs,
@@ -727,7 +743,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 retry_button(inputs.job.invoice_id),
                 Button(id=command_button_id("cancelar", str(inputs.job.invoice_id)), title=BUTTON_VOID),
             ],
-            _portal_links(inputs, reading, taught_url),
+            links,
         )
         await _ask_for_portal(conn, inputs, gap, reading)
     return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)

@@ -23,7 +23,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.config.models import Profile
 from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.guard import Resolver
-from invoicebot.net.taught_url import check_taught_url
+from invoicebot.net.taught_url import check_taught_url, without_session
 from invoicebot.pipeline.failed import RULE_DEAD
 from invoicebot.pipeline.outgoing import (
     RULE_STALE_BUTTON,
@@ -37,7 +37,7 @@ from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import BUTTON_APPROVE, BUTTON_REJECT, MESSAGES, UNKNOWN_ISSUER
 from invoicebot.states import FETCHING_DOCS
-from invoicebot.store import portal_probes, taught_links
+from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap, set_hint
 from invoicebot.store.invoices import issuer_ruc, load_invoice_head, newest_waiting_invoice
 from invoicebot.store.taught_links import TaughtLink
@@ -114,6 +114,10 @@ class TeachContext:
     resolver: Resolver
 
 
+#: The states an owner's decision can still move a learned entry out of (D219).
+_DECIDABLE_STATES = (learned_portals.TRIAL, learned_portals.WORKED)
+
+
 async def teach(
     conn: AsyncConnection[Any],
     ctx: TeachContext,
@@ -136,6 +140,7 @@ async def teach(
     proposed = await taught_links.propose(conn, ruc_emisor, url, ctx.sender.profile_id)
     await queue_message(conn, ctx.sender, MESSAGES[RULE_TEACH], rule_id=RULE_TEACH)
     if proposed is not None:
+        await _start_probe(conn, ruc_emisor, proposed)
         await queue_admin_alert(
             conn,
             ctx.profiles,
@@ -143,6 +148,18 @@ async def teach(
             _owner_text(ctx, razon_social, ruc_emisor, url),
             buttons=_decision_buttons(ruc_emisor, proposed),
         )
+
+
+async def _start_probe(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> None:
+    """Probe the proposed link at once on the issuer's newest waiting invoice, if any (D219).
+
+    A new version replaces the earlier probe row. The caller owns the transaction.
+    """
+    invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
+    if invoice_id is None:
+        return
+    await portal_probes.start(conn, ruc_emisor, version, invoice_id)
+    await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)
 
 
 async def dont_know_reply(
@@ -219,16 +236,29 @@ async def _apply_decision(
 
     Rejection releases the gap's held issue. Approval records the hint, then starts the
     probe on the issuer's newest waiting invoice (BR-S06_approved_probe), or, with none,
-    releases the issue (BR-S06_approved). The caller owns the transaction.
+    releases the issue (BR-S06_approved). A probe already at the link's version (started by
+    :func:`teach`, D219) is not started again and answers BR-S06_approved; the probe's own
+    end releases the issue. The caller owns the transaction.
     """
     ruc_emisor = link.ruc_emisor
     if not approved:
+        await learned_portals.set_state(
+            conn,
+            ruc_emisor,
+            link.version,
+            (*_DECIDABLE_STATES, learned_portals.APPROVED),
+            learned_portals.REJECTED,
+        )
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
         return RULE_REJECTED
     await _record_hint(conn, setup, ruc_emisor, link.url)
+    await _approve_learned_entry(conn, setup, link)
     invoice_id = await newest_waiting_invoice(conn, ruc_emisor)
     if invoice_id is None:
         await outbox.release_issue(conn, portal_gap_fingerprint(ruc_emisor))
+        return RULE_APPROVED
+    probe = await portal_probes.get(conn, ruc_emisor)
+    if probe is not None and probe.link_version == link.version:
         return RULE_APPROVED
     await portal_probes.start(conn, ruc_emisor, link.version, invoice_id)
     await enqueue(conn, invoice_id, PORTAL_PROBE_STEP)
@@ -306,20 +336,44 @@ async def _record_hint(
     issue_key = portal_gap_fingerprint(ruc_emisor)
     hint_in_pending_issue = await outbox.set_pending_issue_hint(conn, issue_key, url) > 0
     await set_hint(conn, issue_key, url)
+    if hint_in_pending_issue:
+        return
+    await _add_issue_row(conn, setup, issue_key, {"op": "comment", "hint_url": url})
+
+
+async def _add_issue_row(
+    conn: AsyncConnection[Any],
+    setup: TeachSetup,
+    issue_key: str,
+    payload: dict[str, Any],
+) -> None:
+    """Queue ``payload`` for the gap's issue when its URL is known and GitHub is on; else nothing."""
     gap = await get_gap(conn, issue_key)
-    if hint_in_pending_issue or gap is None or gap.issue_url is None or setup.github_repo is None:
+    if gap is None or gap.issue_url is None or setup.github_repo is None:
         return
     await outbox.add(
         conn,
         "github",
         setup.github_repo,
-        {
-            "op": "comment",
-            "fingerprint": issue_key,
-            "issue_url": gap.issue_url,
-            "hint_url": url,
-        },
+        {**payload, "fingerprint": issue_key, "issue_url": gap.issue_url},
     )
+
+
+async def _approve_learned_entry(conn: AsyncConnection[Any], setup: TeachSetup, link: TaughtLink) -> None:
+    """Approve the learned entry at the link's version and put its YAML on the issue (D219).
+
+    A ``trial`` entry is approved too: the owner vouches for it. A row at another version, or
+    already approved or rejected, is left as it is and posts nothing. The YAML goes out as the
+    probe's own ``probe_report``, which the transport renders from the stored report.
+    """
+    moved = await learned_portals.set_state(
+        conn, link.ruc_emisor, link.version, _DECIDABLE_STATES, learned_portals.APPROVED
+    )
+    probe = await portal_probes.get(conn, link.ruc_emisor) if moved else None
+    if probe is None or probe.link_version != link.version or probe.report is None:
+        return
+    payload = {"op": "probe_report", "url": without_session(link.url), "report": probe.report}
+    await _add_issue_row(conn, setup, portal_gap_fingerprint(link.ruc_emisor), payload)
 
 
 def _owner_text(

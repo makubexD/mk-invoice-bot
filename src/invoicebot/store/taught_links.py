@@ -60,6 +60,17 @@ async def approved_url(conn: AsyncConnection[Any], ruc_emisor: int, version: int
     return None if row is None else str(row[0])
 
 
+async def probe_url(conn: AsyncConnection[Any], ruc_emisor: int, version: int) -> str | None:
+    """Return the URL of the link at ``version`` when proposed or approved, else None (D219); no commit."""
+    cur = await conn.execute(
+        "SELECT url FROM taught_links WHERE ruc_emisor = %s AND version = %s"
+        " AND state IN ('proposed', 'approved')",
+        (ruc_emisor, version),
+    )
+    row = await cur.fetchone()
+    return None if row is None else str(row[0])
+
+
 async def approved_hosts(conn: AsyncConnection[Any]) -> frozenset[str]:
     """Return the lowercase hostnames of every approved link (D191); does not commit.
 

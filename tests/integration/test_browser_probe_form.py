@@ -494,6 +494,35 @@ async def test_a_captcha_beside_the_form_is_reported(page: Page, markup: str, ca
     assert found.captcha == captcha
 
 
+_CODE_INPUT = '<label for="cod">Código</label><input id="cod" name="cod" />'
+_AXD_IMAGE = '<img src="/CaptchaImage.axd?guid=1" />'
+
+
+@pytest.mark.parametrize(
+    ("markup", "image", "code"),
+    [
+        (_AXD_IMAGE + _CODE_INPUT, "img[src*='captcha' i]", "#cod"),
+        ('<img id="captchaPic" src="/x.png" />' + _CODE_INPUT, "#captchaPic", "#cod"),
+        (_AXD_IMAGE, None, None),
+        ('<div class="g-recaptcha"></div>' + _CODE_INPUT, None, None),
+        ('<iframe src="https://hcaptcha.com/1/api.js"></iframe>', None, None),
+    ],
+)
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_image_captcha_selectors_are_named_when_both_are_found(
+    page: Page, markup: str, image: str | None, code: str | None
+) -> None:
+    """D219: an image captcha's img and input are named together, else both stay None."""
+    body = _FORM.replace("</form>", markup + "</form>")
+    await _serve(page, {"/": _Served(body=body)}, [])
+
+    found = await read_form(page, _PORTAL)
+
+    assert (found.captcha_image, found.captcha_input) == (image, code)
+    if code is not None:
+        assert "#cod" not in [field.selector for field in found.fields]
+
+
 @pytest.mark.asyncio(loop_scope="session")
 async def test_a_marked_up_label_is_cleaned(page: Page) -> None:
     """D193: markup in a label is cleaned before it reaches the report."""

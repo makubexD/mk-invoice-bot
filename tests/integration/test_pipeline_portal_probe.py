@@ -21,6 +21,7 @@ from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
+from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.portal_probe import (
     PROBE_RETRY_DELAYS,
     ProbeDeps,
@@ -30,8 +31,9 @@ from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
+from invoicebot.rules.messages_es import MESSAGES, PROBE_LEARNED_APPROVED, PROBE_LEARNED_WORKED
 from invoicebot.states import CANCELLED, DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import portal_probes, taught_links
+from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import upsert_gap
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
 
@@ -50,6 +52,21 @@ HELD = timedelta(hours=12)
 SLACK_S = 120
 _BYTES: dict[Literal["pdf", "xml"], bytes] = {"pdf": PDF_BYTES, "xml": XML_BYTES}
 _FIELDS = (ProbedField(selector="#serie", kind="text", label="Serie", value_name="serie"),)
+#: A report that ``draft_portal`` turns into an entry: every field named, a submit and a PDF control (D219).
+_DRAFTABLE = {
+    "fields": (
+        ProbedField(
+            selector="#tipo", kind="select", label="Tipo", value_name="tipo", labels={"01": "Factura"}
+        ),
+        ProbedField(selector="#serie", kind="text", label="Serie", value_name="serie"),
+        ProbedField(
+            selector="#fecha", kind="date", label="Fecha", value_name="fecha", date_format="%Y-%m-%d"
+        ),
+        ProbedField(selector="#total", kind="text", label="Total", value_name="total"),
+    ),
+    "submit": "#buscar",
+    "pdf": "#pdf",
+}
 
 
 def _config(required_docs: Sequence[str] = ("pdf",)) -> Config:
@@ -109,6 +126,8 @@ class FakeProber:
         error: Exception | None = None,
         stopped_at: str | None = None,
     ) -> None:
+        self.draftable = False
+        self.captcha: dict[str, Any] = {}
         self.outcome = outcome
         self.stopped_at = stopped_at
         self.kinds = kinds
@@ -127,9 +146,10 @@ class FakeProber:
             _written(out_dir, "pdf")
             raise self.error
         files = tuple(_written(out_dir, kind) for kind in self.kinds)
-        report = ProbeReport(
-            outcome=self.outcome, fields=_FIELDS if self.with_fields else (), stopped_at=self.stopped_at
+        shape: dict[str, Any] = (
+            _DRAFTABLE if self.draftable else {"fields": _FIELDS if self.with_fields else ()}
         )
+        report = ProbeReport(outcome=self.outcome, stopped_at=self.stopped_at, **shape, **self.captcha)
         return Probe(report, files)
 
 
@@ -137,6 +157,7 @@ class FakeProber:
 async def clean_probe_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test from empty probes, links, gaps and outbox rows."""
     async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_portals")
         await conn.execute("DELETE FROM portal_probes")
         await conn.execute("DELETE FROM taught_links")
         await conn.execute("DELETE FROM invoice_gaps")
@@ -151,8 +172,12 @@ async def _world(
     state: str = MANUAL_REQUIRED,
     rule_id: str | None = "BR-F07",
     gap: bool = True,
+    approved: bool = True,
 ) -> int:
-    """Create a routed invoice, an approved link, a queued probe and, with ``gap``, the gap and held issue."""
+    """Create a routed invoice, a link (approved unless ``approved`` is False) and a queued probe.
+
+    With ``gap`` it also creates the gap and the held issue.
+    """
     async with pool.connection() as conn, conn.transaction():
         invoice_id = await create_invoice(conn, SENDER, "whatsapp")
         await save_reading(conn, invoice_id, _reading())
@@ -160,7 +185,8 @@ async def _world(
         await set_state(conn, invoice_id, state, rule_id=rule_id)
         version = await taught_links.propose(conn, ISSUER_RUC, LINK_URL, SENDER)
         assert version is not None
-        await taught_links.decide(conn, ISSUER_RUC, version, True)
+        if approved:
+            await taught_links.decide(conn, ISSUER_RUC, version, True)
         await portal_probes.start(conn, ISSUER_RUC, version, invoice_id)
         if not gap:
             return invoice_id
@@ -200,15 +226,27 @@ def _handler(
 async def _rules(conn: AsyncConnection[Any]) -> list[str]:
     """Return the rule ids of the chat messages queued, oldest first."""
     cur = await conn.execute(
-        "SELECT payload_json->>'rule_id' FROM outbox WHERE channel <> 'github' ORDER BY id"
+        "SELECT payload_json->>'rule_id' FROM outbox "
+        "WHERE channel <> 'github' AND payload_json->>'rule_id' IS DISTINCT FROM 'BR-F22' ORDER BY id"
     )
     return [str(row[0]) for row in await cur.fetchall()]
 
 
 async def _texts(conn: AsyncConnection[Any]) -> list[str]:
     """Return the texts of the chat messages queued, oldest first."""
-    cur = await conn.execute("SELECT payload_json->>'text' FROM outbox WHERE channel <> 'github' ORDER BY id")
+    cur = await conn.execute(
+        "SELECT payload_json->>'text' FROM outbox "
+        "WHERE channel <> 'github' AND payload_json->>'rule_id' IS DISTINCT FROM 'BR-F22' ORDER BY id"
+    )
     return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def _sender_rows(conn: AsyncConnection[Any]) -> list[dict[str, Any]]:
+    """Return the BR-F22 messages queued for the sender, oldest first."""
+    cur = await conn.execute(
+        "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'BR-F22' ORDER BY id"
+    )
+    return [dict(row[0]) for row in await cur.fetchall()]
 
 
 async def _github_ops(conn: AsyncConnection[Any]) -> list[str]:
@@ -535,7 +573,7 @@ async def test_prober_exception_ends_the_probe_and_leaves_the_invoice_waiting(
 async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """D193, R-11.4: a link no longer approved ends the probe as technical and releases the issue."""
+    """D193, D219: a rejected link ends the probe as technical, files nothing, releases the issue."""
     invoice_id = await _world(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE taught_links SET state = 'rejected'")
@@ -549,6 +587,22 @@ async def test_link_no_longer_approved_ends_the_probe_without_opening_it(
     assert probe is not None
     assert (probe.state, probe.outcome) == ("done", "technical")
     assert prober.urls == []
+
+
+async def test_probe_runs_while_the_link_is_still_proposed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a probe started at once on a link still `proposed` runs."""
+    invoice_id = await _world(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE taught_links SET state = 'proposed', approved_at = NULL")
+    prober = FakeProber()
+    await _handler(db_pool, prober, tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert prober.urls == [LINK_URL]
+    assert probe is not None
+    assert (probe.state, probe.outcome) == ("done", "ok")
 
 
 async def test_probe_uses_the_approved_link_without_a_session(
@@ -574,3 +628,170 @@ async def test_fetching_docs_invoice_is_filed_like_a_manual_one(
     await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
     async with db_pool.connection() as conn:
         assert await _state(conn, invoice_id) == DELIVERING
+
+
+def _draftable_prober() -> FakeProber:
+    """Return a prober whose report is complete enough for ``draft_portal`` (D219)."""
+    prober = FakeProber()
+    prober.draftable = True
+    return prober
+
+
+async def _learned(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> learned_portals.LearnedPortal | None:
+    """Return the learned entry of the issuer, or None."""
+    async with pool.connection() as conn:
+        return await learned_portals.get(conn, ISSUER_RUC)
+
+
+async def test_filed_probe_on_a_proposed_link_saves_a_worked_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a filed probe whose report drafts an entry saves it as worked and tells the admins."""
+    invoice_id = await _world(db_pool, approved=False)
+    await _handler(db_pool, _draftable_prober(), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.WORKED
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn)
+    assert len(texts) == 1
+    assert texts[0].endswith("\n" + PROBE_LEARNED_WORKED)
+    assert "[Aprobar]" in texts[0]
+
+
+async def test_filed_probe_on_an_approved_link_saves_an_approved_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: the entry of an already approved link is saved as approved and says so."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _draftable_prober(), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.APPROVED
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn)
+    assert texts[0].endswith("\n" + PROBE_LEARNED_APPROVED)
+
+
+async def test_probe_whose_files_do_not_cover_the_flow_saves_no_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: files that do not cover the flow are not filed, so nothing is learned."""
+    invoice_id = await _world(db_pool)
+    cfg = _config(("pdf", "xml"))
+    await _handler(db_pool, _draftable_prober(), tmp_path, cfg=cfg)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _rules(conn) != ["BR-S06_probe_filed"]
+
+
+async def test_filed_probe_without_a_draftable_report_saves_no_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a filed probe whose report has no submit saves no entry and the message is unchanged."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _texts(conn) == [
+            MESSAGES["BR-S06_probe_filed"].format(ruc_emisor=ISSUER_RUC, id=invoice_id)
+        ]
+
+
+def _captcha_prober(**captcha: Any) -> FakeProber:
+    """Return a prober that stops at a captcha with a complete form and the given captcha keys (D219)."""
+    prober = FakeProber(ProbeOutcome.CAPTCHA, ())
+    prober.draftable = True
+    prober.captcha = captcha
+    return prober
+
+
+_IMAGE_CAPTCHA = {"captcha": "image", "captcha_image": "img[src*='captcha' i]", "captcha_input": "#codigo"}
+
+
+@pytest.mark.parametrize("state", [MANUAL_REQUIRED, FETCHING_DOCS])
+async def test_image_captcha_probe_saves_a_trial_entry_and_refetches(
+    state: str, db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a captcha probe with both selectors saves a trial entry and sends the invoice to one fetch."""
+    invoice_id = await _world(
+        db_pool, state=state, rule_id="BR-F07" if state == MANUAL_REQUIRED else None, approved=False
+    )
+    await _handler(db_pool, _captcha_prober(**_IMAGE_CAPTCHA), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.TRIAL
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == FETCHING_DOCS
+        assert len(await _jobs(conn, invoice_id, FETCH_STEP)) == 1
+        assert await _rules(conn) == []
+        assert await _github_ops(conn) == ["create_issue", "probe_report"]
+        assert not await _issue_held(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert probe is not None
+    assert (probe.state, probe.outcome) == ("done", "captcha")
+
+
+async def test_image_captcha_probe_on_an_approved_link_saves_an_approved_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: the captcha entry of an already approved link is saved as approved."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _captcha_prober(**_IMAGE_CAPTCHA), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.APPROVED
+
+
+async def test_recaptcha_probe_saves_no_entry_and_answers_probe_form(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a reCAPTCHA probe has no entry, so it saves nothing and answers BR-S06_probe_form as before."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _captcha_prober(captcha="recaptcha"), tmp_path)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == MANUAL_REQUIRED
+        assert await _jobs(conn, invoice_id, FETCH_STEP) == []
+        assert await _rules(conn) == ["BR-S06_probe_form"]
+
+
+async def test_not_found_probe_sends_the_sender_the_portal_and_the_values(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a probe that ends not_found sends BR-F22 with the link and BR-F21's line."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        rows = await _sender_rows(conn)
+    assert len(rows) == 1
+    text = rows[0]["text"]
+    assert text.startswith("No pude consultar el portal de este emisor automáticamente.")
+    assert text.endswith("Copia estos datos: RUC 20000000001 · Factura F001-15160 · 13/11/2026 · S/ 49.90")
+    assert [(link["title"], link["url"]) for link in rows[0]["links"]] == [("🔗 Abrir el portal", LINK_URL)]
+
+
+@pytest.mark.parametrize("outcome", [ProbeOutcome.NO_SUBMIT, ProbeOutcome.GUARD_BLOCKED])
+async def test_other_failed_probes_send_the_sender_the_portal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, outcome: ProbeOutcome
+) -> None:
+    """BR-F22: any probe that files nothing and is not busy or technical sends BR-F22."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(outcome), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert len(await _sender_rows(conn)) == 1
+
+
+async def test_busy_probe_sends_the_sender_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a busy probe that has used its tries ends without BR-F22."""
+    invoice_id = await _world(db_pool)
+    async with db_pool.connection() as conn:
+        for _ in PROBE_RETRY_DELAYS:
+            await portal_probes.count_try(conn, ISSUER_RUC, 1)
+    await _handler(db_pool, FakeProber(ProbeOutcome.BUSY), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _sender_rows(conn) == []

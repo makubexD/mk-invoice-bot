@@ -42,6 +42,10 @@ _RECAPTCHA_HOSTS = frozenset({"google.com", "www.google.com", "www.recaptcha.net
 _RECAPTCHA_PATH = "/recaptcha"
 _HCAPTCHA_HOST = "hcaptcha.com"
 #: Whole words that mark the control that submits a search form (D193).
+#: Folded words that mark a captcha's text input (D219).
+_CAPTCHA_WORDS = ("captcha", "codigo")
+#: The one form of selector that names an image captcha without an id (D219).
+_CAPTCHA_IMAGE_SELECTOR = "img[src*='captcha' i]"
 _SUBMIT_WORDS = frozenset({"buscar", "consultar", "ver"})
 #: Selectors that find a submit control with no id or name, in the order tried (D193).
 _SUBMIT_SELECTORS = ("button[type='submit']", "input[type='submit']")
@@ -81,6 +85,14 @@ class _RawButton(BaseModel):
     submit: bool
 
 
+class _RawCaptchaImage(BaseModel):
+    """An ``img`` whose id or src holds ``captcha``, as the page reports it (D219)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    id: _RawText
+
+
 class _RawPage(BaseModel):
     """Everything one script run reads from the main frame (D193)."""
 
@@ -93,6 +105,7 @@ class _RawPage(BaseModel):
     recaptcha_class: bool
     hcaptcha_class: bool
     image_captcha: bool
+    captcha_images: tuple[_RawCaptchaImage, ...] = Field(default=(), max_length=MAX_CONTROLS)
 
 
 #: One evaluate over the main frame; every value it returns is capped here (D193).
@@ -107,8 +120,10 @@ _READ_PAGE_JS = Template(
   const isVisible = (element) =>
     element.getClientRects().length > 0 &&
     window.getComputedStyle(element).visibility === "visible";
-  const groupOf = (element) =>
-    element.form ? Array.prototype.indexOf.call(document.forms, element.form) : -1;
+  const groupOf = (element) => {
+    const form = element.form || element.closest("form");
+    return form ? Array.prototype.indexOf.call(document.forms, form) : -1;
+  };
   const labelOf = (element) => {
     if (element.id) {
       for (const label of document.querySelectorAll("label[for]")) {
@@ -124,8 +139,22 @@ _READ_PAGE_JS = Template(
     if (element.getAttribute("aria-label")) {
       return element.getAttribute("aria-label");
     }
+    const labelledBy = document.getElementById(element.getAttribute("aria-labelledby") || "");
+    if (labelledBy) {
+      return labelledBy.textContent;
+    }
     if (element.getAttribute("placeholder")) {
       return element.getAttribute("placeholder");
+    }
+    if (element.getAttribute("role") === "combobox") {
+      // an unlabelled rc-select shows its placeholder beside the input, in its selection box
+      let box = element.parentElement;
+      for (let depth = 0; box && depth < 2; depth += 1, box = box.parentElement) {
+        const shown = (box.innerText || "").trim();
+        if (shown) {
+          return shown;
+        }
+      }
     }
     const cell = element.closest("td,th");
     if (cell) {
@@ -139,7 +168,9 @@ _READ_PAGE_JS = Template(
   const textTypes = new Set(["text", "search", "tel", "number", "date", "email"]);
   const unreadTypes = new Set(["radio", "checkbox"]);
   const controls = [];
-  for (const element of document.querySelectorAll("input, select, textarea")) {
+  for (const element of document.querySelectorAll(
+    "input, select, textarea, [role='combobox'], [aria-haspopup='listbox']"
+  )) {
     if (controls.length >= maxControls) {
       break;
     }
@@ -149,6 +180,11 @@ _READ_PAGE_JS = Template(
     let kind = (element.getAttribute("type") || "").toLowerCase();
     if (element.tagName === "SELECT") {
       kind = "select";
+    } else if (
+      element.getAttribute("role") === "combobox" ||
+      element.getAttribute("aria-haspopup") === "listbox"
+    ) {
+      kind = "pick";
     } else if (element.tagName === "TEXTAREA") {
       kind = "textarea";
     } else if (unreadTypes.has(kind)) {
@@ -219,6 +255,12 @@ _READ_PAGE_JS = Template(
       .toLowerCase();
     return mark.includes("captcha");
   });
+  const captchaImages = Array.from(document.querySelectorAll("img"))
+    .filter((element) =>
+      (element.id + " " + (element.getAttribute("src") || "")).toLowerCase().includes("captcha")
+    )
+    .slice(0, maxControls)
+    .map((element) => ({id: cut(element.id)}));
   return {
     controls: controls,
     buttons: buttons,
@@ -227,6 +269,7 @@ _READ_PAGE_JS = Template(
     recaptcha_class: document.getElementsByClassName("g-recaptcha").length > 0,
     hcaptcha_class: document.getElementsByClassName("h-captcha").length > 0,
     image_captcha: imageCaptcha,
+    captcha_images: captchaImages,
   };
 }
 """
@@ -257,6 +300,8 @@ class PageForm:
     fields: tuple[ProbedField, ...]
     submit: str | None
     unmatched: str | None = None
+    captcha_image: str | None = None
+    captcha_input: str | None = None
 
     @property
     def required_unmatched(self) -> bool:
@@ -276,19 +321,62 @@ async def read_page(page: Page) -> PageForm:
         PlaywrightError: the page or one of its frames could not be evaluated.
     """
     raw = _RawPage.model_validate(await page.evaluate(_READ_PAGE_JS))
+    captcha = _captcha_kind(raw)
     grouped = _grouped_controls(raw.controls)
     form_group = _form_group(grouped)
     if form_group is None:
-        return PageForm(captcha=_captcha_kind(raw), has_password=raw.has_password, fields=(), submit=None)
-    fields, unmatched = await _fields(page, grouped[form_group])
+        return PageForm(captcha=captcha, has_password=raw.has_password, fields=(), submit=None)
+    members = grouped[form_group]
+    image = input_selector = None
+    if captcha == "image":
+        image = await _captcha_image(page, raw.captcha_images)
+        control = _captcha_input(members)
+        if image is not None and control is not None:
+            input_selector = await _locate(page, control.id, control.name)
+        if input_selector is not None:
+            members = [member for member in members if member[0] is not control]
+        else:
+            image = None
+    fields, unmatched = await _fields(page, members)
     submit = await _submit(page, raw.buttons, form_group)
     return PageForm(
-        captcha=_captcha_kind(raw),
+        captcha=captcha,
         has_password=raw.has_password,
         fields=fields,
         submit=submit,
         unmatched=unmatched,
+        captcha_image=image,
+        captcha_input=input_selector,
     )
+
+
+async def _captcha_image(page: Page, images: Sequence[_RawCaptchaImage]) -> str | None:
+    """Return the selector of the page's one captcha ``img``, else None (D219).
+
+    Its id when that names it alone; otherwise ``img[src*='captcha' i]`` when that matches
+    just one element.
+    """
+    if len(images) != 1:
+        return None
+    by_id = await _locate(page, images[0].id, "")
+    if by_id is not None:
+        return by_id
+    return _CAPTCHA_IMAGE_SELECTOR if await page.locator(_CAPTCHA_IMAGE_SELECTOR).count() == 1 else None
+
+
+def _captcha_input(members: Sequence[tuple[_RawControl, ValueName | None]]) -> _RawControl | None:
+    """Return the form's one text input that names itself a captcha code, else None (D219).
+
+    Its name, id or label holds ``captcha``, ``codigo`` or ``código``, and it carries no invoice value.
+    """
+    hits = [
+        control
+        for control, matched in members
+        if matched is None
+        and _kind(control.type) == "text"
+        and any(word in fold(f"{control.name} {control.id} {control.label}") for word in _CAPTCHA_WORDS)
+    ]
+    return hits[0] if len(hits) == 1 else None
 
 
 def _grouped_controls(
@@ -305,7 +393,7 @@ def _matched_value(control: _RawControl) -> ValueName | None:
     """Return the invoice value *control* carries, matching its raw label first (D193)."""
     if control.type in _UNREAD_TYPES:
         return None
-    return value_name(control.label, control.name or control.id)
+    return value_name(control.label, control.name or control.id, _kind(control.type))
 
 
 def _form_group(
@@ -388,6 +476,8 @@ def _kind(raw_type: str) -> FieldKind:
         return "select"
     if raw_type == "date":
         return "date"
+    if raw_type == "pick":
+        return "pick"
     return "text"
 
 

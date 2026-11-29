@@ -10,22 +10,17 @@ from __future__ import annotations
 from typing import Any
 
 import yaml
+from pydantic import BaseModel
 
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeReport
+from invoicebot.fetchers.portal_draft import draft_portal, field_entry
 from invoicebot.github.issue_text import safe_url
 
-#: The template each invoice value name is typed from (spec 03 §6). ``tipo`` is the portal's own label.
-_TEMPLATES = {
-    "ruc_emisor": "{ruc_emisor}",
-    "tipo": "{tipo_label}",
-    "serie": "{serie}",
-    "numero": "{numero}",
-    "fecha": "{fecha:%d/%m/%Y}",
-    "total": "{total:.2f}",
-}
 #: Characters a table cell must not carry: they would break the row, open code or mention someone.
 _CELL_STRIP = str.maketrans("", "", "|`@")
 _NO_DATA = "sin dato"
+#: Stands for the issuer's RUC in the draft's key, which the YAML does not carry (it is the file name).
+_DRAFT_RUC = "<ruc>"
 
 
 def render_probe(url: str, report: ProbeReport) -> str | None:
@@ -33,7 +28,8 @@ def render_probe(url: str, report: ProbeReport) -> str | None:
 
     Fields the probe could not tie to an invoice value are listed in the table
     as ``sin dato`` and left out of the YAML draft, which would need a template
-    for them that nobody can guess.
+    for them that nobody can guess. A report that cannot make a full portal entry
+    gets a partial ``status: todo`` draft of what was found.
     """
     reduced = safe_url(url)
     if not reduced:
@@ -65,14 +61,25 @@ def _row(field: ProbedField) -> str:
 
 
 def _draft(url: str, report: ProbeReport) -> dict[str, Any]:
-    """Return the portal draft as plain data; ``submit`` and ``downloads`` appear only when known."""
+    """Return the portal draft as plain data: the full entry, else the partial ``todo`` one."""
+    portal = draft_portal(report, url, _DRAFT_RUC)
+    if portal is not None:
+        return portal.model_dump(mode="json", exclude={"key"}, exclude_defaults=True)
+    return _partial_draft(url, report)
+
+
+def _partial_draft(url: str, report: ProbeReport) -> dict[str, Any]:
+    """Return what the probe found; ``submit`` and ``downloads`` appear only when known."""
+    entries = {field.selector: field_entry(field) for field in report.fields}
     draft: dict[str, Any] = {
         "url": url,
         "adapter": "generic_form",
         "captcha": report.captcha,
         "status": "todo",
         "fields": {
-            field.selector: _field_value(field) for field in report.fields if field.value_name is not None
+            selector: entry.model_dump() if isinstance(entry, BaseModel) else entry
+            for selector, entry in entries.items()
+            if entry is not None
         },
     }
     if report.submit is not None:
@@ -82,9 +89,3 @@ def _draft(url: str, report: ProbeReport) -> dict[str, Any]:
     if present:
         draft["downloads"] = present
     return draft
-
-
-def _field_value(field: ProbedField) -> str | dict[str, str]:
-    """Return the Portal field entry: a template, or ``{select: template}`` for a select."""
-    template = _TEMPLATES[field.value_name or ""]
-    return {"select": template} if field.kind == "select" else template

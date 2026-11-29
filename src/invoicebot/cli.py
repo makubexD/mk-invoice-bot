@@ -93,7 +93,7 @@ from invoicebot.config.models import (
     enabled_chat_channels,
 )
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
-from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, PortalFetcher
+from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
@@ -1035,6 +1035,7 @@ def _portal_test(
         test_directory,
         cfg.limits.media.max_bytes,
         cfg.retrieval.portal_timeout_s,
+        learned=NoLearnedPortals(),
         helper_command=helper_command,
     )
     with tempfile.TemporaryDirectory() as tmp_dir:

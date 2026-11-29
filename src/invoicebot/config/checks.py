@@ -363,6 +363,11 @@ def _problem(flow_name: str, index: int, field: str, *, code: str, reason: str) 
     )
 
 
+def portal_entry_problems(key: str, portal: Portal) -> list[Problem]:
+    """R-5.8: the problems of one portal entry built outside the directory, such as a learned one (D219)."""
+    return _portal_problems(key, portal, changed=False)
+
+
 def _portal_problems(
     key: str,
     portal: Portal,

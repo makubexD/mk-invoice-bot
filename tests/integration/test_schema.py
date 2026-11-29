@@ -35,6 +35,7 @@ EXPECTED_TABLES = {
     "mail_jobs",
     "messages",
     "ops_state",
+    "learned_portals",
     "outbox",
     "payment_proposals",
     "payments",

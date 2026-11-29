@@ -12,10 +12,12 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.app import PoolLearnedPortals
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import MediaMaxBytes, Profile
+from invoicebot.config.models import MediaMaxBytes, Portal, Profile
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.net.guard import Resolver
 from invoicebot.net.taught_url import TaughtUrlError
@@ -40,7 +42,7 @@ from invoicebot.rules.messages_es import (
     UNKNOWN_ISSUER,
 )
 from invoicebot.states import DONE, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import portal_candidates, portal_probes, taught_links
+from invoicebot.store import learned_portals, portal_candidates, portal_probes, taught_links
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import create_invoice, save_reading, set_state
 from invoicebot.store.taught_links import TaughtLink
@@ -90,6 +92,7 @@ async def clean_teach_tables(
         await conn.execute("DELETE FROM gaps")
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM portal_probes")
+        await conn.execute("DELETE FROM learned_portals")
         await conn.execute("DELETE FROM jobs WHERE step = %s", (PORTAL_PROBE_STEP,))
         await conn.execute("UPDATE invoices SET ruc_emisor = NULL WHERE ruc_emisor = %s", (ISSUER_RUC,))
     yield
@@ -1357,3 +1360,133 @@ async def test_dont_know_releases_the_issuers_issue(
 
     assert handled is True
     assert held is False
+
+
+async def test_teach_with_a_waiting_invoice_starts_the_probe_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: teaching a link with a waiting invoice queues the probe row and one job."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert (probe.state, probe.link_version, probe.invoice_id) == ("queued", 1, invoice_id)
+
+
+async def test_teach_without_a_waiting_invoice_starts_no_probe(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: teaching a link with no waiting invoice queues no probe and no job."""
+    async with db_pool.connection() as conn:
+        await _waiting_invoice(conn, DONE)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+
+    assert jobs == []
+    assert probe is None
+
+
+async def test_approve_after_the_at_once_probe_starts_no_second_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] after the at-once probe queues no second job and answers BR-S06_approved."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await teach(conn, _context(), ISSUER_RUC, RAZON_SOCIAL, GOOD_URL)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        admin_rows = await _outbox(conn, ADMIN)
+
+    expected = MESSAGES["BR-S06_approved"].format(ruc_emisor=ISSUER_RUC)
+    assert jobs == [invoice_id]
+    assert admin_rows[-1:] == [(expected, "BR-S06_approved", [])]
+
+
+async def test_approve_with_no_probe_at_that_version_starts_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] with a probe row at an older version starts a probe at the approved version."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _waiting_invoice(conn, MANUAL_REQUIRED)
+        await _propose_and_hold(conn)
+        await portal_probes.start(conn, ISSUER_RUC, 0, invoice_id)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        jobs = await _probe_jobs(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+        admin_rows = await _outbox(conn, ADMIN)
+
+    expected = MESSAGES["BR-S06_approved_probe"].format(ruc_emisor=ISSUER_RUC)
+    assert jobs == [invoice_id]
+    assert probe is not None
+    assert probe.link_version == 1
+    assert admin_rows == [(expected, "BR-S06_approved_probe", [])]
+
+
+async def _learned(conn: AsyncConnection[Any], state: str, version: int = 1) -> None:
+    """Save a learned entry for the issuer at ``version`` in ``state``."""
+    entry = Portal(key=f"learned-{ISSUER_RUC}", adapter="generic_form", url=GOOD_URL, status="active")
+    await learned_portals.save(conn, ISSUER_RUC, version, entry, state)
+
+
+async def _learned_state(conn: AsyncConnection[Any]) -> str | None:
+    """Return the issuer's learned entry state, or None without a row."""
+    row = await learned_portals.get(conn, ISSUER_RUC)
+    return None if row is None else row.state
+
+
+async def test_press_approve_approves_a_worked_entry_and_puts_its_yaml_on_the_issue(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] with a worked row at the link's version approves it and queues its probe's YAML."""
+    report = ProbeReport(outcome=ProbeOutcome.OK).model_dump(mode="json")
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn, issue_url=ISSUE_URL)
+        await portal_probes.start(conn, ISSUER_RUC, 1, None)
+        await portal_probes.finish(conn, ISSUER_RUC, 1, ProbeOutcome.OK.value, report)
+        await _learned(conn, learned_portals.WORKED)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup(github_repo=GITHUB_REPO))
+        state = await _learned_state(conn)
+        rows = await _github_rows(conn)
+
+    assert state == learned_portals.APPROVED
+    assert [row["op"] for row in rows] == ["comment", "probe_report"]
+    assert rows[1]["issue_url"] == ISSUE_URL
+    assert rows[1]["url"] == GOOD_URL
+    assert rows[1]["report"] == report
+
+
+async def test_press_approve_leaves_a_row_at_an_older_version(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Aprobar] leaves a learned row at another link version as it is and posts no YAML."""
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn, issue_url=ISSUE_URL)
+        await _learned(conn, learned_portals.WORKED, version=0)
+        await handle_press(conn, _press(ADMIN, approved=True), _setup(github_repo=GITHUB_REPO))
+        state = await _learned_state(conn)
+        rows = await _github_rows(conn)
+
+    assert state == learned_portals.WORKED
+    assert [row["op"] for row in rows] == ["comment"]
+
+
+async def test_press_reject_rejects_a_worked_entry_so_the_fetch_finds_no_portal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D219: [Rechazar] makes a worked row rejected, and the fetch's learned lookup then returns nothing."""
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await _insert_gap(conn)
+        await _learned(conn, learned_portals.WORKED)
+        await handle_press(conn, _press(ADMIN, approved=False), _setup())
+        state = await _learned_state(conn)
+
+    assert state == learned_portals.REJECTED
+    assert await PoolLearnedPortals(db_pool).portal_for(str(ISSUER_RUC)) is None

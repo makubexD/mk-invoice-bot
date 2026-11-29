@@ -54,6 +54,10 @@ MAX_BYTES = MediaMaxBytes(
 _RESULTS = {
     "match": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>',
     "no_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a>',
+    "help_text": (
+        '<p class="nf">Si el comprobante no existe, espere.</p><p class="nf">No existe otro.</p>'
+        '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>'
+    ),
     "not_found": '<div id="nf">No encontrado</div>',
     "large_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.xml">XML</a>',
     "zipped_xml": '<a id="pdf" href="/files/doc.pdf">PDF</a><a id="xml" href="/files/doc.zip">XML</a>',
@@ -319,6 +323,17 @@ async def test_stray_pdf_download_is_not_saved_as_xml(page: Page, tmp_path: Path
     assert result.reason is FetchReason.OK
     xml = next(file for file in result.files if file.kind == "xml")
     assert xml.sha256 == hashlib.sha256(XML_BYTES).hexdigest()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_downloads_win_over_a_not_found_phrase_in_help_text(page: Page, tmp_path: Path) -> None:
+    """D219: a marker matching two help texts beside the downloads does not hide the result."""
+    await _serve(page, "help_text")
+
+    result = await fill_and_download(page, _portal(not_found=".nf"), _invoice(), tmp_path, MAX_BYTES)
+
+    assert result.reason is FetchReason.OK
+    assert {file.kind for file in result.files} == {"pdf", "xml"}
 
 
 @pytest.mark.asyncio(loop_scope="session")
