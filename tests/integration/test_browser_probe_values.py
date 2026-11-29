@@ -15,6 +15,8 @@ from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.probe_controls import read_page
 from invoicebot.fetchers.browser.probe_form import read_form
 from invoicebot.fetchers.browser.probe_protocol import (
+    CALENDAR_CELL_TEMPLATE,
+    CALENDAR_PREV_SELECTOR,
     DOC_ADQ_ITEM_OPTION_TEMPLATE,
     DOC_ADQ_OPTION_TEMPLATE,
     MAX_REPORT_FIELDS,
@@ -555,3 +557,87 @@ async def test_two_rc_selects_each_read_only_their_own_options(page: Page) -> No
     assert by_value["doc_adq_label"].option == DOC_ADQ_ITEM_OPTION_TEMPLATE
     picked = await page.locator("#picked").text_content()
     assert picked == "buscar_doc_type=Factura;buscar_adquirente_tipo_id=RUC;"
+
+
+def _calendar_form(shown_month: int, with_calendar: bool = True) -> str:
+    """A form whose fecha is a read-only Ant-like date picker opening on 2026-*shown_month*."""
+    picker = (
+        """<div id="drop" style="display:none">
+    <button type="button" class="ant-picker-header-super-prev-btn">«</button>
+    <button type="button" class="ant-picker-header-prev-btn" onclick="step()">‹</button>
+    <table><tbody id="days"></tbody></table>
+  </div>"""
+        if with_calendar
+        else ""
+    )
+    return f"""<!doctype html><html><body><form>{_CORE}
+  <label for="fecha">Fecha de Emisión</label>
+  <input id="fecha" readonly placeholder="Seleccionar fecha" />
+  {picker}
+  <span id="steps">0</span>
+</form><script>
+  let month = {shown_month};
+  const drop = document.getElementById("drop");
+  function draw() {{
+    const days = document.getElementById("days");
+    days.innerHTML = "";
+    const row = document.createElement("tr");
+    for (let day = 1; day <= 28; day++) {{
+      const cell = document.createElement("td");
+      cell.title = `2026-${{String(month).padStart(2, "0")}}-${{String(day).padStart(2, "0")}}`;
+      cell.textContent = day;
+      cell.onclick = () => {{
+        document.getElementById("fecha").value = cell.title;
+        drop.style.display = "none";
+      }};
+      row.appendChild(cell);
+    }}
+    days.appendChild(row);
+  }}
+  let steps = 0;
+  function step() {{
+    month -= 1;
+    steps += 1;
+    document.getElementById("steps").textContent = String(steps);
+    draw();
+  }}
+  if (drop) {{
+    draw();
+    document.getElementById("fecha").addEventListener("click", () => {{ drop.style.display = "block"; }});
+    document.addEventListener("keydown", (event) => {{
+      if (event.key === "Escape") drop.style.display = "none";
+    }});
+  }}
+</script></body></html>"""
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize(("shown_month", "steps"), [(11, "0"), (12, "1")])
+async def test_read_only_date_clicks_the_invoice_day_in_its_calendar(
+    page: Page, shown_month: int, steps: str
+) -> None:
+    """D219: a read-only fecha with an Ant-like calendar steps back to the invoice's day and clicks it."""
+    await page.set_content(_calendar_form(shown_month))
+    fields = (await read_page(page)).fields
+    plan = await plan_fills(page, fields, _invoice())
+
+    assert plan.blocked is None
+    assert await page.locator("#steps").text_content() == "0"
+    await apply_fills(page, plan.fills)
+
+    assert await page.locator("#fecha").input_value() == "2026-11-05"
+    assert await page.locator("#steps").text_content() == steps
+    field = next(item for item in plan.fields if item.value_name == "fecha")
+    assert (field.cell, field.prev) == (CALENDAR_CELL_TEMPLATE, CALENDAR_PREV_SELECTOR)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_read_only_date_without_a_calendar_blocks_the_plan(page: Page) -> None:
+    """D219: a read-only fecha that opens no calendar is the field the plan stops at."""
+    await page.set_content(_calendar_form(11, with_calendar=False))
+    fields = (await read_page(page)).fields
+    plan = await plan_fills(page, fields, _invoice())
+
+    assert plan.blocked is not None
+    assert plan.blocked.selector == "#fecha"
+    assert plan.fills == ()

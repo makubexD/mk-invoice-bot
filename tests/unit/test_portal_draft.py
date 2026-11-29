@@ -6,10 +6,12 @@ from datetime import date
 from decimal import Decimal
 from typing import Any
 
-from invoicebot.config.models import PickField, PortalCaptcha
+from invoicebot.config.models import CalendarField, CalendarSpec, PickField, PortalCaptcha
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.form import render_fields
 from invoicebot.fetchers.browser.probe_protocol import (
+    CALENDAR_CELL_TEMPLATE,
+    CALENDAR_PREV_SELECTOR,
     DOC_ADQ_OPTION_TEMPLATE,
     NOT_FOUND_PHRASES,
     TIPO_OPTION_TEMPLATE,
@@ -77,6 +79,22 @@ def test_date_field_without_a_format_defaults_to_iso() -> None:
 
     assert portal is not None
     assert portal.fields["#fecha"] == "{fecha:%Y-%m-%d}"
+
+
+def test_calendar_field_becomes_a_calendar_entry_that_renders() -> None:
+    """D219: a read-only date with a learned calendar is a CalendarField with the two templates."""
+    field = _field("#fecha", "text", "fecha", cell=CALENDAR_CELL_TEMPLATE, prev=CALENDAR_PREV_SELECTOR)
+    portal = draft_portal(_report(fields=[field]), URL, RUC)
+
+    assert portal is not None
+    expected = CalendarSpec(cell=CALENDAR_CELL_TEMPLATE, prev=CALENDAR_PREV_SELECTOR)
+    assert portal.fields["#fecha"] == CalendarField(calendar=expected)
+    [action] = render_fields(portal, INVOICE)
+    assert (action.kind, action.value, action.prev) == (
+        "calendar",
+        "td[title='2026-01-05'] >> visible=true",
+        CALENDAR_PREV_SELECTOR,
+    )
 
 
 def test_captcha_report_with_both_selectors_is_a_user_captcha() -> None:

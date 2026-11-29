@@ -47,14 +47,25 @@ are scoped to the control's `aria-controls` listbox; an unlabelled combobox take
 match reads label and name together; the probe unzips XML as the fetch does; a download control without id or name is
 named `a:has-text('<text>')`.
 
-| Site     | Probe                                   | Learned entry through `PortalFetcher`            |
-| -------- | --------------------------------------- | ------------------------------------------------ |
-| apisunat | `ok`, PDF and XML, matched to sample A  | `ok`, PDF and XML                                |
-| La Leña  | fills and submits, then `no_download`   | not run: `#fecha` is a read-only Ant date picker |
-| lalucha  | `guard_blocked` (plain http, by design) | n/a                                              |
+| Site     | Probe                                   | Learned entry through `PortalFetcher`          |
+| -------- | --------------------------------------- | ---------------------------------------------- |
+| apisunat | `ok`, PDF and XML, matched to sample A  | `ok`, PDF and XML                              |
+| La Leña  | fills (calendar learned), `no_download` | `technical`: guard blocks the sibling API host |
+| lalucha  | `guard_blocked` (plain http, by design) | n/a                                            |
 
 La Leña's `#fecha` is `readonly`: typing into it times out. Its hand-written file steps an Ant calendar
 (`calendar: {cell, prev}`). The probe needs to learn that calendar (step 16).
+
+Step 16 (2026-11-28): a read-only `fecha` is now filled by its calendar. The probe clicks it, checks for a visible
+`td[title]` holding an ISO date and one `[class*='-picker-header-prev-btn']`, and learns
+`calendar: {cell: "td[title='{fecha:%Y-%m-%d}'] >> visible=true", prev: "[class*='-picker-header-prev-btn'] >> visible=true"}`.
+Rerun on La Leña: all five fields plan and fill (the date is the invoice's), the drafted `#fecha` is that
+`CalendarField`, and the probe still ends `no_download`. The cause is not the form: the page fetches the result from
+`api.terceros.facturactiva.com`, a sibling of the taught host `comprobantes.facturactiva.com`, and the probe's guard
+lets through only the taught host and its subdomains (D193), so it aborts that call (GET and POST). Without the guard
+the same fill shows `Descargar PDF` and `Descargar XML`. The learned entry's fetch is `technical`, as it has no
+download selectors. Learning La Leña needs a decision on the guard (for example, allow the taught host's parent
+domain); it is not changed here.
 
 ## Deferred
 

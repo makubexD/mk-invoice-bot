@@ -73,6 +73,15 @@ TIPO_ITEM_OPTION_TEMPLATE = "[class*='-item-option'][title='{tipo_label}'] >> vi
 #: rc-select's item of a buyer document type pick (D219).
 DOC_ADQ_ITEM_OPTION_TEMPLATE = "[class*='-item-option'][title='{doc_adq_label}'] >> visible=true"
 
+#: A read-only date picker's day cell, by its ISO ``title`` with the date left as a placeholder (D219).
+CALENDAR_CELL_TEMPLATE = "td[title='{fecha:%Y-%m-%d}'] >> visible=true"
+#: A read-only date picker's previous-month button, as Ant's (rc-picker's) header shows it (D219).
+CALENDAR_PREV_SELECTOR = "[class*='-picker-header-prev-btn'] >> visible=true"
+#: The only calendar cell template the probe may report (D219, R-11.12).
+CALENDAR_CELL_PATTERN = r"^td\[title='\{fecha:%Y-%m-%d\}'\] >> visible=true$"
+#: The only previous-month selector the probe may report (D219, R-11.12).
+CALENDAR_PREV_PATTERN = r"^\[class\*='-picker-header-prev-btn'\] >> visible=true$"
+
 FieldKind = Literal["text", "select", "date", "pick"]
 ValueName = Literal["ruc_emisor", "tipo", "serie", "numero", "fecha", "total", "num_doc_adq", "doc_adq_label"]
 CaptchaKind = Literal["none", "image", "recaptcha", "hcaptcha"]
@@ -120,7 +129,11 @@ class ProbeRequest(BaseModel):
 
 
 class ProbedField(BaseModel):
-    """One form field the probe read, with its label and never its value (D193, R-11.12)."""
+    """One form field the probe read, with its label and never its value (D193, R-11.12).
+
+    ``cell`` and ``prev`` are set together, on a read-only ``fecha`` the plan fills by
+    clicking its calendar (D219).
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -132,6 +145,8 @@ class ProbedField(BaseModel):
     option: OptionTemplate | None = None
     labels: dict[str, SafeText] = Field(default={}, max_length=MAX_FIELD_OPTIONS)
     date_format: str | None = Field(default=None, pattern=DATE_FORMAT_PATTERN)
+    cell: str | None = Field(default=None, pattern=CALENDAR_CELL_PATTERN)
+    prev: str | None = Field(default=None, pattern=CALENDAR_PREV_PATTERN)
 
 
 class ProbeReport(BaseModel):

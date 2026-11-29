@@ -13,13 +13,17 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
+from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.field_match import date_text, doc_adq_option, tipo_option
+from invoicebot.fetchers.browser.form import click_calendar_day
 from invoicebot.fetchers.browser.probe_controls import MAX_OPTIONS
 from invoicebot.fetchers.browser.probe_protocol import (
+    CALENDAR_CELL_TEMPLATE,
+    CALENDAR_PREV_SELECTOR,
     DOC_ADQ_ITEM_OPTION_TEMPLATE,
     DOC_ADQ_OPTION_TEMPLATE,
     MAX_FIELD_OPTIONS,
@@ -47,6 +51,9 @@ _OPTION_TEMPLATES: dict[ValueName, tuple[str, ...]] = {
 #: An element id the probe may put in an attribute selector: no quote, bracket or space.
 _PLAIN_ID = re.compile(r"[A-Za-z][\w:.-]{0,200}")
 _VISIBLE = " >> visible=true"
+#: Any shown day cell of a date picker; its ``title`` must be an ISO date (D219).
+_ANY_DAY_CELL = "td[title] >> visible=true"
+_ISO_DATE = re.compile(r"\d{4}-\d{2}-\d{2}")
 
 
 @dataclass(frozen=True)
@@ -54,13 +61,15 @@ class Fill:
     """One control and what goes into it (D193).
 
     ``kind`` ``text`` types ``text``; ``select`` picks the option at ``index``; ``pick``
-    opens a custom dropdown and clicks the option ``text`` selects (D219).
+    opens a custom dropdown and clicks the option ``text`` selects; ``calendar`` opens a
+    date picker, steps back with ``prev`` until the day cell ``text`` shows and clicks it (D219).
     """
 
     selector: str
-    kind: Literal["text", "select", "pick"]
+    kind: Literal["text", "select", "pick", "calendar"]
     text: str = ""
     index: int = 0
+    prev: str = ""
 
     def __repr__(self) -> str:
         """Keep the typed value out of logs and tracebacks."""
@@ -117,7 +126,7 @@ async def apply_fills(page: Page, fills: Sequence[Fill]) -> None:
     """Type the planned values into the page, in order; nothing is submitted (D193).
 
     Raises:
-        PlaywrightError: a control could not be filled.
+        PlaywrightError: a control could not be filled, or a calendar never showed the day.
     """
     for fill in fills:
         if fill.kind == "select":
@@ -125,6 +134,9 @@ async def apply_fills(page: Page, fills: Sequence[Fill]) -> None:
         elif fill.kind == "pick":
             await _open_options(page, fill.selector)
             await page.locator(_visible(fill.text)).click()
+        elif fill.kind == "calendar":
+            if not await click_calendar_day(page, fill.selector, fill.text, fill.prev):
+                raise PlaywrightError("the calendar never showed the invoice's day")
         else:
             await page.locator(fill.selector).fill(fill.text)
 
@@ -140,9 +152,7 @@ async def _plan_one(
     if name == "tipo" or (name == "num_doc_adq" and invoice.num_doc_adq is None):
         return None
     if name == "fecha":
-        text = await _fecha_text(page, field, invoice)
-        dated = field.model_copy(update={"date_format": _date_format(invoice, text)})
-        return _Planned(Fill(field.selector, "text", text), dated)
+        return await _plan_fecha(page, field, invoice)
     return _Planned(Fill(field.selector, "text", _plain_text(name, invoice)), field)
 
 
@@ -293,6 +303,40 @@ async def _option_texts(page: Page, selector: str) -> list[str]:
     """Read the select's raw option texts from the page, capped (D193)."""
     texts = await page.locator(selector).locator("option").all_text_contents()
     return texts[:MAX_OPTIONS]
+
+
+async def _plan_fecha(page: Page, field: ProbedField, invoice: FetchInvoice) -> _Planned | None:
+    """Plan a date: a read-only text field by its calendar, any other by typing (D193, D219)."""
+    if field.kind == "text" and await page.locator(field.selector).get_attribute("readonly") is not None:
+        return await _plan_calendar(page, field, invoice)
+    text = await _fecha_text(page, field, invoice)
+    dated = field.model_copy(update={"date_format": _date_format(invoice, text)})
+    return _Planned(Fill(field.selector, "text", text), dated)
+
+
+async def _plan_calendar(page: Page, field: ProbedField, invoice: FetchInvoice) -> _Planned | None:
+    """Open a read-only date's picker and plan to click the invoice's day (D219).
+
+    The picker counts only when, within the wait, it shows a day cell whose ``title`` is
+    an ISO date and exactly one previous-month button; it is closed again and nothing is
+    chosen here. Otherwise None.
+    """
+    await page.locator(field.selector).click()
+    try:
+        first_day = page.locator(_ANY_DAY_CELL).first
+        try:
+            await first_day.wait_for(state="visible", timeout=_OPTIONS_WAIT_MS)
+        except PlaywrightTimeoutError:
+            return None
+        if not _ISO_DATE.fullmatch(await first_day.get_attribute("title") or ""):
+            return None
+        if await page.locator(CALENDAR_PREV_SELECTOR).count() != 1:
+            return None
+    finally:
+        await page.keyboard.press("Escape")
+    cell = CALENDAR_CELL_TEMPLATE.format(fecha=invoice.fecha)
+    learned = field.model_copy(update={"cell": CALENDAR_CELL_TEMPLATE, "prev": CALENDAR_PREV_SELECTOR})
+    return _Planned(Fill(field.selector, "calendar", cell, prev=CALENDAR_PREV_SELECTOR), learned)
 
 
 async def _fecha_text(page: Page, field: ProbedField, invoice: FetchInvoice) -> str:
