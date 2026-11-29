@@ -835,3 +835,34 @@ def test_parse_ocr_base_exonerated_line_is_not_base(rules: ParsingRules) -> None
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Operaciones exoneradas S/ 0.00"), rules)
 
     assert "base" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("TGV: S/ 15.25", id="tgv"),
+        pytest.param("TOY: S/ 15.25", id="toy"),
+        pytest.param("JOY: 15.25", id="joy"),
+        pytest.param("I.G.V. 15.25", id="dotted"),
+        pytest.param("IGV (18%): 15.25", id="with-rate"),
+    ],
+)
+def test_parse_ocr_igv_label_variants_read_amount(rules: ParsingRules, line: str) -> None:
+    """D223: the IGV label survives OCR typos and stray dots."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["igv"] == "15.25"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("TOYOTA 15.25", id="toyota"),
+        pytest.param("IGVA 15.25", id="igva"),
+    ],
+)
+def test_parse_ocr_igv_lookalike_words_are_not_igv(rules: ParsingRules, line: str) -> None:
+    """D223: a longer word that merely starts like the IGV label is not read as IGV."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert "igv" not in fields
