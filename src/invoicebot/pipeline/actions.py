@@ -34,7 +34,7 @@ from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Extraction
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.extract.validate import RULE_BAD_DATE
+from invoicebot.extract.validate import RULE_BAD_DATE, buyer_document_type
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -176,7 +176,9 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
     ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
-    VALUE_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    # A value press answers the pinned field and unparks through apply_fields,
+    # as a typed answer does (D94, D220).
+    VALUE_ACTION: EDITABLE,
     INVALID_OK_ACTION: frozenset({CONFIRM_INVALID}),
     # A bounced mail leaves the invoice DONE with a bounced batch (D207).
     SENT_ACTION: frozenset({BATCHED, DONE}),
@@ -226,9 +228,12 @@ class PressResult:
 @dataclass(frozen=True)
 class FieldAskSetup:
     """What D215's field picker needs beyond the invoice: the owner's own RUCs, the supported
-    tipos, the extraction settings (review threshold) and the owner's timezone (D215)."""
+    tipos, the extraction settings (review threshold) and the owner's timezone (D215).
 
-    own_rucs: frozenset[str]
+    ``own_rucs_by_profile`` holds, per profile id, the own RUCs that profile's flows route (D220).
+    """
+
+    own_rucs_by_profile: Mapping[str, frozenset[str]]
     tipos: tuple[str, ...]
     extraction: Extraction
     timezone: str
@@ -266,10 +271,6 @@ async def handle_press(
     }
     photo_paths = await actions[resolved.action](conn, resolved.invoice_id, msg, resolved, laptop_flows)
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
-
-
-#: The reading fields BR-R04 asks the sender to confirm (D215).
-BUYER_FIELDS = ("num_doc_adq", "tipo_doc_adq")
 
 
 async def _pick(
@@ -310,20 +311,18 @@ async def _yes(
 
 
 async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int) -> None:
-    """Save the buyer's document fields the reading has as ``user`` at full confidence (D215).
-
-    A field the reading lacks stays missing; with no reading nothing is saved.
+    """Save the buyer number BR-R04 showed, and its document type when the number has that type,
+    as ``user`` at full confidence (D215, D220).
     """
     reading = await load_reading(conn, invoice_id)
-    if reading is None:
+    if reading is None or "num_doc_adq" not in reading.fields:
         return
-    confirmed = {
-        name: Field(reading.fields[name].value, "user", FULL_CONFIDENCE)
-        for name in BUYER_FIELDS
-        if name in reading.fields
-    }
-    if confirmed:
-        await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
+    num_doc = reading.fields["num_doc_adq"].value
+    confirmed = {"num_doc_adq": Field(num_doc, "user", FULL_CONFIDENCE)}
+    tipo = reading.fields.get("tipo_doc_adq")
+    if tipo is not None and buyer_document_type(num_doc) == tipo.value:
+        confirmed["tipo_doc_adq"] = Field(tipo.value, "user", FULL_CONFIDENCE)
+    await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
 
 
 async def _change(
@@ -506,7 +505,11 @@ async def _ask(
         return ()
     name = ASKABLE_FIELDS[press.choice]
     reading = await load_reading(conn, invoice_id) or Reading(fields={}, document_url=None)
-    own_rucs = field_ask.own_rucs if field_ask is not None else frozenset[str]()
+    own_rucs = (
+        field_ask.own_rucs_by_profile.get(msg.profile_id, frozenset[str]())
+        if field_ask is not None
+        else frozenset[str]()
+    )
     tipos = field_ask.tipos if field_ask is not None else ()
     values = likely_values(name, reading, own_rucs, tipos)
     menu = next_menu(await load_flow_data(conn, invoice_id), FIELD_MENU_KEY)
@@ -529,7 +532,8 @@ async def _value(
     """Answer the pinned field with the likely value the press names (BR-E09, BR-S02, D215).
 
     Only BR-E09's own values count, never a routing menu's choices. No pinned field, or a choice
-    from another menu, is a stale button: BR-S02, no change.
+    from another menu, is a stale button: BR-S02, no change. On a `PENDING_USER` invoice
+    :func:`answer_field` unparks it first (D94, D220).
     """
     field = await editing_field(conn, invoice_id)
     value = await choice_at(

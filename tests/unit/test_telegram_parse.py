@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from invoicebot.channels.base import Attachment, InboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES
@@ -313,3 +313,28 @@ def test_unknown_sender_press_settles_nothing(index: ProfileIndex) -> None:
 def test_text_message_settles_nothing(index: ProfileIndex) -> None:
     """D195: a text message settles nothing."""
     assert _parse(_update(_message(text="hola")), index).settled == []
+
+
+def test_text_at_the_cap_is_kept(index: ProfileIndex) -> None:
+    """R-1.9, D220: a private text message of 4096 characters gives one message."""
+    body = "a" * INBOUND_TEXT_MAX_CHARS
+
+    message = _only(_parse(_update(_message(text=body)), index))
+
+    assert message.text == body
+
+
+def test_text_over_the_cap_is_dropped(index: ProfileIndex) -> None:
+    """R-1.9, D220: a text message of 4097 characters gives an empty ParsedUpdate."""
+    parsed = _parse(_update(_message(text="a" * (INBOUND_TEXT_MAX_CHARS + 1))), index)
+
+    assert parsed == EMPTY
+
+
+def test_photo_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
+    """R-1.9, D220: a photo with a 4097-character caption gives no message."""
+    photo = [{"file_id": "p", "file_size": 1000}]
+
+    parsed = _parse(_update(_message(photo=photo, caption="a" * (INBOUND_TEXT_MAX_CHARS + 1))), index)
+
+    assert parsed.messages == []

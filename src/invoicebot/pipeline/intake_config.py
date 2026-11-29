@@ -5,6 +5,8 @@ roles a message may use are derived here once (D165). Keeping the derivation out
 ``app`` lets a CLI command read it without building the FastAPI app.
 """
 
+from collections.abc import Collection
+
 from invoicebot.config.models import Config, Flow, MailerSink
 from invoicebot.net.guard import SystemResolver
 from invoicebot.pipeline.actions import FieldAskSetup
@@ -67,10 +69,22 @@ def review_flow_ids(cfg: Config) -> frozenset[str]:
     )
 
 
+def _own_rucs_of(cfg: Config, flows: Collection[str]) -> frozenset[str]:
+    """Return the own RUCs (``owner.ruc``, ``work.ruc``) that the routing rules of ``flows`` name (D220)."""
+    own = {cfg.owner.ruc, cfg.work.ruc}
+    named = (
+        value
+        for rule in cfg.routing.rules
+        if rule.flow in flows
+        for value in rule.when.get("num_doc_adq", [])
+    )
+    return frozenset(value for value in named if value in own)
+
+
 def field_ask_setup(cfg: Config) -> FieldAskSetup:
-    """Return the setup D215's field picker needs: own RUCs, tipos, extraction and timezone."""
+    """Return the setup D215's field picker needs: own RUCs per profile, tipos, extraction and timezone."""
     return FieldAskSetup(
-        own_rucs=frozenset({cfg.owner.ruc, cfg.work.ruc}),
+        own_rucs_by_profile={pid: _own_rucs_of(cfg, profile.flows) for pid, profile in cfg.profiles.items()},
         tipos=tuple(cfg.extraction.supported_tipos),
         extraction=cfg.extraction,
         timezone=cfg.owner.timezone,

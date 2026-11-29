@@ -18,7 +18,7 @@ from invoicebot.channels.buttons import button_id
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.pipeline.actions import INVALID_OK_ACTION, send_not_confirmed
+from invoicebot.pipeline.actions import INVALID_OK_ACTION, FieldAskSetup, send_not_confirmed
 from invoicebot.pipeline.done import MAIL_TO_KEY
 from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_prompt
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -674,6 +674,86 @@ async def test_yes_does_not_invent_a_missing_buyer_field(
     assert reading == _reading()
 
 
+async def _press_yes_and_load(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> Reading:
+    """Press [Sí] on invoice_id and return its stored reading."""
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "yes", profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        reading = await load_reading(conn, invoice_id)
+    assert reading is not None
+    return reading
+
+
+def _ocr_buyer_reading(**buyer: str) -> Reading:
+    """Build a reading with the given buyer fields read by ocr at 0.7."""
+    fields = {"serie": _field(SERIE), "numero": _field(NUMERO)}
+    for name, value in buyer.items():
+        fields[name] = Field(value, "ocr", 0.7, "inferred" if name == "tipo_doc_adq" else None)
+    return Reading(fields=fields, document_url=None)
+
+
+async def test_yes_confirms_a_buyer_type_that_matches_the_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms the number and a type that is the number's type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == Field("6", "user", FULL_CONFIDENCE)
+
+
+async def test_yes_keeps_a_buyer_type_that_does_not_match_the_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms the number but leaves a mismatched type as read."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="1")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
+async def test_yes_with_only_a_buyer_number_confirms_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms a number alone and adds no type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert "tipo_doc_adq" not in reading.fields
+
+
+async def test_yes_with_only_a_buyer_type_leaves_it_as_read(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] does not confirm a type the sender never saw a number for."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
 async def test_change_leaves_the_buyer_fields_as_they_were(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -967,6 +1047,44 @@ async def test_ask_press_sends_br_e09_pins_the_field_and_stores_the_choices(
     assert [button["title"] for button in sent_buttons] == ["✅ 10.00"]
 
 
+async def test_field_press_for_the_buyer_offers_only_the_senders_own_rucs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-E09, D220: a num_doc_adq press offers the read value and the sender's own RUCs, no one else's."""
+    cfg = load_config(EXAMPLE_CONFIG)
+    mapped, unmapped = _profile(), _profile()
+    setup = FieldAskSetup(
+        own_rucs_by_profile={mapped: frozenset({cfg.owner.ruc})},
+        tipos=tuple(cfg.extraction.supported_tipos),
+        extraction=cfg.extraction,
+        timezone=cfg.owner.timezone,
+    )
+    roles = IntakeRoles(reprocess_min_interval_s=0, field_ask=setup)
+    read = "20999999999"
+    choices: dict[str, list[str]] = {}
+    for profile_id in (mapped, unmapped):
+        invoice_id = await _invoice_in(db_pool, profile_id, FETCHING_DOCS)
+        reading = Reading(
+            fields={"num_doc_adq": Field(value=read, source="ocr", confidence=0.1)}, document_url=None
+        )
+        async with db_pool.connection() as conn, conn.transaction():
+            await save_reading(conn, invoice_id, reading)
+        msg = _press(invoice_id, "ask", profile_id, choice=ASKABLE_FIELDS.index("num_doc_adq"), menu=0)
+        async with db_pool.connection() as conn:
+            await handle_inbound(
+                conn,
+                msg,
+                max_queued_per_sender=MAX_QUEUED,
+                media_max_bytes=MEDIA_MAX_BYTES,
+                timezone=TIMEZONE,
+                roles=roles,
+            )
+            choices[profile_id] = (await load_flow_data(conn, invoice_id))["field_choices"]
+
+    assert choices[mapped] == [read, cfg.owner.ruc]
+    assert choices[unmapped] == [read]
+
+
 async def test_ask_press_with_an_unknown_field_is_stale(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -1053,6 +1171,135 @@ async def test_value_press_with_no_pin_is_stale(
     assert invoice == (FETCHING_DOCS, None)
     assert texts == [
         ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(FETCHING_DOCS)))
+    ]
+
+
+async def _parked_value_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    *,
+    choices: list[str],
+    pinned: bool = True,
+) -> int:
+    """Create a parked CONFIRMING/BR-R04 invoice with a low-confidence total and BR-E09 menu 3."""
+    invoice_id = await _invoice_in(pool, profile_id, CONFIRMING, "BR-R04")
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+        await merge_flow_data(conn, invoice_id, {"field_choices": choices, "field_menu": 3})
+        if pinned:
+            await mark_editing(conn, profile_id, invoice_id, "total")
+    await _park(pool, invoice_id, CONFIRMING, "BR-R04")
+    return invoice_id
+
+
+async def test_value_press_on_a_parked_invoice_confirms_the_stored_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: a value press on a parked invoice unparks it and confirms the stored value."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+        reading = await load_reading(conn, invoice_id)
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert "editing" not in flow_data
+    assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
+    assert reading is not None
+    assert reading.fields["total"].source == "user"
+
+
+async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: a value press naming another value on a parked invoice stores it and routes again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00", "12.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=1, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        reading = await load_reading(conn, invoice_id)
+
+    assert invoice[0] == ROUTING
+    assert jobs.count("route") == 1
+    assert reading is not None
+    assert reading.fields["total"].value == "12.00"
+    assert reading.fields["total"].source == "user"
+
+
+async def test_value_press_on_a_parked_invoice_with_an_invalid_value_keeps_the_pin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: an offered value that fails validation stays parked and pinned, with the edit error."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["not-a-total"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert "editing" in flow_data
+    assert texts == [(None, EDIT_INVALID.format(line="not-a-total"))]
+
+
+async def test_value_press_on_a_parked_invoice_with_no_pin_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, BR-S02: a value press on a parked invoice with no pinned field is stale and keeps it parked."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"], pinned=False)
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(PENDING_USER)))
+    ]
+
+
+async def test_value_press_on_a_parked_invoice_from_another_menu_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, BR-S02: a value press from another menu on a parked invoice is stale and keeps it parked."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=2)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(PENDING_USER)))
     ]
 
 

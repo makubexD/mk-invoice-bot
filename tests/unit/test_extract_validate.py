@@ -9,6 +9,7 @@ import pytest
 
 from invoicebot.extract.fields import Field, Flag, Reading, Source
 from invoicebot.extract.validate import (
+    buyer_document_type,
     check_date,
     check_igv_rate,
     check_issuer,
@@ -313,3 +314,19 @@ def test_doubtful_fields_names_exactly_the_failing_fields() -> None:
     )
 
     assert doubtful_fields(reading, THRESHOLD, RATES) == ("ruc_emisor", "serie", "total")
+
+
+@pytest.mark.parametrize(
+    ("num_doc", "expected"),
+    [
+        (SYNTHETIC_RUC, "6"),
+        ("20000000002", None),
+        ("40000000", "1"),
+        ("4000000", None),
+        ("４０００００００", None),
+        ("", None),
+    ],
+)
+def test_buyer_document_type(num_doc: str, expected: str | None) -> None:
+    """D79, D220: a valid RUC is type 6, eight ASCII digits type 1, anything else has no type."""
+    assert buyer_document_type(num_doc) == expected

@@ -19,7 +19,14 @@ from typing import BinaryIO
 
 from pydantic import ValidationError
 
-from invoicebot.channels.base import Attachment, AttachmentKind, Button, InboundMessage, OutboundMessage
+from invoicebot.channels.base import (
+    INBOUND_TEXT_MAX_CHARS,
+    Attachment,
+    AttachmentKind,
+    Button,
+    InboundMessage,
+    OutboundMessage,
+)
 from invoicebot.channels.console import (
     CONSOLE,
     MEDIA_BY_SUFFIX,
@@ -113,9 +120,13 @@ async def rehearse_send(
 
     Raises:
         RehearseError: the config has no console channel, a file name's extension is
-            unknown, or the file's bytes are over their cap.
+            unknown, the file's bytes are over their cap, or the text is over
+            ``INBOUND_TEXT_MAX_CHARS`` (checked before any file is read).
     """
     channel = require_console(cfg)
+    text = replace_unsafe_chars(request.text or "")
+    if len(text) > INBOUND_TEXT_MAX_CHARS:
+        raise RehearseError(f"the text is over the {INBOUND_TEXT_MAX_CHARS}-character cap (R-1.9, D220)")
     attachment: Attachment | None = None
     if request.name is not None:
         attachment = await _read_attachment(request.name, cfg, data_dir, stdin)
@@ -124,7 +135,7 @@ async def rehearse_send(
         external_id=f"console-{uuid.uuid4().hex}",
         profile_id=channel.profile,
         sender_role=sender_role(channel.profile, cfg.owner.profile, intake.roles.admins),
-        text=replace_unsafe_chars(request.text or ""),
+        text=text,
         attachments=[attachment] if attachment is not None else [],
         reply_to_external_id=None if request.reply_to is None else console_message_id(request.reply_to),
         button_id=request.button,

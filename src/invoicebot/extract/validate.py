@@ -13,13 +13,14 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
-from invoicebot.extract.fields import REQUIRED, Reading
+from invoicebot.extract.fields import DNI_DOCUMENT_TYPE, REQUIRED, RUC_DOCUMENT_TYPE, Reading
 
 TOLERANCE = Decimal("0.05")
 ZERO = Decimal("0")
 RUC_WEIGHTS = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 SERIE_PATTERN = re.compile(r"(?:[FBE][A-Z0-9]{3}|[0-9]{4})")
 CHARGE_FIELDS = ("service_charge", "icbper")
+DNI_LENGTH = 8
 
 #: The issuer RUC fails its check digit (BR-E02).
 RULE_BAD_RUC: Final = "BR-E02"
@@ -40,6 +41,15 @@ def is_valid_ruc(text: str) -> bool:
     elif check == 11:
         check = 1
     return check == int(text[10])
+
+
+def buyer_document_type(num_doc: str) -> str | None:
+    """Return ``6`` for a valid RUC number, ``1`` for an eight-digit DNI, else ``None`` (D79, D220)."""
+    if is_valid_ruc(num_doc):
+        return RUC_DOCUMENT_TYPE
+    if len(num_doc) == DNI_LENGTH and num_doc.isascii() and num_doc.isdigit():
+        return DNI_DOCUMENT_TYPE
+    return None
 
 
 def check_issuer(ruc: str) -> Literal["BR-E02"] | None:

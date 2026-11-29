@@ -24,6 +24,8 @@ type SenderRole = Literal["owner", "admin", "sender"]
 type AttachmentKind = Literal["photo", "pdf", "xml", "xlsx", "captcha"]
 
 MENU_MAX = 9999
+#: D220: the most text one channel message carries; WhatsApp and Telegram allow 4096.
+INBOUND_TEXT_MAX_CHARS = 4096
 #: The longest URL, the longest button title and the https port a link may carry (D194).
 LINK_URL_MAX = 2048
 LINK_TITLE_MAX = 64
@@ -58,7 +60,7 @@ class InboundMessage(BaseModel):
     external_id: str
     profile_id: str
     sender_role: SenderRole
-    text: str = ""
+    text: str = Field(default="", max_length=INBOUND_TEXT_MAX_CHARS)
     attachments: list[Attachment] = Field(default_factory=list)
     reply_to_external_id: str | None = None
     button_id: str | None = None
