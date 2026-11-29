@@ -27,6 +27,7 @@ from invoicebot.channels.media_limits import DIRECTORY_MODE
 from invoicebot.config.models import Config, Flow
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
+from invoicebot.fetchers.portal_draft import draft_portal
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.taught_url import without_session
@@ -43,10 +44,12 @@ from invoicebot.rules.messages_es import (
     PROBE_DRAFT_KEPT,
     PROBE_DRAFT_POSTED,
     PROBE_FIELD_DESC,
+    PROBE_LEARNED_APPROVED,
+    PROBE_LEARNED_WORKED,
     PROBE_OUTCOME_DESC,
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import portal_probes, taught_links
+from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
@@ -234,11 +237,31 @@ async def _conclude(
     await outbox.release_issue(conn, issue_key)
     posted = await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
     filed = waiting_state is not None and _covers(target.flow, probe.files)
+    learned = None
     if filed and waiting_state is not None:
         await _file(conn, invoice_id, probe.files, waiting_state)
-    rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted)
+        learned = await _learn(conn, target, current, report)
+    rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
     return filed
+
+
+async def _learn(
+    conn: AsyncConnection[Any], target: _Target, current: portal_probes.PortalProbe, report: ProbeReport
+) -> str | None:
+    """Save the entry a filed probe shows and return the admins' extra line, or None (D219).
+
+    The entry is ``approved`` when the taught link already is, else ``worked``; a report that
+    gives no entry saves nothing. Does not commit.
+    """
+    ruc = current.ruc_emisor
+    entry = draft_portal(report, target.url, str(ruc))
+    if entry is None:
+        return None
+    approved = await taught_links.approved_url(conn, ruc, current.link_version) is not None
+    state = learned_portals.APPROVED if approved else learned_portals.WORKED
+    await learned_portals.save(conn, ruc, current.link_version, entry, state)
+    return PROBE_LEARNED_APPROVED if approved else PROBE_LEARNED_WORKED
 
 
 async def _retry_later(conn: AsyncConnection[Any], job: Job, current: portal_probes.PortalProbe) -> None:
@@ -293,11 +316,18 @@ async def _file(
 
 
 def _answer(
-    ruc_emisor: int, invoice_id: int, report: ProbeReport, *, filed: bool, posted: bool
+    ruc_emisor: int,
+    invoice_id: int,
+    report: ProbeReport,
+    *,
+    filed: bool,
+    posted: bool,
+    learned: str | None = None,
 ) -> tuple[str, str]:
     """Return BR-S06's rule and answer to the admins: filed, a form was read, or not checked (D193).
 
-    ``posted`` says whether the report went to an existing issue.
+    ``posted`` says whether the report went to an existing issue; ``learned`` is the line that
+    says an entry was saved (D219).
     """
     rule_id = RULE_PROBE_FILED if filed else RULE_PROBE_FORM if report.fields else RULE_PROBE_FAILED
     text = MESSAGES[rule_id].format(
@@ -306,6 +336,8 @@ def _answer(
         outcome_desc=_outcome_desc(report),
         draft_note=PROBE_DRAFT_POSTED if posted else PROBE_DRAFT_KEPT,
     )
+    if learned is not None:
+        text = f"{text}\n{learned}"
     return rule_id, text
 
 

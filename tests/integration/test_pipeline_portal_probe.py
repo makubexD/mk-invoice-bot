@@ -30,8 +30,9 @@ from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
+from invoicebot.rules.messages_es import MESSAGES, PROBE_LEARNED_APPROVED, PROBE_LEARNED_WORKED
 from invoicebot.states import CANCELLED, DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import portal_probes, taught_links
+from invoicebot.store import learned_portals, portal_probes, taught_links
 from invoicebot.store.gaps import upsert_gap
 from invoicebot.store.invoices import create_invoice, save_reading, set_flow, set_state
 
@@ -50,6 +51,21 @@ HELD = timedelta(hours=12)
 SLACK_S = 120
 _BYTES: dict[Literal["pdf", "xml"], bytes] = {"pdf": PDF_BYTES, "xml": XML_BYTES}
 _FIELDS = (ProbedField(selector="#serie", kind="text", label="Serie", value_name="serie"),)
+#: A report that ``draft_portal`` turns into an entry: every field named, a submit and a PDF control (D219).
+_DRAFTABLE = {
+    "fields": (
+        ProbedField(
+            selector="#tipo", kind="select", label="Tipo", value_name="tipo", labels={"01": "Factura"}
+        ),
+        ProbedField(selector="#serie", kind="text", label="Serie", value_name="serie"),
+        ProbedField(
+            selector="#fecha", kind="date", label="Fecha", value_name="fecha", date_format="%Y-%m-%d"
+        ),
+        ProbedField(selector="#total", kind="text", label="Total", value_name="total"),
+    ),
+    "submit": "#buscar",
+    "pdf": "#pdf",
+}
 
 
 def _config(required_docs: Sequence[str] = ("pdf",)) -> Config:
@@ -109,6 +125,7 @@ class FakeProber:
         error: Exception | None = None,
         stopped_at: str | None = None,
     ) -> None:
+        self.draftable = False
         self.outcome = outcome
         self.stopped_at = stopped_at
         self.kinds = kinds
@@ -127,9 +144,10 @@ class FakeProber:
             _written(out_dir, "pdf")
             raise self.error
         files = tuple(_written(out_dir, kind) for kind in self.kinds)
-        report = ProbeReport(
-            outcome=self.outcome, fields=_FIELDS if self.with_fields else (), stopped_at=self.stopped_at
+        shape: dict[str, Any] = (
+            _DRAFTABLE if self.draftable else {"fields": _FIELDS if self.with_fields else ()}
         )
+        report = ProbeReport(outcome=self.outcome, stopped_at=self.stopped_at, **shape)
         return Probe(report, files)
 
 
@@ -137,6 +155,7 @@ class FakeProber:
 async def clean_probe_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test from empty probes, links, gaps and outbox rows."""
     async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM learned_portals")
         await conn.execute("DELETE FROM portal_probes")
         await conn.execute("DELETE FROM taught_links")
         await conn.execute("DELETE FROM invoice_gaps")
@@ -151,8 +170,12 @@ async def _world(
     state: str = MANUAL_REQUIRED,
     rule_id: str | None = "BR-F07",
     gap: bool = True,
+    approved: bool = True,
 ) -> int:
-    """Create a routed invoice, an approved link, a queued probe and, with ``gap``, the gap and held issue."""
+    """Create a routed invoice, a link (approved unless ``approved`` is False) and a queued probe.
+
+    With ``gap`` it also creates the gap and the held issue.
+    """
     async with pool.connection() as conn, conn.transaction():
         invoice_id = await create_invoice(conn, SENDER, "whatsapp")
         await save_reading(conn, invoice_id, _reading())
@@ -160,7 +183,8 @@ async def _world(
         await set_state(conn, invoice_id, state, rule_id=rule_id)
         version = await taught_links.propose(conn, ISSUER_RUC, LINK_URL, SENDER)
         assert version is not None
-        await taught_links.decide(conn, ISSUER_RUC, version, True)
+        if approved:
+            await taught_links.decide(conn, ISSUER_RUC, version, True)
         await portal_probes.start(conn, ISSUER_RUC, version, invoice_id)
         if not gap:
             return invoice_id
@@ -590,3 +614,73 @@ async def test_fetching_docs_invoice_is_filed_like_a_manual_one(
     await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
     async with db_pool.connection() as conn:
         assert await _state(conn, invoice_id) == DELIVERING
+
+
+def _draftable_prober() -> FakeProber:
+    """Return a prober whose report is complete enough for ``draft_portal`` (D219)."""
+    prober = FakeProber()
+    prober.draftable = True
+    return prober
+
+
+async def _learned(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> learned_portals.LearnedPortal | None:
+    """Return the learned entry of the issuer, or None."""
+    async with pool.connection() as conn:
+        return await learned_portals.get(conn, ISSUER_RUC)
+
+
+async def test_filed_probe_on_a_proposed_link_saves_a_worked_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a filed probe whose report drafts an entry saves it as worked and tells the admins."""
+    invoice_id = await _world(db_pool, approved=False)
+    await _handler(db_pool, _draftable_prober(), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.WORKED
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn)
+    assert len(texts) == 1
+    assert texts[0].endswith("\n" + PROBE_LEARNED_WORKED)
+    assert "[Aprobar]" in texts[0]
+
+
+async def test_filed_probe_on_an_approved_link_saves_an_approved_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: the entry of an already approved link is saved as approved and says so."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _draftable_prober(), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.APPROVED
+    async with db_pool.connection() as conn:
+        texts = await _texts(conn)
+    assert texts[0].endswith("\n" + PROBE_LEARNED_APPROVED)
+
+
+async def test_probe_whose_files_do_not_cover_the_flow_saves_no_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: files that do not cover the flow are not filed, so nothing is learned."""
+    invoice_id = await _world(db_pool)
+    cfg = _config(("pdf", "xml"))
+    await _handler(db_pool, _draftable_prober(), tmp_path, cfg=cfg)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _rules(conn) != ["BR-S06_probe_filed"]
+
+
+async def test_filed_probe_without_a_draftable_report_saves_no_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a filed probe whose report has no submit saves no entry and the message is unchanged."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(), tmp_path)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _texts(conn) == [
+            MESSAGES["BR-S06_probe_filed"].format(ruc_emisor=ISSUER_RUC, id=invoice_id)
+        ]
