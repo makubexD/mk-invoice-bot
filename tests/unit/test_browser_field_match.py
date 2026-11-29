@@ -123,6 +123,8 @@ def test_date_text_follows_the_placeholder(placeholder: str, expected: str) -> N
         ("", "txtRucCliente", "text", "num_doc_adq"),
         ("RUC emisor", "", "text", "ruc_emisor"),
         ("RUC", "", "text", "ruc_emisor"),
+        ("RUC / DNI / Otros", "buscar_adquirente_tipo_id", "pick", "doc_adq_label"),
+        ("RUC del emisor", "buscar_doc_ruc", "text", "ruc_emisor"),
     ],
 )
 def test_value_name_reads_the_buyer_document(

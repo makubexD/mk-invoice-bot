@@ -15,8 +15,10 @@ from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.probe_controls import read_page
 from invoicebot.fetchers.browser.probe_form import read_form
 from invoicebot.fetchers.browser.probe_protocol import (
+    DOC_ADQ_ITEM_OPTION_TEMPLATE,
     DOC_ADQ_OPTION_TEMPLATE,
     MAX_REPORT_FIELDS,
+    TIPO_ITEM_OPTION_TEMPLATE,
     TIPO_OPTION_TEMPLATE,
     ProbedField,
 )
@@ -434,3 +436,122 @@ async def test_buyer_fields_without_a_buyer_block_the_plan(page: Page) -> None:
     assert plan.fills == ()
     assert plan.blocked is not None
     assert plan.blocked.label == "Tipo de documento del cliente"
+
+
+def _rc_select(control_id: str, placeholder: str, options: tuple[tuple[str, str], ...]) -> str:
+    """An rc-select like the live sites' (specs/spikes/portal-generic.md): codes in a hidden
+    accessibility list of two options at a time, labels in ``aria-label`` and in the visible
+    items' ``title``; ArrowDown moves ``aria-activedescendant``."""
+    items = "".join(
+        f'<div class="x-select-item x-select-item-option" title="{label}"'
+        f" onclick=\"choose('{control_id}', this)\">"
+        f'<div class="x-select-item-option-content">{label}</div></div>'
+        for _, label in options
+    )
+    return f"""
+  <div class="x-select"><div class="x-select-selector">
+    <span class="x-select-selection-search">
+      <input id="{control_id}" role="combobox" readonly
+        aria-controls="{control_id}_list" aria-expanded="false" />
+    </span>
+    <span class="x-select-selection-placeholder">{placeholder}</span>
+  </div></div>
+  <div id="{control_id}_list" role="listbox" style="height:0;width:0;overflow:hidden"></div>
+  <div id="{control_id}_popup" style="display:none">{items}</div>
+  <script>rcSelect("{control_id}", {[list(option) for option in options]});</script>"""
+
+
+_RC_SCRIPT = """<script>
+  const selects = {};
+  function render(id) {
+    const s = selects[id];
+    const list = document.getElementById(id + "_list");
+    list.innerHTML = "";
+    for (const i of [s.active, (s.active + 1) % s.options.length]) {
+      const option = document.createElement("div");
+      option.setAttribute("role", "option");
+      option.id = id + "_list_" + i;
+      option.setAttribute("aria-label", s.options[i][1]);
+      option.textContent = s.options[i][0];
+      list.appendChild(option);
+    }
+    document.getElementById(id).setAttribute("aria-activedescendant", id + "_list_" + s.active);
+  }
+  function show(id, open) {
+    const input = document.getElementById(id);
+    input.setAttribute("aria-expanded", String(open));
+    document.getElementById(id + "_popup").style.display = open ? "block" : "none";
+    if (open) { selects[id].active = 0; render(id); } else { input.removeAttribute("aria-activedescendant"); }
+  }
+  function rcSelect(id, options) {
+    selects[id] = {options: options, active: 0};
+    const input = document.getElementById(id);
+    input.addEventListener("click", () => show(id, input.getAttribute("aria-expanded") !== "true"));
+    input.addEventListener("keydown", (event) => {
+      if (event.key === "ArrowDown") {
+        selects[id].active = (selects[id].active + 1) % options.length;
+        render(id);
+      }
+      if (event.key === "Escape") { show(id, false); }
+    });
+  }
+  function choose(id, item) {
+    document.getElementById("picked").textContent += id + "=" + item.title + ";";
+    show(id, false);
+  }
+</script>"""
+_RC_TIPOS = (("01", "Factura"), ("03", "Boleta de Venta"), ("07", "Nota de Crédito"))
+_RC_BUYER_TYPES = (("-", "SIN DOCUMENTO"), ("1", "DNI"), ("6", "RUC"))
+
+
+_BUYER_NUMBER = '<label for="num">N° documento del adquirente</label><input id="num" name="num" />'
+
+
+def _rc_form(*selects: str) -> str:
+    """A form with the core fields and the given rc-selects, unlabelled as on apisunat."""
+    return (
+        f"<!doctype html><html><body>{_RC_SCRIPT}<form>{_CORE}{''.join(selects)}"
+        '<span id="picked"></span></form></body></html>'
+    )
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_rc_select_reads_labels_from_the_active_option_and_picks_by_title(page: Page) -> None:
+    """D219: an rc-select with codes in its role=option list is read by aria-label, picked by title."""
+    await page.set_content(_rc_form(_rc_select("buscar_doc_type", "Tipo de documento", _RC_TIPOS)))
+    fields = (await read_page(page)).fields
+
+    plan = await plan_fills(page, fields, _invoice())
+    assert plan.blocked is None
+    await apply_fills(page, plan.fills)
+
+    tipo = next(item for item in plan.fields if item.value_name == "tipo")
+    assert tipo.label == "Tipo de documento"
+    assert tipo.labels == {"01": "Factura"}
+    assert tipo.options == ("Factura", "Boleta de Venta", "Nota de Crédito")
+    assert tipo.option == TIPO_ITEM_OPTION_TEMPLATE
+    assert await page.locator("#picked").text_content() == "buscar_doc_type=Factura;"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_two_rc_selects_each_read_only_their_own_options(page: Page) -> None:
+    """D219: a tipo and a buyer-type rc-select on one page; each pick reads its own listbox."""
+    html = _rc_form(
+        _rc_select("buscar_doc_type", "Tipo de documento", _RC_TIPOS),
+        _rc_select("buscar_adquirente_tipo_id", "RUC / DNI / Otros", _RC_BUYER_TYPES),
+        _BUYER_NUMBER,
+    )
+    await page.set_content(html)
+    fields = (await read_page(page)).fields
+    invoice = replace(_invoice(), tipo_doc_adq="6", num_doc_adq="20987654321")
+
+    plan = await plan_fills(page, fields, invoice)
+    assert plan.blocked is None
+    await apply_fills(page, plan.fills)
+
+    by_value = {item.value_name: item for item in plan.fields}
+    assert by_value["tipo"].labels == {"01": "Factura"}
+    assert by_value["doc_adq_label"].labels == {"6": "RUC"}
+    assert by_value["doc_adq_label"].option == DOC_ADQ_ITEM_OPTION_TEMPLATE
+    picked = await page.locator("#picked").text_content()
+    assert picked == "buscar_doc_type=Factura;buscar_adquirente_tipo_id=RUC;"

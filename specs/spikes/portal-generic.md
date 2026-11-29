@@ -26,6 +26,36 @@ committed). The probe does not read `config/portals/`, so no portal file was in 
   differ from them. The fix needs a look at each site's live DOM (the option list markup and labels) before changing
   `probe_fill`.
 
+## After step 15 (same day)
+
+Root causes, found on the live DOM with read-only scripts (dropdowns opened, nothing typed or sent):
+
+- **rc-select options.** Both sites use rc-select (Ant Design; apisunat with the `light-` prefix). Its
+  `[role=option]` elements are a hidden accessibility list of two or three options at a time whose text is the
+  option _value_ (`01`, `03`); the label is in `aria-label`. ArrowDown moves the input's `aria-activedescendant`
+  through every option. The visible items carry no role but `title="<label>"`. The page-wide `role=option` read also
+  mixed apisunat's two dropdowns.
+- **Unlabelled dropdowns.** apisunat's two dropdowns have no label; their placeholder («Tipo de documento», «RUC /
+  DNI / Otros») sits beside the input. The buyer-type id (`buscar_adquirente_tipo_id`) has the buyer word, its
+  placeholder the document words, so neither matched alone.
+- **Zipped XML.** The probe saved apisunat's XML zip as is (D218); the XML check failed and ended `not_found`.
+- **Unnamed download links.** apisunat's links have no id or name, so the drafted entry had no download selectors and
+  its fetch was `technical`.
+
+Fixed in step 15: picks read the combobox by `aria-activedescendant` and click the visible item by `title`; options
+are scoped to the control's `aria-controls` listbox; an unlabelled combobox takes its shown text as label; the buyer
+match reads label and name together; the probe unzips XML as the fetch does; a download control without id or name is
+named `a:has-text('<text>')`.
+
+| Site     | Probe                                   | Learned entry through `PortalFetcher`            |
+| -------- | --------------------------------------- | ------------------------------------------------ |
+| apisunat | `ok`, PDF and XML, matched to sample A  | `ok`, PDF and XML                                |
+| La Leña  | fills and submits, then `no_download`   | not run: `#fecha` is a read-only Ant date picker |
+| lalucha  | `guard_blocked` (plain http, by design) | n/a                                              |
+
+La Leña's `#fecha` is `readonly`: typing into it times out. Its hand-written file steps an Ant calendar
+(`calendar: {cell, prev}`). The probe needs to learn that calendar (step 16).
+
 ## Deferred
 
 - The end-to-end chat run (teach a URL in Telegram, answer the captcha) needs the owner's Telegram. Not run.

@@ -96,14 +96,16 @@ def _buyer_match(words: frozenset[str], kind: FieldKind) -> ValueName | None:
 def value_name(label: str, html_name: str, kind: FieldKind) -> ValueName | None:
     """Return the invoice value a form field carries, or None (D193, D219).
 
-    The label is folded and matched first: a buyer document match wins, then a label with
-    an excluded word returns None without looking at the name. Otherwise the name is split
-    into CamelCase, digit and separator parts and matched the same way. At most one value
-    is returned, the first in the tie-break order. *kind* tells a buyer's document type
-    (select or pick) from its number.
+    A buyer document match on the label and the name together wins: a buyer-type dropdown may
+    show only ``RUC / DNI`` while its id says ``adquirente`` (D219). Then the label is folded
+    and matched: a label with an excluded word returns None without looking at the name.
+    Otherwise the name is split into CamelCase, digit and separator parts and matched the
+    same way. At most one value is returned, the first in the tie-break order. *kind* tells
+    a buyer's document type (select or pick) from its number.
     """
     label_words = words(label)
-    buyer = _buyer_match(label_words, kind)
+    name_words = _name_words(html_name)
+    buyer = _buyer_match(label_words | name_words, kind)
     if buyer is not None:
         return buyer
     if _EXCLUDED_WORDS & label_words:
@@ -111,10 +113,6 @@ def value_name(label: str, html_name: str, kind: FieldKind) -> ValueName | None:
     label_match = _match(label_words)
     if label_match is not None:
         return label_match
-    name_words = _name_words(html_name)
-    buyer = _buyer_match(name_words, kind)
-    if buyer is not None:
-        return buyer
     if _EXCLUDED_WORDS & name_words:
         return None
     return _match(name_words)

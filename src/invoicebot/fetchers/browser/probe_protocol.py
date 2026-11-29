@@ -18,18 +18,24 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.protocol import ERROR_CLASS_PATTERN, HelperFile
 
-#: A form control found by id, by name, as the page's one unnamed submit, or (an image captcha) as its one
-#: ``img`` whose ``src`` holds ``captcha``, ASCII only (D193, D219, R-11.12).
+#: A form control found by id, by name, as the page's one unnamed submit, as a link or button by its
+#: short visible text, or (an image captcha) as its one ``img`` whose ``src`` holds ``captcha``,
+#: ASCII only (D193, D219, R-11.12).
 SELECTOR_PATTERN = (
     r"^(#[A-Za-z][A-Za-z0-9_-]{0,79}"
     r"|\[name='[A-Za-z0-9_$:.-]{1,80}'\]"
+    r"|(a|button):has-text\('[A-Za-z0-9 ]{1,40}'\)"
     r"|button\[type='submit'\]"
     r"|input\[type='submit'\]"
     r"|img\[src\*='captcha' i\]"
     r")$"
 )
-#: The option of a custom dropdown, by role, with its visible text left as a placeholder (D219).
-OPTION_TEMPLATE_PATTERN = r"^\[role='option'\]:text-is\('\{(tipo|doc_adq)_label\}'\)$"
+#: The option of a custom dropdown, by role and text or as rc-select's item by its title, with
+#: the visible text left as a placeholder (D219, specs/spikes/portal-generic.md).
+OPTION_TEMPLATE_PATTERN = (
+    r"^(\[role='option'\]:text-is\('\{(tipo|doc_adq)_label\}'\)"
+    r"|\[class\*='-item-option'\]\[title='\{(tipo|doc_adq)_label\}'\] >> visible=true)$"
+)
 #: The portals' not-found texts, lower case; the last two come from the D219 sites
 #: (specs/spikes/portal-activate.md). One home: the probe reads them, a draft entry matches them.
 NOT_FOUND_PHRASES = ("no se encontr", "no existe", "no hay registros", "no encontramos")
@@ -62,6 +68,10 @@ OptionTemplate = Annotated[str, Field(pattern=OPTION_TEMPLATE_PATTERN)]
 TIPO_OPTION_TEMPLATE = "[role='option']:text-is('{tipo_label}')"
 #: The option template of a buyer document type pick (D219).
 DOC_ADQ_OPTION_TEMPLATE = "[role='option']:text-is('{doc_adq_label}')"
+#: rc-select's (Ant Design's) item of a ``tipo`` pick: its ``role=option`` list holds the codes (D219).
+TIPO_ITEM_OPTION_TEMPLATE = "[class*='-item-option'][title='{tipo_label}'] >> visible=true"
+#: rc-select's item of a buyer document type pick (D219).
+DOC_ADQ_ITEM_OPTION_TEMPLATE = "[class*='-item-option'][title='{doc_adq_label}'] >> visible=true"
 
 FieldKind = Literal["text", "select", "date", "pick"]
 ValueName = Literal["ruc_emisor", "tipo", "serie", "numero", "fecha", "total", "num_doc_adq", "doc_adq_label"]

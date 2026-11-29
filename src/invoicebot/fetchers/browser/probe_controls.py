@@ -146,6 +146,16 @@ _READ_PAGE_JS = Template(
     if (element.getAttribute("placeholder")) {
       return element.getAttribute("placeholder");
     }
+    if (element.getAttribute("role") === "combobox") {
+      // an unlabelled rc-select shows its placeholder beside the input, in its selection box
+      let box = element.parentElement;
+      for (let depth = 0; box && depth < 2; depth += 1, box = box.parentElement) {
+        const shown = (box.innerText || "").trim();
+        if (shown) {
+          return shown;
+        }
+      }
+    }
     const cell = element.closest("td,th");
     if (cell) {
       const previous = cell.previousElementSibling;

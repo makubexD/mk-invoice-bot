@@ -7,20 +7,23 @@ value is logged or put in an exception message here.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 from typing import Literal
 
-from playwright.async_api import Page
+from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.field_match import date_text, doc_adq_option, tipo_option
 from invoicebot.fetchers.browser.probe_controls import MAX_OPTIONS
 from invoicebot.fetchers.browser.probe_protocol import (
+    DOC_ADQ_ITEM_OPTION_TEMPLATE,
     DOC_ADQ_OPTION_TEMPLATE,
     MAX_FIELD_OPTIONS,
+    TIPO_ITEM_OPTION_TEMPLATE,
     TIPO_OPTION_TEMPLATE,
     ProbedField,
     ValueName,
@@ -34,14 +37,16 @@ _DATE_FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y")
 _CENTS = Decimal("0.01")
 #: How long a custom dropdown may take to show its options (D219).
 _OPTIONS_WAIT_MS = 2000
-# shortcut: a custom dropdown's options are found by role=option only, page-wide;
-# the live check (D219 plan, step 14) shows whether a site needs more.
 _OPTION_ROLE: Literal["option"] = "option"
-#: The option template of each value a select or pick chooses by a code (D219).
-_OPTION_TEMPLATES: dict[ValueName, str] = {
-    "tipo": TIPO_OPTION_TEMPLATE,
-    "doc_adq_label": DOC_ADQ_OPTION_TEMPLATE,
+#: The option templates of each value a select or pick chooses by a code, in the order a pick
+#: tries them: by role and text, then rc-select's item by title (D219, specs/spikes/portal-generic.md).
+_OPTION_TEMPLATES: dict[ValueName, tuple[str, ...]] = {
+    "tipo": (TIPO_OPTION_TEMPLATE, TIPO_ITEM_OPTION_TEMPLATE),
+    "doc_adq_label": (DOC_ADQ_OPTION_TEMPLATE, DOC_ADQ_ITEM_OPTION_TEMPLATE),
 }
+#: An element id the probe may put in an attribute selector: no quote, bracket or space.
+_PLAIN_ID = re.compile(r"[A-Za-z][\w:.-]{0,200}")
+_VISIBLE = " >> visible=true"
 
 
 @dataclass(frozen=True)
@@ -49,7 +54,7 @@ class Fill:
     """One control and what goes into it (D193).
 
     ``kind`` ``text`` types ``text``; ``select`` picks the option at ``index``; ``pick``
-    opens a custom dropdown and clicks its option at ``index`` (D219).
+    opens a custom dropdown and clicks the option ``text`` selects (D219).
     """
 
     selector: str
@@ -119,7 +124,7 @@ async def apply_fills(page: Page, fills: Sequence[Fill]) -> None:
             await page.locator(fill.selector).select_option(index=fill.index)
         elif fill.kind == "pick":
             await _open_options(page, fill.selector)
-            await page.get_by_role(_OPTION_ROLE).nth(fill.index).click()
+            await page.locator(_visible(fill.text)).click()
         else:
             await page.locator(fill.selector).fill(fill.text)
 
@@ -182,11 +187,13 @@ async def _plan_pick(
 ) -> _Planned | None:
     """Open a custom dropdown, read its options and choose the ``tipo`` or buyer type one (D219).
 
-    Only those two are picked; the dropdown is closed again and nothing is chosen here.
-    No options within the wait, or none that names the code, gives None.
+    Only those two are picked; the dropdown is closed again and nothing is chosen here. The
+    option template is the first of the value's templates that names exactly one visible
+    option. No options within the wait, none that names the code, or no fitting template
+    gives None.
     """
-    template = _OPTION_TEMPLATES.get(name)
-    if template is None:
+    templates = _OPTION_TEMPLATES.get(name)
+    if templates is None:
         return None
     try:
         texts = await _pick_option_texts(page, field.selector)
@@ -196,25 +203,90 @@ async def _plan_pick(
     if coded is None:
         return None
     code, chosen = coded
+    label = safe_text(chosen)
+    template = await _option_template(page, field.selector, templates, label)
+    if template is None:
+        return None
     seen = tuple(text for text in (safe_text(option) for option in texts) if text)[:MAX_FIELD_OPTIONS]
-    update = {"options": seen, "option": template, "labels": {code: safe_text(chosen)}}
-    return _Planned(Fill(field.selector, "pick", index=texts.index(chosen)), field.model_copy(update=update))
+    update = {"options": seen, "option": template, "labels": {code: label}}
+    fill = Fill(field.selector, "pick", text=_rendered(template, label))
+    return _Planned(fill, field.model_copy(update=update))
 
 
-async def _open_options(page: Page, selector: str) -> None:
-    """Open a custom dropdown unless it is open, and wait until its first option shows (D219)."""
-    options = page.get_by_role(_OPTION_ROLE).first
-    if not await options.is_visible():
-        await page.locator(selector).click()
-    await options.wait_for(timeout=_OPTIONS_WAIT_MS)
+async def _open_options(page: Page, selector: str) -> Locator:
+    """Open a custom dropdown unless it is open, wait until its first option shows, return its options (D219).
+
+    The options are those of the listbox the control's ``aria-controls`` names, so two
+    dropdowns on one page never mix; such a listbox may keep its options hidden (rc-select's
+    accessibility list), so they need only be attached. A control that names none uses the
+    page's options, which must show.
+    """
+    control = page.locator(selector)
+    listbox = await control.get_attribute("aria-controls")
+    scoped = bool(listbox) and _PLAIN_ID.fullmatch(listbox or "") is not None
+    options = (page.locator(f"[id='{listbox}']") if scoped else page).get_by_role(_OPTION_ROLE)
+    if await control.get_attribute("aria-expanded") != "true" and not await options.first.is_visible():
+        await control.click()
+    await options.first.wait_for(state="attached" if scoped else "visible", timeout=_OPTIONS_WAIT_MS)
+    return options
 
 
 async def _pick_option_texts(page: Page, selector: str) -> list[str]:
-    """Open a custom dropdown, read its option texts, capped, and close it again (D219)."""
+    """Open a custom dropdown, read its option labels, capped, and close it again (D219).
+
+    A control with ``aria-activedescendant`` is an ARIA combobox: rc-select's ``role=option``
+    list holds the values and only a few at a time, so its labels are read by stepping the
+    active option. Otherwise the options' texts are read.
+    """
+    options = await _open_options(page, selector)
+    control = page.locator(selector)
+    try:
+        if await control.get_attribute("aria-activedescendant"):
+            return await _walk_labels(page, control)
+        return (await options.all_text_contents())[:MAX_OPTIONS]
+    finally:
+        await page.keyboard.press("Escape")
+
+
+async def _walk_labels(page: Page, control: Locator) -> list[str]:
+    """Step an open ARIA combobox with ArrowDown and read each active option's label (D219).
+
+    The label is the option's ``aria-label``, else its text. The walk stops when an id
+    repeats (the list wrapped or ended) or at ``MAX_OPTIONS``.
+    """
+    labels: list[str] = []
+    seen: set[str] = set()
+    while len(labels) < MAX_OPTIONS:
+        active = await control.get_attribute("aria-activedescendant")
+        if not active or active in seen or not _PLAIN_ID.fullmatch(active):
+            break
+        seen.add(active)
+        option = page.locator(f"[id='{active}']")
+        labels.append(await option.get_attribute("aria-label") or await option.text_content() or "")
+        await page.keyboard.press("ArrowDown")
+    return labels
+
+
+async def _option_template(page: Page, selector: str, templates: Sequence[str], label: str) -> str | None:
+    """Return the first template whose rendered selector names exactly one visible option (D219)."""
     await _open_options(page, selector)
-    texts = await page.get_by_role(_OPTION_ROLE).all_text_contents()
-    await page.keyboard.press("Escape")
-    return texts[:MAX_OPTIONS]
+    try:
+        for template in templates:
+            if await page.locator(_visible(_rendered(template, label))).count() == 1:
+                return template
+        return None
+    finally:
+        await page.keyboard.press("Escape")
+
+
+def _rendered(template: str, label: str) -> str:
+    """Return an option template with its placeholder replaced by ``label`` (D219)."""
+    return template.format(tipo_label=label, doc_adq_label=label)
+
+
+def _visible(selector: str) -> str:
+    """Return ``selector`` narrowed to visible elements, once (D219)."""
+    return selector if selector.endswith(_VISIBLE) else selector + _VISIBLE
 
 
 async def _option_texts(page: Page, selector: str) -> list[str]:

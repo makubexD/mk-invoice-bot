@@ -33,6 +33,7 @@ from invoicebot.fetchers.browser.probe_protocol import (
 )
 from invoicebot.fetchers.browser.probe_values import apply_fills, plan_fills
 from invoicebot.fetchers.browser.protocol import HelperFile, error_class_of
+from invoicebot.fetchers.browser.zipped_xml import unzip_xml
 
 #: How a closed WebSocket is noted among the blocked requests (D193).
 _WEBSOCKET = "WEBSOCKET"
@@ -51,13 +52,13 @@ _MAX_CONTROL_TEXT = 200
 _READ_RESULT_JS = """(selector) => {
   const visible = (el) => el.getClientRects().length > 0 && getComputedStyle(el).visibility !== 'hidden';
   const controls = [...document.querySelectorAll(selector)].map((el, index) => ({
-    index, id: el.id || '', name: el.getAttribute('name') || '',
+    index, tag: el.tagName.toLowerCase().slice(0, 20), id: el.id || '', name: el.getAttribute('name') || '',
     text: (el.innerText || el.value || '').slice(0, 200),
     href: (el.getAttribute('href') || '').slice(0, 200),
     shown: visible(el),
   })).filter((c) => c.shown && /pdf|xml/i.test(c.text + ' ' + c.href)).slice(0, 200)
-    .map(({index, id, name, text, href}) => ({
-      index, id: id.slice(0, 200), name: name.slice(0, 200), text, href,
+    .map(({index, tag, id, name, text, href}) => ({
+      index, tag, id: id.slice(0, 200), name: name.slice(0, 200), text, href,
     }));
   return {text: (document.body ? document.body.innerText : '').slice(0, 20000), controls};
 }"""
@@ -69,6 +70,7 @@ class _RawResultControl(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     index: int = Field(ge=0)
+    tag: str = Field(max_length=_MAX_CONTROL_TEXT)
     id: str = Field(max_length=_MAX_CONTROL_TEXT)
     name: str = Field(max_length=_MAX_CONTROL_TEXT)
     text: str = Field(max_length=_MAX_CONTROL_TEXT)
@@ -84,8 +86,8 @@ class _RawResult(BaseModel):
     controls: tuple[_RawResultControl, ...] = Field(max_length=_MAX_RESULT_CONTROLS)
 
 
-class _TooBig(Exception):
-    """A downloaded file passed the size limit."""
+class _FileRejected(Exception):
+    """A downloaded file passed the size limit, or its zip was rejected."""
 
 
 @dataclass(frozen=True)
@@ -95,6 +97,8 @@ class _Link:
     index: int
     control_id: str
     name: str
+    tag: str
+    text: str
 
 
 @dataclass(frozen=True)
@@ -124,7 +128,7 @@ async def probe(page: Page, request: ProbeRequest) -> ProbeReport:
     run = _Run()
     try:
         report = await _run(page, request, run)
-    except _TooBig:
+    except _FileRejected:
         report = _report(run, ProbeOutcome.TECHNICAL)
     except PlaywrightTimeoutError:
         report = _report(run, ProbeOutcome.BUSY if run.form is None else ProbeOutcome.NO_DOWNLOAD)
@@ -292,7 +296,7 @@ async def _read_result(page: Page) -> _Result:
         haystack = f"{control.text} {control.href}".casefold()
         for kind in _KINDS:
             if kind in haystack and kind not in links:
-                links[kind] = _Link(control.index, control.id, control.name)
+                links[kind] = _Link(control.index, control.id, control.name, control.tag, control.text)
     return _Result(any(phrase in text for phrase in NOT_FOUND_PHRASES), links)
 
 
@@ -314,7 +318,7 @@ async def _save(page: Page, request: ProbeRequest, run: _Run, kind: _Kind, link:
     """Click one link and save its download; None when no download starts (D193).
 
     Raises:
-        _TooBig: the file is over the limit for its kind.
+        _FileRejected: the file is over the limit for its kind, or a zipped XML was rejected.
     """
 
     def is_this_kind(download: Download) -> bool:
@@ -329,15 +333,26 @@ async def _save(page: Page, request: ProbeRequest, run: _Run, kind: _Kind, link:
     path = request.out_dir / kind
     run.saved.append(path)
     await download.save_as(path)
+    if kind == "xml":
+        # Some portals serve the XML zipped (D218); the fetch unzips it the same way.
+        try:
+            unzip_xml(path, request.max_bytes.xml, request.max_bytes.zip)
+        except ValueError:
+            raise _FileRejected from None
     size = path.stat().st_size
     if size > (request.max_bytes.pdf if kind == "pdf" else request.max_bytes.xml):
-        raise _TooBig
+        raise _FileRejected
     return HelperFile(kind=kind, path=path, size=size, sha256=file_sha256(path))
 
 
 async def _selector(page: Page, link: _Link) -> str | None:
-    """Return ``#id`` or ``[name=...]`` when exactly one element matches, else None (D193)."""
-    candidates = (f"#{link.control_id}", f"[name='{link.name}']")
+    """Return ``#id``, ``[name=...]`` or the control by its text when exactly one element matches, else None.
+
+    A link with neither id nor name, as apisunat's, is named by its tag and visible text
+    (D193, D219).
+    """
+    text = " ".join(link.text.split())
+    candidates = (f"#{link.control_id}", f"[name='{link.name}']", f"{link.tag}:has-text('{text}')")
     for candidate in candidates:
         if re.fullmatch(SELECTOR_PATTERN, candidate) and await page.locator(candidate).count() == 1:
             return candidate

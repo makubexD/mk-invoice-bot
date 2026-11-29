@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import io
 import os
+import zipfile
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import date
@@ -95,14 +97,14 @@ def _short_settle(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(probe_form, "SETTLE_MS", 300)
 
 
-async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF) -> _Seen:
+async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF, xml: bytes = _XML) -> _Seen:
     """Serve the form at /consulta, the result at POST /buscar and two downloads (D193)."""
     seen = _Seen()
 
     async def portal(route: Route) -> None:
         seen.portal.append(route.request)
         path = urlsplit(route.request.url).path
-        files = {"/doc.pdf": (pdf, "doc.pdf"), "/doc.xml": (_XML, "doc.xml")}
+        files = {"/doc.pdf": (pdf, "doc.pdf"), "/doc.xml": (xml, "doc.xml")}
         if path in files:
             body, name = files[path]
             headers = {"Content-Disposition": f'attachment; filename="{name}"'}
@@ -153,6 +155,54 @@ async def test_pdf_and_xml_are_saved_with_their_hashes(page: Page, tmp_path: Pat
     assert len(seen.posts()) == 1
     assert not seen.leaked()
     _clean(report)
+
+
+def _zipped(data: bytes) -> bytes:
+    """A zip holding one XML entry, as apisunat serves its XML (D218)."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("20123456789-01-F001-123.XML", data)
+    return buffer.getvalue()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_zipped_xml_is_saved_unzipped(page: Page, tmp_path: Path) -> None:
+    """D219: an XML served as a zip is unzipped, as the fetch does, so it can match the invoice."""
+    await _serve(page, _form(), f"<html><body>{_LINKS}</body></html>", xml=_zipped(_XML))
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.OK
+    xml = next(f for f in report.files if f.kind == "xml")
+    assert xml.size == len(_XML)
+    assert xml.sha256 == hashlib.sha256(_XML).hexdigest()
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_bad_zip_is_technical_and_leaves_no_file(page: Page, tmp_path: Path) -> None:
+    """D219: a zip with no XML entry is rejected as technical and its file removed."""
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w") as archive:
+        archive.writestr("readme.txt", b"no xml here")
+    await _serve(page, _form(), f"<html><body>{_LINKS}</body></html>", xml=buffer.getvalue())
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.TECHNICAL
+    assert report.files == ()
+    assert not any(True for _ in os.scandir(tmp_path))
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_links_without_id_or_name_are_named_by_their_text(page: Page, tmp_path: Path) -> None:
+    """D219: download links with no id or name, as apisunat's, are recorded by tag and visible text."""
+    links = '<a href="/doc.pdf">Descargar PDF</a><a href="/doc.xml">Descargar XML</a>'
+    await _serve(page, _form(), f"<html><body>{links}</body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.OK
+    assert (report.pdf, report.xml) == ("a:has-text('Descargar PDF')", "a:has-text('Descargar XML')")
 
 
 @pytest.mark.asyncio(loop_scope="session")
