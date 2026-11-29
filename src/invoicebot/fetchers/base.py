@@ -98,7 +98,11 @@ class FetchResult:
 
 @dataclass(frozen=True)
 class FetchInvoice:
-    """The invoice fields a fetcher needs to identify it on a portal."""
+    """The invoice fields a fetcher needs to identify it on a portal.
+
+    The buyer document (``tipo_doc_adq``, ``num_doc_adq``) is optional: only a
+    portal flow that asks for it uses it (D218).
+    """
 
     ruc_emisor: str
     tipo: str
@@ -106,6 +110,8 @@ class FetchInvoice:
     numero: str
     fecha: date
     total: Decimal
+    tipo_doc_adq: str | None = None
+    num_doc_adq: str | None = None
     document_url: str | None = None
 
 
