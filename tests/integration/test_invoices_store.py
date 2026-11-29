@@ -111,6 +111,7 @@ def _reading() -> Reading:
             "serie": Field(value="F001", source="qr", confidence=1.0),
             "numero": Field(value="15160", source="xml", confidence=0.9),
             "fecha_emision": Field(value="2026-11-13", source="qr", confidence=1.0),
+            "base": Field(value="42.54", source="ocr", confidence=0.9),
             "igv": Field(value="7.36", source="xml", confidence=0.8),
             "total": Field(value="49.90", source="qr", confidence=1.0),
             "num_doc_adq": Field(value=BUYER_DNI, source="qr", confidence=1.0),
@@ -546,7 +547,7 @@ async def test_save_reading_writes_the_typed_columns(
         await save_reading(conn, invoice_id, _reading())
         cur = await conn.execute(
             """
-            SELECT ruc_emisor, tipo, serie, numero, fecha, igv, total, ruc_adq
+            SELECT ruc_emisor, tipo, serie, numero, fecha, base, igv, total, ruc_adq
             FROM invoices
             WHERE id = %s
             """,
@@ -560,10 +561,29 @@ async def test_save_reading_writes_the_typed_columns(
         "F001",
         "15160",
         ISSUED_ON,
+        Decimal("42.54"),
         Decimal("7.36"),
         Decimal("49.90"),
         BUYER_DNI,
     )
+
+
+async def test_save_reading_stores_a_missing_base_as_null(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-2.6: a reading without a base leaves the typed base column NULL."""
+    full = _reading()
+    reading = Reading(
+        fields={name: field for name, field in full.fields.items() if name != "base"},
+        document_url=None,
+    )
+    async with db_pool.connection() as conn:
+        invoice_id = await create_invoice(conn, "yo", CHANNEL)
+        await save_reading(conn, invoice_id, reading)
+        cur = await conn.execute("SELECT base FROM invoices WHERE id = %s", (invoice_id,))
+        row = await cur.fetchone()
+
+    assert row == (None,)
 
 
 async def test_save_reading_restarts_the_park_clock(
