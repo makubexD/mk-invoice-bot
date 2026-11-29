@@ -36,7 +36,7 @@ from collections.abc import Awaitable, Callable, Collection, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 from psycopg import AsyncConnection
 
@@ -94,7 +94,6 @@ from invoicebot.pipeline.pending_auth import (
 from invoicebot.pipeline.questions import DOCS_ACTION, retry_button
 from invoicebot.pipeline.review import (
     DIGEST_KEY,
-    REVIEW_BATCH_STATE,
     REVIEWED_KEY,
     RULE_REVIEW,
     mail_digest,
@@ -137,6 +136,11 @@ from invoicebot.states import BATCHED, DELIVERING, DONE, MANUAL_REQUIRED, StateM
 from invoicebot.store.clock import owner_today
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import (
+    FAILED_BATCH_STATE,
+    PREPARED_BATCH_STATE,
+    REVIEW_BATCH_STATE,
+    SENDING_BATCH_STATE,
+    SENT_BATCH_STATE,
     claim_seq,
     get_batch_state,
     load_flow_data,
@@ -164,14 +168,6 @@ logger = logging.getLogger(__name__)
 
 #: BR-D07: the rule that reports a filed invoice whose mail waits for the owner.
 RULE_BATCHED = "BR-D07"
-#: The batch state committed before the automatic mode sends, so a crash never resends (D89).
-SENDING_BATCH_STATE: Literal["sending"] = "sending"
-#: The batch state of a draft, the only one ``actions._sent`` accepts (R-8.1).
-PREPARED_BATCH_STATE: Literal["prepared"] = "prepared"
-#: The batch state of a completed automatic send (R-7.5).
-SENT_BATCH_STATE = "sent"
-#: The batch state of a send that a previous attempt crashed during (D89).
-FAILED_BATCH_STATE = "failed"
 #: BR-D03: the rule that reports a mail that could not be sent.
 RULE_SEND_FAILED = "BR-D03"
 #: BR-D12: the rule that tells the sender a waiting laptop job has not gone out yet (R-7.7).

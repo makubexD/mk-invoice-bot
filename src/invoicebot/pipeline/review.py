@@ -15,7 +15,7 @@ import json
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from psycopg import AsyncConnection
 
@@ -25,8 +25,6 @@ from invoicebot.rules.messages_es import MESSAGES, REVIEW_CC_LINE, SUMMARY_REVIE
 from invoicebot.sinks.base import Attachment, OutgoingMail
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 
-#: The batch state of a mail posted for the owner to check before it is sent (D194).
-REVIEW_BATCH_STATE: Literal["review"] = "review"
 #: BR-D19: the rule that posts the mail for review with [Enviar] and [Cancelar] (D194).
 RULE_REVIEW = "BR-D19"
 #: The flow-data key [Enviar] sets, so the next delivery sends instead of posting again (D194).

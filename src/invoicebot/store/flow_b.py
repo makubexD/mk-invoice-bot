@@ -15,6 +15,16 @@ from psycopg.types.json import Jsonb
 
 #: The states a newly opened batch may start in (R-7.5, R-7.8, D194).
 BatchState = Literal["prepared", "sending", "review"]
+#: The batch state of a draft, the only one ``actions._sent`` accepts (R-8.1).
+PREPARED_BATCH_STATE: Literal["prepared"] = "prepared"
+#: The batch state committed before the automatic mode sends, so a crash never resends (D89).
+SENDING_BATCH_STATE: Literal["sending"] = "sending"
+#: The batch state of a mail posted for the owner to check before it is sent (D194).
+REVIEW_BATCH_STATE: Literal["review"] = "review"
+#: The batch state of a mail that went out, sent by the bot or imported as already sent (R-7.5, D110).
+SENT_BATCH_STATE = "sent"
+#: The batch state of a send that a previous attempt crashed during (D89).
+FAILED_BATCH_STATE = "failed"
 #: The batch state of a sent mail whose delivery report came back (D207).
 BOUNCED_BATCH_STATE = "bounced"
 

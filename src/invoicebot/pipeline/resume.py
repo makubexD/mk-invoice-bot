@@ -6,12 +6,12 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.pipeline.deliver import DELIVER_STEP, FAILED_BATCH_STATE
+from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.states import BATCHED, DELIVERING, FAILED, FETCHING_DOCS, MANUAL_REQUIRED, RECEIVED
-from invoicebot.store.flow_b import get_batch_state
+from invoicebot.store.flow_b import FAILED_BATCH_STATE, get_batch_state
 from invoicebot.store.invoices import has_file, load_flow, set_state, start_fetch_round
 
 

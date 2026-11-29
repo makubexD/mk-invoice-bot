@@ -17,7 +17,6 @@ from decimal import Decimal
 from typing import Any
 
 from invoicebot.config.models import Config, OneDriveFolderSink
-from invoicebot.pipeline.deliver import SENT_BATCH_STATE
 from invoicebot.pipeline.steps import FOLDER_STATUS_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
@@ -25,7 +24,7 @@ from invoicebot.sinks.base import Drive
 from invoicebot.sinks.folders import folder_parent, status_name
 from invoicebot.sinks.onedrive import FolderExists, FolderMissing
 from invoicebot.store.db import Pool
-from invoicebot.store.flow_b import get_batch_state, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import SENT_BATCH_STATE, get_batch_state, load_flow_data, merge_flow_data
 from invoicebot.store.invoices import load_flow
 
 logger = logging.getLogger(__name__)
