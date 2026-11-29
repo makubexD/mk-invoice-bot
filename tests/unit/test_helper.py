@@ -702,6 +702,40 @@ def test_retries_first_read_missing_a_required_field_runs_a_candidate_read() -> 
     assert _retry_calls(_amounts_reading("18.00", without="ruc_emisor")) >= 1
 
 
+def _sure_reading(**amounts: str) -> Reading:
+    """Return a reading with every required field at 1.0 and the ``amounts`` given at 1.0."""
+    fields = {name: Field(value="x", source="ocr", confidence=1.0) for name in REQUIRED}
+    fields["ruc_emisor"] = Field(value=SYNTHETIC_RUC, source="ocr", confidence=1.0)
+    for name, value in amounts.items():
+        fields[name] = Field(value=value, source="ocr", confidence=1.0)
+    return _reading_with(fields)
+
+
+def test_retries_total_and_igv_off_every_rate_without_base_run_a_candidate_read() -> None:
+    """D224: every required field sure, total and igv read, base missing and not derivable: a retry runs."""
+    assert _retry_calls(_sure_reading(total="118.00", igv="5.00")) >= 1
+
+
+def test_retries_total_igv_and_base_that_agree_run_no_candidate_read() -> None:
+    """D224: the same reading with base read and the trio agreeing at 18% runs no retry."""
+    assert _retry_calls(_sure_reading(total="118.00", igv="18.00", base="100.00")) == 0
+
+
+def test_retries_without_base_and_igv_run_no_candidate_read() -> None:
+    """D224: every required field sure and neither base nor igv read is not half read: no retry."""
+    assert _retry_calls(_sure_reading(total="118.00")) == 0
+
+
+def test_retries_qr_total_and_igv_that_derive_a_base_run_no_candidate_read() -> None:
+    """D224: every required field sure, and a QR total and igv that derive a base at 18%: no retry."""
+    qr_fields = {
+        "total": Field(value="118.00", source="qr", confidence=1.0),
+        "igv": Field(value="18.00", source="qr", confidence=1.0),
+    }
+    calls, _kept = _run_retries(_sure_reading(total="118.00"), _reading_with(qr_fields), None)
+    assert calls == 0
+
+
 QR_TOTAL = "46.50"
 OCR_TOTAL = "45.50"
 
