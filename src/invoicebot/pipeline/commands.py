@@ -22,11 +22,10 @@ from invoicebot.config.checks import BUTTON_TITLE_MAX
 from invoicebot.extract.fields import REQUIRED
 from invoicebot.net.taught_url import TaughtUrlError
 from invoicebot.pipeline.actions import cancel_invoice
-from invoicebot.pipeline.deliver import DELIVER_STEP, FAILED_BATCH_STATE, PREPARED_BATCH_STATE
+from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
 from invoicebot.pipeline.resume import retry_delivery, retry_documents, retry_reading
-from invoicebot.pipeline.review import REVIEW_BATCH_STATE
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.teach import TeachContext, TeachSetup, teach
 from invoicebot.queue import outbox
@@ -83,7 +82,12 @@ from invoicebot.states import (
     MANUAL_REQUIRED,
     PENDING_USER,
 )
-from invoicebot.store.flow_b import get_batch_state
+from invoicebot.store.flow_b import (
+    FAILED_BATCH_STATE,
+    PREPARED_BATCH_STATE,
+    REVIEW_BATCH_STATE,
+    get_batch_state,
+)
 from invoicebot.store.gaps import GapRow, ignore_gap, open_gaps
 from invoicebot.store.invoices import (
     InvoiceHead,

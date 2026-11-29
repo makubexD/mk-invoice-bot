@@ -14,17 +14,19 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.pipeline.actions import (
-    PREPARED_BATCH_STATE,
-    SENT_BATCH_STATE,
-    send_stale,
-)
+from invoicebot.pipeline.actions import send_stale
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import OVERRIDES_SAVED
 from invoicebot.states import BATCHED, DELIVERING, DONE
-from invoicebot.store.flow_b import get_batch_state, load_flow_data, merge_flow_data
+from invoicebot.store.flow_b import (
+    PREPARED_BATCH_STATE,
+    SENT_BATCH_STATE,
+    get_batch_state,
+    load_flow_data,
+    merge_flow_data,
+)
 from invoicebot.store.invoices import find_override_target, get_state_rule, set_state
 from invoicebot.text import has_unsafe_char
 

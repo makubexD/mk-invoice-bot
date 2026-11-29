@@ -26,7 +26,7 @@ from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from functools import partial
 from pathlib import Path
-from typing import Any, Literal
+from typing import Any
 
 from psycopg import AsyncConnection
 
@@ -73,7 +73,7 @@ from invoicebot.pipeline.questions import (
     unreadable_buttons,
 )
 from invoicebot.pipeline.replies import ask_press_is_live, choice_at, resolve_reply
-from invoicebot.pipeline.review import REVIEW_BATCH_STATE, REVIEWED_KEY
+from invoicebot.pipeline.review import REVIEWED_KEY
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.steps import (
     DELIVER_STEP,
@@ -115,6 +115,9 @@ from invoicebot.states import (
 from invoicebot.store.clock import owner_today
 from invoicebot.store.flow_b import (
     BOUNCED_BATCH_STATE,
+    PREPARED_BATCH_STATE,
+    REVIEW_BATCH_STATE,
+    SENT_BATCH_STATE,
     get_batch_state,
     load_flow_data,
     merge_flow_data,
@@ -161,8 +164,6 @@ RULE_SENDING = "BR-D21"
 #: BR-E09: the prompt for one field the sender corrects (D215).
 RULE_FIELD_ASK = "BR-E09"
 
-PREPARED_BATCH_STATE: Literal["prepared"] = "prepared"
-SENT_BATCH_STATE = "sent"
 
 #: The invoice states each action applies to; another state gets BR-S02 (R-3.5, BR-S02).
 VALID_STATES: Mapping[str, frozenset[str]] = {

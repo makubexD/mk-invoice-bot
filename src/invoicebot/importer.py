@@ -25,7 +25,13 @@ from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.ubl import MAX_XML_BYTES, XmlRejected, parse_invoice_xml
 from invoicebot.pipeline.route import natural_key as _route_natural_key
 from invoicebot.states import DONE
-from invoicebot.store.flow_b import BatchState, merge_flow_data, open_batch, set_batch_state
+from invoicebot.store.flow_b import (
+    PREPARED_BATCH_STATE,
+    SENT_BATCH_STATE,
+    merge_flow_data,
+    open_batch,
+    set_batch_state,
+)
 from invoicebot.store.invoices import (
     claim_natural_key,
     create_invoice,
@@ -62,10 +68,6 @@ SKIP_EXISTS = "its natural key is already registered"
 YEAR_FOLDER_PATTERN = re.compile(r"^\d{4}$")
 #: The suffix a sent claim folder carries and its base folder name does not (R-7.11).
 SENT_FOLDER_SUFFIX = "_Sent"
-#: The batch state an imported claim's batch is stored in: the mail already went out (D110).
-SENT_BATCH_STATE = "sent"
-#: The state ``open_batch`` stores before the batch is closed as sent (R-7.5).
-PREPARED_BATCH_STATE: BatchState = "prepared"
 
 #: What the import did with one claim (R-7.16).
 type ImportStatus = Literal["registered", "would_register", "skipped"]

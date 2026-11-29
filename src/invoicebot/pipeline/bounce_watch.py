@@ -21,7 +21,7 @@ from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import SMTP_MODE, Config, MailerSink
-from invoicebot.pipeline.actions import SENT_ACTION, SENT_BATCH_STATE
+from invoicebot.pipeline.actions import SENT_ACTION
 from invoicebot.pipeline.done import MAIL_INVOICE_KEY
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_outbound, safe_links
 from invoicebot.pipeline.steps import BOUNCE_CHECK_STEP, FOLDER_STATUS_STEP
@@ -39,6 +39,7 @@ from invoicebot.sinks.onedrive import GraphError, GraphTransient
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import (
     BOUNCED_BATCH_STATE,
+    SENT_BATCH_STATE,
     load_flow_data,
     load_sent_batch,
     merge_flow_data,

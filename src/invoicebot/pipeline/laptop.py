@@ -23,7 +23,6 @@ from psycopg import AsyncConnection
 
 from invoicebot.config.models import Mail
 from invoicebot.pipeline.actions import send_not_confirmed
-from invoicebot.pipeline.deliver import PREPARED_BATCH_STATE, SENT_BATCH_STATE
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import FOLDER_STATUS_STEP
@@ -35,6 +34,8 @@ from invoicebot.sinks.onedrive import FileTooLarge
 from invoicebot.states import DONE
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import (
+    PREPARED_BATCH_STATE,
+    SENT_BATCH_STATE,
     get_batch_state,
     open_batch,
     set_batch_state,
