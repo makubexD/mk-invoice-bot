@@ -8,7 +8,7 @@ from typing import Any
 
 import pytest
 
-from invoicebot.channels.base import Attachment, AttachmentKind, InboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, AttachmentKind, InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.parse import ParsedWebhook, parse_webhook
@@ -304,3 +304,28 @@ def test_malformed_messages_are_skipped(index: ProfileIndex) -> None:
     )
 
     assert _parse(payload, index) == ParsedWebhook(messages=[], unknown_senders=[])
+
+
+def test_text_at_the_cap_is_kept(index: ProfileIndex) -> None:
+    """R-1.9, D220: a text body of exactly 4096 characters parses to one message with that text."""
+    body = "a" * INBOUND_TEXT_MAX_CHARS
+
+    message = _only(_parse(_payload(_message(text={"body": body})), index))
+
+    assert message.text == body
+
+
+def test_text_over_the_cap_is_dropped(index: ProfileIndex) -> None:
+    """R-1.9, D220: a text body of 4097 characters parses to no message and no unknown sender."""
+    parsed = _parse(_payload(_message(text={"body": "a" * (INBOUND_TEXT_MAX_CHARS + 1)})), index)
+
+    assert parsed == ParsedWebhook(messages=[], unknown_senders=[])
+
+
+def test_image_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
+    """R-1.9, D220: an image whose caption is 4097 characters parses to no message."""
+    image = {"id": "MEDIA1", "mime_type": "image/jpeg", "caption": "a" * (INBOUND_TEXT_MAX_CHARS + 1)}
+
+    parsed = _parse(_payload(_message(message_type="image", image=image)), index)
+
+    assert parsed.messages == []
