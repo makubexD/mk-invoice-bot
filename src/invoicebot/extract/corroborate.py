@@ -25,8 +25,8 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
     ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
     After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
-    when no charge or discount is read and the pair fits a rate to the cent; it is ``inferred`` and never
-    confirmed, and it takes the source and confidence of the weaker input.
+    after the read charges and discounts when the pair fits a rate to the cent (D224); it is ``inferred``
+    and never confirmed, and it takes the source and confidence of the weakest input.
     """
     reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
@@ -42,27 +42,34 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
 
 
 def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str, Field]:
-    """Return the missing ``base`` or ``igv`` as ``total`` minus the other when that is safe (D223)."""
+    """Return the missing ``base`` or ``igv`` from ``total``, the other member, charges and discounts (D224).
+
+    The member is ``total`` minus the known one and the read charges, plus the read discounts; it must be
+    positive and fit a rate to the cent. It is ``inferred`` and takes the weakest source and confidence of
+    ``total``, the known member and every charge or discount read with a non-zero amount.
+    """
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
     if total is None or total <= 0 or (base is None) == (igv is None):
         return {}
-    if sum_amounts(reading, CHARGE_FIELDS) or reading.amount("discounts"):
-        return {}
+    charges = sum_amounts(reading, CHARGE_FIELDS) or 0
+    discounts = reading.amount("discounts") or 0
+    rest = total - charges + discounts
     if base is None and igv is not None:
-        name, known, derived, pair = "base", "igv", total - igv, (total - igv, igv)
+        name, known, derived, pair = "base", "igv", rest - igv, (rest - igv, igv)
     elif base is not None:
-        name, known, derived, pair = "igv", "base", total - base, (base, total - base)
+        name, known, derived, pair = "igv", "base", rest - base, (base, rest - base)
     else:
         return {}
     if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
         return {}
-    weakest = _weaker_of(reading.fields["total"], reading.fields[known])
+    weakest = _weakest_of(reading, ("total", known, *CHARGE_FIELDS, "discounts"))
     return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
 
 
-def _weaker_of(total: Field, other: Field) -> Field:
-    """Return the lower-confidence field; ``total`` on a tie."""
-    return other if other.confidence < total.confidence else total
+def _weakest_of(reading: Reading, names: Sequence[str]) -> Field:
+    """Return the lowest-confidence field among the ``names`` read with a non-zero amount (first on a tie)."""
+    used = [reading.fields[name] for name in names if name in reading.fields and reading.amount(name) != 0]
+    return min(used, key=lambda field: field.confidence)
 
 
 def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Reading:

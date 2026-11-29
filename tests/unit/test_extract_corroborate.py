@@ -219,8 +219,8 @@ def test_derived_pair_off_every_rate_fills_nothing() -> None:
     assert corroborate(reading, DERIVE_RATES) is reading
 
 
-def test_charge_blocks_the_derivation() -> None:
-    """D223: a read service_charge means total minus igv is not the base, so nothing is filled."""
+def test_charge_that_breaks_the_rate_fills_nothing() -> None:
+    """D223, D224: service_charge 5.00 makes the derived base 79.75, off the rate, so nothing is filled."""
     reading = _reading(total=_field("100.00"), igv=_field("15.25"), service_charge=_field("5.00"))
 
     assert corroborate(reading, DERIVE_RATES) is reading
@@ -267,5 +267,61 @@ def test_derived_base_off_the_rate_by_more_than_a_cent_fills_nothing(total: str,
 def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
     """D223: a zero or negative base, or a total of 0.00, fills nothing."""
     reading = _reading(total=_field(total), igv=_field(igv))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize(
+    ("fields", "name", "value", "source", "confidence"),
+    [
+        (
+            {
+                "total": _field("30.90"),
+                "igv": _field("4.56"),
+                "service_charge": _field("1.01", "ocr", 0.7),
+            },
+            "base",
+            "25.33",
+            "ocr",
+            0.7,
+        ),
+        (
+            {
+                "total": _field("35.90", "ocr", 0.9),
+                "base": _field("28.05", "ocr", 0.8),
+                "service_charge": _field("2.80", "ocr", 0.6),
+            },
+            "igv",
+            "5.05",
+            "ocr",
+            0.6,
+        ),
+        (
+            {"total": _field("95.00"), "igv": _field("15.25"), "discounts": _field("5.00")},
+            "base",
+            "84.75",
+            "qr",
+            1.0,
+        ),
+    ],
+    ids=["base-after-charge", "igv-after-charge", "base-after-discount"],
+)
+def test_derivation_counts_charges_and_discounts(
+    fields: dict[str, Field], name: str, value: str, source: Source, confidence: float
+) -> None:
+    """D224: the missing member is total minus the other and charges, plus discounts, at the weakest input."""
+    derived = corroborate(_reading(**fields), DERIVE_RATES).fields[name]
+
+    assert (derived.value, derived.flag, derived.source, derived.confidence) == (
+        value,
+        "inferred",
+        source,
+        confidence,
+    )
+
+
+def test_discount_that_breaks_the_rate_fills_nothing() -> None:
+    """D224: discounts 10.00 give base 94.75, off every rate (17.06 at 18%), so nothing is filled."""
+    reading = _reading(total=_field("100.00"), igv=_field("15.25"), discounts=_field("10.00"))
 
     assert corroborate(reading, DERIVE_RATES) is reading
