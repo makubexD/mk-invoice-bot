@@ -866,3 +866,28 @@ def test_parse_ocr_igv_lookalike_words_are_not_igv(rules: ParsingRules, line: st
     fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
 
     assert "igv" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("Sub-Total: S/ 84.75", id="hyphen"),
+        pytest.param("sub total 84,75", id="space-comma"),
+        pytest.param("sub-Totali S/ 84.75", id="ocr-suffix"),
+        pytest.param("SUBTOTAL 84.75", id="joined"),
+    ],
+)
+def test_parse_ocr_sub_total_label_variants_read_sub_total(rules: ParsingRules, line: str) -> None:
+    """D223: a sub-total line is read as sub_total and never as the base."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["sub_total"] == "84.75"
+    assert "base" not in fields
+
+
+def test_parse_ocr_sub_total_line_does_not_become_total(rules: ParsingRules) -> None:
+    """D223: the total keyword's SUB lookbehind still holds next to a sub-total line."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Sub-Total: 84.75", "TOTAL 100.00"), rules)
+
+    assert fields["total"] == "100.00"
+    assert fields["sub_total"] == "84.75"
