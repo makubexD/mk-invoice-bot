@@ -176,7 +176,9 @@ VALID_STATES: Mapping[str, frozenset[str]] = {
     # A parked invoice resumes to the state it waited in instead of answering here (D94).
     EDIT_ACTION: EDITABLE - frozenset({PENDING_USER}),
     ASK_ACTION: EDITABLE - frozenset({PENDING_USER}),
-    VALUE_ACTION: EDITABLE - frozenset({PENDING_USER}),
+    # A value press answers the pinned field and unparks through apply_fields,
+    # as a typed answer does (D94, D220).
+    VALUE_ACTION: EDITABLE,
     INVALID_OK_ACTION: frozenset({CONFIRM_INVALID}),
     # A bounced mail leaves the invoice DONE with a bounced batch (D207).
     SENT_ACTION: frozenset({BATCHED, DONE}),
@@ -529,7 +531,8 @@ async def _value(
     """Answer the pinned field with the likely value the press names (BR-E09, BR-S02, D215).
 
     Only BR-E09's own values count, never a routing menu's choices. No pinned field, or a choice
-    from another menu, is a stale button: BR-S02, no change.
+    from another menu, is a stale button: BR-S02, no change. On a `PENDING_USER` invoice
+    :func:`answer_field` unparks it first (D94, D220).
     """
     field = await editing_field(conn, invoice_id)
     value = await choice_at(

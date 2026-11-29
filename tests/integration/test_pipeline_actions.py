@@ -1056,6 +1056,111 @@ async def test_value_press_with_no_pin_is_stale(
     ]
 
 
+async def _parked_value_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    *,
+    choices: list[str],
+    pinned: bool = True,
+) -> int:
+    """Create a parked CONFIRMING/BR-R04 invoice with a low-confidence total and BR-E09 menu 3."""
+    invoice_id = await _invoice_in(pool, profile_id, CONFIRMING, "BR-R04")
+    reading = Reading(fields={"total": Field(value="10.00", source="ocr", confidence=0.1)}, document_url=None)
+    async with pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading)
+        await merge_flow_data(conn, invoice_id, {"field_choices": choices, "field_menu": 3})
+        if pinned:
+            await mark_editing(conn, profile_id, invoice_id, "total")
+    await _park(pool, invoice_id, CONFIRMING, "BR-R04")
+    return invoice_id
+
+
+async def test_value_press_on_a_parked_invoice_confirms_the_stored_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: a value press on a parked invoice unparks it and confirms the stored value."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert "editing" not in flow_data
+    assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
+
+
+async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, D94: a value press naming another value on a parked invoice stores it and routes again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00", "12.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=1, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        reading = await load_reading(conn, invoice_id)
+
+    assert invoice[0] == ROUTING
+    assert jobs.count("route") == 1
+    assert reading is not None
+    assert reading.fields["total"].value == "12.00"
+    assert reading.fields["total"].source == "user"
+
+
+async def test_value_press_on_a_parked_invoice_with_no_pin_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, BR-S02: a value press on a parked invoice with no pinned field is stale and keeps it parked."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"], pinned=False)
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=3)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(PENDING_USER)))
+    ]
+
+
+async def test_value_press_on_a_parked_invoice_from_another_menu_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D220, BR-S02: a value press from another menu on a parked invoice is stale and keeps it parked."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    msg = _press(invoice_id, "value", profile_id, choice=0, menu=2)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+
+    assert invoice == (PENDING_USER, "BR-S08")
+    assert texts == [
+        ("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(PENDING_USER)))
+    ]
+
+
 async def _handle_with_field_ask(
     pool: AsyncConnectionPool[AsyncConnection[Any]], msg: InboundMessage
 ) -> None:
