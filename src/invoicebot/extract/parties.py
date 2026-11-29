@@ -4,23 +4,38 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from invoicebot.extract.fields import Reading
+from invoicebot.extract.fields import ISSUER_NAME, RUC_DOCUMENT_TYPE, Field, Reading
 
 
 def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
-    """Swap issuer and buyer when the read issuer is ours and the read buyer is not (D199).
+    """Put our own RUC on the buyer side when the read issuer is ours (D199, D222).
 
     A reader that takes our own RUC for the issuer has read the buyer's block as the
-    issuer's; each field keeps its source and confidence under the other name. Any other
-    reading is returned as it is.
+    issuer's. With a different buyer read, the two swap and each field keeps its source and
+    confidence under the other name (D199). With no buyer read, the RUC becomes the buyer
+    (document type "6", flagged inferred), and the issuer and its OCR name hint are dropped
+    as unknown (D222). Any other reading is returned as it is.
     """
     issuer = reading.value("ruc_emisor")
     buyer = reading.value("num_doc_adq")
-    if issuer not in own_rucs or buyer is None or buyer in own_rucs:
+    if issuer not in own_rucs or (buyer is not None and buyer in own_rucs):
         return reading
+    if buyer is None:
+        return _own_issuer_as_buyer(reading)
     fields = {
         **reading.fields,
         "ruc_emisor": reading.fields["num_doc_adq"],
         "num_doc_adq": reading.fields["ruc_emisor"],
     }
+    return replace(reading, fields=fields)
+
+
+def _own_issuer_as_buyer(reading: Reading) -> Reading:
+    """Move the read issuer RUC to the buyer, inferred, and drop the issuer fields (D222)."""
+    own = reading.fields["ruc_emisor"]
+    fields = {
+        name: field for name, field in reading.fields.items() if name not in ("ruc_emisor", ISSUER_NAME)
+    }
+    fields["num_doc_adq"] = replace(own, flag="inferred")
+    fields["tipo_doc_adq"] = Field(RUC_DOCUMENT_TYPE, own.source, own.confidence, flag="inferred")
     return replace(reading, fields=fields)
