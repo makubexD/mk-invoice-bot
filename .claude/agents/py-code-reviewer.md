@@ -83,7 +83,7 @@ Scope: <what was reviewed>
 ### Findings
 
 #### Critical
-- `file.py:line` — <issue>. **Fix:** <concrete remediation>.
+- `file.py:line` — <issue>. **Fix:** <concrete remediation>. rule: `<rule>`
 
 #### High
 ...
@@ -97,6 +97,10 @@ Scope: <what was reviewed>
 ### Verdict
 <One sentence: approve / approve with follow-ups / request changes. Mention Critical/High counts.>
 ```
+
+End every finding with `rule:` and the name of the installed rule it breaks, as the rule's file is
+named without its extension. Write `rule: none` when no installed rule covers the finding. Name one
+rule per finding, and only a rule you have read.
 
 Omit tiers with no findings. If there are no findings, write "No issues found."
 
