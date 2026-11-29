@@ -755,3 +755,44 @@ def test_parse_ocr_issuer_name_is_cut_to_the_cap(rules: ParsingRules) -> None:
     """D216: a 300-character line above the RUC is cut to MAX_ISSUER_NAME_CHARS characters."""
     fields = _fields(_ocr("A" * 300, f"RUC: {SYNTHETIC_RUC}"), rules)
     assert len(fields["nombre_emisor"]) == MAX_ISSUER_NAME_CHARS == 120
+
+
+def _label_text(label_line: str, ruc_line: str) -> OcrText:
+    """Return OCR text with an invalid RUC above the title, then ``label_line`` and ``ruc_line`` (D222)."""
+    return _ocr(f"RUC: {WRONG_CHECK_DIGIT_RUC}", "FACTURA ELECTRONICA", label_line, ruc_line)
+
+
+@pytest.mark.parametrize(
+    "label_line",
+    [
+        "CLIENTE < ACME SAC",
+        "CLIENTE > ACME SAC",
+        "CLIENTE ACME SAC",
+        "CLIENTE- ACME SAC",
+        "SEÑOR(ES) < ACME SAC",
+    ],
+)
+def test_parse_ocr_misread_buyer_label_makes_the_ruc_below_the_buyers(
+    rules: ParsingRules, label_line: str
+) -> None:
+    """D222: a line-start label with `<`, `>`, `-` or no separator marks the RUC below as the buyer's."""
+    fields = _fields(_label_text(label_line, f"RUC: {BUYER_RUC}"), rules)
+
+    assert fields["num_doc_adq"] == BUYER_RUC
+    assert "ruc_emisor" not in fields
+
+
+def test_parse_ocr_cliente_inside_a_line_is_no_buyer_label(rules: ParsingRules) -> None:
+    """D222: ATENCION AL CLIENTE mid-line is no buyer line; the RUC below stays the issuer's."""
+    fields = _fields(_label_text("ATENCION AL CLIENTE 01-800", f"RUC: {BUYER_RUC}"), rules)
+
+    assert fields["ruc_emisor"] == BUYER_RUC
+    assert "num_doc_adq" not in fields
+
+
+def test_parse_ocr_issuer_name_with_senor_is_no_buyer_label(rules: ParsingRules) -> None:
+    """D222: an issuer name line starting EL SEÑOR is no buyer line; the RUC below stays the issuer's."""
+    fields = _fields(_label_text("EL SEÑOR DE LOS MILAGROS SAC", f"RUC: {BUYER_RUC}"), rules)
+
+    assert fields["ruc_emisor"] == BUYER_RUC
+    assert "num_doc_adq" not in fields
