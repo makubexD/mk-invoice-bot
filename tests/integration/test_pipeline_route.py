@@ -6,7 +6,7 @@ import asyncio
 import itertools
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
-from typing import Any, cast
+from typing import Any, Literal, cast
 from uuid import uuid4
 
 import pytest
@@ -32,7 +32,7 @@ from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.routing.router import CompiledRule
 from invoicebot.rules.messages_es import SUMMARY_MOVING, SUMMARY_MOVING_QUIET
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
-from invoicebot.store.invoices import create_invoice, save_reading, set_state
+from invoicebot.store.invoices import FileRecord, add_file, create_invoice, save_reading, set_state
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -1527,3 +1527,84 @@ async def test_inferred_unrouted_buyer_asks_but_counts_no_gap(
         gap = await _gap(conn, buyer)
     assert row[:2] == ("CONFIRMING", "BR-R03")
     assert gap is None
+
+
+async def _attach(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    invoice_id: int,
+    kind: Literal["photo", "xml"],
+    sha256: str,
+) -> None:
+    """Attach a file of ``kind`` with the given hash to the invoice."""
+    async with pool.connection() as conn, conn.transaction():
+        await add_file(conn, invoice_id, FileRecord(kind, None, None, sha256, 10))
+
+
+async def _same_file_second(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    first_kind: Literal["photo", "xml"] = "photo",
+    first_state: str = "VALIDATING",
+    second_profile_differs: bool = False,
+) -> tuple[int, int, str]:
+    """Route invoice A, then B with A's hash and another numero; return both ids and B's profile."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(pool)
+    sha = uuid4().hex
+    first = await _routing_invoice(pool, profile_id, _reading(today))
+    await _attach(pool, first, first_kind, sha)
+    await _run(pool, cfg, first)
+    async with pool.connection() as conn, conn.transaction():
+        await set_state(conn, first, first_state, rule_id="BR-E07" if first_state == "CANCELLED" else None)
+    second_profile = f"{FULL_PROFILE}-{uuid4().hex}" if second_profile_differs else profile_id
+    second = await _routing_invoice(pool, second_profile, _reading(today))
+    await _attach(pool, second, "photo", sha)
+    await _run(pool, _config(second_profile, FULL_PROFILE), second)
+    return first, second, second_profile
+
+
+async def test_same_photo_under_another_numero_is_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D222, BR-E04: the same photo bytes under a different numero cancel the later invoice."""
+    first, second, profile_id = await _same_file_second(db_pool)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, second)
+        texts = await _texts(conn, profile_id, "BR-E04")
+    assert row == ("CANCELLED", "BR-E04", None)
+    assert len(texts) == 1
+    assert f"(#{first})" in texts[0]
+
+
+async def test_same_photo_of_a_cancelled_invoice_is_not_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D222, BR-E04: a CANCELLED holder of the same photo does not make a duplicate."""
+    _first, second, _profile = await _same_file_second(db_pool, first_state="CANCELLED")
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, second)
+    assert row[0] != "CANCELLED"
+
+
+async def test_same_photo_in_another_profile_is_not_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D222, BR-E04: the file check is scoped to the profile, as the natural key is."""
+    _first, second, _profile = await _same_file_second(db_pool, second_profile_differs=True)
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, second)
+    assert row[0] != "CANCELLED"
+
+
+async def test_same_hash_as_an_xml_file_is_not_a_duplicate(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D222, BR-E04: only photo and PDF files count, so an XML with the same hash does not."""
+    _first, second, _profile = await _same_file_second(db_pool, first_kind="xml")
+
+    async with db_pool.connection() as conn:
+        row = await _invoice(conn, second)
+    assert row[0] != "CANCELLED"
