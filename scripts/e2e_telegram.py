@@ -9,7 +9,7 @@ and written back encrypted to that identity's recipient, mode 0600. No credentia
 environment, printed or logged.
 
 Usage: ``e2e_telegram.py login | send PHOTO | text TEXT | press LABEL``; the last three take ``--wait``
-and ``--idle``.
+and ``--idle``. ``send --as-file`` sends the photo as a document, so Telegram keeps the original bytes (D222).
 """
 
 from __future__ import annotations
@@ -257,7 +257,7 @@ async def _act(client: Any, bot: str, args: argparse.Namespace) -> int:
     elif args.command == "send":
 
         async def act() -> None:
-            await client.send_file(bot, args.photo, force_document=False)
+            await client.send_file(bot, args.photo, force_document=args.as_file)
 
     else:
 
@@ -282,6 +282,8 @@ def _parser() -> argparse.ArgumentParser:
         sub.add_argument(argument)
         sub.add_argument("--wait", type=float, default=DEFAULT_WAIT, metavar="S")
         sub.add_argument("--idle", type=float, default=DEFAULT_IDLE, metavar="S")
+        if name == "send":
+            sub.add_argument("--as-file", action="store_true", help="send PHOTO uncompressed (D222)")
     return parser
 
 
