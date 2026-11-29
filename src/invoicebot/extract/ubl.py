@@ -15,6 +15,7 @@ inside the root start tag, which is found in a bounded prefix of the document.
 from __future__ import annotations
 
 import re
+from decimal import Decimal
 from enum import StrEnum
 
 from lxml import etree  # parser hardened in parse_invoice_xml (R-2.12)
@@ -27,6 +28,8 @@ DOCTYPE_MARKER = b"<!doctype"
 #: A UTF-8 BOM is allowed before the document's first element (R-2.12).
 UTF8_BOM = b"\xef\xbb\xbf"
 ASCII_WHITESPACE = b" \t\r\n"
+#: The first amount with 11 integer digits; the typed amount columns are NUMERIC(12, 2).
+AMOUNT_LIMIT = Decimal(10) ** 10
 # A UTF-16 LE BOM also starts a UTF-32 LE document; UTF-32 BE needs its own entry.
 REJECTED_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 INVOICE_ROOT = "Invoice"
@@ -279,9 +282,13 @@ def _add(fields: dict[str, Field], name: str, value: str | None) -> None:
 
 
 def _add_amount(fields: dict[str, Field], name: str, value: str | None) -> None:
-    """Store a finite decimal amount, or nothing when it is absent or not a finite number."""
+    """Store a finite decimal amount, or nothing when it is absent, not finite or too large.
+
+    An amount of :data:`AMOUNT_LIMIT` or more cannot fit the typed ``NUMERIC(12, 2)`` columns,
+    so it is dropped like a non-number instead of failing the save (R-2.12).
+    """
     amount = finite_decimal(value) if value is not None else None
-    if amount is not None:
+    if amount is not None and abs(amount) < AMOUNT_LIMIT:
         fields[name] = Field(value=str(amount), source="xml", confidence=FULL_CONFIDENCE)
 
 

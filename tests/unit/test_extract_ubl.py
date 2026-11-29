@@ -161,6 +161,22 @@ def test_parse_reduced_rate_invoice_without_charges() -> None:
     assert "discounts" not in reading.fields
 
 
+@pytest.mark.parametrize("amount", ["10000000000", "1E+15", "-10000000000"])
+def test_parse_invoice_xml_drops_an_amount_too_large_to_store(amount: str) -> None:
+    """R-2.12: an amount with more than 10 integer digits is dropped, not stored."""
+    reading = parse_invoice_xml(_invoice_xml(base=amount).encode())
+
+    assert "base" not in reading.fields
+    assert reading.fields["total"].value == "49.90"
+
+
+def test_parse_invoice_xml_keeps_the_largest_storable_amount() -> None:
+    """R-2.12: an amount with 10 integer digits still fits and is kept."""
+    reading = parse_invoice_xml(_invoice_xml(base="9999999999.99").encode())
+
+    assert reading.fields["base"].value == "9999999999.99"
+
+
 def test_parse_invoice_xml_reads_a_valid_customer_id() -> None:
     """R-2.7: a customer id of the payload shape is stored as num_doc_adq."""
     reading = parse_invoice_xml(_invoice_xml(num_doc_adq=SYNTHETIC_RUC_OTHER).encode())
