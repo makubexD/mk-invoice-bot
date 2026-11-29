@@ -84,8 +84,11 @@ def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Readi
 def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str, ...]:
     """Return ``total``, ``base`` and ``igv`` when all three are read, the total is positive and they agree.
 
-    An all-zero trio agrees at any rate, so a misread ``0.00`` line confirms nothing.
+    An all-zero trio agrees at any rate, so a misread ``0.00`` line confirms nothing. A trio with an
+    ``inferred`` member confirms nothing: a derived amount agrees by construction (D224).
     """
+    if any(name in reading.fields and reading.fields[name].flag == "inferred" for name in AMOUNT_TRIO):
+        return ()
     total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
     if total is None or base is None or igv is None or total <= 0:
         return ()
