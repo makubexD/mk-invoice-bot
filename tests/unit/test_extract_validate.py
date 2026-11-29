@@ -267,6 +267,40 @@ def test_doubtful_fields_totals_mismatch() -> None:
     assert doubtful_fields(reading, THRESHOLD, RATES) == ("total",)
 
 
+def test_doubtful_fields_totals_mismatch_names_unconfirmed_amounts() -> None:
+    """D223: a failed sum names total, plus base and igv read by OCR below full confidence."""
+    reading = _reading(
+        _valid_fields(
+            total=_field("49.96"),
+            base=_field("40.90", confidence=0.95, source="ocr"),
+            igv=_field("7.36", confidence=0.9, source="ocr"),
+        )
+    )
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ("total", "igv", "base")
+
+
+def test_doubtful_fields_totals_mismatch_keeps_a_full_confidence_igv() -> None:
+    """D223: a failed sum leaves an igv at full confidence trusted and names the OCR base."""
+    reading = _reading(
+        _valid_fields(total=_field("49.96"), base=_field("40.90", confidence=0.95, source="ocr"))
+    )
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ("total", "base")
+
+
+def test_doubtful_fields_totals_agree_names_no_amount() -> None:
+    """D223: when the sum agrees, OCR amounts above the threshold are not doubtful."""
+    reading = _reading(
+        _valid_fields(
+            base=_field("40.90", confidence=0.95, source="ocr"),
+            igv=_field("7.36", confidence=0.9, source="ocr"),
+        )
+    )
+
+    assert doubtful_fields(reading, THRESHOLD, RATES) == ()
+
+
 def test_doubtful_fields_igv_rate_mismatch() -> None:
     """R-2.4: an IGV that matches none of the configured rates is named."""
     reading = _reading(
