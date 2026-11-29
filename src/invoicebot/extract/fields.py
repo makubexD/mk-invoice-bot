@@ -22,6 +22,8 @@ Flag = Literal["inferred", "conflict"]
 #: A RUC has eleven digits; its SUNAT document type is "6".
 RUC_LENGTH = 11
 RUC_DOCUMENT_TYPE = "6"
+#: An eight-digit DNI has SUNAT document type "1".
+DNI_DOCUMENT_TYPE = "1"
 
 #: The buyer hints OCR gives when it reads no valid buyer RUC: a RUC failing its check digit and the
 #: name after the buyer label (D213).

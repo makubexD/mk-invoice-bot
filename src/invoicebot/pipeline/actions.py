@@ -34,7 +34,7 @@ from invoicebot.channels.base import Button, ButtonPress, InboundMessage
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Extraction
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.extract.validate import RULE_BAD_DATE
+from invoicebot.extract.validate import RULE_BAD_DATE, buyer_document_type
 from invoicebot.pipeline.docs_help import send_pdf, teach_portal, wait_mail
 from invoicebot.pipeline.done import RULE_DONE, done_text
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -270,10 +270,6 @@ async def handle_press(
     return PressResult(invoice_id=resolved.invoice_id, photo_paths=photo_paths)
 
 
-#: The reading fields BR-R04 asks the sender to confirm (D215).
-BUYER_FIELDS = ("num_doc_adq", "tipo_doc_adq")
-
-
 async def _pick(
     conn: AsyncConnection[Any],
     invoice_id: int,
@@ -312,20 +308,18 @@ async def _yes(
 
 
 async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int) -> None:
-    """Save the buyer's document fields the reading has as ``user`` at full confidence (D215).
-
-    A field the reading lacks stays missing; with no reading nothing is saved.
+    """Save the buyer number BR-R04 showed, and its document type when the number has that type,
+    as ``user`` at full confidence (D215, D220).
     """
     reading = await load_reading(conn, invoice_id)
-    if reading is None:
+    if reading is None or "num_doc_adq" not in reading.fields:
         return
-    confirmed = {
-        name: Field(reading.fields[name].value, "user", FULL_CONFIDENCE)
-        for name in BUYER_FIELDS
-        if name in reading.fields
-    }
-    if confirmed:
-        await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
+    num_doc = reading.fields["num_doc_adq"].value
+    confirmed = {"num_doc_adq": Field(num_doc, "user", FULL_CONFIDENCE)}
+    tipo = reading.fields.get("tipo_doc_adq")
+    if tipo is not None and buyer_document_type(num_doc) == tipo.value:
+        confirmed["tipo_doc_adq"] = Field(tipo.value, "user", FULL_CONFIDENCE)
+    await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
 
 
 async def _change(

@@ -27,7 +27,7 @@ from invoicebot.extract.fields import (
     Reading,
     finite_decimal,
 )
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.extract.validate import buyer_document_type
 
 PIPE = "|"
 QUERY_URL_MAX_CHARS = MAX_PRINTED_URL_CHARS * 4
@@ -36,7 +36,6 @@ REQUIRED_PART_COUNT = 7
 TIPO_DOC_ADQ_INDEX = 7
 NUM_DOC_ADQ_INDEX = 8
 INFERRED_CONFIDENCE = 0.9
-DNI_LENGTH = 8
 DOCUMENT_TYPE_BY_SERIE_LETTER = {"F": "01", "B": "03"}
 BUYER_TYPE_BY_WORD = {"RUC": "6", "DNI": "1"}
 ISO_DATE_OR_DATETIME_PATTERN = re.compile(r"([0-9]{4})-([0-9]{2})-([0-9]{2})(?: [0-9]{2}:[0-9]{2}:[0-9]{2})?")
@@ -217,21 +216,12 @@ def _buyer_from_parts(tipo_text: str, num_text: str) -> dict[str, Field]:
     elif (word_code := BUYER_TYPE_BY_WORD.get(tipo_text)) is not None:
         fields["tipo_doc_adq"] = _field(word_code, INFERRED_CONFIDENCE, flag="inferred")
     else:
-        inferred = _infer_buyer_type(num_doc)
+        inferred = buyer_document_type(num_doc)
         if inferred is not None:
             fields["tipo_doc_adq"] = _field(inferred, INFERRED_CONFIDENCE, flag="inferred")
     if num_doc:
         fields["num_doc_adq"] = _field(num_doc)
     return fields
-
-
-def _infer_buyer_type(num_doc: str) -> str | None:
-    """Return ``6`` for a valid RUC number, ``1`` for an eight-digit DNI, else ``None`` (D79)."""
-    if is_valid_ruc(num_doc):
-        return "6"
-    if len(num_doc) == DNI_LENGTH and num_doc.isascii() and num_doc.isdigit():
-        return "1"
-    return None
 
 
 def canonical_numero(text: str) -> str:
