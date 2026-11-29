@@ -234,6 +234,56 @@ async def test_an_image_captcha_stops_before_typing(page: Page, tmp_path: Path) 
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_captcha_report_maps_every_other_field(page: Page, tmp_path: Path) -> None:
+    """D219: a PEBSA-like image captcha ends captcha with both selectors and every field mapped."""
+    extra = (
+        '<img src="/CaptchaImage.axd?guid=1" /><label for="cod">Código</label><input id="cod" name="cod" />'
+    )
+    seen = await _serve(page, _form(extra=extra), "")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.CAPTCHA
+    assert (report.captcha_image, report.captcha_input) == ("img[src*='captcha' i]", "#cod")
+    assert [f.value_name for f in report.fields] == ["tipo", "serie", "numero", "fecha", "total"]
+    tipo = report.fields[0]
+    assert tipo.labels == {"01": "FACTURA ELECTRONICA"}
+    assert seen.posts() == []
+    assert not seen.leaked()
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_captcha_form_with_an_unfillable_field_names_it(page: Page, tmp_path: Path) -> None:
+    """D219: a captcha form whose tipo has no fitting option ends captcha and names that field."""
+    form = _form(
+        extra='<img src="/CaptchaImage.axd?guid=1" /><label for="cod">Código</label><input id="cod" />'
+    )
+    seen = await _serve(page, form.replace("FACTURA ELECTRONICA", "GUIA DE REMISION"), "")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert report.outcome is ProbeOutcome.CAPTCHA
+    assert report.stopped_at == "Tipo de Documento"
+    assert seen.posts() == []
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d219_a_date_field_reports_its_format(page: Page, tmp_path: Path) -> None:
+    """D219: a date input filled as yyyy-mm-dd reports %Y-%m-%d, a text one its placeholder's format."""
+    text_date = _form().replace('type="date"', 'placeholder="dd/mm/yyyy"')
+    await _serve(page, text_date, '<html><body><a id="pdf" href="/doc.pdf">PDF</a></body></html>')
+    text_report = await probe(page, _request(tmp_path))
+    await _serve(page, _form(), '<html><body><a id="pdf" href="/doc.pdf">PDF</a></body></html>')
+    date_report = await probe(page, _request(tmp_path))
+
+    assert [f.date_format for f in date_report.fields if f.value_name == "fecha"] == ["%Y-%m-%d"]
+    assert [f.date_format for f in text_report.fields if f.value_name == "fecha"] == ["%d/%m/%Y"]
+    assert [f.date_format for f in date_report.fields if f.value_name != "fecha"] == [None] * 4
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_an_unmatched_required_field_stops_before_typing(page: Page, tmp_path: Path) -> None:
     """D193: a required field we cannot fill is unmatched_field and nothing is posted."""
     seen = await _serve(

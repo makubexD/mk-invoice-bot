@@ -161,6 +161,8 @@ class FormRead:
     fields: tuple[ProbedField, ...] = ()
     submit: str | None = None
     unmatched: str | None = None
+    captcha_image: str | None = None
+    captcha_input: str | None = None
 
     @property
     def required_unmatched(self) -> bool:
@@ -324,6 +326,8 @@ def _found(page: Page, reading: PageForm) -> FormRead:
         fields=reading.fields,
         submit=reading.submit,
         unmatched=reading.unmatched,
+        captcha_image=reading.captcha_image,
+        captcha_input=reading.captcha_input,
     )
 
 

@@ -29,6 +29,8 @@ from invoicebot.fetchers.browser.probe_protocol import (
 
 #: What a text ``fecha`` input gets when it shows no placeholder (D193).
 _DEFAULT_DATE_PLACEHOLDER = "dd/mm/yyyy"
+#: The formats ``date_text`` and a date input give, ISO first (D219).
+_DATE_FORMATS = ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y")
 _CENTS = Decimal("0.01")
 #: How long a custom dropdown may take to show its options (D219).
 _OPTIONS_WAIT_MS = 2000
@@ -133,7 +135,9 @@ async def _plan_one(
     if name == "tipo" or (name == "num_doc_adq" and invoice.num_doc_adq is None):
         return None
     if name == "fecha":
-        return _Planned(Fill(field.selector, "text", await _fecha_text(page, field, invoice)), field)
+        text = await _fecha_text(page, field, invoice)
+        dated = field.model_copy(update={"date_format": _date_format(invoice, text)})
+        return _Planned(Fill(field.selector, "text", text), dated)
     return _Planned(Fill(field.selector, "text", _plain_text(name, invoice)), field)
 
 
@@ -225,6 +229,12 @@ async def _fecha_text(page: Page, field: ProbedField, invoice: FetchInvoice) -> 
         return invoice.fecha.isoformat()
     placeholder = await page.locator(field.selector).get_attribute("placeholder") or ""
     return date_text(invoice.fecha, placeholder.strip() or _DEFAULT_DATE_PLACEHOLDER)
+
+
+def _date_format(invoice: FetchInvoice, text: str) -> str:
+    """Return the ``strftime`` format that turns the invoice date into *text* (D219)."""
+    # shortcut: the format is found by trying the three ``date_text`` can produce, not returned by it.
+    return next(fmt for fmt in _DATE_FORMATS if invoice.fecha.strftime(fmt) == text)
 
 
 def _plain_text(name: ValueName, invoice: FetchInvoice) -> str:

@@ -18,12 +18,14 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.protocol import ERROR_CLASS_PATTERN, HelperFile
 
-#: A form control found by id, by name, or as the page's one unnamed submit, ASCII only (D193, R-11.12).
+#: A form control found by id, by name, as the page's one unnamed submit, or (an image captcha) as its one
+#: ``img`` whose ``src`` holds ``captcha``, ASCII only (D193, D219, R-11.12).
 SELECTOR_PATTERN = (
     r"^(#[A-Za-z][A-Za-z0-9_-]{0,79}"
     r"|\[name='[A-Za-z0-9_$:.-]{1,80}'\]"
     r"|button\[type='submit'\]"
     r"|input\[type='submit'\]"
+    r"|img\[src\*='captcha' i\]"
     r")$"
 )
 #: The option of a custom dropdown, by role, with its visible text left as a placeholder (D219).
@@ -38,6 +40,9 @@ SAFE_TEXT_PATTERN = rf"^[{SAFE_TEXT_CHARS}]{{0,{_SAFE_TEXT_MAX_LENGTH}}}$"
 FORM_PATH_PATTERN = r"^/[A-Za-z0-9._~/-]{0,200}$"
 
 _DISALLOWED_TEXT = re.compile(f"[^{SAFE_TEXT_CHARS}]")
+
+#: The ``strftime`` format a date field was filled with: ``%Y``, ``%m``, ``%d`` and ``-`` or ``/`` (D219).
+DATE_FORMAT_PATTERN = r"^(%[Ymd][-/]){2}%[Ymd]$"
 
 #: A report never carries more fields than this (D193).
 MAX_REPORT_FIELDS = 20
@@ -113,13 +118,15 @@ class ProbedField(BaseModel):
     options: tuple[SafeText, ...] = Field(default=(), max_length=MAX_FIELD_OPTIONS)
     option: OptionTemplate | None = None
     labels: dict[str, SafeText] = Field(default={}, max_length=MAX_FIELD_OPTIONS)
+    date_format: str | None = Field(default=None, pattern=DATE_FORMAT_PATTERN)
 
 
 class ProbeReport(BaseModel):
     """The helper's one stdout line for a probe (D193, R-11.12).
 
-    ``stopped_at`` names the field that ended an ``unmatched_field`` probe, as safe
-    text; None when that field has no usable name or the probe ended otherwise.
+    ``stopped_at`` names the field that ended an ``unmatched_field`` probe, or the field
+    that leaves a ``captcha`` probe's form incomplete (D219), as safe text; None when that
+    field has no usable name or the probe ended otherwise.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -129,6 +136,8 @@ class ProbeReport(BaseModel):
     captcha: CaptchaKind = "none"
     fields: tuple[ProbedField, ...] = Field(default=(), max_length=MAX_REPORT_FIELDS)
     submit: Selector | None = None
+    captcha_image: Selector | None = None
+    captcha_input: Selector | None = None
     pdf: Selector | None = None
     xml: Selector | None = None
     files: tuple[HelperFile, ...] = ()

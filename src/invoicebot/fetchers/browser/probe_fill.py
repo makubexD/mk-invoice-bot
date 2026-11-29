@@ -148,6 +148,8 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     form = await read_form(page, request.url)
     run.form = form
     stop = _stop_outcome(form)
+    if stop is ProbeOutcome.CAPTCHA:
+        return await _stopped_at_captcha(page, request, run, form)
     if stop is not None:
         return _stopped(run, stop, form.unmatched)
     plan = await plan_fills(page, form.fields, request.invoice)
@@ -163,6 +165,24 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     if result.not_found and not result.links:
         return _report(run, ProbeOutcome.NOT_FOUND)
     return await _download(page, request, run, result)
+
+
+async def _stopped_at_captcha(page: Page, request: ProbeRequest, run: _Run, form: FormRead) -> ProbeReport:
+    """Map the other fields without typing, then report the captcha (D219).
+
+    The plan types nothing, so the report says whether the form is complete: a required
+    field with no value, or a field the plan cannot fill, is named in ``stopped_at`` and
+    the form stays as read. Nothing goes into the captcha or the form, and nothing is
+    submitted.
+    """
+    if form.required_unmatched:
+        return _stopped(run, ProbeOutcome.CAPTCHA, form.unmatched)
+    if form.fields:
+        plan = await plan_fills(page, form.fields, request.invoice)
+        if plan.blocked is not None:
+            return _stopped(run, ProbeOutcome.CAPTCHA, _field_name(plan.blocked))
+        run.form = replace(form, fields=plan.fields)
+    return _report(run, ProbeOutcome.CAPTCHA)
 
 
 def _stop_outcome(form: FormRead) -> ProbeOutcome | None:
@@ -202,6 +222,8 @@ def _report(
         captcha=form.captcha,
         fields=form.fields,
         submit=form.submit,
+        captcha_image=form.captcha_image,
+        captcha_input=form.captcha_input,
         pdf=pdf,
         xml=xml,
         files=files,
@@ -209,10 +231,18 @@ def _report(
     )
 
 
+#: The outcomes whose report may name the field that stopped the probe (D193, D219).
+_NAMES_ITS_FIELD = frozenset({ProbeOutcome.UNMATCHED_FIELD, ProbeOutcome.CAPTCHA})
+
+
 def _stopped(run: _Run, outcome: ProbeOutcome, field_name: str | None) -> ProbeReport:
-    """Build the report of a probe stopped before typing; ``unmatched_field`` names its field (D193)."""
+    """Build the report of a probe stopped before typing (D193).
+
+    ``unmatched_field`` names its field, and so does a ``captcha`` stop whose form is
+    incomplete (D219).
+    """
     report = _report(run, outcome)
-    if outcome is not ProbeOutcome.UNMATCHED_FIELD or not field_name:
+    if outcome not in _NAMES_ITS_FIELD or not field_name:
         return report
     return ProbeReport.model_validate(report.model_dump() | {"stopped_at": field_name})
 
