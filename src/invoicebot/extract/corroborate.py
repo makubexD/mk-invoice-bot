@@ -6,28 +6,72 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 
-from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Field, Reading
 from invoicebot.extract.qr_payload import DOCUMENT_TYPE_BY_SERIE_LETTER
 from invoicebot.extract.validate import CHARGE_FIELDS, check_igv_rate, check_totals, sum_amounts
 
 AMOUNT_TRIO = ("total", "base", "igv")
+AMOUNT_STEP = Decimal("0.01")
 CONFIRMED_BY_READER = frozenset({"qr", "xml"})
+#: A derived pair must fit a rate to the cent: the usual 0.05 slack would let an unread S/0.50 ICBPER
+#: line on a 10% ticket pass into the base (D223).
+DERIVED_TOLERANCE = AMOUNT_STEP
 
 
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     """Return ``reading`` with the fields the ticket's own numbers and serie confirm at full confidence.
 
     A confidence is never lowered, and ``reading`` itself comes back when nothing is confirmed and no
-    ``card_total`` hint was read; that hint is consumed here and never returned.
+    ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
+    ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
+    After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
+    when no charge or discount is read and the pair fits a rate to the cent; it is ``inferred`` and never
+    confirmed, and it takes the source and confidence of the weaker input.
     """
+    reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
     fields = dict(reading.fields)
     fields.pop(CARD_TOTAL, None)
+    fields.pop(SUB_TOTAL, None)
     for name in names:
         field = fields[name]
         if field.confidence < FULL_CONFIDENCE and field.source not in CONFIRMED_BY_READER:
             fields[name] = replace(field, confidence=FULL_CONFIDENCE)
+    fields.update(_derived_trio_member(replace(reading, fields=fields), rates))
     return reading if fields == dict(reading.fields) else replace(reading, fields=fields)
+
+
+def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str, Field]:
+    """Return the missing ``base`` or ``igv`` as ``total`` minus the other when that is safe (D223)."""
+    total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
+    if total is None or total <= 0 or (base is None) == (igv is None):
+        return {}
+    if sum_amounts(reading, CHARGE_FIELDS) or reading.amount("discounts"):
+        return {}
+    if base is None and igv is not None:
+        name, known, derived, pair = "base", "igv", total - igv, (total - igv, igv)
+    elif base is not None:
+        name, known, derived, pair = "igv", "base", total - base, (base, total - base)
+    else:
+        return {}
+    if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
+        return {}
+    weakest = _weaker_of(reading.fields["total"], reading.fields[known])
+    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
+
+
+def _weaker_of(total: Field, other: Field) -> Field:
+    """Return the lower-confidence field; ``total`` on a tie."""
+    return other if other.confidence < total.confidence else total
+
+
+def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Reading:
+    """Return ``reading`` with a ``sub_total`` as the missing ``base`` when the trio then agrees."""
+    hint = reading.fields.get(SUB_TOTAL)
+    if hint is None or reading.value("base") is not None:
+        return reading
+    candidate = replace(reading, fields={**reading.fields, "base": replace(hint, flag=None)})
+    return candidate if _confirmed_amounts(candidate, rates) else reading
 
 
 def _confirmed_amounts(reading: Reading, rates: Sequence[Decimal]) -> tuple[str, ...]:

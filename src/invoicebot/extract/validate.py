@@ -13,7 +13,7 @@ from datetime import date, timedelta
 from decimal import Decimal
 from typing import Final, Literal
 
-from invoicebot.extract.fields import DNI_DOCUMENT_TYPE, REQUIRED, RUC_DOCUMENT_TYPE, Reading
+from invoicebot.extract.fields import DNI_DOCUMENT_TYPE, FULL_CONFIDENCE, REQUIRED, RUC_DOCUMENT_TYPE, Reading
 
 TOLERANCE = Decimal("0.05")
 ZERO = Decimal("0")
@@ -92,9 +92,11 @@ def check_totals(
     return abs(total - expected) <= TOLERANCE
 
 
-def check_igv_rate(base: Decimal, igv: Decimal, rates: Sequence[Decimal]) -> bool:
-    """Return whether ``igv`` matches ``base`` times one of the configured ``rates`` (R-2.4)."""
-    return any(abs(igv - base * rate) <= TOLERANCE for rate in rates)
+def check_igv_rate(
+    base: Decimal, igv: Decimal, rates: Sequence[Decimal], tolerance: Decimal = TOLERANCE
+) -> bool:
+    """Return whether ``igv`` is ``base`` times one of the ``rates``, within ``tolerance`` (R-2.4)."""
+    return any(abs(igv - base * rate) <= tolerance for rate in rates)
 
 
 def doubtful_fields(
@@ -130,7 +132,11 @@ def _conflicting(reading: Reading) -> list[str]:
 
 
 def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
-    """Return ``serie``, ``total`` and ``igv`` when their R-2.4 check fails."""
+    """Return ``serie``, ``total``, ``base`` and ``igv`` when their R-2.4 check fails.
+
+    A failed totals check names ``total``, plus ``base`` and ``igv`` when read below full confidence: any of
+    them may be the misread one, and a full-confidence value stays trusted (D223).
+    """
     failed: list[str] = []
     serie = reading.fields.get("serie")
     if serie is not None and not check_serie(serie.value):
@@ -146,10 +152,20 @@ def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
         discounts = reading.amount("discounts")
         if not check_totals(total, base, igv, charges, discounts):
             failed.append("total")
+            failed.extend(_unconfirmed(reading, ("base", "igv")))
 
     if base is not None and igv is not None and not check_igv_rate(base, igv, rates):
         failed.append("igv")
     return failed
+
+
+def _unconfirmed(reading: Reading, names: Sequence[str]) -> list[str]:
+    """Return the ``names`` the reading holds below full confidence (D223)."""
+    return [
+        name
+        for name in names
+        if reading.value(name) is not None and reading.fields[name].confidence < FULL_CONFIDENCE
+    ]
 
 
 def sum_amounts(reading: Reading, names: Sequence[str]) -> Decimal | None:

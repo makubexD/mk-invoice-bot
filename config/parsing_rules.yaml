@@ -17,11 +17,12 @@ amounts:   # field -> keywords; the first keyword (in list order) with a match w
     - 'TOTAL\s+A\s+PAGAR'
     - 'TOTAL\s+VENTA'
     - '(?<!SUB)(?<!SUB[-\s])\bTOTAL\b(?!\s*(?:GRAVAD|IGV|DESC|EXONER|INAFEC))'
-  base: ['\b[OD0]\s?P\s?\.?\s?\.?\s?GRAVADAS?']
-  igv: ['\b[IT1]\.?\s?G\.?\s?V\.?\b']
+  base: ['\b[OD0]\s?P(?:ERACION(?:ES)?)?(?:\s?[.,]){0,3}\s?GRA[VYB]ADA?S?']
+  igv: ['\b[IT1J]\.?\s?[GO0]\.?\s?[VY]\.?(?![A-Z])']
   service_charge: ['RECARGO']
   icbper: ['ICBPER']
   discounts: ['DESCUENTOS?']
+  sub_total: ['\bSUB\s?[-.]?\s?TOTAL']
   card_total: ['\bTARJETA\b', '\bVISA\b', '\bMASTER\s?CARD\b']
 # The line just above a printed portal address; OCR may read the colon as `;` (D191, spike).
 printed_url_anchor: '\bconsult\w*\b.*\ben\s*[:;.,]?\s*$'

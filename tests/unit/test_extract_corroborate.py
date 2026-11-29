@@ -8,7 +8,7 @@ from pathlib import Path
 import pytest
 
 from invoicebot.extract.corroborate import corroborate
-from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Field, Flag, Reading, Source
 from invoicebot.extract.parsing_rules import load_rules
 
 OCR_CONFIDENCE = 0.6
@@ -52,10 +52,14 @@ def test_amounts_off_by_one_confirm_nothing() -> None:
 
 
 def test_missing_igv_confirms_nothing() -> None:
-    """D216: without igv there is nothing to compare, so no amount is confirmed."""
+    """D216, D223: without igv no amount is confirmed; the igv derived from the other two stays doubtful."""
     reading = _amounts(igv=None)
 
-    assert corroborate(reading, RATES) is reading
+    result = corroborate(reading, RATES)
+
+    assert result.fields["total"].confidence == OCR_CONFIDENCE
+    assert result.fields["base"].confidence == OCR_CONFIDENCE
+    assert result.fields["igv"] == Field("17.20", "ocr", OCR_CONFIDENCE, "inferred")
 
 
 def test_all_zero_amounts_confirm_nothing() -> None:
@@ -138,3 +142,130 @@ def test_parsing_rules_file_names_the_card_total_keywords() -> None:
 
     for line in ("VISA 112.80", "TARJETA 100.00", "MASTER CARD 5.00"):
         assert any(pattern.search(line) for pattern in patterns)
+
+
+def test_sub_total_becomes_the_missing_base_when_the_amounts_add_up() -> None:
+    """D223: total 100.00, igv 15.25 and sub total 84.75 give base 84.75, all three at full confidence."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("84.75")})
+
+    result = corroborate(reading, RATES)
+
+    assert SUB_TOTAL not in result.fields
+    for name, value in (("total", "100.00"), ("base", "84.75"), ("igv", "15.25")):
+        assert result.fields[name] == Field(value=value, source="ocr", confidence=FULL_CONFIDENCE)
+
+
+def test_sub_total_that_does_not_add_up_is_dropped() -> None:
+    """D223: a sub total of 90.00 does not fit total 100.00 and igv 15.25: the base is derived, not taken."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("90.00")})
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields["base"] == Field("84.75", "ocr", OCR_CONFIDENCE, "inferred")
+    assert SUB_TOTAL not in result.fields
+    assert result.fields["total"].confidence == OCR_CONFIDENCE
+    assert result.fields["igv"].confidence == OCR_CONFIDENCE
+
+
+def test_sub_total_never_replaces_a_read_base() -> None:
+    """D223: a base that was read stays as read and the sub total hint is dropped."""
+    reading = _reading(
+        total=_ocr("100.00"), base=_ocr("84.75"), igv=_ocr("15.25"), **{SUB_TOTAL: _ocr("90.00")}
+    )
+
+    result = corroborate(reading, RATES)
+
+    assert result.fields["base"].value == "84.75"
+    assert SUB_TOTAL not in result.fields
+
+
+def test_no_sub_total_and_nothing_confirmed_returns_the_same_reading() -> None:
+    """D223: with no sub total hint, nothing to confirm and nothing to derive, the same reading returns."""
+    reading = _reading(total=_ocr("100.00"), igv=_ocr("30.00"))
+
+    assert corroborate(reading, RATES) is reading
+
+
+DERIVE_RATES = (Decimal("0.18"), Decimal("0.10"))
+
+
+def _field(value: str, source: Source = "qr", confidence: float = 1.0) -> Field:
+    """Return a field with the given source and confidence."""
+    return Field(value=value, source=source, confidence=confidence)
+
+
+def test_missing_base_is_derived_from_total_and_igv() -> None:
+    """D223: total 100.00 minus igv 15.25 fills base 84.75, inferred, with the qr source and confidence."""
+    reading = _reading(total=_field("100.00"), igv=_field("15.25"))
+
+    result = corroborate(reading, DERIVE_RATES)
+
+    assert result.fields["base"] == Field(value="84.75", source="qr", confidence=1.0, flag="inferred")
+
+
+def test_missing_igv_takes_the_weaker_input() -> None:
+    """D223: total 110.00 (0.9) minus base 100.00 (0.7) fills igv 10.00 with the ocr source at 0.7."""
+    reading = _reading(total=_field("110.00", "ocr", 0.9), base=_field("100.00", "ocr", 0.7))
+
+    result = corroborate(reading, DERIVE_RATES)
+
+    assert result.fields["igv"] == Field(value="10.00", source="ocr", confidence=0.7, flag="inferred")
+
+
+def test_derived_pair_off_every_rate_fills_nothing() -> None:
+    """D223: igv 30.00 on total 100.00 leaves base 70.00, a 42.9% rate, so nothing is filled."""
+    reading = _reading(total=_field("100.00"), igv=_field("30.00"))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+def test_charge_blocks_the_derivation() -> None:
+    """D223: a read service_charge means total minus igv is not the base, so nothing is filled."""
+    reading = _reading(total=_field("100.00"), igv=_field("15.25"), service_charge=_field("5.00"))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+def test_zero_discounts_do_not_block_the_derivation() -> None:
+    """D223: a discounts line of 0.00 is no discount, so base is still filled."""
+    reading = _reading(total=_field("100.00"), igv=_field("15.25"), discounts=_field("0.00"))
+
+    assert corroborate(reading, DERIVE_RATES).fields["base"].value == "84.75"
+
+
+def test_base_and_igv_both_missing_fill_nothing() -> None:
+    """D223: with only the total read there is nothing to subtract from it."""
+    reading = _reading(total=_field("100.00"))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+def test_all_three_read_are_not_touched_by_the_derivation() -> None:
+    """D223: a complete trio that does not add up stays as read and the same reading comes back."""
+    reading = _reading(total=_field("100.00"), base=_field("80.00"), igv=_field("15.25"))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize(
+    ("total", "igv"),
+    [("110.50", "10.00"), ("118.50", "18.00")],
+    ids=["unread-icbper-at-10", "unread-icbper-at-18"],
+)
+def test_derived_base_off_the_rate_by_more_than_a_cent_fills_nothing(total: str, igv: str) -> None:
+    """D223: an unread S/0.50 ICBPER puts total minus igv 0.05 or more off the rate: no base is filled."""
+    reading = _reading(total=_field(total), igv=_field(igv))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize(
+    ("total", "igv"),
+    [("15.25", "15.25"), ("10.00", "15.25"), ("0.00", "0.00")],
+    ids=["zero-base", "negative-base", "zero-total"],
+)
+def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
+    """D223: a zero or negative base, or a total of 0.00, fills nothing."""
+    reading = _reading(total=_field(total), igv=_field(igv))
+
+    assert corroborate(reading, DERIVE_RATES) is reading

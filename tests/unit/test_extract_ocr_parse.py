@@ -811,3 +811,83 @@ def test_parse_ocr_issuer_name_with_senor_is_no_buyer_label(rules: ParsingRules)
 
     assert fields["ruc_emisor"] == BUYER_RUC
     assert "num_doc_adq" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("Op... Grayadas. S/ 84.75", id="dots-and-y-typo"),
+        pytest.param("Operaciones gravadas. S/:84,75", id="full-word-comma-decimal"),
+        pytest.param("OP. GRAVADA 84.75", id="singular-with-dot"),
+        pytest.param("OP . . GRAVADAS 84.75", id="spaced-dots"),
+        pytest.param("0P GRABADAS 84.75", id="zero-and-b-typo"),
+    ],
+)
+def test_parse_ocr_base_label_variants_read_amount(rules: ParsingRules, line: str) -> None:
+    """D223: the taxable-base label survives OCR typos, a spelled-out word and stray dots."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["base"] == "84.75"
+
+
+def test_parse_ocr_base_exonerated_line_is_not_base(rules: ParsingRules) -> None:
+    """D223: an exonerated-operations line is not read as the taxable base."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Operaciones exoneradas S/ 0.00"), rules)
+
+    assert "base" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("TGV: S/ 15.25", id="tgv"),
+        pytest.param("TOY: S/ 15.25", id="toy"),
+        pytest.param("JOY: 15.25", id="joy"),
+        pytest.param("I.G.V. 15.25", id="dotted"),
+        pytest.param("IGV (18%): 15.25", id="with-rate"),
+    ],
+)
+def test_parse_ocr_igv_label_variants_read_amount(rules: ParsingRules, line: str) -> None:
+    """D223: the IGV label survives OCR typos and stray dots."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["igv"] == "15.25"
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("TOYOTA 15.25", id="toyota"),
+        pytest.param("IGVA 15.25", id="igva"),
+    ],
+)
+def test_parse_ocr_igv_lookalike_words_are_not_igv(rules: ParsingRules, line: str) -> None:
+    """D223: a longer word that merely starts like the IGV label is not read as IGV."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert "igv" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("Sub-Total: S/ 84.75", id="hyphen"),
+        pytest.param("sub total 84,75", id="space-comma"),
+        pytest.param("sub-Totali S/ 84.75", id="ocr-suffix"),
+        pytest.param("SUBTOTAL 84.75", id="joined"),
+    ],
+)
+def test_parse_ocr_sub_total_label_variants_read_sub_total(rules: ParsingRules, line: str) -> None:
+    """D223: a sub-total line is read as sub_total and never as the base."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["sub_total"] == "84.75"
+    assert "base" not in fields
+
+
+def test_parse_ocr_sub_total_line_does_not_become_total(rules: ParsingRules) -> None:
+    """D223: the total keyword's SUB lookbehind still holds next to a sub-total line."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Sub-Total: 84.75", "TOTAL 100.00"), rules)
+
+    assert fields["total"] == "100.00"
+    assert fields["sub_total"] == "84.75"
