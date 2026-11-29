@@ -59,7 +59,7 @@ def field_entry(field: ProbedField) -> FieldEntry | None:
     """
     if field.value_name is None:
         return None
-    if field.cell is not None and field.prev is not None:
+    if field.value_name == "fecha" and field.cell is not None and field.prev is not None:
         return CalendarField(calendar=CalendarSpec(cell=field.cell, prev=field.prev))
     if field.kind == "pick":
         return PickField(pick=field.option) if field.option is not None else None

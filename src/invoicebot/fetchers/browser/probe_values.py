@@ -18,7 +18,13 @@ from playwright.async_api import Locator, Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from invoicebot.fetchers.base import FetchInvoice
-from invoicebot.fetchers.browser.field_match import date_text, doc_adq_option, tipo_option
+from invoicebot.fetchers.browser.field_match import (
+    DOC_ADQ_CODES,
+    TIPO_CODES,
+    date_text,
+    doc_adq_option,
+    tipo_option,
+)
 from invoicebot.fetchers.browser.form import click_calendar_day
 from invoicebot.fetchers.browser.probe_controls import MAX_OPTIONS
 from invoicebot.fetchers.browser.probe_protocol import (
@@ -161,18 +167,19 @@ async def _plan_select(
 ) -> _Planned | None:
     """Pick the select's option by index from its raw texts (D193).
 
-    ``tipo`` uses :func:`tipo_option` and the buyer type :func:`doc_adq_option`; both record
-    the chosen text in ``labels`` (D219). Any other value needs the option whose stripped
-    text equals the value exactly (case and accents count); none equal gives None.
+    ``tipo`` uses :func:`tipo_option` and the buyer type :func:`doc_adq_option`; ``labels``
+    records the option of every code the select names, not only the invoice's (D219). Any
+    other value needs the option whose stripped text equals the value exactly (case and
+    accents count); none equal gives None.
     """
     options = await _option_texts(page, field.selector)
     if name in _OPTION_TEMPLATES:
         coded = _coded_option(name, options, invoice)
         if coded is None:
             return None
-        code, chosen = coded
+        chosen, labels = coded
         fill = Fill(field.selector, "select", index=options.index(chosen))
-        return _Planned(fill, field.model_copy(update={"labels": {code: safe_text(chosen)}}))
+        return _Planned(fill, field.model_copy(update={"labels": labels}))
     wanted = _plain_text(name, invoice)
     for index, text in enumerate(options):
         if text.strip() == wanted:
@@ -180,16 +187,26 @@ async def _plan_select(
     return None
 
 
-def _coded_option(name: ValueName, options: Sequence[str], invoice: FetchInvoice) -> tuple[str, str] | None:
-    """Return the SUNAT code a ``tipo`` or buyer type is chosen by and the option naming it (D219).
+def _coded_option(
+    name: ValueName, options: Sequence[str], invoice: FetchInvoice
+) -> tuple[str, dict[str, str]] | None:
+    """Return the option naming the invoice's ``tipo`` or buyer type, and every code's label (D219).
 
-    None when the invoice has no such code or no single option names it.
+    The labels map each SUNAT code an option names to that option as safe text, so a
+    learned entry also serves the issuer's next invoice of another code. An option whose
+    safe text differs from its text is left out: the fetch would type a label the portal
+    does not show. None when the invoice has no such code or its option is left out.
     """
     code = invoice.tipo if name == "tipo" else invoice.tipo_doc_adq
-    if code is None:
+    find = tipo_option if name == "tipo" else doc_adq_option
+    by_code = {
+        known: chosen
+        for known in (TIPO_CODES if name == "tipo" else DOC_ADQ_CODES)
+        if (chosen := find(options, known)) is not None and safe_text(chosen) == " ".join(chosen.split())
+    }
+    if code is None or code not in by_code:
         return None
-    chosen = tipo_option(options, code) if name == "tipo" else doc_adq_option(options, code)
-    return None if chosen is None else (code, chosen)
+    return by_code[code], {known: safe_text(chosen) for known, chosen in by_code.items()}
 
 
 async def _plan_pick(
@@ -212,13 +229,16 @@ async def _plan_pick(
     coded = _coded_option(name, texts, invoice)
     if coded is None:
         return None
-    code, chosen = coded
+    chosen, labels = coded
     label = safe_text(chosen)
-    template = await _option_template(page, field.selector, templates, label)
+    try:
+        template = await _option_template(page, field.selector, templates, label)
+    except PlaywrightTimeoutError:
+        return None
     if template is None:
         return None
     seen = tuple(text for text in (safe_text(option) for option in texts) if text)[:MAX_FIELD_OPTIONS]
-    update = {"options": seen, "option": template, "labels": {code: label}}
+    update = {"options": seen, "option": template, "labels": labels}
     fill = Fill(field.selector, "pick", text=_rendered(template, label))
     return _Planned(fill, field.model_copy(update=update))
 

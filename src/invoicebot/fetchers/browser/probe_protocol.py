@@ -34,7 +34,7 @@ SELECTOR_PATTERN = (
 #: the visible text left as a placeholder (D219, specs/spikes/portal-generic.md).
 OPTION_TEMPLATE_PATTERN = (
     r"^(\[role='option'\]:text-is\('\{(tipo|doc_adq)_label\}'\)"
-    r"|\[class\*='-item-option'\]\[title='\{(tipo|doc_adq)_label\}'\] >> visible=true)$"
+    r"|\[class\*='-item-option'\]\[title='\{(tipo|doc_adq)_label\}'\]) >> visible=true$"
 )
 #: The portals' not-found texts, lower case; the last two come from the D219 sites
 #: (specs/spikes/portal-activate.md). One home: the probe reads them, a draft entry matches them.
@@ -53,6 +53,9 @@ _DISALLOWED_TEXT = re.compile(f"[^{SAFE_TEXT_CHARS}]")
 #: The ``strftime`` format a date field was filled with: ``%Y``, ``%m``, ``%d`` and ``-`` or ``/`` (D219).
 DATE_FORMAT_PATTERN = r"^(%[Ymd][-/]){2}%[Ymd]$"
 
+#: A SUNAT code a label is kept under: a ``tipo`` (``01``) or a buyer document type (``6``) (D219, R-11.12).
+SUNAT_CODE_PATTERN = r"^[0-9A-Z]{1,2}$"
+
 #: A report never carries more fields than this (D193).
 MAX_REPORT_FIELDS = 20
 #: A select never carries more option labels than this (D193).
@@ -62,12 +65,14 @@ MAX_FIELD_OPTIONS = 20
 Selector = Annotated[str, Field(pattern=SELECTOR_PATTERN)]
 #: A label or option reduced to the allow-list of characters (D193, R-11.12).
 SafeText = Annotated[str, Field(pattern=SAFE_TEXT_PATTERN)]
+#: The SUNAT code a label is kept under (D219, R-11.12).
+SunatCode = Annotated[str, Field(pattern=SUNAT_CODE_PATTERN)]
 #: The option selector a custom dropdown was clicked with, its visible text replaced by a placeholder (D219).
 OptionTemplate = Annotated[str, Field(pattern=OPTION_TEMPLATE_PATTERN)]
 #: The option template of a ``tipo`` pick (D219).
-TIPO_OPTION_TEMPLATE = "[role='option']:text-is('{tipo_label}')"
+TIPO_OPTION_TEMPLATE = "[role='option']:text-is('{tipo_label}') >> visible=true"
 #: The option template of a buyer document type pick (D219).
-DOC_ADQ_OPTION_TEMPLATE = "[role='option']:text-is('{doc_adq_label}')"
+DOC_ADQ_OPTION_TEMPLATE = "[role='option']:text-is('{doc_adq_label}') >> visible=true"
 #: rc-select's (Ant Design's) item of a ``tipo`` pick: its ``role=option`` list holds the codes (D219).
 TIPO_ITEM_OPTION_TEMPLATE = "[class*='-item-option'][title='{tipo_label}'] >> visible=true"
 #: rc-select's item of a buyer document type pick (D219).
@@ -143,7 +148,7 @@ class ProbedField(BaseModel):
     value_name: ValueName | None = None
     options: tuple[SafeText, ...] = Field(default=(), max_length=MAX_FIELD_OPTIONS)
     option: OptionTemplate | None = None
-    labels: dict[str, SafeText] = Field(default={}, max_length=MAX_FIELD_OPTIONS)
+    labels: dict[SunatCode, SafeText] = Field(default={}, max_length=MAX_FIELD_OPTIONS)
     date_format: str | None = Field(default=None, pattern=DATE_FORMAT_PATTERN)
     cell: str | None = Field(default=None, pattern=CALENDAR_CELL_PATTERN)
     prev: str | None = Field(default=None, pattern=CALENDAR_PREV_PATTERN)

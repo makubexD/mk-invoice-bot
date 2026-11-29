@@ -97,6 +97,13 @@ def test_probed_field_rejects_an_invalid_selector(selector: str) -> None:
         ProbedField(selector=selector, kind="text", label="Serie")
 
 
+@pytest.mark.parametrize("code", ["", "001", "0a", "x" * 300, "6'"])
+def test_probed_field_rejects_a_label_under_a_bad_code(code: str) -> None:
+    """D219, R-11.12: a label is kept only under a SUNAT code."""
+    with pytest.raises(ValidationError, match="labels"):
+        ProbedField(selector="#tipo", kind="select", label="Tipo", labels={code: "Factura"})
+
+
 @pytest.mark.parametrize("selector", ["#txtSerie", "[name='ctl00$txt:Serie']"])
 def test_probed_field_accepts_a_valid_selector(selector: str) -> None:
     """D193, R-11.12: an id or a name selector is kept as read."""

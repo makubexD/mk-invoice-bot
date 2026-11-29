@@ -253,8 +253,9 @@ async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
     """From the first fill on, abort every request and WebSocket to a host other than the approved one (D193).
 
     Once invoice values are in the page, a GET form, a navigation or page script could carry them
-    anywhere, so no method is let through to another host. Each abort is noted in *blocked* by
-    method only, never by URL.
+    anywhere, so no method is let through to another host. The routes are the context's, so a popup
+    the page opens is guarded too (``page.route`` would miss it). Each abort is noted in *blocked*
+    by method only, never by URL.
     """
 
     async def handle(route: Route) -> None:
@@ -272,8 +273,8 @@ async def _guard(page: Page, approved_host: str, blocked: list[str]) -> None:
             blocked.append(_WEBSOCKET)
             await socket.close()
 
-    await page.route("**/*", handle)
-    await page.route_web_socket("**/*", handle_socket)
+    await page.context.route("**/*", handle)
+    await page.context.route_web_socket("**/*", handle_socket)
 
 
 async def _wait_result(page: Page, timeout_ms: int) -> _Result | None:

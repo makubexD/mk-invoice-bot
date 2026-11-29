@@ -205,6 +205,26 @@ async def test_full_form_plan(page: Page) -> None:
 
 
 @pytest.mark.asyncio(loop_scope="session")
+async def test_tipo_select_records_the_label_of_every_code(page: Page) -> None:
+    """D219: a tipo select keeps the boleta label too, so the entry serves the issuer's next boleta."""
+    await page.set_content(_FULL)
+    plan = await plan_fills(page, (await read_page(page)).fields, _invoice())
+
+    field = next(item for item in plan.fields if item.value_name == "tipo")
+    assert field.labels == {"01": "FACTURA ELECTRONICA", "03": "BOLETA DE VENTA"}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_tipo_option_safe_text_would_change_blocks_the_plan(page: Page) -> None:
+    """D219: an option whose text safe_text would change is refused, as the fetch could not select it."""
+    await page.set_content(_FULL.replace("FACTURA ELECTRONICA", "FACTURA &amp; ELECTRONICA"))
+    plan = await plan_fills(page, (await read_page(page)).fields, _invoice())
+
+    assert plan.blocked is not None
+    assert plan.blocked.selector == "#tipo"
+
+
+@pytest.mark.asyncio(loop_scope="session")
 async def test_text_date_follows_its_placeholder(page: Page) -> None:
     """D193: a text fecha takes the placeholder's format, dd/mm/yyyy without one."""
     for attribute, expected in (('placeholder="dd-mm-yyyy"', "05-11-2026"), ("", "05/11/2026")):
@@ -347,7 +367,7 @@ async def test_rc_select_like_pick_clicks_the_factura_option(page: Page) -> None
 
     assert clicked == "Factura"
     assert field.kind == "pick"
-    assert field.labels == {"01": "Factura"}
+    assert field.labels == {"01": "Factura", "03": "Boleta de Venta"}
     assert field.option == TIPO_OPTION_TEMPLATE
     assert "{tipo_label}" in (field.option or "")
     assert field.options == _PICK_OPTIONS
@@ -359,7 +379,7 @@ async def test_combobox_div_pick_clicks_the_boleta_option(page: Page) -> None:
     field, clicked = await _picked(page, _pick_form(_MUI_CONTROL, _PICK_OPTIONS), "03")
 
     assert clicked == "Boleta de Venta"
-    assert field.labels == {"03": "Boleta de Venta"}
+    assert field.labels == {"01": "Factura", "03": "Boleta de Venta"}
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -385,7 +405,7 @@ async def test_select_tipo_fills_its_label(page: Page) -> None:
 
     tipo = next(item for item in plan.fields if item.value_name == "tipo")
     assert tipo.kind == "select"
-    assert tipo.labels == {"01": "FACTURA ELECTRONICA"}
+    assert tipo.labels == {"01": "FACTURA ELECTRONICA", "03": "BOLETA DE VENTA"}
     assert tipo.option is None
 
 
@@ -421,7 +441,8 @@ async def test_buyer_type_pick_and_number_are_filled(page: Page, code: str, text
 
     adq = next(item for item in plan.fields if item.value_name == "doc_adq_label")
     assert adq.kind == "pick"
-    assert adq.labels == {code: text}
+    assert adq.labels == {"6": "RUC", "1": "DNI"}
+    assert adq.labels[code] == text
     assert adq.option == DOC_ADQ_OPTION_TEMPLATE
     assert await page.locator("#picked").text_content() == text
     assert await page.locator("#num").input_value() == "20987654321"
@@ -529,7 +550,7 @@ async def test_rc_select_reads_labels_from_the_active_option_and_picks_by_title(
 
     tipo = next(item for item in plan.fields if item.value_name == "tipo")
     assert tipo.label == "Tipo de documento"
-    assert tipo.labels == {"01": "Factura"}
+    assert tipo.labels == {"01": "Factura", "03": "Boleta de Venta"}
     assert tipo.options == ("Factura", "Boleta de Venta", "Nota de Crédito")
     assert tipo.option == TIPO_ITEM_OPTION_TEMPLATE
     assert await page.locator("#picked").text_content() == "buscar_doc_type=Factura;"
@@ -552,8 +573,8 @@ async def test_two_rc_selects_each_read_only_their_own_options(page: Page) -> No
     await apply_fills(page, plan.fills)
 
     by_value = {item.value_name: item for item in plan.fields}
-    assert by_value["tipo"].labels == {"01": "Factura"}
-    assert by_value["doc_adq_label"].labels == {"6": "RUC"}
+    assert by_value["tipo"].labels == {"01": "Factura", "03": "Boleta de Venta"}
+    assert by_value["doc_adq_label"].labels == {"6": "RUC", "1": "DNI"}
     assert by_value["doc_adq_label"].option == DOC_ADQ_ITEM_OPTION_TEMPLATE
     picked = await page.locator("#picked").text_content()
     assert picked == "buscar_doc_type=Factura;buscar_adquirente_tipo_id=RUC;"

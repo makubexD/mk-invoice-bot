@@ -97,6 +97,15 @@ def test_calendar_field_becomes_a_calendar_entry_that_renders() -> None:
     )
 
 
+def test_calendar_templates_on_a_non_date_field_are_ignored() -> None:
+    """D219: only a fecha field becomes a CalendarField; a total keeps its typed template."""
+    field = _field("#total", "text", "total", cell=CALENDAR_CELL_TEMPLATE, prev=CALENDAR_PREV_SELECTOR)
+    portal = draft_portal(_report(fields=[field]), URL, RUC)
+
+    assert portal is not None
+    assert portal.fields["#total"] == "{total:.2f}"
+
+
 def test_captcha_report_with_both_selectors_is_a_user_captcha() -> None:
     """D219: an image captcha with both selectors becomes a PortalCaptcha solved by the user."""
     report = _report(outcome="captcha", captcha="image", captcha_image="#img", captcha_input="#cap")
@@ -155,8 +164,8 @@ def test_pick_and_buyer_pick_render_with_labels() -> None:
     assert portal.doc_adq_labels == {"6": "RUC"}
     actions = [(a.selector, a.kind, a.value) for a in render_fields(portal, INVOICE)]
     assert actions == [
-        ("#tipo", "pick", "[role='option']:text-is('Factura')"),
-        ("#adq", "pick", "[role='option']:text-is('RUC')"),
+        ("#tipo", "pick", "[role='option']:text-is('Factura') >> visible=true"),
+        ("#adq", "pick", "[role='option']:text-is('RUC') >> visible=true"),
         ("#numadq", "fill", "20000000002"),
     ]
 

@@ -214,14 +214,18 @@ def download_selectors(portal: Portal) -> list[tuple[DownloadKind, str]]:
 
 
 async def _wait_for_result(page: Page, portal: Portal, first_download: str) -> bool:
-    """Wait for a download control or the not-found marker; ``True`` means not found."""
+    """Wait for a download control or the not-found marker; ``True`` means not found.
+
+    A shown download wins over a shown marker: a learned marker matches loose phrases that a
+    result page's help text may hold (D219).
+    """
     download = page.locator(first_download)
     if portal.not_found is None:
         await download.first.wait_for(state="visible")
         return False
     not_found = page.locator(portal.not_found)
     await download.or_(not_found).first.wait_for(state="visible")
-    return await not_found.is_visible()
+    return await not_found.first.is_visible() and not await download.first.is_visible()
 
 
 async def _perform(page: Page, action: FieldAction) -> None:

@@ -39,6 +39,12 @@ _DOCUMENT_WORDS: frozenset[str] = frozenset({"documento", "doc", "ruc", "dni"})
 _ISSUER_WORD = "emisor"
 #: The option word of each SUNAT document code of a buyer: ``6`` is a RUC, ``1`` a DNI (D219).
 _DOC_ADQ_WORDS: dict[str, str] = {"6": "ruc", "1": "dni"}
+#: The option word of each SUNAT ``tipo`` code an option can name (D193).
+_TIPO_WORDS: dict[str, str] = {"01": "factura", "03": "boleta"}
+#: The ``tipo`` codes :func:`tipo_option` can find an option for (D219).
+TIPO_CODES: tuple[str, ...] = tuple(_TIPO_WORDS)
+#: The buyer document codes :func:`doc_adq_option` can find an option for (D219).
+DOC_ADQ_CODES: tuple[str, ...] = tuple(_DOC_ADQ_WORDS)
 
 #: Words that make a ``tipo`` option unusable (D193).
 _TIPO_EXCLUDED_WORDS: frozenset[str] = frozenset({"nota", "exportacion"})
@@ -126,10 +132,10 @@ def tipo_option(options: Sequence[str], tipo: str) -> str | None:
     and none of ``nota`` or ``exportacion``. The original text is returned when exactly
     one option counts.
     """
-    wanted = {"01": "factura", "03": "boleta"}.get(tipo)
+    wanted = _TIPO_WORDS.get(tipo)
     if wanted is None:
         return None
-    other = "boleta" if wanted == "factura" else "factura"
+    (other,) = set(_TIPO_WORDS.values()) - {wanted}
     counted: list[str] = []
     for option in options:
         option_words = words(option)

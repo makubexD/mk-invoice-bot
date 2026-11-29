@@ -118,8 +118,8 @@ async def _serve(page: Page, form: str, result: str, pdf: bytes = _PDF, xml: byt
         seen.other.append(route.request)
         await route.fulfill(body="elsewhere", content_type="text/html")
 
-    await page.route(f"{_PORTAL}/**", portal)
-    await page.route(f"{_OTHER}/**", other)
+    await page.context.route(f"{_PORTAL}/**", portal)
+    await page.context.route(f"{_OTHER}/**", other)
     return seen
 
 
@@ -429,6 +429,23 @@ async def test_page_script_sending_a_value_to_another_host_is_aborted(page: Page
         "}, true);</script>"
     )
     seen = await _serve(page, _form(extra=beacon), "<html><body>nada</body></html>")
+
+    report = await probe(page, _request(tmp_path))
+
+    assert seen.other == []
+    assert not seen.leaked()
+    _clean(report)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_a_popup_sending_a_value_to_another_host_is_aborted(page: Page, tmp_path: Path) -> None:
+    """D193: a popup the page opens with a typed value in its URL reaches nothing either."""
+    popup = (
+        "<script>document.addEventListener('submit', () => {"
+        f"window.open('{_OTHER}/p?v=' + document.getElementById('serie').value);"
+        "}, true);</script>"
+    )
+    seen = await _serve(page, _form(extra=popup), "<html><body>nada</body></html>")
 
     report = await probe(page, _request(tmp_path))
 
