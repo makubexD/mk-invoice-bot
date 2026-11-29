@@ -13,26 +13,39 @@ from decimal import Decimal
 from typing import Literal
 
 from playwright.async_api import Page
+from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.field_match import date_text, tipo_option
 from invoicebot.fetchers.browser.probe_controls import MAX_OPTIONS
-from invoicebot.fetchers.browser.probe_protocol import ProbedField, ValueName
+from invoicebot.fetchers.browser.probe_protocol import (
+    MAX_FIELD_OPTIONS,
+    TIPO_OPTION_TEMPLATE,
+    ProbedField,
+    ValueName,
+    safe_text,
+)
 
 #: What a text ``fecha`` input gets when it shows no placeholder (D193).
 _DEFAULT_DATE_PLACEHOLDER = "dd/mm/yyyy"
 _CENTS = Decimal("0.01")
+#: How long a custom dropdown may take to show its options (D219).
+_OPTIONS_WAIT_MS = 2000
+# shortcut: a custom dropdown's options are found by role=option only, page-wide;
+# the live check (D219 plan, step 14) shows whether a site needs more.
+_OPTION_ROLE: Literal["option"] = "option"
 
 
 @dataclass(frozen=True)
 class Fill:
     """One control and what goes into it (D193).
 
-    ``kind`` ``text`` types ``text``; ``select`` picks the option at ``index``.
+    ``kind`` ``text`` types ``text``; ``select`` picks the option at ``index``; ``pick``
+    opens a custom dropdown and clicks its option at ``index`` (D219).
     """
 
     selector: str
-    kind: Literal["text", "select"]
+    kind: Literal["text", "select", "pick"]
     text: str = ""
     index: int = 0
 
@@ -46,11 +59,22 @@ class FillPlan:
     """The fills of a form, or the first field that cannot be filled (D193).
 
     ``blocked`` is None when every field with a value name has its fill in ``fills``;
-    otherwise ``fills`` is empty and nothing may be typed.
+    otherwise ``fills`` is empty and nothing may be typed. ``fields`` are the planned
+    fields with what the plan learned: a ``tipo`` select or pick has its ``labels``,
+    a pick also its ``options`` and ``option`` template (D219); empty when blocked.
     """
 
     fills: tuple[Fill, ...] = ()
     blocked: ProbedField | None = None
+    fields: tuple[ProbedField, ...] = ()
+
+
+@dataclass(frozen=True)
+class _Planned:
+    """One planned fill and the field as the plan leaves it (D219)."""
+
+    fill: Fill
+    field: ProbedField
 
 
 async def plan_fills(page: Page, fields: Sequence[ProbedField], invoice: FetchInvoice) -> FillPlan:
@@ -63,14 +87,17 @@ async def plan_fills(page: Page, fields: Sequence[ProbedField], invoice: FetchIn
         PlaywrightError: the page could not be read.
     """
     fills: list[Fill] = []
+    planned_fields: list[ProbedField] = []
     for field in fields:
         if field.value_name is None:
+            planned_fields.append(field)
             continue
-        fill = await _plan_one(page, field, field.value_name, invoice)
-        if fill is None:
+        planned = await _plan_one(page, field, field.value_name, invoice)
+        if planned is None:
             return FillPlan(blocked=field)
-        fills.append(fill)
-    return FillPlan(fills=tuple(fills))
+        fills.append(planned.fill)
+        planned_fields.append(planned.field)
+    return FillPlan(fills=tuple(fills), fields=tuple(planned_fields))
 
 
 async def apply_fills(page: Page, fills: Sequence[Fill]) -> None:
@@ -82,38 +109,92 @@ async def apply_fills(page: Page, fills: Sequence[Fill]) -> None:
     for fill in fills:
         if fill.kind == "select":
             await page.locator(fill.selector).select_option(index=fill.index)
+        elif fill.kind == "pick":
+            await _open_options(page, fill.selector)
+            await page.get_by_role(_OPTION_ROLE).nth(fill.index).click()
         else:
             await page.locator(fill.selector).fill(fill.text)
 
 
-async def _plan_one(page: Page, field: ProbedField, name: ValueName, invoice: FetchInvoice) -> Fill | None:
-    """Return the fill of one field, or None when it has no fitting value (D193)."""
+async def _plan_one(
+    page: Page, field: ProbedField, name: ValueName, invoice: FetchInvoice
+) -> _Planned | None:
+    """Return the fill of one field with the field as planned, or None when it has no fitting value (D193)."""
     if field.kind == "select":
-        return await _plan_select(page, field.selector, name, invoice)
+        return await _plan_select(page, field, name, invoice)
+    if field.kind == "pick":
+        return await _plan_pick(page, field, name, invoice)
     if name == "tipo":
         return None
     if name == "fecha":
-        return Fill(field.selector, "text", await _fecha_text(page, field, invoice))
-    return Fill(field.selector, "text", _plain_text(name, invoice))
+        return _Planned(Fill(field.selector, "text", await _fecha_text(page, field, invoice)), field)
+    return _Planned(Fill(field.selector, "text", _plain_text(name, invoice)), field)
 
 
-async def _plan_select(page: Page, selector: str, name: ValueName, invoice: FetchInvoice) -> Fill | None:
+async def _plan_select(
+    page: Page, field: ProbedField, name: ValueName, invoice: FetchInvoice
+) -> _Planned | None:
     """Pick the select's option by index from its raw texts (D193).
 
-    ``tipo`` uses :func:`tipo_option`. Any other value needs the option whose stripped
-    text equals the value exactly (case and accents count); none equal gives None.
+    ``tipo`` uses :func:`tipo_option` and records the chosen text in ``labels`` (D219). Any
+    other value needs the option whose stripped text equals the value exactly (case and
+    accents count); none equal gives None.
     """
-    options = await _option_texts(page, selector)
+    options = await _option_texts(page, field.selector)
     if name == "tipo":
         chosen = tipo_option(options, invoice.tipo)
         if chosen is None:
             return None
-        return Fill(selector, "select", index=options.index(chosen))
+        fill = Fill(field.selector, "select", index=options.index(chosen))
+        return _Planned(fill, field.model_copy(update={"labels": {invoice.tipo: safe_text(chosen)}}))
     wanted = _plain_text(name, invoice)
     for index, text in enumerate(options):
         if text.strip() == wanted:
-            return Fill(selector, "select", index=index)
+            return _Planned(Fill(field.selector, "select", index=index), field)
     return None
+
+
+async def _plan_pick(
+    page: Page, field: ProbedField, name: ValueName, invoice: FetchInvoice
+) -> _Planned | None:
+    """Open a custom dropdown, read its options and choose the ``tipo`` one (D219).
+
+    Only ``tipo`` is picked; the dropdown is closed again and nothing is chosen here.
+    No options within the wait, or none that names the tipo, gives None.
+    """
+    if name != "tipo":
+        # shortcut: only the tipo is picked here; the buyer type comes with step 5 of the D219 plan.
+        return None
+    try:
+        texts = await _pick_option_texts(page, field.selector)
+    except PlaywrightTimeoutError:
+        return None
+    chosen = tipo_option(texts, invoice.tipo)
+    if chosen is None:
+        return None
+    seen = tuple(text for text in (safe_text(option) for option in texts) if text)[:MAX_FIELD_OPTIONS]
+    update = {
+        "options": seen,
+        "option": TIPO_OPTION_TEMPLATE,
+        "labels": {invoice.tipo: safe_text(chosen)},
+    }
+    return _Planned(Fill(field.selector, "pick", index=texts.index(chosen)), field.model_copy(update=update))
+
+
+async def _open_options(page: Page, selector: str) -> None:
+    """Open a custom dropdown unless it is open, and wait until its first option shows (D219)."""
+    options = page.get_by_role(_OPTION_ROLE).first
+    if not await options.is_visible():
+        await page.locator(selector).click()
+    await options.wait_for(timeout=_OPTIONS_WAIT_MS)
+
+
+async def _pick_option_texts(page: Page, selector: str) -> list[str]:
+    """Open a custom dropdown, read its option texts, capped, and close it again (D219)."""
+    await _open_options(page, selector)
+    texts = await page.get_by_role(_OPTION_ROLE).all_text_contents()
+    await page.keyboard.press("Escape")
+    return texts[:MAX_OPTIONS]
 
 
 async def _option_texts(page: Page, selector: str) -> list[str]:

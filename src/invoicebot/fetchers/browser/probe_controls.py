@@ -107,8 +107,10 @@ _READ_PAGE_JS = Template(
   const isVisible = (element) =>
     element.getClientRects().length > 0 &&
     window.getComputedStyle(element).visibility === "visible";
-  const groupOf = (element) =>
-    element.form ? Array.prototype.indexOf.call(document.forms, element.form) : -1;
+  const groupOf = (element) => {
+    const form = element.form || element.closest("form");
+    return form ? Array.prototype.indexOf.call(document.forms, form) : -1;
+  };
   const labelOf = (element) => {
     if (element.id) {
       for (const label of document.querySelectorAll("label[for]")) {
@@ -123,6 +125,10 @@ _READ_PAGE_JS = Template(
     }
     if (element.getAttribute("aria-label")) {
       return element.getAttribute("aria-label");
+    }
+    const labelledBy = document.getElementById(element.getAttribute("aria-labelledby") || "");
+    if (labelledBy) {
+      return labelledBy.textContent;
     }
     if (element.getAttribute("placeholder")) {
       return element.getAttribute("placeholder");
@@ -139,7 +145,9 @@ _READ_PAGE_JS = Template(
   const textTypes = new Set(["text", "search", "tel", "number", "date", "email"]);
   const unreadTypes = new Set(["radio", "checkbox"]);
   const controls = [];
-  for (const element of document.querySelectorAll("input, select, textarea")) {
+  for (const element of document.querySelectorAll(
+    "input, select, textarea, [role='combobox'], [aria-haspopup='listbox']"
+  )) {
     if (controls.length >= maxControls) {
       break;
     }
@@ -149,6 +157,11 @@ _READ_PAGE_JS = Template(
     let kind = (element.getAttribute("type") || "").toLowerCase();
     if (element.tagName === "SELECT") {
       kind = "select";
+    } else if (
+      element.getAttribute("role") === "combobox" ||
+      element.getAttribute("aria-haspopup") === "listbox"
+    ) {
+      kind = "pick";
     } else if (element.tagName === "TEXTAREA") {
       kind = "textarea";
     } else if (unreadTypes.has(kind)) {
@@ -388,6 +401,8 @@ def _kind(raw_type: str) -> FieldKind:
         return "select"
     if raw_type == "date":
         return "date"
+    if raw_type == "pick":
+        return "pick"
     return "text"
 
 

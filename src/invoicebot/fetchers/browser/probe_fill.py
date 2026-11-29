@@ -9,7 +9,7 @@ approved one is aborted. No invoice value is put in the report, a log or an exce
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import Path
 from typing import Literal
 from urllib.parse import urlsplit
@@ -153,6 +153,7 @@ async def _run(page: Page, request: ProbeRequest, run: _Run) -> ProbeReport:
     plan = await plan_fills(page, form.fields, request.invoice)
     if plan.blocked is not None:
         return _stopped(run, ProbeOutcome.UNMATCHED_FIELD, _field_name(plan.blocked))
+    run.form = replace(form, fields=plan.fields)
     await _guard(page, approved_host_of(request.url), run.blocked)
     await apply_fills(page, plan.fills)
     await page.locator(str(form.submit)).click()

@@ -26,6 +26,8 @@ SELECTOR_PATTERN = (
     r"|input\[type='submit'\]"
     r")$"
 )
+#: The option of a custom dropdown, by role, with its visible text left as a placeholder (D219).
+OPTION_TEMPLATE_PATTERN = r"^\[role='option'\]:text-is\('\{(tipo|doc_adq)_label\}'\)$"
 #: How long a safe label or option may be (D193, R-11.12).
 _SAFE_TEXT_MAX_LENGTH = 60
 #: The characters a label or option keeps, one home for the pattern and ``safe_text`` (D193, R-11.12).
@@ -46,8 +48,12 @@ MAX_FIELD_OPTIONS = 20
 Selector = Annotated[str, Field(pattern=SELECTOR_PATTERN)]
 #: A label or option reduced to the allow-list of characters (D193, R-11.12).
 SafeText = Annotated[str, Field(pattern=SAFE_TEXT_PATTERN)]
+#: The option selector a custom dropdown was clicked with, its visible text replaced by a placeholder (D219).
+OptionTemplate = Annotated[str, Field(pattern=OPTION_TEMPLATE_PATTERN)]
+#: The option template of a ``tipo`` pick (D219).
+TIPO_OPTION_TEMPLATE = "[role='option']:text-is('{tipo_label}')"
 
-FieldKind = Literal["text", "select", "date"]
+FieldKind = Literal["text", "select", "date", "pick"]
 ValueName = Literal["ruc_emisor", "tipo", "serie", "numero", "fecha", "total"]
 CaptchaKind = Literal["none", "image", "recaptcha", "hcaptcha"]
 
@@ -103,6 +109,8 @@ class ProbedField(BaseModel):
     label: SafeText
     value_name: ValueName | None = None
     options: tuple[SafeText, ...] = Field(default=(), max_length=MAX_FIELD_OPTIONS)
+    option: OptionTemplate | None = None
+    labels: dict[str, SafeText] = Field(default={}, max_length=MAX_FIELD_OPTIONS)
 
 
 class ProbeReport(BaseModel):

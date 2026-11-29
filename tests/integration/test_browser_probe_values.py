@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 
@@ -13,7 +14,7 @@ from playwright.async_api import Browser, Page, Route, async_playwright
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.probe_controls import read_page
 from invoicebot.fetchers.browser.probe_form import read_form
-from invoicebot.fetchers.browser.probe_protocol import MAX_REPORT_FIELDS, ProbedField
+from invoicebot.fetchers.browser.probe_protocol import MAX_REPORT_FIELDS, TIPO_OPTION_TEMPLATE, ProbedField
 from invoicebot.fetchers.browser.probe_values import Fill, apply_fills, plan_fills
 
 _CORE = """
@@ -291,3 +292,89 @@ async def test_apply_fills_types_and_plan_does_not(page: Page) -> None:
 def test_fill_repr_hides_the_value() -> None:
     """D193: a Fill never shows its value in a log line or traceback."""
     assert "F001" not in repr(Fill("#serie", "text", "F001"))
+
+
+def _pick_form(control: str, options: tuple[str, ...]) -> str:
+    """A form whose tipo is a custom dropdown: *control* opens a listbox of *options*."""
+    items = "".join(f'<div role="option" onclick="pick(this)">{text}</div>' for text in options)
+    return f"""<!doctype html><html><body><form>{_CORE}
+  <label id="tipo-label" for="tipo">Tipo de Documento</label>
+  {control}
+  <div id="list" role="listbox" style="display:none">{items}</div>
+  <span id="picked"></span>
+</form><script>
+  const list = document.getElementById("list");
+  document.getElementById("tipo").addEventListener("click", () => {{
+    list.style.display = list.style.display === "none" ? "block" : "none";
+  }});
+  function pick(option) {{
+    document.getElementById("picked").textContent = option.textContent;
+    list.style.display = "none";
+  }}
+</script></body></html>"""
+
+
+_RC_CONTROL = '<input id="tipo" role="combobox" readonly />'
+_MUI_CONTROL = '<div id="tipo" role="combobox" aria-labelledby="tipo-label" tabindex="0">Elegir</div>'
+_PICK_OPTIONS = ("Factura", "Boleta de Venta")
+
+
+async def _picked(page: Page, html: str, tipo: str) -> tuple[ProbedField, str]:
+    """Read the form, plan and apply the fills; return the tipo field as planned and the clicked text."""
+    await page.set_content(html)
+    fields = (await read_page(page)).fields
+    invoice = replace(_invoice(), tipo=tipo)
+    plan = await plan_fills(page, fields, invoice)
+    assert plan.blocked is None
+    await apply_fills(page, plan.fills)
+    field = next(item for item in plan.fields if item.value_name == "tipo")
+    return field, await page.locator("#picked").text_content() or ""
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_rc_select_like_pick_clicks_the_factura_option(page: Page) -> None:
+    """D219: an rc-select-like tipo control is a pick; Factura is clicked and recorded."""
+    field, clicked = await _picked(page, _pick_form(_RC_CONTROL, _PICK_OPTIONS), "01")
+
+    assert clicked == "Factura"
+    assert field.kind == "pick"
+    assert field.labels == {"01": "Factura"}
+    assert field.option == TIPO_OPTION_TEMPLATE
+    assert "{tipo_label}" in (field.option or "")
+    assert field.options == _PICK_OPTIONS
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_combobox_div_pick_clicks_the_boleta_option(page: Page) -> None:
+    """D219: a MUI-like role=combobox div, labelled by aria-labelledby, picks Boleta de Venta for 03."""
+    field, clicked = await _picked(page, _pick_form(_MUI_CONTROL, _PICK_OPTIONS), "03")
+
+    assert clicked == "Boleta de Venta"
+    assert field.labels == {"03": "Boleta de Venta"}
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_pick_without_a_matching_option_blocks_the_plan(page: Page) -> None:
+    """D219: a pick whose options match no tipo blocks the plan and names the field."""
+    await page.set_content(_pick_form(_RC_CONTROL, ("Nota de Credito", "Guia")))
+    fields = (await read_page(page)).fields
+
+    plan = await plan_fills(page, fields, _invoice())
+
+    assert plan.fills == ()
+    assert plan.blocked is not None
+    assert plan.blocked.label == "Tipo de Documento"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_select_tipo_fills_its_label(page: Page) -> None:
+    """D219: a plain select tipo stays kind select and records the option text it chose."""
+    await page.set_content(_FULL)
+    fields = (await read_page(page)).fields
+
+    plan = await plan_fills(page, fields, _invoice())
+
+    tipo = next(item for item in plan.fields if item.value_name == "tipo")
+    assert tipo.kind == "select"
+    assert tipo.labels == {"01": "FACTURA ELECTRONICA"}
+    assert tipo.option is None
