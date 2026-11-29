@@ -92,9 +92,11 @@ def check_totals(
     return abs(total - expected) <= TOLERANCE
 
 
-def check_igv_rate(base: Decimal, igv: Decimal, rates: Sequence[Decimal]) -> bool:
-    """Return whether ``igv`` matches ``base`` times one of the configured ``rates`` (R-2.4)."""
-    return any(abs(igv - base * rate) <= TOLERANCE for rate in rates)
+def check_igv_rate(
+    base: Decimal, igv: Decimal, rates: Sequence[Decimal], tolerance: Decimal = TOLERANCE
+) -> bool:
+    """Return whether ``igv`` is ``base`` times one of the ``rates``, within ``tolerance`` (R-2.4)."""
+    return any(abs(igv - base * rate) <= tolerance for rate in rates)
 
 
 def doubtful_fields(
@@ -133,7 +135,7 @@ def _failed_checks(reading: Reading, rates: Sequence[Decimal]) -> list[str]:
     """Return ``serie``, ``total``, ``base`` and ``igv`` when their R-2.4 check fails.
 
     A failed totals check names ``total``, plus ``base`` and ``igv`` when read below full confidence: any of
-    them may be the misread one, and a QR or confirmed value stays trusted (D223).
+    them may be the misread one, and a full-confidence value stays trusted (D223).
     """
     failed: list[str] = []
     serie = reading.fields.get("serie")

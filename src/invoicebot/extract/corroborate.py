@@ -13,6 +13,9 @@ from invoicebot.extract.validate import CHARGE_FIELDS, check_igv_rate, check_tot
 AMOUNT_TRIO = ("total", "base", "igv")
 AMOUNT_STEP = Decimal("0.01")
 CONFIRMED_BY_READER = frozenset({"qr", "xml"})
+#: A derived pair must fit a rate to the cent: the usual 0.05 slack would let an unread S/0.50 ICBPER
+#: line on a 10% ticket pass into the base (D223).
+DERIVED_TOLERANCE = AMOUNT_STEP
 
 
 def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
@@ -22,7 +25,8 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
     ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
     After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
-    when no charge or discount is read and the pair fits a rate; it is ``inferred`` and never confirmed.
+    when no charge or discount is read and the pair fits a rate to the cent; it is ``inferred`` and never
+    confirmed, and it takes the source and confidence of the weaker input.
     """
     reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
@@ -50,7 +54,7 @@ def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str
         name, known, derived, pair = "igv", "base", total - base, (base, total - base)
     else:
         return {}
-    if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates):
+    if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates, DERIVED_TOLERANCE):
         return {}
     weakest = _weaker_of(reading.fields["total"], reading.fields[known])
     return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}

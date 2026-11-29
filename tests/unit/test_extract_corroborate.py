@@ -245,3 +245,27 @@ def test_all_three_read_are_not_touched_by_the_derivation() -> None:
     reading = _reading(total=_field("100.00"), base=_field("80.00"), igv=_field("15.25"))
 
     assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize(
+    ("total", "igv"),
+    [("110.50", "10.00"), ("118.50", "18.00")],
+    ids=["unread-icbper-at-10", "unread-icbper-at-18"],
+)
+def test_derived_base_off_the_rate_by_more_than_a_cent_fills_nothing(total: str, igv: str) -> None:
+    """D223: an unread S/0.50 ICBPER puts total minus igv 0.05 or more off the rate: no base is filled."""
+    reading = _reading(total=_field(total), igv=_field(igv))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
+
+
+@pytest.mark.parametrize(
+    ("total", "igv"),
+    [("15.25", "15.25"), ("10.00", "15.25"), ("0.00", "0.00")],
+    ids=["zero-base", "negative-base", "zero-total"],
+)
+def test_derived_base_not_positive_fills_nothing(total: str, igv: str) -> None:
+    """D223: a zero or negative base, or a total of 0.00, fills nothing."""
+    reading = _reading(total=_field(total), igv=_field(igv))
+
+    assert corroborate(reading, DERIVE_RATES) is reading
