@@ -3,8 +3,10 @@
 :func:`make_portal_probe_handler` builds the handler of the ``portal_probe`` job step. It reads
 the queued probe, the approved link and the invoice, probes the link with no connection held,
 and in one transaction with the invoice locked records the outcome. A matching file set that
-covers the flow's documents is filed and the invoice moves to ``DELIVERING``; otherwise the
-admins hear what the portal looks like (BR-S06). Either way the held issue is released and its
+covers the flow's documents is filed and the invoice moves to ``DELIVERING``; a captcha
+probe whose report drafts an image-captcha entry saves it as ``trial`` and sends the invoice
+back to the fetch with no admin message (D219); otherwise the admins hear what the portal
+looks like (BR-S06). Either way the held issue is released and its
 draft report queued. A busy portal is tried again after 15 minutes, 1 hour and 6 hours. A probe
 that is gone writes nothing; a link that moved, an invoice that left the waiting states or an
 error ends the probe as ``technical`` and releases the issue.
@@ -24,7 +26,7 @@ from typing import Any, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.channels.media_limits import DIRECTORY_MODE
-from invoicebot.config.models import Config, Flow
+from invoicebot.config.models import Config, Flow, Portal, PortalCaptcha
 from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_draft import draft_portal
@@ -35,6 +37,7 @@ from invoicebot.pipeline.fetch import fetch_invoice, run_after_delay
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import queue_admin_alert
 from invoicebot.pipeline.probe_files import PdfReader, pdf_matches
+from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue
@@ -236,6 +239,12 @@ async def _conclude(
     issue_key = portal_gap_fingerprint(ruc)
     await outbox.release_issue(conn, issue_key)
     posted = await _queue_report(conn, deps.cfg, issue_key, target.url, stored_report)
+    if (
+        report.outcome is ProbeOutcome.CAPTCHA
+        and waiting_state is not None
+        and await _hand_to_fetch(conn, invoice_id, target, current, report, waiting_state)
+    ):
+        return False
     filed = waiting_state is not None and _covers(target.flow, probe.files)
     learned = None
     if filed and waiting_state is not None:
@@ -254,14 +263,44 @@ async def _learn(
     The entry is ``approved`` when the taught link already is, else ``worked``; a report that
     gives no entry saves nothing. Does not commit.
     """
-    ruc = current.ruc_emisor
-    entry = draft_portal(report, target.url, str(ruc))
+    entry = draft_portal(report, target.url, str(current.ruc_emisor))
     if entry is None:
         return None
-    approved = await taught_links.approved_url(conn, ruc, current.link_version) is not None
-    state = learned_portals.APPROVED if approved else learned_portals.WORKED
-    await learned_portals.save(conn, ruc, current.link_version, entry, state)
+    approved = await _save_entry(conn, current, entry, learned_portals.WORKED)
     return PROBE_LEARNED_APPROVED if approved else PROBE_LEARNED_WORKED
+
+
+async def _save_entry(
+    conn: AsyncConnection[Any], current: portal_probes.PortalProbe, entry: Portal, unapproved_state: str
+) -> bool:
+    """Save ``entry`` as ``approved`` if the link is, else as ``unapproved_state``; return which (D219)."""
+    ruc = current.ruc_emisor
+    approved = await taught_links.approved_url(conn, ruc, current.link_version) is not None
+    state = learned_portals.APPROVED if approved else unapproved_state
+    await learned_portals.save(conn, ruc, current.link_version, entry, state)
+    return approved
+
+
+async def _hand_to_fetch(
+    conn: AsyncConnection[Any],
+    invoice_id: int,
+    target: _Target,
+    current: portal_probes.PortalProbe,
+    report: ProbeReport,
+    waiting_state: str,
+) -> bool:
+    """Save a captcha probe's entry as ``trial`` and send the invoice back to the fetch (D219, BR-F18).
+
+    Returns False, changing nothing, when the report gives no image-captcha entry (reCAPTCHA,
+    missing selectors). The fetch then runs the entry and asks the sender for the captcha. Does
+    not commit.
+    """
+    entry = draft_portal(report, target.url, str(current.ruc_emisor))
+    if entry is None or not isinstance(entry.captcha, PortalCaptcha):
+        return False
+    await _save_entry(conn, current, entry, learned_portals.TRIAL)
+    await retry_documents(conn, invoice_id, waiting_state)
+    return True
 
 
 async def _retry_later(conn: AsyncConnection[Any], job: Job, current: portal_probes.PortalProbe) -> None:

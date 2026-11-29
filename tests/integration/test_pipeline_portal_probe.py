@@ -21,6 +21,7 @@ from invoicebot.fetchers.base import FetchedFile, FetchInvoice
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeOutcome, ProbeReport
 from invoicebot.fetchers.portal_probe import Probe
 from invoicebot.gaps.kinds import GAP_KINDS, fingerprint
+from invoicebot.pipeline.fetch import FETCH_STEP
 from invoicebot.pipeline.portal_probe import (
     PROBE_RETRY_DELAYS,
     ProbeDeps,
@@ -126,6 +127,7 @@ class FakeProber:
         stopped_at: str | None = None,
     ) -> None:
         self.draftable = False
+        self.captcha: dict[str, Any] = {}
         self.outcome = outcome
         self.stopped_at = stopped_at
         self.kinds = kinds
@@ -147,7 +149,7 @@ class FakeProber:
         shape: dict[str, Any] = (
             _DRAFTABLE if self.draftable else {"fields": _FIELDS if self.with_fields else ()}
         )
-        report = ProbeReport(outcome=self.outcome, stopped_at=self.stopped_at, **shape)
+        report = ProbeReport(outcome=self.outcome, stopped_at=self.stopped_at, **shape, **self.captcha)
         return Probe(report, files)
 
 
@@ -684,3 +686,61 @@ async def test_filed_probe_without_a_draftable_report_saves_no_entry(
         assert await _texts(conn) == [
             MESSAGES["BR-S06_probe_filed"].format(ruc_emisor=ISSUER_RUC, id=invoice_id)
         ]
+
+
+def _captcha_prober(**captcha: Any) -> FakeProber:
+    """Return a prober that stops at a captcha with a complete form and the given captcha keys (D219)."""
+    prober = FakeProber(ProbeOutcome.CAPTCHA, ())
+    prober.draftable = True
+    prober.captcha = captcha
+    return prober
+
+
+_IMAGE_CAPTCHA = {"captcha": "image", "captcha_image": "img[src*='captcha' i]", "captcha_input": "#codigo"}
+
+
+@pytest.mark.parametrize("state", [MANUAL_REQUIRED, FETCHING_DOCS])
+async def test_image_captcha_probe_saves_a_trial_entry_and_refetches(
+    state: str, db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a captcha probe with both selectors saves a trial entry and sends the invoice to one fetch."""
+    invoice_id = await _world(
+        db_pool, state=state, rule_id="BR-F07" if state == MANUAL_REQUIRED else None, approved=False
+    )
+    await _handler(db_pool, _captcha_prober(**_IMAGE_CAPTCHA), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.TRIAL
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == FETCHING_DOCS
+        assert len(await _jobs(conn, invoice_id, FETCH_STEP)) == 1
+        assert await _rules(conn) == []
+        assert await _github_ops(conn) == ["create_issue", "probe_report"]
+        assert not await _issue_held(conn)
+        probe = await portal_probes.get(conn, ISSUER_RUC)
+    assert probe is not None
+    assert (probe.state, probe.outcome) == ("done", "captcha")
+
+
+async def test_image_captcha_probe_on_an_approved_link_saves_an_approved_entry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: the captcha entry of an already approved link is saved as approved."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _captcha_prober(**_IMAGE_CAPTCHA), tmp_path)(_job(invoice_id))
+    learned = await _learned(db_pool)
+    assert learned is not None
+    assert learned.state == learned_portals.APPROVED
+
+
+async def test_recaptcha_probe_saves_no_entry_and_answers_probe_form(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a reCAPTCHA probe has no entry, so it saves nothing and answers BR-S06_probe_form as before."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, _captcha_prober(captcha="recaptcha"), tmp_path)(_job(invoice_id))
+    assert await _learned(db_pool) is None
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == MANUAL_REQUIRED
+        assert await _jobs(conn, invoice_id, FETCH_STEP) == []
+        assert await _rules(conn) == ["BR-S06_probe_form"]
