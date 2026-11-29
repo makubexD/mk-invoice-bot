@@ -26,7 +26,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Brand, Config, MediaMaxBytes, RoutingRule, Store, StoreDirectory
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
-from invoicebot.fetchers.portal import PortalFetcher
+from invoicebot.fetchers.portal import NoLearnedPortals, PortalFetcher
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.fetch import FETCH_STEP, make_fetch_handler
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -700,7 +700,10 @@ async def test_manual_portal_exhausts_the_chain_then_uploads_deliver(
         {
             WORK_FLOW: {
                 "portal_registry": PortalFetcher(
-                    directory, cfg.limits.media.max_bytes, cfg.retrieval.portal_timeout_s
+                    directory,
+                    cfg.limits.media.max_bytes,
+                    cfg.retrieval.portal_timeout_s,
+                    learned=NoLearnedPortals(),
                 ),
                 "email_inbox": _NotFoundInbox(),
             }
@@ -797,7 +800,10 @@ async def _fetch_waits(
     fetchers = {
         WORK_FLOW: {
             "portal_registry": PortalFetcher(
-                directory, cfg.limits.media.max_bytes, cfg.retrieval.portal_timeout_s
+                directory,
+                cfg.limits.media.max_bytes,
+                cfg.retrieval.portal_timeout_s,
+                learned=NoLearnedPortals(),
             ),
             "email_inbox": _NotFoundInbox(),
         }
