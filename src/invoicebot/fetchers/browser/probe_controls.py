@@ -318,7 +318,7 @@ def _matched_value(control: _RawControl) -> ValueName | None:
     """Return the invoice value *control* carries, matching its raw label first (D193)."""
     if control.type in _UNREAD_TYPES:
         return None
-    return value_name(control.label, control.name or control.id)
+    return value_name(control.label, control.name or control.id, _kind(control.type))
 
 
 def _form_group(

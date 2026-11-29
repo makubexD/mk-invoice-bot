@@ -16,9 +16,10 @@ from playwright.async_api import Page
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
 
 from invoicebot.fetchers.base import FetchInvoice
-from invoicebot.fetchers.browser.field_match import date_text, tipo_option
+from invoicebot.fetchers.browser.field_match import date_text, doc_adq_option, tipo_option
 from invoicebot.fetchers.browser.probe_controls import MAX_OPTIONS
 from invoicebot.fetchers.browser.probe_protocol import (
+    DOC_ADQ_OPTION_TEMPLATE,
     MAX_FIELD_OPTIONS,
     TIPO_OPTION_TEMPLATE,
     ProbedField,
@@ -34,6 +35,11 @@ _OPTIONS_WAIT_MS = 2000
 # shortcut: a custom dropdown's options are found by role=option only, page-wide;
 # the live check (D219 plan, step 14) shows whether a site needs more.
 _OPTION_ROLE: Literal["option"] = "option"
+#: The option template of each value a select or pick chooses by a code (D219).
+_OPTION_TEMPLATES: dict[ValueName, str] = {
+    "tipo": TIPO_OPTION_TEMPLATE,
+    "doc_adq_label": DOC_ADQ_OPTION_TEMPLATE,
+}
 
 
 @dataclass(frozen=True)
@@ -124,7 +130,7 @@ async def _plan_one(
         return await _plan_select(page, field, name, invoice)
     if field.kind == "pick":
         return await _plan_pick(page, field, name, invoice)
-    if name == "tipo":
+    if name == "tipo" or (name == "num_doc_adq" and invoice.num_doc_adq is None):
         return None
     if name == "fecha":
         return _Planned(Fill(field.selector, "text", await _fecha_text(page, field, invoice)), field)
@@ -136,17 +142,18 @@ async def _plan_select(
 ) -> _Planned | None:
     """Pick the select's option by index from its raw texts (D193).
 
-    ``tipo`` uses :func:`tipo_option` and records the chosen text in ``labels`` (D219). Any
-    other value needs the option whose stripped text equals the value exactly (case and
-    accents count); none equal gives None.
+    ``tipo`` uses :func:`tipo_option` and the buyer type :func:`doc_adq_option`; both record
+    the chosen text in ``labels`` (D219). Any other value needs the option whose stripped
+    text equals the value exactly (case and accents count); none equal gives None.
     """
     options = await _option_texts(page, field.selector)
-    if name == "tipo":
-        chosen = tipo_option(options, invoice.tipo)
-        if chosen is None:
+    if name in _OPTION_TEMPLATES:
+        coded = _coded_option(name, options, invoice)
+        if coded is None:
             return None
+        code, chosen = coded
         fill = Fill(field.selector, "select", index=options.index(chosen))
-        return _Planned(fill, field.model_copy(update={"labels": {invoice.tipo: safe_text(chosen)}}))
+        return _Planned(fill, field.model_copy(update={"labels": {code: safe_text(chosen)}}))
     wanted = _plain_text(name, invoice)
     for index, text in enumerate(options):
         if text.strip() == wanted:
@@ -154,30 +161,39 @@ async def _plan_select(
     return None
 
 
+def _coded_option(name: ValueName, options: Sequence[str], invoice: FetchInvoice) -> tuple[str, str] | None:
+    """Return the SUNAT code a ``tipo`` or buyer type is chosen by and the option naming it (D219).
+
+    None when the invoice has no such code or no single option names it.
+    """
+    code = invoice.tipo if name == "tipo" else invoice.tipo_doc_adq
+    if code is None:
+        return None
+    chosen = tipo_option(options, code) if name == "tipo" else doc_adq_option(options, code)
+    return None if chosen is None else (code, chosen)
+
+
 async def _plan_pick(
     page: Page, field: ProbedField, name: ValueName, invoice: FetchInvoice
 ) -> _Planned | None:
-    """Open a custom dropdown, read its options and choose the ``tipo`` one (D219).
+    """Open a custom dropdown, read its options and choose the ``tipo`` or buyer type one (D219).
 
-    Only ``tipo`` is picked; the dropdown is closed again and nothing is chosen here.
-    No options within the wait, or none that names the tipo, gives None.
+    Only those two are picked; the dropdown is closed again and nothing is chosen here.
+    No options within the wait, or none that names the code, gives None.
     """
-    if name != "tipo":
-        # shortcut: only the tipo is picked here; the buyer type comes with step 5 of the D219 plan.
+    template = _OPTION_TEMPLATES.get(name)
+    if template is None:
         return None
     try:
         texts = await _pick_option_texts(page, field.selector)
     except PlaywrightTimeoutError:
         return None
-    chosen = tipo_option(texts, invoice.tipo)
-    if chosen is None:
+    coded = _coded_option(name, texts, invoice)
+    if coded is None:
         return None
+    code, chosen = coded
     seen = tuple(text for text in (safe_text(option) for option in texts) if text)[:MAX_FIELD_OPTIONS]
-    update = {
-        "options": seen,
-        "option": TIPO_OPTION_TEMPLATE,
-        "labels": {invoice.tipo: safe_text(chosen)},
-    }
+    update = {"options": seen, "option": template, "labels": {code: safe_text(chosen)}}
     return _Planned(Fill(field.selector, "pick", index=texts.index(chosen)), field.model_copy(update=update))
 
 
@@ -215,7 +231,7 @@ def _plain_text(name: ValueName, invoice: FetchInvoice) -> str:
     """Return the string form of a non-tipo value (D193).
 
     ``total`` is a plain decimal with two places (``118.00``); ``fecha`` is ISO (only
-    reached for a select).
+    reached for a select). A name with no plain text, such as ``doc_adq_label``, gives ``""``.
     """
     if name == "total":
         return f"{invoice.total.quantize(_CENTS):f}"
@@ -226,5 +242,6 @@ def _plain_text(name: ValueName, invoice: FetchInvoice) -> str:
         "tipo": invoice.tipo,
         "serie": invoice.serie,
         "numero": invoice.numero,
+        "num_doc_adq": invoice.num_doc_adq or "",
     }
-    return texts[name]
+    return texts.get(name, "")

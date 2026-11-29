@@ -12,7 +12,7 @@ import unicodedata
 from collections.abc import Sequence
 from datetime import date
 
-from invoicebot.fetchers.browser.probe_protocol import ValueName
+from invoicebot.fetchers.browser.probe_protocol import FieldKind, ValueName
 
 #: The invoice values, in the order a tie between them is broken by (D193).
 _VALUE_ORDER: tuple[ValueName, ...] = ("tipo", "serie", "fecha", "total", "numero", "ruc_emisor")
@@ -31,6 +31,14 @@ _KEYWORDS: dict[ValueName, tuple[str, ...]] = {
 _EXCLUDED_WORDS: frozenset[str] = frozenset(
     {"captcha", "codigo", "usuario", "clave", "cliente", "receptor", "adquirente"}
 )
+
+#: Words that say a field is about the buyer, and words that say it is about a document (D219).
+_BUYER_WORDS: frozenset[str] = frozenset({"adquirente", "cliente", "receptor"})
+_DOCUMENT_WORDS: frozenset[str] = frozenset({"documento", "doc", "ruc", "dni"})
+#: A field with this word is the issuer's, even beside a buyer word (D219).
+_ISSUER_WORD = "emisor"
+#: The option word of each SUNAT document code of a buyer: ``6`` is a RUC, ``1`` a DNI (D219).
+_DOC_ADQ_WORDS: dict[str, str] = {"6": "ruc", "1": "dni"}
 
 #: Words that make a ``tipo`` option unusable (D193).
 _TIPO_EXCLUDED_WORDS: frozenset[str] = frozenset({"nota", "exportacion"})
@@ -74,21 +82,39 @@ def _match(words: frozenset[str]) -> ValueName | None:
     return None
 
 
-def value_name(label: str, html_name: str) -> ValueName | None:
-    """Return the invoice value a form field carries, or None (D193).
+def _buyer_match(words: frozenset[str], kind: FieldKind) -> ValueName | None:
+    """Return the buyer document value *words* name, or None (D219).
 
-    The label is folded and matched first; a label with an excluded word returns None
-    without looking at the name. Otherwise the name is split into CamelCase, digit and
-    separator parts and matched the same way. At most one value is returned, the first
-    in the tie-break order.
+    A buyer word together with a document word, and no ``emisor``, names the buyer's
+    document: its type for a select or pick, its number otherwise.
+    """
+    if _ISSUER_WORD in words or not (_BUYER_WORDS & words and _DOCUMENT_WORDS & words):
+        return None
+    return "doc_adq_label" if kind in ("select", "pick") else "num_doc_adq"
+
+
+def value_name(label: str, html_name: str, kind: FieldKind) -> ValueName | None:
+    """Return the invoice value a form field carries, or None (D193, D219).
+
+    The label is folded and matched first: a buyer document match wins, then a label with
+    an excluded word returns None without looking at the name. Otherwise the name is split
+    into CamelCase, digit and separator parts and matched the same way. At most one value
+    is returned, the first in the tie-break order. *kind* tells a buyer's document type
+    (select or pick) from its number.
     """
     label_words = words(label)
+    buyer = _buyer_match(label_words, kind)
+    if buyer is not None:
+        return buyer
     if _EXCLUDED_WORDS & label_words:
         return None
     label_match = _match(label_words)
     if label_match is not None:
         return label_match
     name_words = _name_words(html_name)
+    buyer = _buyer_match(name_words, kind)
+    if buyer is not None:
+        return buyer
     if _EXCLUDED_WORDS & name_words:
         return None
     return _match(name_words)
@@ -112,6 +138,21 @@ def tipo_option(options: Sequence[str], tipo: str) -> str | None:
         usable = wanted in option_words and other not in option_words
         if usable and not (_TIPO_EXCLUDED_WORDS & option_words):
             counted.append(option)
+    return counted[0] if len(counted) == 1 else None
+
+
+def doc_adq_option(options: Sequence[str], code: str) -> str | None:
+    """Return the option of *options* that names the buyer document *code* alone, or None (D219).
+
+    ``6`` wants the word ``ruc`` and ``1`` the word ``dni``; any other *code* returns
+    None. An option counts only when it has the wanted word and not the other one. The
+    original text is returned when exactly one option counts.
+    """
+    wanted = _DOC_ADQ_WORDS.get(code)
+    if wanted is None:
+        return None
+    others = set(_DOC_ADQ_WORDS.values()) - {wanted}
+    counted = [option for option in options if wanted in words(option) and not (others & words(option))]
     return counted[0] if len(counted) == 1 else None
 
 

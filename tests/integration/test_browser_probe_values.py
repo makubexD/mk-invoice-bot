@@ -14,7 +14,12 @@ from playwright.async_api import Browser, Page, Route, async_playwright
 from invoicebot.fetchers.base import FetchInvoice
 from invoicebot.fetchers.browser.probe_controls import read_page
 from invoicebot.fetchers.browser.probe_form import read_form
-from invoicebot.fetchers.browser.probe_protocol import MAX_REPORT_FIELDS, TIPO_OPTION_TEMPLATE, ProbedField
+from invoicebot.fetchers.browser.probe_protocol import (
+    DOC_ADQ_OPTION_TEMPLATE,
+    MAX_REPORT_FIELDS,
+    TIPO_OPTION_TEMPLATE,
+    ProbedField,
+)
 from invoicebot.fetchers.browser.probe_values import Fill, apply_fills, plan_fills
 
 _CORE = """
@@ -378,3 +383,54 @@ async def test_select_tipo_fills_its_label(page: Page) -> None:
     assert tipo.kind == "select"
     assert tipo.labels == {"01": "FACTURA ELECTRONICA"}
     assert tipo.option is None
+
+
+_BUYER = """<!doctype html><html><body><form>
+  <label id="adq-label" for="adq">Tipo de documento del cliente</label>
+  <input id="adq" role="combobox" readonly />
+  <div id="list" role="listbox" style="display:none">
+    <div role="option" onclick="pick(this)">RUC</div><div role="option" onclick="pick(this)">DNI</div>
+  </div>
+  <label for="num">N° documento del adquirente</label><input id="num" name="num" />
+  <span id="picked"></span>
+</form><script>
+  const list = document.getElementById("list");
+  document.getElementById("adq").addEventListener("click", () => { list.style.display = "block"; });
+  function pick(option) {
+    document.getElementById("picked").textContent = option.textContent;
+    list.style.display = "none";
+  }
+</script></body></html>"""
+
+
+@pytest.mark.asyncio(loop_scope="session")
+@pytest.mark.parametrize(("code", "text"), [("6", "RUC"), ("1", "DNI")])
+async def test_buyer_type_pick_and_number_are_filled(page: Page, code: str, text: str) -> None:
+    """D219: a buyer-type pick clicks the option of its SUNAT code; the buyer number is typed."""
+    await page.set_content(_BUYER)
+    fields = (await read_page(page)).fields
+    invoice = replace(_invoice(), tipo_doc_adq=code, num_doc_adq="20987654321")
+
+    plan = await plan_fills(page, fields, invoice)
+    assert plan.blocked is None
+    await apply_fills(page, plan.fills)
+
+    adq = next(item for item in plan.fields if item.value_name == "doc_adq_label")
+    assert adq.kind == "pick"
+    assert adq.labels == {code: text}
+    assert adq.option == DOC_ADQ_OPTION_TEMPLATE
+    assert await page.locator("#picked").text_content() == text
+    assert await page.locator("#num").input_value() == "20987654321"
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_buyer_fields_without_a_buyer_block_the_plan(page: Page) -> None:
+    """D219: an invoice without a buyer and a form that asks for one blocks on the field."""
+    await page.set_content(_BUYER)
+    fields = (await read_page(page)).fields
+
+    plan = await plan_fills(page, fields, _invoice())
+
+    assert plan.fills == ()
+    assert plan.blocked is not None
+    assert plan.blocked.label == "Tipo de documento del cliente"

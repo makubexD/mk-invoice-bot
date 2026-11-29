@@ -52,9 +52,11 @@ SafeText = Annotated[str, Field(pattern=SAFE_TEXT_PATTERN)]
 OptionTemplate = Annotated[str, Field(pattern=OPTION_TEMPLATE_PATTERN)]
 #: The option template of a ``tipo`` pick (D219).
 TIPO_OPTION_TEMPLATE = "[role='option']:text-is('{tipo_label}')"
+#: The option template of a buyer document type pick (D219).
+DOC_ADQ_OPTION_TEMPLATE = "[role='option']:text-is('{doc_adq_label}')"
 
 FieldKind = Literal["text", "select", "date", "pick"]
-ValueName = Literal["ruc_emisor", "tipo", "serie", "numero", "fecha", "total"]
+ValueName = Literal["ruc_emisor", "tipo", "serie", "numero", "fecha", "total", "num_doc_adq", "doc_adq_label"]
 CaptchaKind = Literal["none", "image", "recaptcha", "hcaptcha"]
 
 

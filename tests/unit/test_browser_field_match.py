@@ -6,7 +6,8 @@ from datetime import date
 
 import pytest
 
-from invoicebot.fetchers.browser.field_match import date_text, tipo_option, value_name
+from invoicebot.fetchers.browser.field_match import date_text, doc_adq_option, tipo_option, value_name
+from invoicebot.fetchers.browser.probe_protocol import FieldKind
 
 
 @pytest.mark.parametrize(
@@ -22,7 +23,7 @@ from invoicebot.fetchers.browser.field_match import date_text, tipo_option, valu
 )
 def test_value_name_reads_a_label(label: str, expected: str) -> None:
     """D193: a label's words name the invoice value it carries."""
-    assert value_name(label, "") == expected
+    assert value_name(label, "", "text") == expected
 
 
 @pytest.mark.parametrize(
@@ -41,24 +42,24 @@ def test_value_name_reads_a_label(label: str, expected: str) -> None:
 )
 def test_value_name_reads_an_html_name(html_name: str, expected: str) -> None:
     """D193: an HTML name's CamelCase, digit and separator parts name the value."""
-    assert value_name("", html_name) == expected
+    assert value_name("", html_name, "text") == expected
 
 
 @pytest.mark.parametrize(
     ("label", "html_name"),
     [
-        ("RUC del Cliente", ""),
+        ("Cliente", ""),
         ("Código Captcha", ""),
         ("Usuario", ""),
         ("Comentario", ""),
-        ("RUC del Cliente", "txtSerie"),
-        ("", "txtRucCliente"),
+        ("Nombre del Cliente", "txtSerie"),
+        ("", "txtCliente"),
         ("", ""),
     ],
 )
 def test_value_name_returns_none(label: str, html_name: str) -> None:
     """D193: an excluded word or an empty label and name gives no value."""
-    assert value_name(label, html_name) is None
+    assert value_name(label, html_name, "text") is None
 
 
 @pytest.mark.parametrize(
@@ -71,7 +72,7 @@ def test_value_name_returns_none(label: str, html_name: str) -> None:
 )
 def test_value_name_prefers_label_then_name(label: str, html_name: str, expected: str) -> None:
     """D193: a label match wins over the name, and the name backs an unmatched label."""
-    assert value_name(label, html_name) == expected
+    assert value_name(label, html_name, "text") == expected
 
 
 @pytest.mark.parametrize(
@@ -110,3 +111,37 @@ def test_tipo_option_names_the_tipo_alone(options: list[str], tipo: str, expecte
 def test_date_text_follows_the_placeholder(placeholder: str, expected: str) -> None:
     """D193: the stripped placeholder's format decides the date's text."""
     assert date_text(date(2026, 11, 5), placeholder) == expected
+
+
+@pytest.mark.parametrize(
+    ("label", "html_name", "kind", "expected"),
+    [
+        ("N° documento del adquirente", "", "text", "num_doc_adq"),
+        ("Tipo de documento del cliente", "", "select", "doc_adq_label"),
+        ("Tipo de documento del cliente", "", "pick", "doc_adq_label"),
+        ("RUC del Cliente", "", "text", "num_doc_adq"),
+        ("", "txtRucCliente", "text", "num_doc_adq"),
+        ("RUC emisor", "", "text", "ruc_emisor"),
+        ("RUC", "", "text", "ruc_emisor"),
+    ],
+)
+def test_value_name_reads_the_buyer_document(
+    label: str, html_name: str, kind: FieldKind, expected: str
+) -> None:
+    """D219: a buyer word with a document word is the buyer's document; the issuer's RUC stays."""
+    assert value_name(label, html_name, kind) == expected
+
+
+@pytest.mark.parametrize(
+    ("options", "code", "expected"),
+    [
+        (["RUC", "DNI"], "6", "RUC"),
+        (["RUC", "DNI"], "1", "DNI"),
+        (["RUC", "DNI"], "4", None),
+        (["RUC o DNI"], "6", None),
+        (["Seleccione", "Registro Único (RUC)"], "6", "Registro Único (RUC)"),
+    ],
+)
+def test_doc_adq_option_names_the_code_alone(options: list[str], code: str, expected: str | None) -> None:
+    """D219: the option with the code's word and not the other one is chosen."""
+    assert doc_adq_option(options, code) == expected
