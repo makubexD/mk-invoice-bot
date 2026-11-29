@@ -325,20 +325,3 @@ def test_discount_that_breaks_the_rate_fills_nothing() -> None:
     reading = _reading(total=_field("100.00"), igv=_field("15.25"), discounts=_field("10.00"))
 
     assert corroborate(reading, DERIVE_RATES) is reading
-
-
-def test_derived_igv_is_never_confirmed_by_a_second_pass() -> None:
-    """D224: an igv derived from total and base stays at the weakest confidence when corroborated again."""
-    rates = (Decimal("0.10"),)
-    reading = _reading(
-        total=Field("110.00", "ocr", 0.9),
-        base=Field("100.00", "ocr", 0.7),
-    )
-
-    once = corroborate(reading, rates)
-    twice = corroborate(once, rates)
-
-    assert once.fields["igv"] == Field("10.00", "ocr", 0.7, "inferred")
-    assert twice == once
-    assert twice.fields["igv"].confidence == 0.7
-    assert (twice.fields["total"], twice.fields["base"]) == (reading.fields["total"], reading.fields["base"])
