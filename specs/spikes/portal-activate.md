@@ -1,6 +1,6 @@
 # Spike: portal-activate probe (9t10, D218)
 
-Date: 2026-11-28. Plan: `docs/plan-mvp-portal-activate.md`. An owner-run probe from the session scratchpad, against
+Date: 2026-11-28. Plan: `docs/archive/plan-mvp-portal-activate.md`. An owner-run probe from the session scratchpad, against
 the public consult forms only; no SUNAT service was involved. The one real ticket used is "sample A" (PizzaDePieri);
 its serie, número, date, amount and buyer stay out of the repo.
 
