@@ -80,6 +80,7 @@ from invoicebot.store.invoices import (
     Duplicate,
     InvoiceHead,
     claim_natural_key,
+    file_holder,
     load_invoice_head,
     load_reading,
     lock_invoice,
@@ -385,12 +386,18 @@ def _brand_check(decision: _Decision, flow_id: str) -> _Step | None:
 async def _claim(
     conn: AsyncConnection[Any], invoice_id: int, profile_id: str, reading: Reading
 ) -> Duplicate | None:
-    """Claim the reading's natural key before the checks decide (BR-E04, D93, R-10.1).
+    """Claim the reading's natural key before the checks decide (BR-E04, D93, D222, R-10.1).
+
+    The same photo or PDF held by another live invoice of the profile is a duplicate
+    whatever número was read from it (D222); only then is the natural key claimed.
 
     The key is scoped to the invoice's profile (D93), so the same invoice may be read by
     two profiles. An incomplete key is not claimed: without all four parts it cannot
     identify an invoice, so the checks run as before.
     """
+    held = await file_holder(conn, invoice_id, profile_id)
+    if held is not None:
+        return held
     key = natural_key(profile_id, reading)
     if key is None:
         return None

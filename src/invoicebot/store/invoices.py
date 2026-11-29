@@ -284,6 +284,36 @@ async def _read_state(conn: AsyncConnection[Any], invoice_id: int) -> str | None
     return None if row is None else str(row[0])
 
 
+async def file_holder(conn: AsyncConnection[Any], invoice_id: int, profile_id: str) -> Duplicate | None:
+    """Return the oldest older invoice of profile_id that holds a photo or PDF of invoice_id (BR-E04, D222).
+
+    The same bytes (equal ``sha256``) are the same document whatever number was read
+    from them. A ``FAILED`` or ``CANCELLED`` holder does not count, and neither does an
+    XML or spreadsheet. Only an older invoice holds the file, so a resend still in flight
+    never cancels the invoice it repeats. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT i.id, i.created_at
+        FROM invoices i
+        JOIN files held ON held.invoice_id = i.id AND held.kind IN ('photo', 'pdf')
+        JOIN files mine ON mine.sha256 = held.sha256
+                       AND mine.invoice_id = %s
+                       AND mine.kind IN ('photo', 'pdf')
+        WHERE i.profile_id = %s
+          AND i.id < %s
+          AND i.state NOT IN (%s, %s)
+        ORDER BY i.created_at, i.id
+        LIMIT 1
+        """,
+        (invoice_id, profile_id, invoice_id, FAILED, CANCELLED),
+    )
+    row = await cur.fetchone()
+    if row is None:
+        return None
+    return Duplicate(invoice_id=int(row[0]), created_at=cast(datetime, row[1]))
+
+
 async def claim_natural_key(conn: AsyncConnection[Any], invoice_id: int, key: str) -> Duplicate | None:
     """Claim ``key`` for invoice_id and return the invoice still holding it (BR-E04, D93).
 

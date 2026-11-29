@@ -156,7 +156,8 @@ def make_extract_handler(
     the sender. A BR-E01 reading that still shows the issuer's 11-digit RUC counts one
     PARSER_MISS sighting for that issuer. A reading that passes them is stored and the invoice
     moves to ``ROUTING`` with a ``route`` job. A reading whose issuer is one of
-    ``inputs.own_rucs`` and whose buyer is not has the two swapped before any of this (D199).
+    ``inputs.own_rucs`` and whose buyer is not has the two swapped before any of this (D199);
+    with no buyer read, that RUC becomes the buyer and the issuer is asked for (D222).
     A helper that exits non-zero for any other
     reason raises, so the queue retries and, after its limit, fails the invoice with BR-S03.
     """
@@ -375,7 +376,7 @@ def _classify(
     """Return the rule the reading breaks and the reading itself (R-2.13, BR-E02, BR-E05).
 
     An own RUC read as the issuer is swapped with the buyer first, so a partial BR-E01
-    reading names the store too (D199).
+    reading names the store too (D199); with no buyer read it becomes the buyer (D222).
     """
     if result.error is not None or result.reading is None:
         return RULE_UNREADABLE, None

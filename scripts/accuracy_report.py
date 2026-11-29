@@ -1,13 +1,17 @@
 #!/usr/bin/env python3
 """Report a golden set's R-2.9 accuracy without exposing its invoices (R-2.9, R-9.16, D54).
 
-Usage: ``accuracy_report.py --set DIR [--padron FILE] [--write [MD]]``. Each image or PDF in ``DIR`` is read
+Usage: ``accuracy_report.py --set DIR [--padron FILE] [--own-ruc RUC]... [--write [MD]]``.
+Each image or PDF in ``DIR`` is read
 with the same helper argv the pipeline uses (D78, D122), scored against its ``.json`` expected
 file with ``invoicebot.extract.accuracy``, and printed as the QR rate, the OCR-only rate, the
 per-field rates and a pass/fail verdict. ``--write`` also writes those numbers, the date and
 the set size to a markdown file (default ``specs/spikes/accuracy.md``). The report holds rates,
 counts, field names and the verdict only: no field value, RUC or file name is ever printed
 (R-9.16, D54).
+
+``--own-ruc RUC`` (repeatable) gives our own RUCs: an own RUC read as the issuer becomes the buyer first,
+as in the pipeline (D222). A report with any wrong-but-sure field prints ``pass: no`` (D222).
 
 ``--padron FILE`` is a private YAML mapping of RUC to razón social, kept beside the golden set:
 each reading then goes through ``with_padron`` as the pipeline does (D216). Every reading then loses
@@ -36,6 +40,7 @@ from invoicebot.extract.accuracy import Expected, Score, Summary, load_expected,
 from invoicebot.extract.fields import Reading, reading_from_json, without_hints
 from invoicebot.extract.merge import same_value
 from invoicebot.extract.padron import with_padron
+from invoicebot.extract.parties import with_own_buyer
 from invoicebot.pipeline.extract import helper_argv
 from invoicebot.pipeline.summary import review_fields
 
@@ -174,10 +179,16 @@ def apply_padron(reading: Reading | None, padron: Mapping[str, str]) -> Reading 
     return with_padron(reading, None if ruc is None else padron.get(ruc))
 
 
-def as_stored(reading: Reading | None, padron: Mapping[str, str] | None) -> Reading | None:
-    """Return ``reading`` as the pipeline stores it: the padrón lookup, if given, then no OCR hints (D216)."""
+def as_stored(
+    reading: Reading | None, padron: Mapping[str, str] | None, own_rucs: frozenset[str] = frozenset()
+) -> Reading | None:
+    """Return ``reading`` as the pipeline stores it, in its order (D216, D222).
+
+    Our own RUC read as the issuer moves to the buyer, then the padrón lookup, if given, then no OCR hints.
+    """
     if reading is None:
         return None
+    reading = with_own_buyer(reading, own_rucs)
     if padron is not None:
         reading = apply_padron(reading, padron)
     return None if reading is None else without_hints(reading)
@@ -205,7 +216,13 @@ def load_padron(path: Path) -> dict[str, str]:
     return padron
 
 
-def build_report(set_dir: Path, cfg: Config, today: date, padron: Mapping[str, str] | None = None) -> Report:
+def build_report(
+    set_dir: Path,
+    cfg: Config,
+    today: date,
+    padron: Mapping[str, str] | None = None,
+    own_rucs: frozenset[str] = frozenset(),
+) -> Report:
     """Score every pair in ``set_dir`` and return the set's aggregate report (R-2.9)."""
     pairs = _pairs(set_dir)
     scores: list[Score] = []
@@ -213,7 +230,7 @@ def build_report(set_dir: Path, cfg: Config, today: date, padron: Mapping[str, s
     revisa = Revisa()
     for pair in pairs:
         expected = load_expected(pair.expected)
-        reading = as_stored(_read_media(pair, cfg), padron)
+        reading = as_stored(_read_media(pair, cfg), padron, own_rucs)
         revisa = revisa.plus(revisa_counts(reading, expected, cfg, today))
         scores.append(score(reading, expected))
         for name, (right, total) in _field_hits(reading, expected).items():
@@ -230,9 +247,14 @@ def _percent(rate: float) -> str:
     return f"{rate * 100:.1f}%"
 
 
+def _passes(report: Report) -> bool:
+    """Return whether the set reaches the R-2.9 targets with no wrong-but-sure field (D222)."""
+    return report.summary.passes() and report.revisa.wrong_but_sure == 0
+
+
 def _verdict(report: Report) -> str:
-    """Return ``yes`` or ``no`` for whether the set reaches the R-2.9 targets."""
-    return "yes" if report.summary.passes() else "no"
+    """Return ``yes`` or ``no`` for whether the set passes (D222)."""
+    return "yes" if _passes(report) else "no"
 
 
 def _revisa_text(revisa: Revisa) -> str:
@@ -281,6 +303,13 @@ def render_markdown(report: Report, today: date) -> str:
     return "\n".join(lines) + "\n"
 
 
+def _own_ruc(value: str) -> str:
+    """Return ``value`` when it is an 11-digit RUC; the error echoes nothing (D222)."""
+    if not (len(value) == RUC_LENGTH and value.isascii() and value.isdigit()):
+        raise argparse.ArgumentTypeError("an own RUC must be 11 digits")
+    return value
+
+
 def _parser() -> argparse.ArgumentParser:
     """Return the command-line parser for the accuracy report."""
     parser = argparse.ArgumentParser(description="Report a golden set's R-2.9 accuracy.")
@@ -290,6 +319,13 @@ def _parser() -> argparse.ArgumentParser:
         type=Path,
         default=None,
         help="private YAML mapping of RUC to razon social; quote each RUC key",
+    )
+    parser.add_argument(
+        "--own-ruc",
+        type=_own_ruc,
+        action="append",
+        default=[],
+        help="one of our own RUCs (11 digits, repeatable); read as the issuer it becomes the buyer (D222)",
     )
     parser.add_argument(
         "--write",
@@ -315,7 +351,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"error: {exc}", file=sys.stderr)  # a fixed message that echoes no value
         return 1
     try:
-        report = build_report(args.set, load_config(CONFIG_PATH), today, padron)
+        report = build_report(args.set, load_config(CONFIG_PATH), today, padron, frozenset(args.own_ruc))
     except subprocess.SubprocessError:
         print("error: the extract helper failed for one pair", file=sys.stderr)
         return 1
@@ -327,7 +363,7 @@ def main(argv: list[str] | None = None) -> int:
     if args.write is not None:
         args.write.parent.mkdir(parents=True, exist_ok=True)
         args.write.write_text(render_markdown(report, today), encoding="utf-8")
-    return 0 if report.summary.passes() else 1
+    return 0 if _passes(report) else 1
 
 
 if __name__ == "__main__":
