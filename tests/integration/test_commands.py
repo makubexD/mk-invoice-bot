@@ -64,6 +64,7 @@ from invoicebot.rules.messages_es import (
     HELP_REVISAR,
     MESSAGES,
     PENDING_BATCH_LINE,
+    PENDING_BOUNCED_LINE,
     PENDING_HEADER,
     PENDING_LINE,
     PENDING_MORE,
@@ -333,6 +334,23 @@ async def _prepared_invoice(
             """,
             (razon_social, total, days, invoice_id),
         )
+    return invoice_id
+
+
+async def _bounced_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    *,
+    razon_social: str,
+) -> int:
+    """Create a DONE invoice whose batch mail bounced (D225)."""
+    async with pool.connection() as conn, conn.transaction():
+        invoice_id = await create_invoice(conn, profile_id, "whatsapp")
+        await set_flow(conn, invoice_id, FLOW)
+        batch_id = await open_batch(conn, invoice_id, FLOW, "prepared")
+        await set_batch_state(conn, batch_id, "bounced")
+        await set_state(conn, invoice_id, "DONE")
+        await conn.execute("UPDATE invoices SET razon_social = %s WHERE id = %s", (razon_social, invoice_id))
     return invoice_id
 
 
@@ -1698,6 +1716,48 @@ async def test_pendientes_skips_a_prepared_batch_inside_the_reminder(
 
     assert result.status == "stored"
     assert replies == [(PENDING_NONE, None)]
+
+
+async def test_pendientes_lists_a_bounced_invoice_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D225: an invoice in a bounced batch gets the bounced line, with no reminder wait."""
+    profile_id = _profile()
+    invoice_id = await _bounced_invoice(db_pool, profile_id, razon_social="Ferretería El Sol")
+    msg = _message(profile_id, "/pendientes")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        replies = await _replies(conn, profile_id)
+
+    line = PENDING_BOUNCED_LINE.format(id=invoice_id, issuer="Ferretería El Sol")
+    assert replies == [(f"{PENDING_HEADER}\n{line}", None)]
+
+
+async def test_pendientes_lists_a_bounced_and_a_waiting_invoice_each_with_its_line(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D225: a bounced invoice and a PENDING_USER one each keep their own line."""
+    profile_id = _profile()
+    bounced_id = await _bounced_invoice(db_pool, profile_id, razon_social="Ferretería El Sol")
+    waiting_id = await _invoice_in(db_pool, profile_id, "PENDING_USER", "BR-R03")
+    await _set_amount(db_pool, waiting_id, "Librería Lima", Decimal("12.00"))
+    msg = _message(profile_id, "/pendientes")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        replies = await _replies(conn, profile_id)
+
+    bounced_line = PENDING_BOUNCED_LINE.format(id=bounced_id, issuer="Ferretería El Sol")
+    assert len(replies) == 1
+    text = replies[0][0]
+    assert bounced_line in text
+    assert f"#{waiting_id} · Librería Lima · 12.00" in text
+    assert text.count("\n") == 2
 
 
 async def test_pendientes_skips_another_profiles_invoices(

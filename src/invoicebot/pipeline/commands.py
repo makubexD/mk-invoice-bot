@@ -60,6 +60,7 @@ from invoicebot.rules.messages_es import (
     HELP_REVISAR,
     MESSAGES,
     PENDING_BATCH_LINE,
+    PENDING_BOUNCED_LINE,
     PENDING_HEADER,
     PENDING_LINE,
     PENDING_MISSING,
@@ -463,6 +464,8 @@ def _pending_line(row: PendingRow, *, missing: str | None = None) -> str:
     stays pure (D188); every other row names its razón social or ``PENDING_NO_ISSUER``.
     """
     issuer = missing if missing is not None else row.razon_social or PENDING_NO_ISSUER
+    if row.batch_bounced:
+        return PENDING_BOUNCED_LINE.format(id=row.id, issuer=issuer)
     if row.state == BATCHED and row.batch_prepared_at is not None:
         return PENDING_BATCH_LINE.format(id=row.id, issuer=issuer, prepared_at=row.batch_prepared_at)
     total = "—" if row.total is None else f"{row.total:.2f}"

@@ -765,6 +765,9 @@ PENDING_MISSING = "faltan: {fields_desc}"
 #: One prepared batch in ``/pendientes``'s list (S11.4).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 PENDING_BATCH_LINE = "#{id} · {issuer} · el correo está listo desde el {prepared_at:%d/%m}; falta enviarlo"
+#: One invoice whose batch mail bounced, in ``/pendientes``'s list (D225).
+#: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
+PENDING_BOUNCED_LINE = "#{id} · {issuer} · el correo rebotó; reenvíalo y toca [Ya lo envié]"
 #: The last line of ``/pendientes`` when more invoices matched than it lists (S11.4).
 #: Not a spec 06 row, so it stays outside MESSAGES; the copy is pending the owner's review.
 PENDING_MORE = "…y {count} más."
