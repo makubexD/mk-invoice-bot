@@ -588,7 +588,7 @@ async def test_buyer_of_a_flow_the_profile_lacks_is_not_matched(
 ) -> None:
     """D225: a near buyer RUC that only another profile's flow routes stays as read, not inferred."""
     buyer = await _stored_buyer_after_run(db_pool, tmp_path, monkeypatch, frozenset({"other"}))
-    assert buyer is None or (buyer.value != ROUTING_BUYER_RUC and buyer.flag != "inferred")
+    assert buyer is None
 
 
 async def test_buyer_of_a_flow_the_profile_has_is_matched(
@@ -609,7 +609,7 @@ async def test_profile_with_no_flows_matches_no_buyer(
 ) -> None:
     """D225: a profile with no flows matches no buyer."""
     buyer = await _stored_buyer_after_run(db_pool, tmp_path, monkeypatch, frozenset())
-    assert buyer is None or (buyer.value != ROUTING_BUYER_RUC and buyer.flag != "inferred")
+    assert buyer is None
 
 
 def _record_text(record: logging.LogRecord) -> str:

@@ -20,6 +20,7 @@ from invoicebot.rules.catalog import RULES
 from invoicebot.states import (
     BATCHED,
     CANCELLED,
+    DONE,
     EDITABLE,
     FAILED,
     FETCHING_DOCS,
@@ -448,7 +449,7 @@ async def list_pending(
     A row waits on the sender when it is ``PENDING_USER``, ``WAITING_FOR_USER`` or
     ``MANUAL_REQUIRED``, or when it is ``BATCHED`` on a ``waiting_batch_states`` batch
     that has sat at least ``remind_days`` days (S4.8, S11.4). Those states are a draft the
-    sender must send and a mail posted for review (D194). A row in a ``bounced`` batch is
+    sender must send and a mail posted for review (D194). A ``DONE`` row in a ``bounced`` batch is
     listed at once, with no ``remind_days`` wait, and flagged ``batch_bounced``
     (D225). ``limit`` caps the rows
     returned; the count covers every match. ``timezone`` is the owner's zone: a batch's
@@ -480,7 +481,7 @@ async def list_pending(
                     AND b.state = ANY(%s)
                     AND i.updated_at <= now() - make_interval(days => %s)
                 )
-                OR b.state = %s
+                OR (i.state = %s AND b.state = %s)
               )
         ORDER BY i.updated_at ASC, i.id ASC
         LIMIT %s
@@ -493,6 +494,7 @@ async def list_pending(
             BATCHED,
             list(waiting_batch_states),
             remind_days,
+            DONE,
             BOUNCED_BATCH_STATE,
             limit,
         ),

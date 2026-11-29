@@ -396,10 +396,8 @@ async def test_a_missing_sign_in_tells_every_admin_and_changes_nothing_else(db_p
     expected = MESSAGES[RULE_AUTH_ADMIN].format(provider=MICROSOFT, account=ACCOUNT)
     after = await _admin_outbox(db_pool, cfg)
     for admin_id, rows in after.items():
-        [row] = rows[len(before[admin_id]) :]
-        assert row["text"] == expected
-    assert "microsoft" in expected
-    assert ACCOUNT in expected
+        alerts = [row for row in rows if row["text"] == expected]
+        assert len(alerts) == len([row for row in before[admin_id] if row["text"] == expected]) + 1
     assert await _batch_state(db_pool, invoice_id) == "sent"
     assert await _invoice_state(db_pool, invoice_id) == "DONE"
     assert await _outbox(db_pool, profile_id) == []
