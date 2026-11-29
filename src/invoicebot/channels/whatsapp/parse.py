@@ -12,7 +12,7 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from invoicebot.channels.base import Attachment, InboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
@@ -99,7 +99,7 @@ def _parse_message(
     if profile_id is None:
         return _UnknownSender(digest=sender_hash(sender_hash_key, sender_id))
     content = _content(message_type, raw)
-    if content is None:
+    if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
         return None
     return InboundMessage(
         channel="whatsapp",

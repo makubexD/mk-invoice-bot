@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 from pydantic import ValidationError
 
-from invoicebot.channels.base import Document, Link, OutboundMessage
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Document, InboundMessage, Link, OutboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
@@ -146,3 +147,25 @@ def test_safe_links_drops_a_pair_the_validator_refuses() -> None:
     links = safe_links([("a", "https://x.example/1"), ("b", "ftp://x")])
 
     assert links == [Link(title="a", url="https://x.example/1")]
+
+
+def _inbound(text: str) -> InboundMessage:
+    return InboundMessage(
+        channel="whatsapp",
+        external_id="m1",
+        profile_id="owner",
+        sender_role="owner",
+        text=text,
+        received_at=datetime(2026, 1, 1, tzinfo=UTC),
+    )
+
+
+def test_inbound_text_at_the_cap_builds() -> None:
+    """R-1.9, D220: a message text of exactly 4096 characters is accepted."""
+    assert len(_inbound("a" * INBOUND_TEXT_MAX_CHARS).text) == 4096
+
+
+def test_inbound_text_over_the_cap_is_rejected() -> None:
+    """R-1.9, D220: a message text of 4097 characters raises."""
+    with pytest.raises(ValidationError, match="4096"):
+        _inbound("a" * (INBOUND_TEXT_MAX_CHARS + 1))

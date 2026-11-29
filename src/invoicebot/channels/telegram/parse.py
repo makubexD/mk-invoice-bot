@@ -17,7 +17,7 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from invoicebot.channels.base import Attachment, InboundMessage, Link
+from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage, Link
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
@@ -117,6 +117,9 @@ def _parse_message(
     content = _content(message)
     if content is None:
         return _empty()
+    text = _command_text(replace_unsafe_chars(content.text))
+    if len(text) > INBOUND_TEXT_MAX_CHARS:
+        return _empty()
     return ParsedUpdate(
         messages=[
             InboundMessage(
@@ -124,7 +127,7 @@ def _parse_message(
                 external_id=f"{chat_id}:{message_id}",
                 profile_id=profile_id,
                 sender_role=sender_role(profile_id, owner_profile, admin_profiles),
-                text=_command_text(replace_unsafe_chars(content.text)),
+                text=text,
                 attachments=content.attachments,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,
