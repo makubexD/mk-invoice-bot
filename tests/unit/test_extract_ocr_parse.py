@@ -811,3 +811,27 @@ def test_parse_ocr_issuer_name_with_senor_is_no_buyer_label(rules: ParsingRules)
 
     assert fields["ruc_emisor"] == BUYER_RUC
     assert "num_doc_adq" not in fields
+
+
+@pytest.mark.parametrize(
+    "line",
+    [
+        pytest.param("Op... Grayadas. S/ 84.75", id="dots-and-y-typo"),
+        pytest.param("Operaciones gravadas. S/:84,75", id="full-word-comma-decimal"),
+        pytest.param("OP. GRAVADA 84.75", id="singular-with-dot"),
+        pytest.param("OP . . GRAVADAS 84.75", id="spaced-dots"),
+        pytest.param("0P GRABADAS 84.75", id="zero-and-b-typo"),
+    ],
+)
+def test_parse_ocr_base_label_variants_read_amount(rules: ParsingRules, line: str) -> None:
+    """D223: the taxable-base label survives OCR typos, a spelled-out word and stray dots."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["base"] == "84.75"
+
+
+def test_parse_ocr_base_exonerated_line_is_not_base(rules: ParsingRules) -> None:
+    """D223: an exonerated-operations line is not read as the taxable base."""
+    fields = _fields(_ocr(f"RUC {SYNTHETIC_RUC}", "Operaciones exoneradas S/ 0.00"), rules)
+
+    assert "base" not in fields
