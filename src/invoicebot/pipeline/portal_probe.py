@@ -35,7 +35,8 @@ from invoicebot.gaps.kinds import portal_gap_fingerprint
 from invoicebot.net.taught_url import without_session
 from invoicebot.pipeline.fetch import fetch_invoice, run_after_delay
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
-from invoicebot.pipeline.outgoing import queue_admin_alert
+from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound, safe_links
+from invoicebot.pipeline.portal_link import with_values_line
 from invoicebot.pipeline.probe_files import PdfReader, pdf_matches
 from invoicebot.pipeline.resume import retry_documents
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_PROBE_STEP
@@ -43,6 +44,7 @@ from invoicebot.queue import outbox
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
+    LINK_OPEN_PORTAL,
     MESSAGES,
     PROBE_DRAFT_KEPT,
     PROBE_DRAFT_POSTED,
@@ -50,6 +52,7 @@ from invoicebot.rules.messages_es import (
     PROBE_LEARNED_APPROVED,
     PROBE_LEARNED_WORKED,
     PROBE_OUTCOME_DESC,
+    UNKNOWN_ISSUER,
 )
 from invoicebot.states import DELIVERING, FETCHING_DOCS, MANUAL_REQUIRED
 from invoicebot.store import learned_portals, portal_probes, taught_links
@@ -57,6 +60,7 @@ from invoicebot.store.db import Pool
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.invoices import (
     FileRecord,
+    InvoiceHead,
     add_file,
     load_flow,
     load_invoice_head,
@@ -69,12 +73,16 @@ logger = logging.getLogger(__name__)
 
 #: The states a probe may still file into (D193).
 _WAITING = frozenset({FETCHING_DOCS, MANUAL_REQUIRED})
+#: The probe outcomes after which the sender is sent to the portal themselves (BR-F22, D219).
+_QUIET_OUTCOMES = frozenset({ProbeOutcome.BUSY, ProbeOutcome.TECHNICAL})
 #: How long a busy portal waits before each new try; after the last one the probe ends as busy (D193).
 PROBE_RETRY_DELAYS: tuple[timedelta, ...] = (timedelta(minutes=15), timedelta(hours=1), timedelta(hours=6))
 #: The rule of the admins' answers to a probe (BR-S06).
 RULE_PROBE_FILED = "BR-S06_probe_filed"
 RULE_PROBE_FORM = "BR-S06_probe_form"
 RULE_PROBE_FAILED = "BR-S06_probe_failed"
+#: The rule of the message that sends the sender to the portal (BR-F22).
+RULE_PROBE_SENDER = "BR-F22"
 
 
 class ProbePort(Protocol):
@@ -252,7 +260,30 @@ async def _conclude(
         learned = await _learn(conn, target, current, report)
     rule_id, text = _answer(ruc, invoice_id, report, filed=filed, posted=posted, learned=learned)
     await queue_admin_alert(conn, deps.cfg.profiles, rule_id, text)
+    if head is not None and waiting_state is not None and not filed:
+        await _offer_to_sender(conn, invoice_id, target.url, head, report.outcome)
     return filed
+
+
+async def _offer_to_sender(
+    conn: AsyncConnection[Any], invoice_id: int, url: str, head: InvoiceHead, outcome: ProbeOutcome
+) -> None:
+    """Send the sender BR-F22 with the portal link and BR-F21's line after a probe that filed nothing (D219).
+
+    Does nothing for an outcome in :data:`_QUIET_OUTCOMES`. Does not commit.
+    """
+    reading = await load_reading(conn, invoice_id)
+    portal_links = safe_links([(LINK_OPEN_PORTAL, url)])
+    if outcome in _QUIET_OUTCOMES or reading is None or not portal_links:
+        return
+    razon_social = reading.value("razon_social") or UNKNOWN_ISSUER
+    text, links = with_values_line(
+        MESSAGES[RULE_PROBE_SENDER].format(razon_social=razon_social), portal_links, reading
+    )
+    message = outbound(
+        Addressee(head.origin_channel, head.profile_id), text, rule_id=RULE_PROBE_SENDER, links=links
+    )
+    await queue_outbound(conn, message, invoice_id=invoice_id)
 
 
 async def _learn(

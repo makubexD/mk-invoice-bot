@@ -226,15 +226,27 @@ def _handler(
 async def _rules(conn: AsyncConnection[Any]) -> list[str]:
     """Return the rule ids of the chat messages queued, oldest first."""
     cur = await conn.execute(
-        "SELECT payload_json->>'rule_id' FROM outbox WHERE channel <> 'github' ORDER BY id"
+        "SELECT payload_json->>'rule_id' FROM outbox "
+        "WHERE channel <> 'github' AND payload_json->>'rule_id' IS DISTINCT FROM 'BR-F22' ORDER BY id"
     )
     return [str(row[0]) for row in await cur.fetchall()]
 
 
 async def _texts(conn: AsyncConnection[Any]) -> list[str]:
     """Return the texts of the chat messages queued, oldest first."""
-    cur = await conn.execute("SELECT payload_json->>'text' FROM outbox WHERE channel <> 'github' ORDER BY id")
+    cur = await conn.execute(
+        "SELECT payload_json->>'text' FROM outbox "
+        "WHERE channel <> 'github' AND payload_json->>'rule_id' IS DISTINCT FROM 'BR-F22' ORDER BY id"
+    )
     return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def _sender_rows(conn: AsyncConnection[Any]) -> list[dict[str, Any]]:
+    """Return the BR-F22 messages queued for the sender, oldest first."""
+    cur = await conn.execute(
+        "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'BR-F22' ORDER BY id"
+    )
+    return [dict(row[0]) for row in await cur.fetchall()]
 
 
 async def _github_ops(conn: AsyncConnection[Any]) -> list[str]:
@@ -744,3 +756,42 @@ async def test_recaptcha_probe_saves_no_entry_and_answers_probe_form(
         assert await _state(conn, invoice_id) == MANUAL_REQUIRED
         assert await _jobs(conn, invoice_id, FETCH_STEP) == []
         assert await _rules(conn) == ["BR-S06_probe_form"]
+
+
+async def test_not_found_probe_sends_the_sender_the_portal_and_the_values(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a probe that ends not_found sends BR-F22 with the link and BR-F21's line."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        rows = await _sender_rows(conn)
+    assert len(rows) == 1
+    text = rows[0]["text"]
+    assert text.startswith("No pude consultar el portal de este emisor automáticamente.")
+    assert text.endswith("Copia estos datos: RUC 20000000001 · Factura F001-15160 · 13/11/2026 · S/ 49.90")
+    assert [(link["title"], link["url"]) for link in rows[0]["links"]] == [("🔗 Abrir el portal", LINK_URL)]
+
+
+@pytest.mark.parametrize("outcome", [ProbeOutcome.NO_SUBMIT, ProbeOutcome.GUARD_BLOCKED])
+async def test_other_failed_probes_send_the_sender_the_portal(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, outcome: ProbeOutcome
+) -> None:
+    """BR-F22: any probe that files nothing and is not busy or technical sends BR-F22."""
+    invoice_id = await _world(db_pool)
+    await _handler(db_pool, FakeProber(outcome), tmp_path, matching=False)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert len(await _sender_rows(conn)) == 1
+
+
+async def test_busy_probe_sends_the_sender_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D219: a busy probe that has used its tries ends without BR-F22."""
+    invoice_id = await _world(db_pool)
+    async with db_pool.connection() as conn:
+        for _ in PROBE_RETRY_DELAYS:
+            await portal_probes.count_try(conn, ISSUER_RUC, 1)
+    await _handler(db_pool, FakeProber(ProbeOutcome.BUSY), tmp_path)(_job(invoice_id))
+    async with db_pool.connection() as conn:
+        assert await _sender_rows(conn) == []

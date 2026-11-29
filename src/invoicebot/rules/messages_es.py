@@ -133,6 +133,8 @@ MESSAGES: dict[str, str] = {
         "si llega, lo archivo solo y te aviso.\n"
         "¿Cómo seguimos?"
     ),
+    "BR-F21": ("Copia estos datos: RUC {ruc_emisor} · {tipo_label} {serie}-{numero} · {fecha} · S/ {total}"),
+    "BR-F22": "No pude consultar el portal de {razon_social} automáticamente. Ábrelo y búscalo:",
     "BR-F13_upload": "Envíame el PDF aquí, como archivo, y lo completo.",
     "BR-F13_wait": "Listo. Sigo revisando tu correo y te aviso cuando llegue el PDF.",
     "BR-F14": "¿Es este el portal de {razon_social}?\n{url}",

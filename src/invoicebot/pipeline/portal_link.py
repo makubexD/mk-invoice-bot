@@ -3,14 +3,16 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from decimal import Decimal
 
 from invoicebot.channels.base import Link
 from invoicebot.config.models import Portal
+from invoicebot.extract.fields import Reading
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.chain import Attempt
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER
 from invoicebot.pipeline.outgoing import safe_links
-from invoicebot.rules.messages_es import LINK_OPEN_PORTAL
+from invoicebot.rules.messages_es import LINK_OPEN_PORTAL, MESSAGES, TIPO_DESC
 
 #: The portal fetcher's last reasons for which the portal is known but not queried (D208 (2)).
 _KNOWN_PORTAL_REASONS = (FetchReason.CAPTCHA_UNSOLVABLE, FetchReason.PORTAL_INACTIVE)
@@ -46,3 +48,51 @@ def open_portal_link(
     ]
     links = safe_links(pairs)
     return links[0] if links else None
+
+
+#: BR-F21's separator between the values; a part with a missing value is dropped whole.
+_VALUE_SEPARATOR = " · "
+#: Where BR-F21's heading ends and its values begin.
+_HEADING_END = ": "
+_DISPLAY_DATE = "%d/%m/%Y"
+
+
+def _values(reading: Reading) -> dict[str, str | None]:
+    """Return the BR-F21 placeholders the reading fills; a value it lacks is None."""
+    serie, numero = reading.value("serie"), reading.value("numero")
+    tipo = reading.value("tipo")
+    fecha, total = reading.fecha(), reading.amount("total")
+    return {
+        "ruc_emisor": reading.value("ruc_emisor"),
+        "tipo_label": None if tipo is None else TIPO_DESC.get(tipo, tipo),
+        "serie": serie,
+        "numero": numero,
+        "fecha": None if fecha is None else fecha.strftime(_DISPLAY_DATE),
+        "total": None if total is None else f"{total.quantize(Decimal('0.01'))}",
+    }
+
+
+def copy_values_line(reading: Reading) -> str:
+    """Return BR-F21's line with the invoice's values to copy, or "" when none is known (D219)."""
+    values = _values(reading)
+    heading, _, template = MESSAGES["BR-F21"].partition(_HEADING_END)
+    parts = []
+    for part in template.split(_VALUE_SEPARATOR):
+        fields = [name for name in values if "{" + name + "}" in part]
+        if all(values[name] is not None for name in fields):
+            parts.append(part.format(**values))
+    return f"{heading}{_HEADING_END}{_VALUE_SEPARATOR.join(parts)}" if parts else ""
+
+
+def with_values_line(text: str, links: Sequence[Link], reading: Reading) -> tuple[str, Sequence[Link]]:
+    """Return ``text`` with BR-F21's line after it when a portal link goes with it, and the links (D219)."""
+    line = copy_values_line(reading) if links else ""
+    return (f"{text}\n{line}" if line else text), links
+
+
+def portal_offer(
+    text: str, attempts: Sequence[Attempt], portal: Portal | None, taught_url: str | None, reading: Reading
+) -> tuple[str, Sequence[Link]]:
+    """Return ``text`` and the links BR-F07 and BR-F13 offer: the portal link and BR-F21's line (D219)."""
+    link = open_portal_link(attempts, portal, taught_url)
+    return with_values_line(text, () if link is None else (link,), reading)

@@ -75,7 +75,7 @@ from invoicebot.pipeline.manual_message import (
     portal_for,
 )
 from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert, queue_outbound
-from invoicebot.pipeline.portal_link import open_portal_link
+from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
     ask_portal_buttons,
@@ -667,14 +667,8 @@ async def _wait_notice(
         looks,
     )
     offer_portal = await _offer_portal(conn, inputs, reading)
-    await _notify(
-        conn,
-        inputs,
-        RULE_DOCS_NEEDED,
-        text,
-        docs_needed_buttons(invoice_id, offer_portal),
-        _portal_links(inputs, reading, taught_url),
-    )
+    text, links = _portal_links(text, inputs, reading, taught_url)
+    await _notify(conn, inputs, RULE_DOCS_NEEDED, text, docs_needed_buttons(invoice_id, offer_portal), links)
 
 
 async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> str | None:
@@ -686,12 +680,13 @@ async def _approved_link_url(conn: AsyncConnection[Any], reading: Reading) -> st
     return link.url if link is not None and link.state == "approved" else None
 
 
-def _portal_links(inputs: _Inputs, reading: Reading, taught_url: str | None) -> Sequence[Link]:
-    """Return the one "open the portal" link D208 offers for this reading, or no link."""
+def _portal_links(
+    text: str, inputs: _Inputs, reading: Reading, taught_url: str | None
+) -> tuple[str, Sequence[Link]]:
+    """Return ``text`` and the "open the portal" link D208 offers, with BR-F21's line when there is one."""
     ruc_emisor = reading.value("ruc_emisor")
     portal = None if ruc_emisor is None else portal_for(ruc_emisor, inputs.directory)
-    link = open_portal_link(inputs.attempts, portal, taught_url)
-    return () if link is None else (link,)
+    return portal_offer(text, inputs.attempts, portal, taught_url, reading)
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
@@ -738,6 +733,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
         await set_state(
             conn, inputs.job.invoice_id, MANUAL_REQUIRED, rule_id=RULE_EXHAUSTED, expected=FETCHING_DOCS
         )
+        text, links = _portal_links(text, inputs, reading, taught_url)
         await _notify(
             conn,
             inputs,
@@ -747,7 +743,7 @@ async def _exhausted(inputs: _Inputs, reading: Reading) -> _Outcome:
                 retry_button(inputs.job.invoice_id),
                 Button(id=command_button_id("cancelar", str(inputs.job.invoice_id)), title=BUTTON_VOID),
             ],
-            _portal_links(inputs, reading, taught_url),
+            links,
         )
         await _ask_for_portal(conn, inputs, gap, reading)
     return _Outcome(fetcher=None, portal_key=None, reason=RULE_EXHAUSTED)
