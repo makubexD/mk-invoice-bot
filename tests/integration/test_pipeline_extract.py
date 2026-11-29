@@ -15,7 +15,7 @@ import os
 import shlex
 import signal
 import sys
-from collections.abc import AsyncIterator, Callable, Sequence
+from collections.abc import AsyncIterator, Callable, Mapping, Sequence
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
@@ -345,6 +345,10 @@ def _media_with_pdf_cap(pdf_cap: int) -> MediaLimits:
     return MEDIA.model_copy(update={"max_bytes": MEDIA.max_bytes.model_copy(update={"pdf": pdf_cap})})
 
 
+#: A routing and the flows each profile id may route to, which a buyer match reads (D213, D225).
+BuyerMatch = tuple[Routing, Mapping[str, frozenset[str]]]
+
+
 async def _run_handler(
     pool: AsyncConnectionPool[AsyncConnection[Any]],
     invoice_id: int,
@@ -352,9 +356,10 @@ async def _run_handler(
     helper_timeout_s: float = HELPER_TIMEOUT_S,
     media: MediaLimits = MEDIA,
     helper_prefix: Sequence[str] = (),
-    routing: Routing | None = None,
+    buyer_match: BuyerMatch | None = None,
 ) -> None:
     """Run the extract handler once for invoice_id."""
+    routing, flows_by_profile = buyer_match or (_no_routing(), {})
     await make_extract_handler(
         pool,
         ExtractInputs(
@@ -362,8 +367,9 @@ async def _run_handler(
             media,
             RULES_PATH,
             frozenset({WORK_RUC}),
-            routing or _no_routing(),
+            routing,
             OWNER_RUC,
+            flows_by_profile,
         ),
         _gap_context(),
         helper_prefix=helper_prefix,
@@ -404,7 +410,7 @@ async def _run_handler_with_reading(
     invoice_id: int,
     reading: Reading,
     monkeypatch: pytest.MonkeyPatch,
-    routing: Routing | None = None,
+    buyer_match: BuyerMatch | None = None,
 ) -> None:
     """Run the extract handler once with ``reading`` in place of the helper's output (R-2.5)."""
     result = _HelperResult(
@@ -419,7 +425,7 @@ async def _run_handler_with_reading(
         return result
 
     monkeypatch.setattr(extract_module, "run_extract_helper", _fake_run_extract_helper)
-    await _run_handler(pool, invoice_id, routing=routing)
+    await _run_handler(pool, invoice_id, buyer_match=buyer_match)
 
 
 async def _seed_padron_row(pool: AsyncConnectionPool[AsyncConnection[Any]], razon_social: str) -> None:
@@ -437,11 +443,22 @@ ROUTING_BUYER_NAME = "COMERCIAL ANDINA SAC"
 MISREAD_BUYER_RUC = "20000000047"
 
 
+#: The one flow ``_buyer_routing`` routes the buyer to; a profile must carry it to match (D225).
+BUYER_FLOW = "work"
+
+
+def _buyer_match(profile_id: str) -> BuyerMatch:
+    """Return ``_buyer_routing`` and a ``profile_id`` carrying the flow that routes the buyer (D225)."""
+    return _buyer_routing(), {profile_id: frozenset({BUYER_FLOW})}
+
+
 def _buyer_routing() -> Routing:
     """Return routing rules that name ROUTING_BUYER_RUC and one non-RUC buyer (D213)."""
     return Routing(
         confirm_mode="auto",
-        rules=[RoutingRule(id="BR-R02", when={"num_doc_adq": [ROUTING_BUYER_RUC, "12345678"]}, flow="work")],
+        rules=[
+            RoutingRule(id="BR-R02", when={"num_doc_adq": [ROUTING_BUYER_RUC, "12345678"]}, flow=BUYER_FLOW)
+        ],
         unmatched="ask",
     )
 
@@ -474,14 +491,14 @@ async def test_near_buyer_ruc_and_close_name_store_the_routing_ruc(
 ) -> None:
     """D213: a near unchecked buyer RUC with a close name stores the routing RUC as an inferred buyer."""
     await _seed_buyer_padron_row(db_pool)
-    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"buyer{PNG}"))
+    invoice_id, profile_id = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"buyer{PNG}"))
 
     await _run_handler_with_reading(
         db_pool,
         invoice_id,
         _reading_with_buyer_hints("COMERCIAL ANDINA S.A.C."),
         monkeypatch,
-        _buyer_routing(),
+        _buyer_match(profile_id),
     )
 
     async with db_pool.connection() as conn:
@@ -500,14 +517,14 @@ async def test_near_buyer_ruc_and_far_name_store_no_buyer(
 ) -> None:
     """D213: a near unchecked buyer RUC with a far name stores no buyer."""
     await _seed_buyer_padron_row(db_pool)
-    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"far{PNG}"))
+    invoice_id, profile_id = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"far{PNG}"))
 
     await _run_handler_with_reading(
         db_pool,
         invoice_id,
         _reading_with_buyer_hints("FERRETERIA LOS PINOS"),
         monkeypatch,
-        _buyer_routing(),
+        _buyer_match(profile_id),
     )
 
     async with db_pool.connection() as conn:
@@ -525,11 +542,13 @@ async def test_partial_reading_with_buyer_hints_stores_the_matched_buyer(
 ) -> None:
     """D213: a BR-E01 reading is matched before it is saved, so the user's edit routes on the buyer."""
     await _seed_buyer_padron_row(db_pool)
-    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"partial{PNG}"))
+    invoice_id, profile_id = await _invoice_with_photo(
+        db_pool, _write_blank_photo(tmp_path / f"partial{PNG}")
+    )
     reading = _reading_with_buyer_hints("COMERCIAL ANDINA S.A.C.")
     partial = replace(reading, fields={n: f for n, f in reading.fields.items() if n != "total"})
 
-    await _run_handler_with_reading(db_pool, invoice_id, partial, monkeypatch, _buyer_routing())
+    await _run_handler_with_reading(db_pool, invoice_id, partial, monkeypatch, _buyer_match(profile_id))
 
     async with db_pool.connection() as conn:
         state = await _invoice_row(conn, invoice_id)
@@ -538,6 +557,59 @@ async def test_partial_reading_with_buyer_hints_stores_the_matched_buyer(
     assert stored is not None
     assert stored.value("num_doc_adq") == ROUTING_BUYER_RUC
     assert BUYER_NAME not in stored.fields
+
+
+async def _stored_buyer_after_run(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+    flows: frozenset[str],
+) -> Field | None:
+    """Run a near-misread buyer through a profile with ``flows`` and return the stored buyer (D225)."""
+    await _seed_buyer_padron_row(pool)
+    invoice_id, profile_id = await _invoice_with_photo(pool, _write_blank_photo(tmp_path / f"flows{PNG}"))
+    await _run_handler_with_reading(
+        pool,
+        invoice_id,
+        _reading_with_buyer_hints("COMERCIAL ANDINA S.A.C."),
+        monkeypatch,
+        (_buyer_routing(), {profile_id: flows}),
+    )
+    async with pool.connection() as conn:
+        reading = await load_reading(conn, invoice_id)
+    assert reading is not None
+    return reading.fields.get("num_doc_adq")
+
+
+async def test_buyer_of_a_flow_the_profile_lacks_is_not_matched(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D225: a near buyer RUC that only another profile's flow routes stays as read, not inferred."""
+    buyer = await _stored_buyer_after_run(db_pool, tmp_path, monkeypatch, frozenset({"other"}))
+    assert buyer is None or (buyer.value != ROUTING_BUYER_RUC and buyer.flag != "inferred")
+
+
+async def test_buyer_of_a_flow_the_profile_has_is_matched(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D225: the same reading on a profile whose flow routes the buyer is matched as before (D213)."""
+    buyer = await _stored_buyer_after_run(db_pool, tmp_path, monkeypatch, frozenset({BUYER_FLOW}))
+    assert buyer is not None
+    assert (buyer.value, buyer.flag) == (ROUTING_BUYER_RUC, "inferred")
+
+
+async def test_profile_with_no_flows_matches_no_buyer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D225: a profile with no flows matches no buyer."""
+    buyer = await _stored_buyer_after_run(db_pool, tmp_path, monkeypatch, frozenset())
+    assert buyer is None or (buyer.value != ROUTING_BUYER_RUC and buyer.flag != "inferred")
 
 
 def _record_text(record: logging.LogRecord) -> str:

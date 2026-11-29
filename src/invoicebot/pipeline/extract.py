@@ -16,7 +16,7 @@ import os
 import re
 import sys
 import time
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
 from pathlib import Path
 from typing import Any, Final, Literal
@@ -122,6 +122,8 @@ class ExtractInputs:
     routing: Routing
     #: The owner's RUC; a near-RUC match to it that beats its padrón neighbours skips BR-R04 (D216).
     owner_ruc: str
+    #: Per profile id, the flows it may route to; a buyer match uses only their rules' RUCs (D225).
+    flows_by_profile: Mapping[str, frozenset[str]]
 
 
 class _HelperResult(BaseModel):
@@ -217,7 +219,13 @@ def make_extract_handler(
         if reading is not None:
             # Before the split, so a BR-E01 reading the user completes also routes on the matched buyer.
             async with pool.connection() as conn:
-                reading = await _with_buyer_match(conn, reading, inputs.routing, inputs.owner_ruc)
+                reading = await _with_buyer_match(
+                    conn,
+                    reading,
+                    inputs.routing,
+                    inputs.flows_by_profile.get(invoice.profile_id, frozenset()),
+                    inputs.owner_ruc,
+                )
         if rule_id is not None:
             await _finish(
                 pool,
@@ -432,11 +440,12 @@ async def _with_padron(conn: AsyncConnection[Any], reading: Reading) -> Reading:
     return with_padron(reading, None if row is None else row.razon_social)
 
 
-def _routing_rucs(routing: Routing) -> frozenset[str]:
-    """Return the RUC-shaped buyer values the routing rules name."""
+def _routing_rucs(routing: Routing, flows: frozenset[str]) -> frozenset[str]:
+    """Return the RUC-shaped buyer values the routing rules of ``flows`` name (D225)."""
     return frozenset(
         value
         for rule in routing.rules
+        if rule.flow in flows
         for value in rule.when.get("num_doc_adq", [])
         if len(value) == RUC_LENGTH and value.isdigit()
     )
@@ -456,7 +465,7 @@ async def _neighbour_names(conn: AsyncConnection[Any], reading: Reading, owner_r
 
 
 async def _with_buyer_match(
-    conn: AsyncConnection[Any], reading: Reading, routing: Routing, owner_ruc: str
+    conn: AsyncConnection[Any], reading: Reading, routing: Routing, flows: frozenset[str], owner_ruc: str
 ) -> Reading:
     """Return ``reading`` with its padrón name and its buyer matched to a routing RUC (R-2.5, D213).
 
@@ -471,7 +480,7 @@ async def _with_buyer_match(
     if UNCHECKED_BUYER_RUC not in reading.fields:
         return without_hints(reading)
     routing_names: dict[str, str] = {}
-    for ruc in sorted(_routing_rucs(routing)):
+    for ruc in sorted(_routing_rucs(routing, flows)):
         row = await lookup(conn, ruc)
         if row is not None:
             routing_names[ruc] = row.razon_social

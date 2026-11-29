@@ -372,6 +372,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     frozenset({cfg.owner.ruc, cfg.work.ruc}),
                     cfg.routing,
                     cfg.owner.ruc,
+                    {pid: frozenset(p.flows) for pid, p in cfg.profiles.items()},
                 ),
                 GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
                 helper_prefix=prefixes.image,
