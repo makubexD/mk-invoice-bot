@@ -788,6 +788,42 @@ async def test_own_ruc_read_as_issuer_on_a_partial_reading_counts_the_store(
     assert work_gap is None
 
 
+async def test_own_ruc_read_as_issuer_with_no_buyer_becomes_the_buyer_and_asks_for_the_issuer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """D222, BR-E01: our RUC read as issuer with no buyer is the buyer, and the issuer is asked for."""
+    await _seed_padron_row(db_pool, PADRON_RAZON_SOCIAL)
+    invoice_id, _ = await _invoice_with_photo(db_pool, _write_blank_photo(tmp_path / f"own-issuer{PNG}"))
+    read = _ocr_reading()
+    kept = {n: f for n, f in read.fields.items() if n not in {"ruc_emisor", "num_doc_adq", "tipo_doc_adq"}}
+    own_issuer = replace(
+        read,
+        fields={
+            **kept,
+            "ruc_emisor": Field(WORK_RUC, "ocr", FULL_CONFIDENCE),
+            ISSUER_NAME: Field(PADRON_RAZON_SOCIAL, "ocr", 0.9),
+        },
+    )
+
+    await _run_handler_with_reading(db_pool, invoice_id, own_issuer, monkeypatch)
+
+    async with db_pool.connection() as conn:
+        state = await _invoice_row(conn, invoice_id)
+        stored = await load_reading(conn, invoice_id)
+
+    assert state == ("EXTRACT_FAILED", "BR-E01")
+    assert stored is not None
+    assert "ruc_emisor" not in stored.fields
+    assert stored.missing_required() == ("ruc_emisor",)
+    assert stored.value("num_doc_adq") == WORK_RUC
+    assert stored.fields["num_doc_adq"].flag == "inferred"
+    assert all(
+        field.confidence != FULL_CONFIDENCE for name, field in stored.fields.items() if name == "ruc_emisor"
+    )
+
+
 async def test_seeded_padron_replaces_the_ocr_razon_social(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
