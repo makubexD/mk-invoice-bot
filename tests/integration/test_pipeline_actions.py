@@ -674,6 +674,86 @@ async def test_yes_does_not_invent_a_missing_buyer_field(
     assert reading == _reading()
 
 
+async def _press_yes_and_load(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int
+) -> Reading:
+    """Press [Sí] on invoice_id and return its stored reading."""
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _press(invoice_id, "yes", profile_id),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        reading = await load_reading(conn, invoice_id)
+    assert reading is not None
+    return reading
+
+
+def _ocr_buyer_reading(**buyer: str) -> Reading:
+    """Build a reading with the given buyer fields read by ocr at 0.7."""
+    fields = {"serie": _field(SERIE), "numero": _field(NUMERO)}
+    for name, value in buyer.items():
+        fields[name] = Field(value, "ocr", 0.7, "inferred" if name == "tipo_doc_adq" else None)
+    return Reading(fields=fields, document_url=None)
+
+
+async def test_yes_confirms_a_buyer_type_that_matches_the_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms the number and a type that is the number's type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == Field("6", "user", FULL_CONFIDENCE)
+
+
+async def test_yes_keeps_a_buyer_type_that_does_not_match_the_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms the number but leaves a mismatched type as read."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="1")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
+async def test_yes_with_only_a_buyer_number_confirms_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] confirms a number alone and adds no type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert "tipo_doc_adq" not in reading.fields
+
+
+async def test_yes_with_only_a_buyer_type_leaves_it_as_read(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """BR-R04, D220: [Sí] does not confirm a type the sender never saw a number for."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
 async def test_change_leaves_the_buyer_fields_as_they_were(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
