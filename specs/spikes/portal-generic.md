@@ -67,6 +67,33 @@ the same fill shows `Descargar PDF` and `Descargar XML`. The learned entry's fet
 download selectors. Learning La Leña needs a decision on the guard (for example, allow the taught host's parent
 domain); it is not changed here.
 
+## 9t12 rerun (D221)
+
+Date: 2026-11-29. Plan: `docs/plan-mvp-portal-guard.md`, step 5. The same scratchpad flow as 9t8 (the bot's
+`PortalProber` on the site's URL, then `draft_portal`, then `PortalFetcher` with only the drafted entry, served as a
+learned portal), on the same Oct 2026 La Leña ticket. The guard now allows the taught host's site under the Public
+Suffix List (D221), so `api.terceros.facturactiva.com` is let through.
+
+| Step                           | Result                                                    |
+| ------------------------------ | --------------------------------------------------------- |
+| Probe                          | `ok`, PDF and XML (the XML passed the probe's match)      |
+| Result page                    | shows `Descargar PDF` and `Descargar XML`                 |
+| `draft_portal`                 | an active `generic_form` entry with both download buttons |
+| `PortalFetcher`, drafted entry | `ok`, two files                                           |
+
+Drafted entry against `config/portals/facturactiva-la-lena.yaml` (the hand-written file stays as it is):
+
+- **Same:** the five field ids, `{serie}`, `{numero}`, `{total:.2f}`, `tipo_labels`, `captcha: none`, the submit
+  button and both download selectors.
+- **Pick option:** drafted `[class*='-item-option'][title='{tipo_label}'] >> visible=true`, hand-written
+  `.ant-select-item-option[title='{tipo_label}']`. The drafted one is prefix-free (it also fits `light-` sites).
+- **Calendar:** drafted `td[title='{fecha:%Y-%m-%d}'] >> visible=true` and
+  `[class*='-picker-header-prev-btn'] >> visible=true`; hand-written scopes both to `.ant-picker-dropdown`.
+- **Not found:** drafted is the generic text match `text=/no se encontr|no existe|no hay registros|no encontramos/i`;
+  hand-written is the site's toast, `.ant-message-notice:has-text('No se encontró')`.
+- **Retry schedule:** drafted `1h, 6h, 1d, 3d`, hand-written `1h, 6h, 24h, 72h`: the same delays.
+- **Only drafted:** `allow_http: false`, an empty `doc_adq_labels` and the learned-entry note.
+
 ## Deferred
 
 - The end-to-end chat run (teach a URL in Telegram, answer the captcha) needs the owner's Telegram. Not run.
