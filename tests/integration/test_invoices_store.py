@@ -1233,3 +1233,19 @@ async def test_clear_editing_clears_a_field_pin(
         await mark_editing(conn, profile_id, invoice_id, "total")
         await clear_editing(conn, invoice_id)
         assert await editing_field(conn, invoice_id) is None
+
+
+@pytest.mark.parametrize(
+    ("index_name", "columns"),
+    [("ix_files_invoice_id", "(invoice_id)"), ("ix_files_sha256", "(sha256)")],
+)
+async def test_files_has_the_invoice_and_hash_indexes(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], index_name: str, columns: str
+) -> None:
+    """BR-E04, D222: the files table is indexed by invoice and by hash, so the file match does not scan it."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT indexdef FROM pg_indexes WHERE indexname = %s", (index_name,))
+        rows = await cur.fetchall()
+
+    assert len(rows) == 1
+    assert str(rows[0][0]).endswith(f"ON public.files USING btree {columns}")
