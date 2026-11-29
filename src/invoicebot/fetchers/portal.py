@@ -38,6 +38,7 @@ from invoicebot.fetchers.browser.protocol import (
     HelperRequest,
 )
 from invoicebot.helper import run_helper
+from invoicebot.net.site import is_approved_host
 from invoicebot.sandbox import check_no_parent_dir
 
 logger = logging.getLogger(__name__)
@@ -163,14 +164,12 @@ class PortalFetcher:
 
 
 def _https_on_host_of(url: str, portal: Portal) -> bool:
-    """Return whether ``url`` is https on the host of the portal's own URL (D209)."""
+    """Return whether ``url`` is https on the site of the portal's own URL (D209, D221)."""
     if portal.url is None:
         return False
     parts = urlsplit(url)
-    return (
-        parts.scheme == "https"
-        and parts.hostname is not None
-        and parts.hostname == urlsplit(portal.url).hostname
+    return parts.scheme == "https" and is_approved_host(
+        (parts.hostname or "").lower(), (urlsplit(portal.url).hostname or "").lower()
     )
 
 
@@ -180,7 +179,7 @@ def _asked_result(
     """Return ``CAPTCHA_ASKED`` with the challenge when the bot confirms it, else ``TECHNICAL`` (D209).
 
     The PNG is checked as any downloaded file is (inside ``out_dir``, own size and SHA-256),
-    and both form URLs must be https on the portal's host. A failed check removes the PNG.
+    and both form URLs must be https on the portal's site (D221). A failed check removes the PNG.
     """
     # shortcut: the PNG is checked as a "pdf" file, the one kind whose limit is an upper bound here.
     root = out_dir.resolve()

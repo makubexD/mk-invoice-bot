@@ -9,10 +9,8 @@ the form; filling it is another module's job.
 from __future__ import annotations
 
 import asyncio
-import ipaddress
 import re
 from dataclasses import dataclass
-from functools import cache
 from string import Template
 from typing import Annotated
 from urllib.parse import urlsplit
@@ -20,7 +18,6 @@ from urllib.parse import urlsplit
 from playwright.async_api import Error as PlaywrightError
 from playwright.async_api import Page, Response
 from playwright.async_api import TimeoutError as PlaywrightTimeoutError
-from publicsuffixlist import PublicSuffixList
 from pydantic import BaseModel, ConfigDict, Field
 
 from invoicebot.fetchers.browser.field_match import fold
@@ -31,6 +28,7 @@ from invoicebot.fetchers.browser.probe_protocol import (
     ProbedField,
     ProbeOutcome,
 )
+from invoicebot.net.site import is_approved_host
 from invoicebot.net.taught_url import without_session
 
 #: How many landing pages the probe follows before it gives up (D193).
@@ -178,10 +176,10 @@ async def read_form(page: Page, url: str) -> FormRead:
 
     The taught link is loaded first; a 429 or 5xx answer is ``busy`` and any other
     non-2xx ``technical``. From there the probe follows at most
-    ``MAX_LANDING_CLICKS`` promising links or buttons on the approved host, never
-    typing anything, until :func:`read_page` finds a form. A form with a visible
-    password field is ``login_only``; a page or a link that leaves the approved
-    host is ``other_host``.
+    ``MAX_LANDING_CLICKS`` promising links or buttons on the approved host's site
+    (D221), never typing anything, until :func:`read_page` finds a form. A form with a
+    visible password field is ``login_only``; a page or a link that leaves that site
+    is ``other_host``.
 
     Raises:
         PlaywrightError: a page could not be loaded, read or clicked.
@@ -286,7 +284,7 @@ def _wants_landing(text: str) -> bool:
 
 
 def _link_allowed(candidate: _RawCandidate, approved_host: str) -> bool:
-    """Return whether the control stays on the approved host or needs no address (D193)."""
+    """Return whether the control stays on the approved host's site or needs no address (D193, D221)."""
     raw_href = (candidate.raw_href or "").strip()
     if _is_click_target(raw_href):
         return True
@@ -345,7 +343,7 @@ def approved_host_of(url: str) -> str:
 
 
 def _page_host_outcome(page_url: str, approved_host: str) -> ProbeOutcome | None:
-    """Return ``other_host`` unless the page is https on the approved host (D193)."""
+    """Return ``other_host`` unless the page is https on the approved host's site (D193, D221)."""
     parts = urlsplit(page_url)
     if parts.scheme.lower() != _HTTPS:
         return ProbeOutcome.OTHER_HOST
@@ -353,32 +351,6 @@ def _page_host_outcome(page_url: str, approved_host: str) -> ProbeOutcome | None
     if is_approved_host(host, approved_host):
         return None
     return ProbeOutcome.OTHER_HOST
-
-
-@cache
-def _suffix_list() -> PublicSuffixList:
-    """Return the bundled Public Suffix List, loaded once (D221)."""
-    return PublicSuffixList()
-
-
-def is_approved_host(host: str, approved_host: str) -> bool:
-    """Return whether *host* is in the taught host's site (D193, D221).
-
-    The taught host's site: its registrable domain under the Public Suffix List (D193, D221).
-    An IP literal or a bare public suffix has no site, so only that exact host passes.
-    """
-    if host == approved_host:
-        return True
-    try:
-        ipaddress.ip_address(approved_host)
-    except ValueError:
-        pass
-    else:
-        return False
-    site = _suffix_list().privatesuffix(approved_host)
-    if site is None:
-        return False
-    return host == site or host.endswith(f".{site}")
 
 
 def _status_outcome(response: Response | None) -> ProbeOutcome | None:
