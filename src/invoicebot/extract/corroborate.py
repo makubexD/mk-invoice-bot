@@ -6,11 +6,12 @@ from collections.abc import Sequence
 from dataclasses import replace
 from decimal import Decimal
 
-from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Reading
+from invoicebot.extract.fields import CARD_TOTAL, FULL_CONFIDENCE, SUB_TOTAL, Field, Reading
 from invoicebot.extract.qr_payload import DOCUMENT_TYPE_BY_SERIE_LETTER
 from invoicebot.extract.validate import CHARGE_FIELDS, check_igv_rate, check_totals, sum_amounts
 
 AMOUNT_TRIO = ("total", "base", "igv")
+AMOUNT_STEP = Decimal("0.01")
 CONFIRMED_BY_READER = frozenset({"qr", "xml"})
 
 
@@ -20,6 +21,8 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
     A confidence is never lowered, and ``reading`` itself comes back when nothing is confirmed and no
     ``card_total`` or ``sub_total`` hint was read; both hints are consumed here and never returned. A
     ``sub_total`` stands in for a missing ``base`` only when that makes the amounts add up (D223).
+    After the confirmations, one missing ``base`` or ``igv`` is derived from the other and the ``total``
+    when no charge or discount is read and the pair fits a rate; it is ``inferred`` and never confirmed.
     """
     reading = _with_sub_total_as_base(reading, rates)
     names = [*_confirmed_amounts(reading, rates), *_confirmed_card_total(reading), *_confirmed_tipo(reading)]
@@ -30,7 +33,32 @@ def corroborate(reading: Reading, rates: Sequence[Decimal]) -> Reading:
         field = fields[name]
         if field.confidence < FULL_CONFIDENCE and field.source not in CONFIRMED_BY_READER:
             fields[name] = replace(field, confidence=FULL_CONFIDENCE)
+    fields.update(_derived_trio_member(replace(reading, fields=fields), rates))
     return reading if fields == dict(reading.fields) else replace(reading, fields=fields)
+
+
+def _derived_trio_member(reading: Reading, rates: Sequence[Decimal]) -> dict[str, Field]:
+    """Return the missing ``base`` or ``igv`` as ``total`` minus the other when that is safe (D223)."""
+    total, base, igv = (reading.amount(name) for name in AMOUNT_TRIO)
+    if total is None or total <= 0 or (base is None) == (igv is None):
+        return {}
+    if sum_amounts(reading, CHARGE_FIELDS) or reading.amount("discounts"):
+        return {}
+    if base is None and igv is not None:
+        name, known, derived, pair = "base", "igv", total - igv, (total - igv, igv)
+    elif base is not None:
+        name, known, derived, pair = "igv", "base", total - base, (base, total - base)
+    else:
+        return {}
+    if derived <= 0 or not check_igv_rate(pair[0], pair[1], rates):
+        return {}
+    weakest = _weaker_of(reading.fields["total"], reading.fields[known])
+    return {name: Field(f"{derived.quantize(AMOUNT_STEP)}", weakest.source, weakest.confidence, "inferred")}
+
+
+def _weaker_of(total: Field, other: Field) -> Field:
+    """Return the lower-confidence field; ``total`` on a tie."""
+    return other if other.confidence < total.confidence else total
 
 
 def _with_sub_total_as_base(reading: Reading, rates: Sequence[Decimal]) -> Reading:
