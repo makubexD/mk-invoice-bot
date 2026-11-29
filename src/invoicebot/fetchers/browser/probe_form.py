@@ -28,6 +28,7 @@ from invoicebot.fetchers.browser.probe_protocol import (
     ProbedField,
     ProbeOutcome,
 )
+from invoicebot.net.site import is_approved_host
 from invoicebot.net.taught_url import without_session
 
 #: How many landing pages the probe follows before it gives up (D193).
@@ -175,10 +176,10 @@ async def read_form(page: Page, url: str) -> FormRead:
 
     The taught link is loaded first; a 429 or 5xx answer is ``busy`` and any other
     non-2xx ``technical``. From there the probe follows at most
-    ``MAX_LANDING_CLICKS`` promising links or buttons on the approved host, never
-    typing anything, until :func:`read_page` finds a form. A form with a visible
-    password field is ``login_only``; a page or a link that leaves the approved
-    host is ``other_host``.
+    ``MAX_LANDING_CLICKS`` promising links or buttons on the approved host's site
+    (D221), never typing anything, until :func:`read_page` finds a form. A form with a
+    visible password field is ``login_only``; a page or a link that leaves that site
+    is ``other_host``.
 
     Raises:
         PlaywrightError: a page could not be loaded, read or clicked.
@@ -283,7 +284,7 @@ def _wants_landing(text: str) -> bool:
 
 
 def _link_allowed(candidate: _RawCandidate, approved_host: str) -> bool:
-    """Return whether the control stays on the approved host or needs no address (D193)."""
+    """Return whether the control stays on the approved host's site or needs no address (D193, D221)."""
     raw_href = (candidate.raw_href or "").strip()
     if _is_click_target(raw_href):
         return True
@@ -342,7 +343,7 @@ def approved_host_of(url: str) -> str:
 
 
 def _page_host_outcome(page_url: str, approved_host: str) -> ProbeOutcome | None:
-    """Return ``other_host`` unless the page is https on the approved host (D193)."""
+    """Return ``other_host`` unless the page is https on the approved host's site (D193, D221)."""
     parts = urlsplit(page_url)
     if parts.scheme.lower() != _HTTPS:
         return ProbeOutcome.OTHER_HOST
@@ -350,11 +351,6 @@ def _page_host_outcome(page_url: str, approved_host: str) -> ProbeOutcome | None
     if is_approved_host(host, approved_host):
         return None
     return ProbeOutcome.OTHER_HOST
-
-
-def is_approved_host(host: str, approved_host: str) -> bool:
-    """Return whether *host* is the approved host or a subdomain of it (D193)."""
-    return host == approved_host or host.endswith(f".{approved_host}")
 
 
 def _status_outcome(response: Response | None) -> ProbeOutcome | None:

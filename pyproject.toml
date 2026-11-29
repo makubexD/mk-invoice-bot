@@ -27,6 +27,7 @@ dependencies = [
     "msal==1.39.0",
     "pyjwt[crypto]==2.15.1",
     "pypdfium2==5.14.0",
+    "publicsuffixlist==1.1.2.20261128",
 ]
 
 [project.scripts]

@@ -169,12 +169,16 @@ elif MODE == "outside":
         "size": len(path.read_bytes()),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }])
-elif MODE in ("asked", "asked_host", "asked_outside"):
+elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside"):
     data = b"PNG synthetic captcha"
     target = out_dir.parent if MODE == "asked_outside" else out_dir
     png = target / "captcha.png"
     png.write_bytes(data)
-    action = "https://other.example/go" if MODE == "asked_host" else "https://ask.example/go"
+    actions = {
+        "asked_host": "https://other.example/go",
+        "asked_sibling": "https://api.ask.example/go",
+    }
+    action = actions.get(MODE, "https://ask.example/go")
     print(json.dumps({"reason": "captcha_asked", "files": [], "captcha": {
         "path": str(png),
         "size": len(data),
@@ -635,6 +639,18 @@ async def test_fetch_captcha_action_on_another_host_is_technical(tmp_path: Path)
     assert list(out_dir.iterdir()) == []
 
 
+async def test_d209_d221_fetch_captcha_action_on_a_sibling_host_is_asked(tmp_path: Path) -> None:
+    """D209, D221: a form action on another host of the portal's site is asked, as on the same host."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "asked_sibling").fetch(_invoice(ASK_RUC), out_dir)
+
+    assert result.reason is FetchReason.CAPTCHA_ASKED
+    assert result.challenge is not None
+    assert result.challenge.form == _form().model_copy(update={"action_url": "https://api.ask.example/go"})
+    assert (out_dir / "captcha.png").exists()
+
+
 async def test_fetch_captcha_png_outside_out_dir_is_technical(tmp_path: Path) -> None:
     """D209: a captcha PNG outside out_dir is technical and is not removed."""
     out_dir = tmp_path / OUT_DIR_NAME
@@ -675,6 +691,18 @@ async def test_resume_with_an_action_on_another_host_is_technical(tmp_path: Path
 
     assert result.reason is FetchReason.TECHNICAL
     assert not (tmp_path / "x").exists()
+
+
+async def test_d209_d221_resume_with_an_action_on_a_sibling_host_reaches_the_helper(tmp_path: Path) -> None:
+    """D209, D221: resume accepts a form whose action is on another host of the portal's site."""
+    form = _form().model_copy(update={"action_url": "https://api.ask.example/go"})
+    seen = tmp_path / "x"
+
+    await _fetcher(tmp_path, "echo_resume", extra_args=(str(seen),)).resume(
+        _invoice(ASK_RUC), form, "AB12", tmp_path / OUT_DIR_NAME
+    )
+
+    assert CaptchaForm.model_validate(json.loads(seen.read_text(encoding="utf-8"))["form"]) == form
 
 
 async def test_fetch_without_a_directory_entry_uses_the_learned_portal(tmp_path: Path) -> None:

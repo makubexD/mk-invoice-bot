@@ -311,7 +311,7 @@ async def test_a_redirect_to_another_host_is_other_host(page: Page) -> None:
     await _serve(
         page,
         {
-            "/": _Served(redirect="https://other.example.test/landing"),
+            "/": _Served(redirect="https://elsewhere.test/landing"),
             "/landing": _Served(body="<html><body>other</body></html>"),
         },
         requested,
@@ -320,7 +320,7 @@ async def test_a_redirect_to_another_host_is_other_host(page: Page) -> None:
     found = await read_form(page, _PORTAL)
 
     assert found.outcome is ProbeOutcome.OTHER_HOST
-    assert "https://other.example.test/landing" in requested
+    assert "https://elsewhere.test/landing" in requested
 
 
 @pytest.mark.asyncio(loop_scope="session")
@@ -330,7 +330,7 @@ async def test_a_link_to_another_host_is_not_requested(page: Page) -> None:
     await _serve(
         page,
         {
-            "/": _Served(body='<a href="https://other.example.test/form">Consulta</a>'),
+            "/": _Served(body='<a href="https://elsewhere.test/form">Consulta</a>'),
             "/form": _Served(body=_FORM),
         },
         requested,
@@ -339,7 +339,47 @@ async def test_a_link_to_another_host_is_not_requested(page: Page) -> None:
     found = await read_form(page, _PORTAL)
 
     assert found.outcome is ProbeOutcome.NO_FORM
-    assert not any("other.example.test" in url for url in requested)
+    assert not any("elsewhere.test" in url for url in requested)
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d193_d221_a_redirect_to_a_sibling_host_is_followed(page: Page) -> None:
+    """D193, D221: a redirect to another host of the portal's site is followed and its form read."""
+    requested: list[str] = []
+    await _serve(
+        page,
+        {
+            "/": _Served(redirect="https://pagos.example.test/consulta"),
+            "/consulta": _Served(body=_FORM),
+        },
+        requested,
+    )
+
+    found = await read_form(page, _PORTAL)
+
+    assert found.outcome is None
+    assert found.fields
+    assert "https://pagos.example.test/consulta" in requested
+
+
+@pytest.mark.asyncio(loop_scope="session")
+async def test_d193_d221_a_link_to_a_sibling_host_is_followed(page: Page) -> None:
+    """D193, D221: a "Consulta" link to another host of the portal's site is followed and its form read."""
+    requested: list[str] = []
+    await _serve(
+        page,
+        {
+            "/": _Served(body='<a href="https://pagos.example.test/form">Consulta</a>'),
+            "/form": _Served(body=_FORM),
+        },
+        requested,
+    )
+
+    found = await read_form(page, _PORTAL)
+
+    assert found.outcome is None
+    assert found.fields
+    assert "https://pagos.example.test/form" in requested
 
 
 @pytest.mark.asyncio(loop_scope="session")
