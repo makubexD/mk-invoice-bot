@@ -1,6 +1,6 @@
 # Spike: portal-generic live check (9t8, D219)
 
-Date: 2026-11-28. Plan: `docs/plan-mvp-portal-generic.md`, step 14. A scratchpad script ran the bot's own
+Date: 2026-11-28. Plan: `docs/archive/plan-mvp-portal-generic.md`, step 14. A scratchpad script ran the bot's own
 `PortalProber` (the probe helper, `python -m invoicebot.fetchers.browser.probe`) on each site's URL, then
 `draft_portal` on the report, with the invoice values read from the owner's private samples (never printed, never
 committed). The probe does not read `config/portals/`, so no portal file was in its view. No chat was involved.
