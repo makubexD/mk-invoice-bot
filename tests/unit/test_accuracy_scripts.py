@@ -253,3 +253,46 @@ def test_a_non_iso_expected_date_is_a_named_error_that_echoes_nothing() -> None:
 
     assert "15/01/2020" not in str(excinfo.value)
     assert excinfo.value.__cause__ is None
+
+
+OWN_RUC = "20999999999"
+
+
+def test_as_stored_moves_an_own_issuer_ruc_to_the_buyer() -> None:
+    """D222: an own RUC read as the issuer with no buyer leaves the issuer absent and sets the buyer."""
+    reading = _reading(ruc_emisor=(OWN_RUC, SURE), serie=("F001", SURE))
+
+    stored = accuracy_report.as_stored(reading, None, frozenset({OWN_RUC}))
+
+    assert stored is not None
+    assert stored.value("ruc_emisor") is None
+    assert stored.value("num_doc_adq") == OWN_RUC
+
+
+def test_as_stored_without_own_rucs_keeps_the_issuer() -> None:
+    """D222: with no --own-ruc (an empty set) the reading is stored as before."""
+    reading = _reading(ruc_emisor=(OWN_RUC, SURE), serie=("F001", SURE))
+
+    stored = accuracy_report.as_stored(reading, None, frozenset())
+
+    assert stored is not None
+    assert stored.value("ruc_emisor") == OWN_RUC
+    assert stored.value("num_doc_adq") is None
+
+
+def test_a_wrong_but_sure_field_prints_pass_no() -> None:
+    """D222: one wrong-but-sure field fails the report even when the R-2.9 rates pass."""
+    report = accuracy_report.Report(
+        pairs=1,
+        summary=Summary(qr_rate=1.0, required_rate=1.0),
+        fields=(),
+        revisa=accuracy_report.Revisa(0, 1, 0),
+    )
+
+    assert "pass: no" in accuracy_report.report_lines(report, TODAY)
+
+
+def test_a_bad_own_ruc_is_an_argparse_error(tmp_path: Path) -> None:
+    """D222: an --own-ruc that is not 11 digits exits with an argparse error."""
+    with pytest.raises(SystemExit):
+        accuracy_report.main(["--set", str(tmp_path), "--own-ruc", "123"])
