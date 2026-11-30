@@ -5,7 +5,9 @@ dev only, never imported by `src/`.
 A scenario is a YAML file: ``name`` and a list of ``steps``. Each step has exactly one of ``send`` (a photo
 path, resolved against the scenario file's folder), ``text`` or ``press`` (a button label), and optionally
 ``as_file`` (send only), ``expect`` and ``reject`` (lists of substrings matched case-insensitively against the
-step's replies), ``wait`` and ``idle`` (seconds). The Telegram driver is the sibling ``e2e_telegram.py``.
+step's replies), ``wait`` and ``idle`` (seconds), and ``capture`` (a name to a one-group regex; the first
+match in the replies, case-sensitive unless the regex says ``(?i)``, is kept for the rest of the scenario and
+fills ``{name}`` in a later ``text`` or ``press``). The Telegram driver is the sibling ``e2e_telegram.py``.
 
 Usage: ``uv run python scripts/regress_telegram.py [--reset] [--report-dir DIR] SCENARIO...``. It is run as a
 script, so its folder is on ``sys.path`` for the ``e2e_telegram`` import. Exit 0 when every step passes, 1
@@ -18,11 +20,12 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import re
 import stat
 import sys
 import typing
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -35,7 +38,9 @@ MAX_SCENARIO_BYTES = 64 * 1024
 MAX_SEND_BYTES = 20 * 1024 * 1024
 SEND_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".pdf", ".xml")
 ACTION_KEYS: tuple[e2e_telegram.ActionKind, ...] = typing.get_args(e2e_telegram.ActionKind)
-OPTIONAL_KEYS = ("as_file", "expect", "reject", "wait", "idle")
+OPTIONAL_KEYS = ("as_file", "expect", "reject", "wait", "idle", "capture")
+CAPTURE_NAME = re.compile(r"[a-z_]+")
+PLACEHOLDER = re.compile(rf"\{{({CAPTURE_NAME.pattern})\}}")
 NO_REPLY = "no reply"
 RESET_TEXT = "/reiniciar BORRAR"
 RESET_WAIT_S = 300.0
@@ -58,6 +63,7 @@ class Step:
     action: e2e_telegram.Action
     expect: tuple[str, ...]
     reject: tuple[str, ...]
+    capture: tuple[tuple[str, str], ...] = ()
 
 
 @dataclass(frozen=True)
@@ -78,6 +84,23 @@ def _seconds(raw: object, label: str) -> float:
     if isinstance(raw, bool) or not isinstance(raw, (int, float)) or raw <= 0:
         raise ValueError(f"{label}: must be a positive number")
     return float(raw)
+
+
+def _captures(raw: object, label: str) -> tuple[tuple[str, str], ...]:
+    if not isinstance(raw, Mapping):
+        raise ValueError(f'{label}: "capture" must be a mapping of names to regexes')
+    for name, pattern in raw.items():
+        if not isinstance(name, str) or not CAPTURE_NAME.fullmatch(name):
+            raise ValueError(f'{label}: "capture" names must be lowercase letters and underscores')
+        if not isinstance(pattern, str):
+            raise ValueError(f'{label}: "capture" regexes must be strings')
+        try:
+            groups = re.compile(pattern).groups
+        except re.error:
+            raise ValueError(f'{label}: "capture" regex does not compile') from None
+        if groups != 1:
+            raise ValueError(f'{label}: "capture" regex needs exactly one group')
+    return tuple(raw.items())
 
 
 def _action_key(step: Mapping[str, object], label: str) -> e2e_telegram.ActionKind:
@@ -130,6 +153,7 @@ def _load_step(raw: object, base: Path, number: int) -> Step:
         action=action,
         expect=_strings(raw.get("expect", []), f'{label}: "expect"'),
         reject=_strings(raw.get("reject", []), f'{label}: "reject"'),
+        capture=_captures(raw.get("capture", {}), label),
     )
 
 
@@ -192,6 +216,7 @@ class StepResult:
     step: Step
     replies: tuple[str, ...]
     failures: tuple[str, ...]
+    captured: tuple[tuple[str, str], ...] = ()
 
 
 async def run_reset(perform: Perform) -> list[str]:
@@ -203,12 +228,50 @@ async def run_reset(perform: Perform) -> list[str]:
     return [RESET_FAILURE]
 
 
+def _fill(action: e2e_telegram.Action, captures: Mapping[str, str]) -> e2e_telegram.Action:
+    """Replace ``{name}`` in a text or press value; raise ``KeyError(name)`` for an unknown name."""
+    if action.kind == "send":
+        return action
+    return replace(action, value=PLACEHOLDER.sub(lambda m: captures[m.group(1)], action.value))
+
+
+def _capture(step: Step, replies: Sequence[str]) -> tuple[dict[str, str], list[str]]:
+    joined = "\n".join(replies)
+    found: dict[str, str] = {}
+    failures: list[str] = []
+    for name, pattern in step.capture:
+        match = re.search(pattern, joined)
+        # An optional or alternated group can match without a value: that is not a capture.
+        if match is None or not match.group(1):
+            failures.append(f'capture: "{name}" not found')
+        else:
+            found[name] = match.group(1)
+    return found, failures
+
+
+async def _run_step(perform: Perform, step: Step, captures: dict[str, str]) -> StepResult:
+    """Run one step; its captured values are added to ``captures`` when it passes."""
+    try:
+        action = _fill(step.action, captures)
+    except KeyError as unknown:
+        return StepResult("", 0, step, (), (f'unknown capture "{unknown.args[0]}"',))
+    replies = await perform(action)
+    failures = check(step, replies)
+    found: dict[str, str] = {}
+    if not failures:
+        found, failures = _capture(step, replies or ())
+    if failures:
+        found = {}
+    captures.update(found)
+    return StepResult("", 0, step, tuple(replies or ()), tuple(failures), tuple(found.items()))
+
+
 async def _run_scenario(perform: Perform, scenario: Scenario, results: list[StepResult]) -> None:
+    captures: dict[str, str] = {}
     for number, step in enumerate(scenario.steps, 1):
-        replies = await perform(step.action)
-        failures = check(step, replies)
-        results.append(StepResult(scenario.name, number, step, tuple(replies or ()), tuple(failures)))
-        if failures:
+        result = replace(await _run_step(perform, step, captures), scenario=scenario.name, number=number)
+        results.append(result)
+        if result.failures:
             break
 
 
@@ -226,6 +289,7 @@ def _format_result(result: StepResult) -> list[str]:
     verdict = "FAIL" if result.failures else "PASS"
     lines = [f"### {result.number}. {verdict}: {result.step.action.kind} `{result.step.action.value}`", ""]
     lines += [f"- {failure}" for failure in result.failures]
+    lines += [f"- captured: {name} = {value}" for name, value in result.captured]
     lines += ["", "```", *result.replies, "```", ""]
     return lines
 

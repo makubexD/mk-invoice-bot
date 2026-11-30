@@ -448,6 +448,16 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
   `expect` and `reject` (substrings that must or must not be in the step's replies, case ignored), and `wait`/`idle`
   in seconds (defaults 60 and 10, as in section 16). A photo path is relative to the scenario file. See
   `scripts/regress/example.yaml`.
+- **Captures (D231).** A step may add `capture: {<name>: <regex with one group>}`. When the step passes, the first
+  match in its replies is kept for the rest of that scenario, and `{<name>}` in a later `text` or `press` is replaced
+  by it. No match fails the step. An unknown name fails the later step before anything is sent. The report lists
+  each captured value under its step.
+
+  ```yaml
+  - send: factura.jpg
+    capture: {id: "#(\\d+)"}
+  - text: /estado {id}
+  ```
 - **Where they live.** Real scenarios hold real replies and photo paths, so they stay outside the repo in
   `~/.config/invoicebot-e2e/scenarios/`. Each run writes `~/.local/state/invoicebot-e2e/regress/<UTC time>.md` (mode
   0600) with every reply of every step; `--report-dir` picks another folder.

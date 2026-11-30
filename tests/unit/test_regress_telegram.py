@@ -373,3 +373,105 @@ def test_example_scenario_loads() -> None:
     scenario = regress.read_scenario(ROOT / "scripts" / "regress" / "example.yaml")
     assert scenario.name == "help"
     assert [step.action.kind for step in scenario.steps] == ["text"]
+
+
+# --- capture (D231) ---
+
+
+def _capture_scenario(name: str, later: str = "/estado {id}") -> regress.Scenario:
+    first = regress.Step(e2e.Action("text", "foto"), (), (), (("id", r"#(\d+)"),))
+    return regress.Scenario(name, (first, regress.Step(e2e.Action("text", later), (), ())))
+
+
+async def test_capture_value_fills_later_step() -> None:
+    """D231: a captured value replaces {id} in a later text."""
+    perform, calls = _scripted({"foto": ["Recibido el comprobante #77."]})
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [_capture_scenario("A")], results)
+    assert [c.value for c in calls] == ["foto", "/estado 77"]
+    assert results[0].captured == (("id", "77"),)
+    assert not any(r.failures for r in results)
+
+
+async def test_capture_no_match_fails_step_and_stops() -> None:
+    """D231: a regex with no match fails the step and the scenario stops."""
+    perform, calls = _scripted({"foto": ["sin numero"]})
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [_capture_scenario("A")], results)
+    assert len(results) == 1
+    assert results[0].failures == ('capture: "id" not found',)
+    assert [c.value for c in calls] == ["foto"]
+
+
+@pytest.mark.parametrize("pattern", [r"(?:#(\d+))?", r"ok|#(\d+)"])
+async def test_capture_empty_group_counts_as_not_found(pattern: str) -> None:
+    """D231: a match whose group holds no value fails the step instead of crashing the run."""
+    first = regress.Step(e2e.Action("text", "foto"), (), (), (("id", pattern),))
+    later = regress.Step(e2e.Action("text", "/estado {id}"), (), ())
+    perform, calls = _scripted({"foto": ["ok, sin numero"]})
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [regress.Scenario("A", (first, later))], results)
+    assert results[0].failures == ('capture: "id" not found',)
+    assert [c.value for c in calls] == ["foto"]
+
+
+async def test_capture_partial_failure_keeps_nothing() -> None:
+    """D231: when one of a step's captures fails, none of its values is kept or reported."""
+    captures = (("id", r"#(\d+)"), ("serie", r"(F\d{3})"))
+    step = regress.Step(e2e.Action("text", "foto"), (), (), captures)
+    perform, _ = _scripted({"foto": ["#77"]})
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [regress.Scenario("A", (step,))], results)
+    assert results[0].failures == ('capture: "serie" not found',)
+    assert results[0].captured == ()
+
+
+async def test_capture_unknown_name_fails_without_sending() -> None:
+    """D231: an unknown {name} fails the step and perform is not called for it."""
+    perform, calls = _scripted({"foto": ["#77"]})
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [_capture_scenario("A", "/estado {nope}")], results)
+    assert results[1].failures == ('unknown capture "nope"',)
+    assert [c.value for c in calls] == ["foto"]
+
+
+async def test_capture_does_not_cross_scenarios() -> None:
+    """D231: a capture from scenario A is unknown in scenario B."""
+    perform, _ = _scripted({"foto": ["#77"]})
+    only_use = regress.Scenario("B", (regress.Step(e2e.Action("text", "/estado {id}"), (), ()),))
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [_capture_scenario("A"), only_use], results)
+    assert results[-1].scenario == "B"
+    assert results[-1].failures == ('unknown capture "id"',)
+
+
+@pytest.mark.parametrize(
+    "capture",
+    [
+        {"id": r"#\d+"},
+        {"id": r"#(\d+)(x)"},
+        {"id": "#(\\d+"},
+        {"Id": r"#(\d+)"},
+        {"id1": r"#(\d+)"},
+        {"id": 5},
+        ["id"],
+    ],
+)
+def test_load_scenario_bad_capture_names_step_and_key(tmp_path: Path, capture: object) -> None:
+    """D231: a bad capture names the step and "capture"."""
+    data = {"name": "n", "steps": [{"text": "a"}, {"text": "b", "capture": capture}]}
+    with pytest.raises(ValueError, match='step 2: "capture"'):
+        regress.load_scenario(data, tmp_path)
+
+
+def test_load_scenario_capture_loads(tmp_path: Path) -> None:
+    """D231: a valid capture is kept on the step."""
+    data = {"name": "n", "steps": [{"text": "a", "capture": {"inv_id": r"#(\d+)"}}]}
+    assert regress.load_scenario(data, tmp_path).steps[0].capture == (("inv_id", r"#(\d+)"),)
+
+
+def test_format_report_lists_captured_value() -> None:
+    """D231: the report shows each captured name and value under its step."""
+    step = regress.Step(e2e.Action("text", "foto"), (), (), (("id", r"#(\d+)"),))
+    result = regress.StepResult("A", 1, step, ("#77",), (), (("id", "77"),))
+    assert "id = 77" in regress.format_report([result], None)
