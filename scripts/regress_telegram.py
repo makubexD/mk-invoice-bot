@@ -6,8 +6,8 @@ A scenario is a YAML file: ``name`` and a list of ``steps``. Each step has exact
 path, resolved against the scenario file's folder), ``text`` or ``press`` (a button label), and optionally
 ``as_file`` (send only), ``expect`` and ``reject`` (lists of substrings matched case-insensitively against the
 step's replies), ``wait`` and ``idle`` (seconds), and ``capture`` (a name to a one-group regex; the first
-match in the replies is kept for the rest of the scenario and fills ``{name}`` in a later ``text`` or
-``press``). The Telegram driver is the sibling ``e2e_telegram.py``.
+match in the replies, case-sensitive unless the regex says ``(?i)``, is kept for the rest of the scenario and
+fills ``{name}`` in a later ``text`` or ``press``). The Telegram driver is the sibling ``e2e_telegram.py``.
 
 Usage: ``uv run python scripts/regress_telegram.py [--reset] [--report-dir DIR] SCENARIO...``. It is run as a
 script, so its folder is on ``sys.path`` for the ``e2e_telegram`` import. Exit 0 when every step passes, 1
@@ -40,7 +40,7 @@ SEND_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".pdf", ".xml")
 ACTION_KEYS: tuple[e2e_telegram.ActionKind, ...] = typing.get_args(e2e_telegram.ActionKind)
 OPTIONAL_KEYS = ("as_file", "expect", "reject", "wait", "idle", "capture")
 CAPTURE_NAME = re.compile(r"[a-z_]+")
-PLACEHOLDER = re.compile(r"\{([a-z_]+)\}")
+PLACEHOLDER = re.compile(rf"\{{({CAPTURE_NAME.pattern})\}}")
 NO_REPLY = "no reply"
 RESET_TEXT = "/reiniciar BORRAR"
 RESET_WAIT_S = 300.0
@@ -241,7 +241,8 @@ def _capture(step: Step, replies: Sequence[str]) -> tuple[dict[str, str], list[s
     failures: list[str] = []
     for name, pattern in step.capture:
         match = re.search(pattern, joined)
-        if match is None:
+        # An optional or alternated group can match without a value: that is not a capture.
+        if match is None or not match.group(1):
             failures.append(f'capture: "{name}" not found')
         else:
             found[name] = match.group(1)
@@ -259,6 +260,8 @@ async def _run_step(perform: Perform, step: Step, captures: dict[str, str]) -> S
     found: dict[str, str] = {}
     if not failures:
         found, failures = _capture(step, replies or ())
+    if failures:
+        found = {}
     captures.update(found)
     return StepResult("", 0, step, tuple(replies or ()), tuple(failures), tuple(found.items()))
 
