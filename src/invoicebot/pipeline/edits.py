@@ -15,7 +15,7 @@ from __future__ import annotations
 import re
 from collections.abc import Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
-from datetime import date
+from datetime import date, timedelta
 from types import MappingProxyType
 from typing import Any
 
@@ -34,6 +34,7 @@ from invoicebot.pipeline.overrides import (
 )
 from invoicebot.pipeline.questions import unreadable_buttons
 from invoicebot.pipeline.unreadable import ALIASES, RULE_UNREADABLE, unreadable_text
+from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import (
     EDIT_INVALID,
@@ -47,6 +48,7 @@ from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
     get_state_rule,
+    get_waiting,
     load_reading,
     save_reading,
     set_state,
@@ -233,10 +235,13 @@ async def apply_fields(
     The state rules are those of :func:`apply_edits`. Outside ``EXTRACT_FAILED``, fields that
     all equal the stored reading's values are only confirmed: they are saved with source
     ``user``, the pin is cleared and ``BR-E09_ok`` is sent; answers, state and jobs stay.
+    A parked invoice then asks its stored question again, so the chat does not end on the
+    confirmation (D226).
     """
-    state = await _editable_state(conn, msg, invoice_id)
-    if state is None:
+    editable = await _editable_state(conn, msg, invoice_id)
+    if editable is None:
         return invoice_id
+    state, parked_rule = editable
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
     await save_reading(conn, invoice_id, reading)
@@ -244,6 +249,10 @@ async def apply_fields(
         await clear_editing(conn, invoice_id)
         text = MESSAGES[RULE_FIELD_CONFIRMED].format(fields_desc=fields_desc(list(fields)))
         await _reply(conn, msg, invoice_id, text, rule_id=RULE_FIELD_CONFIRMED)
+        if parked_rule is not None:
+            await outbox.requeue_last(
+                conn, invoice_id, parked_rule, timedelta(0), channel=msg.channel, to=msg.profile_id
+            )
         return invoice_id
     await _drop_stale_answers(conn, invoice_id, fields)
     if state == EXTRACT_FAILED and reading.missing_required():
@@ -263,17 +272,25 @@ async def apply_fields(
     return invoice_id
 
 
-async def _editable_state(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> str | None:
-    """Return the invoice's state after unparking, or None after replying ``EDIT_LATE`` (D94, D97)."""
+async def _editable_state(
+    conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int
+) -> tuple[str, str | None] | None:
+    """Return ``(state, parked rule id)`` after unparking, or None after replying ``EDIT_LATE`` (D94, D97).
+
+    The rule id is the question the invoice was parked on, None when it was not parked (D226).
+    """
     state = await _state_of(conn, invoice_id)
+    parked_rule = None
     if state == PENDING_USER:
+        waiting = await get_waiting(conn, invoice_id)
+        parked_rule = None if waiting is None else waiting[1]
         await unpark(conn, invoice_id)
         state = await _state_of(conn, invoice_id)
     if state not in EDITABLE:
         text = EDIT_LATE.format(id=invoice_id, state_desc=state_desc(state))
         await _reply(conn, msg, invoice_id, text)
         return None
-    return state
+    return state, parked_rule
 
 
 async def _state_of(conn: AsyncConnection[Any], invoice_id: int) -> str:

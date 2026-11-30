@@ -24,6 +24,7 @@ from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_p
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.rules.messages_es import (
@@ -1215,6 +1216,75 @@ async def test_value_press_on_a_parked_invoice_confirms_the_stored_value(
     assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
     assert reading is not None
     assert reading.fields["total"].source == "user"
+
+
+async def _store_question(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, rule_id: str
+) -> None:
+    """Store a sent question for the invoice, addressed elsewhere so a test's texts see only new rows."""
+    async with pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", _profile()), "question", invoice_id=invoice_id, rule_id=rule_id
+        )
+
+
+async def _confirm_parked(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int, msg: InboundMessage
+) -> tuple[tuple[str, str | None], list[str | None]]:
+    """Handle msg, returning the invoice's ``(state, rule)`` and the rule ids queued for the profile."""
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+    return invoice, [rule_id for rule_id, _ in texts]
+
+
+async def test_value_press_on_a_parked_invoice_asks_the_stored_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: confirming the stored value on a parked invoice sends BR-E09_ok, then BR-R04 again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "value", profile_id, choice=0, menu=3)
+    )
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert rules == ["BR-E09_ok", "BR-R04"]
+
+
+async def test_typed_stored_value_on_a_parked_invoice_asks_the_stored_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a typed value equal to the stored one on a parked invoice sends BR-E09_ok, then BR-R04 again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(db_pool, profile_id, invoice_id, _text(profile_id, "10.00"))
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert rules == ["BR-E09_ok", "BR-R04"]
+
+
+async def test_changed_value_on_a_parked_invoice_does_not_ask_the_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a changed value routes again and queues no copy of the stored question."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00", "12.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "value", profile_id, choice=1, menu=3)
+    )
+
+    assert invoice[0] == ROUTING
+    assert "BR-R04" not in rules
 
 
 async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(
