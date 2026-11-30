@@ -116,12 +116,16 @@ def flow_question(
     return MESSAGES[RULE_ASK].format(buyer_desc=buyer), buttons
 
 
-def buyer_question(invoice_id: int, reading: Reading, flow: Flow) -> tuple[str, list[Button]]:
-    """Return BR-R04's question and its [Sí] / [Cambiar] / [Cancelar] buttons."""
+def buyer_question(invoice_id: int, reading: Reading, flow: Flow, menu: int) -> tuple[str, list[Button]]:
+    """Return BR-R04's question and its [Sí] / [Cambiar] / [Cancelar] buttons.
+
+    [Sí] and [Cambiar] carry menu number ``menu``, so a press on an older ask is told apart
+    and never confirms a buyer number this question did not show (D220, D226).
+    """
     text = MESSAGES[RULE_BUYER].format(num_doc_adq=reading.value("num_doc_adq") or "", flow=flow)
     buttons = [
-        Button(id=button_id(invoice_id, YES_ACTION), title=BUTTON_YES),
-        Button(id=button_id(invoice_id, CHANGE_ACTION), title=BUTTON_CHANGE),
+        Button(id=button_id(invoice_id, YES_ACTION, 0, menu), title=BUTTON_YES),
+        Button(id=button_id(invoice_id, CHANGE_ACTION, 0, menu), title=BUTTON_CHANGE),
         Button(id=button_id(invoice_id, CANCEL_ACTION), title=BUTTON_CANCEL),
     ]
     return text, buttons

@@ -76,12 +76,20 @@ def test_buyer_question_offers_yes_change_and_cancel() -> None:
     """BR-R04: a doubtful buyer gets [Sí], [Cambiar] and [Cancelar]."""
     flow = _flow("Trabajo", ["01"])
 
-    text, buttons = buyer_question(7, _reading(), flow)
+    text, buttons = buyer_question(7, _reading(), flow, 3)
 
-    assert [button.id for button in buttons] == ["7:yes", "7:change", "7:cancel"]
     assert [button.title for button in buttons] == ["Sí", "Cambiar", "Cancelar"]
     assert "20000000002" in text
     assert "Trabajo" in text
+
+
+def test_buyer_question_buttons_carry_the_menu_number() -> None:
+    """D226: BR-R04's [Sí] and [Cambiar] carry the question's menu number; [Cancelar] does not."""
+    flow = _flow("Trabajo", ["01"])
+
+    _, buttons = buyer_question(7, _reading(), flow, 3)
+
+    assert [button.id for button in buttons] == ["7:yes:0:3", "7:change:0:3", "7:cancel"]
 
 
 def test_brand_question_offers_one_brand_button_per_comercio_then_cancel() -> None:
