@@ -6,6 +6,7 @@ widen it, so a changed config file never moves the credentials off SUNAT.
 
 from __future__ import annotations
 
+import re
 from urllib.parse import urlsplit
 
 #: The SOL fetcher's name and the name of its secrets view (R-5.7, R-9.10).
@@ -24,6 +25,32 @@ def is_sunat_host(host: str) -> bool:
     """True when ``host`` is SUNAT's domain or one of its subdomains, in any case (R-5.2, D189)."""
     host = host.lower()
     return host == SUNAT_DOMAIN or host.endswith(f".{SUNAT_DOMAIN}")
+
+
+#: The name a SUNAT look-alike host carries as one of its parts (R-5.2, D227).
+_SUNAT_NAME = "sunat"
+#: The misreads folded, in this order, before a host part is compared to ``sunat`` (D227).
+_SUNAT_FOLDS = (("5", "s"), ("v", "u"), ("4", "a"), ("7", "t"))
+#: The characters a host is split on into the parts that are compared (D227).
+_HOST_PART_PATTERN = re.compile(r"[.-]")
+
+
+def looks_like_sunat_host(host: str) -> bool:
+    """True when ``host`` is SUNAT's or one of its dot or hyphen parts folds to ``sunat`` (R-5.2, D227).
+
+    ``sunat.gob.pe.evil.com``, ``5unat.gob.pe`` and ``e-sunat.com`` look like SUNAT and are never
+    offered or taught as a portal; ``misunat.pe`` keeps ``sunat`` inside a longer part and passes.
+    """
+    return is_sunat_host(host) or any(
+        _folded(part) == _SUNAT_NAME for part in _HOST_PART_PATTERN.split(host.lower())
+    )
+
+
+def _folded(part: str) -> str:
+    """Return ``part`` with each of :data:`_SUNAT_FOLDS` applied in order (D227)."""
+    for old, new in _SUNAT_FOLDS:
+        part = part.replace(old, new)
+    return part
 
 
 def is_sunat_origin(url: str) -> bool:

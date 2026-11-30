@@ -189,6 +189,47 @@ def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -
     assert message.text == ""
 
 
+def _document_attachments(index: ProfileIndex, **document: Any) -> list[Attachment]:
+    """Return the attachments of a captioned message carrying a document with the given fields."""
+    body = {"file_id": "document3", "file_size": 2048, **document}
+    return _only(_parse(_update(_message(document=body, caption="hola")), index)).attachments
+
+
+def test_octet_stream_xml_name_is_kept_as_xml(index: ProfileIndex) -> None:
+    """R-1.4, D227: an octet-stream document named .XML becomes an xml attachment."""
+    attachments = _document_attachments(index, mime_type="application/octet-stream", file_name="factura.XML")
+
+    assert attachments == [Attachment(kind="xml", media_ref="document3", mime="application/xml", size=2048)]
+
+
+def test_octet_stream_other_name_has_no_attachment(index: ProfileIndex) -> None:
+    """R-1.4, D227: an octet-stream .jpg is not kept and the text stays."""
+    document = {"file_id": "document3", "mime_type": "application/octet-stream", "file_name": "foto.jpg"}
+    message = _only(_parse(_update(_message(document=document, caption="hola")), index))
+
+    assert message.attachments == []
+    assert message.text == "hola"
+
+
+def test_octet_stream_without_name_has_no_attachment(index: ProfileIndex) -> None:
+    """R-1.4, D227: an octet-stream document with no file name is not kept."""
+    assert _document_attachments(index, mime_type="application/octet-stream") == []
+
+
+def test_text_xml_mime_decides_over_the_name(index: ProfileIndex) -> None:
+    """R-1.4, D227: text/xml stays xml whatever the file name says."""
+    attachments = _document_attachments(index, mime_type="text/xml", file_name="factura.txt")
+
+    assert [(a.kind, a.mime) for a in attachments] == [("xml", "text/xml")]
+
+
+def test_pdf_mime_decides_over_an_xml_name(index: ProfileIndex) -> None:
+    """R-1.4, D227: application/pdf named .xml stays pdf."""
+    attachments = _document_attachments(index, mime_type="application/pdf", file_name="factura.xml")
+
+    assert [a.kind for a in attachments] == ["pdf"]
+
+
 def test_photo_caption_is_the_text(index: ProfileIndex) -> None:
     """R-1.7: a photo's caption becomes the message text."""
     photo = [{"file_id": "photo1", "file_size": 1024}]

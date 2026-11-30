@@ -12,7 +12,7 @@ from collections.abc import Iterator
 from difflib import SequenceMatcher
 
 from invoicebot.extract.fields import is_printed_host, is_printed_url
-from invoicebot.sunat_origins import is_sunat_host
+from invoicebot.sunat_origins import looks_like_sunat_host
 
 #: How close (0..1) a garbled scheme must be to ``https`` or ``http`` to be dropped (D192).
 SCHEME_MATCH_MIN_RATIO = 0.6
@@ -75,7 +75,7 @@ def candidate_urls(text: str, issuer_name: str | None, known_hosts: frozenset[st
     """
     host_part, path_part = _host_and_path(text)
     host = _repair_host_read(host_part)
-    if is_sunat_host(host):
+    if looks_like_sunat_host(host):
         return ()
     paths = _candidate_paths(path_part, issuer_name)
     return _accepted_urls(_candidate_pairs(host_part, host, paths, known_hosts))
@@ -269,6 +269,6 @@ def _is_portal_url(host: str, url: str) -> bool:
     return (
         is_printed_host(host)
         and last_label in ACCEPTED_TLDS
-        and not is_sunat_host(host)
+        and not looks_like_sunat_host(host)
         and is_printed_url(url)
     )

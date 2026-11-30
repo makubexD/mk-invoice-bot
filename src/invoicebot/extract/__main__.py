@@ -48,7 +48,7 @@ from invoicebot.config.models import Ocr
 from invoicebot.extract.corroborate import corroborate
 from invoicebot.extract.fields import FULL_CONFIDENCE, REQUIRED, Reading, reading_to_json
 from invoicebot.extract.image import ImageUnreadable, crop_receipt, load_gray
-from invoicebot.extract.merge import best_of_reads, merge
+from invoicebot.extract.merge import best_of_reads, merge, qr_corroborated
 from invoicebot.extract.ocr import OcrText, binarize, deskew, preprocess, read_text
 from invoicebot.extract.ocr_parse import parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
@@ -252,9 +252,13 @@ def _missing_count(ocr: Reading | None, qr: Reading | None) -> int:
     return len(merge(ocr, qr).missing_required())
 
 
-def _trusted_qr_names(qr: Reading | None) -> frozenset[str]:
-    """Return the names of the QR fields that decide their value, those not flagged inferred (D217)."""
-    if qr is None:
+def _trusted_qr_names(qr: Reading | None, ocr: Reading) -> frozenset[str]:
+    """Return the names of the QR fields that decide their value for ``ocr`` (D217, D227).
+
+    Those are the QR fields not flagged inferred, and none when ``ocr`` contradicts the QR, since
+    ``merge`` then keeps the OCR values and another read may still give the right one.
+    """
+    if qr is None or not qr_corroborated(ocr, qr):
         return frozenset()
     return frozenset(name for name, field in qr.fields.items() if field.flag != "inferred")
 
@@ -267,7 +271,7 @@ def _doubtful_count(reading: Reading | None, qr: Reading | None, threshold: floa
     """
     if reading is None:
         return 0
-    qr_names = _trusted_qr_names(qr)
+    qr_names = _trusted_qr_names(qr, reading)
     return sum(
         1
         for name in REQUIRED
@@ -419,7 +423,7 @@ def _filled(best: Reading | None, reads: list[Reading], qr: Reading | None) -> R
     """
     if best is None:
         return None
-    return best_of_reads(best, [read for read in reads if read is not best], _trusted_qr_names(qr))
+    return best_of_reads(best, [read for read in reads if read is not best], _trusted_qr_names(qr, best))
 
 
 def _with_url_strip(

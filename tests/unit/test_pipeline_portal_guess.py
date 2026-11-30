@@ -179,8 +179,8 @@ def test_candidate_urls_returns_nothing_for_an_unreadable_or_sunat_strip(text: s
 
 def test_candidate_urls_never_offers_a_close_known_sunat_host() -> None:
     """BR-F14, D192: a known SUNAT host close to the read one is not a candidate."""
-    urls = candidate_urls("https://e-consulta.sunat.gob.com/x", None, frozenset({"e-consulta.sunat.gob.pe"}))
-    assert urls[0] == "https://e-consulta.sunat.gob.com/x"
+    urls = candidate_urls("https://e-consulta.sunnt.gob.com/x", None, frozenset({"e-consulta.sunat.gob.pe"}))
+    assert urls[0] == "https://e-consulta.sunnt.gob.com/x"
     assert "https://e-consulta.sunat.gob.pe/x" not in urls
 
 
@@ -190,3 +190,29 @@ def test_candidate_urls_leaves_the_path_alone_when_the_issuer_does_not_match_it(
         "https://portal.example.pe/Otro",
         "https://portal.example.pe/otro",
     )
+
+
+@pytest.mark.parametrize(
+    "strip",
+    [
+        "sunat.gob.pe.evil.com/x",
+        "SUNAT.GOB.PE.EVIL.COM/x",
+        "5unat.gob.pe/x",
+        "www.sunat.gob.pe/x",
+    ],
+)
+def test_candidate_urls_never_offers_a_sunat_look_alike_host(strip: str) -> None:
+    """R-5.2, D227: a host with a label that folds to sunat gives no candidate."""
+    assert candidate_urls(strip, None, EMPTY_HOSTS) == ()
+
+
+def test_candidate_urls_offers_a_label_that_only_contains_sunat() -> None:
+    """R-5.2, D227: ``sunat`` inside a longer label is not a look-alike."""
+    assert candidate_urls("misunat.pe/x", None, EMPTY_HOSTS) != ()
+
+
+def test_candidate_urls_offers_no_label_that_folds_to_sunat_for_an_ordinary_host() -> None:
+    """R-5.2, D227: an ordinary host is offered and none of its candidates is a look-alike."""
+    urls = candidate_urls("tienda.pe/x", None, EMPTY_HOSTS)
+    assert urls != ()
+    assert all("sunat" not in url and "5unat" not in url for url in urls)

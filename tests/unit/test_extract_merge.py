@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.fields import FULL_CONFIDENCE, ISSUER_NAME, Field, Flag, Reading
 from invoicebot.extract.merge import best_of_reads, merge
 from invoicebot.extract.qr_payload import parse_qr_payload
 
@@ -105,14 +105,15 @@ def test_merge_ocr_without_anchors_takes_the_qr_serie_and_numero() -> None:
     assert merged.fields["base"] == _ocr_field("135.94")
 
 
-def test_merge_one_agreeing_anchor_outweighs_a_disagreeing_one() -> None:
-    """D210, D211: RUC agrees and total disagrees, so the QR wins the total and the `serie`."""
+def test_merge_a_lone_agreeing_ruc_does_not_outweigh_a_disagreeing_total() -> None:
+    """D210, D211, D227: RUC agrees, total does not: the OCR total and `serie` stay, conflict."""
     ocr = {"ruc_emisor": _ocr_field("20000000001"), "total": _ocr_field("16.41"), "serie": _ocr_field("2026")}
     qr = {"ruc_emisor": _qr_field("20000000001"), "total": _qr_field("160.41"), "serie": _qr_field("F001")}
 
     merged = merge(_reading(ocr), _reading(qr))
 
-    assert (merged.fields["total"], merged.fields["serie"]) == (_qr_field("160.41"), _qr_field("F001"))
+    assert merged.fields["total"] == _ocr_field("16.41", flag="conflict")
+    assert merged.fields["serie"] == _ocr_field("2026", flag="conflict")
 
 
 def test_merge_with_a_url_only_qr_keeps_the_ocr_reading() -> None:
@@ -216,6 +217,76 @@ def test_merge_confirms_an_inferred_qr_tipo() -> None:
     )
 
     assert merged.fields["tipo"] == Field(value="01", source="ocr", confidence=FULL_CONFIDENCE, flag=None)
+
+
+def test_merge_crossed_ocr_ruc_roles_take_the_qr_roles() -> None:
+    """R-2.6, D227: OCR issuer A and buyer B against QR issuer B and buyer A swap, so both are confirmed."""
+    ocr = {"ruc_emisor": _ocr_field("20000000001"), "num_doc_adq": _ocr_field("20000000002")}
+    qr = {"ruc_emisor": _qr_field("20000000002"), "num_doc_adq": _qr_field("20000000001")}
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    confirmed = {"source": "ocr", "confidence": FULL_CONFIDENCE, "flag": None}
+    assert merged.fields["ruc_emisor"] == Field(value="20000000002", **confirmed)
+    assert merged.fields["num_doc_adq"] == Field(value="20000000001", **confirmed)
+
+
+def test_merge_crossed_ocr_ruc_roles_drop_the_issuer_name_hint() -> None:
+    """R-2.6, D227: the name read beside the crossed issuer RUC was the buyer's, so it is dropped."""
+    ocr = {
+        "ruc_emisor": _ocr_field("20000000001"),
+        "num_doc_adq": _ocr_field("20000000002"),
+        ISSUER_NAME: _ocr_field("COMPRADOR SAC"),
+    }
+    qr = {"ruc_emisor": _qr_field("20000000002"), "num_doc_adq": _qr_field("20000000001")}
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    assert ISSUER_NAME not in merged.fields
+
+
+def test_merge_only_one_crossed_ruc_takes_the_qr_values() -> None:
+    """R-2.6, D227: OCR A/B against QR B/C is not a crossing, so the QR's `B` and `C` win as before."""
+    ocr = {
+        "ruc_emisor": _ocr_field("20000000001"),
+        "num_doc_adq": _ocr_field("20000000002"),
+        "total": _ocr_field("12.50"),
+    }
+    qr = {
+        "ruc_emisor": _qr_field("20000000002"),
+        "num_doc_adq": _qr_field("20000000003"),
+        "total": _qr_field("12.5"),
+    }
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    assert merged.fields["ruc_emisor"] == _qr_field("20000000002")
+    assert merged.fields["num_doc_adq"] == _qr_field("20000000003")
+
+
+def test_merge_ruc_roles_without_a_qr_buyer_are_not_swapped() -> None:
+    """R-2.6, D227: OCR A/B against a QR issuer B with no buyer: no swap, the OCR buyer stays `B`."""
+    ocr = {
+        "ruc_emisor": _ocr_field("20000000001"),
+        "num_doc_adq": _ocr_field("20000000002"),
+        "total": _ocr_field("12.50"),
+    }
+    qr = {"ruc_emisor": _qr_field("20000000002"), "total": _qr_field("12.5")}
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    assert merged.fields["ruc_emisor"] == _qr_field("20000000002")
+    assert merged.fields["num_doc_adq"] == _ocr_field("20000000002")
+
+
+def test_merge_ruc_roles_without_an_ocr_buyer_are_not_swapped() -> None:
+    """R-2.6, D227: an OCR with no buyer against QR B/A is not swapped, the buyer is the QR's `A`."""
+    ocr = {"ruc_emisor": _ocr_field("20000000001")}
+    qr = {"ruc_emisor": _qr_field("20000000002"), "num_doc_adq": _qr_field("20000000001")}
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    assert merged.fields["num_doc_adq"] == _qr_field("20000000001")
 
 
 BUYER_RUC = "20000000010"
@@ -686,3 +757,121 @@ def test_merge_inferred_pipe_payload_tipo_does_not_win_a_disagreement() -> None:
     assert merged.fields["tipo"] == Field(
         value="03", source="ocr", confidence=OCR_CONFIDENCE, flag="conflict"
     )
+
+
+def _numbered(serie: str, tipo: str | None = None, confidence: float = OCR_CONFIDENCE) -> Reading:
+    """Return a reading with `serie` and `numero` 12 at ``confidence`` and, when given, a `tipo` at 0.9."""
+    fields = {"serie": _ocr_field(serie, confidence), "numero": _ocr_field("12", confidence)}
+    if tipo is not None:
+        fields["tipo"] = _ocr_field(tipo, 0.9)
+    return _reading(fields)
+
+
+def test_best_of_reads_tipo_from_a_read_with_another_serie_is_not_taken() -> None:
+    """R-2.6, D200, D227: kept `F001` has no `tipo`; a `B001` read's `03` is not taken."""
+    result = best_of_reads(_numbered("F001"), [_numbered("B001", "03")])
+
+    assert "tipo" not in result.fields
+
+
+def test_best_of_reads_tipo_from_a_read_with_the_same_serie_is_taken() -> None:
+    """R-2.6, D200, D227: kept `F001` has no `tipo`; another `F001` read's `01` is taken."""
+    result = best_of_reads(_numbered("F001"), [_numbered("F001", "01")])
+
+    assert result.fields["tipo"] == _ocr_field("01", 0.9)
+
+
+def test_best_of_reads_tipo_from_a_read_without_serie_is_not_taken() -> None:
+    """R-2.6, D200, D227: kept has `F001`; a read with `tipo` 03 and no `serie` gives none."""
+    result = best_of_reads(_numbered("F001"), [_reading({"tipo": _ocr_field("03", 0.9)})])
+
+    assert "tipo" not in result.fields
+
+
+def test_best_of_reads_tipo_is_taken_with_the_pair_when_kept_has_none() -> None:
+    """R-2.6, D200, D227: kept has no `serie`; the other's `B001`/12 and `tipo` 03 are taken."""
+    result = best_of_reads(_reading({}), [_numbered("B001", "03")])
+
+    assert (result.fields["serie"].value, result.fields["tipo"].value) == ("B001", "03")
+
+
+def test_best_of_reads_tipo_follows_a_pair_taken_from_the_other_read() -> None:
+    """R-2.6, D200, D227: the better `B001`/12 pair is taken, so its `tipo` 03 is too."""
+    result = best_of_reads(_numbered("F001", confidence=0.5), [_numbered("B001", "03", 0.9)])
+
+    assert (result.fields["serie"].value, result.fields["tipo"].value) == ("B001", "03")
+
+
+def test_best_of_reads_tipo_stays_kept_and_conflicts_with_another_serie_read() -> None:
+    """R-2.6, D200, D227: kept `tipo` 01 stays against a `B001` read's 03, flagged conflict (D216)."""
+    kept = _numbered("F001", confidence=0.5)
+    kept = _reading({**kept.fields, "tipo": _ocr_field("01", 0.5)})
+
+    result = best_of_reads(kept, [_numbered("B001", "03", 0.4)])
+
+    assert result.fields["tipo"] == _ocr_field("01", 0.5, flag="conflict")
+
+
+def _serie_conflict(ocr: dict[str, Field], qr: dict[str, Field]) -> Field:
+    """Return the merged `serie` when the OCR reads `2026` and the QR `F001`, beside the given anchors."""
+    merged = merge(
+        _reading({**ocr, "serie": _ocr_field("2026")}), _reading({**qr, "serie": _qr_field("F001")})
+    )
+    return merged.fields["serie"]
+
+
+_RUC_AGREES = ({"ruc_emisor": _ocr_field("20000000001")}, {"ruc_emisor": _qr_field("20000000001")})
+
+
+def test_merge_agreeing_ruc_with_total_and_date_disagreeing_keeps_the_ocr_serie() -> None:
+    """R-2.6, D210, D227: only the RUC agrees; total and date differ, so the OCR `serie` is a conflict."""
+    ocr = {**_RUC_AGREES[0], "total": _ocr_field("16.41"), "fecha_emision": _ocr_field("2026-11-01")}
+    qr = {**_RUC_AGREES[1], "total": _qr_field("160.41"), "fecha_emision": _qr_field("2026-11-02")}
+
+    assert _serie_conflict(ocr, qr) == _ocr_field("2026", flag="conflict")
+
+
+def test_merge_agreeing_ruc_with_total_disagreeing_and_no_qr_date_keeps_the_ocr_serie() -> None:
+    """R-2.6, D210, D227: only the RUC agrees, total differs and the QR has no date: OCR `serie`, conflict."""
+    ocr = {**_RUC_AGREES[0], "total": _ocr_field("16.41"), "fecha_emision": _ocr_field("2026-11-01")}
+    qr = {**_RUC_AGREES[1], "total": _qr_field("160.41")}
+
+    assert _serie_conflict(ocr, qr) == _ocr_field("2026", flag="conflict")
+
+
+def test_merge_agreeing_ruc_and_total_take_the_qr_serie() -> None:
+    """R-2.6, D210, D227: RUC and total agree, so the QR `serie` wins."""
+    ocr = {**_RUC_AGREES[0], "total": _ocr_field("12.50")}
+    qr = {**_RUC_AGREES[1], "total": _qr_field("12.5")}
+
+    assert _serie_conflict(ocr, qr) == _qr_field("F001")
+
+
+def test_merge_only_the_ruc_shared_takes_the_qr_serie() -> None:
+    """R-2.6, D210, D227: the QR has no total or date, so the agreeing RUC alone lets its `serie` win."""
+    ocr = {**_RUC_AGREES[0], "total": _ocr_field("12.50")}
+
+    assert _serie_conflict(ocr, _RUC_AGREES[1]) == _qr_field("F001")
+
+
+def test_merge_agreeing_ruc_with_an_inferred_qr_total_takes_the_qr_serie() -> None:
+    """R-2.6, D210, D227: the QR total is inferred, so only the RUC is shared and the QR `serie` wins."""
+    ocr = {**_RUC_AGREES[0], "total": _ocr_field("16.41")}
+    qr = {**_RUC_AGREES[1], "total": _qr_field("160.41", "inferred")}
+
+    assert _serie_conflict(ocr, qr) == _qr_field("F001")
+
+
+def test_merge_differing_ruc_with_an_agreeing_date_takes_the_qr_serie() -> None:
+    """R-2.6, D210, D227: the RUC differs but the date agrees, so the date decides and the QR `serie` wins."""
+    ocr = {"ruc_emisor": _ocr_field("20000000001"), "fecha_emision": _ocr_field("2026-11-01")}
+    qr = {"ruc_emisor": _qr_field("20000000002"), "fecha_emision": _qr_field("2026-11-01")}
+
+    assert _serie_conflict(ocr, qr) == _qr_field("F001")
+
+
+def test_best_of_reads_tipo_is_not_filtered_by_the_kept_serie_when_the_qr_gives_the_serie() -> None:
+    """R-2.6, D200, D227: the QR decides `serie`, so a read's `tipo` is not checked against kept's `B001`."""
+    result = best_of_reads(_numbered("B001"), [_numbered("F001", "01")], frozenset({"serie", "numero"}))
+
+    assert result.value("tipo") == "01"

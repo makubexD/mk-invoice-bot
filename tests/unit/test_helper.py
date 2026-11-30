@@ -766,12 +766,29 @@ def test_retries_total_the_inferred_qr_disagrees_on_is_retried_and_the_better_re
 
 
 def test_retries_total_the_trusted_qr_gives_runs_no_candidate_read() -> None:
-    """D217: a QR total that is not inferred decides the field, so a doubtful OCR total triggers no retry."""
+    """D217, D227: a QR total that is not inferred, on a QR whose date matches, decides total: no retry."""
+    qr = _qr_total(1.0, None)
+    qr_fields = {**qr.fields, "fecha_emision": Field(value="x", source="qr", confidence=1.0)}
     candidate = _ocr_with_total(QR_TOTAL, 0.95)
 
-    calls, _kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _qr_total(1.0, None), candidate)
+    calls, _kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _reading_with(qr_fields), candidate)
 
     assert calls == 0
+
+
+def test_retries_total_a_qr_matched_only_by_ruc_disagrees_on_is_retried_and_the_better_read_wins() -> None:
+    """D227: a QR agreeing only on the RUC does not decide total, so it is retried and replaced."""
+    qr_fields = {
+        "ruc_emisor": Field(value=SYNTHETIC_RUC, source="qr", confidence=1.0),
+        "total": Field(value=QR_TOTAL, source="qr", confidence=1.0),
+    }
+    candidate = _ocr_with_total(QR_TOTAL, 0.95)
+
+    calls, kept = _run_retries(_ocr_with_total(OCR_TOTAL, DOUBTFUL), _reading_with(qr_fields), candidate)
+
+    assert calls >= 1
+    assert kept is not None
+    assert kept.fields["total"].value == QR_TOTAL
 
 
 def test_retries_amounts_a_trusted_qr_total_confirms_run_no_candidate_read() -> None:

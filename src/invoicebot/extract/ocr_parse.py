@@ -35,7 +35,7 @@ from invoicebot.extract.qr_payload import (
     parse_date,
 )
 from invoicebot.extract.validate import check_serie, is_valid_ruc
-from invoicebot.sunat_origins import is_sunat_host
+from invoicebot.sunat_origins import looks_like_sunat_host
 
 WORD_SEPARATOR = " "
 LINE_SEPARATOR = "\n"
@@ -133,7 +133,7 @@ def _read_printed_url(searched: str) -> str | None:
         host = match.group("host").lower().rstrip(".")
         if not is_printed_host(host):
             continue
-        if is_sunat_host(host):
+        if looks_like_sunat_host(host):
             continue
         url = f"{HTTPS_SCHEME}{host}{path.rstrip(TRAILING_URL_PUNCTUATION)}"
         if len(url) > MAX_PRINTED_URL_CHARS:
