@@ -424,24 +424,32 @@ async def test_unpark_restores_the_waiting_state_and_rule(
     assert row == ("CONFIRMING", "BR-R03", None, None)
 
 
-@pytest.mark.parametrize(
-    ("state", "rule_id"),
-    [("CONFIRMING", "BR-R03"), ("PENDING_USER", "BR-S08")],
-)
-async def test_unpark_is_false_when_it_cannot_resume_the_invoice(
+async def test_unpark_is_false_when_the_invoice_is_not_parked(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-    state: str,
-    rule_id: str,
 ) -> None:
-    """D94: unpark leaves an invoice that is not parked, or has no waiting state, as it was."""
+    """D94: unpark leaves an invoice that is not parked as it was."""
     async with db_pool.connection() as conn:
         invoice_id = await create_invoice(conn, "yo", CHANNEL)
-        await set_state(conn, invoice_id, state, rule_id=rule_id)
+        await set_state(conn, invoice_id, "CONFIRMING", rule_id="BR-R03")
         unparked = await unpark(conn, invoice_id)
         stored = await get_state(conn, invoice_id)
 
     assert unparked is False
-    assert stored == (state, "yo")
+    assert stored == ("CONFIRMING", "yo")
+
+
+async def test_unpark_raises_on_a_parked_row_without_a_waiting_state(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a PENDING_USER row with no waiting state is a broken invariant; unpark raises."""
+    async with db_pool.connection() as conn:
+        invoice_id = await create_invoice(conn, "yo", CHANNEL)
+        await set_state(conn, invoice_id, "PENDING_USER", rule_id="BR-S08")
+        with pytest.raises(RuntimeError, match="parked without a waiting state"):
+            await unpark(conn, invoice_id)
+        stored = await get_state(conn, invoice_id)
+
+    assert stored == ("PENDING_USER", "yo")
 
 
 async def test_add_file_stores_sha256_and_size(
