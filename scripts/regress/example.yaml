@@ -15,6 +15,10 @@ steps:
   #  - send: ../../../private-samples/factura-1.jpg
   #    as_file: true
   #    expect: ["Recibido"]
+  #    capture: {id: "#(\\d+)"}   # keeps the invoice number for later steps (D231)
+  # A later step uses a captured value as {name}.
+  #  - text: /estado {id}
+  #    expect: ["Recibido"]
   # A button step presses a label on the newest bot message that has it.
   #  - press: Confirmar
   #    expect: ["Listo"]
