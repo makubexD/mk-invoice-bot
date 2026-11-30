@@ -47,6 +47,11 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K18 | `/admin` opens the screen "Admin" with "Personas", "Permisos" and "Salir". "Personas" lists the active people with their areas. "Permisos" lists people (at most 9 rows plus "Más"). Picking a person shows "Dar <área>" for each area they lack and "Quitar <área>" for each one they hold, as a list. Each change is audited and confirmed with an `AD-` text. |
 | R-K19 | (E1b) Invite: the admin gives a name and areas. On Telegram the bot answers with a one-time link, `t.me/<bot>?start=inv-<code>`, valid for 24 hours. On WhatsApp the admin types the number. The sender check accepts a database person exactly like a config profile. An unused invite expires. A used or expired code is answered once with `K-003` and otherwise ignored. |
 | R-K20 | (E1b) "Dejar a alguien a cargo": whose work, to whom, and until which date. Until then the covering person gets the other person's areas and records, but never `admin` and never Facturas. Both are told, and the grant ends by itself the day after the date. |
+| R-K21 | (E1b) A database person never reaches capture. The front door claims every message from one: a module command, button or open focus runs as usual; anything else gets `K-005` with their commands, or `K-006` when they have none. |
+| R-K22 | (E1b) An invite grants business areas only (`ventas`, `compras`, `embarques`), at least one. `admin` is given only from "Permisos", so a forwarded link can never make an admin. A WhatsApp number must be digits with country code (8 to 15 digits) and must not belong to anyone already in the bot. |
+| R-K23 | (E1b) The admin can end a cover early from the covering person's "Permisos" screen. A cover never changes the covering person's own grants, and "Quitar <área>" removes only their own grant. |
+| R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
+| R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a config profile's preferred channel, a database person's only channel. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -59,7 +64,14 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
 | `k_audit` | `id` identity, `at`, `actor_profile_id`, `module`, `action`, `subject`, `detail` jsonb |
 | `k_focus` | `profile_id` primary key, `module`, `step`, `state` jsonb, `last_activity_at` |
 
-- E1b adds `k_invites` (code hash, name, areas, channel, expires_at, used_at) in its own migration.
+- E1b adds migration 0024 (expand-only):
+  - `k_people` gains `telegram_user_id` bigint and `whatsapp` text, both nullable and unique, set only for
+    database people (config people keep their ids in `config.yaml`).
+  - Sequence `k_person_seq` numbers database people: `p-1`, `p-2`, ….
+  - `k_invites`: `code_hash` text primary key (SHA-256 hex of the code; the code itself is never stored),
+    `display_name`, `areas` text[] (CHECK: non-empty, business areas only), `created_by`, `created_at`, `expires_at`,
+    `used_at` nullable, `used_by` nullable, `refused_at` nullable (when `K-003` was sent, so it is sent once).
+    Telegram only: a WhatsApp invite creates the person at once (E-D010).
 - When at least one module is enabled, config profiles are mirrored into `k_people` at startup: missing ones are
   inserted, removed ones are marked inactive, and nothing is deleted.
 - No foreign key points to bot tables.
@@ -80,6 +92,40 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
 | AD-006 | Listo: {name} ya no tiene {area}. |
 | AD-007 | El administrador siempre tiene todas las áreas. |
 
+E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is empty or one line per active cover:
+`\nA cargo de {name} hasta el {date}.` Dates are shown `dd/mm`; area lists are joined "Ventas, Compras y Embarques".
+
+| Id | Text |
+| --- | --- |
+| K-005 | Aquí puedes usar: {commands}. |
+| K-006 | Aún no tienes áreas. Pide acceso al administrador. |
+| K-007 | Hola, {name}. Ya puedes usar el bot: {commands}. |
+| AD-008 | ¿Cómo se llama la persona? |
+| AD-009 | ¿Qué áreas tendrá {name}? Toca cada una y luego "Listo". |
+| AD-010 | Elige al menos un área. |
+| AD-011 | ¿Por dónde usará el bot {name}? |
+| AD-012 | Envía este enlace a {name}. Sirve una vez y vence en 24 h:\n{link} |
+| AD-013 | ¿Cuál es el WhatsApp de {name}? Escríbelo con código de país, por ejemplo 51987654321. |
+| AD-014 | Ese número no sirve. Escribe solo dígitos, con código de país. |
+| AD-015 | Ese número ya está en el bot. |
+| AD-016 | Listo: {name} ya puede escribir al bot desde {number}. |
+| AD-017 | {name} ya está en el bot. |
+| AD-018 | ¿Qué quieres hacer con los permisos? |
+| AD-019 | ¿El trabajo de quién? |
+| AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
+| AD-021 | ¿Hasta qué fecha? Escríbela así: 15/12. |
+| AD-022 | Esa fecha no sirve. Escribe una desde hoy y dentro de 6 meses, así: 15/12. |
+| AD-023 | {holder} verá y llevará {areas} de {name} hasta el {date}. No podrá cambiar permisos ni verá Facturas. |
+| AD-024 | {name} no tiene áreas que dejar a cargo. |
+| AD-025 | Listo: {holder} queda a cargo hasta el {date}. |
+| AD-026 | El administrador te dejó a cargo de {areas} de {name} hasta el {date}. |
+| AD-027 | {holder} queda a cargo de tu trabajo hasta el {date}. |
+| AD-028 | Listo: terminó el encargo de {holder}. |
+| AD-029 | Terminó tu encargo del trabajo de {name}. |
+
+E1b button and row titles: "Invitar", "Telegram", "WhatsApp", "{área}" or "✓ {área}" (toggles), "Listo", "Ver permisos",
+"Dejar a cargo", "Confirmar", "Cambiar", "Terminar encargo".
+
 Button and row titles: "Personas", "Permisos", "Salir", "Más", "Dar {área}", "Quitar {área}", and the person's
 name cut to 20 characters.
 
@@ -95,3 +141,9 @@ name cut to 20 characters.
 | E-D006 | Console and rehearse call `handle_inbound` directly, so they bypass the front door. Module rehearsal gets its own entry when the first business module needs one. |
 | E-D007 | A module's time is `msg.received_at` (Telegram sets it from `message.date`), so tests control time through the payload and no clock is frozen. |
 | E-D008 | Button prefixes fully match `[a-z]{2,10}_`, `k_` is reserved for the kernel, and no prefix starts another. This keeps them clear of capture's ids (`/`, digits, `t`, `u`, `p`). Module command names have no slash, like capture's `COMMANDS`, and are matched against the first word, lower-cased, without its `/`. |
+| E-D009 | (E1b) Database senders are resolved from an in-memory snapshot of `k_people` (`DbSenders`), loaded at startup and updated in the same process right after a commit that adds a person. The parsers stay synchronous and DB-free: `ProfileIndex` takes an optional fallback lookup, and a config profile always wins. This holds because the bot runs one worker (`deploy/Dockerfile`, `--workers 1`); a unit test pins that flag so a second worker cannot silently miss new people. |
+| E-D010 | (E1b) Only Telegram uses invite codes. On WhatsApp the number is the identity, so the person is created as soon as the admin types it. The bot does not write to them first: outside the 24-hour window it would need an approved template. The admin tells them. |
+| E-D011 | (E1b) An unknown Telegram sender is still ignored (P6), except for exactly `/start inv-<code>` with a code of 8 characters from the invite alphabet. The parser turns that into an `InviteStart` (sender id, code, external id, time) and stores nothing else. An unknown or malformed code gets no answer, so codes cannot be probed. A used or expired one gets `K-003` once, sent straight through the Telegram client because the sender has no profile for an outbox row (an exception to E-D002). |
+| E-D012 | (E1b) Codes: 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (`secrets.choice`, about 40 bits), stored as SHA-256 hex, 24-hour expiry, one use. The link's bot name is `telegram_bot_username` in `config/erp.yaml`; without it, "Telegram" is not offered in the invite. |
+| E-D013 | (E1b) A cover is one `k_grants` row per area with `covers_profile_id` set and `ends_at` at 00:00 local time (`cfg.owner.timezone`) the day after the chosen date, so `granted_areas` already ends it. Ending early sets `ends_at` to now; rows are never deleted, so the audit trail keeps them. Seeing the covered person's records arrives with the first module that has records, through `covers_of`. |
+| E-D014 | (E1b) Menú republishing happens after commit, through a `MenuRefresher` the Telegram wiring builds with its client. A handler only asks for it (`ctx.refresh_menu(profile_id)`); it never holds the client. |

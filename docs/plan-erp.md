@@ -39,7 +39,7 @@ plan of at most 20 steps. Each ends live with the capture regression suite green
 | --- | --- | --- | --- |
 | E0 `erp-sigil` | coordinator | A lean sigil set chosen by cost (PRs #84, #85): 10 path-scoped Python rules, `py-code-reviewer`, `py-security-auditor`, `py-generate-tests`, `py-add-package`, two hooks; the same set, settings and a CLAUDE.md in `mk-sunat-api` | — |
 | E1a `erp-mvp0-seam` | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
-| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Plan written while E1a runs | E1a |
+| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Plan: `docs/plan-erp-mvp0-people.md` | E1a |
 | S1 (other repo) | `mk-sunat-api` session | Downloads by key, SIRE registers, RUC and anexo lookup, exchange rate | Runs now |
 | E2 `erp-sunat-port` | `sunat` | MVP 1, this repo's side: the SUNAT port, "fetch by key" in capture, RUC/anexo lookup used by the catalog, generic jobs | E1b, S1 contract |
 | E3 `erp-catalog` | `catalog` | MVP 2a: suppliers with branches and contacts, customers, categories, products and units, price history, admin screens, initial load with sanitization | E1b (RUC lookup through a fake until E2 lands) |
