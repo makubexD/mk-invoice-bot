@@ -1,0 +1,176 @@
+"""Integration tests for running a claimed message (R-K7, R-K8, R-K10, R-K12, R-K14)."""
+
+import logging
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime, timedelta
+from itertools import count
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg.pq import TransactionStatus
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.channels.base import InboundMessage, SenderRole
+from invoicebot.kernel import store
+from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.texts import Catalog, merge
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
+PERSON = "p-front-door"
+GREETING = "AD-901"
+_external_ids = count(1)
+
+
+class RecordingHandler:
+    """A module handler that records each call and can reply, write an audit row or raise."""
+
+    def __init__(self, *, reply: str | None = None, fail: bool = False) -> None:
+        self.calls: list[str] = []
+        self._reply = reply
+        self._fail = fail
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        self.calls.append(msg.text)
+        await ctx.audit("touch", ctx.person, {})
+        if self._reply is not None:
+            await ctx.reply(self._reply)
+        if self._fail:
+            raise RuntimeError("module bug")
+
+
+def _module(name: str, area: str, prefix: str, handler: RecordingHandler) -> Module:
+    catalog = Catalog(prefix.upper().replace("_", "-"), {})
+    return Module(name, area, name.title(), (MenuEntry(name, name.title()),), prefix, handler, catalog)
+
+
+def _front_door(*modules: Module) -> FrontDoor:
+    registry = Registry.build(modules, frozenset({"pendientes"}))
+    texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
+    return FrontDoor(registry, timedelta(minutes=120), texts)
+
+
+def _msg(text: str, role: SenderRole = "owner", *, external_id: str | None = None) -> InboundMessage:
+    return InboundMessage(
+        channel="telegram",
+        external_id=external_id or f"fd-{next(_external_ids)}",
+        profile_id=PERSON,
+        sender_role=role,
+        text=text,
+        received_at=NOW,
+    )
+
+
+async def _outbox(conn: AsyncConnection[Any]) -> list[dict[str, Any]]:
+    cur = await conn.execute('SELECT payload_json FROM outbox WHERE "to" = %s ORDER BY id', (PERSON,))
+    return [row[0] for row in await cur.fetchall()]
+
+
+async def _count(conn: AsyncConnection[Any], query: str) -> int:
+    cur = await conn.execute(query, (PERSON,))
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start each test with no kernel rows and no outbox or messages for the test person."""
+    async with db_pool.connection() as conn:
+        for table in ("k_grants", "k_audit", "k_focus"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - table names are the constants above
+        await conn.execute('DELETE FROM outbox WHERE "to" = %s', (PERSON,))
+        await conn.execute("DELETE FROM messages WHERE profile_id = %s", (PERSON,))
+    yield
+
+
+async def test_same_external_id_runs_the_handler_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K7 a redelivered claimed message is acknowledged and does nothing."""
+    handler = RecordingHandler()
+    door = _front_door(_module("admin", "admin", "ad_", handler))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/admin", external_id="fd-dup"))
+        assert await door(conn, _msg("/admin", external_id="fd-dup"))
+
+    assert handler.calls == ["/admin"]
+
+
+async def test_sender_without_the_area_gets_k002(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-K12 a person who lacks the area gets K-002 and the handler is not called."""
+    handler = RecordingHandler()
+    door = _front_door(_module("ventas", "ventas", "ve_", handler))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/ventas", "sender"))
+        payloads = await _outbox(conn)
+
+    assert handler.calls == []
+    assert [p["rule_id"] for p in payloads] == ["K-002"]
+    assert payloads[0]["text"] == "Ventas\nNo tienes acceso a Ventas."
+
+
+async def test_failing_handler_rolls_back_and_sends_k001(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K14 a raising handler rolls back, keeps the inbound row, sends K-001 and logs module and step."""
+    door = _front_door(_module("admin", "admin", "ad_", RecordingHandler(fail=True)))
+    async with db_pool.connection() as conn:
+        await store.set_focus(conn, PERSON, "admin", "pick", {}, NOW)
+        await conn.commit()
+        with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.front_door"):
+            assert await door(conn, _msg("hola"))
+        payloads = await _outbox(conn)
+        audits = await _count(conn, "SELECT count(*) FROM k_audit WHERE actor_profile_id = %s")
+        inbound = await _count(conn, "SELECT count(*) FROM messages WHERE profile_id = %s")
+
+    assert [p["rule_id"] for p in payloads] == ["K-001"]
+    assert audits == 0
+    assert inbound == 1
+    [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.front_door"]
+    assert (record.erp_module, record.step) == ("admin", "pick")
+
+
+async def test_reply_carries_the_text_id_under_the_area_heading(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K10 a module reply starts with its area heading and its rule_id is the text id."""
+    door = _front_door(_module("admin", "admin", "ad_", RecordingHandler(reply=GREETING)))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/admin"))
+        payloads = await _outbox(conn)
+
+    assert [p["rule_id"] for p in payloads] == [GREETING]
+    assert payloads[0]["text"].startswith("Admin\n")
+
+
+async def test_another_modules_command_moves_the_focus(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K8 a command from another module than the focused one moves the focus to it."""
+    door = _front_door(
+        _module("admin", "admin", "ad_", RecordingHandler()),
+        _module("ventas", "ventas", "ve_", RecordingHandler()),
+    )
+    async with db_pool.connection() as conn:
+        await store.set_focus(conn, PERSON, "admin", "pick", {}, NOW)
+        await conn.commit()
+        assert await door(conn, _msg("/ventas"))
+        focus = await store.get_focus(conn, PERSON)
+
+    assert focus is not None
+    assert focus.module == "ventas"
+
+
+async def test_pass_leaves_the_connection_idle(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-K6 an unclaimed message passes with the connection idle, as E-D001 needs for capture."""
+    door = _front_door(_module("admin", "admin", "ad_", RecordingHandler()))
+    async with db_pool.connection() as conn:
+        claimed = await door(conn, _msg("hola"))
+
+        assert claimed is False
+        assert conn.info.transaction_status == TransactionStatus.IDLE

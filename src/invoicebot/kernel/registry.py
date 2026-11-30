@@ -131,8 +131,9 @@ def command_word(text: str) -> str | None:
 class Registry:
     """The validated modules, indexed by name, command and button prefix."""
 
-    def __init__(self, modules: tuple[Module, ...]) -> None:
+    def __init__(self, modules: tuple[Module, ...], bot_commands: frozenset[str]) -> None:
         self.modules = modules
+        self.bot_commands = bot_commands
         self._by_name = {m.name: m for m in modules}
         self._by_command = {c.name: m for m in modules for c in m.commands}
 
@@ -143,7 +144,7 @@ class Registry:
         _check_identity(built)
         _check_prefixes(built)
         _check_commands(built, bot_commands)
-        return cls(built)
+        return cls(built, bot_commands)
 
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""

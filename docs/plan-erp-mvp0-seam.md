@@ -3,6 +3,7 @@
 Roadmap: `docs/plan-erp.md`. Spec: `specs/erp/mvp0/spec.md` (requirements R-K1–R-K18, decisions E-D001–E-D008).
 
 Lane setup:
+
 - Worktree `~/WorkspaceMaku/Development/invoice-bot-wt/mvp0`, branch `erp/mvp0`.
 - In that shell: `export TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_mvp0_test`.
 - Never touch the live bot, its database, its token or a deploy script.
@@ -11,12 +12,14 @@ This phase lets the bot host ERP areas next to capture and gives the admin `/adm
 Capture behaves exactly as before (R-K1). Every module stays off unless `config/erp.yaml` enables it.
 
 The capture session is changing these files on `feat/t3-fixes`. Read them, never edit them:
+
 - `pipeline/{commands,fetch,intake,questions,route,teach}.py`
 - `queue/outbox.py`
 - `rules/*`
 - `specs/05-open-questions.md`, `specs/06-business-rules.md`
 
 Shapes several steps share. They are defined in the step named, and later steps use them as written here:
+
 - `Module(name, area, title, commands, button_prefix, handle, catalog)`: frozen dataclass, defined in Step 5.
   `commands` is a tuple of `MenuEntry(name, description)`, and names have no slash.
 - `ModuleContext`: defined in Step 5 and built by the kernel in Step 10. Fields:
@@ -30,7 +33,8 @@ Shapes several steps share. They are defined in the step named, and later steps 
   - `async set_focus(step, state)`
   - `async close_focus()`
   - `async audit(action, subject, detail)`
-- `FrontDoor(registry, erp_config, owner_profile, admin_profiles)`: built by `_erp_wiring` (Step 13). Its call is
+- `FrontDoor(registry, focus_timeout, texts)` (texts = `merge(registry.catalogs())`; the role comes from
+  `msg.sender_role`, and the registry keeps `bot_commands`): built by `_erp_wiring` (Step 13). Its call is
   `await front_door(conn, msg) -> bool`, True when claimed.
 
 ## Step 1: Constitution amendment, packages and architecture nodes `[inline: spec wording]`
@@ -56,6 +60,7 @@ Test: `uv run pytest -q tests/unit/test_docs.py`
 Files: `.importlinter`.
 
 Exact edits:
+
 1. `zero-consumer`: add `invoicebot.kernel` and `invoicebot.modules` to `source_modules`.
 2. `leaf-packages`: add `invoicebot.kernel` and `invoicebot.modules` to `forbidden_modules`.
 3. `heavy-in-helper-only` and `browser-in-helper-only`: add `invoicebot.kernel` and `invoicebot.modules` to
@@ -77,6 +82,7 @@ Files: `tests/unit/test_migrations_single_head.py` (new).
 The test uses Alembic itself: `Config("alembic.ini")`, then `ScriptDirectory.from_config(cfg).get_heads()`.
 
 Test cases:
+
 - docstring `R-K4`: the repo's migrations have exactly one head, and the failure message lists the heads;
 - a temporary script directory holding two revisions that both point to `None` → `get_heads()` returns 2 (proves
   the check can fail).
@@ -98,6 +104,7 @@ Files: `src/invoicebot/kernel/texts.py` (new), `src/invoicebot/kernel/texts_es.p
 2. `texts_es.py`: `KERNEL = Catalog("K-", {...})` with K-001–K-004 worded exactly as in `specs/erp/mvp0/spec.md` §4.
 
 Test cases:
+
 - `KERNEL.text("K-002", area="Ventas")` → `No tienes acceso a Ventas.`;
 - merging two catalogs with distinct ids → every id is present;
 - the same id in two catalogs → `ValueError` naming the id;
@@ -117,10 +124,11 @@ Files: `src/invoicebot/kernel/registry.py` (new), `tests/unit/test_kernel_regist
    - `MenuEntry(name: str, description: str)`;
    - `Focus(module: str, step: str, state: dict[str, Any], last_activity_at: datetime)`;
    - `Module(name: str, area: str, title: str, commands: tuple[MenuEntry, ...], button_prefix: str, handle: Handler,
-     catalog: Catalog)`.
+catalog: Catalog)`.
 
    `Handler` is a `Protocol`: `async __call__(ctx: ModuleContext, msg: InboundMessage) -> None`. `ModuleContext` is a
    `Protocol` with the members listed at the top of this plan.
+
 3. `Registry.build(modules, bot_commands: frozenset[str]) -> Registry` validates the modules and indexes them by name,
    command and prefix:
    - `by_command(text) -> Module | None`: takes the first word, lower-cases it, strips a leading `/` and an
@@ -133,6 +141,7 @@ Files: `src/invoicebot/kernel/registry.py` (new), `tests/unit/test_kernel_regist
    are unique; areas must be in `AREAS`; command names are unique and absent from `bot_commands`.
 
 Test cases. Each invalid case raises `ValueError` whose message names the culprit:
+
 - two modules named `admin` → error;
 - area `finanzas` → error;
 - each of the prefixes `` (empty), `/x_`, `1x_`, `p`, `t1`, `x_` (one letter), `k_` → error;
@@ -170,6 +179,7 @@ Files: `src/invoicebot/kernel/store.py` (new), `tests/integration/test_kernel_st
 Repo store pattern: plain SQL on the caller's `AsyncConnection[Any]`, never committing, with time passed in.
 
 Functions:
+
 - `sync_config_people(conn, people: Mapping[str, str], now)` (profile id → display name);
 - `list_people(conn) -> list[Person]` (active only, ordered by name; `Person(profile_id, display_name)`);
 - `grant(conn, profile_id, area, by, now)` (an upsert on the primary key with `covers_profile_id = ''`);
@@ -183,6 +193,7 @@ Functions:
 - `close_focus(conn, profile_id)`.
 
 Test cases:
+
 - syncing `{"a": "Ana", "b": "Beto"}` → two active rows; syncing `{"a": "Ana"}` → `b` is inactive and still there;
   syncing both again → `b` is active;
 - granting `ventas` twice → one row; revoking → no row; revoking when there is no grant → no error;
@@ -200,11 +211,13 @@ Files: `src/invoicebot/kernel/access.py` (new), `tests/unit/test_kernel_access.p
 `channels.profiles.sender_role()` returns.
 
 Functions:
+
 - `areas_for(role, granted: frozenset[str]) -> frozenset[str]`: `owner` and `admin` get every area in `AREAS`;
   `sender` gets `granted`;
 - `may_revoke(target_role, area) -> bool`: false only when `area == "admin"` and the target is `owner` or `admin`.
 
 Test cases:
+
 - `owner` with no grants → all four areas; `admin` with no grants → all four;
 - `sender` with `{"ventas"}` → `{"ventas"}`; `sender` with no grants → empty;
 - `may_revoke("owner", "admin")` → False; `may_revoke("admin", "admin")` → False;
@@ -218,11 +231,13 @@ Files: `src/invoicebot/kernel/front_door.py` (new), `tests/unit/test_kernel_fron
 
 A pure function, `decide(msg: InboundMessage, registry, focus: Focus | None, timeout: timedelta, bot_commands:
 frozenset[str]) -> Decision`, with "now" taken as `msg.received_at`. `Decision` is one of:
+
 - `Pass()`;
 - `PassAndCloseFocus()`;
 - `Claim(module: Module, reason: Literal["command", "button", "focus"])`.
 
 Rules, applied in this order (R-K6, R-K8):
+
 1. A button press: `Claim(module, "button")` when `registry.by_button` finds a module, else `Pass()`. A focus never
    claims a press.
 2. The first word of the text is a module command → `Claim(module, "command")`.
@@ -234,6 +249,7 @@ Rules, applied in this order (R-K6, R-K8):
 5. Anything else → `Pass()`.
 
 Test cases (timeout 120 minutes, admin module with prefix `ad_` and command `admin`):
+
 - `/admin`, no focus → `Claim(admin, "command")`;
 - button `ad_people` → `Claim(admin, "button")`;
 - button `12:confirm` with focus open → `Pass`;
@@ -267,9 +283,10 @@ Files: `src/invoicebot/kernel/front_door.py`, `src/invoicebot/kernel/context.py`
      7. touch the focus's `last_activity_at`.
 2. `context.py`: the concrete `ModuleContext`. `reply` builds the text from the merged catalogs, prefixes the area
    heading (R-K10) and calls `pipeline.outgoing.queue_message(conn, Addressee(msg.channel, person), text,
-   rule_id=text_id, buttons=…)`.
+rule_id=text_id, buttons=…)`.
 
 Test cases. Each uses a fake module whose handler is a list-recording callable:
+
 - the same external id claimed twice → the handler ran once;
 - a `sender` without the area → `K-002`, handler not called;
 - a handler that raises → `K-001` queued, the inbound row stored, no handler write kept, and a log record with the
@@ -290,6 +307,7 @@ Files: `src/invoicebot/api/intake_route.py`, `tests/integration/test_intake_rout
    go on to the next message.
 
 Test cases:
+
 - no front door → the existing tests run unchanged and pass;
 - a front door that claims → `handle_inbound` is not called for that message;
 - a front door that passes → `handle_inbound` is called once.
@@ -312,6 +330,7 @@ Files: `src/invoicebot/kernel/config.py` (new), `config/erp.example.yaml` (new),
    message and exits 1.
 
 Test cases:
+
 - missing file → `enabled == ()` and timeout 120;
 - the example → `("admin",)`;
 - `focus_timeout_minutes: 0` → `ValidationError`;
@@ -338,6 +357,7 @@ Files: `src/invoicebot/app.py`, `src/invoicebot/kernel/wiring.py` (new), `src/in
    `IntakeDeps.front_door`.
 
 Test cases:
+
 - no `erp.yaml` → `None`, and `k_people` is empty;
 - `enabled: [nope]` → `None`, with an error log naming `nope`;
 - an invalid YAML value → `None`, with an error log;
@@ -378,6 +398,7 @@ Test: `uv run pytest -q tests/unit/test_kernel_texts.py`
 Files: `src/invoicebot/kernel/menu.py` (new), `tests/integration/test_kernel_menu.py` (new).
 
 Functions:
+
 - `module_entries(registry, areas: frozenset[str]) -> list[tuple[str, str]]`: the `(name, description)` of every
   command whose module's area is in `areas`, in registry order;
 - `async def menu_extras(conn, registry, roles: Mapping[str, SenderRole], now) -> dict[str, list[tuple[str, str]]]`:
@@ -385,6 +406,7 @@ Functions:
   with no entries are left out.
 
 Test cases, using a registry with a fake module in area `ventas` (command `ventas`) and the admin module:
+
 - `module_entries(registry, {"admin"})` → `[("admin", "Personas y permisos")]`;
 - `module_entries(registry, frozenset())` → `[]`;
 - `menu_extras` with owner `o` and sender `s`, where `s` was granted `ventas` → `o` has both entries and `s` only
@@ -398,7 +420,7 @@ Test: `uv run pytest -q tests/integration/test_kernel_menu.py`
 Files: `src/invoicebot/channels/telegram/setup.py`, `src/invoicebot/cli.py`, `tests/unit/test_telegram_setup.py`.
 
 1. `publish_menus(client, profiles, user_entries, admin_entries, extra: Mapping[str, Sequence[tuple[str, str]]] =
-   {})` (use `MappingProxyType({})` or `None` to avoid a mutable default). A profile with a `telegram_user_id`
+{})` (use `MappingProxyType({})` or `None` to avoid a mutable default). A profile with a `telegram_user_id`
    gets a chat menu when it is an admin or has `extra` entries. Its entries are, in order, its base entries
    (`admin_entries` for an admin, otherwise `user_entries`) followed by `extra.get(profile_id, [])`. The return
    value lists `"default"`, then each profile that got a chat menu.
@@ -409,6 +431,7 @@ Files: `src/invoicebot/channels/telegram/setup.py`, `src/invoicebot/cli.py`, `te
    - Otherwise `extra` is empty and the output is identical to today.
 
 Test cases, in `test_telegram_setup.py`:
+
 - no `extra` → the same calls as the existing tests;
 - a non-admin with `extra` entries and a Telegram id → a chat menu of `user_entries + extra`;
 - an admin with `extra` → `admin_entries + extra`;
@@ -428,6 +451,7 @@ the owner, plus `luis` as a sender. Each message's time comes from its payload d
 from the outbox payload's `rule_id`.
 
 Test cases, parametrized over Telegram and WhatsApp:
+
 - owner sends `/admin` → `AD-001`, three buttons, text starting `Admin`;
 - owner taps Personas → `AD-002`, listing both people;
 - owner taps Permisos → `luis` → "Dar ventas" → `AD-005`; `k_grants` holds (`luis`, `ventas`, `''`); one audit
@@ -449,6 +473,7 @@ Recipe: the Telegram webhook router as in `tests/integration/test_telegram_webho
 `erp_wiring` as in Step 18 and the admin module enabled. Times come from each update's `date`.
 
 Test cases:
+
 - the same `/admin` update posted twice → one `AD-001` in the outbox;
 - a photo with no focus → an invoice row is created, as today;
 - `/admin`, then a photo → an invoice row is created and the focus is closed;
