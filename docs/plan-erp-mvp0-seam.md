@@ -176,7 +176,8 @@ Functions:
 - `revoke(conn, profile_id, area)` (own grant only);
 - `granted_areas(conn, profile_id, now) -> frozenset[str]` (skips rows whose `ends_at` is not null and is at or
   before `now`);
-- `audit(conn, now, actor, module, action, subject, detail: dict)`;
+- `audit(conn, now, entry: AuditEntry)`, where `AuditEntry(actor, module, action, subject, detail: dict)` is a frozen
+  dataclass (keeps the function under the 6-argument lint cap);
 - `get_focus(conn, profile_id) -> Focus | None`;
 - `set_focus(conn, profile_id, module, step, state, now)`;
 - `close_focus(conn, profile_id)`.
