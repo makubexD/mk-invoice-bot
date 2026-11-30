@@ -33,8 +33,10 @@ logger = logging.getLogger(__name__)
 
 #: The header Telegram signs every webhook call with (D173).
 WEBHOOK_HEADER = "X-Telegram-Bot-Api-Secret-Token"
-#: How long a button press may wait for its acknowledgement (D177).
+#: How long a request's acknowledgements and keyboard edits may take, all together (D177, D228).
 ANSWER_TIMEOUT_SECONDS = 5.0
+#: Telegram's description of an edit that would leave the keyboard as it is (D228).
+NOT_MODIFIED = "message is not modified"
 
 
 @dataclass(frozen=True)
@@ -83,28 +85,38 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
             logger.info("ignored sender %s", digest)
         response = await intake(deps.intake_deps, parsed.messages)
         if response.status_code == 200:
+            deadline = asyncio.get_running_loop().time() + ANSWER_TIMEOUT_SECONDS
             for query_id in parsed.callback_query_ids:
-                await _answer_callback_query(deps.client, query_id)
+                await _answer_callback_query(deps.client, query_id, deadline)
             for settled in parsed.settled:
-                await _settle_keyboard(deps.client, settled)
+                await _settle_keyboard(deps.client, settled, deadline)
         return response
 
     return router
 
 
-async def _answer_callback_query(client: TelegramClient, query_id: str) -> None:
-    """Acknowledge one button press, logging and ignoring a failure (D177)."""
+async def _answer_callback_query(client: TelegramClient, query_id: str, deadline: float) -> None:
+    """Acknowledge one button press by the request's ``deadline``, logging a failure (D177, D228)."""
     try:
-        async with asyncio.timeout(ANSWER_TIMEOUT_SECONDS):
+        async with asyncio.timeout_at(deadline):
             await client.answer_callback_query(query_id)
     except (TelegramError, TimeoutError) as exc:
         logger.warning("answerCallbackQuery failed", extra={"error_type": type(exc).__name__})
 
 
-async def _settle_keyboard(client: TelegramClient, settled: SettledKeyboard) -> None:
-    """Drop the pressed message's callback buttons, logging and ignoring a failure (D195)."""
+async def _settle_keyboard(client: TelegramClient, settled: SettledKeyboard, deadline: float) -> None:
+    """Drop the pressed message's callback buttons by the request's ``deadline`` (D195, D228).
+
+    A failure is logged and ignored; an edit Telegram calls "not modified" (a racing press
+    already settled it) is expected and logged at DEBUG.
+    """
     try:
-        async with asyncio.timeout(ANSWER_TIMEOUT_SECONDS):
+        async with asyncio.timeout_at(deadline):
             await client.edit_reply_markup(settled.chat_id, settled.message_id, settled.url_rows)
-    except (TelegramError, TimeoutError) as exc:
+    except TelegramError as exc:
+        if NOT_MODIFIED in (exc.description or ""):
+            logger.debug("editMessageReplyMarkup not modified")
+            return
+        logger.warning("editMessageReplyMarkup failed", extra={"error_type": type(exc).__name__})
+    except TimeoutError as exc:
         logger.warning("editMessageReplyMarkup failed", extra={"error_type": type(exc).__name__})

@@ -64,6 +64,7 @@ class _Bot:
     calls: list[tuple[str, dict[str, Any]]]
     status: int
     delay: float = 0.0
+    description: str = "boom"
 
     async def handler(self, request: httpx.Request) -> httpx.Response:
         """Record one call and answer as the Bot API would, after ``delay`` seconds."""
@@ -74,7 +75,7 @@ class _Bot:
             return httpx.Response(200, json={"ok": True, "result": True})
         return httpx.Response(
             self.status,
-            json={"ok": False, "error_code": self.status, "description": "boom"},
+            json={"ok": False, "error_code": self.status, "description": self.description},
         )
 
 
@@ -330,6 +331,56 @@ async def test_failed_keyboard_edit_still_returns_200_and_logs_one_warning(
     warnings = [r for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert "editMessageReplyMarkup failed" in warnings[0].getMessage()
+
+
+async def test_not_modified_keyboard_edit_logs_at_debug(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D195, D228: an edit Telegram answers "message is not modified" logs no WARNING, one DEBUG."""
+    sender = _sender()
+    bot = _bot()
+    handler = bot.handler
+
+    async def edit_not_modified(request: httpx.Request) -> httpx.Response:
+        if request.url.path.endswith("/editMessageReplyMarkup"):
+            bot.status = 400
+            bot.description = (
+                "Bad Request: message is not modified: specified new message content is the same"
+            )
+        return await handler(request)
+
+    monkeypatch.setattr(bot, "handler", edit_not_modified)
+    with caplog.at_level(logging.DEBUG, logger="invoicebot.api.telegram_webhook"):
+        async with _client(db_pool, sender, bot) as client:
+            response = await _post(
+                client,
+                _body(_callback_update(sender.user_id, query_id=f"cbq-{uuid4().hex}", keyboard=[KEPT_ROW])),
+            )
+
+    assert response.status_code == 200
+    records = [r for r in caplog.records if r.name == "invoicebot.api.telegram_webhook"]
+    assert [r.levelno for r in records if r.levelno >= logging.WARNING] == []
+    assert [r.getMessage() for r in records if r.levelno == logging.DEBUG] == [
+        "editMessageReplyMarkup not modified"
+    ]
+
+
+async def test_ack_time_counts_against_the_edit(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D177, D228: the ack and the edit share one deadline: each fits alone, both together do not."""
+    monkeypatch.setattr("invoicebot.api.telegram_webhook.ANSWER_TIMEOUT_SECONDS", 0.3)
+    sender = _sender()
+    bot = _bot(delay=0.2)
+    with caplog.at_level(logging.WARNING, logger="invoicebot.api.telegram_webhook"):
+        async with _client(db_pool, sender, bot) as client:
+            response = await _post(
+                client,
+                _body(_callback_update(sender.user_id, query_id=f"cbq-{uuid4().hex}", keyboard=[KEPT_ROW])),
+            )
+
+    assert response.status_code == 200
+    assert [r.getMessage() for r in caplog.records] == ["editMessageReplyMarkup failed"]
 
 
 async def test_text_message_edits_no_keyboard(db_pool: Pool) -> None:
