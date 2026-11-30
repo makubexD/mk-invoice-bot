@@ -58,6 +58,9 @@ RULE_PORTAL_OFFER = "BR-F14"
 RULE_WRITE_PORTAL = "BR-F15"
 #: BR-F15's message when the sender's address cannot be taught (BR-F15, D191).
 MESSAGE_BR_F15_RETRY = "BR-F15_retry"
+
+#: The questions that wait for a portal address or "no sé" (BR-F14, BR-F02, BR-F15).
+_PORTAL_QUESTIONS = frozenset({RULE_PORTAL_OFFER, RULE_ASK_PORTAL, RULE_WRITE_PORTAL})
 #: BR-F14's text when the guessed addresses answered nothing (BR-F14, D192).
 MESSAGE_UNVERIFIED = "BR-F14_unverified"
 #: BR-F14's text when the address exists but its server is down (BR-F14, D192).
@@ -275,9 +278,19 @@ async def answer(
     True when the text was handled, so the caller does not run the usual edit/override paths.
     """
     question = await outbox.last_question(conn, msg.profile_id, NOT_QUESTIONS)
-    if question is None:
-        return False
-    rule_id, invoice_id = question
+    if question is None or question[0] not in _PORTAL_QUESTIONS:
+        return await _answer_typed_url(conn, setup, msg)
+    return await _answer_question(conn, setup, msg, *question)
+
+
+async def _answer_question(
+    conn: AsyncConnection[Any],
+    setup: TeachSetup,
+    msg: InboundMessage,
+    rule_id: str,
+    invoice_id: int,
+) -> bool:
+    """Route the text to the branch of the portal question ``rule_id`` asked for ``invoice_id``."""
     if rule_id == RULE_WRITE_PORTAL:
         if not await _is_br_f15_answer(conn, msg, invoice_id):
             return False
@@ -285,9 +298,25 @@ async def answer(
         return True
     if rule_id == RULE_PORTAL_OFFER:
         return await _answer_br_f14(conn, setup, msg, invoice_id)
-    if rule_id != RULE_ASK_PORTAL:
-        return False
     return await _answer_br_f02(conn, setup, msg, invoice_id)
+
+
+async def _answer_typed_url(conn: AsyncConnection[Any], setup: TeachSetup, msg: InboundMessage) -> bool:
+    """Answer a typed link for the newest open portal question, even under later notices (D226).
+
+    A summary or a notice queued after BR-F14, BR-F02 or BR-F15 hides it from ``answer``'s
+    first lookup. The link still belongs to the newest of those questions, unless that is
+    the "no sé" answer or its invoice is settled.
+    """
+    if not looks_like_url(msg.text):
+        return False
+    newest = await outbox.last_question_among(conn, msg.profile_id, _PORTAL_QUESTIONS | {RULE_DONT_KNOW})
+    if newest is None or newest[0] == RULE_DONT_KNOW:
+        return False
+    head = await load_invoice_head(conn, newest[1])
+    if head is None or head.state in SETTLED:
+        return False
+    return await _answer_question(conn, setup, msg, *newest)
 
 
 async def _teach_offer(
