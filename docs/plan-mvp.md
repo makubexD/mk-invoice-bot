@@ -93,7 +93,7 @@ Each item goes into the named phase's plan.
 
 - ~~**`routing` (before the first live trial):** keyed sender hash.~~ Done 2026-11-13 in `docs/archive/plan-sender-hash.md`: HMAC-SHA256 keyed by the age-store secret `sender_hash_key`; an empty secret now counts as missing.
 - ~~**`routing` (widen-b-harden):** an outbox row that can never succeed (a text over Meta's limit, a recipient with no WhatsApp number) is retried 8 times. Mark it dead at once. Make the template language configurable instead of the `es_PE` default.~~ Done in `widen-b-harden`.
-- **Telegram (phase 10, `docs/plan-telegram.md`):** ~~put the download behind a per-channel media port~~ done (`MediaSource`, D165). The `<id>:<action>` button codec, the media errors and the sender hash move to channel-neutral modules in T0 (`telegram-seams`). Still open for T1: check the media id against its pattern at the parse boundary, so a bad id cancels the invoice instead of being retried.
+- **Telegram (phase 10, `docs/plan-telegram.md`):** ~~put the download behind a per-channel media port~~ done (`MediaSource`, D165). The `<id>:<action>` button codec, the media errors and the sender hash move to channel-neutral modules in T0 (`telegram-seams`). ~~Still open for T1: check the media id against its pattern at the parse boundary, so a bad id cancels the invoice instead of being retried.~~ Done in 9t22 (D228): Telegram's `_is_file_id` and WhatsApp's `_media_fields` both drop a bad id at parse.
 - ~~**`ops-host` (moved to `docs/archive/plan-mvp-ops-host.md`, D148):** the Compose database password is the dev default and travels in `DATABASE_URL`. On the VPS, take it from the age store or an env file outside the repo.~~ Done in `ops-host`: the live database password is a passfile (D148).
 
 Rules for every phase plan: steps of one concern in at most about 3 files, each with its own test command; tests cite requirement and rule IDs; no real RUCs, phone numbers or photos in git (D27).
@@ -419,11 +419,12 @@ client, resolver and an empty cookie jar.
 - **Later:** ~~SUNAT misreads (`5unat.gob.pe`, `sunat.gob.pe.<other>`) can be offered as read~~ (done in 9t21, D227); `BR-F15_unread` echoes a
   refused printed URL; an issuer without a RUC gets no answer after `BR-F14_checking`.
 - **Later:** a clean close before any answer (`RemoteProtocolError`) is no answer, not busy, by the plan's choice.
-- **Later:** one probe holds the only worker for up to 20 s; `portal_check` jobs are not deduplicated; a redelivered
-  check overwrites a correction typed meanwhile.
+- **Later:** one probe holds the only worker for up to 20 s.
+- Done (9t22 (D228), ops-tidy 2026-11-29): a redelivered `portal_check` job overwrites a correction typed meanwhile and sends a second
+  BR-F14; `_record` now writes nothing once a candidate is stored.
 - **Later:** anyone's newer link replaces another sender's waiting one, who is not told, and repeated changes alert the
   admins with no cap (owner rule, D192).
-- **Tests:** nothing proves the worker gets `_portal_handlers` with the probe's client.
+- Done (9t22 (D228), ops-tidy 2026-11-29): **Tests:** nothing proves the worker gets `_portal_handlers` with the probe's client.
 
 ## Carried over from the `portal-probe` review
 
@@ -465,23 +466,24 @@ From the finish review (`py-code-reviewer`, `py-security-auditor`, 2026-11-26), 
 
 From the live run on 2026-11-26 (`specs/spikes/review-ui.md`):
 
-- **[Enviar] takes about 50 s to BR-D10**, and the log gives only the `deliver` step's total. Log each outbound Graph
-  call's duration (method, host, path template, status, ms; no ids or tokens) to find the slow one, then skip what a
-  reviewed re-run does not need: the review run already filed the folder and the Excel.
+- **[Enviar] takes about 50 s to BR-D10**, and the log gave only the `deliver` step's total. Done (9t22 (D228),
+  ops-tidy 2026-11-29): Graph has its own client and each call logs `graph call` (method, host, path template, status,
+  ms). Still open, for a live run: skip what a reviewed re-run does not need: the review run already filed the folder
+  and the Excel.
 - Done (9z11 (D207) and 9t19 (D225), audit 2026-11-29): **9x `inbox-match`:** the 5.7.501 bounce came back on this send too; BR-D10 now says only that Outlook accepted it.
 
 ## Carried over from the `review-ui` review
 
 From the finish review (`py-code-reviewer`, `py-security-auditor`, 2026-11-26), left for later:
 
-- A press whose callback `message` has no `reply_markup` settles to no keyboard and so loses [📂 Abrir carpeta]; skip
+- Done (9t22 (D228), ops-tidy 2026-11-29): A press whose callback `message` has no `reply_markup` settles to no keyboard and so loses [📂 Abrir carpeta]; skip
   the edit when the markup is missing.
-- Two presses racing on one message: the second edit gets Telegram's "message is not modified" and logs a WARNING;
+- Done (9t22 (D228), ops-tidy 2026-11-29): Two presses racing on one message: the second edit gets Telegram's "message is not modified" and logs a WARNING;
   log that case at DEBUG.
-- The ack and the keyboard edit run one after the other in the webhook request, each with its own 5 s timeout; give
+- Done (9t22 (D228), ops-tidy 2026-11-29): The ack and the keyboard edit run one after the other in the webhook request, each with its own 5 s timeout; give
   them one shared deadline.
-- A review document row that ends `dead` while its invoice stays non-terminal keeps `mail/<id>/` until the invoice ends.
-- `remove_review_files` catches only `FileNotFoundError`: a symlinked `mail/<id>` makes the deliver job fail (nothing
+- **Known, accepted (D228):** A review document row that ends `dead` while its invoice stays non-terminal keeps `mail/<id>/` until the invoice ends.
+- Done (9t22 (D228), ops-tidy 2026-11-29): `remove_review_files` catches only `FileNotFoundError`: a symlinked `mail/<id>` makes the deliver job fail (nothing
   outside the data directory is touched).
 - Steps 2–8 carry `Route: worker:medium` but ran on Claude subagents while the DeepSeek worker was on hold.
 
@@ -507,11 +509,11 @@ read, a malformed form read):
   next one is BR-F17 or BR-F07. A short "no pude con el captcha" may be worth a rule id.
 - Done (9t21 (D227), read-guards 2026-11-29): D210/D211 let a QR win with one agreeing anchor, and `ruc_emisor` is the same for every ticket of a store, so a
   photo showing another ticket's QR from the same store is taken silently. Raise against D210 before changing.
-- `ask_user_timeout_s` allows up to 900 s, above PEBSA's 180–240 s captcha life; check it against each captcha portal
+- Done (9t22 (D228), ops-tidy 2026-11-29): `ask_user_timeout_s` allows up to 900 s, above PEBSA's 180–240 s captcha life; check it against each captcha portal
   at config load.
 - After the replay a redirect or JS navigation may leave the portal's host and the files are read from there (the
   non-captcha path does the same); the XML match still guards the values.
-- `forget` and a cancel leave the captcha PNG on disk; `fetch.py` sets `committed = True` before the commit runs, so
+- Done (9t22 (D228), ops-tidy 2026-11-29): `forget` and a cancel leave the captcha PNG on disk; `fetch.py` sets `committed = True` before the commit runs, so
   a failed COMMIT leaves `out_dir`; the captcha PNG has no `\x89PNG` check.
 - An ordinary text of 1–12 letters or digits sent right after BR-F05 gets one BR-F19.
 
