@@ -144,7 +144,7 @@
       "files": [
         {
           "path": ".claude/agents/py-code-reviewer.md",
-          "sha256": "04ef5994c204da4da6a054aebaa04c59ba8cab04819cee68b90f70e1e210d2ef"
+          "sha256": "06fa02aeb0d1456dbb7233f3fcdbceb5652525d50cabcc73efb403e526b5f1e9"
         }
       ],
       "dependentOf": [],
@@ -159,7 +159,7 @@
       "files": [
         {
           "path": ".claude/agents/py-security-auditor.md",
-          "sha256": "d7db7f85d22795ac4295256d2bdc0ded0e029727e3ae85b34b45ceac412da389"
+          "sha256": "26ab587941498b6b82bdb3b15bccf5a1e639587fb4aab2aa7c013511a26fa491"
         }
       ],
       "dependentOf": [],
@@ -286,170 +286,6 @@
       ],
       "dependentOf": [],
       "installedAt": "2026-11-11T20:07:47.422Z"
-    },
-    {
-      "id": "python/py-architecture-reviewer",
-      "kind": "agent",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/agents/py-architecture-reviewer.md",
-          "sha256": "84a909a39ef2f43f63a2a1fc0efd161045ea1044283cc84f2c5aebcb18c3de13"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-debugger",
-      "kind": "agent",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/agents/py-debugger.md",
-          "sha256": "dd116b8ed59a162f5b2c5cf13d831d862587ccb5687446018c0cbec89ffbfcce"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-performance-profiler",
-      "kind": "agent",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/agents/py-performance-profiler.md",
-          "sha256": "86a1b1df2833cb3bcfc9a7a207754a072ce4d72044673406313fcfdd9d797ebb"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-refactor-specialist",
-      "kind": "agent",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/agents/py-refactor-specialist.md",
-          "sha256": "39d4182a4042ebd1e466b39c0a6828a80d809c5eb72a6827cbf1f328c7b2a80a"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-git",
-      "kind": "rule",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/rules/python-py-git.md",
-          "sha256": "9c370e92a86391753b67813c296e6913f251889807bc8a323a738e40803b86fd"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-document",
-      "kind": "skill",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/skills/py-document/SKILL.md",
-          "sha256": "c88208794649e86e8a9340f7ba5062a2bd6b74b39e4f1787f07df552883f91f5"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-sync-tests",
-      "kind": "skill",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/skills/py-sync-tests/SKILL.md",
-          "sha256": "ef38648974fad63144ba4adcfbd41d45768b738db0a53e0f4dc9279498a05919"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-audit-deps",
-      "kind": "skill",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/skills/py-audit-deps/SKILL.md",
-          "sha256": "6ecf64f51f5779ce724145ead8590c0caa89f4e33bab3a5bc37b513f06f74b5e"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "shared/review-changes",
-      "kind": "skill",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [
-        {
-          "path": ".claude/skills/review-changes/SKILL.md",
-          "sha256": "d03db9cb27424da2849aaafb125c514cc7a90c4dc1dfdb96e31c949567ab9849"
-        }
-      ],
-      "dependentOf": [],
-      "picked": true,
-      "installedAt": "2026-11-30T22:30:29.660Z"
-    },
-    {
-      "id": "python/py-allow-dev-tools",
-      "kind": "settings",
-      "target": "claude",
-      "sigilVersion": "0.10.0",
-      "files": [],
-      "configFiles": [
-        {
-          "file": ".claude/settings.json",
-          "fragment": {
-            "permissions": {
-              "allow": [
-                "Bash(pytest *)",
-                "Bash(python -m pytest *)",
-                "Bash(ruff check *)",
-                "Bash(ruff format *)",
-                "Bash(mypy *)"
-              ]
-            }
-          },
-          "strategy": {
-            "permissions": "array-union"
-          },
-          "fragmentSha256": "948cd670f90b6352b29ecc0505691bb448756ad36e863195bc6d7419c1f8e475"
-        }
-      ],
-      "dependentOf": [],
-      "installedAt": "2026-11-30T22:30:29.660Z"
     }
   ]
 }
