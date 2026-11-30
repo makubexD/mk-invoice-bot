@@ -53,6 +53,7 @@ from invoicebot.fetchers.chain import (
     Exhausted,
     Run,
     Wait,
+    captcha_tries_left,
     decide,
     retry_delay,
     technical_retry_delay,
@@ -129,6 +130,8 @@ PORTAL_BROKEN = "PORTAL_BROKEN"
 _BROKEN_GAP_STATES = frozenset({"open", "reported"})
 #: The rule id of the question asking the sender for an unknown issuer's portal (BR-F02).
 RULE_ASK_PORTAL = "BR-F02"
+#: The rule id of the notice that the captcha tries are used up (BR-F23, D226).
+RULE_TRIES_RAN_OUT = "BR-F23"
 #: How one fetcher's retry delays are chosen from its flow and invoice (D65, D98).
 type Schedule = Callable[[Flow, FetchInvoice], tuple[timedelta, ...]]
 
@@ -493,7 +496,17 @@ async def _record_result(
         await post_summary(conn, inputs.cfg, inputs.job.invoice_id)
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP, await run_after_delay(conn, delay))
     else:
+        if result.reason is FetchReason.CAPTCHA_WRONG:
+            await _tell_tries_ran_out(conn, inputs, fetcher)
         await enqueue(conn, inputs.job.invoice_id, FETCH_STEP)
+
+
+async def _tell_tries_ran_out(conn: AsyncConnection[Any], inputs: _Inputs, fetcher: str) -> None:
+    """Tell the sender the captcha tries are used up and the chain moves on (BR-F23, D226)."""
+    history = [attempt for attempt in inputs.attempts if attempt.fetcher == fetcher]
+    if captcha_tries_left(history, inputs.cfg.retrieval.captcha.ask_user_tries) > 0:
+        return
+    await _notify(conn, inputs, RULE_TRIES_RAN_OUT, MESSAGES[RULE_TRIES_RAN_OUT])
 
 
 async def _record_ask(conn: AsyncConnection[Any], inputs: _Inputs, fetcher: str, result: FetchResult) -> None:

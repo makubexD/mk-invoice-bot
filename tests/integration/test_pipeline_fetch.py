@@ -31,6 +31,8 @@ from invoicebot.config.models import (
 )
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.browser.protocol import CaptchaForm
+from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -39,7 +41,7 @@ from invoicebot.pipeline.questions import (
     SEND_PDF_ACTION,
     TEACH_PORTAL_ACTION,
 )
-from invoicebot.pipeline.steps import DELIVER_STEP
+from invoicebot.pipeline.steps import CAPTCHA_TIMEOUT_STEP, DELIVER_STEP
 from invoicebot.pipeline.summary_post import save_summary_inputs
 from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.queue.worker import Handler
@@ -61,7 +63,7 @@ from invoicebot.rules.messages_es import (
     when_desc,
 )
 from invoicebot.states import StateMoved
-from invoicebot.store import learned_portals
+from invoicebot.store import captchas, learned_portals
 from invoicebot.store.fetch_attempts import record_attempt
 from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
 
@@ -2228,3 +2230,94 @@ async def test_found_through_a_directory_entry_leaves_the_learned_row(
 
     async with db_pool.connection() as conn:
         assert await _learned_state(conn) == learned_portals.TRIAL
+
+
+def _two_tries_config() -> Config:
+    """Return the test config with the captcha allowed two asks (D209)."""
+    cfg = _config()
+    captcha = cfg.retrieval.captcha.model_copy(update={"ask_user_tries": 2})
+    return cfg.model_copy(update={"retrieval": cfg.retrieval.model_copy(update={"captcha": captcha})})
+
+
+async def test_captcha_second_wrong_answer_tells_the_sender_the_tries_ran_out(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D226, BR-F23: the wrong answer that uses up the tries queues BR-F23 and the next job."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    for reason in ("captcha_asked", "captcha_wrong", "captcha_asked"):
+        await _seed_attempts(db_pool, invoice_id, reason, 1)
+
+    await _run(db_pool, FakeFetcher(FetchReason.CAPTCHA_WRONG), invoice_id, tmp_path, cfg=_two_tries_config())
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        fetch_jobs = await _fetch_jobs(conn, invoice_id)
+        invoice_ids = await conn.execute(
+            "SELECT invoice_id FROM outbox WHERE \"to\" = %s AND payload_json->>'rule_id' = 'BR-F23'",
+            (profile_id,),
+        )
+        linked = [row[0] for row in await invoice_ids.fetchall()]
+    assert outbox == [(MESSAGES["BR-F23"], "BR-F23")]
+    assert linked == [invoice_id]
+    assert len(fetch_jobs) == 1
+
+
+async def test_captcha_first_wrong_answer_asks_again_without_br_f23(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D226, BR-F20: a wrong answer with a try left queues no BR-F23; the fetcher asks again."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    await _seed_attempts(db_pool, invoice_id, "captcha_asked", 1)
+
+    await _run(db_pool, FakeFetcher(FetchReason.CAPTCHA_WRONG), invoice_id, tmp_path, cfg=_two_tries_config())
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        fetch_jobs = await _fetch_jobs(conn, invoice_id)
+    assert "BR-F23" not in [rule_id for _text, rule_id in outbox]
+    assert len(fetch_jobs) == 1
+
+
+async def test_captcha_timeout_queues_br_f05_only(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """BR-F05, D226: a captcha timeout tells the sender BR-F05 and never BR-F23, tries used up or not."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    for reason in ("captcha_asked", "captcha_wrong", "captcha_asked"):
+        await _seed_attempts(db_pool, invoice_id, reason, 1)
+    form = CaptchaForm(
+        page_url=PORTAL_URL,
+        action_url=f"{PORTAL_URL}/enviar",
+        fields=(("serie", SERIE),),
+        captcha_name="captcha",
+        submit_name="ok",
+        submit_value="Consultar",
+    )
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "WAITING_CAPTCHA", rule_id="BR-F18", expected="FETCHING_DOCS")
+        await captchas.put(
+            conn, invoice_id, PORTAL_KEY, form.model_dump(mode="json"), str(tmp_path / "ask.png"), 60
+        )
+        await conn.execute(
+            "UPDATE portal_captchas SET expires_at = now() - interval '5 seconds' WHERE invoice_id = %s",
+            (invoice_id,),
+        )
+    timeout = make_captcha_timeout_handler(db_pool, tmp_path)
+
+    await timeout(
+        Job(
+            id=0,
+            invoice_id=invoice_id,
+            step=CAPTCHA_TIMEOUT_STEP,
+            attempts=0,
+            crashes=0,
+            lease_until=datetime.now(UTC),
+        )
+    )
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    assert [rule_id for _text, rule_id in outbox] == ["BR-F05"]
