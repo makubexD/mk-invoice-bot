@@ -265,3 +265,10 @@ def test_main_reset_failure_skips_scenarios(tmp_path: Path, monkeypatch: pytest.
     calls = _fake_world(monkeypatch, ["busy"])
     assert regress.main(["--reset", "--report-dir", str(tmp_path / "r"), str(_write_scenario(tmp_path))]) == 1
     assert len(calls) == 1
+
+
+def test_example_scenario_loads() -> None:
+    """D230: the synthetic example scenario in the repo is valid."""
+    scenario = regress.read_scenario(ROOT / "scripts" / "regress" / "example.yaml")
+    assert scenario.name == "help"
+    assert [step.action.kind for step in scenario.steps] == ["text", "text"]

@@ -1,0 +1,23 @@
+# Synthetic example of a live regression scenario (D230); real scenarios live in
+# ~/.config/invoicebot-e2e/scenarios/, outside the repo. Run:
+#   uv run python scripts/regress_telegram.py scripts/regress/example.yaml
+name: help
+steps:
+  - text: /ayuda
+    expect:
+      - "/ayuda: esta lista"
+      - "/estado 12"
+  - text: hola
+    expect:
+      - "Envíame la foto de un comprobante"
+    reject:
+      - error
+    wait: 30
+    idle: 5
+  # A photo step: the path is resolved against this file's folder; as_file keeps the original bytes (D222).
+  #  - send: ../../../private-samples/factura-1.jpg
+  #    as_file: true
+  #    expect: ["Recibido"]
+  # A button step presses a label on the newest bot message that has it.
+  #  - press: Confirmar
+  #    expect: ["Listo"]
