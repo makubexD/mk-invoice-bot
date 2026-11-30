@@ -205,6 +205,31 @@ def test_portal_handlers_hold_the_check_and_the_probe_steps(tmp_path: Path) -> N
     assert set(handlers) == {PORTAL_CHECK_STEP, PORTAL_PROBE_STEP}
 
 
+def test_portal_handlers_hand_the_probe_client_to_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D192, D228: the portal check gets the guarded client the wiring is given."""
+    clients: list[object] = []
+
+    def _recorder(_pool: object, client: object) -> object:
+        clients.append(client)
+        return object()
+
+    monkeypatch.setattr("invoicebot.app.make_portal_check_handler", _recorder)
+    probe = ProbeDeps(
+        pool=cast(Pool, None),
+        cfg=_config(tmp_path, track_payments=False),
+        prober=cast(Any, None),
+        pdf_reader=cast(Any, None),
+        data_dir=tmp_path,
+    )
+    sentinel = cast(httpx.AsyncClient, object())
+
+    _portal_handlers(cast(Pool, None), sentinel, probe)
+
+    assert clients == [sentinel]
+
+
 async def test_deliver_handlers_hand_the_graph_client_to_drive_and_mailers(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
