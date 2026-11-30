@@ -474,6 +474,23 @@ async def test_removing_absent_review_files_raises_nothing(tmp_path: Path) -> No
     assert not (tmp_path / "mail").exists()
 
 
+async def test_symlinked_review_folder_is_unlinked_not_followed(tmp_path: Path) -> None:
+    """D194, D228: a review folder that is a symlink is removed as a link; its target stays."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.pdf").write_bytes(b"%PDF-1.4")
+    data_dir = tmp_path / "data"
+    (data_dir / "mail").mkdir(parents=True)
+    link = data_dir / "mail" / "123456"
+    link.symlink_to(outside, target_is_directory=True)
+
+    await remove_review_files(data_dir, 123456)
+
+    assert not link.exists()
+    assert not link.is_symlink()
+    assert (outside / "keep.pdf").read_bytes() == b"%PDF-1.4"
+
+
 def _press(invoice_id: int, action: str, profile_id: str) -> InboundMessage:
     """Build the canonical press of one of the invoice's buttons."""
     return InboundMessage(
