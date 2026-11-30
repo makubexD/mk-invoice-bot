@@ -2,11 +2,14 @@
 
 from __future__ import annotations
 
+import contextlib
 import importlib.util
 import re
 import sys
+from collections.abc import AsyncIterator
 from pathlib import Path
 from types import ModuleType
+from typing import Any
 
 import pytest
 
@@ -138,3 +141,127 @@ def test_check_no_reply_with_expect() -> None:
 def test_check_no_reply_without_expect() -> None:
     """D230: no replies without an expect passes."""
     assert regress.check(_step(), []) == []
+
+
+# --- run, reset, report, main ---
+
+RESET_OK = "Reinicio terminado: borré 3 comprobantes."
+
+
+def _scripted(replies: dict[str, list[str] | None]) -> tuple[Any, list[Any]]:
+    calls: list[Any] = []
+
+    async def perform(action: Any) -> list[str] | None:
+        calls.append(action)
+        return replies.get(action.value, [])
+
+    return perform, calls
+
+
+def _scenario(name: str, *texts: str, expect: tuple[str, ...] = ("ok",)) -> object:
+    steps = tuple(regress.Step(e2e.Action("text", t), expect, ()) for t in texts)
+    return regress.Scenario(name, steps)
+
+
+async def test_run_scenarios_stops_failing_scenario_and_continues() -> None:
+    """D230: a failing step ends its scenario; the next scenario still runs."""
+    perform, calls = _scripted({"a1": ["bad"], "b1": ["ok"], "b2": ["ok"]})
+    results = await regress.run_scenarios(perform, [_scenario("A", "a1", "a2"), _scenario("B", "b1", "b2")])
+    assert [(r.scenario, r.number, bool(r.failures)) for r in results] == [
+        ("A", 1, True),
+        ("B", 1, False),
+        ("B", 2, False),
+    ]
+    assert [c.value for c in calls] == ["a1", "b1", "b2"]
+
+
+async def test_run_reset_passes_on_done_reply_and_fails_on_busy() -> None:
+    """D230: the reset passes when a reply starts with the reset-done prefix, else fails."""
+    perform, calls = _scripted({"/reiniciar BORRAR": ["  " + RESET_OK]})
+    assert await regress.run_reset(perform) == []
+    assert (calls[0].wait, calls[0].idle) == (300.0, 60.0)
+    busy, _ = _scripted({"/reiniciar BORRAR": ["Estoy ocupado, intenta luego."]})
+    assert await regress.run_reset(busy) == ["reset not confirmed"]
+
+
+def test_format_report_failing_step_has_failure_and_replies() -> None:
+    """D230: a failing step shows a FAIL line, its failure and its replies."""
+    step = regress.Step(e2e.Action("text", "hola"), ("ok",), ())
+    result = regress.StepResult("A", 1, step, ("bad reply",), ('missing: "ok"',))
+    report = regress.format_report([result], ["reset not confirmed"])
+    assert "FAIL" in report
+    assert 'missing: "ok"' in report
+    assert "bad reply" in report
+    assert "## Reset" in report
+
+
+def _write_scenario(tmp_path: Path, name: str = "s", text: str = "hola") -> Path:
+    path = tmp_path / f"{name}.yaml"
+    path.write_text(f"name: {name}\nsteps:\n  - text: {text}\n    expect: [ok]\n", encoding="utf-8")
+    return path
+
+
+def _fake_world(monkeypatch: pytest.MonkeyPatch, replies: list[str]) -> list[object]:
+    calls: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def connect(credentials: object) -> AsyncIterator[object]:
+        yield object()
+
+    async def perform(client: object, bot: str, action: object) -> list[str]:
+        calls.append(action)
+        return replies
+
+    monkeypatch.setattr(regress.e2e_telegram, "read_document", dict)
+    monkeypatch.setattr(
+        regress.e2e_telegram, "load_credentials", lambda data: e2e.Credentials(1, "h", "bot", "s")
+    )
+    monkeypatch.setattr(regress.e2e_telegram, "connect", connect)
+    monkeypatch.setattr(regress.e2e_telegram, "perform", perform)
+    return calls
+
+
+def test_main_bad_scenario_returns_2_without_connecting(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: a bad scenario file is exit 2 before any client is built."""
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("name: x\n", encoding="utf-8")
+
+    def boom(*args: object) -> None:
+        raise AssertionError("connected")
+
+    monkeypatch.setattr(regress.e2e_telegram, "connect", boom)
+    assert regress.main(["--report-dir", str(tmp_path / "r"), str(bad)]) == 2
+    assert f"error: {bad}:" in capsys.readouterr().err
+
+
+def test_main_all_pass_returns_0_and_writes_private_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: all steps pass gives 0 and a 0600 report in the report dir."""
+    _fake_world(monkeypatch, ["ok"])
+    reports = tmp_path / "reports"
+    assert regress.main(["--report-dir", str(reports), str(_write_scenario(tmp_path))]) == 0
+    (report,) = reports.glob("*.md")
+    assert report.stat().st_mode & 0o777 == 0o600
+    assert reports.stat().st_mode & 0o777 == 0o700
+    out = capsys.readouterr().out
+    assert "PASS s#1" in out
+    assert f"report: {report}" in out
+
+
+def test_main_one_failure_returns_1(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: a failing step gives exit 1 and a FAIL line."""
+    _fake_world(monkeypatch, ["nope"])
+    assert regress.main(["--report-dir", str(tmp_path / "r"), str(_write_scenario(tmp_path))]) == 1
+    assert "FAIL s#1" in capsys.readouterr().out
+
+
+def test_main_reset_failure_skips_scenarios(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: when the reset is not confirmed no scenario runs and the exit is 1."""
+    calls = _fake_world(monkeypatch, ["busy"])
+    assert regress.main(["--reset", "--report-dir", str(tmp_path / "r"), str(_write_scenario(tmp_path))]) == 1
+    assert len(calls) == 1
