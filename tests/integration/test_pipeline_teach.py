@@ -950,7 +950,7 @@ async def test_press_approve_while_the_issue_row_is_pending_writes_the_hint(
 async def test_press_second_press_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06: a second [Aprobar] finds no proposed link and adds no outbox row."""
+    """D226, BR-S06: a second [Aprobar] changes nothing and answers only BR-S06_decided."""
     async with db_pool.connection() as conn:
         assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
         await _insert_gap(conn)
@@ -961,17 +961,37 @@ async def test_press_second_press_changes_nothing(
         after = await _outbox_count(conn)
         link = await taught_links.get(conn, ISSUER_RUC)
         gap = await get_gap(conn, GAP_FINGERPRINT)
+        admin_rows = await _outbox(conn, ADMIN)
 
-    assert before == after == 1
+    expected = MESSAGES["BR-S06_decided"].format(ruc_emisor=ISSUER_RUC)
+    assert (before, after) == (1, 2)
+    assert admin_rows[-1] == (expected, "BR-S06_decided", [])
+    assert [rule for _, rule, _ in admin_rows].count("BR-S06_decided") == 1
     assert link == TaughtLink(ISSUER_RUC, GOOD_URL, SENDER, "approved", 1)
     assert gap is not None
     assert gap.hint_url == GOOD_URL
 
 
+async def test_press_after_the_link_row_is_deleted_answers_decided(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, BR-S06: a press when the link row no longer exists answers BR-S06_decided."""
+    async with db_pool.connection() as conn:
+        assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
+        await conn.execute("DELETE FROM taught_links WHERE ruc_emisor = %s", (ISSUER_RUC,))
+        await handle_press(conn, _press(ADMIN, approved=True), _setup())
+        link = await taught_links.get(conn, ISSUER_RUC)
+        admin_rows = await _outbox(conn, ADMIN)
+
+    expected = MESSAGES["BR-S06_decided"].format(ruc_emisor=ISSUER_RUC)
+    assert link is None
+    assert admin_rows == [(expected, "BR-S06_decided", [])]
+
+
 async def test_press_from_a_non_admin_changes_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-S06: only an admin's press counts; another sender's press changes nothing."""
+    """D226, BR-S06: only an admin's press counts; another sender's press answers nothing."""
     async with db_pool.connection() as conn:
         assert await taught_links.propose(conn, ISSUER_RUC, GOOD_URL, SENDER) is not None
         await _insert_gap(conn)
