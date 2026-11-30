@@ -7,7 +7,10 @@ import pytest
 import pytest_asyncio
 from psycopg.types.json import Jsonb
 
-from invoicebot.ops.reset import HOST_FOLDERS, reset
+from invoicebot.ops.reset import HOST_FOLDERS, BackgroundReset, reset
+from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.rules.messages_es import RESET_BUSY, RESET_DONE, RESET_PARTIAL, RESET_UNAVAILABLE
+from invoicebot.sinks.base import Drive
 from invoicebot.sinks.onedrive import GraphError
 from invoicebot.store.db import Pool
 from invoicebot.store.reset import ResetBusy, wipe
@@ -16,6 +19,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 FOLDER_A = "Facturas/2026-11/F001-1"
 FOLDER_B = "Facturas/2026-11/F001-2"
+ASKER = Addressee("whatsapp", "profile-reset-asker")
 
 
 class _FakeDrive:
@@ -162,3 +166,119 @@ async def test_apply_with_a_leased_job_raises_busy_and_removes_no_file(
     assert all(entry.exists() for entry in entries)
     assert drive.deleted == []
     assert await _invoice_count(clean_pool) == 2
+
+
+class _BrokenDrive:
+    """A drive whose delete fails in a way the reset does not expect."""
+
+    async def delete(self, path: str) -> None:
+        """Raise an error outside the drive's own."""
+        raise RuntimeError("boom")
+
+
+async def _clear_replies(pool: Pool) -> None:
+    """Delete the outbox rows queued for the asker."""
+    async with pool.connection() as conn, conn.transaction():
+        await conn.execute('DELETE FROM outbox WHERE "to" = %s', (ASKER.profile_id,))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def asker_pool(clean_pool: Pool) -> AsyncIterator[Pool]:
+    """Yield the clean pool with no outbox row for the asker before and after the test."""
+    await _clear_replies(clean_pool)
+    yield clean_pool
+    await _clear_replies(clean_pool)
+
+
+async def _replies(pool: Pool) -> list[str]:
+    """Return the texts queued for the asker, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT channel, payload_json->>'text' FROM outbox WHERE \"to\" = %s ORDER BY id",
+            (ASKER.profile_id,),
+        )
+        rows = await cur.fetchall()
+    assert {channel for channel, _ in rows} <= {ASKER.channel}
+    return [str(text) for _, text in rows]
+
+
+def _background(pool: Pool, data_dir: Path, drive: Drive | None) -> BackgroundReset:
+    """Build a background reset over ``pool`` with the real outbox function."""
+    return BackgroundReset(pool, data_dir, drive, queue_message)
+
+
+async def test_background_start_wipes_the_rows_and_queues_done(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: start then waiting wipes the rows and queues RESET_DONE for the addressee."""
+    await _seed(asker_pool)
+    drive = _FakeDrive()
+    background = _background(asker_pool, tmp_path, drive)
+    background.start(ASKER)
+    await background.wait()
+    assert await _invoice_count(asker_pool) == 0
+    assert drive.deleted == [FOLDER_A, FOLDER_B]
+    assert await _replies(asker_pool) == [RESET_DONE.format(count=2)]
+
+
+async def test_background_with_a_leased_job_queues_busy(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: a leased job makes the background reset queue RESET_BUSY and remove nothing."""
+    await _seed(asker_pool, leased=True)
+    drive = _FakeDrive()
+    background = _background(asker_pool, tmp_path, drive)
+    background.start(ASKER)
+    await background.wait()
+    assert await _invoice_count(asker_pool) == 2
+    assert drive.deleted == []
+    assert await _replies(asker_pool) == [RESET_BUSY]
+
+
+async def test_background_with_a_failing_folder_queues_partial(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: a folder that failed to delete is listed in the RESET_PARTIAL answer."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, _FakeDrive(failing=FOLDER_B))
+    background.start(ASKER)
+    await background.wait()
+    assert await _invoice_count(asker_pool) == 0
+    assert await _replies(asker_pool) == [RESET_PARTIAL.format(failed=FOLDER_B)]
+
+
+async def test_background_without_a_drive_queues_partial_with_every_folder(
+    asker_pool: Pool, tmp_path: Path
+) -> None:
+    """D229: with no drive the folders stay, so RESET_PARTIAL lists them all, comma-separated."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, None)
+    background.start(ASKER)
+    await background.wait()
+    assert await _replies(asker_pool) == [RESET_PARTIAL.format(failed=f"{FOLDER_A}, {FOLDER_B}")]
+
+
+async def test_background_second_start_while_running_queues_busy(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: a second start while the first runs queues RESET_BUSY and the reset runs once."""
+    await _seed(asker_pool)
+    drive = _FakeDrive()
+    background = _background(asker_pool, tmp_path, drive)
+    background.start(ASKER)
+    background.start(ASKER)
+    await background.wait()
+    assert drive.deleted == [FOLDER_A, FOLDER_B]
+    assert sorted(await _replies(asker_pool)) == sorted([RESET_DONE.format(count=2), RESET_BUSY])
+    background.start(ASKER)
+    await background.wait()
+    assert (await _replies(asker_pool))[-1] == RESET_DONE.format(count=0)
+
+
+async def test_background_unexpected_error_queues_unavailable(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: an error the reset does not expect is answered RESET_UNAVAILABLE."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, _BrokenDrive())
+    background.start(ASKER)
+    await background.wait()
+    assert await _replies(asker_pool) == [RESET_UNAVAILABLE]
+
+
+async def test_background_preview_counts_the_invoices(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: preview returns the invoice count and changes nothing."""
+    await _seed(asker_pool)
+    background = _background(asker_pool, tmp_path, _FakeDrive())
+    assert await background.preview() == 2
+    assert await _invoice_count(asker_pool) == 2

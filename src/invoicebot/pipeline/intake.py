@@ -21,6 +21,7 @@ from invoicebot.pipeline.captcha_reply import answer as answer_captcha
 from invoicebot.pipeline.commands import (
     CommandContext,
     PaymentFlow,
+    Resetter,
     handle_command,
     parse_command,
 )
@@ -103,6 +104,7 @@ class IntakeRoles:
     wait (D171). It has no default, as in ``CommandContext``, so roles built by hand
     cannot drop D171's brake; ``NO_ROLES`` (tests, callers without config) has none.
     ``field_ask`` is D215's field-picker setup, None for a caller without config, as ``NO_ROLES``.
+    ``reset`` runs ``/reiniciar`` (D229), None where the bot has no reset wired (the console CLI).
     """
 
     reprocess_min_interval_s: int
@@ -112,6 +114,7 @@ class IntakeRoles:
     review_flows: frozenset[str] = frozenset()
     teach: TeachSetup | None = None
     field_ask: FieldAskSetup | None = None
+    reset: Resetter | None = None
 
 
 #: No admins, no payment flow, no laptop flows and no /reprocesar wait: what a caller without config passes.
@@ -300,6 +303,7 @@ def _command_context(roles: IntakeRoles, timezone: str) -> CommandContext:
         teach=roles.teach,
         review_flows=roles.review_flows,
         reprocess_min_interval_s=roles.reprocess_min_interval_s,
+        reset=roles.reset,
     )
 
 

@@ -22,13 +22,15 @@ from invoicebot.app import (
     _github_app,
     _github_transports,
     _InboxDeps,
+    _intake_deps,
     _laptop_root_and_key,
     _portal_handlers,
 )
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.pipeline.commands import PaymentFlow
-from invoicebot.pipeline.intake_config import payment_flow, teach_setup
+from invoicebot.pipeline.intake_config import intake_settings, payment_flow, teach_setup
+from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.portal_probe import ProbeDeps
 from invoicebot.pipeline.steps import PORTAL_CHECK_STEP, PORTAL_PROBE_STEP
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
@@ -296,3 +298,22 @@ def test_graph_mailbox_gets_the_graph_client_not_the_plain_one(
     )
 
     assert clients[0] is graph
+
+
+class _FakeResetter:
+    """A reset that is never run: the test only checks where it ends up."""
+
+    async def preview(self) -> int:
+        return 0
+
+    def start(self, addressee: Addressee) -> None:
+        raise AssertionError("not started in this test")
+
+
+def test_intake_deps_put_the_reset_in_the_command_roles() -> None:
+    """D229: the intake the app builds carries the reset /reiniciar runs, and the rest of its roles stay."""
+    cfg = load_config(EXAMPLE)
+    reset = _FakeResetter()
+    deps = _intake_deps(cast(Pool, object()), cfg, reset)
+    assert deps.intake.roles.reset is reset
+    assert deps.intake.roles.admins == intake_settings(cfg).roles.admins
