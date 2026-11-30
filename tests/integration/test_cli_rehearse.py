@@ -219,7 +219,7 @@ async def test_lone_xml_leaves_no_inbox_file(
     test_database_url: str,
     tmp_path: Path,
 ) -> None:
-    """D165: a lone XML is refused (BR-E07) and its inbox file is removed."""
+    """D165: a lone XML is answered with BR-E10 (D232) and its inbox file is removed."""
     profile_id = _profile_id()
     cfg = _config(profile_id)
 
@@ -235,7 +235,7 @@ async def test_lone_xml_leaves_no_inbox_file(
     invoices, jobs, outbox = await _rows(db_pool, profile_id)
     assert invoices == []
     assert jobs == []
-    assert outbox == [("console", "BR-E07")]
+    assert outbox == [("console", "BR-E10")]
     assert result.status == "stored"
     assert result.invoice_id is None
     assert list(inbox_dir(tmp_path).iterdir()) == []

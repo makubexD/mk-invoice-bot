@@ -1521,10 +1521,10 @@ async def test_lone_pdf_starts_an_invoice(
     assert linked == (invoice_id,)
 
 
-async def test_lone_xml_gets_br_e07_and_creates_nothing(
+async def test_lone_xml_gets_br_e10_and_creates_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-E07, D121: a lone XML is refused with the photo/PDF size limit and creates no invoice."""
+    """BR-E10, D121, D232: a lone XML asks for its invoice's photo or PDF first and creates no invoice."""
     profile_id = _profile()
     msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
 
@@ -1540,17 +1540,18 @@ async def test_lone_xml_gets_br_e07_and_creates_nothing(
     assert counts == (1, 0, 0, 1)
     assert len(replies) == 1
     text, rule_id = replies[0]
-    assert rule_id == "BR-E07"
+    assert rule_id == "BR-E10"
     assert text == (
-        "No puedo procesar este archivo (el tipo de archivo no es compatible). "
-        "Envíame una foto (JPG o PNG, hasta 7 MB) o el PDF del comprobante (hasta 7 MB)."
+        "Recibí un XML, pero primero necesito la foto (JPG o PNG, hasta 7 MB) o el PDF (hasta 7 MB) "
+        "de su comprobante. Envíame eso; si luego me falta el XML, te lo pediré."
     )
+    assert "no es compatible" not in text
 
 
 async def test_lone_xml_refusal_names_the_photo_and_pdf_caps_separately(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-E07: a lone XML's refusal quotes the photo cap and the PDF cap separately."""
+    """BR-E10, D232: a lone XML's answer quotes the photo cap and the PDF cap separately."""
     profile_id = _profile()
     msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
     media_max_bytes = MediaMaxBytes(image=10 * MEGABYTE, pdf=20 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
@@ -1568,10 +1569,10 @@ async def test_lone_xml_refusal_names_the_photo_and_pdf_caps_separately(
     assert result.status == "stored"
     assert len(replies) == 1
     text, rule_id = replies[0]
-    assert rule_id == "BR-E07"
+    assert rule_id == "BR-E10"
     assert text == (
-        "No puedo procesar este archivo (el tipo de archivo no es compatible). "
-        "Envíame una foto (JPG o PNG, hasta 10 MB) o el PDF del comprobante (hasta 20 MB)."
+        "Recibí un XML, pero primero necesito la foto (JPG o PNG, hasta 10 MB) o el PDF (hasta 20 MB) "
+        "de su comprobante. Envíame eso; si luego me falta el XML, te lo pediré."
     )
     assert "hasta 10 MB" in text
     assert "hasta 20 MB" in text

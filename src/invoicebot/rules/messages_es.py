@@ -84,6 +84,11 @@ MESSAGES: dict[str, str] = {
         "si no, escríbeme el valor correcto."
     ),
     "BR-E09_ok": "✅ Listo, queda confirmado: {fields_desc}.",
+    "BR-E10": (
+        "Recibí un XML, pero primero necesito la foto (JPG o PNG, hasta {image_mb} MB) o el PDF "
+        "(hasta {pdf_mb} MB) de su comprobante. "
+        "Envíame eso; si luego me falta el XML, te lo pediré."
+    ),
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"

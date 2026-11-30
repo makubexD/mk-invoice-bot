@@ -26,7 +26,7 @@ from invoicebot.pipeline.commands import (
     parse_command,
 )
 from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
-from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
+from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
@@ -43,7 +43,7 @@ from invoicebot.pipeline.teach import (
 )
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import newest_id
-from invoicebot.rules.messages_es import MESSAGES, REJECTION_DESC
+from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.states import EDITABLE
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
@@ -61,6 +61,9 @@ from invoicebot.store.messages import (
 )
 
 logger = logging.getLogger(__name__)
+
+#: The answer to an XML sent with no invoice to take it (D121, D232).
+RULE_LONE_XML = "BR-E10"
 
 #: Rule that tells a sender their queue is full (BR-S01).
 RULE_BACK_PRESSURE = "BR-S01"
@@ -159,8 +162,8 @@ async def handle_inbound(
     sender already has ``max_queued_per_sender`` active jobs, in which case it is
     answered with BR-S01 and ``back_pressure`` (BR-S01). A pdf or xml with an open
     invoice is ``stored`` as an upload for it (R-1.5); an xml with no open invoice is
-    refused with BR-E07, naming the photo and PDF size caps from
-    ``media_max_bytes``, and creates nothing (D58, D121). A text-only message may also
+    refused with BR-E10, naming the photo and PDF size caps from
+    ``media_max_bytes``, and creates nothing (D58, D121, D232). A text-only message may also
     run a command (R-10.1), answer a BR-F15 or BR-F02 portal question (R-11.4, D191),
     apply its edits (D97) and store its overrides (D70). ``timezone`` is the owner's zone for the dates
     a command prints (S11.4), and ``roles`` carries the admins, the payment flow and
@@ -281,16 +284,15 @@ async def _upload_without_open_invoice(conn: AsyncConnection[Any], msg: InboundM
 async def _refuse_lone_xml(
     conn: AsyncConnection[Any], msg: InboundMessage, media_max_bytes: MediaMaxBytes
 ) -> IntakeResult:
-    """Answer BR-E07 for an XML sent on its own and create nothing (D58, D121).
+    """Answer BR-E10 for an XML sent on its own and create nothing (D58, D121, D232).
 
     The text quotes the photo and PDF size caps from ``media_max_bytes``.
     """
-    text = MESSAGES[RULE_MEDIA_REJECTED].format(
-        reason_desc=REJECTION_DESC["unsupported_type"],
+    text = MESSAGES[RULE_LONE_XML].format(
         image_mb=media_max_bytes.image // MEGABYTE,
         pdf_mb=media_max_bytes.pdf // MEGABYTE,
     )
-    await _add_outbox(conn, msg, RULE_MEDIA_REJECTED, text)
+    await _add_outbox(conn, msg, RULE_LONE_XML, text)
     return IntakeResult(status="stored", invoice_id=None)
 
 
