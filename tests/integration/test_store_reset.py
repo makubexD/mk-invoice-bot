@@ -206,6 +206,9 @@ async def test_wipe_returns_counts_and_sorted_distinct_folders(
     """D229: wipe returns the invoice count and the folder paths, sorted, without duplicates."""
     async with db_pool.connection() as conn:
         try:
+            # Other tests commit invoices to the shared database; clear them in this rolled-back transaction.
+            await conn.execute("UPDATE jobs SET lease_until = NULL")
+            await wipe(conn)
             first, _ = await _seed(conn)
             await _insert_invoice(conn, "3", FOLDER_A, batch_id=None, payment_id=None)
             before = await count(conn)
