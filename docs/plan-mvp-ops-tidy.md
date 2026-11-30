@@ -34,8 +34,8 @@ From the 2026-11-29 roadmap audit (carry-overs of the `review-ui` live check and
 Defaults taken without the owner (D228 records them; change them in review):
 
 - (1) Graph gets its own `httpx.AsyncClient` (same timeout) with a timing hook; each response logs `graph call` with
-  `method`, `host`, `path` (template), `status`, `duration_ms`. The path template drops the query and replaces every
-  segment that holds a digit, a `!`, a `:` or is longer than 24 characters with `{id}`; a host other than
+  `method`, `host`, `path` (template), `status`, `duration_ms`. The path template drops the query, keeps the API version
+  (`v1.0`, `beta`) and segments of ASCII letters only, and replaces every other segment with `{id}`; a host other than
   `graph.microsoft.com` (upload sessions) logs `path` as `-` and at DEBUG; Graph calls log at INFO. Skipping what a
   reviewed re-run does not need waits for those numbers from a live run.
 - (2) No `reply_markup` (or no `inline_keyboard`) on the pressed message: nothing to settle. A `TelegramError` whose
@@ -73,7 +73,7 @@ Files: `src/invoicebot/net/graph_timing.py` (new), `tests/unit/test_net_graph_ti
 
 - Module docstring: logs each outbound Graph call's duration, no ids or tokens (D228).
 - `GRAPH_HOST = "graph.microsoft.com"`. `path_template(path: str) -> str` per default (1): split on `/`, keep empty
-  and plain segments, replace a segment with a digit, `!` or `:` or over 24 characters with `{id}`; the query is not
+  segments, `v1.0`, `beta` and segments of ASCII letters only, replace any other segment with `{id}`; the query is not
   part of `path` (callers pass `request.url.path`).
 - `timing_hooks() -> dict[str, list[Callable[..., Awaitable[None]]]]` returning `{"request": [_start],
 "response": [_log]}`: `_start` stores `time.perf_counter()` in `request.extensions["graph_started"]`; `_log` reads
@@ -82,7 +82,7 @@ Files: `src/invoicebot/net/graph_timing.py` (new), `tests/unit/test_net_graph_ti
 - Tests (docstrings start with `D228:`), with an `httpx.AsyncClient(event_hooks=timing_hooks(),
 transport=httpx.MockTransport(...))` and `caplog`:
   - `path_template("/v1.0/me/drive/items/01ABCDEF2GHIJ/children")` is `/v1.0/me/drive/items/{id}/children`.
-  - `path_template("/v1.0/me/drive/root:/Facturas/2026:/children")` replaces the two `:` segments with `{id}`.
+  - `path_template("/v1.0/me/drive/root:/Facturas/2026:/children")` is `/v1.0/me/drive/{id}/Facturas/{id}/children`.
   - `path_template("/v1.0/me/sendMail")` is unchanged.
   - A GET to `https://graph.microsoft.com/v1.0/me/drive/items/01X9?select=id` answering 201 logs one INFO record
     with method `GET`, host `graph.microsoft.com`, path `/v1.0/me/drive/items/{id}`, status 201, an int
