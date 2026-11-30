@@ -116,8 +116,13 @@ def _captcha_or_none(fetcher: str, history: Sequence[Attempt], captcha_tries: in
     """Run again after an ask (the resume) or a wrong answer with tries left; else ``None`` (D209)."""
     if history[-1].reason is FetchReason.CAPTCHA_ASKED:
         return Run(fetcher)
+    return Run(fetcher) if captcha_tries_left(history, captcha_tries) > 0 else None
+
+
+def captcha_tries_left(history: Sequence[Attempt], tries: int) -> int:
+    """Return the captcha asks ``tries`` still allows after ``history``, one fetcher's attempts (D209)."""
     asks = sum(1 for attempt in history if attempt.reason is FetchReason.CAPTCHA_ASKED)
-    return Run(fetcher) if asks < captcha_tries else None
+    return max(tries - asks, 0)
 
 
 def _technical_or_none(

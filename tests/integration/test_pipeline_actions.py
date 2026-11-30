@@ -24,6 +24,7 @@ from invoicebot.pipeline.field_ask import ASKABLE_FIELDS, field_buttons, field_p
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.intake_config import field_ask_setup
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.summary_post import post_summary, save_summary_inputs
 from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.rules.messages_es import (
@@ -581,8 +582,10 @@ async def test_yes_and_change_store_the_buyer_answer(
 ) -> None:
     """BR-R04: [Sí] stores buyer_ok true and [Cambiar] stores it false, then re-routes."""
     profile_id = _profile()
-    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER)
-    msg = _press(invoice_id, action, profile_id)
+    invoice_id = await _buyer_invoice_with_reading(
+        db_pool, profile_id, _ocr_buyer_reading(num_doc_adq="20000000001")
+    )
+    msg = _press(invoice_id, action, profile_id, choice=0, menu=0)
 
     async with db_pool.connection() as conn:
         result = await handle_inbound(
@@ -615,8 +618,11 @@ def _doubtful_buyer_reading() -> Reading:
 async def _buyer_invoice_with_reading(
     pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, reading: Reading
 ) -> int:
-    """Create a BR-R04 invoice that holds reading."""
-    invoice_id = await _confirming_invoice(pool, profile_id, RULE_BUYER)
+    """Create a BR-R04 invoice that holds reading and asked about its buyer number on menu 0."""
+    buyer = reading.fields.get("num_doc_adq")
+    invoice_id = await _confirming_invoice(
+        pool, profile_id, RULE_BUYER, choices=(buyer.value if buyer else "",), menu=0
+    )
     async with pool.connection() as conn, conn.transaction():
         await save_reading(conn, invoice_id, reading)
     return invoice_id
@@ -633,7 +639,7 @@ async def test_yes_confirms_the_buyer_fields_in_the_reposted_summary(
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "yes", profile_id),
+            _press(invoice_id, "yes", profile_id, choice=0, menu=0),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -664,7 +670,7 @@ async def test_yes_does_not_invent_a_missing_buyer_field(
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "yes", profile_id),
+            _press(invoice_id, "yes", profile_id, choice=0, menu=0),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -681,7 +687,7 @@ async def _press_yes_and_load(
     async with pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "yes", profile_id),
+            _press(invoice_id, "yes", profile_id, choice=0, menu=0),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -713,6 +719,37 @@ async def test_yes_confirms_a_buyer_type_that_matches_the_number(
     assert reading.fields["tipo_doc_adq"] == Field("6", "user", FULL_CONFIDENCE)
 
 
+@pytest.mark.parametrize(("tipo", "num_doc"), [("4", "AB1234567"), ("7", "X123")])
+async def test_yes_confirms_a_ce_or_passport_buyer_type(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tipo: str,
+    num_doc: str,
+) -> None:
+    """D226: [Sí] confirms a CE or passport number and its type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq=num_doc, tipo_doc_adq=tipo)
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field(num_doc, "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == Field(tipo, "user", FULL_CONFIDENCE)
+
+
+async def test_yes_keeps_a_ruc_buyer_type_on_a_dni_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: [Sí] confirms a DNI-shaped number but leaves a RUC type as read."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="40000000", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("40000000", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
 async def test_yes_keeps_a_buyer_type_that_does_not_match_the_number(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -741,6 +778,26 @@ async def test_yes_with_only_a_buyer_number_confirms_it(
     assert "tipo_doc_adq" not in reading.fields
 
 
+async def test_yes_on_a_buyer_number_the_question_did_not_show_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: [Sí] on the current menu whose number is not the reading's answers BR-S02, confirms nothing."""
+    profile_id = _profile()
+    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER, choices=("20000000001",), menu=0)
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000002")
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    async with db_pool.connection() as conn:
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+    assert reading.fields == reading_in.fields
+    assert "answers" not in flow_data
+    assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(CONFIRMING)))]
+
+
 async def test_yes_with_only_a_buyer_type_leaves_it_as_read(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -764,7 +821,7 @@ async def test_change_leaves_the_buyer_fields_as_they_were(
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "change", profile_id),
+            _press(invoice_id, "change", profile_id, choice=0, menu=0),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -772,6 +829,94 @@ async def test_change_leaves_the_buyer_fields_as_they_were(
         reading = await load_reading(conn, invoice_id)
 
     assert reading == _doubtful_buyer_reading()
+
+
+async def _press_on_buyer_invoice(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int, msg: InboundMessage
+) -> tuple[tuple[str, str | None], list[tuple[str, str]], Reading | None, dict[str, Any]]:
+    """Handle msg and return the invoice row, the texts sent, the reading and the flow data."""
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        return (
+            await _invoice_row(conn, invoice_id),
+            await _texts(conn, profile_id),
+            await load_reading(conn, invoice_id),
+            await load_flow_data(conn, invoice_id),
+        )
+
+
+async def test_yes_on_the_current_buyer_question_confirms_both_fields(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: the [Sí] of the question now asked confirms the buyer number and type as user."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    _, _, reading, flow_data = await _press_on_buyer_invoice(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "yes", profile_id, choice=0, menu=0)
+    )
+
+    assert reading is not None
+    assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == Field("6", "user", FULL_CONFIDENCE)
+    assert flow_data["answers"]["buyer_ok"] is True
+
+
+async def test_yes_from_an_older_buyer_question_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, BR-S02: an old [Sí] after an edit re-asked BR-R04 (menu 1) confirms nothing."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000002", tipo_doc_adq="6")
+    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER, choices=("20000000002",), menu=1)
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading_in)
+
+    invoice, texts, reading, flow_data = await _press_on_buyer_invoice(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "yes", profile_id, choice=0, menu=0)
+    )
+
+    assert reading == reading_in
+    assert "answers" not in flow_data
+    assert invoice == (CONFIRMING, RULE_BUYER)
+    assert [rule for rule, _ in texts] == ["BR-S02"]
+
+
+async def test_yes_without_a_menu_number_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, BR-S02: a [Sí] sent before the deploy (no menu number) confirms nothing."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000001", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    invoice, texts, reading, flow_data = await _press_on_buyer_invoice(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "yes", profile_id)
+    )
+
+    assert reading == reading_in
+    assert "answers" not in flow_data
+    assert invoice == (CONFIRMING, RULE_BUYER)
+    assert [rule for rule, _ in texts] == ["BR-S02"]
+
+
+async def test_change_on_the_current_buyer_question_asks_for_the_change(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: the [Cambiar] of the question now asked stores buyer_ok false and re-routes."""
+    profile_id = _profile()
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, _doubtful_buyer_reading())
+
+    invoice, _, reading, flow_data = await _press_on_buyer_invoice(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "change", profile_id, choice=0, menu=0)
+    )
+
+    assert reading == _doubtful_buyer_reading()
+    assert flow_data["answers"]["buyer_ok"] is False
+    assert invoice == (ROUTING, RULE_BUYER)
 
 
 async def test_brand_with_an_out_of_range_choice_is_stale(
@@ -875,11 +1020,13 @@ async def test_an_answer_keeps_the_answers_stored_before_it(
 ) -> None:
     """D92: a later flow answer keeps the buyer_ok stored before it."""
     profile_id = _profile()
-    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER)
+    invoice_id = await _buyer_invoice_with_reading(
+        db_pool, profile_id, _ocr_buyer_reading(num_doc_adq="20000000001")
+    )
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,
-            _press(invoice_id, "yes", profile_id),
+            _press(invoice_id, "yes", profile_id, choice=0, menu=0),
             max_queued_per_sender=MAX_QUEUED,
             media_max_bytes=MEDIA_MAX_BYTES,
             timezone=TIMEZONE,
@@ -1215,6 +1362,75 @@ async def test_value_press_on_a_parked_invoice_confirms_the_stored_value(
     assert [rule_id for rule_id, _ in texts] == ["BR-E09_ok"]
     assert reading is not None
     assert reading.fields["total"].source == "user"
+
+
+async def _store_question(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int, rule_id: str
+) -> None:
+    """Store a sent question for the invoice, addressed elsewhere so a test's texts see only new rows."""
+    async with pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", _profile()), "question", invoice_id=invoice_id, rule_id=rule_id
+        )
+
+
+async def _confirm_parked(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, invoice_id: int, msg: InboundMessage
+) -> tuple[tuple[str, str | None], list[str | None]]:
+    """Handle msg, returning the invoice's ``(state, rule)`` and the rule ids queued for the profile."""
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        invoice = await _invoice_row(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+    return invoice, [rule_id for rule_id, _ in texts]
+
+
+async def test_value_press_on_a_parked_invoice_asks_the_stored_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: confirming the stored value on a parked invoice sends BR-E09_ok, then BR-R04 again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "value", profile_id, choice=0, menu=3)
+    )
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert rules == ["BR-E09_ok", "BR-R04"]
+
+
+async def test_typed_stored_value_on_a_parked_invoice_asks_the_stored_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a typed value equal to the stored one on a parked invoice sends BR-E09_ok, then BR-R04 again."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(db_pool, profile_id, invoice_id, _text(profile_id, "10.00"))
+
+    assert invoice == (CONFIRMING, "BR-R04")
+    assert rules == ["BR-E09_ok", "BR-R04"]
+
+
+async def test_changed_value_on_a_parked_invoice_does_not_ask_the_question_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a changed value routes again and queues no copy of the stored question."""
+    profile_id = _profile()
+    invoice_id = await _parked_value_invoice(db_pool, profile_id, choices=["10.00", "12.00"])
+    await _store_question(db_pool, invoice_id, "BR-R04")
+
+    invoice, rules = await _confirm_parked(
+        db_pool, profile_id, invoice_id, _press(invoice_id, "value", profile_id, choice=1, menu=3)
+    )
+
+    assert invoice[0] == ROUTING
+    assert "BR-R04" not in rules
 
 
 async def test_value_press_on_a_parked_invoice_with_another_value_routes_again(

@@ -72,6 +72,8 @@ RULE_APPROVED_PROBE = "BR-S06_approved_probe"
 RULE_REJECTED = "BR-S06_rejected"
 #: The pressing admin's answer when a newer link replaced the proposal (BR-S06, D192).
 RULE_DECISION_STALE = "BR-S06_stale"
+#: The pressing admin's answer when the proposal was already decided or no longer exists (BR-S06, D226).
+RULE_DECISION_DECIDED = "BR-S06_decided"
 #: The proposer's notice when the owner approves their link (BR-S06, D190).
 RULE_SENDER_APPROVED = "BR-S06_sender_approved"
 #: The proposer's notice when the owner rejects their link (BR-S06, D190).
@@ -197,7 +199,7 @@ async def handle_press(
     Only an admin profile's press counts: a malformed id or any other profile is logged
     and changes nothing. A press on a proposal a newer link replaced answers
     BR-S06_stale; any other press with no proposed link at its version, such as a
-    second press, changes nothing either. Approval stores the link as the
+    second press, answers BR-S06_decided and changes nothing (D226). Approval stores the link as the
     PORTAL_MISSING gap's hint and puts it on the gap's issue, as a comment when the
     issue exists and in the pending ``create_issue`` row's fields when it does not.
     Every decision answers the pressing admin with BR-S06_approved or BR-S06_rejected,
@@ -270,19 +272,20 @@ async def _answer_stale_press(
     msg: InboundMessage,
     ruc_emisor: int,
 ) -> None:
-    """Tell the pressing admin a newer link replaced the proposal they pressed (BR-S06, D192).
+    """Answer a press that decided nothing (BR-S06, D192, D226).
 
-    Only a link that still waits for the owner answers; a decided link, or none, stays
-    silent as a second press always did. The caller owns the transaction.
+    A newer proposal still waiting for the owner answers BR-S06_stale; a decided link,
+    or none, answers BR-S06_decided. Nothing else changes. The caller owns the transaction.
     """
     link = await taught_links.get(conn, ruc_emisor)
-    if link is None or link.state != STATE_PROPOSED:
-        return
+    rule_id = (
+        RULE_DECISION_STALE if link is not None and link.state == STATE_PROPOSED else RULE_DECISION_DECIDED
+    )
     await queue_message(
         conn,
         Addressee(msg.channel, msg.profile_id),
-        MESSAGES[RULE_DECISION_STALE].format(ruc_emisor=ruc_emisor),
-        rule_id=RULE_DECISION_STALE,
+        MESSAGES[rule_id].format(ruc_emisor=ruc_emisor),
+        rule_id=rule_id,
     )
 
 

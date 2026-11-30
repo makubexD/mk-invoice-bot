@@ -135,6 +135,7 @@ MESSAGES: dict[str, str] = {
     ),
     "BR-F21": ("Copia estos datos: RUC {ruc_emisor} · {tipo_label} {serie}-{numero} · {fecha} · S/ {total}"),
     "BR-F22": "No pude consultar el portal de {razon_social} automáticamente. Ábrelo y búscalo:",
+    "BR-F23": "🔁 No pude con el captcha tras varios intentos; sigo con otras opciones.",
     "BR-F13_upload": "Envíame el PDF aquí, como archivo, y lo completo.",
     "BR-F13_wait": "Listo. Sigo revisando tu correo y te aviso cuando llegue el PDF.",
     "BR-F14": "¿Es este el portal de {razon_social}?\n{url}",
@@ -270,6 +271,7 @@ MESSAGES: dict[str, str] = {
         "Ese enlace de RUC {ruc_emisor} ya fue reemplazado por uno más nuevo; "
         "decide en el aviso más reciente."
     ),
+    "BR-S06_decided": "Ese enlace del RUC {ruc_emisor} ya no espera una decisión; no cambié nada.",
     "BR-S07": "No encontré el comprobante #{id}.",
     "BR-S08": (
         "Dejé el comprobante #{id} en pendientes porque no tuve respuesta. "

@@ -39,6 +39,7 @@ from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.resume import resume_delivery
 from invoicebot.pipeline.teach import TeachSetup
+from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.rules.messages_es import (
     BUTTON_CANCEL,
     CANCEL_LATE,
@@ -1098,6 +1099,117 @@ async def test_reprocesar_on_manual_required_refetches(
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
     assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+
+
+async def test_reprocesar_on_fetching_docs_starts_a_new_round_and_one_fetch_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: /reprocesar on a FETCHING_DOCS invoice restarts it with a newer round and one runnable fetch."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", flow=True)
+    await _set_fetch_round(db_pool, invoice_id, minutes_ago=60)
+    msg = _message(profile_id, f"/reprocesar {invoice_id}")
+    context = CommandContext(admins=frozenset(), timezone=TIMEZONE, reprocess_min_interval_s=600)
+
+    async with db_pool.connection() as conn:
+        before = await _fetch_round_at(conn, invoice_id)
+        await handle_command(conn, msg, "reprocesar", str(invoice_id), context=context)
+        head = await load_invoice_head(conn, invoice_id)
+        after = await _fetch_round_at(conn, invoice_id)
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+        cur = await conn.execute(
+            "SELECT count(*) FROM jobs WHERE invoice_id = %s AND run_after <= now()", (invoice_id,)
+        )
+        runnable = await cur.fetchone()
+
+    assert head is not None
+    assert head.state == "FETCHING_DOCS"
+    assert before is not None
+    assert after is not None
+    assert after > before
+    assert jobs == ["fetch"]
+    assert runnable == (1,)
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+
+
+async def test_reprocesar_on_fetching_docs_again_within_the_interval_is_too_soon(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a second /reprocesar within reprocess_min_interval_s is refused and queues nothing more."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", flow=True)
+    await _set_fetch_round(db_pool, invoice_id, minutes_ago=60)
+    context = CommandContext(admins=frozenset(), timezone=TIMEZONE, reprocess_min_interval_s=600)
+
+    async with db_pool.connection() as conn:
+        for _ in range(2):
+            msg = _message(profile_id, f"/reprocesar {invoice_id}")
+            await handle_command(conn, msg, "reprocesar", str(invoice_id), context=context)
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == ["fetch"]
+    assert replies == [
+        (REPROCESS_STARTED.format(id=invoice_id), None),
+        (REPROCESS_TOO_SOON.format(id=invoice_id), None),
+    ]
+
+
+async def test_reprocesar_on_fetching_docs_supersedes_the_older_fetch_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, R-5.1: /reprocesar supersedes the fetch job queued before it; a superseded job's commit
+    writes nothing (proved in test_pipeline_fetch)."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", flow=True)
+    await _set_fetch_round(db_pool, invoice_id, minutes_ago=60)
+    async with db_pool.connection() as conn, conn.transaction():
+        old_id = await enqueue(conn, invoice_id, "fetch")
+    old_job = Job(
+        id=old_id,
+        invoice_id=invoice_id,
+        step="fetch",
+        attempts=0,
+        crashes=0,
+        lease_until=datetime.now(UTC),
+    )
+    msg = _message(profile_id, f"/reprocesar {invoice_id}")
+    context = CommandContext(admins=frozenset(), timezone=TIMEZONE, reprocess_min_interval_s=600)
+
+    async with db_pool.connection() as conn:
+        await handle_command(conn, msg, "reprocesar", str(invoice_id), context=context)
+        superseded = await is_superseded(conn, old_job)
+        attempts = await list_attempts(conn, invoice_id)
+
+    assert superseded
+    assert attempts == []
+
+
+async def test_reprocesar_without_an_id_lists_a_fetching_docs_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226, D189: /reprocesar alone lists an invoice that sits in FETCHING_DOCS."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", flow=True)
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            _message(profile_id, "/reprocesar"),
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MEDIA_MAX_BYTES,
+            timezone=TIMEZONE,
+        )
+        rows = await _outbox_rows(conn, profile_id)
+
+    assert rows == [
+        (
+            COMMAND_PICK.format(verb="reprocesar"),
+            None,
+            [{"id": f"/reprocesar {invoice_id}", "title": COMMAND_PICK_TITLE_SHORT.format(id=invoice_id)}],
+        )
+    ]
 
 
 async def test_reprocesar_too_soon_refuses_the_round_and_keeps_the_state(

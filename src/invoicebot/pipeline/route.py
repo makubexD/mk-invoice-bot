@@ -334,8 +334,16 @@ def _buyer_check(decision: _Decision, resolved: _Resolved) -> _Step | None:
             menu=decision.menu,
         )
     if buyer_ok is None and _doubtful_buyer(decision.reading, decision.cfg.extraction.review_threshold):
-        text, buttons = buyer_question(decision.invoice_id, decision.reading, resolved.flow)
-        return _Step("ask_flow", RULE_BUYER, text, buttons, resolved.flow_id)
+        text, buttons = buyer_question(decision.invoice_id, decision.reading, resolved.flow, decision.menu)
+        return _Step(
+            "ask_flow",
+            RULE_BUYER,
+            text,
+            buttons,
+            resolved.flow_id,
+            choices=(decision.reading.value("num_doc_adq") or "",),
+            menu=decision.menu,
+        )
     return None
 
 

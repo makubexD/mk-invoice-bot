@@ -315,6 +315,32 @@ async def last_question(
     return str(row[0]), int(row[1])
 
 
+async def last_question_among(
+    conn: AsyncConnection[Any], recipient: str, rule_ids: Collection[str]
+) -> tuple[str, int] | None:
+    """Return the newest ``(rule_id, invoice_id)`` among ``rule_ids`` sent to ``recipient``.
+
+    Like ``last_question``, but it looks only at rows whose rule id is in ``rule_ids``, so a
+    later row of another rule does not hide the answer. No such row gives None. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT payload_json->>'rule_id', invoice_id
+        FROM outbox
+        WHERE "to" = %(recipient)s
+          AND payload_json->>'rule_id' = ANY(%(rule_ids)s)
+          AND invoice_id IS NOT NULL
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        {"recipient": recipient, "rule_ids": list(rule_ids)},
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None or row[1] is None:
+        return None
+    return str(row[0]), int(row[1])
+
+
 async def requeue_last(
     conn: AsyncConnection[Any],
     invoice_id: int,

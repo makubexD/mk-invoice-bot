@@ -416,7 +416,10 @@ async def unpark(conn: AsyncConnection[Any], invoice_id: int) -> bool:
     """Restore a parked invoice's waiting state and rule, returning whether it did (D94).
 
     Only a ``PENDING_USER`` row that stored its ``waiting_state`` is resumed; the waiting
-    columns are cleared and the database clock stamps ``updated_at``. Does not commit.
+    columns are cleared and the database clock stamps ``updated_at``. Any other state
+    returns False, while a ``PENDING_USER`` row with no ``waiting_state`` is a broken
+    invariant and raises ``RuntimeError``, so the caller's transaction rolls back (D226).
+    Does not commit.
     """
     cur = await conn.execute(
         """
@@ -432,7 +435,13 @@ async def unpark(conn: AsyncConnection[Any], invoice_id: int) -> bool:
         """,
         (invoice_id, PENDING_USER),
     )
-    return cur.rowcount == 1
+    if cur.rowcount == 1:
+        return True
+    cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
+    row = await cur.fetchone()
+    if row is not None and row[0] == PENDING_USER:
+        raise RuntimeError(f"invoice {invoice_id} parked without a waiting state")
+    return False
 
 
 async def list_pending(
