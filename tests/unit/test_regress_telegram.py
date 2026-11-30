@@ -7,6 +7,7 @@ import importlib.util
 import re
 import sys
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from types import ModuleType
 from typing import Any
@@ -105,6 +106,53 @@ def test_read_scenario_over_cap_raises(tmp_path: Path) -> None:
         regress.read_scenario(path)
 
 
+def test_read_scenario_directory_is_refused(tmp_path: Path) -> None:
+    """D230: a scenario path that is not a regular file is refused."""
+    with pytest.raises(ValueError, match="regular file"):
+        regress.read_scenario(tmp_path)
+
+
+@pytest.mark.parametrize("name", ["a.txt", "a", "a.gif"])
+def test_send_path_bad_suffix_is_refused(tmp_path: Path, name: str) -> None:
+    """D230: a send path outside the allowed suffixes names the step and key only."""
+    (tmp_path / name).write_bytes(b"x")
+    with pytest.raises(ValueError, match='step 1: "send"') as err:
+        regress.load_scenario({"name": "n", "steps": [{"send": name}]}, tmp_path)
+    assert name not in str(err.value).replace("a.jpg", "")
+
+
+def test_send_path_suffix_is_case_insensitive(tmp_path: Path) -> None:
+    """D230: an upper-case allowed suffix is accepted."""
+    (tmp_path / "A.PDF").write_bytes(b"x")
+    scenario = regress.load_scenario({"name": "n", "steps": [{"send": "A.PDF"}]}, tmp_path)
+    assert scenario.steps[0].action.value.endswith("A.PDF")
+
+
+def test_send_path_directory_is_refused(tmp_path: Path) -> None:
+    """D230: a directory named like an image is not a file."""
+    (tmp_path / "d.jpg").mkdir()
+    with pytest.raises(ValueError, match='step 1: "send"'):
+        regress.load_scenario({"name": "n", "steps": [{"send": "d.jpg"}]}, tmp_path)
+
+
+def test_send_path_over_size_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: a send file over the size cap is refused."""
+    monkeypatch.setattr(regress, "MAX_SEND_BYTES", 3)
+    (tmp_path / "a.jpg").write_bytes(b"xxxx")
+    with pytest.raises(ValueError, match='step 1: "send" file is over'):
+        regress.load_scenario({"name": "n", "steps": [{"send": "a.jpg"}]}, tmp_path)
+
+
+def test_send_path_in_config_dir_is_refused(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: a send path under the credentials folder is refused, even through a relative step path."""
+    config = tmp_path / "cfg"
+    config.mkdir()
+    (config / "a.jpg").write_bytes(b"x")
+    monkeypatch.setattr(regress.e2e_telegram, "CONFIG_DIR", config)
+    with pytest.raises(ValueError, match='step 1: "send" path must not'):
+        regress.load_scenario({"name": "n", "steps": [{"send": "cfg/a.jpg"}]}, tmp_path)
+
+
 def test_read_scenario_not_a_mapping_raises(tmp_path: Path) -> None:
     """D230: a scenario file that is not a mapping is refused."""
     path = tmp_path / "list.yaml"
@@ -166,7 +214,8 @@ def _scenario(name: str, *texts: str, expect: tuple[str, ...] = ("ok",)) -> obje
 async def test_run_scenarios_stops_failing_scenario_and_continues() -> None:
     """D230: a failing step ends its scenario; the next scenario still runs."""
     perform, calls = _scripted({"a1": ["bad"], "b1": ["ok"], "b2": ["ok"]})
-    results = await regress.run_scenarios(perform, [_scenario("A", "a1", "a2"), _scenario("B", "b1", "b2")])
+    results: list[Any] = []
+    await regress.run_scenarios(perform, [_scenario("A", "a1", "a2"), _scenario("B", "b1", "b2")], results)
     assert [(r.scenario, r.number, bool(r.failures)) for r in results] == [
         ("A", 1, True),
         ("B", 1, False),
@@ -249,6 +298,58 @@ def test_main_all_pass_returns_0_and_writes_private_report(
     out = capsys.readouterr().out
     assert "PASS s#1" in out
     assert f"report: {report}" in out
+
+
+def test_main_error_mid_run_keeps_results_and_writes_stopped_report(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: an exception on step 2 keeps step 1, writes a Stopped section and exits 1."""
+    _fake_world(monkeypatch, ["ok"])
+    seen: list[object] = []
+
+    async def perform(client: object, bot: str, action: object) -> list[str]:
+        seen.append(action)
+        if len(seen) == 2:
+            raise RuntimeError("boom")
+        return ["ok"]
+
+    monkeypatch.setattr(regress.e2e_telegram, "perform", perform)
+    path = tmp_path / "s.yaml"
+    path.write_text("name: s\nsteps:\n  - text: a\n    expect: [ok]\n  - text: b\n    expect: [ok]\n")
+    reports = tmp_path / "r"
+    assert regress.main(["--report-dir", str(reports), str(path)]) == 1
+    out = capsys.readouterr().out
+    assert "ERROR run stopped: RuntimeError: boom" in out
+    assert "PASS s#1" in out
+    (report,) = reports.glob("*.md")
+    text = report.read_text(encoding="utf-8")
+    assert "PASS: text `a`" in text
+    assert "## Stopped\n\nRuntimeError: boom" in text
+
+
+def test_main_setup_error_is_exit_2(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: a failure before the client connects is exit 2 and writes no report."""
+
+    def bad_credentials() -> dict[str, object]:
+        raise ValueError("no credentials")
+
+    monkeypatch.setattr(regress.e2e_telegram, "read_document", bad_credentials)
+    reports = tmp_path / "r"
+    assert regress.main(["--report-dir", str(reports), str(_write_scenario(tmp_path))]) == 2
+    assert "error: no credentials" in capsys.readouterr().err
+    assert not reports.exists()
+
+
+def test_write_report_leaves_existing_dir_mode_and_uses_microseconds(tmp_path: Path) -> None:
+    """D230: an existing report folder keeps its mode and the file name carries microseconds."""
+    folder = tmp_path / "keep"
+    folder.mkdir(mode=0o755)
+    folder.chmod(0o755)
+    path = regress.write_report(folder, "x", datetime(2026, 1, 2, 3, 4, 5, 678, tzinfo=UTC))
+    assert folder.stat().st_mode & 0o777 == 0o755
+    assert path.name == "20260102T030405000678Z.md"
 
 
 def test_main_one_failure_returns_1(

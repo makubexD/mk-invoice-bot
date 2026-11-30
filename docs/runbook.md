@@ -456,6 +456,9 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 - **Results.** One line per step, `PASS <scenario>#<n>` or `FAIL <scenario>#<n>: <why>`. A failing step ends its
   scenario, since later steps depend on it; the next scenario still runs. Exit 0 when all pass, 1 when a step or the
   reset fails, 2 when a scenario file, the credentials or the session is wrong (nothing is sent).
+- **Timing and limits.** A step's `idle` must be long enough for the bot to finish answering; a late edit of an
+  earlier message can still land in the next step. `send` takes only jpg, jpeg, png, webp, pdf or xml, up to 20 MB. A
+  run stopped by an error still writes its report (with a `Stopped` section) and exits 1.
 - **What the script cannot see.** After a run, the Claude session checks with Chrome or `rclone` (read-only
   `onedrive:` remote): the OneDrive folder of each filed invoice, the Sheet row for flow A, the mail for flow B, and
   the portal page for a portal fetch. Flows blocked on an outside party (the PEBSA portal) stay out of the scenarios.

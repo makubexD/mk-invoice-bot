@@ -3,11 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import importlib.util
 import sys
-from collections.abc import Awaitable, Callable
+from collections.abc import AsyncIterator, Awaitable, Callable
 from pathlib import Path
-from types import ModuleType
+from types import ModuleType, SimpleNamespace
+from typing import Any
 
 import pytest
 
@@ -277,3 +279,142 @@ def test_connect_invalid_session_raises_and_disconnects(monkeypatch: pytest.Monk
     with pytest.raises(ValueError, match="session is no longer valid, run login again"):
         asyncio.run(run())
     assert client.connected is False
+
+
+class _Button:
+    def __init__(self, text: str) -> None:
+        self.text = text
+
+
+class _Message:
+    def __init__(self, message_id: int, *rows: str, out: bool = False) -> None:
+        self.id = message_id
+        self.raw_text = f"m{message_id}"
+        self.out = out
+        self.buttons = [[_Button(label) for label in rows]] if rows else None
+        self.clicked: list[tuple[int, int]] = []
+
+    async def click(self, row: int, column: int) -> None:
+        self.clicked.append((row, column))
+
+
+class _PressClient(_FakeClient):
+    def __init__(self, messages: list[_Message]) -> None:
+        super().__init__()
+        self.messages = messages
+
+    async def get_messages(self, bot: str, limit: int) -> list[Any]:
+        return self.messages
+
+
+def test_perform_press_clicks_the_button_on_the_right_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: perform press clicks row and column of the label on the newest message that has it."""
+    _fixed_replies(monkeypatch)
+    older, newer = _Message(3, "Si", "No"), _Message(8, "No")
+    client = _PressClient([older, newer])
+    result = asyncio.run(e2e.perform(client, "@b", e2e.Action("press", "No", wait=1, idle=1)))
+    assert result == ["hola"]
+    assert newer.clicked == [(0, 0)]
+    assert older.clicked == []
+
+
+def _fake_main(monkeypatch: pytest.MonkeyPatch, client: object, replies: list[str] | None) -> list[object]:
+    actions: list[object] = []
+
+    @contextlib.asynccontextmanager
+    async def connect(credentials: object) -> AsyncIterator[object]:
+        yield client
+
+    async def perform(client: object, bot: str, action: object) -> list[str] | None:
+        actions.append(action)
+        return replies
+
+    monkeypatch.setattr(e2e, "read_document", dict)
+    credentials = e2e.load_credentials(FULL)
+    monkeypatch.setattr(e2e, "load_credentials", lambda data: credentials)
+    monkeypatch.setattr(e2e, "connect", connect)
+    monkeypatch.setattr(e2e, "perform", perform)
+    return actions
+
+
+@pytest.mark.parametrize(
+    ("argv", "expected"),
+    [
+        (["text", "hola"], e2e.Action("text", "hola")),
+        (["send", "a.jpg", "--as-file"], e2e.Action("send", "a.jpg", as_file=True)),
+        (["press", "Si", "--wait", "5", "--idle", "2"], e2e.Action("press", "Si", wait=5.0, idle=2.0)),
+    ],
+)
+def test_main_actions_print_replies_and_exit_0(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], argv: list[str], expected: object
+) -> None:
+    """D230: text, send --as-file and press build the action, print the replies and exit 0."""
+    actions = _fake_main(monkeypatch, object(), ["uno", "dos"])
+    assert e2e.main(argv) == 0
+    assert actions == [expected]
+    assert capsys.readouterr().out == "uno\n\ndos\n"
+
+
+def test_main_press_without_button_exits_2(
+    monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """D230: a press with no such button prints the error and exits 2."""
+    _fake_main(monkeypatch, object(), None)
+    assert e2e.main(["press", "Nope"]) == 2
+    assert capsys.readouterr().err == 'error: no button "Nope"\n'
+
+
+def test_credentials_repr_hides_hash_and_session() -> None:
+    """D230: the repr of Credentials shows neither the api hash nor the session."""
+    text = repr(e2e.load_credentials(FULL))
+    assert API_HASH not in text
+    assert "sess-token" not in text
+
+
+class _EventClient:
+    def __init__(self, newest: list[object], script: list[tuple[str, int]]) -> None:
+        self.newest = newest
+        self.script = script
+        self.handlers: list[tuple[Any, Any]] = []
+        self.removed: list[Any] = []
+
+    async def get_messages(self, bot: str, limit: int) -> list[object]:
+        return self.newest
+
+    def add_event_handler(self, handler: Any, builder: Any) -> None:
+        self.handlers.append((handler, builder))
+
+    def remove_event_handler(self, handler: Any) -> None:
+        self.removed.append(handler)
+
+    async def fire(self) -> None:
+        for kind, message_id in self.script:
+            for handler, builder in self.handlers:
+                if type(builder).__name__ == kind:
+                    await handler(SimpleNamespace(message=_Message(message_id)))
+
+
+def test_collect_removes_handlers_and_drops_new_message_at_or_below_floor() -> None:
+    """D230: late new messages (id <= newest before act) are ignored, edits count, handlers are removed."""
+    pytest.importorskip("telethon")
+    client = _EventClient([_Message(10)], [("NewMessage", 10), ("NewMessage", 11), ("MessageEdited", 4)])
+
+    async def run() -> list[str]:
+        return await e2e._collect(client, "@b", client.fire, wait=0.3, idle=0.05)
+
+    assert asyncio.run(run()) == ["m11", "m4"]
+    assert len(client.handlers) == 2
+    assert client.removed == [handler for handler, _ in client.handlers]
+
+
+def test_collect_removes_handlers_when_act_raises() -> None:
+    """D230: the handlers are removed even when the action fails."""
+    pytest.importorskip("telethon")
+    client = _EventClient([], [])
+
+    async def act() -> None:
+        raise RuntimeError("boom")
+
+    with pytest.raises(RuntimeError, match="boom"):
+        asyncio.run(e2e._collect(client, "@b", act, wait=1, idle=1))
+    assert len(client.removed) == 2

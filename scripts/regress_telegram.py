@@ -7,9 +7,10 @@ path, resolved against the scenario file's folder), ``text`` or ``press`` (a but
 ``as_file`` (send only), ``expect`` and ``reject`` (lists of substrings matched case-insensitively against the
 step's replies), ``wait`` and ``idle`` (seconds). The Telegram driver is the sibling ``e2e_telegram.py``.
 
-Usage: ``uv run scripts/regress_telegram.py [--reset] [--report-dir DIR] SCENARIO...``. It is run as a
+Usage: ``uv run python scripts/regress_telegram.py [--reset] [--report-dir DIR] SCENARIO...``. It is run as a
 script, so its folder is on ``sys.path`` for the ``e2e_telegram`` import. Exit 0 when every step passes, 1
-when a step or the reset fails, 2 on a setup error (bad scenario file, credentials, session).
+when a step or the reset fails or the run stops on an error (its report is still written), 2 on a setup
+error (bad scenario file, credentials, session).
 """
 
 from __future__ import annotations
@@ -17,9 +18,11 @@ from __future__ import annotations
 import argparse
 import asyncio
 import os
+import stat
 import sys
+import typing
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -29,7 +32,9 @@ import yaml
 from invoicebot.rules.messages_es import RESET_DONE
 
 MAX_SCENARIO_BYTES = 64 * 1024
-ACTION_KEYS = ("send", "text", "press")
+MAX_SEND_BYTES = 20 * 1024 * 1024
+SEND_SUFFIXES = (".jpg", ".jpeg", ".png", ".webp", ".pdf", ".xml")
+ACTION_KEYS: tuple[e2e_telegram.ActionKind, ...] = typing.get_args(e2e_telegram.ActionKind)
 OPTIONAL_KEYS = ("as_file", "expect", "reject", "wait", "idle")
 NO_REPLY = "no reply"
 RESET_TEXT = "/reiniciar BORRAR"
@@ -75,22 +80,30 @@ def _seconds(raw: object, label: str) -> float:
     return float(raw)
 
 
-def _action_key(step: Mapping[str, object], label: str) -> str:
+def _action_key(step: Mapping[str, object], label: str) -> e2e_telegram.ActionKind:
     found = [key for key in ACTION_KEYS if key in step]
     if len(found) != 1:
         raise ValueError(f"{label}: needs exactly one of {', '.join(ACTION_KEYS)}")
     return found[0]
 
 
+def _send_path(raw: str, base: Path, label: str) -> str:
+    path = (base / raw).resolve()
+    if path.suffix.lower() not in SEND_SUFFIXES:
+        raise ValueError(f'{label}: "send" must be one of {", ".join(SEND_SUFFIXES)}')
+    if not path.is_file():
+        raise ValueError(f'{label}: "send" path is not an existing file')
+    if path.stat().st_size > MAX_SEND_BYTES:
+        raise ValueError(f'{label}: "send" file is over {MAX_SEND_BYTES} bytes')
+    if path.is_relative_to(e2e_telegram.CONFIG_DIR.resolve()):
+        raise ValueError(f'{label}: "send" path must not be in the credentials folder')
+    return str(path)
+
+
 def _action_value(kind: str, raw: object, base: Path, label: str) -> str:
     if not isinstance(raw, str) or not raw:
         raise ValueError(f'{label}: "{kind}" must be a non-empty string')
-    if kind != "send":
-        return raw
-    path = (base / raw).resolve()
-    if not path.is_file():
-        raise ValueError(f'{label}: "send" path is not an existing file')
-    return str(path)
+    return _send_path(raw, base, label) if kind == "send" else raw
 
 
 def _load_step(raw: object, base: Path, number: int) -> Step:
@@ -136,14 +149,23 @@ def load_scenario(data: Mapping[str, object], base: Path) -> Scenario:
 
 
 def read_scenario(path: Path) -> Scenario:
-    """Read and validate a scenario file (at most 64 KiB).
+    """Read and validate a scenario file (a regular file of at most 64 KiB, read through one handle).
 
     Raises:
-        ValueError: when the file is too big, is not a mapping or fails validation.
+        ValueError: when the file is not regular, too big, not UTF-8, not a mapping or fails validation.
     """
-    if path.stat().st_size > MAX_SCENARIO_BYTES:
+    descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)  # non-blocking, so a FIFO cannot hang the open
+    try:
+        if not stat.S_ISREG(os.fstat(descriptor).st_mode):
+            raise ValueError("scenario file must be a regular file")
+    except ValueError:
+        os.close(descriptor)
+        raise
+    with os.fdopen(descriptor, "rb") as handle:
+        raw = handle.read(MAX_SCENARIO_BYTES + 1)
+    if len(raw) > MAX_SCENARIO_BYTES:
         raise ValueError(f"scenario file is over {MAX_SCENARIO_BYTES} bytes")
-    data = yaml.safe_load(path.read_text(encoding="utf-8"))
+    data = yaml.safe_load(raw.decode("utf-8"))
     if not isinstance(data, Mapping):
         raise ValueError("scenario: the file must hold a mapping")
     return load_scenario(data, path.parent)
@@ -181,23 +203,23 @@ async def run_reset(perform: Perform) -> list[str]:
     return [RESET_FAILURE]
 
 
-async def _run_scenario(perform: Perform, scenario: Scenario) -> list[StepResult]:
-    results: list[StepResult] = []
+async def _run_scenario(perform: Perform, scenario: Scenario, results: list[StepResult]) -> None:
     for number, step in enumerate(scenario.steps, 1):
         replies = await perform(step.action)
         failures = check(step, replies)
         results.append(StepResult(scenario.name, number, step, tuple(replies or ()), tuple(failures)))
         if failures:
             break
-    return results
 
 
-async def run_scenarios(perform: Perform, scenarios: Sequence[Scenario]) -> list[StepResult]:
-    """Run every scenario in order; a scenario stops at its first failing step, the next one still runs."""
-    results: list[StepResult] = []
+async def run_scenarios(perform: Perform, scenarios: Sequence[Scenario], results: list[StepResult]) -> None:
+    """Run every scenario in order, appending to the caller's ``results`` as each step ends.
+
+    A scenario stops at its first failing step, the next one still runs. The caller keeps what was gathered
+    when a step raises.
+    """
     for scenario in scenarios:
-        results += await _run_scenario(perform, scenario)
-    return results
+        await _run_scenario(perform, scenario, results)
 
 
 def _format_result(result: StepResult) -> list[str]:
@@ -208,8 +230,11 @@ def _format_result(result: StepResult) -> list[str]:
     return lines
 
 
-def format_report(results: Sequence[StepResult], reset_failures: Sequence[str] | None) -> str:
-    """Render the run as Markdown: a reset section when ``--reset`` ran, then a section per scenario."""
+def format_report(
+    results: Sequence[StepResult], reset_failures: Sequence[str] | None, stopped: str | None = None
+) -> str:
+    """Render the run as Markdown: a reset section when ``--reset`` ran, a section per scenario, then
+    a ``Stopped`` section when an error ended the run."""
     lines = ["# Regression run", ""]
     if reset_failures is not None:
         lines += ["## Reset", "", "FAIL: " + ", ".join(reset_failures) if reset_failures else "PASS", ""]
@@ -219,6 +244,8 @@ def format_report(results: Sequence[StepResult], reset_failures: Sequence[str] |
             current = result.scenario
             lines += [f"## {current}", ""]
         lines += _format_result(result)
+    if stopped is not None:
+        lines += ["## Stopped", "", stopped, ""]
     return "\n".join(lines)
 
 
@@ -230,27 +257,41 @@ def _step_line(result: StepResult) -> str:
 
 
 def write_report(report_dir: Path, text: str, now: datetime) -> Path:
-    """Write ``text`` to a new ``<UTC timestamp>.md`` (mode 0600) in ``report_dir`` (created, mode 0700)."""
-    report_dir.mkdir(parents=True, exist_ok=True)
-    report_dir.chmod(REPORT_DIR_MODE)
-    path = report_dir / f"{now.astimezone(UTC):%Y%m%dT%H%M%SZ}.md"
+    """Write ``text`` to a new ``<UTC timestamp>.md`` (mode 0600) in ``report_dir``.
+
+    A missing folder is created with mode 0700; an existing one is left as it is.
+    """
+    if not report_dir.exists():
+        report_dir.mkdir(parents=True, mode=REPORT_DIR_MODE)
+    path = report_dir / f"{now.astimezone(UTC):%Y%m%dT%H%M%S%fZ}.md"
     fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, REPORT_FILE_MODE)
     with os.fdopen(fd, "w", encoding="utf-8") as handle:
         handle.write(text)
     return path
 
 
-async def _run(scenarios: Sequence[Scenario], reset: bool) -> tuple[list[StepResult], list[str] | None]:
+@dataclass
+class RunState:
+    """What a run has gathered so far; the caller owns it, so an error mid-run loses nothing."""
+
+    results: list[StepResult] = field(default_factory=list)
+    reset_failures: list[str] | None = None
+    connected: bool = False
+
+
+async def _run(scenarios: Sequence[Scenario], reset: bool, state: RunState) -> None:
     credentials = e2e_telegram.load_credentials(e2e_telegram.read_document())
     async with e2e_telegram.connect(credentials) as client:
+        state.connected = True
 
         async def perform(action: e2e_telegram.Action) -> list[str] | None:
             return await e2e_telegram.perform(client, credentials.bot, action)
 
-        reset_failures = await run_reset(perform) if reset else None
-        if reset_failures:
-            return [], reset_failures
-        return await run_scenarios(perform, scenarios), reset_failures
+        if reset:
+            state.reset_failures = await run_reset(perform)
+            if state.reset_failures:
+                return
+        await run_scenarios(perform, scenarios, state.results)
 
 
 def _read_scenarios(paths: Sequence[Path]) -> list[Scenario] | None:
@@ -278,16 +319,21 @@ def main(argv: Sequence[str] | None = None) -> int:
     scenarios = _read_scenarios(args.scenarios)
     if scenarios is None:
         return EXIT_SETUP
+    state = RunState()
+    stopped = None
     try:
-        results, reset_failures = asyncio.run(_run(scenarios, args.reset))
-    except (OSError, ValueError) as err:
-        print(f"error: {err}", file=sys.stderr)
-        return EXIT_SETUP
-    for result in results:
+        asyncio.run(_run(scenarios, args.reset, state))
+    except Exception as err:  # CLI top-level boundary: keep what was gathered and still write the report
+        if not state.connected:
+            print(f"error: {err}", file=sys.stderr)
+            return EXIT_SETUP
+        stopped = f"{type(err).__name__}: {err}"
+        print(f"ERROR run stopped: {stopped}")
+    for result in state.results:
         print(_step_line(result))
-    report = write_report(args.report_dir, format_report(results, reset_failures), datetime.now(UTC))
-    print(f"report: {report}")
-    failed = bool(reset_failures) or any(result.failures for result in results)
+    report_text = format_report(state.results, state.reset_failures, stopped)
+    print(f"report: {write_report(args.report_dir, report_text, datetime.now(UTC))}")
+    failed = stopped is not None or bool(state.reset_failures) or any(r.failures for r in state.results)
     return EXIT_FAILED if failed else 0
 
 
