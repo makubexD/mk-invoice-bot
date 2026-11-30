@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
@@ -11,6 +12,7 @@ import psycopg
 import psycopg_pool
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.pipeline.intake import IntakeSettings, handle_inbound
@@ -30,6 +32,8 @@ class IntakeDeps:
     pool: Pool
     #: The intake arguments shared with the console CLI (D165).
     intake: IntakeSettings
+    #: The ERP front door (E-D001): True when a module claimed the message; None runs capture only.
+    front_door: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[bool]] | None = None
 
 
 async def intake(deps: IntakeDeps, messages: list[InboundMessage]) -> Response:
@@ -77,6 +81,8 @@ def parse_json(body: bytes) -> dict[str, Any] | None:
 async def persist(deps: IntakeDeps, messages: list[InboundMessage]) -> None:
     """Handle each message in its own pooled connection and transaction.
 
+    A message the ERP front door claims is finished there and skips capture (E-D001).
+
     A message the database refuses outright is logged and skipped, so the rest
     of the delivery is still stored (R-1.8). The log names the error type and
     SQLSTATE only: psycopg's message can echo the refused value.
@@ -84,6 +90,8 @@ async def persist(deps: IntakeDeps, messages: list[InboundMessage]) -> None:
     for msg in messages:
         try:
             async with deps.pool.connection() as conn:
+                if deps.front_door is not None and await deps.front_door(conn, msg):
+                    continue
                 await handle_inbound(
                     conn,
                     msg,
