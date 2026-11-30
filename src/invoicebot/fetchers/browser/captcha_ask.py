@@ -9,13 +9,12 @@ from playwright.async_api import Page
 
 from invoicebot.config.models import Portal, PortalCaptcha
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
+from invoicebot.fetchers.browser.fields import FieldAction, render_fields
 from invoicebot.fetchers.browser.form import (
-    FieldAction,
     TechnicalFailure,
     empty_result,
     fill_form,
     guard_attempt,
-    render_fields,
 )
 from invoicebot.fetchers.browser.protocol import MAX_CAPTCHA_IMAGE_BYTES, CaptchaChallenge, CaptchaForm
 

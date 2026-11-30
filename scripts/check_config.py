@@ -17,6 +17,7 @@ from pathlib import Path
 
 from invoicebot.config.checks import flow_problems, label_problems, run_checks
 from invoicebot.config.loader import load_config, load_directory
+from invoicebot.runtime_config import portal_field_problems
 from invoicebot.sinks.drive_files import DRIVE_LINK_NAMES
 from invoicebot.sinks.expr import field_names
 
@@ -51,6 +52,7 @@ def main(argv: list[str] | None = None) -> int:
     problems = run_checks(cfg, directory, changed_portals=_portal_keys(args.pr))
     problems.extend(flow_problems(cfg, field_names=field_names, drive_links=DRIVE_LINK_NAMES))
     problems.extend(label_problems(cfg, directory))
+    problems.extend(portal_field_problems(directory))
     for problem in problems:
         print(f"{problem.code} {problem.path}: {problem.message}")
     return 1 if any(problem.blocking for problem in problems) else 0

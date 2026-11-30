@@ -26,7 +26,8 @@ from invoicebot.config.models import (
     SelectField,
 )
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
-from invoicebot.fetchers.browser.form import fill_and_download, render_fields
+from invoicebot.fetchers.browser.fields import render_fields
+from invoicebot.fetchers.browser.form import fill_and_download
 
 PDF_BYTES = b"%PDF-1.4 synthetic invoice\n"
 XML_BYTES = b"<invoice><id>F001-123</id></invoice>\n"

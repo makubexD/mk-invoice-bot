@@ -8,7 +8,7 @@ from typing import Any
 
 from invoicebot.config.models import CalendarField, CalendarSpec, PickField, PortalCaptcha
 from invoicebot.fetchers.base import FetchInvoice
-from invoicebot.fetchers.browser.form import render_fields
+from invoicebot.fetchers.browser.fields import render_fields
 from invoicebot.fetchers.browser.probe_protocol import (
     CALENDAR_CELL_TEMPLATE,
     CALENDAR_PREV_SELECTOR,

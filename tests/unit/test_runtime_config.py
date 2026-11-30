@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import shutil
+import subprocess
+import sys
 from pathlib import Path
 from typing import Any
 
@@ -127,3 +129,10 @@ def test_non_blocking_check_problem_still_loads(tmp_path: Path) -> None:
     runtime = load_runtime_config(settings)
 
     assert set(runtime.directory.portals) == {"portal-nuevo"}
+
+
+def test_loading_the_config_does_not_import_playwright() -> None:
+    """D82: the field-template dry run (D228) keeps Playwright out of the main process."""
+    probe = "import sys, invoicebot.runtime_config; sys.exit('playwright' in sys.modules)"
+    result = subprocess.run([sys.executable, "-c", probe], check=False)  # noqa: S603 - fixed argv, never a shell
+    assert result.returncode == 0
