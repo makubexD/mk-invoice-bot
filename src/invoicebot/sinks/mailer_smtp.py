@@ -3,8 +3,8 @@
 Graph ``sendMail`` from a personal account bounces with 5.7.501, so flow B
 connects to ``smtp-mail.outlook.com:587``, upgrades with STARTTLS (certificate
 verified) and authenticates with the ``SMTP.Send`` token. The token never
-reaches a log or an exception, and errors carry the SMTP reply code only, never
-an address or the server's text (R-9.16).
+reaches a log or an exception, and errors carry the SMTP reply code and the
+server's text with addresses masked (D232, R-9.16).
 """
 
 from __future__ import annotations
@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
+import re
 import smtplib
 import ssl
 from collections.abc import Callable, Sequence
@@ -33,12 +34,26 @@ _AUTH_OK = 235
 _AUTH_REJECTED = 535
 
 
-class SmtpError(Exception):
-    """An SMTP failure; carries the reply code only, 0 for a connection failure (D205, R-9.16)."""
+#: The most characters of the server's text an error keeps (D232).
+MAX_SMTP_REASON_CHARS = 200
 
-    def __init__(self, code: int) -> None:
-        super().__init__(f"smtp error {code}")
+_ADDRESS = re.compile(r"[^\s<>@]+@[^\s<>@]+")
+
+
+def _server_reason(raw: bytes | str) -> str:
+    """Return the server's reply text with addresses masked, spaces collapsed and cut short (D232, R-9.16)."""
+    text = raw.decode("utf-8", errors="replace") if isinstance(raw, bytes) else raw
+    masked = _ADDRESS.sub("<address>", text)
+    return " ".join(masked.split())[:MAX_SMTP_REASON_CHARS]
+
+
+class SmtpError(Exception):
+    """An SMTP failure: the reply code (0: no connection) and the server's masked text (D232, R-9.16)."""
+
+    def __init__(self, code: int, reason: str = "") -> None:
+        super().__init__(f"smtp error {code}: {reason}" if reason else f"smtp error {code}")
         self.code = code
+        self.reason = reason
 
 
 @dataclass(frozen=True)
@@ -121,23 +136,24 @@ class SmtpMailer:
             _close(smtp)
 
     def _session(self, smtp: smtplib.SMTP, token: str, data: bytes, recipients: list[str]) -> None:
-        """Authenticate and send; the server's text and the addresses never leave here (R-9.16)."""
+        """Authenticate and send; errors carry the server's text with addresses masked (D232, R-9.16)."""
         try:
             smtp.ehlo()
             smtp.starttls(context=ssl.create_default_context())
             smtp.ehlo()
-            code, _ = smtp.docmd("AUTH", "XOAUTH2 " + _xoauth2(self._sender, token))
+            code, reply = smtp.docmd("AUTH", "XOAUTH2 " + _xoauth2(self._sender, token))
             if code == _AUTH_REJECTED:
                 raise AuthRequired(self._account)
             if code != _AUTH_OK:
-                raise SmtpError(code)
+                raise SmtpError(code, _server_reason(reply))
             refused = smtp.sendmail(self._sender, recipients, data)
         except smtplib.SMTPRecipientsRefused as exc:
-            codes = [code for code, _ in exc.recipients.values()]
-            # `from None`: the cause would carry the addresses and the server's text into the log.
-            raise SmtpError(codes[0] if codes else 0) from None
+            # `from None`: the cause would carry the raw addresses and text into the log.
+            for code, reply in exc.recipients.values():
+                raise SmtpError(code, _server_reason(reply)) from None
+            raise SmtpError(0) from None
         except smtplib.SMTPResponseException as exc:
-            raise SmtpError(exc.smtp_code) from None
+            raise SmtpError(exc.smtp_code, _server_reason(exc.smtp_error)) from None
         except OSError as exc:  # includes SMTPServerDisconnected and TLS errors
             raise SmtpError(0) from exc
         if refused:
