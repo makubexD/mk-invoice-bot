@@ -23,10 +23,10 @@ import stat
 import sys
 import tempfile
 import time
-from collections.abc import Awaitable, Callable, Mapping, Sequence
-from dataclasses import dataclass
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from dataclasses import dataclass, field
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
 import yaml
@@ -49,14 +49,28 @@ class BotMessage:
     buttons: tuple[tuple[str, ...], ...]
 
 
+ActionKind = Literal["send", "text", "press"]
+
+
+@dataclass(frozen=True)
+class Action:
+    """One thing to do in the chat: ``kind`` is ``send`` (a photo path), ``text`` or ``press`` (a label)."""
+
+    kind: ActionKind
+    value: str
+    as_file: bool = False
+    wait: float = DEFAULT_WAIT
+    idle: float = DEFAULT_IDLE
+
+
 @dataclass(frozen=True)
 class Credentials:
     """The validated contents of the age file."""
 
     api_id: int
-    api_hash: str
+    api_hash: str = field(repr=False)
     bot: str
-    session: str | None = None
+    session: str | None = field(default=None, repr=False)
 
 
 def format_message(text: str, buttons: Sequence[Sequence[str]]) -> str:
@@ -135,7 +149,13 @@ def _load_identity() -> Any:
     raise ValueError("no age identity found in the identity file")
 
 
-def _read_document() -> dict[str, object]:
+def read_document() -> dict[str, object]:
+    """Decrypt the credentials file and return its YAML mapping.
+
+    Raises:
+        ValueError: when the identity or the file is unusable (the message names no value).
+        OSError: when the credentials or identity file cannot be read.
+    """
     try:
         plaintext = pyrage.decrypt(CREDENTIALS_PATH.read_bytes(), [_load_identity()])
     except pyrage.DecryptError:
@@ -187,31 +207,47 @@ async def _collect(
 ) -> list[str]:
     """Run ``act`` and gather the bot's new or edited messages until ``wait`` or ``idle`` seconds pass.
 
-    The first reply may take the whole ``wait``; ``idle`` counts only once a message has arrived.
+    The first reply may take the whole ``wait``; ``idle`` counts only once a message has arrived. A new
+    message at or below the newest id seen before ``act`` is a late reply to an earlier step and is ignored;
+    edits always count (a press edits the pressed message). Both handlers are removed on exit, since one
+    client serves many steps.
     """
     from telethon import events  # noqa: PLC0415  # dev-only, loaded with the network code
 
     latest: dict[int, BotMessage] = {}
     order: list[int] = []
     arrived = asyncio.Event()
+    newest = await client.get_messages(bot, limit=1)
+    floor = newest[0].id if newest else 0
 
-    async def on_message(event: Any) -> None:  # Telethon awaits every handler
+    def record(message: Any) -> None:
         arrived.set()
-        if event.message.id not in latest:
-            order.append(event.message.id)
-        latest[event.message.id] = _as_bot_message(event.message)
+        if message.id not in latest:
+            order.append(message.id)
+        latest[message.id] = _as_bot_message(message)
 
-    client.add_event_handler(on_message, events.NewMessage(from_users=bot, incoming=True))
-    client.add_event_handler(on_message, events.MessageEdited(from_users=bot))
-    deadline = time.monotonic() + wait
-    await act()
-    while (remaining := deadline - time.monotonic()) > 0:
-        arrived.clear()
-        try:
-            async with asyncio.timeout(min(idle, remaining) if order else remaining):
-                await arrived.wait()
-        except TimeoutError:
-            break
+    async def on_new(event: Any) -> None:  # Telethon awaits every handler
+        if event.message.id > floor:
+            record(event.message)
+
+    async def on_edit(event: Any) -> None:
+        record(event.message)
+
+    client.add_event_handler(on_new, events.NewMessage(from_users=bot, incoming=True))
+    client.add_event_handler(on_edit, events.MessageEdited(from_users=bot))
+    try:
+        deadline = time.monotonic() + wait
+        await act()
+        while (remaining := deadline - time.monotonic()) > 0:
+            arrived.clear()
+            try:
+                async with asyncio.timeout(min(idle, remaining) if order else remaining):
+                    await arrived.wait()
+            except TimeoutError:
+                break
+    finally:
+        client.remove_event_handler(on_new)
+        client.remove_event_handler(on_edit)
     return [format_message(latest[key].text, latest[key].buttons) for key in order]
 
 
@@ -222,49 +258,85 @@ async def _login(credentials: Credentials) -> None:
         session = client.session.save()
     finally:
         await client.disconnect()
-    _write_document({**_read_document(), "session": session})
+    _write_document({**read_document(), "session": session})
     print("logged in; session stored")
 
 
-async def _run_action(credentials: Credentials, args: argparse.Namespace) -> int:
+@contextlib.asynccontextmanager
+async def connect(credentials: Credentials) -> AsyncIterator[Any]:
+    """Yield a connected, authorized client, disconnecting on exit; ``ValueError`` if unusable."""
     if credentials.session is None:
-        print("error: no session, run login first", file=sys.stderr)
-        return 2
+        raise ValueError("no session, run login first")
     client = _client(credentials)
     await client.connect()
     try:
         if not await client.is_user_authorized():
-            print("error: session is no longer valid, run login again", file=sys.stderr)
-            return 2
-        return await _act(client, credentials.bot, args)
+            raise ValueError("session is no longer valid, run login again")
+        yield client
     finally:
         await client.disconnect()
 
 
-async def _act(client: Any, bot: str, args: argparse.Namespace) -> int:
-    if args.command == "press":
-        recent = await client.get_messages(bot, limit=RECENT_MESSAGES)
-        found = find_button([_as_bot_message(m) for m in recent if not m.out], args.label)
-        if found is None:
-            print(f'error: no button "{args.label}"', file=sys.stderr)
-            return 2
-        message_id, row, column = found
-        target = next(m for m in recent if m.id == message_id)
+async def _run_action(credentials: Credentials, args: argparse.Namespace) -> int:
+    try:
+        async with connect(credentials) as client:
+            return await _act(client, credentials.bot, args)
+    except ValueError as error:
+        print(f"error: {error}", file=sys.stderr)
+        return 2
+
+
+async def _press_action(client: Any, bot: str, label: str) -> Callable[[], Awaitable[None]] | None:
+    recent = await client.get_messages(bot, limit=RECENT_MESSAGES)
+    found = find_button([_as_bot_message(m) for m in recent if not m.out], label)
+    if found is None:
+        return None
+    message_id, row, column = found
+    target = next(m for m in recent if m.id == message_id)
+
+    async def act() -> None:
+        await target.click(row, column)
+
+    return act
+
+
+async def perform(client: Any, bot: str, action: Action) -> list[str] | None:
+    """Do ``action``; return the formatted replies, or ``None`` if a ``press`` finds no button."""
+    act: Callable[[], Awaitable[None]] | None
+    if action.kind == "press":
+        act = await _press_action(client, bot, action.value)
+        if act is None:
+            return None
+    elif action.kind == "send":
 
         async def act() -> None:
-            await target.click(row, column)
+            await client.send_file(bot, action.value, force_document=action.as_file)
 
-    elif args.command == "send":
+    elif action.kind == "text":
 
         async def act() -> None:
-            await client.send_file(bot, args.photo, force_document=args.as_file)
+            await client.send_message(bot, action.value)
 
     else:
+        raise ValueError(f"unknown action {action.kind}")
+    return await _collect(client, bot, act, action.wait, action.idle)
 
-        async def act() -> None:
-            await client.send_message(bot, args.text)
 
-    replies = await _collect(client, bot, act, args.wait, args.idle)
+_VALUE_ARGUMENT = {"send": "photo", "text": "text", "press": "label"}
+
+
+async def _act(client: Any, bot: str, args: argparse.Namespace) -> int:
+    action = Action(
+        kind=args.command,
+        value=getattr(args, _VALUE_ARGUMENT[args.command]),
+        as_file=getattr(args, "as_file", False),
+        wait=args.wait,
+        idle=args.idle,
+    )
+    replies = await perform(client, bot, action)
+    if replies is None:
+        print(f'error: no button "{args.label}"', file=sys.stderr)
+        return 2
     print("\n\n".join(replies) if replies else "(no reply)")
     return 0
 
@@ -290,7 +362,7 @@ def _parser() -> argparse.ArgumentParser:
 def main(argv: Sequence[str] | None = None) -> int:
     args = _parser().parse_args(argv)
     try:
-        credentials = load_credentials(_read_document())
+        credentials = load_credentials(read_document())
     except (OSError, ValueError) as error:
         print(f"error: {error}", file=sys.stderr)
         return 2

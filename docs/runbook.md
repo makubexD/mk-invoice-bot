@@ -433,3 +433,32 @@ try again in a minute` and exits 1; the chat answers that there is work in progr
 - **A drive folder fails.** The rows are already gone, so the reset goes on: the CLI prints `drive: failed <folder>`
   and the chat lists the folders left. Delete them in OneDrive by hand. Running the reset again does not find them,
   since their invoices are gone.
+
+## 18. Live regression (D230)
+
+`scripts/regress_telegram.py` replays scenarios against the live bot through the owner's Telegram session (login as in
+section 16), checks every reply and writes a report. Run it from the repo on the host.
+
+```sh
+uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scenarios/*.yaml
+```
+
+- **Scenarios** are YAML files: a `name` and a list of `steps`. Each step does one thing, `send: <photo>`,
+  `text: <text>` or `press: <button label>`, and may add `as_file: true` (send only, keeps the original bytes),
+  `expect` and `reject` (substrings that must or must not be in the step's replies, case ignored), and `wait`/`idle`
+  in seconds (defaults 60 and 10, as in section 16). A photo path is relative to the scenario file. See
+  `scripts/regress/example.yaml`.
+- **Where they live.** Real scenarios hold real replies and photo paths, so they stay outside the repo in
+  `~/.config/invoicebot-e2e/scenarios/`. Each run writes `~/.local/state/invoicebot-e2e/regress/<UTC time>.md` (mode
+  0600) with every reply of every step; `--report-dir` picks another folder.
+- **`--reset`** sends `/reiniciar BORRAR` first and waits up to 5 minutes for the "finished" reply; it wipes what
+  section 17 lists. Without that reply no scenario runs. Leave it out to run against the current data.
+- **Results.** One line per step, `PASS <scenario>#<n>` or `FAIL <scenario>#<n>: <why>`. A failing step ends its
+  scenario, since later steps depend on it; the next scenario still runs. Exit 0 when all pass, 1 when a step or the
+  reset fails, 2 when a scenario file, the credentials or the session is wrong (nothing is sent).
+- **Timing and limits.** A step's `idle` must be long enough for the bot to finish answering; a late edit of an
+  earlier message can still land in the next step. `send` takes only jpg, jpeg, png, webp, pdf or xml, up to 20 MB. A
+  run stopped by an error still writes its report (with a `Stopped` section) and exits 1.
+- **What the script cannot see.** After a run, the Claude session checks with Chrome or `rclone` (read-only
+  `onedrive:` remote): the OneDrive folder of each filed invoice, the Sheet row for flow A, the mail for flow B, and
+  the portal page for a portal fetch. Flows blocked on an outside party (the PEBSA portal) stay out of the scenarios.
