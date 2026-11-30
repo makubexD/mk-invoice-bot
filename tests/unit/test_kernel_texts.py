@@ -6,6 +6,7 @@ import pytest
 
 from invoicebot.kernel.texts import Catalog, merge, spec_rows
 from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -42,3 +43,8 @@ def test_merge_reserved_br_prefix_raises() -> None:
 def test_spec_rows_kernel_matches_catalog() -> None:
     """R-K5: the spec's text table and the kernel catalog are the same."""
     assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-") == dict(KERNEL.entries)
+
+
+def test_admin_catalog_matches_the_spec_table() -> None:
+    """R-K5 the admin catalog holds AD-001 to AD-007 exactly as spec section 4 words them."""
+    assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "AD-") == dict(ADMIN_CATALOG.entries)

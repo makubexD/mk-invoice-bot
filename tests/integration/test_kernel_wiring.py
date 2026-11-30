@@ -12,6 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
@@ -27,7 +28,7 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
     """A handler the wiring tests never call."""
 
 
-def _demo(erp: ErpConfig) -> Module:
+def _demo(erp: ErpConfig, roles: Roles) -> Module:
     return Module("demo", "ventas", "Demo", (MenuEntry("demo", "Demo"),), "de_", _ignore, Catalog("DE-", {}))
 
 

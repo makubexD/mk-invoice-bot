@@ -345,7 +345,8 @@ Test: `uv run pytest -q tests/unit/test_kernel_config.py`
 Files: `src/invoicebot/app.py`, `src/invoicebot/kernel/wiring.py` (new), `src/invoicebot/modules/__init__.py`,
 `tests/integration/test_kernel_wiring.py` (new).
 
-1. `modules/__init__.py`: `AVAILABLE: Mapping[str, Callable[[ErpConfig], Module]]`, left empty here; Step 14 fills
+1. `modules/__init__.py`: `AVAILABLE: Mapping[str, Callable[[ErpConfig, Roles], Module]]` (`Roles` in `kernel/access.py`: the owner
+   and config admins, so a module can tell anyone's role), left empty here; Step 14 fills
    it.
 2. `kernel/wiring.py`: `async def erp_wiring(pool, config_dir, cfg, available) -> FrontDoor | None`.
    - It loads `ErpConfig`. An invalid file, or an unknown module name, logs an error and returns `None` (R-K17).

@@ -3,6 +3,7 @@
 from collections.abc import Mapping
 
 from invoicebot.kernel.wiring import ModuleFactory
+from invoicebot.modules.admin import api as admin
 
 #: Every module the bot can enable, by name; ``erp.yaml`` picks from these (R-K17).
-AVAILABLE: Mapping[str, ModuleFactory] = {}
+AVAILABLE: Mapping[str, ModuleFactory] = {admin.NAME: admin.build}

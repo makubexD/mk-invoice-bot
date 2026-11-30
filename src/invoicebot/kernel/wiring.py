@@ -11,18 +11,20 @@ import yaml
 from pydantic import ValidationError
 
 from invoicebot.config.models import Config
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.store import sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.commands import COMMANDS
+from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
 
-#: Builds one module from the ERP config; ``modules.AVAILABLE`` maps module names to these.
-type ModuleFactory = Callable[[ErpConfig], Module]
+#: Builds one module from the ERP config and capture's roles; ``modules.AVAILABLE`` maps names to these.
+type ModuleFactory = Callable[[ErpConfig, Roles], Module]
 
 _MODULES_OFF = "every ERP module stays off"
 
@@ -44,8 +46,9 @@ async def erp_wiring(
     if unknown:
         logger.error("erp.yaml names unknown modules %s: %s", unknown, _MODULES_OFF)
         return None
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     try:
-        registry = Registry.build((available[name](erp) for name in erp.enabled), frozenset(COMMANDS))
+        registry = Registry.build((available[name](erp, roles) for name in erp.enabled), frozenset(COMMANDS))
         texts = merge(registry.catalogs())
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
