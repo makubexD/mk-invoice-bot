@@ -478,6 +478,13 @@ def test_parse_ocr_skips_a_sunat_printed_url(rules: ParsingRules) -> None:
     assert reading.printed_url == "https://portal.example.pe/x"
 
 
+def test_parse_ocr_skips_a_sunat_look_alike_printed_url(rules: ParsingRules) -> None:
+    """R-5.2, D227: a printed SUNAT look-alike is skipped like SUNAT itself and the next address is kept."""
+    reading = parse_ocr(_ocr("https://5unat.gob.pe/consulta https://portal.example.pe/x"), rules).reading
+
+    assert reading.printed_url == "https://portal.example.pe/x"
+
+
 def test_parse_ocr_does_not_read_an_email_as_printed_url(rules: ParsingRules) -> None:
     """D189: an e-mail address alone is not a printed URL."""
     reading = parse_ocr(_ocr("ventas@example.pe"), rules).reading

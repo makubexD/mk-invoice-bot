@@ -66,7 +66,7 @@ def _with_qr_roles(ocr: Reading, qr: Reading) -> Reading:
 
     The swap needs both readers to give both RUCs, the OCR's two to differ, and each OCR RUC to equal
     the other role's RUC in the QR; otherwise ``ocr`` itself comes back. Each field keeps its source,
-    confidence and flag.
+    confidence and flag; the issuer name hint, read beside what was really the buyer, is dropped.
     """
     ocr_issuer, ocr_buyer = ocr.fields.get("ruc_emisor"), ocr.fields.get("num_doc_adq")
     qr_issuer, qr_buyer = qr.fields.get("ruc_emisor"), qr.fields.get("num_doc_adq")
@@ -75,12 +75,18 @@ def _with_qr_roles(ocr: Reading, qr: Reading) -> Reading:
     issuer, buyer = ocr_issuer.value.strip(), ocr_buyer.value.strip()
     if issuer == buyer or issuer != qr_buyer.value.strip() or buyer != qr_issuer.value.strip():
         return ocr
-    swapped = {**ocr.fields, "ruc_emisor": ocr_buyer, "num_doc_adq": ocr_issuer}
+    swapped = {name: field for name, field in ocr.fields.items() if name != ISSUER_NAME}
+    swapped.update({"ruc_emisor": ocr_buyer, "num_doc_adq": ocr_issuer})
     return replace(ocr, fields=swapped)
 
 
 #: Fields that show whether the QR belongs to the invoice the OCR read (D210, D211).
 ANCHOR_FIELDS = ("ruc_emisor", "total", "fecha_emision")
+
+
+def qr_corroborated(ocr: Reading, qr: Reading) -> bool:
+    """Return whether ``merge`` would let the QR decide the fields it disagrees on (D210, D211, D227)."""
+    return not _contradicts(_with_qr_roles(ocr, qr), qr)
 
 
 def _contradicts(ocr: Reading, qr: Reading) -> bool:
@@ -182,8 +188,8 @@ def best_of_reads(
     ``nombre_adq``) are each taken from their highest-confidence read (a tie keeps ``kept``'s) when the
     result, or the QR, has no ``num_doc_adq``; otherwise neither hint is carried (D213). The issuer name
     hint (``nombre_emisor``) follows ``ruc_emisor``: it comes from the read the RUC is taken from, and is
-    dropped when that read has none (D216). The pair is decided first, and when the result has a ``serie``
-    another read's ``tipo`` is a candidate only if that read gives the same ``serie`` (D227).
+    dropped when that read has none (D216). The pair is decided first, and when the result has an OCR
+    ``serie`` another read's ``tipo`` is a candidate only if that read gives the same ``serie`` (D227).
     Agreement never confirms a field, but a disagreement is flagged: when the result's ``tipo``,
     ``fecha_emision``, ``total`` or ``serie``/``numero`` pair came from OCR and any read gives it
     another value (``same_value``; a pair compares as one, and only a read with both parts counts),
@@ -198,7 +204,7 @@ def best_of_reads(
     buyer = kept.value("num_doc_adq")
     for names in groups:
         if qr_names.isdisjoint(names):
-            serie = taken.get("serie", kept.fields.get("serie"))
+            serie = None if "serie" in qr_names else taken.get("serie", kept.fields.get("serie"))
             read = _best_read(names, kept, _candidates(names, others, serie), buyer)
             if read is not kept:
                 taken.update({name: read.fields[name] for name in names})

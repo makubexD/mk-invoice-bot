@@ -190,6 +190,7 @@ def test_document_with_unsupported_mime_has_no_attachment(index: ProfileIndex) -
 
 
 def _document_attachments(index: ProfileIndex, **document: Any) -> list[Attachment]:
+    """Return the attachments of a captioned message carrying a document with the given fields."""
     body = {"file_id": "document3", "file_size": 2048, **document}
     return _only(_parse(_update(_message(document=body, caption="hola")), index)).attachments
 

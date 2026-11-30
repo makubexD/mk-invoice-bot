@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Flag, Reading
+from invoicebot.extract.fields import FULL_CONFIDENCE, ISSUER_NAME, Field, Flag, Reading
 from invoicebot.extract.merge import best_of_reads, merge
 from invoicebot.extract.qr_payload import parse_qr_payload
 
@@ -229,6 +229,20 @@ def test_merge_crossed_ocr_ruc_roles_take_the_qr_roles() -> None:
     confirmed = {"source": "ocr", "confidence": FULL_CONFIDENCE, "flag": None}
     assert merged.fields["ruc_emisor"] == Field(value="20000000002", **confirmed)
     assert merged.fields["num_doc_adq"] == Field(value="20000000001", **confirmed)
+
+
+def test_merge_crossed_ocr_ruc_roles_drop_the_issuer_name_hint() -> None:
+    """R-2.6, D227: the name read beside the crossed issuer RUC was the buyer's, so it is dropped."""
+    ocr = {
+        "ruc_emisor": _ocr_field("20000000001"),
+        "num_doc_adq": _ocr_field("20000000002"),
+        ISSUER_NAME: _ocr_field("COMPRADOR SAC"),
+    }
+    qr = {"ruc_emisor": _qr_field("20000000002"), "num_doc_adq": _qr_field("20000000001")}
+
+    merged = merge(_reading(ocr), _reading(qr))
+
+    assert ISSUER_NAME not in merged.fields
 
 
 def test_merge_only_one_crossed_ruc_takes_the_qr_values() -> None:
@@ -854,3 +868,10 @@ def test_merge_differing_ruc_with_an_agreeing_date_takes_the_qr_serie() -> None:
     qr = {"ruc_emisor": _qr_field("20000000002"), "fecha_emision": _qr_field("2026-11-01")}
 
     assert _serie_conflict(ocr, qr) == _qr_field("F001")
+
+
+def test_best_of_reads_tipo_is_not_filtered_by_the_kept_serie_when_the_qr_gives_the_serie() -> None:
+    """R-2.6, D200, D227: the QR decides `serie`, so a read's `tipo` is not checked against kept's `B001`."""
+    result = best_of_reads(_numbered("B001"), [_numbered("F001", "01")], frozenset({"serie", "numero"}))
+
+    assert result.value("tipo") == "01"

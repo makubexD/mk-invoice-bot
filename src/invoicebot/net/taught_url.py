@@ -2,8 +2,8 @@
 
 The URL and address checks are the request guard's in :mod:`invoicebot.net.guard`; this module
 adds only the taught-link limits: at most 300 visible ASCII characters, the default port, no fragment
-and a plain host that is neither an IP literal, punycode nor SUNAT's. A link that passes is returned
-without the portal's session address (D193).
+and a plain host that is neither an IP literal, punycode nor SUNAT's or a look-alike of it (D227). A
+link that passes is returned without the portal's session address (D193).
 """
 
 from __future__ import annotations
@@ -16,7 +16,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from invoicebot.extract.fields import is_printed_host
 from invoicebot.net.guard import GuardReason, Resolver, check_url, resolve_and_check
-from invoicebot.sunat_origins import is_sunat_host
+from invoicebot.sunat_origins import looks_like_sunat_host
 
 #: Longest a taught link may be, in characters (R-11.4).
 MAX_TAUGHT_URL_CHARS = 300
@@ -133,7 +133,7 @@ def _host_refusal(host: str, port: int | None) -> TaughtUrlReason | None:
         return TaughtUrlReason.BAD_HOST
     if port not in (None, _HTTPS_PORT):
         return TaughtUrlReason.BAD_PORT
-    return TaughtUrlReason.SUNAT if is_sunat_host(host) else None
+    return TaughtUrlReason.SUNAT if looks_like_sunat_host(host) else None
 
 
 async def check_taught_url(text: str, resolver: Resolver) -> str:

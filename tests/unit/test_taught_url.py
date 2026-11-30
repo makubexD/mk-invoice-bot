@@ -50,6 +50,8 @@ async def test_check_taught_url_accepts_a_public_https_link() -> None:
         ("https://10.0.0.1/", TaughtUrlReason.IP_LITERAL),
         ("https://[::1]/", TaughtUrlReason.IP_LITERAL),
         ("https://portal.example.pe/consulta#top", TaughtUrlReason.FRAGMENT),
+        ("https://5unat.gob.pe/consulta", TaughtUrlReason.SUNAT),
+        ("https://sunat.gob.pe.evil.com/consulta", TaughtUrlReason.SUNAT),
     ],
 )
 async def test_check_taught_url_refuses_with_its_reason(
