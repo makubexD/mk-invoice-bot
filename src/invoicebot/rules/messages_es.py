@@ -341,7 +341,7 @@ KIND_DESC: dict[str, str] = {
     "PORTAL_BROKEN": "portal con fallas",
     "TEMPLATE_INVALID": "plantilla inválida",
     "PARSER_MISS": "no puedo leer los comprobantes de un emisor",
-    "UNROUTED_BUYER": "RUC comprador sin flujo",
+    "UNROUTED_BUYER": "comprador sin flujo",
 }
 
 #: Spec 06 §3 subject format of each gap kind, keyed by kind.
@@ -350,8 +350,13 @@ KIND_SUBJECT: dict[str, str] = {
     "PORTAL_BROKEN": "{portal_key}",
     "TEMPLATE_INVALID": "{flow}/{sink}",
     "PARSER_MISS": "RUC {ruc_emisor}",
-    "UNROUTED_BUYER": "RUC {num_doc_adq}",
+    "UNROUTED_BUYER": "{doc_label} {num_doc_adq}",
 }
+
+#: UNROUTED_BUYER's ``{doc_label}`` by the buyer's ``tipo_doc_adq`` (D232); any other type is a RUC.
+BUYER_DOC_LABEL: dict[str, str] = {"1": "DNI"}
+#: ``{doc_label}`` for a buyer whose type is not in :data:`BUYER_DOC_LABEL` (D232).
+DEFAULT_BUYER_DOC_LABEL = "RUC"
 
 #: ``{outcome_desc}`` in BR-S06's probe answers, by ``ProbeOutcome`` value (D193).
 PROBE_OUTCOME_DESC: dict[str, str] = {

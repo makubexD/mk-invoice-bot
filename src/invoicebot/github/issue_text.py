@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from invoicebot.fetchers.base import FetchReason
-from invoicebot.rules.messages_es import KIND_DESC, KIND_SUBJECT
+from invoicebot.rules.messages_es import DEFAULT_BUYER_DOC_LABEL, KIND_DESC, KIND_SUBJECT
 
 #: A RUC is the 11-digit issuer document (R-11.12).
 _RUC_DIGITS = 11
@@ -100,6 +100,8 @@ def _subject_values(gap: IssueFields) -> dict[str, str]:
         "flow": _keep(flow, _TOKEN_PUNCTUATION),
         "sink": _keep(sink, _TOKEN_PUNCTUATION),
         "num_doc_adq": _ruc(int(parts[1])) if len(parts) == 2 and parts[1].isdecimal() else "",
+        # Only an 11-digit RUC reaches a title (D120), so its label is always RUC (D232).
+        "doc_label": DEFAULT_BUYER_DOC_LABEL,
     }
 
 

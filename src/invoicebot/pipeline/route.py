@@ -64,6 +64,8 @@ from invoicebot.routing.router import (
 )
 from invoicebot.rules.messages_es import (
     BUTTON_STATUS,
+    BUYER_DOC_LABEL,
+    DEFAULT_BUYER_DOC_LABEL,
     KIND_SUBJECT,
     MESSAGES,
     SUMMARY_DATE_FORMAT,
@@ -482,11 +484,15 @@ async def _raise_unrouted(
 
 
 def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> GapSighting:
-    """Build one UNROUTED_BUYER sighting from the buyer document (BR-R06, R-11.12, D120)."""
+    """Build one UNROUTED_BUYER sighting from the buyer document (BR-R06, R-11.12, D120).
+
+    The subject names the document type, ``DNI`` or ``RUC`` (D232).
+    """
+    doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
     return GapSighting(
         kind=UNROUTED_BUYER,
         parts=(num_doc_adq,),
-        subject=KIND_SUBJECT[UNROUTED_BUYER].format(num_doc_adq=num_doc_adq),
+        subject=KIND_SUBJECT[UNROUTED_BUYER].format(doc_label=doc_label, num_doc_adq=num_doc_adq),
         invoice_id=invoice_id,
         fields=IssueFields(
             kind=UNROUTED_BUYER,
