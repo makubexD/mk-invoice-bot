@@ -118,9 +118,10 @@ covers `/gap`), `tests/unit/test_command_menu.py`.
 
 Test: `uv run pytest -q tests/integration/test_pipeline_commands.py tests/unit/test_command_menu.py`
 
-## Step 6: the app runs the reset in the background `[worker]`
+## Step 6: the app runs the reset in the background `[inline: the worker's wiring edit was denied; intake.py joins it]`
 
-Files: `ops/reset.py`, `app.py`, `tests/integration/test_ops_reset.py`, `tests/unit/test_app.py`.
+Files: `ops/reset.py`, `app.py`, `pipeline/intake.py` (it builds `CommandContext` from `IntakeRoles`; `IntakeRoles`
+gains `reset`), `tests/integration/test_ops_reset.py`, `tests/unit/test_app.py`.
 
 - `class BackgroundReset` in `ops/reset.py` implementing `Resetter`: built with the pool, `data_dir`, the drive and
   the outbox queue function the commands use for replies; `preview` reads `store.reset.count`; `start` creates one
