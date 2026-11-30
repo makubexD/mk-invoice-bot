@@ -49,3 +49,9 @@ def test_help_text_for_an_admin_is_unchanged() -> None:
     """R-10.1: the admin help stays the header followed by every command's line."""
     expected = "\n".join([HELP_HEADER, *(command.help for command in COMMANDS.values())])
     assert help_text(True) == expected
+
+
+def test_menu_lists_reiniciar_for_admins_only() -> None:
+    """D229, R-10.1: /reiniciar is in an admin's menu and not in a sender's."""
+    assert "reiniciar" in [name for name, _description in menu_entries(True)]
+    assert "reiniciar" not in [name for name, _description in menu_entries(False)]

@@ -723,6 +723,26 @@ HELP_PORTAL = "/portal 20100000001 https://…: propone el portal de descarga de
 HELP_GAPS = "/gaps: brechas de configuración abiertas"
 #: ``/gap``'s own line in the command list, shown to admins only (S8.9, D139).
 HELP_GAP = "/gap ignorar <id>: deja de avisar de esa brecha"
+#: ``/reiniciar``'s own line in the command list, shown to admins only (D229, R-10.1).
+HELP_RESET = "/reiniciar: borra todos los comprobantes y empieza de cero"
+#: ``/reiniciar`` when the bot has no reset wired (D229).
+RESET_UNAVAILABLE = "No puedo reiniciar desde aquí."
+#: ``/reiniciar`` with no argument: what would go and how to confirm; ``{count}`` is the invoice count (D229).
+RESET_PREVIEW = (
+    "Voy a borrar los {count} comprobantes, con sus carpetas y archivos de OneDrive. "
+    "Las tiendas, los portales y los usuarios se quedan. No se puede deshacer.\n"
+    "Si estás seguro, envía /reiniciar BORRAR"
+)
+#: ``/reiniciar BORRAR`` once the reset is running in the background (D229).
+RESET_STARTED = "Listo, empiezo a borrar. Te aviso cuando termine."
+#: The reset finished; ``{count}`` is the number of invoices deleted (D229).
+RESET_DONE = "Reinicio terminado: borré {count} comprobantes."
+#: A reset or a job is already running, so the reset is refused (D229).
+RESET_BUSY = "Ahora no puedo reiniciar: hay trabajo en curso. Inténtalo de nuevo en un minuto."
+#: The reset finished but some OneDrive folders stayed; ``{failed}`` lists them (D229).
+RESET_PARTIAL = (
+    "Reinicio terminado, pero no pude borrar estas carpetas de OneDrive; bórralas a mano: {failed}"
+)
 #: ``/gaps`` with no open gap (S8.9, D139).
 GAPS_EMPTY = "No hay brechas abiertas."
 #: The first line of the ``/gaps`` answer (S8.9, D139).

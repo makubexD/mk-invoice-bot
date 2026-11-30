@@ -62,6 +62,7 @@ from invoicebot.rules.messages_es import (
     HELP_GAPS,
     HELP_HEADER,
     HELP_PORTAL,
+    HELP_RESET,
     HELP_REVISAR,
     MESSAGES,
     PENDING_BATCH_LINE,
@@ -74,6 +75,8 @@ from invoicebot.rules.messages_es import (
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
+    RESET_PREVIEW,
+    RESET_STARTED,
     REVIEW_STARTED,
     STATUS,
     STATUS_RULE,
@@ -2379,3 +2382,90 @@ async def test_revisar_from_a_non_admin_answers_the_help(
     assert replies == [(_help(), None)]
     assert HELP_REVISAR not in replies[0][0]
     assert jobs == []
+
+
+#: The invoice count the fake resetter reports in the /reiniciar tests (D229).
+RESET_COUNT = 7
+
+
+class FakeResetter:
+    """A :class:`Resetter` that counts its calls and reports ``RESET_COUNT`` invoices."""
+
+    def __init__(self) -> None:
+        self.started: list[Addressee] = []
+
+    async def preview(self) -> int:
+        """Return the fixed invoice count."""
+        return RESET_COUNT
+
+    def start(self, addressee: Addressee) -> None:
+        """Record who asked for the reset."""
+        self.started.append(addressee)
+
+
+async def _reset_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    profile_id: str,
+    text: str,
+    resetter: FakeResetter | None,
+    *,
+    is_admin: bool,
+) -> list[tuple[str, str | None]]:
+    """Run ``text`` for profile_id with ``resetter`` wired and return its replies (D229)."""
+    admins = frozenset({profile_id}) if is_admin else frozenset()
+    context = CommandContext(admins=admins, timezone=TIMEZONE, reprocess_min_interval_s=0, reset=resetter)
+    parsed = parse_command(text)
+    assert parsed is not None
+    name, arg = parsed
+    async with db_pool.connection() as conn, conn.transaction():
+        await handle_command(conn, _message(profile_id, text), name, arg, context=context)
+        return await _replies(conn, profile_id)
+
+
+async def test_reiniciar_from_a_non_admin_answers_the_help_and_never_starts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D229, R-10.1: a non-admin's /reiniciar BORRAR gets the help text and start is never called."""
+    resetter = FakeResetter()
+
+    replies = await _reset_run(db_pool, _profile(), "/reiniciar BORRAR", resetter, is_admin=False)
+
+    assert replies == [(_help(), None)]
+    assert resetter.started == []
+
+
+async def test_reiniciar_from_an_admin_answers_the_preview_with_the_count(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D229, R-10.1: an admin's /reiniciar answers the preview with the fake's count and starts nothing."""
+    resetter = FakeResetter()
+
+    replies = await _reset_run(db_pool, _profile(), "/reiniciar", resetter, is_admin=True)
+
+    assert replies == [(RESET_PREVIEW.format(count=RESET_COUNT), None)]
+    assert resetter.started == []
+
+
+async def test_reiniciar_borrar_starts_the_reset_once_and_answers_started(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D229, R-10.1: /reiniciar BORRAR calls start once for the sender and answers RESET_STARTED."""
+    resetter = FakeResetter()
+    profile_id = _profile()
+
+    replies = await _reset_run(db_pool, profile_id, "/reiniciar BORRAR", resetter, is_admin=True)
+
+    assert replies == [(RESET_STARTED, None)]
+    assert resetter.started == [Addressee("whatsapp", profile_id)]
+
+
+async def test_reiniciar_with_borrar_in_the_wrong_case_answers_the_help_line(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D229, R-10.1: /reiniciar borrar (wrong case) answers HELP_RESET and starts nothing."""
+    resetter = FakeResetter()
+
+    replies = await _reset_run(db_pool, _profile(), "/reiniciar borrar", resetter, is_admin=True)
+
+    assert replies == [(HELP_RESET, None)]
+    assert resetter.started == []
