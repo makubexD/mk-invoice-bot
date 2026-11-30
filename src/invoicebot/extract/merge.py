@@ -1,7 +1,8 @@
 """Combine readings of one document into the reading the pipeline carries.
 
 Two jobs. ``merge`` joins the OCR and QR readings (D81): OCR is the primary reading and the QR
-confirms it. A field both readers give with the same value reaches full confidence, a field they
+confirms it. An OCR issuer and buyer that are the QR's two RUCs crossed swap back first (D227).
+A field both readers give with the same value reaches full confidence, a field they
 disagree on takes the QR's field unless the QR is contradicted or the field is ``inferred``, and
 then keeps the OCR value flagged ``conflict`` (D210, D211, D217), and a field only one reader gives
 keeps that reader's confidence and flag (R-2.6). ``best_of_reads`` takes each required field, and
@@ -33,13 +34,15 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
 
     ``document_url`` is the QR's when it carries one, else the OCR's, and ``printed_url``
     and ``url_strip`` are always the OCR's, the only reader that reads the address printed
-    on the ticket. Fields are ordered OCR first, then the ones only the QR has.
+    on the ticket. Fields are ordered OCR first, then the ones only the QR has. An OCR issuer and
+    buyer that are the QR's two RUCs crossed are swapped before the merge (D227).
     """
     if ocr is None:
         return Reading(fields={}, document_url=None) if qr is None else qr
     if qr is None:
         return ocr
 
+    ocr = _with_qr_roles(ocr, qr)
     qr_wins = not _contradicts(ocr, qr)
     fields = {
         name: ocr_field
@@ -58,15 +61,35 @@ def merge(ocr: Reading | None, qr: Reading | None) -> Reading:
     )
 
 
+def _with_qr_roles(ocr: Reading, qr: Reading) -> Reading:
+    """Return ``ocr`` with its issuer and buyer RUCs swapped when they are the QR's two crossed (D199, D227).
+
+    The swap needs both readers to give both RUCs, the OCR's two to differ, and each OCR RUC to equal
+    the other role's RUC in the QR; otherwise ``ocr`` itself comes back. Each field keeps its source,
+    confidence and flag.
+    """
+    ocr_issuer, ocr_buyer = ocr.fields.get("ruc_emisor"), ocr.fields.get("num_doc_adq")
+    qr_issuer, qr_buyer = qr.fields.get("ruc_emisor"), qr.fields.get("num_doc_adq")
+    if ocr_issuer is None or ocr_buyer is None or qr_issuer is None or qr_buyer is None:
+        return ocr
+    issuer, buyer = ocr_issuer.value.strip(), ocr_buyer.value.strip()
+    if issuer == buyer or issuer != qr_buyer.value.strip() or buyer != qr_issuer.value.strip():
+        return ocr
+    swapped = {**ocr.fields, "ruc_emisor": ocr_buyer, "num_doc_adq": ocr_issuer}
+    return replace(ocr, fields=swapped)
+
+
 #: Fields that show whether the QR belongs to the invoice the OCR read (D210, D211).
 ANCHOR_FIELDS = ("ruc_emisor", "total", "fecha_emision")
 
 
 def _contradicts(ocr: Reading, qr: Reading) -> bool:
-    """Return whether the readers share an anchor the QR did not infer and agree on none (D211).
+    """Return whether the readers share a deciding anchor the QR did not infer and agree on none (D211, D227).
 
     A single agreeing anchor shows the QR is this invoice's (D210); with no shared anchor there is
-    no evidence against it, so it is not contradicted.
+    no evidence against it, so it is not contradicted. ``ruc_emisor`` is the same on every ticket of a
+    store, so it decides only when it is the one shared anchor; beside a shared ``total`` or
+    ``fecha_emision``, one of those must agree.
     """
     shared = [
         (name, ocr_field.value, qr_field.value)
@@ -75,7 +98,8 @@ def _contradicts(ocr: Reading, qr: Reading) -> bool:
         and (qr_field := qr.fields.get(name)) is not None
         and qr_field.flag != "inferred"
     ]
-    return bool(shared) and not any(same_value(*anchor) for anchor in shared)
+    deciding = [anchor for anchor in shared if anchor[0] != "ruc_emisor"] or shared
+    return bool(deciding) and not any(same_value(*anchor) for anchor in deciding)
 
 
 def _merged_field(name: str, ocr_field: Field, qr_field: Field, qr_wins: bool) -> Field:
@@ -158,7 +182,8 @@ def best_of_reads(
     ``nombre_adq``) are each taken from their highest-confidence read (a tie keeps ``kept``'s) when the
     result, or the QR, has no ``num_doc_adq``; otherwise neither hint is carried (D213). The issuer name
     hint (``nombre_emisor``) follows ``ruc_emisor``: it comes from the read the RUC is taken from, and is
-    dropped when that read has none (D216).
+    dropped when that read has none (D216). The pair is decided first, and when the result has a ``serie``
+    another read's ``tipo`` is a candidate only if that read gives the same ``serie`` (D227).
     Agreement never confirms a field, but a disagreement is flagged: when the result's ``tipo``,
     ``fecha_emision``, ``total`` or ``serie``/``numero`` pair came from OCR and any read gives it
     another value (``same_value``; a pair compares as one, and only a read with both parts counts),
@@ -169,11 +194,12 @@ def best_of_reads(
     dropped: set[str] = set()
     issuer_read = kept
     singles = [name for name in (*REQUIRED, *_OTHER_AMOUNTS) if name not in _SERIE_NUMERO]
-    groups = [(name,) for name in singles] + [_SERIE_NUMERO]
+    groups = [_SERIE_NUMERO] + [(name,) for name in singles]
     buyer = kept.value("num_doc_adq")
     for names in groups:
         if qr_names.isdisjoint(names):
-            read = _best_read(names, kept, others, buyer)
+            serie = taken.get("serie", kept.fields.get("serie"))
+            read = _best_read(names, kept, _candidates(names, others, serie), buyer)
             if read is not kept:
                 taken.update({name: read.fields[name] for name in names})
                 if names == ("ruc_emisor",):
@@ -193,6 +219,17 @@ def best_of_reads(
     if fields == kept.fields:
         return kept
     return replace(kept, fields=fields)
+
+
+def _candidates(names: tuple[str, ...], others: Sequence[Reading], serie: Field | None) -> Sequence[Reading]:
+    """Return the reads that may supply ``names``; for ``tipo``, those with the result's ``serie`` (D227)."""
+    if names != ("tipo",) or serie is None:
+        return others
+    return [
+        read
+        for read in others
+        if (field := read.fields.get("serie")) and same_value("serie", serie.value, field.value)
+    ]
 
 
 def _flag_disagreements(
