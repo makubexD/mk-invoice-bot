@@ -329,3 +329,35 @@ def test_image_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
     parsed = _parse(_payload(_message(message_type="image", image=image)), index)
 
     assert parsed.messages == []
+
+
+@pytest.mark.parametrize(
+    ("message_type", "media_ref", "mime"),
+    [
+        ("image", "../x", "image/jpeg"),
+        ("document", "a" * 129, "application/pdf"),
+    ],
+)
+def test_bad_media_id_parses_like_a_missing_id(
+    index: ProfileIndex, message_type: str, media_ref: str, mime: str
+) -> None:
+    """D228: a media id that is not a Graph id is dropped at parse, the same way a missing id is."""
+    bad = _parse(
+        _payload(_message(message_type=message_type, **{message_type: {"id": media_ref, "mime_type": mime}})),
+        index,
+    )
+    missing = _parse(
+        _payload(_message(message_type=message_type, **{message_type: {"mime_type": mime}})), index
+    )
+
+    assert bad == missing
+
+
+def test_media_id_at_the_length_cap_is_kept(index: ProfileIndex) -> None:
+    """D228: a valid 128-character media id still parses as an attachment."""
+    document = {"id": "a" * 128, "mime_type": "application/pdf"}
+    message = _only(_parse(_payload(_message(message_type="document", document=document)), index))
+
+    assert message.attachments == [
+        Attachment(kind="pdf", media_ref="a" * 128, mime="application/pdf", size=0)
+    ]
