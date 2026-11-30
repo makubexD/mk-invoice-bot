@@ -27,6 +27,9 @@ from invoicebot.text import replace_unsafe_chars
 _MAX_EPOCH_SECONDS = 253402300799  # 9999-12-31T23:59:59Z
 _FILE_ID_PATTERN = re.compile(r"[A-Za-z0-9_-]{1,255}")
 _COMMAND_AT_BOT_PATTERN = re.compile(r"^/([A-Za-z0-9_]+)@[A-Za-z0-9_]+")
+_OCTET_STREAM_MIME = "application/octet-stream"
+_XML_MIME = "application/xml"
+_XML_SUFFIX = ".xml"
 
 
 @dataclass(frozen=True)
@@ -282,16 +285,27 @@ def _size_rank(item: tuple[int, dict[str, Any]]) -> tuple[int, int]:
 
 
 def _document_content(document: object, text: str) -> _Content | None:
-    """Return the document's attachment or a text-only message, ``None`` when it is malformed (R-1.7)."""
+    """Return the document's attachment or a text-only message, ``None`` when it is malformed (R-1.7).
+
+    Telegram clients often send a ``.xml`` file as ``application/octet-stream``; with
+    that mime and an ``.xml`` file name the document is kept as XML (R-1.4, D227).
+    """
     file_id = _str_field(document, "file_id")
     mime = _str_field(document, "mime_type")
     if file_id is None or mime is None or not _is_file_id(file_id):
         return None
     kind = document_kind(mime)
+    if kind is None and mime == _OCTET_STREAM_MIME and _is_xml_name(_str_field(document, "file_name")):
+        kind, mime = "xml", _XML_MIME
     if kind is None:
         return _Content(text=text)
     attachment = Attachment(kind=kind, media_ref=file_id, mime=mime, size=_file_size(document))
     return _Content(text=text, attachments=[attachment])
+
+
+def _is_xml_name(file_name: str | None) -> bool:
+    """Whether the file name ends with ``.xml`` in any case (D227)."""
+    return file_name is not None and file_name.lower().endswith(_XML_SUFFIX)
 
 
 def _reply_to(message: dict[str, Any], chat_id: int) -> str | None:
