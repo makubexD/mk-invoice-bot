@@ -764,7 +764,8 @@ async def test_no_candidate_for_the_tipo_is_cancelled(
 async def test_doubtful_ocr_buyer_asks_confirmation(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """BR-R04: an OCR buyer below the review threshold asks for confirmation with three buttons."""
+    """BR-R04, D226: an OCR buyer below the review threshold asks with three buttons; [Sí] and [Cambiar]
+    carry the first menu number."""
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
     invoice_id = await _routing_invoice(
@@ -787,8 +788,8 @@ async def test_doubtful_ocr_buyer_asks_confirmation(
     assert WORK_RUC in text
     assert "Trabajo (Microsoft)" in text
     assert buttons == [
-        {"id": button_id(invoice_id, "yes"), "title": "Sí"},
-        {"id": button_id(invoice_id, "change"), "title": "Cambiar"},
+        {"id": button_id(invoice_id, "yes", 0, 0), "title": "Sí"},
+        {"id": button_id(invoice_id, "change", 0, 0), "title": "Cambiar"},
         {"id": button_id(invoice_id, "cancel"), "title": "Cancelar"},
     ]
 

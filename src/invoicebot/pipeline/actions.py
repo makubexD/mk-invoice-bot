@@ -295,45 +295,77 @@ async def _pick(
     return ()
 
 
+async def _buyer_choice(
+    conn: AsyncConnection[Any], invoice_id: int, msg: InboundMessage, press: ButtonPress
+) -> str | None:
+    """Return the buyer number the BR-R04 press names, or None after answering BR-S02 (D226).
+
+    The press must carry the menu number of the question now asked; a button sent before it
+    existed, or before an edit re-asked the question, is stale: BR-S02, no change.
+    """
+    if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[press.action]):
+        return None
+    buyer: str | None = await choice_at(conn, invoice_id, press.choice, press.menu)
+    if buyer is None:
+        await send_stale(conn, msg, invoice_id)
+    return buyer
+
+
 async def _yes(
     conn: AsyncConnection[Any],
     invoice_id: int,
     msg: InboundMessage,
-    _press: ButtonPress,
+    press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is right, so routing skips BR-R04, and confirm its fields (BR-R04, D215)."""
-    if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[YES_ACTION]):
+    """Record that the buyer is right, so routing skips BR-R04, and confirm its fields (BR-R04, D215).
+
+    The press must name the buyer number the reading holds now; an old [Sí] never confirms a
+    newer one (D226).
+    """
+    buyer = await _buyer_choice(conn, invoice_id, msg, press)
+    if buyer is None:
         return ()
-    await _confirm_buyer_fields(conn, invoice_id)
+    if not await _confirm_buyer_fields(conn, invoice_id, buyer):
+        await send_stale(conn, msg, invoice_id)
+        return ()
     await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": True})
     return ()
 
 
-async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int) -> None:
+async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int, buyer: str) -> bool:
     """Save the buyer number BR-R04 showed, and its document type when the number has that type,
     as ``user`` at full confidence (D215, D220).
+
+    Returns False, saving nothing, when the reading's number is not ``buyer``, the one the
+    pressed button showed (D226).
     """
     reading = await load_reading(conn, invoice_id)
     if reading is None or "num_doc_adq" not in reading.fields:
-        return
+        return True
     num_doc = reading.fields["num_doc_adq"].value
+    if num_doc != buyer:
+        return False
     confirmed = {"num_doc_adq": Field(num_doc, "user", FULL_CONFIDENCE)}
     tipo = reading.fields.get("tipo_doc_adq")
     if tipo is not None and buyer_document_type(num_doc) == tipo.value:
         confirmed["tipo_doc_adq"] = Field(tipo.value, "user", FULL_CONFIDENCE)
     await save_reading(conn, invoice_id, replace(reading, fields={**reading.fields, **confirmed}))
+    return True
 
 
 async def _change(
     conn: AsyncConnection[Any],
     invoice_id: int,
     msg: InboundMessage,
-    _press: ButtonPress,
+    press: ButtonPress,
     _laptop_flows: frozenset[str],
 ) -> tuple[Path, ...]:
-    """Record that the buyer is wrong, so routing asks BR-R03 again (BR-R04)."""
-    if not await _still_asks(conn, invoice_id, msg, ASKED_RULES[CHANGE_ACTION]):
+    """Record that the buyer is wrong, so routing asks BR-R03 again (BR-R04).
+
+    A press without the current question's menu number is stale: BR-S02 (D226).
+    """
+    if await _buyer_choice(conn, invoice_id, msg, press) is None:
         return ()
     await _record_answer(conn, invoice_id, RULE_BUYER, {"buyer_ok": False})
     return ()
