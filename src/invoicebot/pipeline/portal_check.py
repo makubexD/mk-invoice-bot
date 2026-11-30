@@ -30,6 +30,7 @@ from invoicebot.pipeline.portal_offer import (
     MESSAGE_BUSY,
     MESSAGE_UNVERIFIED,
     ask_unread,
+    ask_write_portal,
     offer_candidate,
     offer_other_host,
     qr_offer,
@@ -139,7 +140,8 @@ async def _record(
 
     A busy probe is offered as ``BR-F14_busy`` and an answering one as BR-F14, or as
     ``BR-F14_other_host`` when its host is not the first candidate's; without a
-    probe the first guess is offered unverified, then the QR link, then BR-F15. It locks
+    probe the first guess is offered unverified, then the QR link, then BR-F15 (``BR-F15_unread`` only
+    when no URL was printed: a refused printed URL is never echoed, D226). It locks
     the row first: an invoice cancelled or settled after :func:`_read`, or one moved to
     another state, is left untouched and nothing is queued.
     """
@@ -174,7 +176,10 @@ async def _record(
     if link is not None:
         await offer_candidate(conn, check.addressee, check.invoice_id, check.reading, link)
         return
-    await ask_unread(conn, check.addressee, check.invoice_id, check.reading, check.text)
+    if check.reading.printed_url is None:
+        await ask_unread(conn, check.addressee, check.invoice_id, check.reading, check.text)
+    else:
+        await ask_write_portal(conn, check.addressee, check.invoice_id, check.reading)
 
 
 async def _offer_answering(conn: AsyncConnection[Any], check: _Check, first: str, url: str) -> None:

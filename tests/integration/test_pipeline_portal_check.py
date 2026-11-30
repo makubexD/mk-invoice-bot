@@ -497,6 +497,39 @@ async def test_strip_without_a_candidate_asks_br_f15_with_the_strip(
     assert candidate is None
 
 
+async def test_refused_printed_url_asks_br_f15_without_echoing_it_unread(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a refused printed (SUNAT) URL, no repair, no QR asks BR-F15 with [No sé] and never echoes it."""
+    transport, requested = _answering()
+    url = "https://e-consulta.sunat.gob.pe/facturas"
+    invoice_id = await _invoice(db_pool, _reading(printed_url=url))
+
+    await _run(db_pool, invoice_id, transport)
+
+    async with db_pool.connection() as conn:
+        rows = await _outbox(conn, SENDER)
+    expected = MESSAGES["BR-F15"].format(razon_social=RAZON_SOCIAL)
+    assert requested == []
+    assert rows == [(expected, "BR-F15", _unread_buttons(invoice_id))]
+    assert all(url not in text for text, _, _ in rows)
+
+
+async def test_strip_only_keeps_the_unread_question(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: a strip with no printed URL still asks BR-F15_unread."""
+    transport, _ = _answering()
+    invoice_id = await _invoice(db_pool, _reading(url_strip=UNREADABLE_STRIP))
+
+    await _run(db_pool, invoice_id, transport)
+
+    async with db_pool.connection() as conn:
+        rows = await _outbox(conn, SENDER)
+    expected = MESSAGES["BR-F15_unread"].format(strip=UNREADABLE_STRIP, razon_social=RAZON_SOCIAL)
+    assert [(text, rule) for text, rule, _ in rows] == [(expected, "BR-F15")]
+
+
 async def test_unreadable_strip_with_a_teachable_qr_link_offers_it(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

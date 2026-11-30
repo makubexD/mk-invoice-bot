@@ -253,7 +253,7 @@ async def handle_press(
     if action == BUTTON_YES_SUFFIX:
         await _teach_offer(conn, setup, addressee, invoice_id, reading)
     elif action == BUTTON_FIX_SUFFIX:
-        await _ask_br_f15(conn, addressee, invoice_id, reading)
+        await ask_write_portal(conn, addressee, invoice_id, reading)
     else:
         await dont_know_reply(conn, addressee, invoice_id)
 
@@ -363,7 +363,7 @@ async def _ask_br_f02(
     )
 
 
-async def _ask_br_f15(
+async def ask_write_portal(
     conn: AsyncConnection[Any],
     addressee: Addressee,
     invoice_id: int,
