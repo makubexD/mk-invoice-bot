@@ -120,6 +120,14 @@ def _check_commands(modules: Iterable[Module], bot_commands: frozenset[str]) -> 
             seen.add(entry.name)
 
 
+def command_word(text: str) -> str | None:
+    """Return the first word of ``text``, lower-cased, minus a leading ``/`` and ``@bot``; None if empty."""
+    words = text.split(maxsplit=1)
+    if not words:
+        return None
+    return words[0].lower().removeprefix("/").split("@", 1)[0]
+
+
 class Registry:
     """The validated modules, indexed by name, command and button prefix."""
 
@@ -143,11 +151,8 @@ class Registry:
 
     def by_command(self, text: str) -> Module | None:
         """Return the module owning the first word of ``text``, ignoring case, a ``/`` and an ``@bot``."""
-        words = text.split(maxsplit=1)
-        if not words:
-            return None
-        word = words[0].lower().removeprefix("/").split("@", 1)[0]
-        return self._by_command.get(word)
+        word = command_word(text)
+        return None if word is None else self._by_command.get(word)
 
     def by_button(self, button_id: str) -> Module | None:
         """Return the module whose button prefix starts ``button_id``."""
