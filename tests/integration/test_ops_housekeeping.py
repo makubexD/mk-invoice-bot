@@ -12,7 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.pipeline.review import RULE_REVIEW
-from invoicebot.states import BATCHED, CANCELLED, DONE, FAILED, FETCHING_DOCS
+from invoicebot.states import BATCHED, CANCELLED, DONE, FAILED, FETCHING_DOCS, WAITING_CAPTCHA
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -122,6 +122,27 @@ async def test_housekeep_removes_tmp_folders_of_terminal_and_unknown_invoices(
         assert other_dir.is_dir()
     finally:
         await _delete_invoices(db_pool, [done_id, active_id])
+
+
+async def test_housekeep_removes_the_captcha_folder_of_a_cancelled_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D209, D228: a CANCELLED invoice's captchas folder goes; one still WAITING_CAPTCHA stays."""
+    async with db_pool.connection() as conn, conn.transaction():
+        cancelled_id = await _insert_invoice(conn, CANCELLED)
+        waiting_id = await _insert_invoice(conn, WAITING_CAPTCHA)
+    cancelled_dir = tmp_path / "captchas" / str(cancelled_id)
+    waiting_dir = tmp_path / "captchas" / str(waiting_id)
+    for folder in (cancelled_dir, waiting_dir):
+        folder.mkdir(parents=True)
+        (folder / "ask.png").write_bytes(b"x")
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+
+        assert not cancelled_dir.exists()
+        assert (waiting_dir / "ask.png").is_file()
+    finally:
+        await _delete_invoices(db_pool, [cancelled_id, waiting_id])
 
 
 async def test_housekeep_does_not_wait_for_a_running_invoice(

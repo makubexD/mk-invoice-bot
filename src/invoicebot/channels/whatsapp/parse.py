@@ -7,6 +7,7 @@ profile index are reported only through their keyed :func:`sender_hash` digest.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Callable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -16,6 +17,7 @@ from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, Inbound
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
+from invoicebot.channels.whatsapp.client import MEDIA_ID_PATTERN
 from invoicebot.text import replace_unsafe_chars
 
 _MAX_EPOCH_SECONDS = 253402300799  # 9999-12-31T23:59:59Z
@@ -163,7 +165,7 @@ def _interactive_content(message: dict[str, Any]) -> _Content | None:
 def _media_fields(media: object) -> tuple[str, str] | None:
     media_ref = _str_field(media, "id")
     mime = _str_field(media, "mime_type")
-    if media_ref is None or mime is None:
+    if media_ref is None or mime is None or re.fullmatch(MEDIA_ID_PATTERN, media_ref) is None:
         return None
     return media_ref, mime
 

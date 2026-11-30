@@ -12,10 +12,11 @@ from dataclasses import dataclass
 import yaml
 from pydantic import ValidationError
 
-from invoicebot.config.checks import run_checks
+from invoicebot.config.checks import Problem, run_checks
 from invoicebot.config.loader import load_config, load_directory
 from invoicebot.config.models import Config, StoreDirectory
 from invoicebot.extract.parsing_rules import load_rules
+from invoicebot.fetchers.browser.fields import field_problems
 from invoicebot.routing.router import CompiledRule, compile_rules
 from invoicebot.settings import Settings
 
@@ -100,10 +101,18 @@ def _compile_rules(cfg: Config) -> tuple[CompiledRule, ...]:
         raise ConfigRejected(REASON_ROUTING) from err
 
 
+def portal_field_problems(directory: StoreDirectory) -> list[Problem]:
+    """Return a blocking problem for each active portal whose field templates do not render (D228)."""
+    return [
+        Problem(code="PORTAL_FIELDS_INVALID", path=f"portals/{key}.yaml", message=message, blocking=True)
+        for key, portal in directory.portals.items()
+        if portal.status == "active"
+        for message in field_problems(portal)
+    ]
+
+
 def _check(cfg: Config, directory: StoreDirectory) -> None:
-    blocking = next(
-        (problem for problem in run_checks(cfg, directory, changed_portals=frozenset()) if problem.blocking),
-        None,
-    )
+    problems = [*run_checks(cfg, directory, changed_portals=frozenset()), *portal_field_problems(directory)]
+    blocking = next((problem for problem in problems if problem.blocking), None)
     if blocking is not None:
         raise ConfigRejected(blocking.code)

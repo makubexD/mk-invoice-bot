@@ -474,6 +474,23 @@ async def test_removing_absent_review_files_raises_nothing(tmp_path: Path) -> No
     assert not (tmp_path / "mail").exists()
 
 
+async def test_symlinked_review_folder_is_unlinked_not_followed(tmp_path: Path) -> None:
+    """D194, D228: a review folder that is a symlink is removed as a link; its target stays."""
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.pdf").write_bytes(b"%PDF-1.4")
+    data_dir = tmp_path / "data"
+    (data_dir / "mail").mkdir(parents=True)
+    link = data_dir / "mail" / "123456"
+    link.symlink_to(outside, target_is_directory=True)
+
+    await remove_review_files(data_dir, 123456)
+
+    assert not link.exists()
+    assert not link.is_symlink()
+    assert (outside / "keep.pdf").read_bytes() == b"%PDF-1.4"
+
+
 def _press(invoice_id: int, action: str, profile_id: str) -> InboundMessage:
     """Build the canonical press of one of the invoice's buttons."""
     return InboundMessage(
@@ -729,3 +746,17 @@ async def test_two_jobs_for_the_same_reviewed_mail_send_it_once(
     await asyncio.gather(handler(_job(invoice_id)), handler(_job(invoice_id)))
 
     assert len(mode.calls) == 1
+
+
+async def test_a_symlinked_review_directory_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    """D228: a mail/<id> that links elsewhere is never written through."""
+    data_dir = tmp_path / "data"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (data_dir / "mail").mkdir(parents=True)
+    (data_dir / "mail" / "7").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="review directory"):
+        await write_review_files(data_dir, 7, [Attachment("a.pdf", b"data", "application/pdf")])
+
+    assert list(outside.iterdir()) == []

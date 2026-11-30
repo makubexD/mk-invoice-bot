@@ -22,10 +22,9 @@ from invoicebot.channels.media_limits import (
     max_bytes_for,
     write_capped_stream,
 )
-from invoicebot.channels.whatsapp.client import WhatsAppClient, WhatsAppError
+from invoicebot.channels.whatsapp.client import MEDIA_ID_PATTERN, WhatsAppClient, WhatsAppError
 from invoicebot.config.models import MediaLimits
 
-MEDIA_ID_PATTERN = r"[A-Za-z0-9_-]{1,128}"
 #: Whole-download deadline; must stay below the worker lease (300 s in queue/worker.py).
 DOWNLOAD_TIMEOUT_S = 120.0
 #: Meta answers a retry can fix: a 5xx, or an expired token, a lost permission, a timeout

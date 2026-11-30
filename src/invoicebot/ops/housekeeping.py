@@ -20,6 +20,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.chat_docs_post import RULE_SENT
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
@@ -34,26 +35,33 @@ logger = logging.getLogger(__name__)
 
 
 async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> None:
-    """Delete stale jobs and the tmp, mail and docs folders of finished invoices (R-9.7, D195, D206).
+    """Delete stale jobs and the tmp, captcha, mail and docs folders of finished invoices (R-9.7, D195, D206).
 
     The jobs are deleted in one transaction. A folder is removed only when its
     name is an invoice id in a terminal state or one no invoice has; any other
     name is left alone, and a mail folder stays while a review document row is
     pending. A docs folder stays while a BR-D24 document row is pending, and one of a
     terminal invoice also waits until the invoice's last
-    state change is ``docs_retention_days`` old by the database clock (D206). Logs one
-    INFO line with the counts.
+    state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
+    invoice's captcha images go with its folder (D228). Logs one INFO line with the counts.
     """
     async with pool.connection() as conn, conn.transaction():
         jobs = await delete_stale_jobs(conn)
     tmp_dirs = await _remove_stale(pool, data_dir / TMP_DIRECTORY, "tmp")
+    captcha_dirs = await _remove_stale(pool, data_dir / CAPTCHA_DIRECTORY, "captchas")
     mail_dirs = await _remove_stale(pool, data_dir / MAIL_DIRECTORY, "mail", RULE_REVIEW)
     docs_dirs = await _remove_stale(
         pool, data_dir / DOCS_DIRECTORY, "docs", RULE_SENT, min_age_days=docs_retention_days
     )
     logger.info(
         "housekeeping done",
-        extra={"jobs": jobs, "tmp_dirs": tmp_dirs, "mail_dirs": mail_dirs, "docs_dirs": docs_dirs},
+        extra={
+            "jobs": jobs,
+            "tmp_dirs": tmp_dirs,
+            "captcha_dirs": captcha_dirs,
+            "mail_dirs": mail_dirs,
+            "docs_dirs": docs_dirs,
+        },
     )
 
 

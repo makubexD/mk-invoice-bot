@@ -39,7 +39,7 @@ from invoicebot.pipeline.steps import PORTAL_CHECK_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
 from invoicebot.states import FETCHING_DOCS, MANUAL_REQUIRED
-from invoicebot.store import taught_links
+from invoicebot.store import portal_candidates, taught_links
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import load_invoice_head, load_reading, lock_invoice
 
@@ -67,7 +67,8 @@ def make_portal_check_handler(pool: Pool, http: httpx.AsyncClient) -> Handler:
     addresses with no connection held. In one transaction it locks the row, rereads it
     and writes nothing when the state left ``FETCHING_DOCS``/``MANUAL_REQUIRED``; otherwise
     it offers the answering URL as BR-F14, a busy one as ``BR-F14_busy``, the first guess
-    as unverified, the QR link, or asks BR-F15 with the unread strip.
+    as unverified, the QR link, or asks BR-F15 with the unread strip. It writes nothing
+    when a candidate is already stored, so a later check never overwrites one (D228).
     """
 
     async def handle(job: Job) -> None:
@@ -143,11 +144,14 @@ async def _record(
     probe the first guess is offered unverified, then the QR link, then BR-F15 (``BR-F15_unread`` only
     when no URL was printed: a refused printed URL is never echoed, D226). It locks
     the row first: an invoice cancelled or settled after :func:`_read`, or one moved to
-    another state, is left untouched and nothing is queued.
+    another state, is left untouched and nothing is queued. An invoice that already holds
+    a candidate keeps it and gets no new offer, so a typed correction survives (D228).
     """
     await lock_invoice(conn, check.invoice_id)
     head = await load_invoice_head(conn, check.invoice_id)
     if head is None or head.state not in _CHECKED_STATES:
+        return
+    if await portal_candidates.get(conn, check.invoice_id) is not None:
         return
     if probed is not None and probed.busy:
         await offer_candidate(

@@ -1166,6 +1166,8 @@ class PortalCaptcha(BaseModel):
     """Captcha selectors and solvers for a portal (spec 03 §6).
 
     Only the sender can solve it: ``solver`` lists ``user`` and nothing else (D209).
+    ``life_s`` is the seconds the portal's captcha image stays valid; the ask timeout
+    must not exceed it (D228).
     """
 
     model_config = ConfigDict(extra="forbid")
@@ -1173,6 +1175,7 @@ class PortalCaptcha(BaseModel):
     image: str
     input: str
     solver: tuple[Literal["user"], ...] = Field(min_length=1)
+    life_s: int | None = Field(default=None, ge=30)
 
 
 class PortalDownloads(BaseModel):

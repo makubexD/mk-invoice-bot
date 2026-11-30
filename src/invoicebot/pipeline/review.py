@@ -12,6 +12,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import json
+import logging
 import shutil
 from collections.abc import Mapping, Sequence
 from pathlib import Path
@@ -24,6 +25,8 @@ from invoicebot.pipeline.outgoing import Addressee, queue_document
 from invoicebot.rules.messages_es import MESSAGES, REVIEW_CC_LINE, SUMMARY_REVIEW, fields_values_desc
 from invoicebot.sinks.base import Attachment, OutgoingMail
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
+
+logger = logging.getLogger(__name__)
 
 #: BR-D19: the rule that posts the mail for review with [Enviar] and [Cancelar] (D194).
 RULE_REVIEW = "BR-D19"
@@ -46,9 +49,14 @@ async def write_review_files(
     A file already there is replaced, so a retry rewrites the same files.
 
     Raises:
-        ValueError: an attachment name would land outside the review directory.
+        ValueError: the review directory is a link or lies outside the mail directory, or an
+            attachment name would land outside it (D228).
     """
     directory = review_dir(data_dir, invoice_id)
+    if directory.is_symlink() or not directory.resolve().is_relative_to(
+        (data_dir / MAIL_DIRECTORY).resolve()
+    ):
+        raise ValueError("the review directory must be a real directory inside the mail directory")
     documents: list[Document] = []
     for attachment in attachments:
         path = directory / attachment.name
@@ -67,8 +75,17 @@ async def write_review_files(
 
 
 async def remove_review_files(data_dir: Path, invoice_id: int) -> None:
-    """Delete the invoice's review directory and its files; an absent one is accepted (D194)."""
-    await asyncio.to_thread(_remove_tree, review_dir(data_dir, invoice_id))
+    """Delete the invoice's review directory and its files; an absent one is accepted (D194).
+
+    A review directory that is a symlink is unlinked, never followed, so nothing outside
+    the data directory is touched (D228).
+    """
+    directory = review_dir(data_dir, invoice_id)
+    if directory.is_symlink():
+        logger.warning("review folder was a link", extra={"invoice_id": invoice_id})
+        await asyncio.to_thread(directory.unlink)
+        return
+    await asyncio.to_thread(_remove_tree, directory)
 
 
 def _remove_tree(directory: Path) -> None:

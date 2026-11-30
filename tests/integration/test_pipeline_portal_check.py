@@ -279,6 +279,40 @@ async def test_second_candidate_answering_is_the_one_offered(
     assert candidate == candidates[1]
 
 
+async def test_check_on_an_invoice_with_a_candidate_leaves_it_as_typed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D192, D228: a check on an invoice holding a typed correction keeps the URL and queues nothing."""
+    typed_url = "https://escrito.example.pe/consulta"
+    transport, _ = _answering(PRINTED_URL)
+    invoice_id = await _invoice(db_pool, _reading(url_strip=URL_STRIP))
+    async with db_pool.connection() as conn, conn.transaction():
+        await portal_candidates.save(conn, invoice_id, typed_url)
+
+    await _run(db_pool, invoice_id, transport)
+
+    async with db_pool.connection() as conn:
+        rows = await _outbox(conn, SENDER)
+        candidate = await portal_candidates.get(conn, invoice_id)
+    assert candidate == typed_url
+    assert rows == []
+
+
+async def test_same_check_job_run_twice_queues_one_offer(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D192, D228: running the same portal_check job twice queues exactly one BR-F14."""
+    transport, _ = _answering(PRINTED_URL)
+    invoice_id = await _invoice(db_pool, _reading(url_strip=URL_STRIP))
+
+    await _run(db_pool, invoice_id, transport)
+    await _run(db_pool, invoice_id, transport)
+
+    async with db_pool.connection() as conn:
+        rows = await _outbox(conn, SENDER)
+    assert [rule_id for _, rule_id, _ in rows] == ["BR-F14"]
+
+
 async def test_no_candidate_answering_offers_the_first_as_unverified(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:

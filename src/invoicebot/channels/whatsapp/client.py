@@ -23,7 +23,8 @@ WINDOW_EXPIRED_CODE = 131047
 ALLOWED_MEDIA_HOST_SUFFIXES = (".facebook.com", ".fbcdn.net", ".whatsapp.net", ".fbsbx.com")
 NOT_SENT_STATUS = 0  # the status of an error raised before any request
 MESSAGE_ID_MAX_CHARS = 256
-_MEDIA_ID_PATTERN = r"[0-9A-Za-z_-]{1,128}"
+#: A Graph media id; anything else could change a request path (D228).
+MEDIA_ID_PATTERN = r"[A-Za-z0-9_-]{1,128}"
 
 
 class WhatsAppError(Exception):
@@ -204,7 +205,7 @@ class WhatsAppClient:
         The id comes from an untrusted webhook, so one that could change the
         request path is rejected with ``WhatsAppError`` before any request.
         """
-        if re.fullmatch(_MEDIA_ID_PATTERN, media_id) is None:
+        if re.fullmatch(MEDIA_ID_PATTERN, media_id) is None:
             raise WhatsAppError(status=NOT_SENT_STATUS)
         response = await self._http.get(
             f"{self._base_url}/{media_id}",

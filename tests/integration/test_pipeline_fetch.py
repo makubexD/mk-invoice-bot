@@ -572,6 +572,37 @@ async def test_ok_result_keeps_its_files(
     assert sorted(path.name for path in out_dir.iterdir()) == ["invoice.pdf", "invoice.xml"]
 
 
+async def test_failed_commit_leaves_no_fetch_folder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-9.2, D228: a run whose COMMIT fails leaves no files under tmp/ and raises."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    name = f"fail_commit_{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            f"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS "
+            f"$$ BEGIN IF NEW.invoice_id = {invoice_id} THEN RAISE EXCEPTION 'commit refused'; END IF; "
+            "RETURN NEW; END $$"
+        )
+        await conn.execute(
+            f"CREATE CONSTRAINT TRIGGER {name} AFTER INSERT ON fetch_attempts "
+            f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {name}()"
+        )
+        await conn.commit()
+    try:
+        with pytest.raises(Exception, match="commit refused"):
+            await _run(db_pool, FakeFetcher(FetchReason.OK), invoice_id, tmp_path)
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute(f"DROP TRIGGER {name} ON fetch_attempts")
+            await conn.execute(f"DROP FUNCTION {name}()")
+            await conn.commit()
+
+    out_root = tmp_path / "tmp" / str(invoice_id)
+    assert not out_root.exists() or not any(out_root.rglob("*"))
+
+
 async def test_ok_without_a_required_document_records_missing_docs_and_chains(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

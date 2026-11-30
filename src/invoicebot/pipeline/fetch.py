@@ -378,16 +378,20 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
     """Record ``ran`` in one transaction, and clean up the folders and files the run leaves (R-9.2, D209)."""
     committed = False
     try:
-        async with inputs.pool.connection() as conn, conn.transaction():
-            # Two runs of one job serialize on the job's row lock; the loser writes nothing (R-5.1).
-            if not await _is_current(conn, inputs.job):
-                # R-9.2: this run stored nothing, so its files must not stay.
-                shutil.rmtree(out_dir, ignore_errors=True)
-                return
-            await _record_run(conn, inputs, reading, call, ran)
+        async with inputs.pool.connection() as conn:
+            async with conn.transaction():
+                # Two runs of one job serialize on the job's row lock; the loser writes nothing (R-5.1).
+                if not await _is_current(conn, inputs.job):
+                    # R-9.2: this run stored nothing, so its files must not stay.
+                    shutil.rmtree(out_dir, ignore_errors=True)
+                    return
+                await _record_run(conn, inputs, reading, call, ran)
+            # D228: set once the COMMIT went through, before the connection goes back to the pool.
             committed = True
     except BaseException:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
+        # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
+        # False and removes out_dir; rare against local Postgres, accepted (D228).
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
         raise

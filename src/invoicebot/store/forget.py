@@ -23,7 +23,7 @@ PURGED_TABLES = (
     "outbox",
     "mail_jobs",
     "portal_candidates",
-    # shortcut: the row goes; its captcha PNG (no invoice values, <= 64 KiB) stays in data_dir/captchas.
+    # The row goes here; ``ops.forget`` removes its captcha PNG under data_dir/captchas (D228).
     "portal_captchas",
 )
 #: Referencing tables whose foreign key nulls itself (``ON DELETE SET NULL``): the rows stay.

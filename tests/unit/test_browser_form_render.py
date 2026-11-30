@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from datetime import date
 from decimal import Decimal
+from pathlib import Path
 
 import pytest
 
+from invoicebot.config.loader import load_directory
 from invoicebot.config.models import PickField, Portal
 from invoicebot.fetchers.base import FetchInvoice
-from invoicebot.fetchers.browser.form import render_fields
+from invoicebot.fetchers.browser.fields import field_problems, render_fields
 
 _BUYER_NUMBER = "20000000001"
 
@@ -81,3 +83,40 @@ def test_unknown_template_name_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="disallowed field 'foo'"):
         render_fields(portal, _invoice())
+
+
+def test_every_shipped_portal_renders_its_templates() -> None:
+    """D228: every portal in config/portals renders against the sample invoice."""
+    portals = load_directory(Path("config")).portals
+
+    assert portals
+    assert {key: field_problems(portal) for key, portal in portals.items()} == {key: [] for key in portals}
+
+
+def test_pick_with_unknown_placeholder_gives_one_problem() -> None:
+    """D228: a pick naming an unknown placeholder is one problem message."""
+    portal = _portal({"#x": PickField(pick=".opt[title='{foo}']")})
+
+    assert len(field_problems(portal)) == 1
+
+
+def test_calendar_cell_with_unknown_placeholder_gives_one_problem() -> None:
+    """D228: a calendar cell naming an unknown placeholder is one problem message."""
+    field = {"calendar": {"prev": ".prev", "cell": "td[title='{foo}']"}}
+    portal = _portal({"#date": field})
+
+    assert len(field_problems(portal)) == 1
+
+
+def test_boleta_only_portal_using_tipo_label_has_no_problem() -> None:
+    """D228: a portal that labels only boletas renders {tipo_label} for the tipos it serves."""
+    portal = _portal({"#t": PickField(pick=".opt[title='{tipo_label}']")}, tipo_labels={"03": "Boleta"})
+
+    assert field_problems(portal) == []
+
+
+def test_dni_only_portal_using_doc_adq_label_has_no_problem() -> None:
+    """D228: a portal that labels only DNI buyers renders {doc_adq_label} for the buyers it serves."""
+    portal = _portal({"#a": PickField(pick=".opt[title='{doc_adq_label}']")}, doc_adq_labels={"1": "DNI"})
+
+    assert field_problems(portal) == []

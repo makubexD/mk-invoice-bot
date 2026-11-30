@@ -329,9 +329,14 @@ def test_press_on_callback_only_keyboard_keeps_no_rows(index: ProfileIndex) -> N
     assert parsed.settled == [SettledKeyboard(CHAT_ID, 1, [])]
 
 
-def test_press_without_reply_markup_keeps_no_rows(index: ProfileIndex) -> None:
-    """D195: a pressed message without a keyboard still settles, with no URL rows."""
-    assert _pressed(index).settled == [SettledKeyboard(CHAT_ID, 1, [])]
+def test_press_without_reply_markup_settles_nothing(index: ProfileIndex) -> None:
+    """D195, D228: a pressed message without a keyboard has nothing to settle."""
+    assert _pressed(index).settled == []
+
+
+def test_press_with_empty_keyboard_settles_nothing(index: ProfileIndex) -> None:
+    """D195, D228: a pressed message whose keyboard has no rows has nothing to settle."""
+    assert _pressed(index, {"inline_keyboard": []}).settled == []
 
 
 def test_press_drops_a_non_https_url_button(index: ProfileIndex) -> None:
@@ -340,10 +345,15 @@ def test_press_drops_a_non_https_url_button(index: ProfileIndex) -> None:
     assert _pressed(index, markup).settled == [SettledKeyboard(CHAT_ID, 1, [])]
 
 
-@pytest.mark.parametrize("markup", ["nope", {"inline_keyboard": ["x"]}, {"inline_keyboard": "x"}])
-def test_press_with_malformed_reply_markup_keeps_no_rows(index: ProfileIndex, markup: object) -> None:
-    """D195: a malformed keyboard never raises and yields no URL rows."""
-    assert _pressed(index, markup).settled == [SettledKeyboard(CHAT_ID, 1, [])]
+@pytest.mark.parametrize("markup", ["nope", {"inline_keyboard": "x"}])
+def test_press_with_malformed_reply_markup_settles_nothing(index: ProfileIndex, markup: object) -> None:
+    """D195, D228: a reply markup with no keyboard list never raises and settles nothing."""
+    assert _pressed(index, markup).settled == []
+
+
+def test_press_with_malformed_rows_keeps_no_rows(index: ProfileIndex) -> None:
+    """D195: a keyboard whose rows are not lists never raises and yields no URL rows."""
+    assert _pressed(index, {"inline_keyboard": ["x"]}).settled == [SettledKeyboard(CHAT_ID, 1, [])]
 
 
 def test_unknown_sender_press_settles_nothing(index: ProfileIndex) -> None:

@@ -33,8 +33,9 @@ type RejectionReason = Literal[
     "zip_ratio",
 ]
 
-_PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
-_PNG_SIGNATURE_SIZE = len(_PNG_SIGNATURE)
+#: The eight bytes every PNG file starts with (D228 checks an asked captcha with it).
+PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
+_PNG_SIGNATURE_SIZE = len(PNG_SIGNATURE)
 _PNG_LENGTH_OFFSET = 8
 _PNG_TYPE_OFFSET = 12
 _PNG_WIDTH_OFFSET = 16
@@ -200,7 +201,7 @@ def check_zip(path: Path, max_entries: int, max_ratio: int) -> None:
 
 
 def _png_megapixels(head: bytes) -> float | None:
-    if len(head) < _PNG_MIN_HEADER_BYTES or head[:_PNG_SIGNATURE_SIZE] != _PNG_SIGNATURE:
+    if len(head) < _PNG_MIN_HEADER_BYTES or head[:_PNG_SIGNATURE_SIZE] != PNG_SIGNATURE:
         return None
     chunk_length: int = struct.unpack_from(">I", head, _PNG_LENGTH_OFFSET)[0]
     if head[_PNG_TYPE_OFFSET:_PNG_WIDTH_OFFSET] != _PNG_IHDR or chunk_length != _PNG_IHDR_LENGTH:

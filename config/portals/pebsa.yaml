@@ -4,6 +4,7 @@ captcha:
   image: "img[src*='CaptchaImage.axd']"
   input: "#ctl00_bodyContentPlace_txtCaptcha"
   solver: [user]
+  life_s: 180
 status: active
 # The site's own name for each SUNAT tipo, shown in its tipo dropdown.
 tipo_labels: { "01": "FACTURA ELECTRONICA", "03": "BOLETA ELECTRONICA" }

@@ -16,7 +16,7 @@ import pytest
 from invoicebot.config.models import Brand, MediaMaxBytes, Portal, PortalCaptcha, Store, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.browser.protocol import CaptchaForm
-from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher
+from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher, _starts_as_png
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
 SYNTHETIC_RUC = "20000000001"
@@ -169,8 +169,8 @@ elif MODE == "outside":
         "size": len(path.read_bytes()),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }])
-elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside"):
-    data = b"PNG synthetic captcha"
+elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside", "asked_not_png"):
+    data = b"%PDF-1.4 not a png" if MODE == "asked_not_png" else b"\\x89PNG\\r\\n\\x1a\\n synthetic captcha"
     target = out_dir.parent if MODE == "asked_outside" else out_dir
     png = target / "captcha.png"
     png.write_bytes(data)
@@ -628,6 +628,17 @@ async def test_fetch_valid_captcha_challenge_comes_back_on_the_result(tmp_path: 
     assert (out_dir / "captcha.png").exists()
 
 
+async def test_fetch_captcha_that_is_not_a_png_is_technical(tmp_path: Path) -> None:
+    """D209, D228: an asked captcha file without the PNG signature is technical and removed."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "asked_not_png").fetch(_invoice(ASK_RUC), out_dir)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.challenge is None
+    assert list(out_dir.iterdir()) == []
+
+
 async def test_fetch_captcha_action_on_another_host_is_technical(tmp_path: Path) -> None:
     """D209: a form action on another host is technical and the PNG is removed."""
     out_dir = tmp_path / OUT_DIR_NAME
@@ -777,3 +788,8 @@ async def test_fetch_with_a_learned_captcha_entry_asks_the_sender(tmp_path: Path
 
     assert result.reason is FetchReason.CAPTCHA_ASKED
     assert result.challenge is not None
+
+
+def test_a_captcha_file_that_cannot_be_read_is_not_a_png(tmp_path: Path) -> None:
+    """D228: a PNG that vanishes or cannot be opened is not a PNG, so the check fails instead of raising."""
+    assert _starts_as_png(tmp_path / "gone.png") is False

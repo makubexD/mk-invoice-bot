@@ -19,6 +19,7 @@ from invoicebot.config.models import (
     MailerSink,
     OneDriveFolderSink,
     Portal,
+    PortalCaptcha,
     Sink,
     Store,
     StoreDirectory,
@@ -69,6 +70,7 @@ _FLOW_ATTACH_CODE = "FLOW_MAIL_ATTACH"
 _FLOW_LABEL_CODE = "FLOW_LABEL_LENGTH"
 _STORE_COMERCIO_CODE = "STORE_COMERCIO_LENGTH"
 _SOL_DISABLED_CODE = "SOL_DISABLED"
+_CAPTCHA_OUTLIVED_CODE = "CAPTCHA_OUTLIVED"
 _SHEETS_LINK_WITHOUT_DRIVE_CODE = "SHEETS_LINK_WITHOUT_DRIVE"
 
 
@@ -96,6 +98,7 @@ def run_checks(cfg: Config, directory: StoreDirectory, *, changed_portals: froze
     for ruc, store in directory.stores.items():
         problems.extend(_store_problems(ruc, store, directory.portals))
     problems.extend(_sol_problems(cfg, directory))
+    problems.extend(_captcha_life_problems(cfg, directory))
     problems.extend(_llm_fallback_problems(cfg))
     problems.extend(_routing_problems(cfg))
     return problems
@@ -400,6 +403,33 @@ def _portal_problems(
     incomplete_problem = _form_incomplete_problem(portal, path=prefix[:-1])
     if incomplete_problem is not None:
         problems.append(incomplete_problem)
+    return problems
+
+
+def _captcha_life_problems(cfg: Config, directory: StoreDirectory) -> list[Problem]:
+    """D228: an active portal's captcha must outlive the ask timeout."""
+    ask_s = cfg.retrieval.captcha.ask_user_timeout_s
+    problems: list[Problem] = []
+    for key, portal in directory.portals.items():
+        captcha = portal.captcha
+        if (
+            portal.status != "active"
+            or not isinstance(captcha, PortalCaptcha)
+            or captcha.life_s is None
+            or captcha.life_s > ask_s
+        ):
+            continue
+        message = (
+            f"portal {key}: captcha life_s {captcha.life_s} must be longer than ask_user_timeout_s {ask_s}"
+        )
+        problems.append(
+            Problem(
+                code=_CAPTCHA_OUTLIVED_CODE,
+                path=f"portals/{key}.yaml:captcha.life_s",
+                message=message,
+                blocking=True,
+            )
+        )
     return problems
 
 

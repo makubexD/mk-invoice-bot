@@ -16,8 +16,12 @@ from invoicebot.app import (
     GITHUB_ADAPTER,
     GITHUB_APP_PRIVATE_KEY,
     LAPTOP_AGENT_KEY,
+    _bounce_readers,
+    _deliver_handlers,
+    _email_inbox_fetcher,
     _github_app,
     _github_transports,
+    _InboxDeps,
     _laptop_root_and_key,
     _portal_handlers,
 )
@@ -28,6 +32,7 @@ from invoicebot.pipeline.intake_config import payment_flow, teach_setup
 from invoicebot.pipeline.portal_probe import ProbeDeps
 from invoicebot.pipeline.steps import PORTAL_CHECK_STEP, PORTAL_PROBE_STEP
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
+from invoicebot.settings import Settings
 from invoicebot.store.db import Pool
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -201,3 +206,93 @@ def test_portal_handlers_hold_the_check_and_the_probe_steps(tmp_path: Path) -> N
     handlers = _portal_handlers(cast(Pool, None), cast(httpx.AsyncClient, None), probe)
 
     assert set(handlers) == {PORTAL_CHECK_STEP, PORTAL_PROBE_STEP}
+
+
+def test_portal_handlers_hand_the_probe_client_to_the_check(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D192, D228: the portal check gets the guarded client the wiring is given."""
+    clients: list[object] = []
+
+    def _recorder(_pool: object, client: object) -> object:
+        clients.append(client)
+        return object()
+
+    monkeypatch.setattr("invoicebot.app.make_portal_check_handler", _recorder)
+    probe = ProbeDeps(
+        pool=cast(Pool, None),
+        cfg=_config(tmp_path, track_payments=False),
+        prober=cast(Any, None),
+        pdf_reader=cast(Any, None),
+        data_dir=tmp_path,
+    )
+    sentinel = cast(httpx.AsyncClient, object())
+
+    _portal_handlers(cast(Pool, None), sentinel, probe)
+
+    assert clients == [sentinel]
+
+
+async def test_deliver_handlers_hand_the_graph_client_to_drive_and_mailers(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D228: flow B's GraphDrive and GraphMailer get the client the builder is given."""
+    cfg = _mail_config(tmp_path, "graph")
+    identity_path = tmp_path / "identity.key"
+    identity_path.write_text(str(pyrage.x25519.Identity.generate()) + "\n", encoding="utf-8")
+    settings = Settings(age_identity_path=identity_path, data_dir=tmp_path)
+    clients: list[object] = []
+
+    class _Recorder:
+        def __init__(self, client: object, *_: object, **__: object) -> None:
+            clients.append(client)
+
+    monkeypatch.setattr("invoicebot.app.GraphDrive", _Recorder)
+    monkeypatch.setattr("invoicebot.app.GraphMailer", _Recorder)
+    sentinel = cast(httpx.AsyncClient, object())
+
+    _deliver_handlers(settings, cfg, cast(Any, None), sentinel, cast(Any, None), _RecordingStore({}))
+
+    assert clients
+    assert all(client is sentinel for client in clients)
+
+
+def test_bounce_readers_hand_the_graph_client_to_each_reader(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D228: the bounce readers get the Graph client the wiring is given."""
+    cfg = _mail_config(tmp_path, "smtp")
+    monkeypatch.setattr("invoicebot.app.build_token_provider", lambda *_, **__: object())
+    sentinel = cast(httpx.AsyncClient, object())
+
+    readers = _bounce_readers(Settings(data_dir=tmp_path), cfg, sentinel)
+
+    assert readers
+    assert all(cast(Any, reader).graph_http is sentinel for reader in readers.values())
+
+
+def test_graph_mailbox_gets_the_graph_client_not_the_plain_one(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """D228: a Graph email_inbox fetcher's mailbox uses ``graph_http``, not ``http``."""
+    cfg = _mail_config(tmp_path, None)
+    clients: list[object] = []
+
+    class _Recorder:
+        def __init__(self, client: object, *_: object, **__: object) -> None:
+            clients.append(client)
+
+    monkeypatch.setattr("invoicebot.app.GraphMailbox", _Recorder)
+    monkeypatch.setattr("invoicebot.app.EmailInboxFetcher", _Recorder)
+    monkeypatch.setattr("invoicebot.app.build_token_provider", lambda *_, **__: object())
+    identity_path = tmp_path / "identity.key"
+    identity_path.write_text(str(pyrage.x25519.Identity.generate()) + "\n", encoding="utf-8")
+    settings = Settings(age_identity_path=identity_path, data_dir=tmp_path)
+    plain = cast(httpx.AsyncClient, object())
+    graph = cast(httpx.AsyncClient, object())
+
+    _email_inbox_fetcher(
+        REIMBURSING_FLOW, cfg.flows[REIMBURSING_FLOW], settings, cfg, _InboxDeps(plain, graph, {})
+    )
+
+    assert clients[0] is graph

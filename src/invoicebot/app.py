@@ -69,6 +69,7 @@ from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolF
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.logging import configure_logging
+from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
@@ -324,6 +325,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     intake_deps = IntakeDeps(pool=pool, intake=intake_settings(cfg))
     async with (
         httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as http,
+        httpx.AsyncClient(
+            timeout=HTTP_TIMEOUT_S, transport=TimingTransport(httpx.AsyncHTTPTransport())
+        ) as graph_http,
         _guarded_client() as guarded_http,
         # A guessed host must not plant cookies in the client the fetchers use (D192).
         _guarded_client(_no_cookies()) as probe_http,
@@ -393,7 +397,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     cfg,
                     directory,
                     guarded_http,
-                    _InboxDeps(http, google_tokens),
+                    _InboxDeps(http, graph_http, google_tokens),
                     _BrowserDeps(
                         _sol_fetcher(cfg, directory, store, prefixes), prefixes, PoolLearnedPortals(pool)
                     ),
@@ -402,12 +406,14 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                 schedules=_fetch_schedules(directory),
             ),
             FETCH_PROGRESS_STEP: make_fetch_progress_handler(pool),
-            BOUNCE_CHECK_STEP: make_bounce_check_handler(pool, cfg, _bounce_readers(settings, cfg, http)),
+            BOUNCE_CHECK_STEP: make_bounce_check_handler(
+                pool, cfg, _bounce_readers(settings, cfg, graph_http)
+            ),
             SEND_DOCUMENTS_STEP: make_send_documents_handler(pool, settings.data_dir),
             CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(pool, settings.data_dir),
         }
         handlers.update(_validation_handlers(cfg, pool, http, sunat_secrets))
-        deliver = _deliver_handlers(settings, cfg, directory, http, pool, store)
+        deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
         worker = Worker(pool, handlers, on_dead=partial(notify_dead, profiles=cfg.profiles))
         github_app = _github_app(cfg, store, http)
@@ -416,7 +422,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             **_github_transports(cfg, github_app, http, pool),
         }
         sender = OutboxSender(pool, transports)
-        drive = personal_drive(settings, cfg, http)
+        drive = personal_drive(settings, cfg, graph_http)
         # Fail fast: a query key the dump cannot pass on would fail every nightly backup,
         # so the URL is checked when the job is wired, not at backup time (D148, R-9.11).
         database_url = settings.database_url
@@ -645,7 +651,7 @@ def _smtp_send(cfg: Config, provider: TokenProvider) -> MailerSend | None:
 class _GraphBounceReader:
     """One ``smtp`` account's bounce reader over Graph: its token source, client and timeout (D207)."""
 
-    http: httpx.AsyncClient
+    graph_http: httpx.AsyncClient
     tokens: TokenProvider
     account: str
     timeout_s: float
@@ -653,7 +659,7 @@ class _GraphBounceReader:
     async def find_bounce(self, *, message_id: str, since: datetime) -> Bounce | None:
         """Return the delivery report of ``message_id`` received since ``since``, or None (D207)."""
         return await mail_bounce.find_bounce(
-            self.http,
+            self.graph_http,
             self.tokens,
             message_id=message_id,
             since=since,
@@ -664,7 +670,7 @@ class _GraphBounceReader:
     async def draft_from_sent(self, *, sent_id: str, message_id: str) -> str:
         """Draft the Sent copy of ``sent_id``, the bot's ``message_id``, and return its web link (D207)."""
         return await mail_bounce.draft_from_sent(
-            self.http,
+            self.graph_http,
             self.tokens,
             sent_id=sent_id,
             message_id=message_id,
@@ -673,7 +679,9 @@ class _GraphBounceReader:
         )
 
 
-def _bounce_readers(settings: Settings, cfg: Config, http: httpx.AsyncClient) -> dict[str, BounceReader]:
+def _bounce_readers(
+    settings: Settings, cfg: Config, graph_http: httpx.AsyncClient
+) -> dict[str, BounceReader]:
     """Return a bounce reader for each account an ``smtp`` mailer sends from (D207).
 
     Each reads with ``Mail.ReadWrite`` from the account's one MSAL cache; nothing signs
@@ -681,7 +689,7 @@ def _bounce_readers(settings: Settings, cfg: Config, http: httpx.AsyncClient) ->
     """
     return {
         account: _GraphBounceReader(
-            http,
+            graph_http,
             build_token_provider(settings, cfg, account, (MAIL_READWRITE_SCOPE,)),
             account,
             cfg.microsoft.timeout_s,
@@ -694,7 +702,7 @@ def _deliver_handlers(
     settings: Settings,
     cfg: Config,
     directory: StoreDirectory,
-    http: httpx.AsyncClient,
+    graph_http: httpx.AsyncClient,
     pool: Pool,
     store: SecretStore,
 ) -> DeliverHandlers | None:
@@ -709,14 +717,14 @@ def _deliver_handlers(
     if not any(isinstance(sink, OneDriveFolderSink) for flow in cfg.flows.values() for sink in flow.sinks):
         return None
     provider = build_token_provider(settings, cfg, MICROSOFT_ACCOUNT, scopes_for(cfg, MICROSOFT_ACCOUNT))
-    drive = GraphDrive(http, provider, cfg.microsoft.timeout_s, account=MICROSOFT_ACCOUNT)
-    mailer = GraphMailer(http, provider, cfg.microsoft.timeout_s, account=MICROSOFT_ACCOUNT)
+    drive = GraphDrive(graph_http, provider, cfg.microsoft.timeout_s, account=MICROSOFT_ACCOUNT)
+    mailer = GraphMailer(graph_http, provider, cfg.microsoft.timeout_s, account=MICROSOFT_ACCOUNT)
     # Only a flow that lists ``inbox_rule`` signs the bot mailbox in; a single-account
     # config never pins it (D164).
     bot_mailer: GraphMailer | None = None
     if BOT_ACCOUNT in microsoft_accounts(cfg):
         bot_provider = build_token_provider(settings, cfg, BOT_ACCOUNT, scopes_for(cfg, BOT_ACCOUNT))
-        bot_mailer = GraphMailer(http, bot_provider, cfg.microsoft.timeout_s, account=BOT_ACCOUNT)
+        bot_mailer = GraphMailer(graph_http, bot_provider, cfg.microsoft.timeout_s, account=BOT_ACCOUNT)
     laptop_flows = laptop_flow_ids(cfg)
     found = _laptop_root_and_key(cfg, store)
     laptop: LaptopOutlook | None = None
@@ -1144,9 +1152,10 @@ def _laptop_root(flow: Flow) -> str:
 
 @dataclass(frozen=True)
 class _InboxDeps:
-    """What an ``email_inbox`` fetcher needs: the HTTP client and the Google token sources (S7.1)."""
+    """What an ``email_inbox`` fetcher needs: the plain and Graph HTTP clients, Google tokens (S7.1)."""
 
     http: httpx.AsyncClient
+    graph_http: httpx.AsyncClient
     google_tokens: Mapping[str, GoogleTokens]
 
 
@@ -1289,7 +1298,7 @@ def _email_inbox_fetcher(
     """
     inbox = flow.email_inbox
     builders: dict[str, _InboxBuilder] = {
-        GRAPH_MODE: partial(_graph_mailbox, settings, cfg, deps.http),
+        GRAPH_MODE: partial(_graph_mailbox, settings, cfg, deps.graph_http),
         GMAIL_PROVIDER: partial(_gmail_mailbox, cfg, deps.http, deps.google_tokens),
     }
     if inbox is None:
@@ -1305,13 +1314,13 @@ def _email_inbox_fetcher(
 
 
 def _graph_mailbox(
-    settings: Settings, cfg: Config, http: httpx.AsyncClient, inbox: FlowInbox
+    settings: Settings, cfg: Config, graph_http: httpx.AsyncClient, inbox: FlowInbox
 ) -> tuple[Mailbox | None, str]:
     """Return the flow's Graph mailbox, or why it cannot run (R-5.2, D98)."""
     if settings.age_identity_path is None:
         return None, "AGE_IDENTITY_PATH is not set"
     provider = build_token_provider(settings, cfg, inbox.account, scopes_for(cfg, inbox.account))
-    return GraphMailbox(http, provider, inbox.account, cfg.microsoft.timeout_s), ""
+    return GraphMailbox(graph_http, provider, inbox.account, cfg.microsoft.timeout_s), ""
 
 
 def _gmail_mailbox(
