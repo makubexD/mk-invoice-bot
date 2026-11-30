@@ -9,6 +9,7 @@ from types import ModuleType
 
 import pytest
 import yaml
+from pydantic import ValidationError
 
 from invoicebot.config.checks import BUTTON_TITLE_MAX, Problem, flow_problems, label_problems, run_checks
 from invoicebot.config.loader import load_config, load_directory
@@ -17,6 +18,7 @@ from invoicebot.config.models import (
     Flow,
     OneDriveFolderSink,
     Portal,
+    PortalCaptcha,
     Store,
     StoreDirectory,
 )
@@ -155,6 +157,7 @@ def test_repo_config_has_no_blocking_problems() -> None:
     problems = run_checks(cfg, directory, changed_portals=frozenset())
 
     assert [problem for problem in problems if problem.blocking] == []
+    assert "CAPTCHA_OUTLIVED" not in _codes(problems)
 
 
 def test_repo_sunat_sol_stays_todo_without_a_problem() -> None:
@@ -649,3 +652,41 @@ def test_sheets_only_flow_column_without_drive_link_is_accepted() -> None:
     cfg.flows = {"personal_dni": _flow_with_columns({"Total": "{total}"}, drive=False)}
 
     assert flow_problems(cfg, field_names=field_names, drive_links=DRIVE_LINK_NAMES) == []
+
+
+def _captcha_portal(**captcha: object) -> Portal:
+    return _portal(captcha={"image": "img.c", "input": "#c", "solver": ["user"], **captcha})
+
+
+def _outlived(life_s: int | None, ask_s: int) -> list[Problem]:
+    cfg = load_config(EXAMPLE)
+    cfg.retrieval.captcha = cfg.retrieval.captcha.model_copy(update={"ask_user_timeout_s": ask_s})
+    extra = {} if life_s is None else {"life_s": life_s}
+    problems = run_checks(cfg, _directory(_captcha_portal(**extra)), changed_portals=frozenset())
+    return [problem for problem in problems if problem.code == "CAPTCHA_OUTLIVED"]
+
+
+def test_captcha_shorter_than_ask_timeout_blocks() -> None:
+    """D228: a captcha life below the ask timeout is one blocking CAPTCHA_OUTLIVED problem."""
+    problems = _outlived(180, 300)
+
+    assert [(p.path, p.blocking) for p in problems] == [("portals/nubefact.yaml:captcha.life_s", True)]
+    assert "nubefact" in problems[0].message
+    assert "180" in problems[0].message
+    assert "300" in problems[0].message
+
+
+def test_captcha_longer_than_ask_timeout_passes() -> None:
+    """D228: a captcha life above the ask timeout gives no problem."""
+    assert _outlived(180, 120) == []
+
+
+def test_captcha_without_life_passes() -> None:
+    """D228: a captcha with no life_s is not checked."""
+    assert _outlived(None, 300) == []
+
+
+def test_captcha_life_below_floor_is_refused() -> None:
+    """D228: life_s under 30 seconds fails model validation."""
+    with pytest.raises(ValidationError, match="greater than or equal to 30"):
+        PortalCaptcha.model_validate({"image": "i", "input": "n", "solver": ["user"], "life_s": 10})
