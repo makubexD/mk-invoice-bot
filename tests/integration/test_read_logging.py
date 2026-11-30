@@ -19,9 +19,14 @@ def _secrets_of(payload: str) -> list[str]:
     return [parts[_ISSUER], parts[_BUYER], f"{parts[_SERIE]}-{parts[_NUMERO]}", parts[_TOTAL], payload]
 
 
+#: A record's clock attributes; a float like ``1764449.9012`` can hold a total's digits by chance.
+_CLOCK_ATTRIBUTES = frozenset({"created", "msecs", "relativeCreated"})
+
+
 def _record_text(record: logging.LogRecord) -> str:
-    """Return the record's message and every attribute, extras included, as one string."""
-    return " ".join([record.getMessage(), *(str(value) for value in vars(record).values())])
+    """Return the record's message and every attribute but its clock, extras included, as one string."""
+    values = (str(value) for key, value in vars(record).items() if key not in _CLOCK_ATTRIBUTES)
+    return " ".join([record.getMessage(), *values])
 
 
 async def test_read_conversations_log_no_extracted_value(
