@@ -39,9 +39,10 @@ Test: `uv run pytest -q tests/unit/test_rules_parity.py`
 
 Files: `scripts/e2e_telegram.py`, `tests/unit/test_e2e_telegram.py`.
 
-- Extract from `_act` a public `async def perform(client, bot: str, action: str, value: str, *, as_file: bool,
-  wait: float, idle: float) -> list[str] | None`: `action` is `send`, `text` or `press`; returns the formatted
-  replies (`_collect`'s list), or `None` when `press` finds no button. `_act` keeps its output and exit codes and
+- Extract from `_act` a public `async def perform(client, bot: str, action: Action) -> list[str] | None`, with a
+  frozen `Action(kind: str, value: str, as_file: bool = False, wait: float = DEFAULT_WAIT, idle: float =
+  DEFAULT_IDLE)` (seven loose parameters broke the 6-argument cap); `kind` is `send`, `text` or `press`; returns the
+  formatted replies (`_collect`'s list), or `None` when `press` finds no button. `_act` keeps its output and exit codes and
   only maps the parsed args onto `perform`. No behavior change for the CLI.
 - Also make public, unchanged: `connect(credentials) -> client` as an async context manager that connects, raises
   `ValueError("no session, run login first")` / `ValueError("session is no longer valid, run login again")`, and
@@ -60,8 +61,8 @@ Test: `uv run pytest -q tests/unit/test_e2e_telegram.py`
 
 Files: `scripts/regress_telegram.py` (new), `tests/unit/test_regress_telegram.py` (new).
 
-- Frozen dataclasses `Step(action: str, value: str, as_file: bool, expect: tuple[str, ...], reject: tuple[str,
-  ...], wait: float, idle: float)` and `Scenario(name: str, steps: tuple[Step, ...])`.
+- Frozen dataclasses `Step(action: e2e_telegram.Action, expect: tuple[str, ...], reject: tuple[str, ...])` and
+  `Scenario(name: str, steps: tuple[Step, ...])`.
 - `load_scenario(data: Mapping[str, object], base: Path) -> Scenario`: validates per the decisions; a `ValueError`
   names the step number (1-based) and the key, never a value. Errors: missing or empty `name` or `steps`; a step
   with no or several action keys; an unknown key; `as_file` on a non-send step; `expect`/`reject` not a list of
@@ -87,8 +88,7 @@ Test: `uv run pytest -q tests/unit/test_regress_telegram.py`
 
 Files: `scripts/regress_telegram.py`, `tests/unit/test_regress_telegram.py`.
 
-- `Perform = Callable[[str, str, bool, float, float], Awaitable[list[str] | None]]` (action, value, as_file, wait,
-  idle), so the run is tested without Telegram.
+- `Perform = Callable[[Action], Awaitable[list[str] | None]]`, so the run is tested without Telegram.
 - `async def run_reset(perform: Perform) -> list[str]`: sends `/reiniciar BORRAR` as text with `wait` 300 and
   `idle` 60 (named constants); failures `["reset not confirmed"]` unless a reply starts with the `RESET_DONE`
   prefix (decisions).
