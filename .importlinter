@@ -21,6 +21,8 @@ source_modules =
     invoicebot.gaps
     invoicebot.github
     invoicebot.ops
+    invoicebot.kernel
+    invoicebot.modules
 forbidden_modules =
     invoicebot.api
     invoicebot.events
@@ -61,6 +63,8 @@ forbidden_modules =
     invoicebot.store
     invoicebot.channels
     invoicebot.sinks
+    invoicebot.kernel
+    invoicebot.modules
 
 [importlinter:contract:gaps-is-leaf]
 name = Gaps imports only config and fetchers.base from the app (R-11.2, D117)
@@ -153,7 +157,9 @@ source_modules =
     invoicebot.channels
     invoicebot.config
     invoicebot.events
+    invoicebot.kernel
     invoicebot.logging
+    invoicebot.modules
     invoicebot.pipeline
     invoicebot.queue
     invoicebot.routing
@@ -177,7 +183,9 @@ source_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.kernel
     invoicebot.logging
+    invoicebot.modules
     invoicebot.pipeline
     invoicebot.queue
     invoicebot.routing
@@ -210,7 +218,9 @@ source_modules =
     invoicebot.github
     invoicebot.helper
     invoicebot.importer
+    invoicebot.kernel
     invoicebot.logging
+    invoicebot.modules
     invoicebot.net
     invoicebot.ops
     invoicebot.padron
@@ -232,3 +242,51 @@ source_modules =
     invoicebot.text
 forbidden_modules =
     invoicebot.wiring
+
+[importlinter:contract:kernel-imports-no-module]
+name = The kernel never imports an ERP module
+type = forbidden
+source_modules =
+    invoicebot.kernel
+forbidden_modules =
+    invoicebot.modules
+
+[importlinter:contract:only-composition-imports-modules]
+name = Only app and cli import ERP modules (R-K3)
+type = forbidden
+source_modules =
+    invoicebot.api
+    invoicebot.auth
+    invoicebot.channels
+    invoicebot.config
+    invoicebot.events
+    invoicebot.extract
+    invoicebot.fetchers
+    invoicebot.gaps
+    invoicebot.github
+    invoicebot.helper
+    invoicebot.importer
+    invoicebot.kernel
+    invoicebot.logging
+    invoicebot.net
+    invoicebot.ops
+    invoicebot.padron
+    invoicebot.pipeline
+    invoicebot.queue
+    invoicebot.rehearse
+    invoicebot.reload
+    invoicebot.routing
+    invoicebot.rules
+    invoicebot.runtime_config
+    invoicebot.sandbox
+    invoicebot.secrets
+    invoicebot.settings
+    invoicebot.sinks
+    invoicebot.states
+    invoicebot.store
+    invoicebot.sunat
+    invoicebot.sunat_origins
+    invoicebot.text
+    invoicebot.wiring
+forbidden_modules =
+    invoicebot.modules
