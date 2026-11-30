@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import importlib.util
 import sys
+from collections.abc import Awaitable, Callable
 from pathlib import Path
 from types import ModuleType
 
@@ -115,7 +117,7 @@ def test_written_credentials_read_back_and_are_mode_0600(config_dir: Path) -> No
     """D216: the credentials round-trip through age and the file is readable by its owner only."""
     e2e._write_document(FULL)
 
-    assert e2e._read_document() == FULL
+    assert e2e.read_document() == FULL
     assert (config_dir / "e2e.age").stat().st_mode & 0o777 == 0o600
 
 
@@ -175,3 +177,103 @@ def test_identity_that_is_not_a_regular_file_is_refused(
 
     with pytest.raises(ValueError, match="must be a regular file"):
         e2e._load_identity()
+
+
+class _FakeClient:
+    def __init__(self, authorized: bool = True) -> None:
+        self.calls: list[tuple[object, ...]] = []
+        self.authorized = authorized
+        self.connected = False
+
+    async def connect(self) -> None:
+        self.connected = True
+
+    async def disconnect(self) -> None:
+        self.connected = False
+
+    async def is_user_authorized(self) -> bool:
+        return self.authorized
+
+    async def send_message(self, bot: str, text: str) -> None:
+        self.calls.append(("message", bot, text))
+
+    async def send_file(self, bot: str, path: str, *, force_document: bool) -> None:
+        self.calls.append(("file", bot, path, force_document))
+
+    async def get_messages(self, bot: str, limit: int) -> list[object]:
+        return []
+
+
+def _fixed_replies(monkeypatch: pytest.MonkeyPatch) -> None:
+    async def collect(
+        client: object, bot: str, act: Callable[[], Awaitable[None]], wait: float, idle: float
+    ) -> list[str]:
+        await act()
+        return ["hola"]
+
+    monkeypatch.setattr(e2e, "_collect", collect)
+
+
+def test_perform_text_sends_message(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: perform text sends the text and returns the collected replies."""
+    _fixed_replies(monkeypatch)
+    client = _FakeClient()
+    result = asyncio.run(e2e.perform(client, "@b", e2e.Action("text", "hi", as_file=False, wait=1, idle=1)))
+    assert result == ["hola"]
+    assert client.calls == [("message", "@b", "hi")]
+
+
+def test_perform_send_as_file_forces_document(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: perform send with as_file sends the file as a document."""
+    _fixed_replies(monkeypatch)
+    client = _FakeClient()
+    asyncio.run(e2e.perform(client, "@b", e2e.Action("send", "a.jpg", as_file=True, wait=1, idle=1)))
+    assert client.calls == [("file", "@b", "a.jpg", True)]
+
+
+def test_perform_press_without_button_is_none(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: perform press with no such button returns None and sends nothing."""
+    _fixed_replies(monkeypatch)
+    client = _FakeClient()
+    assert (
+        asyncio.run(e2e.perform(client, "@b", e2e.Action("press", "Nope", as_file=False, wait=1, idle=1)))
+        is None
+    )
+    assert client.calls == []
+
+
+def test_perform_unknown_action_raises() -> None:
+    """D230: an unknown action is a ValueError."""
+    with pytest.raises(ValueError, match="unknown action"):
+        asyncio.run(e2e.perform(_FakeClient(), "@b", e2e.Action("dance", "x", as_file=False, wait=1, idle=1)))
+
+
+def test_connect_without_session_raises(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: connect with no session raises and builds no client."""
+
+    def no_client(credentials: object) -> object:
+        raise AssertionError("client built")
+
+    monkeypatch.setattr(e2e, "_client", no_client)
+    credentials = e2e.load_credentials({**FULL, "session": None})
+
+    async def run() -> None:
+        async with e2e.connect(credentials):
+            pass
+
+    with pytest.raises(ValueError, match="no session, run login first"):
+        asyncio.run(run())
+
+
+def test_connect_invalid_session_raises_and_disconnects(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D230: connect with an unauthorized session raises and disconnects."""
+    client = _FakeClient(authorized=False)
+    monkeypatch.setattr(e2e, "_client", lambda credentials: client)
+
+    async def run() -> None:
+        async with e2e.connect(e2e.load_credentials(FULL)):
+            pass
+
+    with pytest.raises(ValueError, match="session is no longer valid, run login again"):
+        asyncio.run(run())
+    assert client.connected is False
