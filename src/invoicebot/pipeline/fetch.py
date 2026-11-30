@@ -80,6 +80,7 @@ from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert,
 from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
+    RULE_REPROCESS,
     ask_portal_buttons,
     docs_needed_buttons,
     retry_button,
@@ -89,7 +90,7 @@ from invoicebot.pipeline.steps import FETCH_STEP as FETCH_STEP
 from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.summary_post import post_summary
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
-from invoicebot.queue.outbox import last_text
+from invoicebot.queue.outbox import newest_rule
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
     BUTTON_VOID,
@@ -663,12 +664,16 @@ async def _wait_notice(
     fetcher: str,
     next_at: datetime,
 ) -> None:
-    """Queue the first wait's message: BR-F13 once per invoice for the inbox, else the portal line (D215)."""
+    """Queue the first wait's message: the inbox's BR-F13, else the portal line (D215, D232).
+
+    BR-F13 goes once per invoice, so an edit's new round sends nothing (D215); a round
+    after ``/reprocesar`` sends it again (D232).
+    """
     invoice_id = inputs.job.invoice_id
     if fetcher != EMAIL_INBOX_FETCHER:
         await _notify(conn, inputs, None, FETCH_WAITING.format(id=invoice_id))
         return
-    if await last_text(conn, invoice_id, RULE_DOCS_NEEDED) is not None:
+    if await newest_rule(conn, invoice_id, (RULE_DOCS_NEEDED, RULE_REPROCESS)) == RULE_DOCS_NEEDED:
         return
     owner_timezone = ZoneInfo(inputs.cfg.owner.timezone)
     inbox_schedule = _schedule_entries(EMAIL_INBOX_FETCHER, inputs.flow, inputs.invoice, inputs.schedules)

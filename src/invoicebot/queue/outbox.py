@@ -232,6 +232,27 @@ async def last_text(conn: AsyncConnection[Any], invoice_id: int, rule_id: str) -
     return str(row[0])
 
 
+async def newest_rule(conn: AsyncConnection[Any], invoice_id: int, rule_ids: Collection[str]) -> str | None:
+    """Return the rule id of invoice_id's newest row among ``rule_ids``, or None (D232).
+
+    Tells which of two messages was queued later for the invoice. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT payload_json->>'rule_id'
+        FROM outbox
+        WHERE invoice_id = %(invoice_id)s AND payload_json->>'rule_id' = ANY(%(rule_ids)s)
+        ORDER BY id DESC
+        LIMIT 1
+        """,
+        {"invoice_id": invoice_id, "rule_ids": list(rule_ids)},
+    )
+    row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return str(row[0])
+
+
 async def newest_id(
     conn: AsyncConnection[Any],
     recipient: str,

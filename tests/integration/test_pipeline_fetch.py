@@ -39,6 +39,7 @@ from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
+    RULE_REPROCESS,
     SEND_PDF_ACTION,
     TEACH_PORTAL_ACTION,
 )
@@ -1420,6 +1421,27 @@ async def test_a_second_fetch_round_sends_no_second_br_f13(
     assert [(text, rule_id) for text, rule_id in outbox if rule_id == RULE_DOCS_NEEDED] == [
         (EARLIER_BR_F13, RULE_DOCS_NEEDED)
     ]
+
+
+async def test_a_round_after_reprocesar_sends_br_f13_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D232, BR-F13: a BR-F13 older than /reprocesar's reply is sent again at the next inbox wait."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    to = Addressee("whatsapp", profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(conn, to, EARLIER_BR_F13, invoice_id=invoice_id, rule_id=RULE_DOCS_NEEDED)
+        await queue_message(conn, to, "Vuelvo a intentar", invoice_id=invoice_id, rule_id=RULE_REPROCESS)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+    docs_needed = [text for text, rule_id in outbox if rule_id == RULE_DOCS_NEEDED]
+    assert len(docs_needed) == 2
+    assert docs_needed[0] == EARLIER_BR_F13
+    assert docs_needed[1] != EARLIER_BR_F13
 
 
 async def test_inbox_first_wait_names_the_last_look_after_the_whole_schedule(

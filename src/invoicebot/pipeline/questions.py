@@ -61,6 +61,8 @@ TEACH_PORTAL_ACTION = "teach_portal"
 WAIT_MAIL_ACTION = "wait_mail"
 #: BR-F13: the question asking the sender for the documents no fetcher could get.
 RULE_DOCS_NEEDED = "BR-F13"
+#: /reprocesar's reply, kept on the invoice: a later fetch round sends BR-F13 again (D232).
+RULE_REPROCESS = "REPROCESS_STARTED"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"

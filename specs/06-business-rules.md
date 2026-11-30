@@ -111,7 +111,7 @@ That summary carries one `✏️ {field_desc}` button per field of `⚠️ Revis
 **Texts outside the catalog** (`rules/messages_es.py` constants, not rules of their own):
 
 - BR-F07's other bullets (D100): `• {fetcher}: no encontré el comprobante` (not found), `• Portal del comercio: no lo conozco` (no portal entry), `• Portal {portal}: todavía no sé consultarlo` (portal `todo`), `• {fetcher}: falló por un error técnico` (technical failure or timeout), `• Correo: el buzón necesita reconectarse; ya avisé al administrador` (the mailbox needs a sign-in).
-- While the mailbox is retried (S11.9): its first wait sends BR-F13 (D189), once per invoice: a new fetch round after an edit does not send it again (D215); later waits send nothing. Its buttons answer BR-S02 while a field is pinned by BR-E09 (D215).
+- While the mailbox is retried (S11.9): its first wait sends BR-F13 (D189), once per invoice: a new fetch round after an edit does not send it again (D215), one started by `/reprocesar` does (D232); later waits send nothing. Its buttons answer BR-S02 while a field is pinned by BR-E09 (D215).
 - Replies to an uploaded XML (D101), sent under BR-F06 and BR-F09: `El XML que enviaste no corresponde a {serie}-{numero}; no lo guardé.` and `El XML que enviaste no es válido; no lo guardé.`
 
 `{gap_line}`, when a gap is linked: `Ya avisé para agregar este portal; cuando esté listo lo reintento solo.`
