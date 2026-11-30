@@ -1,15 +1,24 @@
 """Integration tests for the reset operation, dry run and apply (D229)."""
 
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Mapping
 from pathlib import Path
 
+import httpx
 import pytest
 import pytest_asyncio
 from psycopg.types.json import Jsonb
 
-from invoicebot.ops.reset import HOST_FOLDERS, BackgroundReset, reset
+from invoicebot.ops.reset import HOST_FOLDERS, MAX_PARTIAL_FOLDERS, BackgroundReset, reset
+from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.rules.messages_es import RESET_BUSY, RESET_DONE, RESET_PARTIAL, RESET_UNAVAILABLE
+from invoicebot.rules.messages_es import (
+    RESET_BUSY,
+    RESET_DONE,
+    RESET_PARTIAL,
+    RESET_PARTIAL_MORE,
+    RESET_UNAVAILABLE,
+)
 from invoicebot.sinks.base import Drive
 from invoicebot.sinks.onedrive import GraphError
 from invoicebot.store.db import Pool
@@ -19,6 +28,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 FOLDER_A = "Facturas/2026-11/F001-1"
 FOLDER_B = "Facturas/2026-11/F001-2"
+FOLDER_C = "Facturas/2026-11/F001-3"
+#: More failed folders than RESET_PARTIAL lists, so two are only counted.
+MANY_FOLDERS = tuple(f"Facturas/2026-11/F002-{n:02d}" for n in range(1, MAX_PARTIAL_FOLDERS + 3))
 ASKER = Addressee("whatsapp", "profile-reset-asker")
 
 
@@ -49,6 +61,31 @@ async def clean_pool(db_pool: Pool) -> AsyncIterator[Pool]:
     await _clear(db_pool)
     yield db_pool
     await _clear(db_pool)
+
+
+class _ErrorDrive:
+    """A drive that raises a given error for some folders and records the deletes of the others."""
+
+    def __init__(self, errors: Mapping[str, Exception]) -> None:
+        self.deleted: list[str] = []
+        self._errors = errors
+
+    async def delete(self, path: str) -> None:
+        """Raise the folder's error, or record the delete."""
+        if path in self._errors:
+            raise self._errors[path]
+        self.deleted.append(path)
+
+
+async def _seed_folders(pool: Pool, folders: tuple[str, ...]) -> None:
+    """Commit one invoice per drive folder."""
+    async with pool.connection() as conn, conn.transaction():
+        for numero, folder in enumerate(folders, start=1):
+            await conn.execute(
+                "INSERT INTO invoices (profile_id, origin_channel, state, flow_id, serie, numero, "
+                "flow_data_json) VALUES ('profile-reset', 'whatsapp', 'DONE', 'flow-x', 'F002', %s, %s)",
+                (str(numero), Jsonb({"folder_path": folder})),
+            )
 
 
 async def _seed(pool: Pool, *, leased: bool = False) -> None:
@@ -139,6 +176,43 @@ async def test_apply_unlinks_a_symlink_and_keeps_its_target(clean_pool: Pool, tm
     await reset(clean_pool, data_dir, _FakeDrive(), apply=True)
     assert not link.is_symlink()
     assert (outside / "keep.txt").read_text() == "keep"
+
+
+async def test_apply_reports_transport_and_path_errors_as_failed_and_goes_on(
+    clean_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D229: a connect error and a refused path fail their folders; the rest and the host still go."""
+    await _seed_folders(clean_pool, (FOLDER_A, FOLDER_B, FOLDER_C))
+    _seed_host(tmp_path)
+    drive = _ErrorDrive({FOLDER_A: httpx.ConnectError("down"), FOLDER_B: ValueError("bad path")})
+    with caplog.at_level(logging.WARNING, logger="invoicebot.ops.reset"):
+        lines = await reset(clean_pool, tmp_path, drive, apply=True)
+    assert f"drive: failed {FOLDER_A}" in lines
+    assert f"drive: failed {FOLDER_B}" in lines
+    assert drive.deleted == [FOLDER_C]
+    for name in HOST_FOLDERS:
+        assert list((tmp_path / name).iterdir()) == []
+    warnings = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert warnings == ["reset: 2 drive folders not deleted (ConnectError, ValueError)"]
+
+
+async def test_apply_leaves_a_symlinked_host_folder_and_its_target_alone(
+    clean_pool: Pool, tmp_path: Path
+) -> None:
+    """D229: a docs folder that is a link outside data_dir is not followed; its target's files survive."""
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "keep.txt").write_text("keep")
+    for name in HOST_FOLDERS:
+        if name != DOCS_DIRECTORY:
+            (data_dir / name).mkdir()
+    (data_dir / DOCS_DIRECTORY).symlink_to(outside, target_is_directory=True)
+    lines = await reset(clean_pool, data_dir, _FakeDrive(), apply=True)
+    assert (data_dir / DOCS_DIRECTORY).is_symlink()
+    assert (outside / "keep.txt").read_text() == "keep"
+    assert not any(str(data_dir / DOCS_DIRECTORY) in line for line in lines)
 
 
 async def test_no_drive_dry_run_says_so_and_apply_still_wipes(clean_pool: Pool, tmp_path: Path) -> None:
@@ -252,19 +326,34 @@ async def test_background_without_a_drive_queues_partial_with_every_folder(
     assert await _replies(asker_pool) == [RESET_PARTIAL.format(failed=f"{FOLDER_A}, {FOLDER_B}")]
 
 
-async def test_background_second_start_while_running_queues_busy(asker_pool: Pool, tmp_path: Path) -> None:
-    """D229: a second start while the first runs queues RESET_BUSY and the reset runs once."""
+async def test_background_second_start_while_running_returns_false(asker_pool: Pool, tmp_path: Path) -> None:
+    """D229: a second start while the first runs returns False and queues nothing; the reset runs once."""
     await _seed(asker_pool)
     drive = _FakeDrive()
     background = _background(asker_pool, tmp_path, drive)
-    background.start(ASKER)
-    background.start(ASKER)
+    assert background.start(ASKER) is True
+    assert background.start(ASKER) is False
     await background.wait()
     assert drive.deleted == [FOLDER_A, FOLDER_B]
-    assert sorted(await _replies(asker_pool)) == sorted([RESET_DONE.format(count=2), RESET_BUSY])
+    assert await _replies(asker_pool) == [RESET_DONE.format(count=2)]
+    assert background.start(ASKER) is True
+    await background.wait()
+    assert await _replies(asker_pool) == [RESET_DONE.format(count=2), RESET_DONE.format(count=0)]
+
+
+async def test_background_partial_lists_at_most_ten_folders_then_counts_the_rest(
+    asker_pool: Pool, tmp_path: Path
+) -> None:
+    """D229: with 12 failed folders RESET_PARTIAL lists the first 10 and ends with "y 2 más"."""
+    await _seed_folders(asker_pool, MANY_FOLDERS)
+    background = _background(asker_pool, tmp_path, None)
     background.start(ASKER)
     await background.wait()
-    assert (await _replies(asker_pool))[-1] == RESET_DONE.format(count=0)
+    [text] = await _replies(asker_pool)
+    listed = ", ".join(MANY_FOLDERS[:MAX_PARTIAL_FOLDERS])
+    assert text == RESET_PARTIAL.format(failed=listed) + RESET_PARTIAL_MORE.format(more=2)
+    assert text.endswith(" y 2 más")
+    assert MANY_FOLDERS[-1] not in text
 
 
 async def test_background_unexpected_error_queues_unavailable(asker_pool: Pool, tmp_path: Path) -> None:

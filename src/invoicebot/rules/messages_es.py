@@ -743,6 +743,8 @@ RESET_BUSY = "Ahora no puedo reiniciar: hay trabajo en curso. Inténtalo de nuev
 RESET_PARTIAL = (
     "Reinicio terminado, pero no pude borrar estas carpetas de OneDrive; bórralas a mano: {failed}"
 )
+#: Appended to ``RESET_PARTIAL`` when more folders failed than it lists; ``{more}`` counts them (D229).
+RESET_PARTIAL_MORE = " y {more} más"
 #: ``/gaps`` with no open gap (S8.9, D139).
 GAPS_EMPTY = "No hay brechas abiertas."
 #: The first line of the ``/gaps`` answer (S8.9, D139).

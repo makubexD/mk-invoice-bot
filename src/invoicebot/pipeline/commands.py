@@ -71,6 +71,7 @@ from invoicebot.rules.messages_es import (
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
+    RESET_BUSY,
     RESET_PREVIEW,
     RESET_STARTED,
     RESET_UNAVAILABLE,
@@ -155,8 +156,11 @@ class Resetter(Protocol):
         """Return how many invoices a reset would delete."""
         ...
 
-    def start(self, addressee: Addressee) -> None:
-        """Run the reset in the background and answer ``addressee`` when it ends."""
+    def start(self, addressee: Addressee) -> bool:
+        """Start the reset in the background, answering ``addressee`` when it ends, and return True.
+
+        Return False, starting nothing, when a reset is already running.
+        """
         ...
 
 
@@ -625,8 +629,8 @@ async def _reset(
         count = await context.reset.preview()
         await _reply(conn, msg, None, RESET_PREVIEW.format(count=count))
     elif arg == RESET_CONFIRM_ARG:
-        context.reset.start(Addressee(msg.channel, msg.profile_id))
-        await _reply(conn, msg, None, RESET_STARTED)
+        started = context.reset.start(Addressee(msg.channel, msg.profile_id))
+        await _reply(conn, msg, None, RESET_STARTED if started else RESET_BUSY)
     else:
         await _reply(conn, msg, None, HELP_RESET)
 

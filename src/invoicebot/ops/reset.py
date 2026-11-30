@@ -8,6 +8,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+import httpx
 from psycopg import AsyncConnection
 
 from invoicebot.auth.msal_cache import AuthRequired
@@ -15,7 +16,13 @@ from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee
-from invoicebot.rules.messages_es import RESET_BUSY, RESET_DONE, RESET_PARTIAL, RESET_UNAVAILABLE
+from invoicebot.rules.messages_es import (
+    RESET_BUSY,
+    RESET_DONE,
+    RESET_PARTIAL,
+    RESET_PARTIAL_MORE,
+    RESET_UNAVAILABLE,
+)
 from invoicebot.sinks.base import Drive
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
@@ -29,6 +36,8 @@ HOST_FOLDERS = (TMP_DIRECTORY, CAPTCHA_DIRECTORY, MAIL_DIRECTORY, DOCS_DIRECTORY
 
 _DRY_RUN_LINE = "dry run: nothing changed"
 _NO_DRIVE_LINE = "drive: none configured"
+#: The most failed drive folders ``RESET_PARTIAL`` lists; the rest are only counted.
+MAX_PARTIAL_FOLDERS = 10
 
 #: Queues one chat message for an addressee in the caller's transaction (``queue_message``).
 type QueueReply = Callable[[AsyncConnection[Any], Addressee, str], Awaitable[object]]
@@ -58,8 +67,15 @@ class _Applied:
 
 
 def _existing_folders(data_dir: Path) -> list[Path]:
-    """Return the host folders that exist under ``data_dir``."""
-    return [data_dir / name for name in HOST_FOLDERS if (data_dir / name).is_dir()]
+    """Return the host folders that exist under ``data_dir``; a symlinked one is never followed."""
+    folders = [data_dir / name for name in HOST_FOLDERS]
+    return [folder for folder in folders if folder.is_dir() and not folder.is_symlink()]
+
+
+def _ignore_missing(_function: Callable[..., object], _path: str, error: BaseException) -> None:
+    """Let ``rmtree`` (its ``onexc``) skip an entry that vanished meanwhile and raise any other error."""
+    if not isinstance(error, FileNotFoundError):
+        raise error
 
 
 def _empty_folder(folder: Path) -> int:
@@ -67,7 +83,7 @@ def _empty_folder(folder: Path) -> int:
     removed = 0
     for entry in folder.iterdir():
         if entry.is_dir() and not entry.is_symlink():
-            shutil.rmtree(entry)
+            shutil.rmtree(entry, onexc=_ignore_missing)
         else:
             entry.unlink(missing_ok=True)
         removed += 1
@@ -79,24 +95,35 @@ def _empty_folders(folders: list[Path]) -> tuple[tuple[Path, int], ...]:
     return tuple((folder, _empty_folder(folder)) for folder in folders)
 
 
-async def _delete_folder(drive: Drive, folder: str) -> bool:
-    """Delete one drive folder and return whether it went."""
+async def _delete_folder(drive: Drive, folder: str) -> type[Exception] | None:
+    """Delete one drive folder and return the class of the error that kept it, None when it went.
+
+    A ``ValueError`` is a stored path the drive refuses before any request.
+    """
     try:
         await drive.delete(folder)
-    except (GraphError, GraphTransient, AuthRequired):
-        return False
-    return True
+    except (GraphError, GraphTransient, AuthRequired, httpx.TransportError, ValueError) as err:
+        logger.debug("reset: drive folder not deleted: %s", folder)
+        return type(err)
+    return None
 
 
 async def _delete_folders(drive: Drive | None, folders: tuple[str, ...]) -> tuple[_FolderOutcome, ...]:
     """Delete each drive folder, going on after a failure, and return each outcome.
 
-    Without a drive nothing is deleted, so every folder counts as not deleted.
+    Without a drive nothing is deleted, so every folder counts as not deleted. The
+    failures are logged once, as a count and the error classes, never the paths.
     """
     outcomes: list[_FolderOutcome] = []
+    errors: set[str] = set()
     for folder in folders:
-        deleted = drive is not None and await _delete_folder(drive, folder)
-        outcomes.append(_FolderOutcome(folder, deleted))
+        error = await _delete_folder(drive, folder) if drive is not None else None
+        if error is not None:
+            errors.add(error.__name__)
+        outcomes.append(_FolderOutcome(folder, drive is not None and error is None))
+    if errors:
+        failed = sum(not outcome.deleted for outcome in outcomes)
+        logger.warning("reset: %d drive folders not deleted (%s)", failed, ", ".join(sorted(errors)))
     return tuple(outcomes)
 
 
@@ -162,12 +189,20 @@ async def reset(pool: Pool, data_dir: Path, drive: Drive | None, *, apply: bool)
     return _apply_lines(await _apply(pool, data_dir, drive))
 
 
+def _partial_text(failed: tuple[str, ...]) -> str:
+    """Return ``RESET_PARTIAL`` listing at most :data:`MAX_PARTIAL_FOLDERS` folders, then how many more."""
+    text = RESET_PARTIAL.format(failed=", ".join(failed[:MAX_PARTIAL_FOLDERS]))
+    if (more := len(failed) - MAX_PARTIAL_FOLDERS) > 0:
+        text += RESET_PARTIAL_MORE.format(more=more)
+    return text
+
+
 class BackgroundReset:
     """Run an applied reset in the background for ``/reiniciar`` and answer through the outbox (D229).
 
-    One reset runs at a time: a ``start`` while one runs is answered ``RESET_BUSY``. The
-    reply of each task is queued in its own transaction, so it exists even though the
-    reset wiped the invoice rows (the outbox rows with no invoice survive).
+    One reset runs at a time: a ``start`` while one runs returns False and queues nothing.
+    The reply is queued in its own transaction, so it exists even though the reset wiped
+    the invoice rows (the outbox rows with no invoice survive).
     """
 
     def __init__(self, pool: Pool, data_dir: Path, drive: Drive | None, queue_reply: QueueReply) -> None:
@@ -182,30 +217,23 @@ class BackgroundReset:
         """Return how many invoices a reset would delete."""
         return (await _read_counts(self._pool)).invoices
 
-    def start(self, addressee: Addressee) -> None:
-        """Start the reset in the background, or answer ``RESET_BUSY`` when one already runs."""
+    def start(self, addressee: Addressee) -> bool:
+        """Start the reset in the background and return True, or return False when one already runs."""
         if self._active is not None:
-            self._spawn(self._answer(addressee, RESET_BUSY))
-            return
-        self._active = self._spawn(self._run(addressee))
+            return False
+        task = asyncio.ensure_future(self._run(addressee))
+        task.add_done_callback(self._finished)
+        self._active = task
+        return True
 
     async def wait(self) -> None:
-        """Wait for the running tasks to end (tests and shutdown; the app never calls it)."""
-        if self._tasks:
-            await asyncio.wait(set(self._tasks))
-
-    def _spawn(self, coroutine: Awaitable[None]) -> asyncio.Task[None]:
-        """Run ``coroutine`` as a task kept in the set until it ends."""
-        task = asyncio.ensure_future(coroutine)
-        self._tasks.add(task)
-        task.add_done_callback(self._finished)
-        return task
+        """Wait for the running reset to end, its answer queued (tests and the app's shutdown)."""
+        if self._active is not None:
+            await asyncio.wait({self._active})
 
     def _finished(self, task: asyncio.Task[None]) -> None:
-        """Forget an ended task and log an answer that could not be queued."""
-        self._tasks.discard(task)
-        if task is self._active:
-            self._active = None
+        """Forget the ended reset and log an answer that could not be queued."""
+        self._active = None
         if not task.cancelled() and (error := task.exception()) is not None:
             logger.error("reset answer failed", exc_info=error)
 
@@ -220,9 +248,7 @@ class BackgroundReset:
             text = RESET_UNAVAILABLE
         else:
             text = (
-                RESET_PARTIAL.format(failed=", ".join(applied.failed))
-                if applied.failed
-                else RESET_DONE.format(count=applied.invoices)
+                _partial_text(applied.failed) if applied.failed else RESET_DONE.format(count=applied.invoices)
             )
         await self._answer(addressee, text)
 

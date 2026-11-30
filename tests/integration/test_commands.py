@@ -75,6 +75,7 @@ from invoicebot.rules.messages_es import (
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
+    RESET_BUSY,
     RESET_PREVIEW,
     RESET_STARTED,
     REVIEW_STARTED,
@@ -2389,18 +2390,20 @@ RESET_COUNT = 7
 
 
 class FakeResetter:
-    """A :class:`Resetter` that counts its calls and reports ``RESET_COUNT`` invoices."""
+    """A :class:`Resetter` that counts its calls, reports ``RESET_COUNT`` invoices and starts unless busy."""
 
-    def __init__(self) -> None:
+    def __init__(self, *, busy: bool = False) -> None:
         self.started: list[Addressee] = []
+        self._busy = busy
 
     async def preview(self) -> int:
         """Return the fixed invoice count."""
         return RESET_COUNT
 
-    def start(self, addressee: Addressee) -> None:
-        """Record who asked for the reset."""
+    def start(self, addressee: Addressee) -> bool:
+        """Record who asked for the reset and return whether it started."""
         self.started.append(addressee)
+        return not self._busy
 
 
 async def _reset_run(
@@ -2469,3 +2472,14 @@ async def test_reiniciar_with_borrar_in_the_wrong_case_answers_the_help_line(
 
     assert replies == [(HELP_RESET, None)]
     assert resetter.started == []
+
+
+async def test_reiniciar_borrar_while_a_reset_runs_answers_busy(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D229, R-10.1: /reiniciar BORRAR whose start returns False (a reset runs) answers RESET_BUSY."""
+    resetter = FakeResetter(busy=True)
+
+    replies = await _reset_run(db_pool, _profile(), "/reiniciar BORRAR", resetter, is_admin=True)
+
+    assert replies == [(RESET_BUSY, None)]

@@ -401,13 +401,15 @@ terminal instead of the phone. It is a dev tool: nothing in `src/` imports it.
 
 To send every invoice again from a clean slate, for example after a round of live tests. It cannot be undone.
 
-- **Goes:** every invoice and what hangs off it (files, jobs, fetch attempts, mails waiting, captchas, chat history
-  in `messages`), batches, payments and payment proposals, outbox and event rows that name an invoice, each
+- **Goes:** every invoice and what hangs off it (files, jobs, fetch attempts, mails waiting, captchas, the
+  `messages` rows that name an invoice), batches, payments and payment proposals, outbox and event rows that name an invoice, each
   invoice's OneDrive folder, and the entries of `tmp/`, `captchas/`, `mail/` and `docs/` under the data directory (a
   symlink is unlinked, never followed; the folders themselves stay).
 - **Stays:** taught and learned portals, the padrón, gaps (so no duplicate GitHub issue), API tokens, event
   subscribers, channel windows, ops state, outbox and event rows with no invoice, sign-ins and the config. A
   `portal_probes` row stays with its invoice cleared.
+- **Imported claims.** An imported claim's OneDrive folder (R-7.16) is never deleted: it is the owner's own pre-bot
+  folder. Its row goes, so run `scripts/import_claims.py` again after the reset to restore numbering and `/pagado`.
 - **Not undone:** mails already sent, flow A Sheet rows (delete them by hand), GitHub issues, and chat messages
   already delivered.
 
@@ -424,7 +426,8 @@ From the chat, an admin only (a non-admin gets the usual help, R-10.1):
 2. `/reiniciar BORRAR` (exactly, in capitals) starts the reset in the background and answers at once; a second
    message says it finished, with the count.
 
-- **Busy.** The reset refuses while a job holds a lease, and nothing changes: the CLI prints `busy: a job is running,
+- **Busy.** The reset refuses while a job holds a lease, or when a table lock is not free within 5 s, and nothing
+  changes: the CLI prints `busy: a job is running,
 try again in a minute` and exits 1; the chat answers that there is work in progress. Wait a minute and run it
   again. A second `/reiniciar BORRAR` while one runs gets the same answer.
 - **A drive folder fails.** The rows are already gone, so the reset goes on: the CLI prints `drive: failed <folder>`
