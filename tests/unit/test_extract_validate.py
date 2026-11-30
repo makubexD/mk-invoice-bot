@@ -10,6 +10,7 @@ import pytest
 from invoicebot.extract.fields import Field, Flag, Reading, Source
 from invoicebot.extract.validate import (
     buyer_document_type,
+    buyer_number_fits,
     check_date,
     check_igv_rate,
     check_issuer,
@@ -364,3 +365,21 @@ def test_doubtful_fields_names_exactly_the_failing_fields() -> None:
 def test_buyer_document_type(num_doc: str, expected: str | None) -> None:
     """D79, D220: a valid RUC is type 6, eight ASCII digits type 1, anything else has no type."""
     assert buyer_document_type(num_doc) == expected
+
+
+@pytest.mark.parametrize(
+    ("tipo", "num_doc", "expected"),
+    [
+        ("4", "AB1234567", True),
+        ("7", "X123", True),
+        ("4", "40000000", False),
+        ("7", "", False),
+        ("7", "ab12", False),
+        ("6", SYNTHETIC_RUC, True),
+        ("1", "4000000", False),
+        ("0", "123", False),
+    ],
+)
+def test_buyer_number_fits(tipo: str, num_doc: str, expected: bool) -> None:
+    """D226: a CE or passport is 1-12 capitals or digits that are neither RUC- nor DNI-shaped."""
+    assert buyer_number_fits(tipo, num_doc) is expected

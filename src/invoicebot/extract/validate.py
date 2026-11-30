@@ -21,6 +21,10 @@ RUC_WEIGHTS = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 SERIE_PATTERN = re.compile(r"(?:[FBE][A-Z0-9]{3}|[0-9]{4})")
 CHARGE_FIELDS = ("service_charge", "icbper")
 DNI_LENGTH = 8
+#: A CE (``4``) or passport (``7``) number: 1-12 ASCII capital letters or digits (SUNAT catalog 06, D226).
+OTHER_ID_PATTERN = re.compile(r"[0-9A-Z]{1,12}")
+#: The buyer document types whose numbers only have OTHER_ID_PATTERN's shape (D226).
+OTHER_ID_TYPES = frozenset({"4", "7"})
 
 #: The issuer RUC fails its check digit (BR-E02).
 RULE_BAD_RUC: Final = "BR-E02"
@@ -50,6 +54,18 @@ def buyer_document_type(num_doc: str) -> str | None:
     if len(num_doc) == DNI_LENGTH and num_doc.isascii() and num_doc.isdigit():
         return DNI_DOCUMENT_TYPE
     return None
+
+
+def buyer_number_fits(tipo: str, num_doc: str) -> bool:
+    """Return whether ``num_doc`` has the shape of a buyer document of type ``tipo`` (D226).
+
+    A RUC (``6``) must pass its check digit and a DNI (``1``) be eight ASCII digits. A CE
+    (``4``) or passport (``7``) is OTHER_ID_PATTERN and neither RUC- nor DNI-shaped, so a
+    misread RUC or DNI is never confirmed under another type. Any other type is False.
+    """
+    if tipo in OTHER_ID_TYPES:
+        return OTHER_ID_PATTERN.fullmatch(num_doc) is not None and buyer_document_type(num_doc) is None
+    return tipo in (RUC_DOCUMENT_TYPE, DNI_DOCUMENT_TYPE) and buyer_document_type(num_doc) == tipo
 
 
 def check_issuer(ruc: str) -> Literal["BR-E02"] | None:
