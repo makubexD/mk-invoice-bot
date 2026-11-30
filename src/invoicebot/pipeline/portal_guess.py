@@ -41,6 +41,18 @@ LOOKALIKES: tuple[tuple[str, str], ...] = (
     ("m", "rn"),
 )
 
+#: The label a SUNAT look-alike host folds to (R-5.2, D227).
+_SUNAT_LABEL = "sunat"
+#: The OCR look-alike pairs folded, in this order, before a label is compared to SUNAT's (D227).
+_SUNAT_FOLDS: tuple[tuple[str, str], ...] = (
+    ("vv", "w"),
+    ("rn", "m"),
+    ("0", "o"),
+    ("1", "l"),
+    ("5", "s"),
+    ("8", "b"),
+)
+
 #: A leading garbled or real scheme, dropped before the host is read (D191, D192).
 _SCHEME_PATTERN = re.compile(
     r"^(?:h[^\s./]{2,5}(?:[\s:;.,]+[/\\|]+|[/\\|]{2,})|https?[\s:;.,]+)\s*",
@@ -75,7 +87,7 @@ def candidate_urls(text: str, issuer_name: str | None, known_hosts: frozenset[st
     """
     host_part, path_part = _host_and_path(text)
     host = _repair_host_read(host_part)
-    if is_sunat_host(host):
+    if _looks_like_sunat(host):
         return ()
     paths = _candidate_paths(path_part, issuer_name)
     return _accepted_urls(_candidate_pairs(host_part, host, paths, known_hosts))
@@ -263,12 +275,27 @@ def _repair_segment(segment: str, words: tuple[str, ...]) -> str:
     return segment if best is None else best[1]
 
 
+def _looks_like_sunat(host: str) -> bool:
+    """Return whether ``host`` is SUNAT's or has a label that folds to ``sunat`` (R-5.2, D227).
+
+    A look-alike such as ``sunat.gob.pe.evil.com`` or ``5unat.gob.pe`` must never be offered.
+    """
+    return is_sunat_host(host) or any(_fold_label(label) == _SUNAT_LABEL for label in host.lower().split("."))
+
+
+def _fold_label(label: str) -> str:
+    """Return ``label`` with each of :data:`_SUNAT_FOLDS` applied in order (D227)."""
+    for old, new in _SUNAT_FOLDS:
+        label = label.replace(old, new)
+    return label
+
+
 def _is_portal_url(host: str, url: str) -> bool:
     """Return whether ``url`` is an accepted portal address for ``host`` (D191)."""
     last_label = host.rsplit(".", maxsplit=1)[-1]
     return (
         is_printed_host(host)
         and last_label in ACCEPTED_TLDS
-        and not is_sunat_host(host)
+        and not _looks_like_sunat(host)
         and is_printed_url(url)
     )
