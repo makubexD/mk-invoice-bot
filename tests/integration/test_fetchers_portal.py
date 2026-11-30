@@ -169,8 +169,8 @@ elif MODE == "outside":
         "size": len(path.read_bytes()),
         "sha256": hashlib.sha256(path.read_bytes()).hexdigest(),
     }])
-elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside"):
-    data = b"PNG synthetic captcha"
+elif MODE in ("asked", "asked_host", "asked_sibling", "asked_outside", "asked_not_png"):
+    data = b"%PDF-1.4 not a png" if MODE == "asked_not_png" else b"\\x89PNG\\r\\n\\x1a\\n synthetic captcha"
     target = out_dir.parent if MODE == "asked_outside" else out_dir
     png = target / "captcha.png"
     png.write_bytes(data)
@@ -626,6 +626,17 @@ async def test_fetch_valid_captcha_challenge_comes_back_on_the_result(tmp_path: 
     assert result.challenge.path == out_dir / "captcha.png"
     assert result.challenge.form == _form()
     assert (out_dir / "captcha.png").exists()
+
+
+async def test_fetch_captcha_that_is_not_a_png_is_technical(tmp_path: Path) -> None:
+    """D209, D228: an asked captcha file without the PNG signature is technical and removed."""
+    out_dir = tmp_path / OUT_DIR_NAME
+
+    result = await _fetcher(tmp_path, "asked_not_png").fetch(_invoice(ASK_RUC), out_dir)
+
+    assert result.reason is FetchReason.TECHNICAL
+    assert result.challenge is None
+    assert list(out_dir.iterdir()) == []
 
 
 async def test_fetch_captcha_action_on_another_host_is_technical(tmp_path: Path) -> None:

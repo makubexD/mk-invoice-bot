@@ -23,6 +23,7 @@ from urllib.parse import urlsplit
 
 from pydantic import ValidationError
 
+from invoicebot.channels.media_limits import PNG_SIGNATURE
 from invoicebot.config.checks import MANUAL_PORTAL
 from invoicebot.config.models import MediaMaxBytes, Portal, PortalCaptcha, StoreDirectory
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
@@ -186,6 +187,7 @@ def _asked_result(
     image = HelperFile(kind="pdf", path=challenge.path, size=challenge.size, sha256=challenge.sha256)
     valid = check_files((image,), root, max_bytes, {}) is FetchReason.OK
     valid = valid and challenge.path.stat().st_size == challenge.size
+    valid = valid and _starts_as_png(challenge.path)
     valid = valid and all(
         _https_on_host_of(url, portal) for url in (challenge.form.action_url, challenge.form.page_url)
     )
@@ -193,6 +195,12 @@ def _asked_result(
         delete_inside((image,), root)
         return FetchResult(FetchReason.TECHNICAL, (), portal.key)
     return FetchResult(FetchReason.CAPTCHA_ASKED, (), portal.key, challenge)
+
+
+def _starts_as_png(path: Path) -> bool:
+    """Return whether the file at ``path`` begins with the PNG signature (D228)."""
+    with path.open("rb") as image:
+        return image.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE
 
 
 @dataclass(frozen=True)
