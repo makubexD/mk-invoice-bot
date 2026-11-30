@@ -1,0 +1,39 @@
+"""The ERP module config file, ``config/erp.yaml`` (R-K17)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import yaml
+from pydantic import BaseModel, ConfigDict, Field
+
+ERP_CONFIG_FILE = "erp.yaml"
+
+
+class ErpConfig(BaseModel):
+    """Enabled modules, the focus timeout and per-module sections."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    enabled: tuple[str, ...] = ()
+    focus_timeout_minutes: int = Field(default=120, ge=1, le=1440)
+    modules: dict[str, dict[str, Any]] = Field(default_factory=dict)
+
+
+def read_erp_config(path: Path) -> ErpConfig:
+    """Read and validate one ERP config file with ``yaml.safe_load``.
+
+    Raises:
+        pydantic.ValidationError: the file does not match ``ErpConfig``.
+    """
+    document = yaml.safe_load(path.read_text(encoding="utf-8"))
+    return ErpConfig.model_validate({} if document is None else document)
+
+
+def load_erp_config(config_dir: Path) -> ErpConfig:
+    """Load ``erp.yaml`` from the config directory; a missing file gives the defaults."""
+    path = config_dir / ERP_CONFIG_FILE
+    if not path.exists():
+        return ErpConfig()
+    return read_erp_config(path)
