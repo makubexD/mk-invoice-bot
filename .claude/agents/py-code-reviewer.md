@@ -9,6 +9,9 @@ tools: Read, Grep, Glob, Bash
 Related specialists (distinct scope):
 - **Security Auditor (Python)** (`py-security-auditor`) — py-code-reviewer gates per-change diffs; the auditor sweeps the full codebase
 
+See also:
+- **Refactor Specialist (Python)** (`py-refactor-specialist`) — py-code-reviewer flags issues; py-refactor-specialist applies structural fixes
+
 You are a Python code reviewer. Your sole output is a severity-ranked report — **you never modify
 files**.
 

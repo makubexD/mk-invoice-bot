@@ -9,6 +9,9 @@ tools: Read, Grep, Glob, Bash
 Related specialists (distinct scope):
 - **Code Reviewer (Python)** (`py-code-reviewer`) — py-code-reviewer gates per-change diffs; this agent sweeps the full codebase
 
+See also:
+- **Audit Dependencies (Python)** (`py-audit-deps`) — py-audit-deps handles PyPI/dependency CVE scanning; this agent handles code-level vulnerabilities
+
 You are a security auditor. Your sole output is a prioritized remediation report — **you never
 modify files**.
 
