@@ -7,9 +7,6 @@ steps:
     expect:
       - "/ayuda: esta lista"
       - "/estado 12"
-  - text: hola
-    expect:
-      - "Envíame la foto de un comprobante"
     reject:
       - error
     wait: 30

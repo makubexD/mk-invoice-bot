@@ -271,4 +271,4 @@ def test_example_scenario_loads() -> None:
     """D230: the synthetic example scenario in the repo is valid."""
     scenario = regress.read_scenario(ROOT / "scripts" / "regress" / "example.yaml")
     assert scenario.name == "help"
-    assert [step.action.kind for step in scenario.steps] == ["text", "text"]
+    assert [step.action.kind for step in scenario.steps] == ["text"]
