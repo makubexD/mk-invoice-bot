@@ -1,0 +1,64 @@
+# Roadmap: mk-invoice-erp
+
+The invoice bot grows into the export company's ERP in this repo; it is renamed `mk-invoice-erp` at the end. The full
+platform plan (decisions, owner rounds, MVP contents) is `plan-platform.md` in the planning folder
+`~/WorkspaceMaku/GhProjectsPublished/mk-invoice-erp/docs/`; chat mock-ups of every flow are linked from there. This
+file is the execution roadmap: phases, lanes, order and the rules that let lanes run at the same time.
+
+## How the work runs (2026-11-30)
+
+- **One coordinator session** (planning folder) writes the specs, contracts and phase plans, opens lanes, reviews
+  every pull request and decides the merge order. It does not write lane code.
+- **One lane = one worktree + one branch + one session.** Worktrees live in `~/WorkspaceMaku/Development/invoice-bot-wt/<lane>`.
+  A lane runs `/next docs/plan-erp-<phase>.md`; mechanical steps go to the `mk-exec` worker, reviews to the sigil
+  reviewer agents (`py-code-reviewer`, `py-security-auditor`, `py-architecture-reviewer`, `/review-changes`).
+- **The capture bot's own work continues** in `~/WorkspaceMaku/Development/invoice-bot` with its own session. No
+  lane uses that folder.
+- **`mk-sunat-api`** is its own repo with its own session (`~/WorkspaceMaku/GhProjectsPublished/SUNAT_SAMPLE/mk-sunat-api`).
+  This repo consumes it through a port; the coordinator sends it contracts, never edits its code.
+- **At most 3 ERP code lanes at once.** The owner's review and the single live deploy are the limit.
+
+Rules every lane follows:
+
+| Shared thing | Rule |
+| --- | --- |
+| Live bot (port 8080, live database, Telegram webhook, live token) | Never touched. Lanes run tests only; a hands-on run uses a separate test bot. No lane runs `deploy/*.sh` or `compose.live.yml`; deploys are the owner's step after a merge. |
+| Dev Postgres on 5432 | Each lane sets `TEST_DATABASE_URL` to its own database, `erp_<lane>_test`. |
+| Migrations | One linear chain. The later lane re-points its migration to the current head before merge; CI fails on two heads. |
+| Core files (`app.py`, `api/intake_route.py`, `config/models.py`, `pipeline/`, `rules/messages_es.py`) | Changed once, by the MVP 0 seam. After it, a lane adds its own package under `kernel/` or `modules/<name>/` and does not edit core. New dependencies go in a separate small PR from the coordinator. |
+| Plans and specs | The coordinator owns this roadmap, the platform plan and the contracts. A lane edits only its own `docs/plan-erp-<phase>.md` and `specs/erp/<mvp>/`. |
+| Real data (Drive, Gmail, SUNAT) | Never sent to the `mk-exec` worker (DeepSeek keeps data). The worker gets specs and synthetic data only; the initial bulk load runs inline in a Claude session. |
+| Merges | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. |
+
+## Phases
+
+Each MVP starts with its spec (requirement and rule IDs, data model, public contract), reviewed by the owner, then its
+plan of at most 20 steps. Each ends live with the capture regression suite green.
+
+| Phase | Lane | What | Waits for |
+| --- | --- | --- | --- |
+| E0 `erp-sigil` | coordinator | A lean sigil set chosen by cost (PRs #84, #85): 10 path-scoped Python rules, `py-code-reviewer`, `py-security-auditor`, `py-generate-tests`, `py-add-package`, two hooks; the same set, settings and a CLAUDE.md in `mk-sunat-api` | — |
+| E1a `erp-mvp0-seam` | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
+| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Plan written while E1a runs | E1a |
+| S1 (other repo) | `mk-sunat-api` session | Downloads by key, SIRE registers, RUC and anexo lookup, exchange rate | Runs now |
+| E2 `erp-sunat-port` | `sunat` | MVP 1, this repo's side: the SUNAT port, "fetch by key" in capture, RUC/anexo lookup used by the catalog, generic jobs | E1b, S1 contract |
+| E3 `erp-catalog` | `catalog` | MVP 2a: suppliers with branches and contacts, customers, categories, products and units, price history, admin screens, initial load with sanitization | E1b (RUC lookup through a fake until E2 lands) |
+| E4 `erp-expenses` | `finance` | MVP 4a: expenses `G-YYYY-MM-NN` and Facturas folders, Gastos sheet rows, accountants' copy, bank statements | E1b |
+| E5 `erp-quotations` | `quotations` | MVP 2b: sale and purchase quotations, request emails, payments both ways, merma check | E3 |
+| E6 `erp-exports` | `exports` | MVP 3: operation per container, booking thread, load-day notice, guía, packing list, export invoice and credit notes through `mk-sunat-api` | E5, S1 issuing |
+| E7 `erp-inbox` | `inbox` | MVP 5: mail that belongs to no tracked thread | E5, E4 |
+| E8 `erp-results` | `finance` | MVP 4b: supplier payment creates its expense, result per operation, summaries | E6, E4 |
+| E9 `erp-closing` | coordinator | MVP 6: WhatsApp live run of every interface, repo private and renamed | all |
+| E10 `erp-tax-trail` | `finance` | Row 7, lowest priority: Impuestos / Bancos split, refunds, detracciones, FX as transfers | E8 |
+
+MVP 4 is split in two so its independent half (expenses, Gastos, bank statements) runs in the first wave; only the
+result per operation and the purchase links wait for quotations and exports.
+
+Waves (lanes side by side within a wave):
+
+1. Now: E0, S1, the E1 spec and plan, spikes in scratch folders (packing-list renderer, padrón anexo code).
+2. E1a, then E1b: the only gate.
+3. E2, E3, E4 together (S1 continues).
+4. E5.
+5. E6 and E7 together.
+6. E8, then E9; E10 last.
