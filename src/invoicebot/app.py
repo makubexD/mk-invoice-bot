@@ -69,7 +69,7 @@ from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolF
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.logging import configure_logging
-from invoicebot.net.graph_timing import timing_hooks
+from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_environment, run_backup
@@ -325,7 +325,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     intake_deps = IntakeDeps(pool=pool, intake=intake_settings(cfg))
     async with (
         httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as http,
-        httpx.AsyncClient(timeout=HTTP_TIMEOUT_S, event_hooks=timing_hooks()) as graph_http,
+        httpx.AsyncClient(
+            timeout=HTTP_TIMEOUT_S, transport=TimingTransport(httpx.AsyncHTTPTransport())
+        ) as graph_http,
         _guarded_client() as guarded_http,
         # A guessed host must not plant cookies in the client the fetchers use (D192).
         _guarded_client(_no_cookies()) as probe_http,

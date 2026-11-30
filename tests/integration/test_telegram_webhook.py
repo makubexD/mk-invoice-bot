@@ -368,10 +368,10 @@ async def test_not_modified_keyboard_edit_logs_at_debug(
 async def test_ack_time_counts_against_the_edit(
     db_pool: Pool, caplog: pytest.LogCaptureFixture, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """D177, D228: the ack and the edit share one deadline: each fits alone, both together do not."""
-    monkeypatch.setattr("invoicebot.api.telegram_webhook.ANSWER_TIMEOUT_SECONDS", 0.3)
+    """D177, D228: the ack and the edit share one deadline: each fits alone (0.5 of 0.9 s), both do not."""
+    monkeypatch.setattr("invoicebot.api.telegram_webhook.ANSWER_TIMEOUT_SECONDS", 0.9)
     sender = _sender()
-    bot = _bot(delay=0.2)
+    bot = _bot(delay=0.5)
     with caplog.at_level(logging.WARNING, logger="invoicebot.api.telegram_webhook"):
         async with _client(db_pool, sender, bot) as client:
             response = await _post(

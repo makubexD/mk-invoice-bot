@@ -390,6 +390,8 @@ async def _commit_run(inputs: _Inputs, reading: Reading, call: _Call, ran: _Ran,
             committed = True
     except BaseException:
         # R-9.2: a run that did not commit leaves no files behind; a committed run keeps them.
+        # shortcut: a connection that drops during COMMIT after the server committed leaves `committed`
+        # False and removes out_dir; rare against local Postgres, accepted (D228).
         if not committed:
             shutil.rmtree(out_dir, ignore_errors=True)
         raise

@@ -49,9 +49,14 @@ async def write_review_files(
     A file already there is replaced, so a retry rewrites the same files.
 
     Raises:
-        ValueError: an attachment name would land outside the review directory.
+        ValueError: the review directory is a link or lies outside the mail directory, or an
+            attachment name would land outside it (D228).
     """
     directory = review_dir(data_dir, invoice_id)
+    if directory.is_symlink() or not directory.resolve().is_relative_to(
+        (data_dir / MAIL_DIRECTORY).resolve()
+    ):
+        raise ValueError("the review directory must be a real directory inside the mail directory")
     documents: list[Document] = []
     for attachment in attachments:
         path = directory / attachment.name

@@ -746,3 +746,17 @@ async def test_two_jobs_for_the_same_reviewed_mail_send_it_once(
     await asyncio.gather(handler(_job(invoice_id)), handler(_job(invoice_id)))
 
     assert len(mode.calls) == 1
+
+
+async def test_a_symlinked_review_directory_is_refused_and_nothing_is_written(tmp_path: Path) -> None:
+    """D228: a mail/<id> that links elsewhere is never written through."""
+    data_dir = tmp_path / "data"
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (data_dir / "mail").mkdir(parents=True)
+    (data_dir / "mail" / "7").symlink_to(outside, target_is_directory=True)
+
+    with pytest.raises(ValueError, match="review directory"):
+        await write_review_files(data_dir, 7, [Attachment("a.pdf", b"data", "application/pdf")])
+
+    assert list(outside.iterdir()) == []

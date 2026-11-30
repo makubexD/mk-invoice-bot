@@ -676,6 +676,20 @@ def test_captcha_shorter_than_ask_timeout_blocks() -> None:
     assert "300" in problems[0].message
 
 
+def test_captcha_equal_to_ask_timeout_blocks() -> None:
+    """D228: a captcha that lives exactly as long as the ask timeout does not outlive it."""
+    assert len(_outlived(300, 300)) == 1
+
+
+def test_captcha_of_a_todo_portal_is_not_checked() -> None:
+    """D228: only active portals are checked, as the field check does."""
+    cfg = load_config(EXAMPLE)
+    portal = _portal(status="todo", captcha={"image": "i", "input": "n", "solver": ["user"], "life_s": 60})
+    problems = run_checks(cfg, _directory(portal), changed_portals=frozenset())
+
+    assert [p for p in problems if p.code == "CAPTCHA_OUTLIVED"] == []
+
+
 def test_captcha_longer_than_ask_timeout_passes() -> None:
     """D228: a captcha life above the ask timeout gives no problem."""
     assert _outlived(180, 120) == []

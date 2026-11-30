@@ -106,3 +106,17 @@ def test_calendar_cell_with_unknown_placeholder_gives_one_problem() -> None:
     portal = _portal({"#date": field})
 
     assert len(field_problems(portal)) == 1
+
+
+def test_boleta_only_portal_using_tipo_label_has_no_problem() -> None:
+    """D228: a portal that labels only boletas renders {tipo_label} for the tipos it serves."""
+    portal = _portal({"#t": PickField(pick=".opt[title='{tipo_label}']")}, tipo_labels={"03": "Boleta"})
+
+    assert field_problems(portal) == []
+
+
+def test_dni_only_portal_using_doc_adq_label_has_no_problem() -> None:
+    """D228: a portal that labels only DNI buyers renders {doc_adq_label} for the buyers it serves."""
+    portal = _portal({"#a": PickField(pick=".opt[title='{doc_adq_label}']")}, doc_adq_labels={"1": "DNI"})
+
+    assert field_problems(portal) == []

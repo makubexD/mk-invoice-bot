@@ -407,14 +407,21 @@ def _portal_problems(
 
 
 def _captcha_life_problems(cfg: Config, directory: StoreDirectory) -> list[Problem]:
-    """D228: a captcha must still be valid when the ask times out."""
+    """D228: an active portal's captcha must outlive the ask timeout."""
     ask_s = cfg.retrieval.captcha.ask_user_timeout_s
     problems: list[Problem] = []
     for key, portal in directory.portals.items():
         captcha = portal.captcha
-        if not isinstance(captcha, PortalCaptcha) or captcha.life_s is None or captcha.life_s >= ask_s:
+        if (
+            portal.status != "active"
+            or not isinstance(captcha, PortalCaptcha)
+            or captcha.life_s is None
+            or captcha.life_s > ask_s
+        ):
             continue
-        message = f"portal {key}: captcha life_s {captcha.life_s} is shorter than ask_user_timeout_s {ask_s}"
+        message = (
+            f"portal {key}: captcha life_s {captcha.life_s} must be longer than ask_user_timeout_s {ask_s}"
+        )
         problems.append(
             Problem(
                 code=_CAPTCHA_OUTLIVED_CODE,

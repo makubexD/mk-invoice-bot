@@ -198,9 +198,12 @@ def _asked_result(
 
 
 def _starts_as_png(path: Path) -> bool:
-    """Return whether the file at ``path`` begins with the PNG signature (D228)."""
-    with path.open("rb") as image:
-        return image.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE
+    """Return whether ``path`` starts with the PNG signature; an unreadable file does not (D228)."""
+    try:
+        with path.open("rb") as image:
+            return image.read(len(PNG_SIGNATURE)) == PNG_SIGNATURE
+    except OSError:
+        return False
 
 
 @dataclass(frozen=True)

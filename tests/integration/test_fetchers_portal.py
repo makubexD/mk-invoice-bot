@@ -16,7 +16,7 @@ import pytest
 from invoicebot.config.models import Brand, MediaMaxBytes, Portal, PortalCaptcha, Store, StoreDirectory
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.browser.protocol import CaptchaForm
-from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher
+from invoicebot.fetchers.portal import LearnedPortals, NoLearnedPortals, PortalFetcher, _starts_as_png
 
 # From tests/synthetic_rucs.txt; the other two have a deliberately wrong check digit.
 SYNTHETIC_RUC = "20000000001"
@@ -788,3 +788,8 @@ async def test_fetch_with_a_learned_captcha_entry_asks_the_sender(tmp_path: Path
 
     assert result.reason is FetchReason.CAPTCHA_ASKED
     assert result.challenge is not None
+
+
+def test_a_captcha_file_that_cannot_be_read_is_not_a_png(tmp_path: Path) -> None:
+    """D228: a PNG that vanishes or cannot be opened is not a PNG, so the check fails instead of raising."""
+    assert _starts_as_png(tmp_path / "gone.png") is False

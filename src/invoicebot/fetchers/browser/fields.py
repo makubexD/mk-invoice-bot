@@ -7,7 +7,7 @@ config load (D82): only the browser helper drives a page.
 from __future__ import annotations
 
 import string
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date
 from decimal import Decimal
 from typing import Literal
@@ -51,12 +51,22 @@ class FieldAction:
 
 
 def field_problems(portal: Portal) -> list[str]:
-    """Return why ``portal``'s field templates do not render a sample invoice (D228); empty when they do."""
-    try:
-        render_fields(portal, SAMPLE)
-    except ValueError as err:
-        return [str(err)]
-    return []
+    """Return why ``portal``'s field templates do not render a sample invoice (D228); empty when they do.
+
+    The sample is rendered once per tipo and buyer-document type the portal labels, so a portal
+    that serves only boletas or only DNI buyers is judged on the values it will meet.
+    """
+    tipos = list(portal.tipo_labels) or [SAMPLE.tipo]
+    doc_types: list[str | None] = list(portal.doc_adq_labels) or [SAMPLE.tipo_doc_adq]
+    problems: list[str] = []
+    for tipo in tipos:
+        for doc_type in doc_types:
+            try:
+                render_fields(portal, replace(SAMPLE, tipo=tipo, tipo_doc_adq=doc_type))
+            except ValueError as err:
+                if str(err) not in problems:
+                    problems.append(str(err))
+    return problems
 
 
 def render_fields(portal: Portal, invoice: FetchInvoice) -> list[FieldAction]:
