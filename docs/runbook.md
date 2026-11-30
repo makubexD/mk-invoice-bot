@@ -396,3 +396,37 @@ terminal instead of the phone. It is a dev tool: nothing in `src/` imports it.
 4. **The session is the account.** The stored session grants full access to the owner's Telegram account. Revoke it
    under Telegram's Settings → Devices (active sessions) when it is no longer needed or the file may have leaked; a
    revoked session makes the script exit 2 asking for `login` again. Don't commit a transcript of a run.
+
+## 17. Start from zero (D229)
+
+To send every invoice again from a clean slate, for example after a round of live tests. It cannot be undone.
+
+- **Goes:** every invoice and what hangs off it (files, jobs, fetch attempts, mails waiting, captchas, chat history
+  in `messages`), batches, payments and payment proposals, outbox and event rows that name an invoice, each
+  invoice's OneDrive folder, and the entries of `tmp/`, `captchas/`, `mail/` and `docs/` under the data directory (a
+  symlink is unlinked, never followed; the folders themselves stay).
+- **Stays:** taught and learned portals, the padrón, gaps (so no duplicate GitHub issue), API tokens, event
+  subscribers, channel windows, ops state, outbox and event rows with no invoice, sign-ins and the config. A
+  `portal_probes` row stays with its invoice cleared.
+- **Not undone:** mails already sent, flow A Sheet rows (delete them by hand), GitHub issues, and chat messages
+  already delivered.
+
+From the host:
+
+```sh
+podman exec "$APP" invoicebot reset        # dry run: invoice count, drive folders, host folders; changes nothing
+podman exec "$APP" invoicebot reset --yes  # wipe the rows, then the drive folders and the host files
+```
+
+From the chat, an admin only (a non-admin gets the usual help, R-10.1):
+
+1. `/reiniciar` answers with the number of invoices that would go and how to confirm.
+2. `/reiniciar BORRAR` (exactly, in capitals) starts the reset in the background and answers at once; a second
+   message says it finished, with the count.
+
+- **Busy.** The reset refuses while a job holds a lease, and nothing changes: the CLI prints `busy: a job is running,
+try again in a minute` and exits 1; the chat answers that there is work in progress. Wait a minute and run it
+  again. A second `/reiniciar BORRAR` while one runs gets the same answer.
+- **A drive folder fails.** The rows are already gone, so the reset goes on: the CLI prints `drive: failed <folder>`
+  and the chat lists the folders left. Delete them in OneDrive by hand. Running the reset again does not find them,
+  since their invoices are gone.
