@@ -19,6 +19,10 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_TABLES = {
+    "k_audit",
+    "k_focus",
+    "k_grants",
+    "k_people",
     "api_tokens",
     "batches",
     "channel_windows",
