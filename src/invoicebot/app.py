@@ -12,7 +12,7 @@ import os
 import signal
 from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from functools import partial
 from http.cookiejar import CookieJar, DefaultCookiePolicy
@@ -76,10 +76,12 @@ from invoicebot.ops.backup import BackupError, BackupJob, BackupReason, pg_envir
 from invoicebot.ops.daily import DailyTask, daily_forever
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
+from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import disk_used_pct, selfcheck_forever
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.chat_docs_post import make_send_documents_handler
+from invoicebot.pipeline.commands import Resetter
 from invoicebot.pipeline.deliver import (
     DELIVER_STEP,
     DeliverContext,
@@ -110,7 +112,7 @@ from invoicebot.pipeline.intake_config import (
 )
 from invoicebot.pipeline.laptop import check_overdue, poll_receipts
 from invoicebot.pipeline.manual_message import portal_for
-from invoicebot.pipeline.outgoing import queue_rate_limited_alert, queue_token_error_alert
+from invoicebot.pipeline.outgoing import queue_message, queue_rate_limited_alert, queue_token_error_alert
 from invoicebot.pipeline.park import PARK_SWEEP_S, park_stale_questions
 from invoicebot.pipeline.portal_check import make_portal_check_handler
 from invoicebot.pipeline.portal_probe import ProbeDeps, make_portal_probe_handler
@@ -221,6 +223,8 @@ SANDBOX_CHECK_TIMEOUT_S = 10.0
 LAPTOP_SWEEP_S = 300.0
 #: Pause before a background task that died is started again.
 RESTART_DELAY_S = 5.0
+#: How long shutdown waits for a running ``/reiniciar`` reset before the clients close (D229).
+RESET_DRAIN_S = 30.0
 #: The only backup target this build uploads to: the personal OneDrive (D119).
 BACKUP_TARGET_KIND = "onedrive"
 #: The dump command; the connection details reach it through the child's environment (D119).
@@ -322,7 +326,6 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     rules = runtime.rules
     store = _load_secrets(settings)
     configure_logging(store.values())
-    intake_deps = IntakeDeps(pool=pool, intake=intake_settings(cfg))
     async with (
         httpx.AsyncClient(timeout=HTTP_TIMEOUT_S) as http,
         httpx.AsyncClient(
@@ -332,6 +335,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         # A guessed host must not plant cookies in the client the fetchers use (D192).
         _guarded_client(_no_cookies()) as probe_http,
     ):
+        drive = personal_drive(settings, cfg, graph_http)
+        reset = BackgroundReset(pool, settings.data_dir, drive, queue_message)
+        intake_deps = _intake_deps(pool, cfg, reset)
         wirings, channel_problem = _build_channels(
             cfg, _channel_builders(settings.data_dir), lambda b: b(cfg, store, http, intake_deps)
         )
@@ -422,7 +428,6 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             **_github_transports(cfg, github_app, http, pool),
         }
         sender = OutboxSender(pool, transports)
-        drive = personal_drive(settings, cfg, graph_http)
         # Fail fast: a query key the dump cannot pass on would fail every nightly backup,
         # so the URL is checked when the job is wired, not at backup time (D148, R-9.11).
         database_url = settings.database_url
@@ -446,14 +451,14 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             "outbox": partial(_send_forever, sender),
             "park": partial(_park_forever, pool, cfg.limits.question_timeout_h),
             "reevaluate": partial(_reevaluate_at_start, pool, cfg, directory),
+            "daily": partial(daily_forever, pool, cfg.owner.timezone, daily_tasks),
+            "selfcheck": partial(
+                selfcheck_forever, pool, cfg.profiles, cfg.ops.self_alerts, settings.data_dir, disk_used_pct
+            ),
         }
-        background["daily"] = partial(daily_forever, pool, cfg.owner.timezone, daily_tasks)
-        background["selfcheck"] = partial(
-            selfcheck_forever, pool, cfg.profiles, cfg.ops.self_alerts, settings.data_dir, disk_used_pct
-        )
         if deliver is not None and deliver.laptop is not None:
             background["laptop"] = deliver.laptop
-        async with _reload_ready(app, settings, pool, cfg), _background(background):
+        async with _drained(reset), _reload_ready(app, settings, pool, cfg), _background(background):
             yield
 
 
@@ -1091,6 +1096,12 @@ async def _owner_today(pool: Pool, timezone: str) -> date:
         return await owner_today(conn, timezone)
 
 
+def _intake_deps(pool: Pool, cfg: Config, reset: Resetter) -> IntakeDeps:
+    """Return the intake the channels share, with ``/reiniciar``'s reset in its roles (D229)."""
+    intake = intake_settings(cfg)
+    return IntakeDeps(pool=pool, intake=replace(intake, roles=replace(intake.roles, reset=reset)))
+
+
 async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive) -> None:
     """Back up once, alerting BR-O04 by stage instead of retrying or raising (BR-O04)."""
     today = await _owner_today(pool, cfg.owner.timezone)
@@ -1361,6 +1372,19 @@ async def _laptop_forever(
         await poll_receipts(pool, drive, root, key, laptop_flows)
         await check_overdue(pool, drive, root, mail, laptop_flows)
         await asyncio.sleep(LAPTOP_SWEEP_S)
+
+
+@asynccontextmanager
+async def _drained(reset: BackgroundReset) -> AsyncIterator[None]:
+    """On exit, wait up to ``RESET_DRAIN_S`` for a running reset to end before the clients close (D229)."""
+    try:
+        yield
+    finally:
+        try:
+            async with asyncio.timeout(RESET_DRAIN_S):
+                await reset.wait()
+        except TimeoutError:
+            logger.warning("reset still running at shutdown after %.0f s", RESET_DRAIN_S)
 
 
 @asynccontextmanager

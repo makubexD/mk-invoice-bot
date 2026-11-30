@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import logging
 from collections.abc import Mapping
 from decimal import Decimal
 from pathlib import Path
@@ -18,17 +20,21 @@ from invoicebot.app import (
     LAPTOP_AGENT_KEY,
     _bounce_readers,
     _deliver_handlers,
+    _drained,
     _email_inbox_fetcher,
     _github_app,
     _github_transports,
     _InboxDeps,
+    _intake_deps,
     _laptop_root_and_key,
     _portal_handlers,
 )
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.ops.reset import BackgroundReset
 from invoicebot.pipeline.commands import PaymentFlow
-from invoicebot.pipeline.intake_config import payment_flow, teach_setup
+from invoicebot.pipeline.intake_config import intake_settings, payment_flow, teach_setup
+from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.portal_probe import ProbeDeps
 from invoicebot.pipeline.steps import PORTAL_CHECK_STEP, PORTAL_PROBE_STEP
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
@@ -296,3 +302,60 @@ def test_graph_mailbox_gets_the_graph_client_not_the_plain_one(
     )
 
     assert clients[0] is graph
+
+
+class _FakeResetter:
+    """A reset that is never run: the test only checks where it ends up."""
+
+    async def preview(self) -> int:
+        return 0
+
+    def start(self, addressee: Addressee) -> bool:
+        raise AssertionError("not started in this test")
+
+
+def test_intake_deps_put_the_reset_in_the_command_roles() -> None:
+    """D229: the intake the app builds carries the reset /reiniciar runs, and the rest of its roles stay."""
+    cfg = load_config(EXAMPLE)
+    reset = _FakeResetter()
+    deps = _intake_deps(cast(Pool, object()), cfg, reset)
+    assert deps.intake.roles.reset is reset
+    assert deps.intake.roles.admins == intake_settings(cfg).roles.admins
+
+
+class _QuickReset:
+    """A reset whose wait ends at once and records that it was awaited."""
+
+    def __init__(self) -> None:
+        self.waited = False
+
+    async def wait(self) -> None:
+        self.waited = True
+
+
+class _StuckReset:
+    """A reset whose wait never ends."""
+
+    async def wait(self) -> None:
+        await asyncio.Event().wait()
+
+
+async def test_drained_waits_for_the_running_reset_on_exit() -> None:
+    """D229: leaving the app's lifespan waits for a running reset before the clients close."""
+    reset = _QuickReset()
+    async with _drained(cast(BackgroundReset, reset)):
+        assert not reset.waited
+    assert reset.waited
+
+
+async def test_drained_gives_up_on_a_stuck_reset_with_a_warning(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """D229: a reset still running after RESET_DRAIN_S is logged and shutdown goes on."""
+    monkeypatch.setattr("invoicebot.app.RESET_DRAIN_S", 0.01)
+    with caplog.at_level(logging.WARNING, logger="invoicebot.app"):
+        async with _drained(cast(BackgroundReset, _StuckReset())):
+            pass
+    messages = [record.getMessage() for record in caplog.records if record.levelno == logging.WARNING]
+    assert len(messages) == 1
+    assert messages[0].startswith("reset still running at shutdown")

@@ -12,7 +12,7 @@ from collections.abc import Awaitable, Callable, Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
 from decimal import Decimal
-from typing import Any
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 
@@ -57,6 +57,7 @@ from invoicebot.rules.messages_es import (
     HELP_PENDIENTES,
     HELP_PORTAL,
     HELP_REPROCESAR,
+    HELP_RESET,
     HELP_REVISAR,
     MESSAGES,
     PENDING_BATCH_LINE,
@@ -70,6 +71,10 @@ from invoicebot.rules.messages_es import (
     REPROCESS_NOT_ALLOWED,
     REPROCESS_STARTED,
     REPROCESS_TOO_SOON,
+    RESET_BUSY,
+    RESET_PREVIEW,
+    RESET_STARTED,
+    RESET_UNAVAILABLE,
     REVIEW_STARTED,
     fields_desc,
     state_desc,
@@ -128,6 +133,8 @@ PENDING_REQUEUE_INTERVAL = timedelta(minutes=10)
 MAX_GAP_LINES = 20
 #: The ``/gap`` argument that ignores a gap (S8.9, D139).
 GAP_IGNORE_ARG = "ignorar"
+#: The ``/reiniciar`` argument that confirms the reset; the case matters (D229).
+RESET_CONFIRM_ARG = "BORRAR"
 #: The states ``/reprocesar`` with no id lists and :func:`_requeue` acts on (S4.9, D96, D226).
 REPROCESS_STATES: frozenset[str] = frozenset({FAILED, MANUAL_REQUIRED, BATCHED, FETCHING_DOCS})
 #: The states whose ``/reprocesar`` starts a fetch round, so ``reprocess_min_interval_s`` brakes it (D226).
@@ -140,6 +147,21 @@ class PaymentFlow:
 
     flow_id: str
     cap: Decimal | None
+
+
+class Resetter(Protocol):
+    """The reset ``/reiniciar`` drives (D229); an implementation must not block the caller in ``start``."""
+
+    async def preview(self) -> int:
+        """Return how many invoices a reset would delete."""
+        ...
+
+    def start(self, addressee: Addressee) -> bool:
+        """Start the reset in the background, answering ``addressee`` when it ends, and return True.
+
+        Return False, starting nothing, when a reset is already running.
+        """
+        ...
 
 
 @dataclass(frozen=True)
@@ -158,6 +180,7 @@ class CommandContext:
     payment_flow: PaymentFlow | None = None
     teach: TeachSetup | None = None
     review_flows: frozenset[str] = frozenset()
+    reset: Resetter | None = None
 
 
 #: A command applied in the caller's transaction: its connection, sender, argument and context.
@@ -593,6 +616,25 @@ async def _gap(
     await _reply(conn, msg, None, text.format(fingerprint=fingerprint))
 
 
+async def _reset(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    arg: str,
+    context: CommandContext,
+) -> None:
+    """Preview the reset with no argument, run it on ``BORRAR``, else answer the usage line (D229)."""
+    if context.reset is None:
+        await _reply(conn, msg, None, RESET_UNAVAILABLE)
+    elif not arg:
+        count = await context.reset.preview()
+        await _reply(conn, msg, None, RESET_PREVIEW.format(count=count))
+    elif arg == RESET_CONFIRM_ARG:
+        started = context.reset.start(Addressee(msg.channel, msg.profile_id))
+        await _reply(conn, msg, None, RESET_STARTED if started else RESET_BUSY)
+    else:
+        await _reply(conn, msg, None, HELP_RESET)
+
+
 async def _reply(
     conn: AsyncConnection[Any],
     msg: InboundMessage,
@@ -653,4 +695,5 @@ COMMANDS: Mapping[str, Command] = {
     "revisar": Command(_revisar, HELP_REVISAR, admin_only=True),
     "gaps": Command(_gaps, HELP_GAPS, admin_only=True),
     "gap": Command(_gap, HELP_GAP, admin_only=True),
+    "reiniciar": Command(_reset, HELP_RESET, admin_only=True),
 }
