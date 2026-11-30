@@ -80,6 +80,7 @@ from invoicebot.states import (
     DELIVERING,
     EXTRACT_FAILED,
     FAILED,
+    FETCHING_DOCS,
     MANUAL_REQUIRED,
     PENDING_USER,
 )
@@ -127,8 +128,10 @@ PENDING_REQUEUE_INTERVAL = timedelta(minutes=10)
 MAX_GAP_LINES = 20
 #: The ``/gap`` argument that ignores a gap (S8.9, D139).
 GAP_IGNORE_ARG = "ignorar"
-#: The states ``/reprocesar`` with no id lists and :func:`_requeue` acts on (S4.9, D96).
-REPROCESS_STATES: frozenset[str] = frozenset({FAILED, MANUAL_REQUIRED, BATCHED})
+#: The states ``/reprocesar`` with no id lists and :func:`_requeue` acts on (S4.9, D96, D226).
+REPROCESS_STATES: frozenset[str] = frozenset({FAILED, MANUAL_REQUIRED, BATCHED, FETCHING_DOCS})
+#: The states whose ``/reprocesar`` starts a fetch round, so ``reprocess_min_interval_s`` brakes it (D226).
+FETCH_ROUND_STATES: frozenset[str] = frozenset({FAILED, MANUAL_REQUIRED, FETCHING_DOCS})
 
 
 @dataclass(frozen=True)
@@ -346,7 +349,7 @@ async def _reprocesar(
     if target is None:
         return
     invoice_id, head = target
-    if head.state in (FAILED, MANUAL_REQUIRED) and await fetch_round_started_within(
+    if head.state in FETCH_ROUND_STATES and await fetch_round_started_within(
         conn, invoice_id, context.reprocess_min_interval_s
     ):
         await _reply(conn, msg, None, REPROCESS_TOO_SOON.format(id=invoice_id))
