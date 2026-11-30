@@ -337,12 +337,12 @@ async def _confirm_buyer_fields(conn: AsyncConnection[Any], invoice_id: int, buy
     """Save the buyer number BR-R04 showed, and its document type when the number fits that type
     (a CE or passport too, D226), as ``user`` at full confidence (D215, D220).
 
-    Returns False, saving nothing, when the reading's number is not ``buyer``, the one the
-    pressed button showed (D226).
+    Returns False, saving nothing, when the reading holds no number or one that is not
+    ``buyer``, the one the pressed button showed (D226).
     """
     reading = await load_reading(conn, invoice_id)
     if reading is None or "num_doc_adq" not in reading.fields:
-        return True
+        return False
     num_doc = reading.fields["num_doc_adq"].value
     if num_doc != buyer:
         return False

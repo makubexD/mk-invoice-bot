@@ -340,7 +340,8 @@ async def test_wrong_answer_with_a_try_left_asks_again_with_br_f20(
 async def test_second_wrong_answer_moves_the_chain_to_the_next_fetcher(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """D209: a second captcha_wrong uses up the tries, so the next fetcher runs and no ask is sent."""
+    """D209, D226: a second captcha_wrong uses up the tries: BR-F23 tells the sender, the next
+    fetcher runs and no ask is sent."""
     invoice_id = await _invoice(db_pool)
     await _attempt_reasons(
         db_pool, invoice_id, FetchReason.CAPTCHA_ASKED, FetchReason.CAPTCHA_WRONG, FetchReason.CAPTCHA_ASKED
@@ -357,7 +358,7 @@ async def test_second_wrong_answer_moves_the_chain_to_the_next_fetcher(
     assert portal.fetches == 0
     assert after.calls == 1
     assert await _state(db_pool, invoice_id) == ("DELIVERING", None)
-    assert {message["rule_id"] for message in await _outbox(db_pool, invoice_id)} == {"BR-F16"}
+    assert {message["rule_id"] for message in await _outbox(db_pool, invoice_id)} == {"BR-F23", "BR-F16"}
     assert await _count(db_pool, _ROWS, invoice_id) == 0
 
 

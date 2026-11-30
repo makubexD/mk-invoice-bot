@@ -373,6 +373,8 @@ def test_buyer_document_type(num_doc: str, expected: str | None) -> None:
         ("4", "AB1234567", True),
         ("7", "X123", True),
         ("4", "40000000", False),
+        ("4", "20000000002", False),
+        ("7", "40000000", False),
         ("7", "", False),
         ("7", "ab12", False),
         ("6", SYNTHETIC_RUC, True),
@@ -381,5 +383,5 @@ def test_buyer_document_type(num_doc: str, expected: str | None) -> None:
     ],
 )
 def test_buyer_number_fits(tipo: str, num_doc: str, expected: bool) -> None:
-    """D226: a CE or passport is 1-12 capitals or digits that are neither RUC- nor DNI-shaped."""
+    """D226: a CE or passport is 1-12 capitals or digits, never eight or eleven digits (a DNI or RUC)."""
     assert buyer_number_fits(tipo, num_doc) is expected

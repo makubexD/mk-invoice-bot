@@ -582,7 +582,9 @@ async def test_yes_and_change_store_the_buyer_answer(
 ) -> None:
     """BR-R04: [Sí] stores buyer_ok true and [Cambiar] stores it false, then re-routes."""
     profile_id = _profile()
-    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER, choices=("20000000001",))
+    invoice_id = await _buyer_invoice_with_reading(
+        db_pool, profile_id, _ocr_buyer_reading(num_doc_adq="20000000001")
+    )
     msg = _press(invoice_id, action, profile_id, choice=0, menu=0)
 
     async with db_pool.connection() as conn:
@@ -774,6 +776,26 @@ async def test_yes_with_only_a_buyer_number_confirms_it(
 
     assert reading.fields["num_doc_adq"] == Field("20000000001", "user", FULL_CONFIDENCE)
     assert "tipo_doc_adq" not in reading.fields
+
+
+async def test_yes_on_a_buyer_number_the_question_did_not_show_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: [Sí] on the current menu whose number is not the reading's answers BR-S02, confirms nothing."""
+    profile_id = _profile()
+    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER, choices=("20000000001",), menu=0)
+    reading_in = _ocr_buyer_reading(num_doc_adq="20000000002")
+    async with db_pool.connection() as conn, conn.transaction():
+        await save_reading(conn, invoice_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    async with db_pool.connection() as conn:
+        flow_data = await load_flow_data(conn, invoice_id)
+        texts = await _texts(conn, profile_id)
+    assert reading.fields == reading_in.fields
+    assert "answers" not in flow_data
+    assert texts == [("BR-S02", MESSAGES["BR-S02"].format(id=invoice_id, state_desc=state_desc(CONFIRMING)))]
 
 
 async def test_yes_with_only_a_buyer_type_leaves_it_as_read(
@@ -998,7 +1020,9 @@ async def test_an_answer_keeps_the_answers_stored_before_it(
 ) -> None:
     """D92: a later flow answer keeps the buyer_ok stored before it."""
     profile_id = _profile()
-    invoice_id = await _confirming_invoice(db_pool, profile_id, RULE_BUYER, choices=("20000000001",))
+    invoice_id = await _buyer_invoice_with_reading(
+        db_pool, profile_id, _ocr_buyer_reading(num_doc_adq="20000000001")
+    )
     async with db_pool.connection() as conn:
         await handle_inbound(
             conn,

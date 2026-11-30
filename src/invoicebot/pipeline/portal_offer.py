@@ -46,7 +46,7 @@ from invoicebot.pipeline.teach import (
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
 from invoicebot.rules.messages_es import MESSAGES, UNKNOWN_ISSUER
-from invoicebot.states import SETTLED
+from invoicebot.states import FETCHING_DOCS, MANUAL_REQUIRED, SETTLED, WAITING_CAPTCHA
 from invoicebot.store import portal_candidates
 from invoicebot.store.invoices import load_invoice_head, load_reading
 
@@ -61,6 +61,9 @@ MESSAGE_BR_F15_RETRY = "BR-F15_retry"
 
 #: The questions that wait for a portal address or "no sé" (BR-F14, BR-F02, BR-F15).
 _PORTAL_QUESTIONS = frozenset({RULE_PORTAL_OFFER, RULE_ASK_PORTAL, RULE_WRITE_PORTAL})
+#: The states in which an invoice still waits for its documents, so a portal question hidden
+#: under later messages is still open to a typed link (D226).
+_AWAITS_DOCUMENTS = frozenset({FETCHING_DOCS, WAITING_CAPTCHA, MANUAL_REQUIRED})
 #: BR-F14's text when the guessed addresses answered nothing (BR-F14, D192).
 MESSAGE_UNVERIFIED = "BR-F14_unverified"
 #: BR-F14's text when the address exists but its server is down (BR-F14, D192).
@@ -268,6 +271,9 @@ async def answer(
 ) -> bool:
     """Answer the sender's newest BR-F14, BR-F15 or BR-F02 question (R-11.4, D191, D192).
 
+    When a newer non-portal message hides that question, a typed link still answers the
+    newest portal question of an invoice that waits for documents (D226).
+
     BR-F15 takes any text, but only a link once the question was answered "no
     sé"; a settled invoice takes none: "no sé" answers BR-F02_dont_know, a link the request guard
     accepts is echoed as BR-F14 with the invoice's candidate stored, and anything else
@@ -305,16 +311,17 @@ async def _answer_typed_url(conn: AsyncConnection[Any], setup: TeachSetup, msg: 
     """Answer a typed link for the newest open portal question, even under later notices (D226).
 
     A summary or a notice queued after BR-F14, BR-F02 or BR-F15 hides it from ``answer``'s
-    first lookup. The link still belongs to the newest of those questions, unless that is
-    the "no sé" answer or its invoice is settled.
+    first lookup. The link still belongs to the newest of those questions while its invoice
+    waits for documents; once the files arrived or the invoice moved on, the link is left to
+    the other paths. A "no sé" does not close it, as in ``answer``'s first lookup (D190).
     """
     if not looks_like_url(msg.text):
         return False
-    newest = await outbox.last_question_among(conn, msg.profile_id, _PORTAL_QUESTIONS | {RULE_DONT_KNOW})
-    if newest is None or newest[0] == RULE_DONT_KNOW:
+    newest = await outbox.last_question_among(conn, msg.profile_id, _PORTAL_QUESTIONS)
+    if newest is None:
         return False
     head = await load_invoice_head(conn, newest[1])
-    if head is None or head.state in SETTLED:
+    if head is None or head.state not in _AWAITS_DOCUMENTS:
         return False
     return await _answer_question(conn, setup, msg, *newest)
 

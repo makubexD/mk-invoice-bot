@@ -977,6 +977,7 @@ async def test_typed_url_after_a_later_notice_answers_the_br_f15_question(
     reading = _reading()
     async with db_pool.connection() as conn:
         invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F07")
         await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_id, reading)
         await _later_notice(conn, invoice_id, "BR-F07")
         handled = await answer(conn, _setup(), _text_message(SENDER, TYPED_URL))
@@ -996,6 +997,7 @@ async def test_typed_url_after_a_summary_for_another_invoice_answers_the_portal_
     reading = _reading()
     async with db_pool.connection() as conn:
         invoice_a = await _invoice_with_reading(conn, SENDER, reading)
+        await set_state(conn, invoice_a, "FETCHING_DOCS")
         invoice_b = await _invoice_with_reading(conn, SENDER, reading)
         await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_a, reading)
         await _later_notice(conn, invoice_b, "BR-S01")
@@ -1007,16 +1009,41 @@ async def test_typed_url_after_a_summary_for_another_invoice_answers_the_portal_
     assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_a, TYPED_URL))
 
 
-async def test_typed_url_after_dont_know_is_left_alone(
+async def test_typed_url_after_dont_know_still_answers_the_br_f15_question(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D226: once "no sé" closed the question, a later link queues nothing."""
+    """D226, D190: "no sé" does not close BR-F15; a later link under a notice still answers it."""
+    reading = _reading()
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, reading)
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-F07")
+        await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_id, reading)
+        await _later_notice(conn, invoice_id, "BR-F02_dont_know")
+        await _later_notice(conn, invoice_id, "BR-F07")
+        handled = await answer(conn, _setup(), _text_message(SENDER, TYPED_URL))
+        rows = await _outbox(conn, SENDER)
+
+    expected = MESSAGES["BR-F14"].format(razon_social=RAZON_SOCIAL, url=TYPED_URL)
+    assert handled is True
+    assert rows[-1] == (expected, "BR-F14", _offer_buttons(invoice_id, TYPED_URL))
+
+
+@pytest.mark.parametrize(
+    ("state", "rule_id"), [("DELIVERING", None), ("BATCHED", None), ("FAILED", "BR-S03")]
+)
+async def test_typed_url_for_an_invoice_past_its_documents_is_left_alone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    state: str,
+    rule_id: str | None,
+) -> None:
+    """D226: a link typed after a notice does nothing once the portal question's invoice stopped
+    waiting for documents."""
     reading = _reading()
     async with db_pool.connection() as conn:
         invoice_id = await _invoice_with_reading(conn, SENDER, reading)
         await ask_write_portal(conn, Addressee("whatsapp", SENDER), invoice_id, reading)
-        await _later_notice(conn, invoice_id, "BR-F02_dont_know")
         await _later_notice(conn, invoice_id, "BR-F07")
+        await set_state(conn, invoice_id, state, rule_id=rule_id)
         before = await _outbox(conn, SENDER)
         handled = await answer(conn, _setup(), _text_message(SENDER, TYPED_URL))
         after = await _outbox(conn, SENDER)

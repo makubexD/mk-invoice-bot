@@ -1159,7 +1159,8 @@ async def test_reprocesar_on_fetching_docs_again_within_the_interval_is_too_soon
 async def test_reprocesar_on_fetching_docs_supersedes_the_older_fetch_job(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """D226, R-5.1: the fetch job queued before /reprocesar is superseded, so its commit writes no attempt."""
+    """D226, R-5.1: /reprocesar supersedes the fetch job queued before it; a superseded job's commit
+    writes nothing (proved in test_pipeline_fetch)."""
     profile_id = _profile()
     invoice_id = await _invoice_in(db_pool, profile_id, "FETCHING_DOCS", flow=True)
     await _set_fetch_round(db_pool, invoice_id, minutes_ago=60)

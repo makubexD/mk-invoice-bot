@@ -16,9 +16,9 @@ from invoicebot.store.invoices import has_file, load_flow, set_state, start_fetc
 
 
 async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
-    """Send a failed or manual invoice back to its fetch step in a new fetch round, if it has a flow.
+    """Send a failed, manual or fetching invoice back to its fetch step in a new round, if it has a flow.
 
-    S4.9, D96, D166.
+    S4.9, D96, D166, D226.
     """
     if state == FAILED and await load_flow(conn, invoice_id) is None:
         return False
