@@ -1,0 +1,99 @@
+"""Integration tests for building the ERP front door at startup (R-K17)."""
+
+import logging
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.config.loader import load_config
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
+from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.wiring import ModuleFactory, erp_wiring
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+
+
+async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
+    """A handler the wiring tests never call."""
+
+
+def _demo(erp: ErpConfig) -> Module:
+    return Module("demo", "ventas", "Demo", (MenuEntry("demo", "Demo"),), "de_", _ignore, Catalog("DE-", {}))
+
+
+AVAILABLE: dict[str, ModuleFactory] = {"demo": _demo}
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def no_people(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start each test with an empty ``k_people``."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_people")
+    yield
+
+
+async def _people(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> dict[str, str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT profile_id, display_name FROM k_people WHERE active")
+        return {row[0]: row[1] for row in await cur.fetchall()}
+
+
+async def _wire(pool: AsyncConnectionPool[AsyncConnection[Any]], config_dir: Path) -> FrontDoor | None:
+    return await erp_wiring(pool, config_dir, load_config(EXAMPLE_CONFIG), AVAILABLE)
+
+
+async def test_missing_erp_yaml_turns_erp_off(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-K17 a missing erp.yaml means no module is enabled and the database is untouched."""
+    assert await _wire(db_pool, tmp_path) is None
+    assert await _people(db_pool) == {}
+
+
+async def test_unknown_module_turns_erp_off_with_an_error(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K17 a file naming an unknown module is logged as an error and every module stays off."""
+    (tmp_path / "erp.yaml").write_text("enabled: [nope]\n", encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
+        assert await _wire(db_pool, tmp_path) is None
+
+    assert any(r.levelno == logging.ERROR and "nope" in r.getMessage() for r in caplog.records)
+
+
+async def test_invalid_erp_yaml_turns_erp_off_with_an_error(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K17 a file that fails validation is logged as an error and every module stays off."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\nfocus_timeout_minutes: 0\n", encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
+        assert await _wire(db_pool, tmp_path) is None
+
+    assert any(r.levelno == logging.ERROR for r in caplog.records)
+    assert await _people(db_pool) == {}
+
+
+async def test_enabled_module_builds_the_front_door_and_mirrors_profiles(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-K17 an enabled module gives a front door, and k_people holds the config profiles."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    cfg = load_config(EXAMPLE_CONFIG)
+
+    front_door = await _wire(db_pool, tmp_path)
+
+    assert front_door is not None
+    assert front_door.registry.by_name("demo").area == "ventas"
+    assert await _people(db_pool) == {pid: profile.name for pid, profile in cfg.profiles.items()}

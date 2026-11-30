@@ -68,7 +68,10 @@ from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hos
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
+from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.wiring import erp_wiring
 from invoicebot.logging import configure_logging
+from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
@@ -337,7 +340,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     ):
         drive = personal_drive(settings, cfg, graph_http)
         reset = BackgroundReset(pool, settings.data_dir, drive, queue_message)
-        intake_deps = _intake_deps(pool, cfg, reset)
+        front_door = await erp_wiring(pool, settings.config_path.parent, cfg, AVAILABLE_MODULES)
+        intake_deps = _intake_deps(pool, cfg, reset, front_door)
         wirings, channel_problem = _build_channels(
             cfg, _channel_builders(settings.data_dir), lambda b: b(cfg, store, http, intake_deps)
         )
@@ -1096,10 +1100,14 @@ async def _owner_today(pool: Pool, timezone: str) -> date:
         return await owner_today(conn, timezone)
 
 
-def _intake_deps(pool: Pool, cfg: Config, reset: Resetter) -> IntakeDeps:
-    """Return the intake the channels share, with ``/reiniciar``'s reset in its roles (D229)."""
+def _intake_deps(pool: Pool, cfg: Config, reset: Resetter, front_door: FrontDoor | None) -> IntakeDeps:
+    """Return the intake the channels share, with ``/reiniciar``'s reset in its roles (D229).
+
+    ``front_door`` is the ERP front door, or None when no module is enabled (E-D001).
+    """
     intake = intake_settings(cfg)
-    return IntakeDeps(pool=pool, intake=replace(intake, roles=replace(intake.roles, reset=reset)))
+    roles = replace(intake.roles, reset=reset)
+    return IntakeDeps(pool=pool, intake=replace(intake, roles=roles), front_door=front_door)
 
 
 async def _run_backup(settings: Settings, cfg: Config, pool: Pool, drive: Drive) -> None:
