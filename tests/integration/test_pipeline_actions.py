@@ -717,6 +717,37 @@ async def test_yes_confirms_a_buyer_type_that_matches_the_number(
     assert reading.fields["tipo_doc_adq"] == Field("6", "user", FULL_CONFIDENCE)
 
 
+@pytest.mark.parametrize(("tipo", "num_doc"), [("4", "AB1234567"), ("7", "X123")])
+async def test_yes_confirms_a_ce_or_passport_buyer_type(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tipo: str,
+    num_doc: str,
+) -> None:
+    """D226: [Sí] confirms a CE or passport number and its type."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq=num_doc, tipo_doc_adq=tipo)
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field(num_doc, "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == Field(tipo, "user", FULL_CONFIDENCE)
+
+
+async def test_yes_keeps_a_ruc_buyer_type_on_a_dni_number(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D226: [Sí] confirms a DNI-shaped number but leaves a RUC type as read."""
+    profile_id = _profile()
+    reading_in = _ocr_buyer_reading(num_doc_adq="40000000", tipo_doc_adq="6")
+    invoice_id = await _buyer_invoice_with_reading(db_pool, profile_id, reading_in)
+
+    reading = await _press_yes_and_load(db_pool, profile_id, invoice_id)
+
+    assert reading.fields["num_doc_adq"] == Field("40000000", "user", FULL_CONFIDENCE)
+    assert reading.fields["tipo_doc_adq"] == reading_in.fields["tipo_doc_adq"]
+
+
 async def test_yes_keeps_a_buyer_type_that_does_not_match_the_number(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
