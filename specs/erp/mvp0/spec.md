@@ -51,7 +51,7 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K22 | (E1b) An invite grants business areas only (`ventas`, `compras`, `embarques`), at least one. `admin` is given only from "Permisos", so a forwarded link can never make an admin. A WhatsApp number must be digits with country code (8 to 15 digits) and must not belong to anyone already in the bot. |
 | R-K23 | (E1b) The admin can end a cover early from the covering person's "Permisos" screen. A cover never changes the covering person's own grants, and "Quitar <área>" removes only their own grant. |
 | R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
-| R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a config profile's preferred channel, a database person's only channel. |
+| R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a database person's only channel; else the config profile's preferred channel; else its only channel with an id; else Telegram. On WhatsApp outside the 24-hour window such a notice fails like any message without a template; the change it reports still stands. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -68,10 +68,12 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
   - `k_people` gains `telegram_user_id` bigint and `whatsapp` text, both nullable and unique, set only for
     database people (config people keep their ids in `config.yaml`).
   - Sequence `k_person_seq` numbers database people: `p-1`, `p-2`, ….
-  - `k_invites`: `code_hash` text primary key (SHA-256 hex of the code; the code itself is never stored),
+  - `k_invites`: `code_hash` text primary key (SHA-256 hex of the code; `k_invites`, logs and audit never hold the
+    code; the `AD-012` outbox row holds the link until outbox retention removes it),
     `display_name`, `areas` text[] (CHECK: non-empty, business areas only), `created_by`, `created_at`, `expires_at`,
     `used_at` nullable, `used_by` nullable, `refused_at` nullable (when `K-003` was sent, so it is sent once).
     Telegram only: a WhatsApp invite creates the person at once (E-D010).
+  - Config profile ids matching `p-<n>` are refused by config validation, so they never collide with database people.
 - When at least one module is enabled, config profiles are mirrored into `k_people` at startup: missing ones are
   inserted, removed ones are marked inactive, and nothing is deleted.
 - No foreign key points to bot tables.
