@@ -95,6 +95,7 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
+from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.intake_config import intake_settings
@@ -108,11 +109,14 @@ from invoicebot.sinks.google_sheets import GoogleSheets
 from invoicebot.sinks.onedrive import GraphError, GraphTransient
 from invoicebot.store.db import create_pool
 from invoicebot.store.invoices import resume_pending_auth
+from invoicebot.store.reset import ResetBusy
 from invoicebot.text import normalize_email
 
 _SAMPLE = TypeAdapter(FetchInvoice)
 #: How long the Google sign-in waits for the browser's redirect (D128).
 SIGN_IN_TIMEOUT_S = 300
+#: What ``reset`` prints when a job holds a lease (D229).
+RESET_BUSY_MESSAGE = "busy: a job is running, try again in a minute"
 STUCK_EXIT = 3  # D201: `telegram webhook --check` stuck; 1 stays the TelegramError exit
 #: The request-line cap of the one-request loopback listener (R-6.5).
 _REQUEST_LINE_LIMIT = 8192
@@ -183,7 +187,7 @@ def main(
         return _google_setup(parser, resolved, cfg, args, http_transport)
     if args.command == "telegram":
         return _telegram(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"rehearse", "invoice"}:
+    if args.command in {"rehearse", "invoice", "reset"}:
         return _database_command(parser, resolved, cfg, args, http_transport)
     directory = load_directory(resolved.config_path.parent)
     return _portal_test(parser, directory, cfg, args.key, args.sample, helper_command)
@@ -276,6 +280,13 @@ def _parser() -> argparse.ArgumentParser:
     forget_parser.add_argument(
         "--yes", action="store_true", help="apply the change; without it nothing changes"
     )
+    reset_parser = subparsers.add_parser(
+        "reset",
+        help="wipe the invoice data; without --yes it only lists what would change and changes nothing",
+    )
+    reset_parser.add_argument(
+        "--yes", action="store_true", help="apply the change; without it nothing changes"
+    )
     return parser
 
 
@@ -326,6 +337,8 @@ def _database_command(
     """Dispatch the commands that work on the live database: ``rehearse`` and ``invoice`` (D165, D196)."""
     if args.command == "rehearse":
         return _rehearse(parser, settings, cfg, args)
+    if args.command == "reset":
+        return _reset(parser, settings, cfg, args, transport)
     return _invoice_forget(parser, settings, cfg, args, transport)
 
 
@@ -360,6 +373,51 @@ def _invoice_forget(
     for line in lines:
         sys.stdout.write(line + "\n")
     return 0
+
+
+def _reset(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run ``reset``: print what it did, or what it would do without ``--yes`` (D229).
+
+    A running job exits 1 with ``RESET_BUSY_MESSAGE``; a missing Microsoft sign-in exits 1.
+    A failed OneDrive folder is a report line, not an exit (``ops.reset``).
+    """
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to reset")
+    try:
+        lines = asyncio.run(_run_reset(settings, settings.database_url, cfg, args.yes, transport))
+    except ResetBusy:
+        sys.stderr.write(RESET_BUSY_MESSAGE + "\n")
+        return 1
+    except AuthRequired:
+        sys.stderr.write("the personal OneDrive needs a sign-in: run auth-microsoft --account personal\n")
+        return 1
+    for line in lines:
+        sys.stdout.write(line + "\n")
+    return 0
+
+
+async def _run_reset(
+    settings: Settings,
+    database_url: str,
+    cfg: Config,
+    apply: bool,
+    transport: httpx.AsyncBaseTransport | None,
+) -> list[str]:
+    """Open the pool and the personal drive; run the reset (D229)."""
+    pool = create_pool(database_url)
+    await pool.open(wait=True)
+    try:
+        async with httpx.AsyncClient(transport=transport, timeout=cfg.microsoft.timeout_s) as http:
+            drive = personal_drive(settings, cfg, http)
+            return await reset(pool, settings.data_dir, drive, apply=apply)
+    finally:
+        await pool.close()
 
 
 async def _run_forget(

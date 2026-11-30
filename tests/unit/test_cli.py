@@ -8,11 +8,12 @@ from pathlib import Path
 import pytest
 
 from invoicebot.auth.msal_cache import AuthRequired
-from invoicebot.cli import main
+from invoicebot.cli import RESET_BUSY_MESSAGE, _parser, main
 from invoicebot.config.loader import load_directory
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest
 from invoicebot.settings import Settings
 from invoicebot.sinks.onedrive import GraphError
+from invoicebot.store.reset import ResetBusy
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = REPO_ROOT / "config" / "example.yaml"
@@ -299,3 +300,50 @@ def test_invoice_forget_needs_database_url(
 
     assert exit_info.value.code == 2
     assert "DATABASE_URL" in capsys.readouterr().err
+
+
+def _patch_reset(monkeypatch: pytest.MonkeyPatch, outcome: list[str] | Exception) -> list[tuple[bool, bool]]:
+    """Fake the pool, the drive and ``reset``; return (drive given, apply) per call."""
+    monkeypatch.setenv("CONFIG_PATH", str(CONFIG_PATH))
+    monkeypatch.setenv("DATABASE_URL", "postgresql://unused")
+    calls: list[tuple[bool, bool]] = []
+
+    async def fake_reset(pool: object, data_dir: object, drive: object, *, apply: bool) -> list[str]:
+        calls.append((drive is not None, apply))
+        if isinstance(outcome, Exception):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr("invoicebot.cli.create_pool", lambda url: _FakePool())
+    monkeypatch.setattr("invoicebot.cli.personal_drive", lambda settings, cfg, http: object())
+    monkeypatch.setattr("invoicebot.cli.reset", fake_reset)
+    return calls
+
+
+def test_reset_parser_accepts_with_and_without_yes() -> None:
+    """D229: the parser accepts ``reset`` and ``reset --yes``."""
+    parser = _parser()
+
+    assert parser.parse_args(["reset"]).yes is False
+    assert parser.parse_args(["reset", "--yes"]).yes is True
+
+
+def test_reset_apply_matches_yes(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """D229: ``reset`` is a dry run and ``reset --yes`` applies; the report lines are printed."""
+    calls = _patch_reset(monkeypatch, ["would delete 3 row(s)"])
+
+    assert main(["reset"]) == 0
+    assert main(["reset", "--yes"]) == 0
+
+    assert calls == [(True, False), (True, True)]
+    assert "would delete 3 row(s)" in capsys.readouterr().out
+
+
+def test_reset_busy_exits_one(monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str]) -> None:
+    """D229: a running job exits 1 with the busy line."""
+    _patch_reset(monkeypatch, ResetBusy())
+
+    code = main(["reset", "--yes"])
+
+    assert code == 1
+    assert RESET_BUSY_MESSAGE in capsys.readouterr().err
