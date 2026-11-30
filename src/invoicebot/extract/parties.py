@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from dataclasses import replace
 
-from invoicebot.extract.fields import ISSUER_NAME, RUC_DOCUMENT_TYPE, Field, Reading
+from invoicebot.extract.fields import ISSUER_NAME, RUC_DOCUMENT_TYPE, RUC_LENGTH, Field, Reading
 
 
 def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
@@ -14,13 +14,14 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
     issuer's. With a different buyer read, the two swap and each field keeps its source and
     confidence under the other name (D199). With no buyer read, the RUC becomes the buyer
     (document type "6", flagged inferred), and the issuer and its OCR name hint are dropped
-    as unknown (D222). Any other reading is returned as it is.
+    as unknown (D222). The same goes when the buyer read is not a RUC (a DNI or junk): it is
+    never swapped in as the issuer (D227). Any other reading is returned as it is.
     """
     issuer = reading.value("ruc_emisor")
     buyer = reading.value("num_doc_adq")
     if issuer not in own_rucs or (buyer is not None and buyer in own_rucs):
         return reading
-    if buyer is None:
+    if not _is_ruc_buyer(reading):
         return _own_issuer_as_buyer(reading)
     fields = {
         **reading.fields,
@@ -28,6 +29,19 @@ def with_own_buyer(reading: Reading, own_rucs: frozenset[str]) -> Reading:
         "num_doc_adq": reading.fields["ruc_emisor"],
     }
     return replace(reading, fields=fields)
+
+
+def _is_ruc_buyer(reading: Reading) -> bool:
+    """Tell whether the read buyer is a RUC: 11 ASCII digits, type absent or "6" (D227)."""
+    buyer = reading.value("num_doc_adq")
+    kind = reading.value("tipo_doc_adq")
+    return (
+        buyer is not None
+        and len(buyer) == RUC_LENGTH
+        and buyer.isascii()
+        and buyer.isdigit()
+        and kind in (None, RUC_DOCUMENT_TYPE)
+    )
 
 
 def _own_issuer_as_buyer(reading: Reading) -> Reading:

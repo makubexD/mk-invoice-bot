@@ -11,14 +11,15 @@ from invoicebot.extract.parties import with_own_buyer
 OWN = "20000000001"
 WORK = "20000000002"
 STORE = "20000000003"
+DNI = "00000001"
 OWN_RUCS = frozenset({OWN, WORK})
 
 
-def _reading(issuer: str, buyer: str | None) -> Reading:
+def _reading(issuer: str, buyer: str | None, buyer_type: str = "6") -> Reading:
     """Return a reading with the given issuer and buyer, each with its own confidence."""
     fields = {
         "ruc_emisor": Field(value=issuer, source="ocr", confidence=0.6),
-        "tipo_doc_adq": Field(value="6", source="ocr", confidence=0.7),
+        "tipo_doc_adq": Field(value=buyer_type, source="ocr", confidence=0.7),
         "total": Field(value="49.90", source="ocr", confidence=0.8),
     }
     if buyer is not None:
@@ -94,3 +95,65 @@ def test_other_fields_survive_a_swap() -> None:
     assert swapped.fields["tipo_doc_adq"] == reading.fields["tipo_doc_adq"]
     assert swapped.fields["total"] == reading.fields["total"]
     assert swapped.document_url == reading.document_url
+
+
+def _assert_own_issuer_became_buyer(result: Reading) -> None:
+    """Check the D222 result: our RUC is the inferred buyer and the issuer is gone."""
+    assert "ruc_emisor" not in result.fields
+    assert ISSUER_NAME not in result.fields
+    assert result.fields["num_doc_adq"] == Field(WORK, "ocr", 0.6, flag="inferred")
+    assert result.fields["tipo_doc_adq"] == Field("6", "ocr", 0.6, flag="inferred")
+
+
+def _with_issuer_name(reading: Reading) -> Reading:
+    """Return the reading with an OCR issuer name hint."""
+    fields = {**reading.fields, ISSUER_NAME: Field(value="ACME", source="ocr", confidence=0.5)}
+    return replace(reading, fields=fields)
+
+
+def test_own_issuer_with_dni_buyer_is_not_swapped() -> None:
+    """R-2.4, D227: a DNI buyer is never the issuer; the own RUC becomes the inferred buyer."""
+    reading = _with_issuer_name(_reading(WORK, DNI, buyer_type="1"))
+
+    _assert_own_issuer_became_buyer(with_own_buyer(reading, OWN_RUCS))
+
+
+def test_own_issuer_with_ruc_shaped_buyer_of_dni_type_is_not_swapped() -> None:
+    """R-2.4, D227: a buyer typed as a DNI is not a RUC even when it has 11 digits."""
+    reading = _with_issuer_name(_reading(WORK, STORE, buyer_type="1"))
+
+    _assert_own_issuer_became_buyer(with_own_buyer(reading, OWN_RUCS))
+
+
+def test_own_issuer_with_ruc_buyer_typed_6_swaps() -> None:
+    """R-2.4, D227: a buyer RUC typed "6" is swapped as D199 says."""
+    swapped = with_own_buyer(_reading(WORK, STORE, buyer_type="6"), OWN_RUCS)
+
+    assert swapped.value("ruc_emisor") == STORE
+    assert swapped.value("num_doc_adq") == WORK
+
+
+def test_own_issuer_with_ruc_buyer_without_type_swaps() -> None:
+    """R-2.4, D227: a buyer RUC with no type read is swapped."""
+    reading = _reading(WORK, STORE)
+    fields = {n: f for n, f in reading.fields.items() if n != "tipo_doc_adq"}
+
+    swapped = with_own_buyer(replace(reading, fields=fields), OWN_RUCS)
+
+    assert swapped.value("ruc_emisor") == STORE
+    assert swapped.value("num_doc_adq") == WORK
+
+
+def test_own_issuer_with_junk_buyer_is_not_swapped() -> None:
+    """R-2.4, D227: a 12-character buyer with no type is not a RUC; D222 applies."""
+    reading = _reading(WORK, "20000000003x")
+    fields = {n: f for n, f in reading.fields.items() if n != "tipo_doc_adq"}
+    fields[ISSUER_NAME] = Field(value="ACME", source="ocr", confidence=0.5)
+
+    result = with_own_buyer(replace(reading, fields=fields), OWN_RUCS)
+
+    assert "ruc_emisor" not in result.fields
+    assert ISSUER_NAME not in result.fields
+    assert result.value("num_doc_adq") == WORK
+    assert result.fields["num_doc_adq"].flag == "inferred"
+    assert result.fields["tipo_doc_adq"].value == "6"
