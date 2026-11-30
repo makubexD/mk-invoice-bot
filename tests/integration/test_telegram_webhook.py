@@ -251,7 +251,7 @@ async def test_redelivered_update_stores_one_message(db_pool: Pool) -> None:
 
 
 async def test_callback_query_is_answered_once(db_pool: Pool) -> None:
-    """D177: a button press gets 200 and exactly one answerCallbackQuery with its id."""
+    """D177, D228: a press on a message without buttons gets 200, one answerCallbackQuery and no edit."""
     sender = _sender()
     bot = _bot()
     query_id = f"cbq-{uuid4().hex}"
@@ -259,13 +259,7 @@ async def test_callback_query_is_answered_once(db_pool: Pool) -> None:
         response = await _post(client, _body(_callback_update(sender.user_id, query_id=query_id)))
 
     assert response.status_code == 200
-    assert bot.calls == [
-        ("answerCallbackQuery", {"callback_query_id": query_id}),
-        (
-            "editMessageReplyMarkup",
-            {"chat_id": sender.user_id, "message_id": 1, "reply_markup": {"inline_keyboard": []}},
-        ),
-    ]
+    assert bot.calls == [("answerCallbackQuery", {"callback_query_id": query_id})]
 
 
 async def test_stored_press_edits_the_keyboard_keeping_the_url_buttons(db_pool: Pool) -> None:

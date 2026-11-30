@@ -186,8 +186,15 @@ def _parse_callback(
         ],
         unknown_senders=[],
         callback_query_ids=[query_id],
-        settled=[SettledKeyboard(chat_id, message_id, _url_rows(message))],
+        settled=[SettledKeyboard(chat_id, message_id, _url_rows(message))] if _has_keyboard(message) else [],
     )
+
+
+def _has_keyboard(message: object) -> bool:
+    """Tell whether a pressed message still shows buttons, so settling it changes something (D228)."""
+    markup = message.get("reply_markup") if isinstance(message, dict) else None
+    rows = markup.get("inline_keyboard") if isinstance(markup, dict) else None
+    return isinstance(rows, list) and bool(rows)
 
 
 def _url_rows(message: object) -> list[list[dict[str, str]]]:
