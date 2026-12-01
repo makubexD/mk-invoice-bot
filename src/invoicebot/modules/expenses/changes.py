@@ -1,0 +1,211 @@
+"""Changes to an open expense in the database (R-G11 to R-G14, R-G25).
+
+Payments, documents, the invoice, the category and cancelling.
+
+Drive and the book sheet are other modules' work; every function here audits in the caller's transaction and
+raises ``ValueError`` before any write when the expense is cancelled.
+"""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+
+from invoicebot.modules.expenses import expenses, names
+from invoicebot.modules.expenses.audit import audit_change
+from invoicebot.modules.expenses.records import (
+    Document,
+    Expense,
+    InvoiceFile,
+    NewDocument,
+    NewPayment,
+    Payment,
+)
+
+Conn = AsyncConnection[Any]
+
+_EXPECTABLE = ("guia", "other")
+_MISSING_LABELS = {"guia": "guía", "quote": "cotización"}
+# Only a row no append has chosen a sheet row for may change its stored concept (Steps 15 and 16 do the rest).
+_REWRITABLE_ROWS = "expense_id = %s AND state = 'pending' AND sheet_row IS NULL"
+
+
+async def _open(conn: Conn, expense_id: int) -> Expense:
+    """Return the expense, or raise ``ValueError`` when it does not exist or is cancelled."""
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        raise ValueError(f"no expense {expense_id}")
+    if expense.state == "cancelled":
+        raise ValueError(f"expense {expense.number} is cancelled")
+    return expense
+
+
+async def _rewrite_pending_concepts(conn: Conn, expense: Expense, concept: str) -> None:
+    await conn.execute(
+        f"UPDATE expenses_book_rows SET concept = %s WHERE {_REWRITABLE_ROWS}",  # noqa: S608  fixed text above
+        (concept, expense.id),
+    )
+
+
+async def add_payment(
+    conn: Conn, expense_id: int, payment: NewPayment, *, actor: str, now: datetime
+) -> Payment:
+    """Add a payment with its proof and pending book row (R-G11)."""
+    expense = await _open(conn, expense_id)
+    return await expenses.record_payment(conn, expense, payment, actor=actor, now=now)
+
+
+async def expect_document(
+    conn: Conn, expense_id: int, kind: str, label: str | None, *, actor: str, now: datetime
+) -> None:
+    """Expect a document that is not filed yet: a ``guia`` or an ``other`` (R-G13)."""
+    expense = await _open(conn, expense_id)
+    if kind not in _EXPECTABLE:
+        raise ValueError(f"a {kind} document cannot be expected this way")
+    await expenses.insert_document(
+        conn, NewDocument(expense.id, kind, expected=True, label=label), actor=actor, now=now
+    )
+    await audit_change(conn, now, actor, "document_expected", expense.number, {"kind": kind, "label": label})
+
+
+async def _oldest_expected(conn: Conn, expense_id: int, kind: str, label: str | None) -> int | None:
+    """Return the id of the oldest expected, unfiled document of the kind (and label, for ``other``)."""
+    cur = await conn.execute(
+        "SELECT id FROM expenses_documents WHERE expense_id = %s AND kind = %s AND expected "
+        "AND file_id IS NULL AND (kind <> 'other' OR label IS NOT DISTINCT FROM %s) ORDER BY id LIMIT 1",
+        (expense_id, kind, label),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else None
+
+
+async def _fill_document(conn: Conn, document_id: int, file_id: str, file_name: str) -> Document:
+    async with conn.cursor(row_factory=class_row(Document)) as cur:
+        await cur.execute(
+            "UPDATE expenses_documents SET file_id = %s, file_name = %s WHERE id = %s RETURNING *",
+            (file_id, file_name, document_id),
+        )
+        row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("UPDATE ... RETURNING gave no row")
+    return row
+
+
+async def _file(conn: Conn, new: NewDocument, *, actor: str, now: datetime) -> Document:
+    """Fill the oldest expected document that fits ``new``, else add ``new`` as a filed document."""
+    waiting = await _oldest_expected(conn, new.expense_id, new.kind, new.label)
+    if waiting is not None and new.file_id is not None and new.file_name is not None:
+        return await _fill_document(conn, waiting, new.file_id, new.file_name)
+    return await expenses.insert_document(conn, new, actor=actor, now=now)
+
+
+async def file_document(conn: Conn, new: NewDocument, *, actor: str, now: datetime) -> Document:
+    """File a guía, quote, proof or other document; ``new.expected`` is ignored (R-G13)."""
+    expense = await _open(conn, new.expense_id)
+    if new.kind == "invoice":
+        raise ValueError("an invoice is filed with file_invoice")
+    document = await _file(conn, replace(new, expected=False), actor=actor, now=now)
+    detail = {"kind": new.kind, "label": new.label, "file_name": new.file_name}
+    await audit_change(conn, now, actor, "document_filed", expense.number, detail)
+    return document
+
+
+async def file_invoice(
+    conn: Conn, expense_id: int, invoice: InvoiceFile, *, actor: str, now: datetime
+) -> None:
+    """File the invoice: its fields, its document and the concept of the rows not yet on the sheet (R-G14)."""
+    expense = await _open(conn, expense_id)
+    await conn.execute(
+        "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_kind = %s, invoice_doc = %s, "
+        "invoice_total = %s, invoice_currency = %s, invoice_file_id = %s WHERE id = %s",
+        (invoice.kind, invoice.doc, invoice.total, invoice.currency, invoice.file_id, expense.id),
+    )
+    document = NewDocument(expense.id, "invoice", False, None, invoice.file_id, invoice.file_name)
+    await _file(conn, document, actor=actor, now=now)
+    await _rewrite_pending_concepts(conn, expense, names.concept(expense.folder_name, "filed", invoice.doc))
+    detail = {
+        "doc": invoice.doc,
+        "kind": invoice.kind,
+        "total": str(invoice.total),
+        "currency": invoice.currency,
+    }
+    await audit_change(conn, now, actor, "invoice_filed", expense.number, detail)
+
+
+async def mark_no_invoice(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> None:
+    """Say no invoice will come; refused once an invoice is filed (R-G14)."""
+    expense = await _open(conn, expense_id)
+    if expense.invoice_state == "filed":
+        raise ValueError(f"expense {expense.number} already has its invoice")
+    await conn.execute(
+        "UPDATE expenses_expenses SET invoice_state = 'not_applicable' WHERE id = %s", (expense.id,)
+    )
+    await conn.execute(
+        "UPDATE expenses_documents SET expected = false WHERE expense_id = %s AND kind = 'invoice' "
+        "AND file_id IS NULL",
+        (expense.id,),
+    )
+    await _rewrite_pending_concepts(conn, expense, names.concept(expense.folder_name, "not_applicable", None))
+    await audit_change(conn, now, actor, "marked_no_invoice", expense.number, {})
+
+
+async def change_category(
+    conn: Conn, expense_id: int, category_id: int, *, actor: str, now: datetime
+) -> None:
+    """Move the expense to another category."""
+    expense = await _open(conn, expense_id)
+    await conn.execute(
+        "UPDATE expenses_expenses SET category_id = %s WHERE id = %s", (category_id, expense.id)
+    )
+    await audit_change(
+        conn, now, actor, "category_changed", expense.number, {"fields": {"category_id": category_id}}
+    )
+
+
+async def cancel(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> None:
+    """Cancel an expense that has no payment; its number and folder name stay used (R-G8, R-G12)."""
+    expense = await _open(conn, expense_id)
+    if await expenses.payments(conn, expense.id):
+        raise ValueError(f"expense {expense.number} has a payment")
+    await conn.execute(
+        "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = %s WHERE id = %s", (now, expense.id)
+    )
+    await audit_change(conn, now, actor, "cancelled", expense.number, {})
+
+
+async def set_folder(conn: Conn, expense_id: int, folder_id: str) -> None:
+    """Record the Drive folder of an expense; Drive's own doing, so no audit row."""
+    await conn.execute("UPDATE expenses_expenses SET folder_id = %s WHERE id = %s", (folder_id, expense_id))
+
+
+async def set_document_file(conn: Conn, document_id: int, file_id: str) -> None:
+    """Record the Drive file of a document; Drive's own doing, so no audit row."""
+    await conn.execute("UPDATE expenses_documents SET file_id = %s WHERE id = %s", (file_id, document_id))
+
+
+async def missing(conn: Conn, expense_id: int) -> tuple[str, ...]:
+    """Return what the expense still lacks: ``factura``, then each expected document not filed (R-G13)."""
+    expense = await expenses.get(conn, expense_id)
+    if expense is None or expense.state == "cancelled":
+        return ()
+    lacking = ["factura"] if expense.invoice_state == "missing" else []
+    for document in await expenses.documents(conn, expense_id):
+        if document.kind != "invoice" and document.expected and document.file_id is None:
+            lacking.append(
+                document.label or "" if document.kind == "other" else _MISSING_LABELS[document.kind]
+            )
+    return tuple(lacking)
+
+
+async def paid(conn: Conn, expense_id: int) -> dict[str, Decimal]:
+    """Return the sum of the expense's payments per currency."""
+    cur = await conn.execute(
+        "SELECT currency, SUM(amount) FROM expenses_payments WHERE expense_id = %s GROUP BY currency",
+        (expense_id,),
+    )
+    return dict(await cur.fetchall())

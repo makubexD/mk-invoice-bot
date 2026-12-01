@@ -14,6 +14,7 @@ from invoicebot.modules.expenses.records import (
     BookRow,
     Document,
     Expense,
+    NewDocument,
     NewExpense,
     NewPayment,
     Payment,
@@ -74,63 +75,69 @@ async def _insert_expense(conn: Conn, new: NewExpense, nn: int, actor: str, now:
         return _returned(await cur.fetchone())
 
 
-async def _insert_document(
-    conn: Conn, expense: Expense, kind: str, *, expected: bool, file_name: str | None, now: datetime
-) -> int:
-    cur = await conn.execute(
-        "INSERT INTO expenses_documents (expense_id, kind, expected, file_name, created_by, created_at) "
-        "VALUES (%s, %s, %s, %s, %s, %s) RETURNING id",
-        (expense.id, kind, expected, file_name, expense.created_by, now),
-    )
-    return int(_returned(await cur.fetchone())[0])
-
-
-async def _insert_payment(conn: Conn, expense: Expense, payment: NewPayment, now: datetime) -> int:
-    proof_id = None
-    if payment.proof_ext is not None:
-        proof_id = await _insert_document(
-            conn,
-            expense,
-            _PROOF_KIND,
-            expected=False,
-            file_name=names.proof_file_name(1, payment.proof_ext),
-            now=now,
+async def insert_document(conn: Conn, new: NewDocument, *, actor: str, now: datetime) -> Document:
+    """Insert one document row and return it."""
+    async with conn.cursor(row_factory=class_row(Document)) as cur:
+        await cur.execute(
+            "INSERT INTO expenses_documents (expense_id, kind, expected, label, file_id, file_name, "
+            "created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            (new.expense_id, new.kind, new.expected, new.label, new.file_id, new.file_name, actor, now),
         )
-    cur = await conn.execute(
-        "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
-        "proof_document_id, created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
-        (
-            expense.id,
-            payment.account.code,
-            payment.paid_on,
-            payment.amount,
-            payment.currency,
-            proof_id,
-            expense.created_by,
-            now,
-        ),
-    )
-    return int(_returned(await cur.fetchone())[0])
+        return _returned(await cur.fetchone())
 
 
-async def _insert_book_row(conn: Conn, expense: Expense, payment: NewPayment, payment_id: int) -> None:
-    state: names.InvoiceState = "missing" if expense.invoice_state == "missing" else "not_applicable"
+async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet_code: str) -> None:
     amounts = (payment.amount, None) if payment.currency == "PEN" else (None, payment.amount)
     await conn.execute(
         "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
         "out_pen, out_usd, state, expense_id, payment_id) "
         "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)",
         (
-            f"pay:{payment_id}",
-            payment.account.sheet_code,
+            f"pay:{payment.id}",
+            sheet_code,
             payment.paid_on,
             names.date_text(payment.paid_on),
-            names.concept(expense.folder_name, state, None),
+            names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc),
             *amounts,
             expense.id,
-            payment_id,
+            payment.id,
         ),
     )
+
+
+async def record_payment(
+    conn: Conn, expense: Expense, new: NewPayment, *, actor: str, now: datetime
+) -> Payment:
+    """Write a payment, its proof document, its pending book row and its audit row (R-G11, R-G25).
+
+    The proof is named after the payment's place among the expense's payments, ``Pago_02.jpg``.
+    """
+    proof_id = None
+    if new.proof_ext is not None:
+        cur = await conn.execute(
+            "SELECT COUNT(*) FROM expenses_payments WHERE expense_id = %s", (expense.id,)
+        )
+        place = int(_returned(await cur.fetchone())[0]) + 1
+        proof = NewDocument(
+            expense.id, _PROOF_KIND, expected=False, file_name=names.proof_file_name(place, new.proof_ext)
+        )
+        proof_id = (await insert_document(conn, proof, actor=actor, now=now)).id
+    async with conn.cursor(row_factory=class_row(Payment)) as cur:
+        await cur.execute(
+            "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
+            "proof_document_id, created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            (expense.id, new.account.code, new.paid_on, new.amount, new.currency, proof_id, actor, now),
+        )
+        payment = _returned(await cur.fetchone())
+    await _insert_book_row(conn, expense, payment, new.account.sheet_code)
+    detail = {
+        "amount": str(new.amount),
+        "currency": new.currency,
+        "paid_on": new.paid_on.isoformat(),
+        "account": new.account.code,
+    }
+    await audit_change(conn, now, actor, "payment_added", expense.number, detail)
+    return payment
 
 
 async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime) -> Expense:
@@ -142,7 +149,7 @@ async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime
     nn = await _next_nn(conn, new)
     expense = await _insert_expense(conn, new, nn, actor, now)
     if new.invoice_expected:
-        await _insert_document(conn, expense, "invoice", expected=True, file_name=None, now=now)
+        await insert_document(conn, NewDocument(expense.id, "invoice", expected=True), actor=actor, now=now)
     fields = {
         "number": expense.number,
         "party_id": expense.party_id,
@@ -151,15 +158,7 @@ async def open_expense(conn: Conn, new: NewExpense, *, actor: str, now: datetime
     }
     await audit_change(conn, now, actor, "expense_opened", expense.number, {"fields": fields})
     if new.payment is not None:
-        payment_id = await _insert_payment(conn, expense, new.payment, now)
-        await _insert_book_row(conn, expense, new.payment, payment_id)
-        detail = {
-            "amount": str(new.payment.amount),
-            "currency": new.payment.currency,
-            "paid_on": new.payment.paid_on.isoformat(),
-            "account": new.payment.account.code,
-        }
-        await audit_change(conn, now, actor, "payment_added", expense.number, detail)
+        await record_payment(conn, expense, new.payment, actor=actor, now=now)
     return expense
 
 

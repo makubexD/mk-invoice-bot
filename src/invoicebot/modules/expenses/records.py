@@ -8,12 +8,13 @@ from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.modules.expenses.names import InvoiceState
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
 #: A transaction factory, like ``TaskContext.transaction``: each call opens a fresh short transaction.
@@ -33,7 +34,7 @@ class Expense:
     category_id: int
     folder_name: str
     folder_id: str | None
-    invoice_state: str
+    invoice_state: InvoiceState
     invoice_kind: str | None
     invoice_doc: str | None
     invoice_total: Decimal | None
@@ -111,6 +112,30 @@ class NewPayment:
     paid_on: date
     account: Account
     proof_ext: str | None
+
+
+@dataclass(frozen=True)
+class NewDocument:
+    """A document row to insert; with no ``file_id`` it is still to be filed."""
+
+    expense_id: int
+    kind: str
+    expected: bool
+    label: str | None = None
+    file_id: str | None = None
+    file_name: str | None = None
+
+
+@dataclass(frozen=True)
+class InvoiceFile:
+    """An invoice's reading and its filed file, as ``file_invoice`` records them."""
+
+    kind: Literal["factura", "boleta"]
+    doc: str
+    total: Decimal
+    currency: str
+    file_id: str
+    file_name: str
 
 
 @dataclass(frozen=True)
