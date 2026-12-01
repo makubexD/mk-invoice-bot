@@ -13,7 +13,10 @@ from pydantic import ValidationError
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.store import db_now, sync_config_people
 from invoicebot.kernel.texts import merge
@@ -48,7 +51,15 @@ async def erp_wiring(
     async with pool.connection() as conn:
         now = await db_now(conn)
         await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
-    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts)
+    senders = DbSenders()
+    services = KernelServices(
+        senders,
+        recipient_channel_for(cfg, senders),
+        address_taken_for(cfg, senders),
+        cfg.owner.timezone,
+        MenuSlot(),
+    )
+    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
 
 
 def erp_registry(

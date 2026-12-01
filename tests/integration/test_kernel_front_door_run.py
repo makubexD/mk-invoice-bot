@@ -1,20 +1,22 @@
 """Integration tests for running a claimed message (R-K7, R-K8, R-K10, R-K12, R-K14)."""
 
 import logging
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any
 
 import pytest
 import pytest_asyncio
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel import store
+from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, merge
@@ -49,10 +51,16 @@ def _module(name: str, area: str, prefix: str, handler: RecordingHandler) -> Mod
     return Module(name, area, name.title(), (MenuEntry(name, name.title()),), prefix, handler, catalog)
 
 
-def _front_door(*modules: Module) -> FrontDoor:
+def _services(senders: DbSenders | None = None, slot: MenuSlot | None = None) -> KernelServices:
+    return KernelServices(
+        senders or DbSenders(), lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", slot or MenuSlot()
+    )
+
+
+def _front_door(*modules: Module, services: KernelServices | None = None) -> FrontDoor:
     registry = Registry.build(modules, frozenset({"pendientes"}))
     texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
-    return FrontDoor(registry, timedelta(minutes=120), texts)
+    return FrontDoor(registry, timedelta(minutes=120), texts, services or _services())
 
 
 def _msg(text: str, role: SenderRole = "owner", *, external_id: str | None = None) -> InboundMessage:
@@ -238,7 +246,7 @@ def _db_door(*modules: Module) -> FrontDoor:
     texts = merge(registry.catalogs())
     senders = DbSenders()
     senders.add(store.DbPerson(PERSON, "Ana", 1, None))
-    return FrontDoor(registry, timedelta(minutes=120), texts, senders)
+    return FrontDoor(registry, timedelta(minutes=120), texts, _services(senders))
 
 
 def _ventas() -> Module:
@@ -318,3 +326,137 @@ async def test_database_person_redelivery_gets_one_reply(
         payloads = await _outbox(conn)
 
     assert len(payloads) == 1
+
+
+class FakeRefresher:
+    """A MenuRefresher that records each call and can raise."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.calls: list[list[str]] = []
+        self.status_at_call: list[TransactionStatus] = []
+        self._fail = fail
+        self.conn: AsyncConnection[Any] | None = None
+
+    async def __call__(self, profile_ids: Iterable[str]) -> None:
+        self.calls.append(list(profile_ids))
+        if self.conn is not None:
+            self.status_at_call.append(self.conn.info.transaction_status)
+        if self._fail:
+            raise RuntimeError("telegram down")
+
+
+class MenuHandler:
+    """A module handler that audits, asks for a Menú refresh and a new person, then optionally raises."""
+
+    def __init__(self, person: store.DbPerson, *, fail: bool = False, break_commit: bool = False) -> None:
+        self._person = person
+        self._fail = fail
+        self._break_commit = break_commit
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        await ctx.audit("touch", ctx.person, {})
+        ctx.refresh_menu("ana")
+        ctx.person_added(self._person)
+        if self._fail:
+            raise RuntimeError("module bug")
+        if self._break_commit:
+            # A deferred unique check fails only when the outer transaction commits.
+            await ctx.conn.execute(
+                "CREATE TEMP TABLE broken (id int UNIQUE DEFERRABLE INITIALLY DEFERRED) ON COMMIT DROP"
+            )
+            await ctx.conn.execute("INSERT INTO broken VALUES (1), (1)")
+
+
+ANA = store.DbPerson("ana", "Ana", 7, None)
+
+
+def _menu_door(
+    senders: DbSenders, slot: MenuSlot, *, fail: bool = False, break_commit: bool = False
+) -> FrontDoor:
+    module = Module(
+        "admin",
+        "admin",
+        "Admin",
+        (MenuEntry("admin", "Admin"),),
+        "ad_",
+        MenuHandler(ANA, fail=fail, break_commit=break_commit),
+        Catalog("AD-", {}),
+    )
+    return _front_door(module, services=_services(senders, slot))
+
+
+async def test_refresh_menu_calls_the_refresher_once_after_commit(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K24 refresh_menu("ana") calls the refresher once with ["ana"], after the audit row is committed."""
+    refresher = FakeRefresher()
+    senders = DbSenders()
+    door = _menu_door(senders, MenuSlot(refresher))
+    async with db_pool.connection() as conn:
+        refresher.conn = conn
+        assert await door(conn, _msg("/admin"))
+
+    assert refresher.calls == [["ana"]]
+    assert refresher.status_at_call == [TransactionStatus.IDLE]
+    assert senders.is_db("ana")
+
+
+async def test_no_refresher_in_the_slot_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K24 with no refresher set, the message is handled and nothing raises."""
+    door = _menu_door(DbSenders(), MenuSlot())
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/admin"))
+        audits = await _count(conn, "SELECT count(*) FROM k_audit WHERE actor_profile_id = %s")
+
+    assert audits == 1
+
+
+async def test_failed_handler_undoes_added_people_and_refreshes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K14, R-K24 a handler that raises after person_added leaves no person, no refresh and K-001."""
+    refresher = FakeRefresher()
+    senders = DbSenders()
+    door = _menu_door(senders, MenuSlot(refresher), fail=True)
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/admin"))
+        payloads = await _outbox(conn)
+
+    assert refresher.calls == []
+    assert not senders.is_db("ana")
+    assert senders.resolve("telegram", "7") is None
+    assert [p["rule_id"] for p in payloads] == ["K-001"]
+
+
+async def test_refresher_failure_keeps_the_committed_work(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K24 a refresher that raises is logged and the claimed message's work stays committed."""
+    refresher = FakeRefresher(fail=True)
+    door = _menu_door(DbSenders(), MenuSlot(refresher))
+    with caplog.at_level(logging.ERROR):
+        async with db_pool.connection() as conn:
+            assert await door(conn, _msg("/admin"))
+            audits = await _count(conn, "SELECT count(*) FROM k_audit WHERE actor_profile_id = %s")
+
+    assert refresher.calls == [["ana"]]
+    assert audits == 1
+    assert "Menú refresh failed" in caplog.text
+    assert "telegram down" not in caplog.text
+
+
+async def test_failed_commit_undoes_added_people_and_refreshes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K14, R-K24 when the commit fails after the handler, the added person and the refresh are dropped."""
+    refresher = FakeRefresher()
+    senders = DbSenders()
+    door = _menu_door(senders, MenuSlot(refresher), break_commit=True)
+    async with db_pool.connection() as conn:
+        with pytest.raises(errors.UniqueViolation):
+            await door(conn, _msg("/admin"))
+
+    assert refresher.calls == []
+    assert not senders.is_db("ana")
