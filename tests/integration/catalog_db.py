@@ -64,6 +64,8 @@ def catalog_fake_sunat() -> FakeSunat:
     """Return a FakeSunat with the synthetic taxpayers of the catalog tests."""
     taxpayers = [
         _taxpayer("20000000001", "CAJAS EJEMPLO S.A.C.", "ACTIVO", "HABIDO", "AV. EJEMPLO 120, LIMA"),
+        # Seen only once a test clears this RUC's failure below.
+        _taxpayer("20000000028", "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO", "AV. PALLETS 28, LIMA"),
         _taxpayer(
             "20000000044", "DISTRIBUIDORA EJEMPLO ESTE S.R.L.", "ACTIVO", "NO HABIDO", "JR. ESTE 45, LIMA"
         ),
