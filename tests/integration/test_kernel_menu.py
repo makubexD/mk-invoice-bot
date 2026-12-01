@@ -12,9 +12,15 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.menu import menu_extras, module_entries
+from invoicebot.kernel.menu import (
+    MenuPorts,
+    TelegramMenuRefresher,
+    menu_extras,
+    module_entries,
+)
+from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
-from invoicebot.kernel.store import grant, sync_config_people
+from invoicebot.kernel.store import add_db_person, grant, sync_config_people
 from invoicebot.kernel.texts import Catalog
 from invoicebot.modules.admin.api import build as build_admin
 
@@ -78,3 +84,84 @@ async def test_menu_extras_leaves_out_a_sender_without_grants(
         extras = await menu_extras(conn, _registry(), {"s": "sender"}, NOW)
 
     assert extras == {}
+
+
+USER_ENTRY = ("ayuda", "Ayuda")
+Published = list[tuple[int, list[tuple[str, str]]]]
+
+
+def _refresher(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    telegram_ids: dict[str, int],
+    senders: DbSenders,
+    published: Published,
+    fail_for: int | None = None,
+) -> TelegramMenuRefresher:
+    """Build a refresher whose publish records its calls and fails for the chat ``fail_for``."""
+
+    async def publish(chat_id: int, entries: list[tuple[str, str]]) -> None:
+        if chat_id == fail_for:
+            raise RuntimeError("telegram down")
+        published.append((chat_id, entries))
+
+    return TelegramMenuRefresher(
+        pool,
+        _registry(),
+        Roles("o", frozenset()),
+        senders,
+        telegram_ids,
+        MenuPorts(lambda p: [] if senders.is_db(p) else [USER_ENTRY], publish),
+    )
+
+
+async def test_refresher_publishes_user_entries_plus_granted_module_entries(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K15 a config sender granted ventas gets capture's entries then ventas."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga", "s": "Sam"}, NOW)
+        await grant(conn, "s", "ventas", "o", NOW)
+    published: Published = []
+    await _refresher(db_pool, {"s": 77}, DbSenders(), published)(["s"])
+
+    assert published == [(77, [USER_ENTRY, VENTAS_ENTRY])]
+
+
+async def test_refresher_database_person_gets_module_entries_only(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K15 a database person has no capture entries, only the granted module ones."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga"}, NOW)
+        person = await add_db_person(conn, "Pia", telegram_user_id=55, now=NOW)
+        await grant(conn, person.profile_id, "ventas", "o", NOW)
+    senders = DbSenders()
+    senders.add(person)
+    published: Published = []
+    await _refresher(db_pool, {}, senders, published)([person.profile_id])
+
+    assert published == [(55, [VENTAS_ENTRY])]
+
+
+async def test_refresher_skips_a_person_without_a_telegram_id(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K15 a person with no Telegram id is not published."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"s": "Sam"}, NOW)
+    published: Published = []
+    await _refresher(db_pool, {}, DbSenders(), published)(["s"])
+
+    assert published == []
+
+
+async def test_refresher_continues_after_a_failed_publish(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K15 a publish that raises for one person does not stop the next."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"a": "Ana", "b": "Beto"}, NOW)
+    published: Published = []
+    await _refresher(db_pool, {"a": 1, "b": 2}, DbSenders(), published, fail_for=1)(["a", "b"])
+
+    assert published == [(2, [USER_ENTRY])]
