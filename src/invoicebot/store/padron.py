@@ -47,11 +47,10 @@ ADDRESS_COLUMNS: tuple[str, ...] = (
 RUC_LOADED_KEY = "padron.ruc_loaded_at"
 
 #: One RUC's row with its address columns (R-S16).
-ENTRY_SQL = f"""
-    SELECT ruc, razon_social, estado, condicion, {", ".join(ADDRESS_COLUMNS)}
-    FROM padron
-    WHERE ruc = %s
-"""  # noqa: S608 - only module-constant column names are interpolated
+ENTRY_SQL = (
+    f"SELECT ruc, razon_social, estado, condicion, {', '.join(ADDRESS_COLUMNS)} "  # noqa: S608  # nosec B608  # only module-constant column names are interpolated
+    "FROM padron WHERE ruc = %s"
+)
 
 #: The razón social of every listed RUC the padrón carries, in one query (D216).
 NAMES_SQL = """
