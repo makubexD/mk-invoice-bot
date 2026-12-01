@@ -349,3 +349,51 @@ async def test_a_group_button_after_the_move_moves_nothing(
 
     assert _rules(replies) == ["CA-190"]
     assert await _groups_of(db_pool) == moved
+
+
+async def _add_long_names(pool: Pool, group: str, prefix: str, count: int, width: int) -> list[str]:
+    """Add ``count`` categories of ``width`` characters to ``group``, named from ``prefix`` and a number."""
+    names = [f"{prefix}{number:02d}".ljust(width, "x") for number in range(count)]
+    async with pool.connection() as conn:
+        group_id = next(g.id for g in await parties.groups(conn) if g.name == group)
+        for name in names:
+            await parties.add_category(conn, group_id, name, actor=OWNER, now=NOW)
+    return names
+
+
+def _assert_list_split(listed: Replies, names: list[str]) -> None:
+    """Every name is in one block, in order; only the last block has buttons; none is cut or too long."""
+    assert len(listed) >= 2
+    assert {sent.rule_id for sent in listed} == {"CA-190"}
+    assert [bool(sent.buttons) for sent in listed] == [False] * (len(listed) - 1) + [True]
+    assert all(len(sent.text) <= 1024 and "…" not in sent.text for sent in listed)
+    assert [sum(name in sent.text for sent in listed) for name in names] == [1] * len(names)
+    block_of = [next(i for i, sent in enumerate(listed) if name in sent.text) for name in names]
+    assert block_of == sorted(block_of)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_long_list_of_groups_is_split_between_group_lines(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C22: groups whose lines total over 900 characters go in several messages, whole lines each."""
+    names = await _add_long_names(db_pool, FOOD, "Alimento ", 9, 50)
+    names += await _add_long_names(db_pool, PACKING, "Caja ", 9, 50)
+
+    listed = await chat.press("cat_categories")
+
+    _assert_list_split(listed, names)
+    assert all(sent.text.count(f"{FOOD}:") + sent.text.count(f"{PACKING}:") >= 1 for sent in listed)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_one_long_group_is_split_between_names(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C22: a group line over 900 characters breaks between two categories, never inside a name."""
+    names = await _add_long_names(db_pool, FOOD, "Alimento ", 20, 60)
+
+    listed = await chat.press("cat_categories")
+
+    _assert_list_split(listed, names)
+    assert all(sent.text.count(f"{FOOD}:") == 1 for sent in listed[:2])

@@ -19,7 +19,7 @@ _CATEGORY_ROWS: Final = 8
 #: WhatsApp's and Telegram's list cap; no screen adds a group, so every one fits.
 _GROUP_ROWS: Final = 10
 _NAME_MAX_CHARS: Final = 80
-# shortcut: a longer list is cut, so the message stays under 1024 characters.
+#: A block of the list; with the heading it stays under the 1024 characters a text with buttons takes.
 _LIST_MAX_CHARS: Final = 900
 #: What can be done to a chosen category.
 _ACTIONS: Final = ("rename", "move", "hide")
@@ -49,13 +49,16 @@ async def _show_categories(ctx: CatalogContext) -> None:
         back(ids.HOME_BUTTON),
     ]
     await ctx.set_focus(_SCREEN, focus_state(_SCREEN))
-    await _show(ctx, "CA-190", rows, lines=await _group_lines(ctx))
+    *first, last = await _group_lines(ctx)
+    for block in first:
+        await _show(ctx, "CA-190", lines=block)
+    await _show(ctx, "CA-190", rows, lines=last)
 
 
-async def _group_lines(ctx: CatalogContext) -> str:
-    """Return one line per group: the catalog's with their product counts, then the expenses ones."""
+async def _group_lines(ctx: CatalogContext) -> list[str]:
+    """Return the groups' lines in blocks of whole lines: the catalog's with product counts, then expenses."""
     counts = await parties.product_counts(ctx.conn)
-    lines = []
+    pieces: list[str] = []
     for purpose in ("catalog", "expenses"):
         categories = await parties.categories(ctx.conn, purpose=purpose)
         for group in await parties.groups(ctx.conn, purpose):
@@ -71,10 +74,37 @@ async def _group_lines(ctx: CatalogContext) -> str:
             else:
                 names = [category.name for category in of_group]
                 title = texts_es.PIECES["expenses_group"].format(group=group.name)
-            listed = ", ".join(names) or texts_es.PIECES["empty"]
-            lines.append(f"{title}: {listed}")
-    text = "\n".join(lines)
-    return text if len(text) <= _LIST_MAX_CHARS else text[: _LIST_MAX_CHARS - 1] + "…"
+            pieces.extend(_group_pieces(title, names))
+    return _blocks(pieces) or [""]
+
+
+def _group_pieces(title: str, names: list[str]) -> list[str]:
+    """Return a group's line, or, when it is too long, its lines each starting with the title.
+
+    A line is only broken between two names.
+    """
+    line = f"{title}: {', '.join(names) or texts_es.PIECES['empty']}"
+    if len(line) <= _LIST_MAX_CHARS:
+        return [line]
+    pieces: list[str] = []
+    current: list[str] = []
+    for name in names:
+        if current and len(f"{title}: {', '.join([*current, name])}") > _LIST_MAX_CHARS:
+            pieces.append(f"{title}: {', '.join(current)}")
+            current = []
+        current.append(name)
+    return [*pieces, f"{title}: {', '.join(current)}"]
+
+
+def _blocks(pieces: list[str]) -> list[str]:
+    """Join whole ``pieces`` into blocks of at most ``_LIST_MAX_CHARS`` characters."""
+    blocks: list[str] = []
+    for piece in pieces:
+        if blocks and len(blocks[-1]) + 1 + len(piece) <= _LIST_MAX_CHARS:
+            blocks[-1] += "\n" + piece
+        else:
+            blocks.append(piece)
+    return blocks
 
 
 # --- A new category ----------------------------------------------------------------------
