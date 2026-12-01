@@ -1,0 +1,258 @@
+"""The supplier card and its fields, on both channels, against real Postgres (R-C7, R-C8)."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api, parties, prices, products
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {**AVAILABLE, "catalog": api.build}
+NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
+# Midday UTC, so the owner's calendar shows the same day.
+CHECKED = datetime(2026, 11, 28, 17, 0, tzinfo=UTC)
+CARD_ROWS = [
+    "Editar",
+    "Contactos",
+    "Sedes",
+    "Categorías",
+    "Productos y precios",
+    "Correo cotizaciones",
+    "Moneda y términos",
+    "Cuenta bancaria",
+    "Ocultar proveedor",
+    "Volver",
+]
+
+
+@pytest.fixture
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+
+
+async def _category(conn: AsyncConnection[Any], name: str) -> int:
+    group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[1])
+    return (await parties.add_category(conn, group.id, name, actor=OWNER, now=NOW)).id
+
+
+def _facts(category_id: int) -> parties.NewSupplier:
+    return parties.NewSupplier(
+        ruc="20000000010",
+        short_name="Bebidas Ejemplo",
+        legal_name="BEBIDAS EJEMPLO S.A.C.",
+        estado="ACTIVO",
+        condicion="HABIDO",
+        address="Av. Ejemplo 1, Lima",
+        verification="verified",
+        checked_at=CHECKED,
+        category_ids=[category_id],
+    )
+
+
+async def _price(conn: AsyncConnection[Any], party_id: int, category_id: int, name: str) -> int:
+    new = products.NewProduct(name, category_id, "caja", "caja", 1, name.lower(), "typed", None)
+    product = await products.add_product(conn, new, actor=OWNER, now=NOW)
+    price = prices.NewPrice(
+        product.id, party_id, Decimal("31.20"), "PEN", "caja", date(2026, 9, 15), "typed", None
+    )
+    await prices.add_price(conn, price, actor=OWNER, now=NOW)
+    return product.id
+
+
+async def _supplier(pool: Pool) -> tuple[int, int]:
+    """Store the card's supplier; return its id and its one priced product's."""
+    async with pool.connection() as conn:
+        category_id = await _category(conn, "Bebidas")
+        party = await parties.add_supplier(conn, _facts(category_id), actor=OWNER, now=NOW)
+        contact = parties.NewContact("Eva", "Ventas")
+        await parties.add_contact(conn, party.id, contact, actor=OWNER, now=NOW)
+        branch = parties.NewBranch("Norte", None, [], "0003")
+        await parties.add_branch(conn, party.id, branch, actor=OWNER, now=NOW)
+        product_id = await _price(conn, party.id, category_id, "Agua 500 ml")
+    return party.id, product_id
+
+
+async def _edits(pool: Pool) -> list[dict[str, Any]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'supplier_edited' ORDER BY id")
+        return [row[0] for row in await cur.fetchall()]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_card_shows_every_field_and_ten_rows(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8: the card has one line per field and its ten rows."""
+    party_id, _ = await _supplier(db_pool)
+
+    [card] = await chat.press(f"cat_supplier_{party_id}")
+
+    assert card.rule_id == "CA-120"
+    for line in (
+        "BEBIDAS EJEMPLO S.A.C. · RUC 20000000010",
+        "SUNAT: activo, habido (revisado 28/11)",
+        "Categorías: Bebidas",
+        "Cotizaciones: —",
+        "Moneda: soles · Condiciones: —",
+        "Cuenta bancaria: — (opcional)",
+        "Contactos: Eva (ventas)",
+        "Sedes: Norte (anexo 0003)",
+        "Productos: 1 · último precio 09/2026",
+    ):
+        assert line in card.text
+    assert "⚠" not in card.text
+    assert [b.title for b in card.buttons] == CARD_ROWS
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_flagged_supplier_is_marked_on_card_and_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C7: a no-habido supplier carries the mark on its card and its list row."""
+    async with db_pool.connection() as conn:
+        facts = replace(_facts(await _category(conn, "Bebidas")), condicion="NO HABIDO")
+        party = await parties.add_supplier(conn, facts, actor=OWNER, now=NOW)
+
+    [card] = await chat.press(f"cat_supplier_{party.id}")
+    [listed] = await chat.press("cat_suppliers")
+
+    assert "⚠ no habido\nBEBIDAS EJEMPLO" in card.text
+    assert listed.buttons[0].title.startswith("⚠ ")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_unverified_supplier_card_says_so(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8: a supplier saved without any answer shows its RUC alone and is not verified."""
+    async with db_pool.connection() as conn:
+        facts = replace(
+            _facts(await _category(conn, "Bebidas")),
+            legal_name=None,
+            estado=None,
+            condicion=None,
+            address=None,
+            verification="unverified",
+            checked_at=None,
+        )
+        party = await parties.add_supplier(conn, facts, actor=OWNER, now=NOW)
+
+    [card] = await chat.press(f"cat_supplier_{party.id}")
+
+    assert "RUC 20000000010\nSUNAT: sin verificar\n" in card.text
+    assert card.text.endswith("Productos: 0")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_quote_email_is_checked_saved_and_audited(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C19: a bad address is asked again; a good one is saved lower-cased with one audit row."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supemail_{party_id}")
+
+    refused = await chat.send("no-es-correo")
+    saved = await chat.send("Ventas@bebidas-ejemplo.example")
+
+    assert [sent.rule_id for sent in refused] == ["CA-123"]
+    assert [sent.rule_id for sent in saved] == ["CA-121", "CA-120"]
+    assert "Cotizaciones: ventas@bebidas-ejemplo.example" in saved[1].text
+    assert await _edits(db_pool) == [{"fields": {"quote_email": "ventas@bebidas-ejemplo.example"}}]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_currency_and_terms_are_saved_together(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8: the currency and the terms are one save, and "no" clears the terms."""
+    party_id, _ = await _supplier(db_pool)
+
+    [asked] = await chat.press(f"cat_supterms_{party_id}")
+    await chat.press("cat_supcur_usd")
+    saved = await chat.send("50 % adelanto, saldo a la entrega")
+
+    assert [b.title for b in asked.buttons] == ["Soles", "Dólares", "Euros"]
+    assert "Moneda: dólares · Condiciones: 50 % adelanto, saldo a la entrega" in saved[1].text
+    assert len(await _edits(db_pool)) == 1
+
+    await chat.press(f"cat_supterms_{party_id}")
+    await chat.press("cat_supcur_pen")
+    cleared = await chat.send("No")
+
+    assert "Moneda: soles · Condiciones: —" in cleared[1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_bank_account_shows_its_last_digits(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8: the card names the bank and only the account's last four digits."""
+    party_id, _ = await _supplier(db_pool)
+
+    await chat.press(f"cat_supbank_{party_id}")
+    await chat.send("Banco A")
+    await chat.send("0011001234")
+    saved = await chat.press("cat_supbankcur_pen")
+
+    assert "Cuenta bancaria: Banco A ···1234" in saved[1].text
+    assert "0011001234" not in saved[1].text
+    assert len(await _edits(db_pool)) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_new_short_name_changes_the_heading(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8: "Editar" renames the supplier; a too long name is asked again."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supedit_{party_id}")
+
+    refused = await chat.send("x" * 41)
+    saved = await chat.send("Bebidas Norte")
+
+    assert [sent.rule_id for sent in refused] == ["CA-112"]
+    assert "Admin · Bebidas Norte" in saved[1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_categories_edit_keeps_a_hidden_one(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C16: editing the categories keeps one that is hidden and so has no toggle."""
+    party_id, _ = await _supplier(db_pool)
+    async with db_pool.connection() as conn:
+        added = await _category(conn, "Embalaje")
+        old = await _category(conn, "Antigua")
+        marked = [c.id for c in await parties.party_categories(conn, party_id)]
+        await parties.set_party_categories(conn, party_id, [*marked, old], actor=OWNER, now=NOW)
+        await parties.hide_category(conn, old, True, actor=OWNER, now=NOW)
+
+    [toggles] = await chat.press(f"cat_supcats_{party_id}")
+    await chat.press(f"cat_supcat_toggle_{added}")
+    saved = await chat.press("cat_supcat_done")
+
+    assert "✓ Bebidas" in [b.title for b in toggles.buttons]
+    assert [sent.rule_id for sent in saved] == ["CA-121", "CA-120"]
+    async with db_pool.connection() as conn:
+        names = {c.name for c in await parties.party_categories(conn, party_id)}
+    assert names == {"Antigua", "Bebidas", "Embalaje"}
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_products_row_lists_the_priced_products(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C17: "Productos y precios" has one row per product, which opens its card."""
+    party_id, product_id = await _supplier(db_pool)
+
+    [listed] = await chat.press(f"cat_supprices_{party_id}")
+
+    assert listed.rule_id == "CA-129"
+    assert [b.id for b in listed.buttons] == [
+        f"cat_product_{product_id}",
+        f"cat_supplier_{party_id}",
+    ]

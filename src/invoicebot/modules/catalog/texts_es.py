@@ -42,6 +42,32 @@ MISSING = {
     "contacts": "contactos",
 }
 
+#: The supplier card's rows, in the order shown (A3).
+CARD_EDIT = "Editar"
+CARD_CONTACTS = "Contactos"
+CARD_BRANCHES = "Sedes"
+CARD_CATEGORIES = CATEGORIES
+CARD_PRODUCTS = "Productos y precios"
+CARD_QUOTE_EMAIL = "Correo cotizaciones"
+CARD_TERMS = "Moneda y términos"
+CARD_BANK = "Cuenta bancaria"
+CARD_HIDE = "Ocultar proveedor"
+#: The pieces of the card's lines (CA-120).
+EMPTY = "—"
+NO_BANK = "— (opcional)"
+FLAG_LINE = "⚠ {mark}\n"
+NAMED_RUC = "{legal_name} · RUC {ruc}"
+BARE_RUC = "RUC {ruc}"
+SUNAT_UNVERIFIED = "sin verificar"
+SUNAT_CHECKED = "{facts} (revisado {checked})"
+BANK_LINE = "{bank} ···{last}"
+CONTACT_WITH_ROLE = "{name} ({role})"
+BRANCH_WITH_ANEXO = "{name} (anexo {anexo})"
+BRANCH_NO_ANEXO = "{name} (sin anexo)"
+LAST_PRICE = "{count} · último precio {month}"
+#: The answer that clears the payment terms (CA-125).
+NO_ANSWER = "no"
+
 
 def review_doubts(count: int) -> str:
     """Return the home's row for the doubts still open."""
@@ -100,5 +126,25 @@ CATALOG = Catalog(
         "CA-114": "Marca al menos una categoría.",
         "CA-115": "Aún no hay categorías. Créalas en Catálogo → Categorías.",
         "CA-116": "Guardado con la marca ⚠ {condicion}. Se verá al pedirle cotización.",
+        "CA-120": (
+            "{flag}{identity}\n"
+            "SUNAT: {sunat}\n"
+            "Categorías: {categories}\n"
+            "Cotizaciones: {quote_email}\n"
+            "Moneda: {currency_word} · Condiciones: {terms}\n"
+            "Cuenta bancaria: {bank}\n"
+            "Contactos: {contacts}\n"
+            "Sedes: {branches}\n"
+            "Productos: {products}"
+        ),
+        "CA-121": "Guardado.",
+        "CA-122": "Correo de cotizaciones:",
+        "CA-123": "Ese correo no parece válido. Envíamelo de nuevo.",
+        "CA-124": "Moneda:",
+        "CA-125": 'Condiciones (por ejemplo "50 % adelanto, saldo a la entrega"), o "no":',
+        "CA-126": "Banco:",
+        "CA-127": "Número de cuenta:",
+        "CA-128": "Moneda de la cuenta:",
+        "CA-129": "Productos con precio: {count}.{lines}",
     },
 )

@@ -18,6 +18,8 @@ _CURRENCIES: Final[dict[str, tuple[str, str]]] = {
     "USD": ("US$", "dólares"),
     "EUR": ("€", "euros"),
 }
+#: The codes, in the order a screen offers them.
+CURRENCY_CODES: Final = tuple(_CURRENCIES)
 
 
 def row_title(text: str) -> str:

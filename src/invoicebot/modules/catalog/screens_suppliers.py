@@ -1,7 +1,8 @@
-"""Adding a supplier: its RUC, what SUNAT says, a short name and its categories (R-C5 to R-C8).
+"""The supplier screens: adding one, and its card and fields (R-C5 to R-C8).
 
-Until it is saved the supplier lives in the focus draft: the RUC, SUNAT's facts (``source`` is
-None when nobody answered), the short name and the ids of the marked categories.
+Until it is saved a new supplier lives in the focus draft: the RUC, SUNAT's facts (``source`` is
+None when nobody answered), the short name and the ids of the marked categories. A saved one's
+card keeps its id in the focus ``record``, and the draft holds the answers not saved yet.
 """
 
 from __future__ import annotations
@@ -12,9 +13,9 @@ from dataclasses import asdict
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import InboundMessage
-from invoicebot.modules.catalog import ids, parties, texts_es
-from invoicebot.modules.catalog.format import month
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.modules.catalog import ids, parties, prices, texts_es
+from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.ruc import rucs_in_text
 from invoicebot.modules.catalog.suppliers import (
@@ -27,7 +28,7 @@ from invoicebot.modules.catalog.suppliers import (
     lookup_supplier,
     verification_for,
 )
-from invoicebot.modules.catalog.view import back, button, show
+from invoicebot.modules.catalog.view import back, button, clip, show
 
 # A reply this short made of digits and separators is a RUC; anything else is a forwarded email.
 _TYPED_RUC: Final = re.compile(r"[0-9 -]{1,15}")
@@ -38,6 +39,27 @@ _SHORT_NAME_MAX: Final = 40
 _CATEGORY_ROWS: Final = 8
 #: How many RUCs of an email are offered: the list's 10 rows but "Volver".
 _RUC_ROWS: Final = 9
+#: With "Más" and "Volver" a page of a supplier's products fills the list's 10 rows.
+_PRODUCT_ROWS: Final = 8
+_QUOTE_EMAIL: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# The longest answer each typed field takes; a longer one is asked again.
+_EMAIL_MAX: Final = 254
+_TERMS_MAX: Final = 200
+_BANK_NAME_MAX: Final = 40
+_ACCOUNT_MAX: Final = 34
+_ACCOUNT_SHOWN: Final = 4
+#: The card's rows and the screen each opens; "Volver" is added after them.
+_CARD_ROWS: Final = (
+    ("supedit", texts_es.CARD_EDIT),
+    ("contacts", texts_es.CARD_CONTACTS),
+    ("branches", texts_es.CARD_BRANCHES),
+    ("supcats", texts_es.CARD_CATEGORIES),
+    ("supprices", texts_es.CARD_PRODUCTS),
+    ("supemail", texts_es.CARD_QUOTE_EMAIL),
+    ("supterms", texts_es.CARD_TERMS),
+    ("supbank", texts_es.CARD_BANK),
+    ("suphide", texts_es.CARD_HIDE),
+)
 
 
 def suggest_short_name(legal_name: str) -> str:
@@ -267,6 +289,9 @@ async def _finish(
     if not chosen:
         await _show_categories(ctx, "CA-114", draft, available, page=page)
         return
+    if "party_id" in draft:
+        await _save_categories(ctx, draft["party_id"], chosen, available)
+        return
     existing = await parties.party_by_ruc(ctx.conn, draft["ruc"])
     if existing is not None:
         # Added from another chat while this one was choosing.
@@ -316,6 +341,342 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
     mark = None if facts is None else flagged(facts.estado, facts.condicion)
     if mark is not None:
         await show(ctx, "CA-116", record=party.short_name, condicion=mark)
+
+
+@screen("supplier")
+async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    await _show_card(ctx, party)
+
+
+@step("sup_card")
+async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    record = None if ctx.focus is None else ctx.focus.state.get("record")
+    await _supplier_card(ctx, msg, str(record))
+
+
+async def _supplier(ctx: CatalogContext, party_id: int | None) -> parties.Party | None:
+    """Return the supplier ``party_id``, or None when it is not one."""
+    party = None if party_id is None else await parties.get_party(ctx.conn, party_id)
+    return party if party is not None and party.kind == "supplier" else None
+
+
+async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
+    """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
+    await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
+    rows = [button(ids.button_id(name, record=party.id), title) for name, title in _CARD_ROWS]
+    mark = _mark(party)
+    await show(
+        ctx,
+        "CA-120",
+        [*rows, back(ids.button_id("suppliers"))],
+        record=party.short_name,
+        flag="" if mark is None else texts_es.FLAG_LINE.format(mark=mark),
+        identity=_identity(party),
+        sunat=_sunat_line(ctx, party),
+        categories=_listed([c.name for c in await parties.party_categories(ctx.conn, party.id)]),
+        quote_email=clip(party.quote_email or texts_es.EMPTY),
+        currency_word=currency_word(party.currency),
+        terms=clip(party.terms or texts_es.EMPTY),
+        bank=_bank_line(party.bank),
+        contacts=await _contacts_line(ctx, party.id),
+        branches=await _branches_line(ctx, party.id),
+        products=await _products_line(ctx, party.id),
+    )
+
+
+def _mark(party: parties.Party) -> str | None:
+    if party.sunat_estado is None or party.sunat_condicion is None:
+        return None
+    return flagged(party.sunat_estado, party.sunat_condicion)
+
+
+def _identity(party: parties.Party) -> str:
+    if party.legal_name is None:
+        return texts_es.BARE_RUC.format(ruc=party.ruc)
+    return texts_es.NAMED_RUC.format(legal_name=clip(party.legal_name), ruc=party.ruc)
+
+
+def _sunat_line(ctx: CatalogContext, party: parties.Party) -> str:
+    """Say what SUNAT answered and when; the padrón's facts alone do not verify a supplier."""
+    facts = [value.lower() for value in (party.sunat_estado, party.sunat_condicion) if value]
+    if party.verification != "verified":
+        return ", ".join([texts_es.SUNAT_UNVERIFIED, *facts])
+    line = ", ".join(facts) or texts_es.EMPTY
+    if party.sunat_checked_at is None:
+        return line
+    checked = day(party.sunat_checked_at.astimezone(ZoneInfo(ctx.timezone)).date())
+    return texts_es.SUNAT_CHECKED.format(facts=line, checked=checked)
+
+
+def _listed(names: Sequence[str]) -> str:
+    return clip(", ".join(names)) or texts_es.EMPTY
+
+
+def _bank_line(bank: parties.Bank | None) -> str:
+    if bank is None:
+        return texts_es.NO_BANK
+    return texts_es.BANK_LINE.format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
+
+
+async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:
+    return _listed(
+        [
+            contact.name
+            if contact.role is None
+            else texts_es.CONTACT_WITH_ROLE.format(name=contact.name, role=contact.role.lower())
+            for contact in await parties.contacts(ctx.conn, party_id)
+        ]
+    )
+
+
+async def _branches_line(ctx: CatalogContext, party_id: int) -> str:
+    return _listed(
+        [
+            texts_es.BRANCH_NO_ANEXO.format(name=branch.name)
+            if branch.anexo_code is None
+            else texts_es.BRANCH_WITH_ANEXO.format(name=branch.name, anexo=branch.anexo_code)
+            for branch in await parties.branches(ctx.conn, party_id)
+        ]
+    )
+
+
+async def _products_line(ctx: CatalogContext, party_id: int) -> str:
+    priced = await prices.supplier_products(ctx.conn, party_id)
+    if not priced:
+        return "0"
+    return texts_es.LAST_PRICE.format(count=len(priced), month=month(priced[0].priced_on))
+
+
+# --- The card's fields -------------------------------------------------------------------
+
+
+async def _ask(
+    ctx: CatalogContext,
+    focus_step: str,
+    text_id: str,
+    party: parties.Party,
+    draft: dict[str, Any] | None = None,
+    rows: Sequence[Button] = (),
+) -> None:
+    """Ask one answer about a supplier, keeping the ones already given."""
+    await ctx.set_focus(focus_step, focus_state("supplier", record=party.id, draft=draft))
+    await show(ctx, text_id, rows, record=party.short_name)
+
+
+async def _editing(
+    ctx: CatalogContext, msg: InboundMessage, focus_step: str
+) -> tuple[parties.Party, dict[str, Any]] | None:
+    """Return the supplier and draft of ``focus_step``; else open the list and return None."""
+    focus = ctx.focus
+    if focus is not None and focus.step == focus_step:
+        party = await _supplier(ctx, focus.state.get("record"))
+        if party is not None:
+            return party, focus.state["draft"]
+    await ctx.open("suppliers", msg)
+    return None
+
+
+async def _save_fields(ctx: CatalogContext, party_id: int, fields: dict[str, object]) -> None:
+    """Save the fields, which writes the audit row, and show the card again (R-C19)."""
+    await parties.update_party(ctx.conn, party_id, fields, actor=ctx.person, now=ctx.now)
+    await _saved(ctx, party_id)
+
+
+async def _saved(ctx: CatalogContext, party_id: int) -> None:
+    party = await _supplier(ctx, party_id)
+    if party is None:
+        raise LookupError(f"no supplier {party_id} after saving it")
+    await show(ctx, "CA-121", record=party.short_name)
+    await _show_card(ctx, party)
+
+
+def _currency_rows(name: str) -> list[Button]:
+    return [
+        button(ids.button_id(name, code.lower()), currency_word(code).capitalize()) for code in CURRENCY_CODES
+    ]
+
+
+def _currency_of(arg: str) -> str | None:
+    code = arg.upper()
+    return code if code in CURRENCY_CODES else None
+
+
+def _asks(name: str, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
+    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
+
+    async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+        party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+        if party is None:
+            await ctx.open("suppliers", msg)
+            return
+        await _ask(ctx, focus_step, text_id, party, rows=rows)
+
+    screen(name)(open_question)
+
+
+_asks("supedit", "sup_edit_name", "CA-112")
+_asks("supemail", "sup_email", "CA-122")
+_asks("supterms", "sup_currency", "CA-124", _currency_rows("supcur"))
+_asks("supbank", "sup_bank_name", "CA-126")
+
+
+@step("sup_edit_name")
+async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    editing = await _editing(ctx, msg, "sup_edit_name")
+    if editing is None:
+        return
+    party, _ = editing
+    if not 1 <= len(text) <= _SHORT_NAME_MAX:
+        await _ask(ctx, "sup_edit_name", "CA-112", party)
+        return
+    await _save_fields(ctx, party.id, {"short_name": text})
+
+
+@step("sup_email")
+async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    editing = await _editing(ctx, msg, "sup_email")
+    if editing is None:
+        return
+    party, _ = editing
+    if len(text) > _EMAIL_MAX or _QUOTE_EMAIL.fullmatch(text) is None:
+        await _ask(ctx, "sup_email", "CA-123", party)
+        return
+    await _save_fields(ctx, party.id, {"quote_email": text.lower()})
+
+
+@screen("supcur")
+async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    editing = await _editing(ctx, msg, "sup_currency")
+    if editing is None:
+        return
+    party, _ = editing
+    code = _currency_of(arg)
+    if code is None:
+        await _ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
+        return
+    await _ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
+
+
+@step("sup_currency")
+async def _typed_on_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _pick_currency(ctx, msg, "")
+
+
+@step("sup_terms")
+async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    editing = await _editing(ctx, msg, "sup_terms")
+    if editing is None:
+        return
+    party, draft = editing
+    if not 1 <= len(text) <= _TERMS_MAX:
+        await _ask(ctx, "sup_terms", "CA-125", party, draft)
+        return
+    terms = None if text.lower() == texts_es.NO_ANSWER else text
+    await _save_fields(ctx, party.id, {"currency": draft["currency"], "terms": terms})
+
+
+@step("sup_bank_name")
+async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    editing = await _editing(ctx, msg, "sup_bank_name")
+    if editing is None:
+        return
+    party, _ = editing
+    if not 1 <= len(text) <= _BANK_NAME_MAX:
+        await _ask(ctx, "sup_bank_name", "CA-126", party)
+        return
+    await _ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
+
+
+@step("sup_bank_account")
+async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    editing = await _editing(ctx, msg, "sup_bank_account")
+    if editing is None:
+        return
+    party, draft = editing
+    if not 1 <= len(text) <= _ACCOUNT_MAX:
+        await _ask(ctx, "sup_bank_account", "CA-127", party, draft)
+        return
+    await _ask(
+        ctx,
+        "sup_bank_currency",
+        "CA-128",
+        party,
+        {**draft, "account": text},
+        _currency_rows("supbankcur"),
+    )
+
+
+@screen("supbankcur")
+async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    editing = await _editing(ctx, msg, "sup_bank_currency")
+    if editing is None:
+        return
+    party, draft = editing
+    code = _currency_of(arg)
+    if code is None:
+        await _ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
+        return
+    bank = parties.Bank(draft["bank"], draft["account"], code)
+    await _save_fields(ctx, party.id, {"bank": bank})
+
+
+@step("sup_bank_currency")
+async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _bank_currency(ctx, msg, "")
+
+
+@screen("supcats")
+async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    marked = sorted(category.id for category in await parties.party_categories(ctx.conn, party.id))
+    draft = {"party_id": party.id, "short_name": party.short_name, "categories": marked}
+    available = await parties.categories(ctx.conn)
+    if not available:
+        await show(ctx, "CA-115", [back(ids.button_id("supplier", record=party.id))], record=party.short_name)
+        return
+    await _show_categories(ctx, "CA-113", draft, available, page=0)
+
+
+async def _save_categories(
+    ctx: CatalogContext,
+    party_id: int,
+    chosen: Sequence[parties.Category],
+    available: Sequence[parties.Category],
+) -> None:
+    offered = {category.id for category in available}
+    # A hidden category has no toggle, so the supplier keeps it (R-C16).
+    kept = [c.id for c in await parties.party_categories(ctx.conn, party_id) if c.id not in offered]
+    await parties.set_party_categories(
+        ctx.conn, party_id, [*kept, *(c.id for c in chosen)], actor=ctx.person, now=ctx.now
+    )
+    await _saved(ctx, party_id)
+
+
+@screen("supprices")
+async def _supplier_prices(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    """List the products with a price from the supplier; ``arg`` is ``<id>`` or ``p<page>_<id>``."""
+    action, _, number = arg.rpartition("_")
+    party = await _supplier(ctx, int(number) if number.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    priced = await prices.supplier_products(ctx.conn, party.id)
+    page = int(action[1:]) if action[1:].isdecimal() else 0
+    shown = priced[page * _PRODUCT_ROWS : (page + 1) * _PRODUCT_ROWS]
+    rows = [button(ids.button_id("product", record=item.product_id), item.name) for item in shown]
+    if len(priced) > (page + 1) * _PRODUCT_ROWS:
+        rows.append(button(ids.button_id("supprices", f"p{page + 1}", party.id), texts_es.MORE))
+    rows.append(back(ids.button_id("supplier", record=party.id)))
+    # A name a row had to cut is written out in the message.
+    lines = "".join(f"\n{clip(item.name)}" for item in shown if row_title(item.name) != item.name)
+    await show(ctx, "CA-129", rows, record=party.short_name, count=len(priced), lines=lines)
 
 
 def _since(ctx: CatalogContext, party: parties.Party) -> str:
