@@ -385,10 +385,11 @@ Files: `src/invoicebot/modules/catalog/match.py` (new), `tests/unit/test_catalog
    - `"Chocolate Sublime Blanco 30 g x24"` → `new`, doubts `[(P6, 0.8814, "similar")]`, and
      `"PANETON D'ONOFRIO 900GR CJ X 6"` → `new`, doubts `[(P5, 0.7805, "similar")]` (the mock-up shows this pair as a
      doubt; a word added to one side never merges silently);
-   - `"X 6"` → `new`, no doubts (P2, P3 and P5 would score 1.0 on `X6` alone);
+   - `"X 6"` → `Match("new", None, 0.0, ())`, compared whole: no brand-item words, so rule 1 applies and nothing
+     is scored (P1–P7 score at most 0.2222 on `X6`);
    - settings `alias_threshold=0.95, doubt_threshold=0.9` (Step 6 refuses a doubt threshold equal to the alias
      one) → `"Galleta Casino Fresa 43 g x6"` → `new`, no doubts; the same settings →
-     `"Chocolate Sublime Blanco 30 g x24"` → still `[(P6, 0.8814, "similar")]` (rule 4 ignores the threshold);
+     `"Chocolate Sublime Blanco 30 g x24"` → `new`, no doubts (0.8814 is below the doubt band, rule 4);
    - settings `alias_threshold=0.99, doubt_threshold=0.7` → `"Aceite Primor Clásico 1 L x12"` still a doubt at 0.84;
    - P3 with a second alias `"GALLETA CASINO FRESA 43GR X6"` → `"Galleta Casino Fresa 43 g x6"` → `exact`, P3;
    - P8 a copy of P4's text as a second product → `"Aceite Primor Clásico 1 L x12"` → doubts `[(P4, 0.84, …), (P8,
