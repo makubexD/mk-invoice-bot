@@ -84,6 +84,8 @@ PIECES = {
     "more_rows": "…y {count} más.",
     "price_row": "{supplier} {amount}",
     "price_choice": "{supplier} · {amount} · {month}",
+    "category_count": "{name} ({count})",
+    "expenses_group": "{group} (solo Gastos)",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -137,6 +139,12 @@ PRODUCT_MERGE = "Unir con otro"
 PRODUCT_HIDE = "Ocultar"
 MERGE = "Unir"
 CANCEL = "Cancelar"
+
+
+NEW_CATEGORY = "Nueva categoría"
+RENAME_CATEGORY = "Cambiar nombre"
+MOVE_CATEGORY = "Mover a otro grupo"
+HIDE_CATEGORY = "Ocultar"
 
 
 ADD_PRICE = "Agregar precio"
@@ -289,5 +297,10 @@ CATALOG = Catalog(
         "CA-186": "¿Qué precio corriges?\n{lines}",
         "CA-187": "Precio correcto por {unit}, sin IGV, en {currency_word}:",
         "CA-188": "Corregido: {supplier} · {amount} · {month}. El anterior queda tachado.",
+        "CA-190": "{lines}",
+        "CA-191": "¿En qué grupo?",
+        "CA-192": "{name} creada en {group}.",
+        "CA-193": "Ya existe {name} en {group}.",
+        "CA-194": "¿Cuál?",
     },
 )

@@ -1,0 +1,198 @@
+"""Categories: the list by group, adding, renaming, moving and hiding, on both channels (R-C11)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api, parties, products
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {**AVAILABLE, "catalog": api.build}
+NOW = datetime(2026, 11, 28, 15, 0, tzinfo=UTC)
+FOOD = "Alimentos y bebidas"
+PACKING = "Embalaje y logística"
+EXPENSES = "Oficina"
+
+
+@pytest.fixture
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def seeded(db_pool: Pool) -> dict[str, int]:
+    """Return the ids of the two seeded groups and of three categories, Bebidas holding two products."""
+    async with db_pool.connection() as conn:
+        ids = {group.name: group.id for group in await parties.groups(conn)}
+        for group, name in ((FOOD, "Bebidas"), (FOOD, "Panetones y dulces"), (PACKING, "Embalaje")):
+            category = await parties.add_category(conn, ids[group], name, actor=OWNER, now=NOW)
+            ids[name] = category.id
+        for name in ("Producto uno", "Producto dos"):
+            new = products.NewProduct(name, ids["Bebidas"], "caja", "caja", 6, name.lower(), "typed", None)
+            await products.add_product(conn, new, actor=OWNER, now=NOW)
+        return ids
+
+
+def _rules(replies: Replies) -> list[str | None]:
+    return [sent.rule_id for sent in replies]
+
+
+async def _new_category(chat: CatalogChat, group_id: int, name: str) -> Replies:
+    await chat.press("cat_catnew")
+    await chat.press(f"cat_catgroup_{group_id}")
+    return await chat.send(name)
+
+
+async def _pick(chat: CatalogChat, action: str, category_id: int) -> Replies:
+    [which] = await chat.press(f"cat_catact_{action}")
+    assert which.rule_id == "CA-194"
+    return await chat.press(f"cat_catpick_{category_id}")
+
+
+async def _category_id(pool: Pool, name: str) -> int:
+    async with pool.connection() as conn:
+        [found] = [category for category in await parties.categories(conn) if category.name == name]
+        return found.id
+
+
+async def _renames(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_audit WHERE action = 'category_renamed'")
+        row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
+
+
+async def _supplier_toggles(chat: CatalogChat) -> list[str]:
+    await chat.press("cat_newsupplier")
+    await chat.send("20000000001")
+    [categories] = await chat.send("Pallets Ejemplo")
+    assert categories.rule_id == "CA-113"
+    return [button.title for button in categories.buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_categories_are_listed_by_group(chat: CatalogChat, seeded: dict[str, int]) -> None:
+    """R-C11: each group lists its categories with their product counts."""
+    [listed] = await chat.press("cat_categories")
+
+    assert listed.rule_id == "CA-190"
+    assert "Admin · Categorías" in listed.text
+    assert f"{FOOD}: Bebidas (2), Panetones y dulces (0)" in listed.text
+    assert f"{PACKING}: Embalaje (0)" in listed.text
+    assert [b.title for b in listed.buttons] == [
+        "Nueva categoría",
+        "Cambiar nombre",
+        "Mover a otro grupo",
+        "Ocultar",
+        "Volver",
+    ]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_category_is_added_once(chat: CatalogChat, seeded: dict[str, int]) -> None:
+    """R-C11: a category is added to a chosen group, and a name the group has is refused."""
+    [asked] = await chat.press("cat_catnew")
+    [name] = await chat.press(f"cat_catgroup_{seeded[FOOD]}")
+    added, listed = await chat.send("Snacks")
+    again = await _new_category(chat, seeded[FOOD], "Snacks")
+    # The refusal keeps the question open: another name is taken straight away.
+    other = await chat.send("Galletas")
+
+    assert asked.rule_id == "CA-191"
+    assert [b.id for b in asked.buttons] == [f"cat_catgroup_{seeded[g]}" for g in (FOOD, PACKING)]
+    assert name.rule_id == "CA-131"
+    assert added.rule_id == "CA-192"
+    assert f"Snacks creada en {FOOD}." in added.text
+    assert "Snacks (0)" in listed.text
+    assert _rules(again) == ["CA-193"]
+    assert f"Ya existe Snacks en {FOOD}." in again[0].text
+    assert _rules(other) == ["CA-192", "CA-190"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_is_renamed_moved_and_hidden(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C16: renaming, moving and hiding a category change where it is listed."""
+    await _new_category(chat, seeded[FOOD], "Snacks")
+    snacks = await _category_id(db_pool, "Snacks")
+
+    [ask_name] = await _pick(chat, "rename", snacks)
+    renamed, after_rename = await chat.send("Piqueos")
+    [ask_group] = await _pick(chat, "move", snacks)
+    moved, after_move = await chat.press(f"cat_catgroup_{seeded[PACKING]}")
+    hidden, after_hide = await _pick(chat, "hide", snacks)
+    toggles = await _supplier_toggles(chat)
+
+    assert (ask_name.rule_id, ask_group.rule_id) == ("CA-171", "CA-191")
+    assert _rules(Replies([renamed, moved, hidden])) == ["CA-121"] * 3
+    assert "Panetones y dulces (0), Piqueos (0)" in after_rename.text
+    assert await _renames(db_pool) == 1
+    assert f"{PACKING}: Embalaje (0), Piqueos (0)" in after_move.text
+    assert "Piqueos" not in after_hide.text
+    assert "Embalaje" in toggles
+    assert "Piqueos" not in toggles
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_taken_name_is_refused_on_rename_and_move(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: a rename or a move onto a name the group has writes nothing."""
+    await _new_category(chat, seeded[PACKING], "Bebidas")
+
+    await _pick(chat, "rename", seeded["Panetones y dulces"])
+    renaming = await chat.send("Bebidas")
+    await _pick(chat, "move", seeded["Bebidas"])
+    moving = await chat.press(f"cat_catgroup_{seeded[PACKING]}")
+    [listed] = await chat.press("cat_categories")
+
+    assert _rules(renaming) == ["CA-193"]
+    assert _rules(moving) == ["CA-193"]
+    assert f"Ya existe Bebidas en {PACKING}." in moving[0].text
+    assert f"{FOOD}: Bebidas (2), Panetones y dulces (0)" in listed.text
+    assert await _renames(db_pool) == 0
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_expenses_group_is_not_offered_to_suppliers(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: an expenses group is listed as such and its categories stay out of the supplier's."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO catalog_groups (name, purpose) VALUES (%s, 'expenses') RETURNING id", (EXPENSES,)
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        await parties.add_category(conn, row[0], "Útiles", actor=OWNER, now=NOW)
+
+    [listed] = await chat.press("cat_categories")
+    toggles = await _supplier_toggles(chat)
+
+    assert f"{EXPENSES} (solo Gastos): Útiles" in listed.text
+    assert "Útiles" not in toggles
+    assert "Embalaje" in toggles
