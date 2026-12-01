@@ -612,6 +612,17 @@ def test_mail_send_enabled_in_production_loads(tmp_path: Path) -> None:
     assert load_config(path).mail.send_enabled is True
 
 
+def test_sunat_fake_data_in_production_fails(tmp_path: Path) -> None:
+    """R-S4: the fake's documents must never be filed as real, so production refuses fake_data."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["env"] = "production"
+    document["sunat"]["fake_data"] = "sunat_fake.yaml"
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    with pytest.raises(ValidationError, match="fake_data"):
+        load_config(path)
+
+
 def test_inbox_rule_without_owner_work_address_fails_naming_flow(tmp_path: Path) -> None:
     """R-7.7: inbox_rule needs the owner's work mailbox, so a flow listing it without one fails."""
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))

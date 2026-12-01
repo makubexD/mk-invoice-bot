@@ -6,10 +6,11 @@ or ``events``.
 """
 
 import json
-from collections.abc import Callable
+import logging
 from datetime import datetime
 from typing import Any
 
+import psycopg
 from psycopg import AsyncConnection
 
 from invoicebot.store import kv
@@ -19,10 +20,15 @@ from invoicebot.sunat.port import DocKey, Fetched, SunatPort, Taxpayer
 #: The ``kv`` key that holds the latest Perunio credit count (R-S7).
 CREDITS_KEY = "perunio.credits_left"
 
+logger = logging.getLogger(__name__)
 
-async def record_credits(conn: AsyncConnection[Any], remaining: int, now: datetime) -> None:
-    """Store the remaining Perunio credits and when they were read (R-S7). Does not commit."""
-    value = json.dumps({"credits": remaining, "at": now.isoformat()})
+
+async def record_credits(conn: AsyncConnection[Any], remaining: int) -> None:
+    """Store the remaining Perunio credits, stamped by the database clock (R-S7). Does not commit."""
+    cursor = await conn.execute("SELECT now()")
+    row = await cursor.fetchone()
+    assert row is not None  # noqa: S101  SELECT now() always returns one row
+    value = json.dumps({"credits": remaining, "at": row[0].isoformat()})
     await kv.put(conn, CREDITS_KEY, value, ttl=None)
 
 
@@ -38,18 +44,26 @@ async def credits_left(conn: AsyncConnection[Any]) -> tuple[int, datetime] | Non
 class RecordingPort:
     """A SunatPort that records Perunio's remaining credits after each successful download."""
 
-    def __init__(self, inner: SunatPort, pool: Pool, now: Callable[[], datetime]) -> None:
+    def __init__(self, inner: SunatPort, pool: Pool) -> None:
         self._inner = inner
         self._pool = pool
-        self._now = now
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
         """Fetch through the inner port, then record its credits when it reports them."""
         fetched = await self._inner.fetch_document(key, kinds)
         if fetched.credits_left is not None:
-            async with self._pool.connection() as conn, conn.transaction():
-                await record_credits(conn, fetched.credits_left, self._now())
+            await self._record(fetched.credits_left)
         return fetched
+
+    async def _record(self, remaining: int) -> None:
+        """Record the credits, never losing a download that is already paid for."""
+        try:
+            async with self._pool.connection() as conn, conn.transaction():
+                await record_credits(conn, remaining)
+        except psycopg.Error as err:
+            # shortcut: the reading is lost until the next download. Raising would retry the job
+            # and spend another credit for the same document.
+            logger.warning("perunio credits not recorded: %s", type(err).__name__)
 
     async def lookup_ruc(self, ruc: str) -> Taxpayer:
         """Pass the lookup straight through to the inner port."""

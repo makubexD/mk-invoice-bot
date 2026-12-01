@@ -28,7 +28,7 @@ def _config(port: str, fake_data: Path | None) -> Config:
 
 def _build(cfg: Config) -> Any:
     """Build the port with a dummy pool: these tests never reach a credit write."""
-    return build_port(cfg, SecretStore({}), cast(Pool, object()), lambda: cast(Any, None))
+    return build_port(cfg, SecretStore({}), cast(Pool, object()))
 
 
 async def test_fake_port_answers_from_its_data_file() -> None:

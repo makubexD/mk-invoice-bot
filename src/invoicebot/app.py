@@ -436,7 +436,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                         _sol_fetcher(cfg, directory, store, prefixes),
                         prefixes,
                         PoolLearnedPortals(pool),
-                        build_port(cfg, store, pool, lambda: datetime.now(UTC)),
+                        build_port(cfg, store, pool),
                     ),
                 ),
                 settings.data_dir,
@@ -1298,7 +1298,9 @@ def _fetcher_builders(
         QR_URL_FETCHER: lambda _name, _flow: qr_url,
         EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(name, flow, settings, cfg, inbox),
         SUNAT_SOL: lambda _name, _flow: shared.sol,
-        PERUNIO_FETCHER: lambda _name, flow: PerunioFetcher(shared.port, _kinds(flow)),
+        PERUNIO_FETCHER: lambda _name, flow: PerunioFetcher(
+            shared.port, _kinds(flow), cfg.limits.media.max_bytes
+        ),
     }
 
 

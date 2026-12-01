@@ -106,9 +106,7 @@ def _document(raw: object) -> tuple[str, dict[str, bytes]]:
     """Build one ``(key text, files by kind)`` pair from its YAML entry."""
     entry = _entry(raw, "document")
     key = _canonical_key(_text(entry, "key"))
-    unknown = set(entry) - {"key", *FILE_KINDS}
-    if unknown:
-        raise ValueError(f"unknown document kind {sorted(unknown)[0]!r}")
+    _reject_unknown(entry, frozenset({"key", *FILE_KINDS}))
     files = {kind: _text(entry, kind).encode() for kind in FILE_KINDS if kind in entry}
     return key, files
 

@@ -43,7 +43,7 @@ perunio_api_key=SecretStr(key), timeout_seconds=timeout_seconds)`. Calls map the
    `kinds` becomes `frozenset(FileKind(k) for k in kinds)`, after a kind outside the port's `FILE_KINDS` raises
    `SunatInvalid` (the `SunatPort` docstring's contract).
 2. `factory.py`: `port: mk_sunat` → `RecordingPort(MkSunatPort(store.scoped(ADAPTER, set(SECRETS)),
-cfg.sunat.timeout_seconds), pool, now)`; `SunatConfigError` goes away. `.importlinter`: drop
+cfg.sunat.timeout_seconds), pool)`; `SunatConfigError` goes away. `.importlinter`: drop
    `unmatched_ignore_imports_alerting = none` from `mk-sunat-one-door`.
 3. Test cases, with `mk_sunat.fetch_document` and `mk_sunat.lookup_ruc` monkeypatched to return or raise the
    library's own types (no HTTP shape needed, no network):

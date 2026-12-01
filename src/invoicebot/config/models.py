@@ -1028,6 +1028,13 @@ class Config(BaseModel):
         return self
 
     @model_validator(mode="after")
+    def _fake_sunat_data_needs_development(self) -> Self:
+        """R-S4: the fake's documents would be filed as real ones, so production refuses its data."""
+        if self.sunat.fake_data is not None and self.env == "production":
+            raise ValueError("sunat.fake_data requires env: development")
+        return self
+
+    @model_validator(mode="after")
     def _one_console_channel_at_most(self) -> Self:
         """D165: one console channel is enough to rehearse as one profile."""
         if len(_console_channels(self.channels)) > 1:

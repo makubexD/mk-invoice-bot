@@ -41,10 +41,15 @@ tuple[Establishment, ...], source: str, fetched_at: datetime)`.
 - `doc_key_text(key) -> str`: `"<ruc>-<tipo>-<serie>-<numero>"` (numero without zeros), in `port.py`, Step 1; the
   fake's table and its failure targets use it.
 - `FakeSunat`: in `invoicebot/sunat/fake.py`, Step 2.
-- `RecordingPort(inner: SunatPort, pool, now: Callable[[], datetime])` and `credits_left(conn) ->
+- `RecordingPort(inner: SunatPort, pool)` and `credits_left(conn) ->
 tuple[int, datetime] | None`: in `invoicebot/sunat/credits.py`, Step 5.
-- `build_port(cfg: Config, store: SecretStore, pool, now) -> SunatPort`: in `invoicebot/sunat/factory.py`, Step 7,
+- `build_port(cfg: Config, store: SecretStore, pool) -> SunatPort`: in `invoicebot/sunat/factory.py`, Step 7,
   always returning a `RecordingPort`.
+
+Changed by the finish review, over the step texts below: the fetcher checks every file (size, PDF type, XML match,
+R-5.6), names it from the key and hashes it itself; credit times come from the database clock, so `RecordingPort` and
+`build_port` take no `now`; a failed credit write is logged and the download is kept; `sunat.fake_data` is refused
+under `env: production`.
 
 ## Step 1: Port types, errors and protocol `[worker]`
 

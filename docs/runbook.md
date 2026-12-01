@@ -536,6 +536,9 @@ The ERP modules sit in front of capture; capture works the same with every modul
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses
 Perunio credits.
 
+**Not usable yet:** do not follow steps 1–3 until the adapter (`docs/plan-erp-sunat-adapter.md`) is merged. On
+this build `port: mk_sunat` stops the app at startup with `SunatConfigError`.
+
 1. **Store the API key (§5).** Put the key in the age store as `perunio_api_key`. Only the Perunio adapter can read
    it (scope `perunio`). Never paste it into a chat, the repo or a shell variable.
 2. **Turn on the real port.** In the live config, under `sunat:`, set `port: mk_sunat`. With `port: fake`, the
