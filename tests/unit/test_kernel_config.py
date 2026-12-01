@@ -48,6 +48,20 @@ def test_zero_timeout_is_invalid(tmp_path: Path) -> None:
         load_erp_config(tmp_path)
 
 
+def test_bot_username_is_read(tmp_path: Path) -> None:
+    """E-D012: telegram_bot_username names the bot invite links point to."""
+    (tmp_path / "erp.yaml").write_text("telegram_bot_username: demo_invoice_bot\n")
+    assert load_erp_config(tmp_path).telegram_bot_username == "demo_invoice_bot"
+
+
+@pytest.mark.parametrize("username", ["abcd", "a" * 33, "bad-name", "@demo_bot"])
+def test_bad_bot_username_is_invalid(tmp_path: Path, username: str) -> None:
+    """E-D012: a bot username outside 5 to 32 letters, digits or underscores fails validation."""
+    (tmp_path / "erp.yaml").write_text(f'telegram_bot_username: "{username}"\n')
+    with pytest.raises(ValidationError, match="telegram_bot_username"):
+        load_erp_config(tmp_path)
+
+
 def test_unknown_key_is_invalid(tmp_path: Path) -> None:
     """R-K17: an unknown key fails validation."""
     (tmp_path / "erp.yaml").write_text("bogus: 1\n")
