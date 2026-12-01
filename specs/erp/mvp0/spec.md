@@ -16,8 +16,8 @@ capture behaves. It also gives the admin one working area: `/admin`, with people
 
 Out of scope. Each item moves to the first MVP that calls it, because the repo forbids a hook without a caller:
 
-- Module job handlers, daily tasks, background tasks and routes, with generic jobs and their polling loop: E2
-  (fetch by key).
+- Module daily tasks: E3a (the supplier recheck, MVP 2a R-C21). Module job handlers, background tasks and routes,
+  with generic jobs and their polling loop: their first caller (MVP 1 E-D016; fetch by key uses invoice jobs).
 - Approvals: E5 or E6, whichever issues first.
 - Admin notifications and the 08:00 summary: E5.
 - The "attach here or is it an invoice?" question: the first module whose step asks for a file.

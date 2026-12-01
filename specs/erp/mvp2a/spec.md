@@ -1,0 +1,107 @@
+# Spec: ERP MVP 2a · Catalog
+
+Roadmap: `docs/plan-erp.md`, phase E3. Platform plan: §4 row "2a Catalog", owner rounds 7–11 and 16. Mock-ups:
+"Catalog and SUNAT lookups, screen by screen", part A (owner round 16, 2026-11-30), and the platform chat page,
+sections 4b, 13 and 14. Discovery: private note a8 (catalog draft, sanitization rules), a9 (units), ab (branches).
+
+The catalog is the shared record of suppliers, customers, categories, products, units and prices. Quotations (E5),
+shipments (E6) and expenses (E4) read it; E3 builds it, its admin screens, its rules and the first load.
+
+## 1. Scope
+
+| Phase | In scope | Waits for |
+| --- | --- | --- |
+| E3a `erp-catalog` | Module `catalog`: tables, the description normaliser and matcher, suppliers (RUC lookup, branches, contacts), customers, categories, products and units, aliases, merge, hide, append-only prices, doubts and their review, the Admin → Catálogo screens, the `api` E5 will call, the daily recheck of unverified suppliers | E1b merged; RUC lookup through the E2 fake until E2a is merged |
+| E3b `erp-catalog-load` | The one-time first load: a CLI command that reads the company Drive and builds suppliers, products, aliases and prices through E3a's own functions, then reports to the admin | E3a merged; a spike on the Drive sources first (step 1 of its plan) |
+
+Out of scope:
+
+- The Compras and Ventas entry rows "Catálogo" and product creation inside a request: E5 calls `catalog.api` (R-C20).
+- Expense-only vendors and the "Gastos" category group: E4.
+- Registering a new anexo in SOL (guided checklist): E6, where the loading place is picked.
+- The small admin web page: only if the chat review of doubts proves awkward (more than 50 open after E3b).
+- Per-customer Incoterm defaults (EXW on quotations, FOB on invoices stay global settings).
+
+## 2. Requirements
+
+| ID | Requirement |
+| --- | --- |
+| R-C1 | Module `invoicebot.modules.catalog`, area `admin`, button prefix `cat_`, texts `CA-`. It has no Menú command of its own; Admin opens it (R-C3). Tables start with `catalog_`. |
+| R-C2 | The import contract deferred by R-K3 lands here: a module imports only `kernel` and other modules' `api`. `admin` imports `catalog.api` to open the catalog; nothing imports `catalog` internals. |
+| R-C3 | Admin's screen becomes a list: "Personas", "Permisos", "Catálogo", "Salir" (R-K16: more than 3 options is a list). "Catálogo" shows CA-001 with counts and the list "Proveedores", "Clientes", "Productos", "Categorías", "Revisar dudas ({n})", "Volver". |
+| R-C4 | Every list shows at most 9 rows plus "Más". Typing part of a name searches; a search matches short names, legal names, RUCs and product aliases, accent- and case-insensitive. |
+| R-C5 | New supplier: the person sends a RUC or forwards an email. From a forwarded email the bot takes the 11-digit numbers with a valid check digit; one → used, several → a list, none → CA-004. The RUC is checked (length, check digit) before any lookup (CA-003). |
+| R-C6 | Supplier lookup: `SunatPort.lookup_ruc` first (legal name, estado, condición, address); if it raises `SunatUnavailable`, the local padrón table (name, estado, condición); if neither knows it, the person types a short name and the supplier is saved `unverified` (CA-007). `SunatNotFound` from the port with no padrón row → CA-005, nothing saved. A RUC already in the catalog opens its card (CA-006). |
+| R-C7 | Estado other than ACTIVO, or condición other than HABIDO, shows CA-008 with "Guardar igual" and "No guardar"; saved suppliers carry the mark and every card and supplier list shows "⚠ {condición}". It never blocks. |
+| R-C8 | A supplier has: RUC, legal name, short name, SUNAT estado, condición and check time, address, verification state (`verified`, `unverified`), one or more categories, quote email, currency (default PEN), usual terms (text), optional bank account (bank, account, currency), contacts, branches, hidden time. |
+| R-C9 | Contact: name, role (Ventas, Despacho, or typed), email, phone; any but the name may be empty. Branch: name, address, services (Carga de contenedor, Paletizado, Almacenaje), anexo code or none. Adding a branch lists the company's own anexos from `lookup_ruc(company RUC)`; "No está registrado aún" saves it without anexo. |
+| R-C10 | Customer: name, country (from a fixed list plus "Otro"), tax id (optional), address, currency (USD, EUR, PEN), one or more emails, and representatives: people from `k_people` linked to the customer. No SUNAT lookup. |
+| R-C11 | Category: two levels, group then category. Groups carry a purpose: `catalog` (shown when choosing suppliers) or `expenses` (E4). A supplier has one or more categories; a product has exactly one. The admin creates, renames, moves and hides categories. |
+| R-C12 | Product: name (description with presentation), category, purchase unit, export unit, factor (positive integer, default 1, asked only when the units differ), aliases, hidden time. No code is ever shown; the id stays internal. |
+| R-C13 | Normaliser (a8 §3.1 and §6): upper-case, strip accents and punctuation variants, unify units (`LT`, `LTS` → `L`; `GR`, `GRS` → `G`; `ML` under 20 → `L`), separate pack (`X6`, `CJ X 6`) and size, drop filler words from a dictionary (`GASEOSA`, `UN`). Output: a merge key and its parts (brand-item tokens, size, pack). The dictionary is a data file the admin's answers extend. |
+| R-C14 | Matcher, run on every new description (typed, from the first load, later from invoices and quotes): exact key → alias, no question; same brand-item, size and pack with similarity ≥ 0.9 → alias, logged; size or pack differs → never merged, new product plus a doubt; similarity 0.7–0.9 → a doubt; below 0.7 → new product. A doubt never blocks: until answered the two stay separate. |
+| R-C15 | Doubt review (CA-020): one doubt at a time, surest first, with "Sí, unir", "Son distintos", "Saltar". "Sí, unir" merges; "Son distintos" records the pair so it never asks again; "Saltar" leaves it open. "Más tarde" ends the review with CA-022. |
+| R-C16 | Merge: the kept product takes the other's aliases and prices; the other gets `merged_into` and disappears from lists; history stays readable through it. Rename keeps the old name as an alias. Hide removes from lists and searches, keeps history; "Ocultos" lists hidden records with "Mostrar". |
+| R-C17 | Prices are append-only: product, supplier, amount, currency, unit (the purchase unit), date, IGV included (default false), source (`quotation`, `invoice`, `typed`, `first_load`) with its reference, who and when. A correction is a new row pointing at the one it corrects; the old row shows struck through. The database role has no UPDATE or DELETE on the prices table. |
+| R-C18 | Rights (owner, round 16): the admin does everything. Compras: add suppliers, contacts, branches, products and prices; edit suppliers and products. Ventas: add and edit customers; add products. Only the admin merges, hides, manages categories and answers doubts. `catalog.api` checks rights from the caller's areas, so E5 inherits them. |
+| R-C19 | Every change writes an audit row (R-K13) with the record and the fields changed. |
+| R-C20 | `catalog.api` (for E5 and E6), only what E3's own screens also use: `search`, `get_supplier`, `get_customer`, `get_product`, `suppliers_for_product`, `latest_prices`, `create_product`, `add_price`, `open_catalog`. Each takes the caller's areas for R-C18. |
+| R-C21 | A daily task rechecks `unverified` suppliers through the port; a success fills the SUNAT fields and sends CA-009 to the admin. This adds the kernel's module daily-task hook (deferred from MVP 0), with this task as its first caller. |
+| R-C22 | Channel parity (R-K16): every flow above runs in tests on Telegram and WhatsApp payloads; titles at most 20 characters, lists at most 10 rows. |
+| R-C23 | First load (E3b): `invoicebot catalog-load --drive <root id> [--dry-run]` reads the sources the E3b spike confirms (expected: supplier invoice XMLs under Facturas, the Gastos sheet, proforma spreadsheets under Exportaciones). Every supplier goes through R-C6, every description through R-C13–R-C14, every price is stored with source `first_load` and its file. `--dry-run` writes nothing and prints the counts. A source it cannot read is counted and named in the report, never fatal. Running it twice adds nothing new. |
+| R-C24 | After the load, the admin gets CA-030 with the counts and "Revisar dudas", "Ver resumen", "Más tarde". |
+
+## 3. Data (migration after E1b's 0024, expand-only)
+
+| Table | Columns |
+| --- | --- |
+| `catalog_parties` | `id`, `kind` (`supplier`, `customer`), `short_name`, `legal_name`, `ruc` (unique when not null), `country`, `tax_id`, `address`, `currency`, `terms`, `quote_email`, `bank` (jsonb, nullable), `sunat_estado`, `sunat_condicion`, `sunat_checked_at`, `verification` (`verified`, `unverified`), `created_by`, `created_at`, `hidden_at` |
+| `catalog_groups` | `id`, `name` (unique), `purpose` (`catalog`, `expenses`), `hidden_at` |
+| `catalog_categories` | `id`, `group_id`, `name` (unique within the group), `hidden_at` |
+| `catalog_party_categories` | `party_id`, `category_id` (primary key both) |
+| `catalog_contacts` | `id`, `party_id`, `name`, `role`, `email`, `phone`, `hidden_at` |
+| `catalog_branches` | `id`, `party_id`, `name`, `address`, `anexo_code` (4 digits, nullable), `services` (text array), `hidden_at` |
+| `catalog_customer_reps` | `party_id`, `profile_id` (primary key both) |
+| `catalog_products` | `id`, `name`, `category_id`, `purchase_unit`, `export_unit`, `factor`, `merged_into` (nullable), `created_by`, `created_at`, `hidden_at` |
+| `catalog_aliases` | `id`, `product_id`, `raw`, `merge_key`, `source`, `party_id` (nullable), `created_at`; unique (`merge_key`, `product_id`) |
+| `catalog_prices` | `id`, `product_id`, `party_id`, `amount` (numeric 12,4), `currency`, `unit`, `priced_on`, `includes_igv`, `source`, `source_ref`, `corrects_id` (nullable), `created_by`, `created_at` |
+| `catalog_doubts` | `id`, `product_a`, `product_b`, `score`, `reason`, `state` (`open`, `merged`, `distinct`), `answered_by`, `answered_at`; unique pair |
+
+## 4. Texts
+
+| Id | Text |
+| --- | --- |
+| CA-001 | Proveedores: {suppliers} · Clientes: {customers} · Productos: {products} · Dudas por revisar: {doubts} |
+| CA-002 | Envíame su RUC, o reenvíame un correo suyo (saco el RUC de la firma o de su factura). |
+| CA-003 | Ese RUC no es válido ({reason}). Envíamelo de nuevo. |
+| CA-004 | No encontré un RUC en ese correo. Envíamelo escrito. |
+| CA-005 | SUNAT no tiene el RUC {ruc}. Revísalo y envíamelo de nuevo. |
+| CA-006 | Ese RUC ya es {short_name} (desde {since}). Te muestro su ficha. |
+| CA-007 | ⏳ SUNAT no responde ahora. ¿Cómo se llama? Lo guardo como "sin verificar" y reviso el RUC solo cuando SUNAT vuelva. |
+| CA-008 | ⚠ {legal_name}\nSUNAT: {estado}, {condicion}. Sus facturas pueden no dar crédito fiscal. |
+| CA-009 | ✅ Verificado más tarde: {legal_name}, {estado}, {condicion}. |
+| CA-010 | {legal_name}\nSUNAT: {estado}, {condicion} · {address}\n¿Con qué nombre corto lo llamamos? |
+| CA-011 | Guardado en {categories}. Falta: {missing}. |
+| CA-012 | Deja de salir en las listas. Su historial ({history}) se queda. ¿Oculto? |
+| CA-013 | No tengo "{text}". ¿Lo creo? |
+| CA-014 | Creado en {category}. Compra: {purchase_unit} · Exporta: {export_unit}. |
+| CA-015 | Queda "{kept}". El otro nombre pasa a alias y sus {prices} precios se suman al historial. ¿Unir? |
+| CA-016 | Guardado: {supplier} · {amount} · {month} · {source}. |
+| CA-020 | ¿Son el mismo producto?\nA · "{a}" ({a_source})\nB · "{b}" ({b_source}) |
+| CA-021 | Unidos como "{kept}". Los dos nombres quedan como alias; la próxima vez lo reconozco solo. |
+| CA-022 | Respondiste {done} de {total}. Las otras {left} siguen como productos aparte y están en Catálogo → Revisar dudas. |
+| CA-030 | Terminé de leer tu Drive ({period}):\n· {suppliers} proveedores, {verified} verificados en SUNAT\n· {descriptions} descripciones → {products} productos\n· {prices} precios con su origen\n· {doubts} dudas: ¿son el mismo producto?\n· {skipped} archivos que no pude leer |
+
+Field prompts, button labels and card layouts are the mock-up page's, part A; the plan's inline copy steps take them
+from there.
+
+## 5. Decisions
+
+| Id | Decision |
+| --- | --- |
+| E-D021 | One parties table for suppliers and customers (the platform plan's "shared parties"); expense-only vendors join it in E4 with their own kind. |
+| E-D022 | Supplier lookup is port first, then the local padrón. The port gives the address and anexos; the padrón answers offline and costs nothing, so a SUNAT outage still verifies most suppliers. |
+| E-D023 | Compras and Ventas reach the catalog in E5, through `catalog.api`, inside their own menus. E3 ships the admin screens and the api with its rights, so E5 adds rows, not rules. |
+| E-D024 | The first load is a CLI command run on the server, not a chat flow: it reads many files once and must be repeatable and dry-runnable. Only its doubts come to the chat. |
+| E-D025 | The matcher thresholds (0.9 and 0.7) and the dictionary are settings, so the admin's answers and later tuning need no code change. |
+| E-D026 | Prices are append-only by database grant, not by convention, so history cannot be lost by a bug. |
