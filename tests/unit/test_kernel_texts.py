@@ -46,5 +46,12 @@ def test_spec_rows_kernel_matches_catalog() -> None:
 
 
 def test_admin_catalog_matches_the_spec_table() -> None:
-    """R-K5 the admin catalog holds AD-001 to AD-007 exactly as spec section 4 words them."""
+    """R-K5: the admin catalog holds every AD- text exactly as the spec words it."""
     assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "AD-") == dict(ADMIN_CATALOG.entries)
+
+
+def test_spec_rows_reads_backslash_n_as_a_line_break(tmp_path: Path) -> None:
+    """R-K5: a spec table cell writes a line break as \\n, and the catalog holds a real one."""
+    spec = tmp_path / "spec.md"
+    spec.write_text("| AD-1 | Uno:\\n{link} |\n", encoding="utf-8")
+    assert spec_rows(spec, "AD-") == {"AD-1": "Uno:\n{link}"}

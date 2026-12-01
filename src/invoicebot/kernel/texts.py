@@ -37,10 +37,13 @@ def merge(catalogs: Iterable[Catalog]) -> dict[str, str]:
 
 
 def spec_rows(path: Path, prefix: str) -> dict[str, str]:
-    """Read the ``| <prefix>... | text |`` table rows of a spec file as id to text."""
+    """Read the ``| <prefix>... | text |`` table rows of a spec file as id to text.
+
+    A table cell cannot hold a line break, so the spec writes one as ``\\n``.
+    """
     rows: dict[str, str] = {}
     for line in path.read_text(encoding="utf-8").splitlines():
         if line.startswith(f"| {prefix}"):
             cells = [cell.strip() for cell in line.strip().strip("|").split("|")]
-            rows[cells[0]] = cells[1]
+            rows[cells[0]] = cells[1].replace("\\n", "\n")
     return rows

@@ -9,5 +9,8 @@ KERNEL = Catalog(
         "K-002": "No tienes acceso a {area}.",
         "K-003": "Este enlace ya no sirve. Pide uno nuevo al administrador.",
         "K-004": "Saliste de {area}.",
+        "K-005": "Aquí puedes usar: {commands}.",
+        "K-006": "Aún no tienes áreas. Pide acceso al administrador.",
+        "K-007": "Hola, {name}. Ya puedes usar el bot: {commands}.",
     },
 )
