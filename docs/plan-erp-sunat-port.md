@@ -200,7 +200,7 @@ Files: `src/invoicebot/sunat/factory.py` (new), `src/invoicebot/app.py`, `tests/
 
 1. `build_port(cfg, store, pool, now)`: `port: fake` → `RecordingPort(FakeSunat.from_yaml(cfg.sunat.fake_data) or an
    empty FakeSunat when None, pool, now)`; `port: mk_sunat` → raises `SunatConfigError("sunat.port mk_sunat needs
-   the adapter (E2a Step 10)")` for now. `SunatConfigError(Exception)` lives in `factory.py`.
+   the adapter (E2a Step 11)")` for now. `SunatConfigError(Exception)` lives in `factory.py`.
 2. `app.py`: add a `port: SunatPort` parameter to `_fetch_registries` and `_fetcher_builders`; in `_runtime`, where
    `pool` and the secret store exist, build `build_port(cfg, store, pool, lambda: datetime.now(UTC))` once and pass it
    to the `_fetch_registries` call. In `_fetcher_builders` add
@@ -233,22 +233,54 @@ Files: `config/example.yaml`, `docs/runbook.md`.
 
 Test: `uv run pytest -q tests/unit/test_docs.py tests/unit/test_config_models.py`
 
-## Step 9: The `mk_sunat` dependency and its import contract `[worker]`
+## Step 9: FakeSunat review fixes from the coordinator `[worker]`
+
+Files: `src/invoicebot/sunat/fake.py`, `tests/unit/test_sunat_fake.py`, `tests/unit/test_sunat_port.py`.
+
+The coordinator's review of PR #99. E3a builds on `FakeSunat` as merged, so its public surface (constructor,
+`from_yaml`, `fail`, `clear`, `calls`) does not change.
+
+1. `_taxpayer` and `_establishment` reject a field they don't know, as `_document` does (`ValueError` naming the
+   field). A typo such as `establishment:` no longer loads a taxpayer with no establishments.
+2. `from_yaml` prefixes every entry error with `taxpayers[<i>]: ` or `documents[<i>]: ` (0-based), and rejects a
+   duplicate RUC or document key: `taxpayers[1]: duplicate ruc '20000000001'`, `documents[1]: duplicate key '…'`.
+3. `fetch_document` with credits at 0 raises `SunatBlocked("quota")` (how the adapter maps Perunio's
+   `QuotaExhausted`) and spends nothing, so `credits_left` never goes below 0. Order of checks: fail target, unknown
+   kind, quota, unknown document or kind.
+4. `fail`: re-raising the stored error no longer grows its traceback: raise `error.with_traceback(None)`. Not
+   `copy.copy`: `SunatUnavailable` and `SunatBlocked` rebuild from `args` (their message), so a copy gets a wrong
+   message.
+5. Test cases:
+   - a taxpayer with `establishment:` (typo) → `ValueError` naming the path and `'establishment'`; an establishment
+     with an unknown field → `ValueError`;
+   - two taxpayers with the same RUC → `ValueError` matching `taxpayers[1]: duplicate ruc`; two documents with the
+     same key → `documents[1]: duplicate key`;
+   - a document without `key` → the message holds `documents[0]`;
+   - `FakeSunat({}, {KEY_TEXT: {"pdf": b"x"}}, 1)`: the first fetch → `credits_left == 0`; the second →
+     `SunatBlocked` with `kind == "quota"`;
+   - `fail(RUC, SunatUnavailable(60))` and two lookups: both raise with `retry_after == 60`, and the second
+     traceback has no more frames than the first;
+   - in `test_sunat_port.py` (R-S1): `port.py`, parsed with `ast`, imports only modules in
+     `sys.stdlib_module_names`.
+
+Test: `uv run pytest -q tests/unit/test_sunat_fake.py tests/unit/test_sunat_port.py`
+
+## Step 10: The `mk_sunat` dependency and its import contract `[worker]`
 
 Prerequisite (S1): `mk-sunat-api` has a pinned release tag that `uv add` can install. If it has none, stop the lane
-here and tell the coordinator; Steps 1–8 stand on their own.
+here and tell the coordinator; Steps 1–9 stand on their own.
 
 Files: `pyproject.toml`, `uv.lock`, `.importlinter`.
 
 1. `uv add "mk-sunat-api @ git+https://github.com/makubexD/mk-sunat-api@<tag>"`.
 2. `.importlinter` gains contract `mk-sunat-one-door` (R-S2): type `forbidden`, source `invoicebot`, forbidden
    `mk_sunat`, `ignore_imports = invoicebot.sunat.mk_adapter -> mk_sunat`, and
-   `unmatched_ignore_imports_alerting = none` until Step 10 adds the module.
+   `unmatched_ignore_imports_alerting = none` until Step 11 adds the module.
 3. Cases: `uv run python -c "import mk_sunat"` succeeds; `uv run lint-imports` passes with the new contract listed.
 
 Test: `uv run python -c "import mk_sunat" && uv run lint-imports`
 
-## Step 10: The `mk_sunat` adapter `[worker]`
+## Step 11: The `mk_sunat` adapter `[worker]`
 
 Files: `src/invoicebot/sunat/mk_adapter.py` (new), `src/invoicebot/sunat/factory.py`,
 `tests/unit/test_sunat_mk_adapter.py` (new), `tests/unit/test_sunat_factory.py`, `.importlinter`.
