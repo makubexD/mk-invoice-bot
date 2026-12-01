@@ -12,7 +12,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.accuracy import Score, load_expected, score, summarize
 from invoicebot.extract.fields import reading_from_json
-from invoicebot.pipeline.extract import helper_argv
+from invoicebot.pipeline.extract import extract_helper_env, helper_argv
 
 ROOT = Path(__file__).resolve().parents[2]
 GOLDEN = ROOT / "tests" / "golden"
@@ -31,6 +31,7 @@ def _score_pair(expected_path: Path, cfg: Config) -> Score:
         capture_output=True,
         check=True,
         timeout=cfg.extraction.helper_timeout_s,
+        env=extract_helper_env(cfg.limits.media),  # the pipeline's env: one Tesseract thread
     )
     payload = json.loads(completed.stdout)
     reading = None if payload["reading"] is None else reading_from_json(payload["reading"])
