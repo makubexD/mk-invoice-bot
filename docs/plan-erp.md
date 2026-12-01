@@ -8,7 +8,8 @@ file is the execution roadmap: phases, lanes, order and the rules that let lanes
 ## How the work runs (2026-11-30)
 
 - **One coordinator session** (planning folder) writes the specs, contracts and phase plans, opens lanes, reviews
-  every pull request and decides the merge order. It does not write lane code.
+  every lane pull request (after the lane merged it) and sends the findings back to that lane as a fix plan,
+  `docs/plan-erp-<phase>-fixes.md`. It does not write lane code.
 - **One lane = one worktree + one branch + one session.** Worktrees live in `~/WorkspaceMaku/Development/invoice-bot-wt/<lane>`.
   A lane runs `/next docs/plan-erp-<phase>.md`; mechanical steps go to the `mk-exec` worker, reviews to the sigil
   reviewer agents (`py-code-reviewer`, `py-security-auditor`, `py-architecture-reviewer`, `/review-changes`).
@@ -25,10 +26,10 @@ Rules every lane follows:
 | Live bot (port 8080, live database, Telegram webhook, live token) | Never touched. Lanes run tests only; a hands-on run uses a separate test bot. No lane runs `deploy/*.sh` or `compose.live.yml`; deploys are the owner's step after a merge. |
 | Dev Postgres on 5432 | Each lane sets `TEST_DATABASE_URL` to its own database, `erp_<lane>_test`. |
 | Migrations | One linear chain. The later lane re-points its migration to the current head before merge; CI fails on two heads. |
-| Core files (`app.py`, `api/intake_route.py`, `config/models.py`, `pipeline/`, `rules/messages_es.py`) | Changed once, by the MVP 0 seam. After it, a lane adds its own package under `kernel/` or `modules/<name>/` and does not edit core. New dependencies go in a separate small PR from the coordinator. |
-| Plans and specs | The coordinator owns this roadmap, the platform plan and the contracts. A lane edits only its own `docs/plan-erp-<phase>.md` and `specs/erp/<mvp>/`. |
+| Core files (`app.py`, `api/intake_route.py`, `config/models.py`, `pipeline/`, `rules/messages_es.py`) | Changed only by the MVP 0 seam: E1a, and E1b's two named edits (`app.py` hands `ErpWiring` to the channel builders, `config/models.py` reserves `p-<n>` ids). After it, a lane adds its own package under `kernel/` or `modules/<name>/` and does not edit core. New dependencies go in a separate small PR from the coordinator. |
+| Plans and specs | The coordinator owns this roadmap, the platform plan and the contracts. A lane edits only its own `docs/plan-erp-<phase>.md` and `specs/erp/<mvp>/`, and runs the coordinator's `-fixes` plan for its phase. |
 | Real data (Drive, Gmail, SUNAT) | Never sent to the `mk-exec` worker (DeepSeek keeps data). The worker gets specs and synthetic data only; the initial bulk load runs inline in a Claude session. |
-| Merges | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. |
+| Merges | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. A lane merges its own pull request at its plan's finish, after its reviewer agents, when `pr-ready` exits 0; the "Waits for" column below sets the order. |
 
 ## Phases
 
@@ -39,7 +40,7 @@ plan of at most 20 steps. Each ends live with the capture regression suite green
 | --- | --- | --- | --- |
 | E0 `erp-sigil` | coordinator | A lean sigil set chosen by cost (PRs #84, #85): 10 path-scoped Python rules, `py-code-reviewer`, `py-security-auditor`, `py-generate-tests`, `py-add-package`, two hooks; the same set, settings and a CLAUDE.md in `mk-sunat-api` | — |
 | E1a `erp-mvp0-seam` (done 2026-11-30) | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
-| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Next. Plan: `docs/plan-erp-mvp0-people.md` | E1a |
+| E1b `erp-mvp0-people` (done 2026-11-30, PR #93) | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Plan: `docs/plan-erp-mvp0-people.md`; review fixes: `docs/plan-erp-mvp0-people-fixes.md` (lane branch `erp/mvp0-people-fixes`) | E1a |
 | S1 (other repo) | `mk-sunat-api` session | Downloads by key, SIRE registers, RUC and anexo lookup, exchange rate | Runs now |
 | E2a `erp-sunat-port` | `sunat` | MVP 1 (spec `specs/erp/mvp1/spec.md`): the `SunatPort` with its fake (first step, merged alone so E3a can start) and `mk_sunat` adapter, the `perunio` fetcher in capture's chain, credit tracking | E1a; the adapter step waits for a pinned `mk-sunat-api` tag |
 | E2b `erp-sunat-key` | `sunat` | MVP 1: fetch by key in capture, its retries, Perunio admin notices | E2a and the capture branch `feat/t3-fixes` merged (shared capture files) |
