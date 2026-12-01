@@ -259,3 +259,16 @@ def test_own_words_below_a_raised_doubt_band_give_no_doubt() -> None:
     settings = CatalogSettings(alias_threshold=0.97, doubt_threshold=0.95)
 
     assert _match("Galleta Casino Maní 43 g x6", settings=settings) == Match("new", None, 0.9091, ())
+
+
+def test_one_alias_with_own_words_blocks_the_product() -> None:
+    """R-C14 E-D058: a far alias blocks the product even when another alias is a close match (fails safe)."""
+    candidates = (
+        _candidate(2, "Kola Inglesa 2.25 L · caja x6"),
+        _candidate(2, "Kola Rubia 2.25 L · caja x6"),
+    )
+
+    result = _match("Kola Inglés 2.25 L x6", candidates)
+
+    assert result.kind == "new"
+    assert [doubt.product_id for doubt in result.doubts] == [2]
