@@ -89,6 +89,8 @@ PIECES = {
     "history_prices": "{count} precios",
     "no_history": "sin movimientos",
     "hidden_title": "{title} ocultos",
+    "doubt_heading": "Duda {position} de {total}",
+    "alias_source": "{label}, {month}",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -153,6 +155,22 @@ HIDE_CATEGORY = "Ocultar"
 #: Confirms hiding a record (CA-012), and what a hidden one's card offers instead.
 HIDE = "Ocultar"
 SHOW = "Mostrar"
+
+
+#: The rows under a doubt (CA-020).
+SAME_PRODUCT = "Sí, unir"
+DISTINCT_PRODUCTS = "Son distintos"
+SKIP = "Saltar"
+LATER = "Más tarde"
+#: Where a product's first name came from (CA-020), by alias source.
+ALIAS_SOURCES = {
+    "typed": "escrito",
+    "first_load": "carga inicial",
+    "invoice": "factura",
+    "quotation": "cotización",
+    "rename": "nombre anterior",
+    "merge": "unido",
+}
 
 
 ADD_PRICE = "Agregar precio"
@@ -312,6 +330,7 @@ CATALOG = Catalog(
         "CA-194": "¿Cuál?",
         "CA-195": "Oculto. Lo puedes mostrar de nuevo desde {list} → Ocultos.",
         "CA-196": "Visible de nuevo en {list}.",
+        "CA-197": "No quedan dudas por revisar.",
         "CA-198": "Ocultos: {count}.{lines}",
     },
 )
