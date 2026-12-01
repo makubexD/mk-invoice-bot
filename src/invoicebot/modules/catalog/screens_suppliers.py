@@ -41,7 +41,7 @@ _CATEGORY_ROWS: Final = 8
 _RUC_ROWS: Final = 9
 #: With "Más" and "Volver" a page of a supplier's products fills the list's 10 rows.
 _PRODUCT_ROWS: Final = 8
-_QUOTE_EMAIL: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+_EMAIL: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # The longest answer each typed field takes; a longer one is asked again.
 _EMAIL_MAX: Final = 254
 _TERMS_MAX: Final = 200
@@ -345,7 +345,7 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
 
 @screen("supplier")
 async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+    party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
     if party is None:
         await ctx.open("suppliers", msg)
         return
@@ -358,7 +358,7 @@ async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -
     await _supplier_card(ctx, msg, str(record))
 
 
-async def _supplier(ctx: CatalogContext, party_id: int | None) -> parties.Party | None:
+async def supplier_of(ctx: CatalogContext, party_id: int | None) -> parties.Party | None:
     """Return the supplier ``party_id``, or None when it is not one."""
     party = None if party_id is None else await parties.get_party(ctx.conn, party_id)
     return party if party is not None and party.kind == "supplier" else None
@@ -374,13 +374,13 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         "CA-120",
         [*rows, back(ids.button_id("suppliers"))],
         record=party.short_name,
-        flag="" if mark is None else texts_es.FLAG_LINE.format(mark=mark),
+        flag="" if mark is None else texts_es.PIECES["flag_line"].format(mark=mark),
         identity=_identity(party),
         sunat=_sunat_line(ctx, party),
         categories=_listed([c.name for c in await parties.party_categories(ctx.conn, party.id)]),
-        quote_email=clip(party.quote_email or texts_es.EMPTY),
+        quote_email=clip(party.quote_email or texts_es.PIECES["empty"]),
         currency_word=currency_word(party.currency),
-        terms=clip(party.terms or texts_es.EMPTY),
+        terms=clip(party.terms or texts_es.PIECES["empty"]),
         bank=_bank_line(party.bank),
         contacts=await _contacts_line(ctx, party.id),
         branches=await _branches_line(ctx, party.id),
@@ -396,65 +396,65 @@ def _mark(party: parties.Party) -> str | None:
 
 def _identity(party: parties.Party) -> str:
     if party.legal_name is None:
-        return texts_es.BARE_RUC.format(ruc=party.ruc)
-    return texts_es.NAMED_RUC.format(legal_name=clip(party.legal_name), ruc=party.ruc)
+        return texts_es.PIECES["bare_ruc"].format(ruc=party.ruc)
+    return texts_es.PIECES["named_ruc"].format(legal_name=clip(party.legal_name), ruc=party.ruc)
 
 
 def _sunat_line(ctx: CatalogContext, party: parties.Party) -> str:
     """Say what SUNAT answered and when; the padrón's facts alone do not verify a supplier."""
     facts = [value.lower() for value in (party.sunat_estado, party.sunat_condicion) if value]
     if party.verification != "verified":
-        return ", ".join([texts_es.SUNAT_UNVERIFIED, *facts])
-    line = ", ".join(facts) or texts_es.EMPTY
+        return ", ".join([texts_es.PIECES["sunat_unverified"], *facts])
+    line = ", ".join(facts) or texts_es.PIECES["empty"]
     if party.sunat_checked_at is None:
         return line
     checked = day(party.sunat_checked_at.astimezone(ZoneInfo(ctx.timezone)).date())
-    return texts_es.SUNAT_CHECKED.format(facts=line, checked=checked)
+    return texts_es.PIECES["sunat_checked"].format(facts=line, checked=checked)
 
 
 def _listed(names: Sequence[str]) -> str:
-    return clip(", ".join(names)) or texts_es.EMPTY
+    return clip(", ".join(names)) or texts_es.PIECES["empty"]
 
 
 def _bank_line(bank: parties.Bank | None) -> str:
     if bank is None:
-        return texts_es.NO_BANK
-    return texts_es.BANK_LINE.format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
+        return texts_es.PIECES["no_bank"]
+    return texts_es.PIECES["bank_line"].format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
 
 
 async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:
-    return _listed(
-        [
-            contact.name
-            if contact.role is None
-            else texts_es.CONTACT_WITH_ROLE.format(name=contact.name, role=contact.role.lower())
-            for contact in await parties.contacts(ctx.conn, party_id)
-        ]
-    )
+    return _listed([contact_title(contact) for contact in await parties.contacts(ctx.conn, party_id)])
 
 
 async def _branches_line(ctx: CatalogContext, party_id: int) -> str:
-    return _listed(
-        [
-            texts_es.BRANCH_NO_ANEXO.format(name=branch.name)
-            if branch.anexo_code is None
-            else texts_es.BRANCH_WITH_ANEXO.format(name=branch.name, anexo=branch.anexo_code)
-            for branch in await parties.branches(ctx.conn, party_id)
-        ]
-    )
+    return _listed([branch_title(branch) for branch in await parties.branches(ctx.conn, party_id)])
+
+
+def contact_title(contact: parties.Contact) -> str:
+    """Return ``Eva (ventas)``, or the name alone without a role."""
+    if contact.role is None:
+        return contact.name
+    return texts_es.PIECES["contact_with_role"].format(name=contact.name, role=contact.role.lower())
+
+
+def branch_title(branch: parties.Branch) -> str:
+    """Return the branch's name with its anexo code, or saying it has none."""
+    if branch.anexo_code is None:
+        return texts_es.PIECES["branch_no_anexo"].format(name=branch.name)
+    return texts_es.PIECES["branch_with_anexo"].format(name=branch.name, anexo=branch.anexo_code)
 
 
 async def _products_line(ctx: CatalogContext, party_id: int) -> str:
     priced = await prices.supplier_products(ctx.conn, party_id)
     if not priced:
         return "0"
-    return texts_es.LAST_PRICE.format(count=len(priced), month=month(priced[0].priced_on))
+    return texts_es.PIECES["last_price"].format(count=len(priced), month=month(priced[0].priced_on))
 
 
 # --- The card's fields -------------------------------------------------------------------
 
 
-async def _ask(
+async def ask(
     ctx: CatalogContext,
     focus_step: str,
     text_id: str,
@@ -467,13 +467,13 @@ async def _ask(
     await show(ctx, text_id, rows, record=party.short_name)
 
 
-async def _editing(
+async def question_at(
     ctx: CatalogContext, msg: InboundMessage, focus_step: str
 ) -> tuple[parties.Party, dict[str, Any]] | None:
     """Return the supplier and draft of ``focus_step``; else open the list and return None."""
     focus = ctx.focus
     if focus is not None and focus.step == focus_step:
-        party = await _supplier(ctx, focus.state.get("record"))
+        party = await supplier_of(ctx, focus.state.get("record"))
         if party is not None:
             return party, focus.state["draft"]
     await ctx.open("suppliers", msg)
@@ -487,7 +487,7 @@ async def _save_fields(ctx: CatalogContext, party_id: int, fields: dict[str, obj
 
 
 async def _saved(ctx: CatalogContext, party_id: int) -> None:
-    party = await _supplier(ctx, party_id)
+    party = await supplier_of(ctx, party_id)
     if party is None:
         raise LookupError(f"no supplier {party_id} after saving it")
     await show(ctx, "CA-121", record=party.short_name)
@@ -509,11 +509,11 @@ def _asks(name: str, focus_step: str, text_id: str, rows: Sequence[Button] = ())
     """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
 
     async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-        party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+        party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
         if party is None:
             await ctx.open("suppliers", msg)
             return
-        await _ask(ctx, focus_step, text_id, party, rows=rows)
+        await ask(ctx, focus_step, text_id, party, rows=rows)
 
     screen(name)(open_question)
 
@@ -524,41 +524,46 @@ _asks("supterms", "sup_currency", "CA-124", _currency_rows("supcur"))
 _asks("supbank", "sup_bank_name", "CA-126")
 
 
+def email_of(text: str) -> str | None:
+    """Return ``text`` when it looks like one email address, else None."""
+    return text if len(text) <= _EMAIL_MAX and _EMAIL.fullmatch(text) else None
+
+
 @step("sup_edit_name")
 async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    editing = await _editing(ctx, msg, "sup_edit_name")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_edit_name")
+    if asked is None:
         return
-    party, _ = editing
+    party, _ = asked
     if not 1 <= len(text) <= _SHORT_NAME_MAX:
-        await _ask(ctx, "sup_edit_name", "CA-112", party)
+        await ask(ctx, "sup_edit_name", "CA-112", party)
         return
     await _save_fields(ctx, party.id, {"short_name": text})
 
 
 @step("sup_email")
 async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    editing = await _editing(ctx, msg, "sup_email")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_email")
+    if asked is None:
         return
-    party, _ = editing
-    if len(text) > _EMAIL_MAX or _QUOTE_EMAIL.fullmatch(text) is None:
-        await _ask(ctx, "sup_email", "CA-123", party)
+    party, _ = asked
+    if email_of(text) is None:
+        await ask(ctx, "sup_email", "CA-123", party)
         return
     await _save_fields(ctx, party.id, {"quote_email": text.lower()})
 
 
 @screen("supcur")
 async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    editing = await _editing(ctx, msg, "sup_currency")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_currency")
+    if asked is None:
         return
-    party, _ = editing
+    party, _ = asked
     code = _currency_of(arg)
     if code is None:
-        await _ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
+        await ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
         return
-    await _ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
+    await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
 
 
 @step("sup_currency")
@@ -568,12 +573,12 @@ async def _typed_on_currency(ctx: CatalogContext, msg: InboundMessage, _text: st
 
 @step("sup_terms")
 async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    editing = await _editing(ctx, msg, "sup_terms")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_terms")
+    if asked is None:
         return
-    party, draft = editing
+    party, draft = asked
     if not 1 <= len(text) <= _TERMS_MAX:
-        await _ask(ctx, "sup_terms", "CA-125", party, draft)
+        await ask(ctx, "sup_terms", "CA-125", party, draft)
         return
     terms = None if text.lower() == texts_es.NO_ANSWER else text
     await _save_fields(ctx, party.id, {"currency": draft["currency"], "terms": terms})
@@ -581,26 +586,26 @@ async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
 
 @step("sup_bank_name")
 async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    editing = await _editing(ctx, msg, "sup_bank_name")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_bank_name")
+    if asked is None:
         return
-    party, _ = editing
+    party, _ = asked
     if not 1 <= len(text) <= _BANK_NAME_MAX:
-        await _ask(ctx, "sup_bank_name", "CA-126", party)
+        await ask(ctx, "sup_bank_name", "CA-126", party)
         return
-    await _ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
+    await ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
 
 
 @step("sup_bank_account")
 async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    editing = await _editing(ctx, msg, "sup_bank_account")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_bank_account")
+    if asked is None:
         return
-    party, draft = editing
+    party, draft = asked
     if not 1 <= len(text) <= _ACCOUNT_MAX:
-        await _ask(ctx, "sup_bank_account", "CA-127", party, draft)
+        await ask(ctx, "sup_bank_account", "CA-127", party, draft)
         return
-    await _ask(
+    await ask(
         ctx,
         "sup_bank_currency",
         "CA-128",
@@ -612,13 +617,13 @@ async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
 
 @screen("supbankcur")
 async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    editing = await _editing(ctx, msg, "sup_bank_currency")
-    if editing is None:
+    asked = await question_at(ctx, msg, "sup_bank_currency")
+    if asked is None:
         return
-    party, draft = editing
+    party, draft = asked
     code = _currency_of(arg)
     if code is None:
-        await _ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
+        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
         return
     bank = parties.Bank(draft["bank"], draft["account"], code)
     await _save_fields(ctx, party.id, {"bank": bank})
@@ -631,7 +636,7 @@ async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _tex
 
 @screen("supcats")
 async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _supplier(ctx, int(arg) if arg.isdecimal() else None)
+    party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
     if party is None:
         await ctx.open("suppliers", msg)
         return
@@ -663,7 +668,7 @@ async def _save_categories(
 async def _supplier_prices(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     """List the products with a price from the supplier; ``arg`` is ``<id>`` or ``p<page>_<id>``."""
     action, _, number = arg.rpartition("_")
-    party = await _supplier(ctx, int(number) if number.isdecimal() else None)
+    party = await supplier_of(ctx, int(number) if number.isdecimal() else None)
     if party is None:
         await ctx.open("suppliers", msg)
         return

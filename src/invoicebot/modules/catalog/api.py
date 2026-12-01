@@ -18,6 +18,9 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import doubts, ids, parties, prices, products
+from invoicebot.modules.catalog import (
+    screens_contacts as _screens_contacts,  # noqa: F401  registers its screens
+)
 from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
 from invoicebot.modules.catalog import (
     screens_suppliers as _screens_suppliers,  # noqa: F401  registers its screens

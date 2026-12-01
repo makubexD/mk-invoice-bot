@@ -52,21 +52,35 @@ CARD_QUOTE_EMAIL = "Correo cotizaciones"
 CARD_TERMS = "Moneda y términos"
 CARD_BANK = "Cuenta bancaria"
 CARD_HIDE = "Ocultar proveedor"
-#: The pieces of the card's lines (CA-120).
-EMPTY = "—"
-NO_BANK = "— (opcional)"
-FLAG_LINE = "⚠ {mark}\n"
-NAMED_RUC = "{legal_name} · RUC {ruc}"
-BARE_RUC = "RUC {ruc}"
-SUNAT_UNVERIFIED = "sin verificar"
-SUNAT_CHECKED = "{facts} (revisado {checked})"
-BANK_LINE = "{bank} ···{last}"
-CONTACT_WITH_ROLE = "{name} ({role})"
-BRANCH_WITH_ANEXO = "{name} (anexo {anexo})"
-BRANCH_NO_ANEXO = "{name} (sin anexo)"
-LAST_PRICE = "{count} · último precio {month}"
+#: The pieces the card and the contact and branch lists are built from.
+PIECES = {
+    "empty": "—",
+    "no_bank": "— (opcional)",
+    "flag_line": "⚠ {mark}\n",
+    "named_ruc": "{legal_name} · RUC {ruc}",
+    "bare_ruc": "RUC {ruc}",
+    "sunat_unverified": "sin verificar",
+    "sunat_checked": "{facts} (revisado {checked})",
+    "bank_line": "{bank} ···{last}",
+    "contact_with_role": "{name} ({role})",
+    "branch_with_anexo": "{name} (anexo {anexo})",
+    "branch_no_anexo": "{name} (sin anexo)",
+    "last_price": "{count} · último precio {month}",
+    "no_contacts": "Aún no hay contactos.",
+    "no_branches": "Aún no hay sedes.",
+    "detail_separator": " · ",
+    "anexo_line": "{code} · {address}",
+}
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
+
+ADD_BRANCH = "Agregar sede"
+OTHER = "Otro"
+NO_BRANCH_ANEXO = "Sin anexo aún"
+#: The roles offered for a new contact (CA-132).
+CONTACT_ROLES = ("Ventas", "Despacho")
+#: What a branch can offer (CA-140), in the order shown.
+BRANCH_SERVICES = ("Carga de contenedor", "Paletizado", "Almacenaje")
 
 
 def review_doubts(count: int) -> str:
@@ -146,5 +160,19 @@ CATALOG = Catalog(
         "CA-127": "Número de cuenta:",
         "CA-128": "Moneda de la cuenta:",
         "CA-129": "Productos con precio: {count}.{lines}",
+        "CA-130": "Contactos:\n{lines}",
+        "CA-131": "Nombre:",
+        "CA-132": "Cargo:",
+        "CA-133": "¿Qué cargo?",
+        "CA-134": 'Correo y celular (uno por línea, o "no"):',
+        "CA-135": 'No entendí esa línea. Envíame el correo y el celular, uno por línea, o "no".',
+        "CA-136": "Contacto {name} ({role}) guardado.",
+        "CA-137": "Sedes:\n{lines}",
+        "CA-138": "Nombre de la sede:",
+        "CA-139": 'Dirección, o "no":',
+        "CA-140": "Servicios:",
+        "CA-141": "¿Qué anexo de tu Ficha RUC es?\n{lines}",
+        "CA-142": "No pude leer tus anexos ahora; la guardo sin anexo.",
+        "CA-143": "Sede {name} guardada.",
     },
 )
