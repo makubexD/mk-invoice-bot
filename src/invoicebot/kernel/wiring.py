@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -15,12 +15,14 @@ from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
+from invoicebot.kernel.daily import module_daily_tasks
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.store import db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
+from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.store.db import Pool
@@ -46,10 +48,11 @@ _MODULES_OFF = "every ERP module stays off"
 
 @dataclass(frozen=True, slots=True)
 class ErpWiring:
-    """The front door and the kernel services it shares with the channel builders (R-K19)."""
+    """The front door, the services shared with the channel builders (R-K19) and the modules' daily tasks."""
 
     front_door: FrontDoor
     services: KernelServices
+    daily_tasks: tuple[DailyTask, ...] = ()
 
 
 async def erp_wiring(
@@ -89,7 +92,10 @@ async def erp_wiring(
         MenuSlot(),
     )
     front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
-    return ErpWiring(front_door, services)
+    daily_tasks = module_daily_tasks(
+        registry, pool, services, texts, cfg.owner.profile, lambda: datetime.now(UTC)
+    )
+    return ErpWiring(front_door, services, daily_tasks)
 
 
 def erp_registry(

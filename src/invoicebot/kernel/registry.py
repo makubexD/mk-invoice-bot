@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Awaitable, Callable, Iterable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
@@ -22,6 +23,7 @@ AREA_TITLES = {"admin": "Admin", "ventas": "Ventas", "compras": "Compras", "emba
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
+_TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 
 @dataclass(frozen=True)
@@ -95,9 +97,45 @@ class Handler(Protocol):
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None: ...
 
 
+class TaskContext(Protocol):
+    """What the kernel hands a module's daily task (R-C21).
+
+    Every write goes through a connection from ``transaction()``; ``notify`` queues in the
+    caller's ``conn`` and never commits, so a message exists only if its transaction does.
+    """
+
+    owner: str
+
+    def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
+        """Open a connection in a transaction that commits when the ``with`` body ends without error."""
+
+    def now(self) -> datetime:
+        """The current time, aware."""
+
+    async def notify(
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        **values: object,
+    ) -> None:
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+
+
+@dataclass(frozen=True)
+class ModuleTask:
+    """A module's task that runs once per local date after ``at`` in the owner's time zone."""
+
+    key: str
+    at: time
+    run: Callable[[TaskContext], Awaitable[None]]
+
+
 @dataclass(frozen=True)
 class Module:
-    """An ERP module as the kernel sees it: identity, area, Menú commands, button prefix, handler, texts."""
+    """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
     name: str
     area: str
@@ -106,6 +144,7 @@ class Module:
     button_prefix: str
     handle: Handler
     catalog: Catalog
+    daily: tuple[ModuleTask, ...] = ()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:
@@ -143,6 +182,17 @@ def _check_commands(modules: Iterable[Module], bot_commands: frozenset[str]) -> 
             seen.add(entry.name)
 
 
+def _check_tasks(modules: Iterable[Module]) -> None:
+    for module in modules:
+        keys: set[str] = set()
+        for task in module.daily:
+            if not _TASK_KEY.fullmatch(task.key):
+                raise ValueError(f"task key {task.key!r} of {module.name} must match [a-z_]{{1,30}}")
+            if task.key in keys:
+                raise ValueError(f"duplicate task key {task.key!r} ({module.name})")
+            keys.add(task.key)
+
+
 def command_word(text: str) -> str | None:
     """Return the first word of ``text``, lower-cased, minus a leading ``/`` and ``@bot``; None if empty."""
     words = text.split(maxsplit=1)
@@ -167,6 +217,7 @@ class Registry:
         _check_identity(built)
         _check_prefixes(built)
         _check_commands(built, bot_commands)
+        _check_tasks(built)
         return cls(built, bot_commands)
 
     def by_name(self, name: str) -> Module:
