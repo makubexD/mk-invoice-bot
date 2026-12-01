@@ -9,6 +9,7 @@ from __future__ import annotations
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
+from functools import wraps
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -19,6 +20,7 @@ from invoicebot.kernel.registry import Focus, ModuleContext
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import ids
 from invoicebot.modules.catalog.normalize import Dictionary
+from invoicebot.modules.catalog.rights import Action, require
 from invoicebot.modules.catalog.settings import CatalogSettings
 
 #: A screen gets the pressed id's rest as ``arg``; a focus step gets the typed text.
@@ -26,26 +28,48 @@ type ScreenFn = Callable[[CatalogContext, InboundMessage, str], Awaitable[None]]
 
 SCREENS: dict[str, ScreenFn] = {}
 STEPS: dict[str, ScreenFn] = {}
+#: The right each registration asks for, by ``("screen" | "step", name)`` (R-C18).
+NEEDS: dict[tuple[str, str], Action] = {}
 
 
-def _register(table: dict[str, ScreenFn], kind: str, name: str) -> Callable[[ScreenFn], ScreenFn]:
+def _checked(function: ScreenFn, needs: Action) -> ScreenFn:
+    @wraps(function)
+    async def checked(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+        require(ctx.areas, needs)
+        await function(ctx, msg, arg)
+
+    return checked
+
+
+def _register(
+    table: dict[str, ScreenFn], kind: str, name: str, needs: Action | None
+) -> Callable[[ScreenFn], ScreenFn]:
     def add(function: ScreenFn) -> ScreenFn:
         if name in table:
             raise ValueError(f"catalog {kind} {name!r} is registered twice")
+        if needs is not None:
+            function = _checked(function, needs)
+            NEEDS[(kind, name)] = needs
         table[name] = function
         return function
 
     return add
 
 
-def screen(name: str) -> Callable[[ScreenFn], ScreenFn]:
-    """Register the function that answers a press of ``cat_<name>``."""
-    return _register(SCREENS, "screen", name)
+def screen(name: str, needs: Action | None = None) -> Callable[[ScreenFn], ScreenFn]:
+    """Register the function that answers a press of ``cat_<name>``.
+
+    With ``needs``, the registered and the returned function check that right before anything else.
+    """
+    return _register(SCREENS, "screen", name, needs)
 
 
-def step(name: str) -> Callable[[ScreenFn], ScreenFn]:
-    """Register the function that takes text typed while the focus is at step ``name``."""
-    return _register(STEPS, "step", name)
+def step(name: str, needs: Action | None = None) -> Callable[[ScreenFn], ScreenFn]:
+    """Register the function that takes text typed while the focus is at step ``name``.
+
+    With ``needs``, the registered and the returned function check that right before anything else.
+    """
+    return _register(STEPS, "step", name, needs)
 
 
 def focus_state(

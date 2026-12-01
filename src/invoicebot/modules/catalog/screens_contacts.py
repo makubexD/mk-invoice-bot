@@ -80,7 +80,7 @@ async def _show_sublist(
 # --- Contacts ----------------------------------------------------------------------------
 
 
-@screen("contacts")
+@screen("contacts", "view_suppliers")
 async def _contacts(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_supplier(ctx, msg, arg)
     if party is not None:
@@ -98,14 +98,14 @@ def _contact_line(contact: parties.Contact) -> str:
     return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
 
 
-@screen("newcontact")
+@screen("newcontact", "add_contact")
 async def _new_contact(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_supplier(ctx, msg, arg)
     if party is not None:
         await ask(ctx, "con_name", "CA-131", party)
 
 
-@step("con_name")
+@step("con_name", "add_contact")
 async def _contact_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_name")
     if asked is None:
@@ -123,7 +123,7 @@ async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, 
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
-@screen("conrole")
+@screen("conrole", "add_contact")
 async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "con_role")
     if asked is None:
@@ -138,12 +138,12 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
         await _ask_role(ctx, party, draft)
 
 
-@step("con_role")
+@step("con_role", "add_contact")
 async def _typed_on_roles(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_role(ctx, msg, "")
 
 
-@step("con_role_typed")
+@step("con_role_typed", "add_contact")
 async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_role_typed")
     if asked is None:
@@ -155,7 +155,7 @@ async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
     await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": text})
 
 
-@step("con_reach")
+@step("con_reach", "add_contact")
 async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_reach")
     if asked is None:
@@ -174,7 +174,7 @@ async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
 # --- Branches ----------------------------------------------------------------------------
 
 
-@screen("branches")
+@screen("branches", "view_suppliers")
 async def _branches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_supplier(ctx, msg, arg)
     if party is not None:
@@ -192,14 +192,14 @@ def _branch_line(branch: parties.Branch) -> str:
     return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
 
 
-@screen("newbranch")
+@screen("newbranch", "add_branch")
 async def _new_branch(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_supplier(ctx, msg, arg)
     if party is not None:
         await ask(ctx, "br_name", "CA-138", party)
 
 
-@step("br_name")
+@step("br_name", "add_branch")
 async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "br_name")
     if asked is None:
@@ -211,7 +211,7 @@ async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     await ask(ctx, "br_address", "CA-139", party, {"name": text})
 
 
-@step("br_address")
+@step("br_address", "add_branch")
 async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "br_address")
     if asked is None:
@@ -234,7 +234,7 @@ async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[s
     await ask(ctx, "br_services", "CA-140", party, draft, rows)
 
 
-@screen("brsvc")
+@screen("brsvc", "add_branch")
 async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "br_services")
     if asked is None:
@@ -250,7 +250,7 @@ async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await _ask_services(ctx, party, draft)
 
 
-@step("br_services")
+@step("br_services", "add_branch")
 async def _typed_on_services(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _service_press(ctx, msg, "")
 
@@ -286,7 +286,7 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 
 
-@screen("branexo")
+@screen("branexo", "add_branch")
 async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "br_anexo")
     if asked is None:
@@ -300,7 +300,7 @@ async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
         await _show_anexos(ctx, party, draft)
 
 
-@step("br_anexo")
+@step("br_anexo", "add_branch")
 async def _typed_on_anexos(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_anexo(ctx, msg, "")
 
