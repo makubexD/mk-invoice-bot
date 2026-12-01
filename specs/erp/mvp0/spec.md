@@ -47,7 +47,7 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K18 | `/admin` opens the screen "Admin" with "Personas", "Permisos" and "Salir". "Personas" lists the active people with their areas. "Permisos" lists people (at most 9 rows plus "Más"). Picking a person shows "Dar <área>" for each area they lack and "Quitar <área>" for each one they hold, as a list. Each change is audited and confirmed with an `AD-` text. |
 | R-K19 | (E1b) Invite: the admin gives a name and areas. On Telegram the bot answers with a one-time link, `t.me/<bot>?start=inv-<code>`, valid for 24 hours. On WhatsApp the admin types the number. The sender check accepts a database person exactly like a config profile. An unused invite expires. A used or expired code is answered once with `K-003` and otherwise ignored. |
 | R-K20 | (E1b) "Dejar a alguien a cargo": whose work, to whom, and until which date. Until then the covering person gets the other person's areas and records, but never `admin` and never Facturas. Both are told, and the grant ends by itself the day after the date. |
-| R-K21 | (E1b) A database person never reaches capture. The front door claims every message from one: a module command, button or open focus runs as usual; anything else gets `K-005` with their commands, or `K-006` when they have none. |
+| R-K21 | (E1b) A database person never reaches capture. The front door claims every message from one: a module command, button or open focus runs as usual; anything else gets `K-005` with their commands, `K-009` naming their areas when those areas have no commands yet, or `K-006` when they have no areas at all. An invited person's welcome is `K-007` with their commands, or `K-008` naming their areas when those have no commands yet. |
 | R-K22 | (E1b) An invite grants business areas only (`ventas`, `compras`, `embarques`), at least one. `admin` is given only from "Permisos", so a forwarded link can never make an admin. A WhatsApp number must be digits with country code (8 to 15 digits) and must not belong to anyone already in the bot. |
 | R-K23 | (E1b) The admin can end a cover early from the covering person's "Permisos" screen. A cover never changes the covering person's own grants, and "Quitar <área>" removes only their own grant. |
 | R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
@@ -102,6 +102,8 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-005 | Aquí puedes usar: {commands}. |
 | K-006 | Aún no tienes áreas. Pide acceso al administrador. |
 | K-007 | Hola, {name}. Ya puedes usar el bot: {commands}. |
+| K-008 | Hola, {name}. Ya estás en el bot, con {areas}. Aún no hay comandos para esas áreas. |
+| K-009 | Aún no hay comandos para {areas}. |
 | AD-008 | ¿Cómo se llama la persona? |
 | AD-009 | ¿Qué áreas tendrá {name}? Toca cada una y luego "Listo". |
 | AD-010 | Elige al menos un área. |

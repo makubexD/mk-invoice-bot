@@ -1,4 +1,4 @@
-"""The kernel's Spanish text catalog (R-K5)."""
+"""The kernel's Spanish text catalog (R-K5) and the words area lists are built from."""
 
 from invoicebot.kernel.texts import Catalog
 
@@ -12,5 +12,10 @@ KERNEL = Catalog(
         "K-005": "Aquí puedes usar: {commands}.",
         "K-006": "Aún no tienes áreas. Pide acceso al administrador.",
         "K-007": "Hola, {name}. Ya puedes usar el bot: {commands}.",
+        "K-008": "Hola, {name}. Ya estás en el bot, con {areas}. Aún no hay comandos para esas áreas.",
+        "K-009": "Aún no hay comandos para {areas}.",
     },
 )
+
+NO_AREAS = "sin áreas"
+AND = " y "

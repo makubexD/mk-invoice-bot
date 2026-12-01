@@ -19,7 +19,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.context import KernelContext, KernelServices
 from invoicebot.kernel.menu import module_entries
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, Registry, command_word
+from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, Registry, area_list, command_word
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -38,6 +38,9 @@ _NO_ACCESS = "K-002"
 _MODULE_FAILED = "K-001"
 _DB_PERSON_COMMANDS = "K-005"
 _DB_PERSON_NO_AREAS = "K-006"
+_DB_PERSON_NO_COMMANDS = "K-009"
+#: Not a business area: K-009 names only the areas a person works in.
+_ADMIN_AREA = "admin"
 
 
 @dataclass(frozen=True)
@@ -171,20 +174,26 @@ class FrontDoor:
         return True
 
     async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
-        """Reply K-005 with the person's commands, or K-006 when they have none (R-K21)."""
+        """Reply to a database person's message no module claimed (R-K21)."""
         await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
         if not await store_inbound(conn, msg):
             return
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+        text_id, text = self._db_person_text(granted)
+        await queue_message(conn, Addressee(msg.channel, msg.profile_id), text, rule_id=text_id)
+
+    def _db_person_text(self, granted: frozenset[str]) -> tuple[str, str]:
+        """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21)."""
         entries = module_entries(self.registry, areas_for("sender", granted))
-        to = Addressee(msg.channel, msg.profile_id)
-        if not entries:
-            await queue_message(conn, to, self.texts[_DB_PERSON_NO_AREAS], rule_id=_DB_PERSON_NO_AREAS)
-            return
-        commands = ", ".join("/" + name for name, _ in entries)
-        text = self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
-        await queue_message(conn, to, text, rule_id=_DB_PERSON_COMMANDS)
+        if entries:
+            commands = ", ".join("/" + name for name, _ in entries)
+            return _DB_PERSON_COMMANDS, self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
+        business = granted - {_ADMIN_AREA}
+        if business:
+            text = self.texts[_DB_PERSON_NO_COMMANDS].format(areas=area_list(business))
+            return _DB_PERSON_NO_COMMANDS, text
+        return _DB_PERSON_NO_AREAS, self.texts[_DB_PERSON_NO_AREAS]
 
     async def _open(
         self, conn: AsyncConnection[Any], msg: InboundMessage, claim: Claim

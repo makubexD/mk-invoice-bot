@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import TYPE_CHECKING, Any, Protocol
@@ -12,13 +12,24 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel.texts import Catalog
-from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
 AREAS = ("admin", "ventas", "compras", "embarques")
 AREA_TITLES = {"admin": "Admin", "ventas": "Ventas", "compras": "Compras", "embarques": "Embarques"}
+
+
+def area_list(areas: frozenset[str] | Sequence[str]) -> str:
+    """The area titles in their fixed order joined "Ventas, Compras y Embarques", or "sin áreas"."""
+    titles = [AREA_TITLES[area] for area in AREAS if area in areas]
+    if not titles:
+        return NO_AREAS
+    if len(titles) == 1:
+        return titles[0]
+    return f"{', '.join(titles[:-1])}{AND}{titles[-1]}"
+
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
