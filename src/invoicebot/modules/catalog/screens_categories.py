@@ -9,6 +9,7 @@ from psycopg.errors import UniqueViolation
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.view import back, button, clip, show
 
@@ -87,11 +88,12 @@ async def _new_category(ctx: CatalogContext, _msg: InboundMessage, _arg: str) ->
 async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Ask the group of a new category, or where a chosen one moves to."""
     focus_step = "cat_group" if draft["action"] == "new" else "cat_move"
+    draft = stamped(draft)
     await ctx.set_focus(focus_step, focus_state(_SCREEN, draft=draft))
     groups = await parties.groups(ctx.conn, "catalog")
-    # The action is in the id, so an old list can't act for the one on screen.
+    # The action and the token are in the id, so an old list can't act for the one on screen.
     rows = [
-        button(ids.button_id("catgroup", draft["action"], group.id), group.name)
+        button(choice_id("catgroup", f"{draft['action']}{group.id}", draft), group.name)
         for group in groups[:_GROUP_ROWS]
     ]
     await _show(ctx, "CA-191", rows)
@@ -103,10 +105,11 @@ async def _group_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> N
     if draft is None:
         await _show_categories(ctx)
         return
-    action, _, number = arg.rpartition("_")
+    choice = choice_of(arg, draft) or ""
+    number = choice.removeprefix(draft["action"])
     available = await parties.groups(ctx.conn, "catalog")
     chosen = next((group for group in available if str(group.id) == number), None)
-    if chosen is None or action != draft["action"]:
+    if chosen is None or not choice.startswith(draft["action"]):
         await _ask_group(ctx, draft)
         return
     if draft["action"] == "new":

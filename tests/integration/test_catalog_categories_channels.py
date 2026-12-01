@@ -61,7 +61,7 @@ def _rules(replies: Replies) -> list[str | None]:
 
 async def _new_category(chat: CatalogChat, group_id: int, name: str) -> Replies:
     await chat.press("cat_catnew")
-    await chat.press(f"cat_catgroup_new_{group_id}")
+    await chat.choose(f"cat_catgroup_new{group_id}")
     return await chat.send(name)
 
 
@@ -116,14 +116,16 @@ async def test_categories_are_listed_by_group(chat: CatalogChat, seeded: dict[st
 async def test_a_new_category_is_added_once(chat: CatalogChat, seeded: dict[str, int]) -> None:
     """R-C11: a category is added to a chosen group, and a name the group has is refused."""
     [asked] = await chat.press("cat_catnew")
-    [name] = await chat.press(f"cat_catgroup_new_{seeded[FOOD]}")
+    [name] = await chat.choose(f"cat_catgroup_new{seeded[FOOD]}")
     added, listed = await chat.send("Snacks")
     again = await _new_category(chat, seeded[FOOD], "Snacks")
     # The refusal keeps the question open: another name is taken straight away.
     other = await chat.send("Galletas")
 
     assert asked.rule_id == "CA-191"
-    assert [b.id for b in asked.buttons] == [f"cat_catgroup_new_{seeded[g]}" for g in (FOOD, PACKING)]
+    assert [b.id.rpartition("_")[0] for b in asked.buttons] == [
+        f"cat_catgroup_new{seeded[g]}" for g in (FOOD, PACKING)
+    ]
     assert name.rule_id == "CA-131"
     assert added.rule_id == "CA-192"
     assert f"Snacks creada en {FOOD}." in added.text
@@ -144,7 +146,7 @@ async def test_a_category_is_renamed_moved_and_hidden(
     [ask_name] = await _pick(chat, "rename", snacks)
     renamed, after_rename = await chat.send("Piqueos")
     [ask_group] = await _pick(chat, "move", snacks)
-    moved, after_move = await chat.press(f"cat_catgroup_move_{seeded[PACKING]}")
+    moved, after_move = await chat.choose(f"cat_catgroup_move{seeded[PACKING]}")
     await _pick(chat, "hide", snacks)
     hidden, after_hide = await chat.press(f"cat_catyes_{snacks}")
     toggles = await _supplier_toggles(chat)
@@ -169,7 +171,7 @@ async def test_a_taken_name_is_refused_on_rename_and_move(
     await _pick(chat, "rename", seeded["Panetones y dulces"])
     renaming = await chat.send("Bebidas")
     await _pick(chat, "move", seeded["Bebidas"])
-    moving = await chat.press(f"cat_catgroup_move_{seeded[PACKING]}")
+    moving = await chat.choose(f"cat_catgroup_move{seeded[PACKING]}")
     [listed] = await chat.press("cat_categories")
 
     assert _rules(renaming) == ["CA-193"]
@@ -296,3 +298,54 @@ async def test_a_hidden_category_keeps_its_name_and_is_shown_again(
     assert shown.rule_id == "CA-224"
     assert "Bebidas (2)" in listed.text
     assert await _hidden_names(db_pool) == []
+
+
+async def _groups_of(pool: Pool) -> dict[str, int]:
+    async with pool.connection() as conn:
+        return {category.name: category.group_id for category in await parties.categories(conn)}
+
+
+def _group_button(asked: Replies, group: str) -> str:
+    return next(b.id for sent in asked for b in sent.buttons if b.title == group)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_group_button_of_another_move_asks_again(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C22: the group list of category A, pressed while B is being moved, moves neither."""
+    before = await _groups_of(db_pool)
+    first = await _pick(chat, "move", seeded["Panetones y dulces"])
+    await _pick(chat, "move", seeded["Bebidas"])
+
+    replies = await chat.press(_group_button(first, PACKING))
+
+    assert _rules(replies) == ["CA-191"]
+    assert await _groups_of(db_pool) == before
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_group_button_of_another_new_category_asks_again(chat: CatalogChat) -> None:
+    """R-C22: the group list of an earlier "Nueva categoría" asks again while a later one is open."""
+    first = await chat.press("cat_catnew")
+    await chat.press("cat_catnew")
+
+    replies = await chat.press(_group_button(first, PACKING))
+
+    assert _rules(replies) == ["CA-191"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_group_button_after_the_move_moves_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C22: pressed again once the category is moved, a group button shows the categories."""
+    asked = await _pick(chat, "move", seeded["Bebidas"])
+    button = _group_button(asked, PACKING)
+    await chat.press(button)
+    moved = await _groups_of(db_pool)
+
+    replies = await chat.press(button)
+
+    assert _rules(replies) == ["CA-190"]
+    assert await _groups_of(db_pool) == moved
