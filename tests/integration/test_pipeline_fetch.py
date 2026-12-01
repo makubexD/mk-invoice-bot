@@ -32,6 +32,7 @@ from invoicebot.config.models import (
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import FetchedFile, Fetcher, FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.browser.protocol import CaptchaForm
+from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
 from invoicebot.pipeline.manual_message import portal_for
@@ -66,6 +67,8 @@ from invoicebot.states import StateMoved
 from invoicebot.store import captchas, learned_portals
 from invoicebot.store.fetch_attempts import record_attempt
 from invoicebot.store.invoices import create_invoice, load_reading, save_reading, set_flow, set_state
+from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.port import DocKey, doc_key_text
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -601,6 +604,46 @@ async def test_failed_commit_leaves_no_fetch_folder(
 
     out_root = tmp_path / "tmp" / str(invoice_id)
     assert not out_root.exists() or not any(out_root.rglob("*"))
+
+
+async def test_failed_commit_keeps_the_paid_download_for_the_next_run(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, E-D055: a paid download survives a refused commit, so the next run pays nothing."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    key = doc_key_text(DocKey(STORE_RUC, "01", SERIE, int(NUMERO), "recibido"))
+    fake = FakeSunat({}, {key: {"pdf": b"%PDF-1.4 synthetic"}})
+    cfg = _config(("perunio",), required_docs=("pdf",))
+    fetcher = PerunioFetcher(fake, frozenset({"pdf"}), cfg.limits.media.max_bytes)
+    handler = make_fetch_handler(db_pool, cfg, _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)
+    name = f"fail_commit_{uuid4().hex}"
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            f"CREATE FUNCTION {name}() RETURNS trigger LANGUAGE plpgsql AS "
+            f"$$ BEGIN IF NEW.invoice_id = {invoice_id} THEN RAISE EXCEPTION 'commit refused'; END IF; "
+            "RETURN NEW; END $$"
+        )
+        await conn.execute(
+            f"CREATE CONSTRAINT TRIGGER {name} AFTER INSERT ON fetch_attempts "
+            f"DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION {name}()"
+        )
+        await conn.commit()
+    try:
+        with pytest.raises(Exception, match="commit refused"):
+            await handler(_job(invoice_id))
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute(f"DROP TRIGGER {name} ON fetch_attempts")
+            await conn.execute(f"DROP FUNCTION {name}()")
+            await conn.commit()
+
+    await handler(_job(invoice_id, 2))
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+    assert [attempt[3] for attempt in attempts] == ["ok"]
+    assert fake.calls == [("fetch", key)]
 
 
 async def test_ok_without_a_required_document_records_missing_docs_and_chains(
