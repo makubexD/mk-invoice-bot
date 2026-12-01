@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -12,6 +13,7 @@ import pytest
 
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchInvoice, FetchReason
+from invoicebot.fetchers.chain import Attempt, Exhausted, decide
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import SunatBlocked, SunatInvalid, SunatUnavailable
@@ -149,7 +151,7 @@ async def test_fetch_lower_case_serie_is_not_found_without_a_call(tmp_path: Path
     ("documents", "reason"),
     [
         ({"pdf": b"<html></html>"}, FetchReason.NOT_FOUND),
-        ({"pdf": b"%PDF-" + b"x" * 1024}, FetchReason.TECHNICAL),
+        ({"pdf": b"%PDF-" + b"x" * 1024}, FetchReason.MISSING_DOCS),
         ({"pdf": PDF, "xml": b"x" * 4097}, FetchReason.XML_INVALID),
         ({"pdf": PDF, "xml": b"not xml"}, FetchReason.XML_INVALID),
         ({"pdf": PDF, "xml": XML_TEXT.replace("118.00", "999.00").encode()}, FetchReason.XML_MISMATCH),
@@ -189,3 +191,58 @@ async def test_fetch_loose_numero_is_not_found_without_a_call(tmp_path: Path, nu
 def test_provider_blocked_is_not_a_technical_reason() -> None:
     """R-S5: a provider block is final for the fetcher, so it is not a technical failure."""
     assert FetchReason.PROVIDER_BLOCKED not in TECHNICAL_REASONS
+
+
+async def test_fetch_unwritable_out_dir_is_missing_docs_and_logs_the_type_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a paid download that cannot be stored is MISSING_DOCS, with one error line and no path."""
+    fake = _fake()
+    fetcher = PerunioFetcher(fake, frozenset({"pdf", "xml"}), MAX_BYTES)
+    result = await fetcher.fetch(_invoice(), tmp_path / "missing")
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == []
+    assert len(fake.calls) == 1
+    (record,) = [item for item in caplog.records if item.levelno == logging.ERROR]
+    assert "FileNotFoundError" in record.getMessage()
+    assert str(tmp_path) not in record.getMessage()
+    assert KEY not in record.getMessage()
+    assert record.exc_info is None
+
+
+async def test_fetch_second_write_failing_removes_the_first_file(tmp_path: Path) -> None:
+    """R-S5: when the second write raises OSError, the first file is removed and it is MISSING_DOCS."""
+    # A directory where the xml belongs makes that write raise, even for root.
+    (tmp_path / f"{KEY}.xml").mkdir()
+    result = await PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == [f"{KEY}.xml"]
+
+
+async def test_fetch_oversized_pdf_exhausts_the_chain(tmp_path: Path) -> None:
+    """R-S5: an oversized paid PDF is MISSING_DOCS, so the chain never runs perunio again."""
+    fake = FakeSunat({}, {KEY: {"pdf": b"%PDF-" + b"x" * 1024}})
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    decision = decide(
+        ["perunio"],
+        {"perunio"},
+        [Attempt("perunio", result.reason)],
+        lambda _: [timedelta(minutes=5)],
+        no_retry=frozenset(),
+        captcha_tries=1,
+    )
+    assert isinstance(decision, Exhausted)
+
+
+async def test_fetch_xml_read_back_failure_is_missing_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5: an XML that cannot be read back is TECHNICAL to xml_reason, but never retried once paid."""
+    monkeypatch.setattr("invoicebot.fetchers.perunio.xml_reason", lambda *_: FetchReason.TECHNICAL)
+    result = await PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == []

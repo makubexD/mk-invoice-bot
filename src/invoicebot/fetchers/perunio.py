@@ -1,17 +1,27 @@
 """The ``perunio`` fetcher: get an invoice's files through the SUNAT port (R-S5).
 
 The port wraps the Perunio provider. A provider block is final for this fetcher and the chain
-moves on. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
+moves on. Once the port returns the download is paid, so no later failure may be one the chain or
+the job queue retries. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
 so the ``fetchers-are-low`` import contract holds.
 """
 
 from __future__ import annotations
 
+import contextlib
+import logging
 import re
 from pathlib import Path
 
 from invoicebot.config.models import MediaMaxBytes
-from invoicebot.fetchers.base import FetchedFile, FetchInvoice, FetchReason, FetchResult, is_pdf
+from invoicebot.fetchers.base import (
+    TECHNICAL_REASONS,
+    FetchedFile,
+    FetchInvoice,
+    FetchReason,
+    FetchResult,
+    is_pdf,
+)
 from invoicebot.fetchers.portal import sha256_hex, xml_reason
 from invoicebot.sunat.port import (
     DocFile,
@@ -23,6 +33,8 @@ from invoicebot.sunat.port import (
     SunatUnavailable,
     doc_key_text,
 )
+
+logger = logging.getLogger(__name__)
 
 PERUNIO_FETCHER = "perunio"
 _NUMERO = re.compile(r"[0-9]{1,8}")
@@ -68,37 +80,72 @@ def _key(invoice: FetchInvoice) -> DocKey:
 def _store(
     files: tuple[DocFile, ...], invoice: FetchInvoice, stem: Path, max_bytes: MediaMaxBytes
 ) -> FetchResult:
-    """Write and check the pdf and xml files; one bad file fails the fetch and keeps none (R-5.6).
+    """Store the paid files; a failure keeps none and is never retried (R-5.6, R-S5).
 
-    The CDR is not an invoice file (R-S5). ``stem`` comes from the key, never from ``DocFile.filename``,
-    and the digest is computed here: the provider's name and hash are untrusted.
+    The CDR is not an invoice file (R-S5). ``stem`` comes from the key, never from ``DocFile.filename``.
+    A storing failure is MISSING_DOCS: a technical reason or a raised OSError would pay again.
     """
+    paths: list[Path] = []
     written: list[FetchedFile] = []
-    reason: FetchReason | None = None
+    try:
+        reason = _write(files, invoice, stem, max_bytes, written, paths)
+    except OSError as err:
+        logger.error("perunio: storing a paid download failed: %s", type(err).__name__)
+        reason = FetchReason.MISSING_DOCS
+    if reason is None and written:
+        return FetchResult(FetchReason.OK, tuple(written), None)
+    _discard(paths)
+    # xml_reason reports its own read OSError as TECHNICAL.
+    if reason in TECHNICAL_REASONS:
+        reason = FetchReason.MISSING_DOCS
+    return _failure(reason or FetchReason.NOT_FOUND)
+
+
+def _write(
+    files: tuple[DocFile, ...],
+    invoice: FetchInvoice,
+    stem: Path,
+    max_bytes: MediaMaxBytes,
+    written: list[FetchedFile],
+    paths: list[Path],
+) -> FetchReason | None:
+    """Write and check the pdf and xml files; return the first bad file's reason, or None (R-5.6).
+
+    ``paths`` gets each path before its write, so the caller can remove a half-written file.
+    The digest is computed here: the provider's hash is untrusted.
+
+    Raises:
+        OSError: when a file cannot be written or hashed.
+    """
     for file in files:
         if file.kind == "cdr":
             continue
         reason = _size_or_type_reason(file, max_bytes)
         if reason is not None:
-            break
+            return reason
         path = stem.with_name(f"{stem.name}.{file.kind}")
+        paths.append(path)
         path.write_bytes(file.content)
         written.append(FetchedFile(file.kind, path, len(file.content), sha256_hex(path)))
         if file.kind == "xml":
             reason = xml_reason(path, invoice)
             if reason is not None:
-                break
-    if reason is None and written:
-        return FetchResult(FetchReason.OK, tuple(written), None)
-    for stored in written:
-        stored.path.unlink(missing_ok=True)
-    return _failure(reason or FetchReason.NOT_FOUND)
+                return reason
+    return None
+
+
+def _discard(paths: list[Path]) -> None:
+    """Remove whatever exists at ``paths``, including a half-written file; never raises OSError."""
+    for path in paths:
+        # A path that cannot be removed must not raise: the job queue would retry and pay again.
+        with contextlib.suppress(OSError):
+            path.unlink(missing_ok=True)
 
 
 def _size_or_type_reason(file: DocFile, max_bytes: MediaMaxBytes) -> FetchReason | None:
-    """Return why ``file`` cannot be kept before it is written, or None (R-5.6)."""
+    """Return why ``file`` cannot be kept before it is written, or None (R-5.6, R-S5)."""
     if file.kind == "pdf":
         if not is_pdf(file.content):
             return FetchReason.NOT_FOUND
-        return FetchReason.TECHNICAL if len(file.content) > max_bytes.pdf else None
+        return FetchReason.MISSING_DOCS if len(file.content) > max_bytes.pdf else None
     return FetchReason.XML_INVALID if len(file.content) > max_bytes.xml else None
