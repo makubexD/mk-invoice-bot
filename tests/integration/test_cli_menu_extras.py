@@ -58,10 +58,13 @@ async def test_module_menu_extras_with_catalog_on_keeps_the_admin_entries(
     cfg: Config,
     built_with: list[Config],
 ) -> None:
-    """R-K11 enabling the catalog keeps the owner's admin entry; the port is built once from ``cfg``."""
+    """R-K11, R-C1: the owner gets the admin and catalog entries; the port is built once from ``cfg``."""
     extras, _people = await cli._module_menu_extras(_settings(tmp_path, test_database_url), cfg)
 
-    assert extras[cfg.owner.profile] == [("admin", "Personas y permisos")]
+    assert extras[cfg.owner.profile] == [
+        ("admin", "Personas y permisos"),
+        ("catalogo", "Catálogo de proveedores, clientes y productos"),
+    ]
     assert built_with == [cfg]
 
 

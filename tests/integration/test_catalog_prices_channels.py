@@ -124,7 +124,7 @@ async def test_history_names_each_source_and_strikes_the_corrected_row(
 
     assert shown.rule_id == "CA-180"
     assert shown.text == (
-        f"Admin · {NAME} · precios\n"
+        f"Catálogo · {NAME} · precios\n"
         "Dulces Ejemplo\n"
         "· S/ 118.00 · 09/2026 · respuesta a RK-2026-009\n"
         "· S/ 112.50 · 10/2025 · factura E001-31\n"

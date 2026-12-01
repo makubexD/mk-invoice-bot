@@ -26,10 +26,12 @@ def test_every_spec_row_equals_its_catalog_entry() -> None:
 
 
 def test_every_catalog_id_is_a_spec_row_or_a_mock_up_id() -> None:
-    """R-K5: the catalog holds no id outside the spec table and the CA-1xx range."""
+    """R-K5: every id is a spec row, or the plans' own copy: CA-1xx, and CA-210 to CA-259."""
     spec = _spec_texts()
 
-    unknown = [key for key in CATALOG.entries if key not in spec and not re.fullmatch(r"CA-1\d\d", key)]
+    unknown = [
+        key for key in CATALOG.entries if key not in spec and not re.fullmatch(r"CA-(1\d\d|2[1-5]\d)", key)
+    ]
 
     assert unknown == []
 

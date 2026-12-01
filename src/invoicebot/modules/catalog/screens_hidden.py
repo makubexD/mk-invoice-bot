@@ -10,7 +10,6 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog.format import numbered, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
-from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 #: With "Más" and "Volver" a page of hidden records fills the list's 10 rows.
@@ -116,24 +115,23 @@ _KINDS: Final = {
 }
 
 
-@screen("suphide")
+@screen("suphide", "hide")
 async def _supplier_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await _hide_press(ctx, msg, _KINDS["suppliers"], arg)
 
 
-@screen("cushide")
+@screen("cushide", "hide")
 async def _customer_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await _hide_press(ctx, msg, _KINDS["customers"], arg)
 
 
-@screen("prodhide")
+@screen("prodhide", "hide")
 async def _product_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await _hide_press(ctx, msg, _KINDS["products"], arg)
 
 
 async def _hide_press(ctx: CatalogContext, msg: InboundMessage, kind: _Kind, arg: str) -> None:
     """Ask to hide a record (``<id>``), hide it (``yes_<id>``) or show it (``show_<id>``)."""
-    require(ctx.areas, "hide")
     action, _, number = arg.rpartition("_")
     record = await kind.find(ctx, int(number)) if number.isdecimal() else None
     if record is None:
@@ -169,9 +167,8 @@ async def _ask(ctx: CatalogContext, kind: _Kind, record: _Record) -> None:
     await show(ctx, "CA-012", rows, record=record.name, history=history)
 
 
-@step(_STEP)
+@step(_STEP, "hide")
 async def _typed_on_confirm(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
-    require(ctx.areas, "hide")
     if ctx.focus is None:
         return
     kind = _KINDS[ctx.focus.state["screen"]]
@@ -192,10 +189,9 @@ async def _change(
     await ctx.open(kind.list_screen, msg)
 
 
-@screen("hidden")
+@screen("hidden", "hide")
 async def _hidden_list(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     """Show one page of a list's hidden records."""
-    require(ctx.areas, "hide")
     name, _, number = arg.partition("_")
     kind = _KINDS.get(name)
     if kind is None:

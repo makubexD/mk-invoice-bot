@@ -66,7 +66,7 @@ async def _ask(
     """Ask one answer, under the customer's name once there is one."""
     party = None if party_id is None else await _customer(ctx, party_id)
     await ctx.set_focus(focus_step, focus_state("customer", record=party_id, draft=draft))
-    record = texts_es.TITLE if party is None else party.short_name
+    record = None if party is None else party.short_name
     await show(ctx, text_id, rows, record=record)
 
 
@@ -116,27 +116,27 @@ async def _typed(ctx: CatalogContext, msg: InboundMessage, name: str, text: str)
     await _answer(ctx, name, value, *asked)
 
 
-@screen("newcustomer")
+@screen("newcustomer", "add_customer")
 async def _new_customer(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     await _ask_field(ctx, "name", None, {})
 
 
-@step("cus_name")
+@step("cus_name", "add_customer")
 async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _typed(ctx, msg, "name", text)
 
 
-@step("cus_tax")
+@step("cus_tax", "add_customer")
 async def _typed_tax(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _typed(ctx, msg, "tax", text)
 
 
-@step("cus_address")
+@step("cus_address", "add_customer")
 async def _typed_address(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _typed(ctx, msg, "address", text)
 
 
-@screen("cuscountry")
+@screen("cuscountry", "add_customer")
 async def _picked_country(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await _question_at(ctx, msg, "cus_country")
     if asked is None:
@@ -149,12 +149,12 @@ async def _picked_country(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
         await _ask_field(ctx, "country", *asked)
 
 
-@step("cus_country")
+@step("cus_country", "add_customer")
 async def _typed_on_countries(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_country(ctx, msg, "")
 
 
-@step("cus_country_typed")
+@step("cus_country_typed", "add_customer")
 async def _typed_country(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await _question_at(ctx, msg, "cus_country_typed")
     if asked is None:
@@ -165,7 +165,7 @@ async def _typed_country(ctx: CatalogContext, msg: InboundMessage, text: str) ->
     await _answer(ctx, "country", text, *asked)
 
 
-@screen("cuscur")
+@screen("cuscur", "add_customer")
 async def _picked_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await _question_at(ctx, msg, "cus_currency")
     if asked is None:
@@ -176,7 +176,7 @@ async def _picked_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -
         await _ask_field(ctx, "currency", *asked)
 
 
-@step("cus_currency")
+@step("cus_currency", "add_customer")
 async def _typed_on_currencies(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_currency(ctx, msg, "")
 
@@ -218,14 +218,14 @@ async def _pressed_customer(ctx: CatalogContext, msg: InboundMessage, arg: str) 
     return party
 
 
-@screen("customer")
+@screen("customer", "view_customers")
 async def _customer_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is not None:
         await _show_card(ctx, party)
 
 
-@step("cus_card")
+@step("cus_card", "view_customers")
 async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     record = None if ctx.focus is None else ctx.focus.state.get("record")
     await _customer_card(ctx, msg, str(record))
@@ -279,7 +279,7 @@ async def _saved(ctx: CatalogContext, party_id: int) -> None:
 # --- Editing, emails and representatives -------------------------------------------------
 
 
-@screen("cusedit")
+@screen("cusedit", "edit_customer")
 async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is None:
@@ -292,13 +292,13 @@ async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None
     await _ask(ctx, "cus_edit", "CA-149", party.id, {}, rows)
 
 
-@step("cus_edit")
+@step("cus_edit", "edit_customer")
 async def _typed_on_edit_menu(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     record = None if ctx.focus is None else ctx.focus.state.get("record")
     await _edit_menu(ctx, msg, str(record))
 
 
-@screen("cusfield")
+@screen("cusfield", "edit_customer")
 async def _edit_field(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     name, _, number = arg.partition("_")
     party = await _pressed_customer(ctx, msg, number)
@@ -310,7 +310,7 @@ async def _edit_field(ctx: CatalogContext, msg: InboundMessage, arg: str) -> Non
     await _ask_field(ctx, name, party.id, {})
 
 
-@screen("cusemails")
+@screen("cusemails", "edit_customer")
 async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is None:
@@ -325,14 +325,14 @@ async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await show(ctx, "CA-158", rows, record=party.short_name, lines="\n".join(lines))
 
 
-@screen("cusaddemail")
+@screen("cusaddemail", "edit_customer")
 async def _add_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is not None:
         await _ask(ctx, "cus_email", "CA-159", party.id, {})
 
 
-@step("cus_email")
+@step("cus_email", "add_customer")
 async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await _question_at(ctx, msg, "cus_email")
     if asked is None:
@@ -350,7 +350,7 @@ async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     await _saved(ctx, party.id)
 
 
-@screen("cusreps")
+@screen("cusreps", "edit_customer")
 async def _representatives(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await _pressed_customer(ctx, msg, arg)
     if party is None:
@@ -380,7 +380,7 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
     await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
 
 
-@screen("cusrep")
+@screen("cusrep", "edit_customer")
 async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await _question_at(ctx, msg, "cus_reps")
     if asked is None:
@@ -402,6 +402,6 @@ async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     await _show_people(ctx, party_id, draft, page=page)
 
 
-@step("cus_reps")
+@step("cus_reps", "edit_customer")
 async def _typed_on_people(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _person_press(ctx, msg, "")

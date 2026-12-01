@@ -20,10 +20,10 @@ async def show(
     text_id: str,
     rows: Sequence[Button] = (),
     *,
-    record: str = texts_es.TITLE,
+    record: str | None = None,
     **values: object,
 ) -> None:
-    """Reply with a catalog text under ``Admin · {record}``."""
+    """Reply with a catalog text under ``Catálogo``, or ``Catálogo · {record}``."""
     await ctx.reply(text_id, buttons=tuple(rows), record=record, **values)
 
 

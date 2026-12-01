@@ -107,7 +107,7 @@ async def test_a_hidden_supplier_leaves_the_lists_and_comes_back(chat: CatalogCh
     assert f"cat_supplier_{supplier}" not in _ids(Replies([listed]))
     assert f"cat_supplier_{supplier}" not in _ids(searched)
     assert await _audit_rows(db_pool, "hidden") == 1
-    assert "Admin · Proveedores ocultos" in hidden.text
+    assert "Catálogo · Proveedores ocultos" in hidden.text
     assert [b.id for b in hidden.buttons] == [f"cat_supplier_{supplier}", "cat_suppliers"]
     assert [b.title for b in card.buttons if b.id.startswith("cat_suphide")] == ["Mostrar"]
     assert shown.rule_id == "CA-196"

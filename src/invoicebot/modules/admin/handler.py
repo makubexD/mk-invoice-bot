@@ -25,7 +25,14 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
-from invoicebot.kernel.registry import AREA_TITLES, AREAS, BUSINESS_AREAS, ModuleContext, area_list
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    AREAS,
+    BUSINESS_AREAS,
+    INVITE_AREAS,
+    ModuleContext,
+    area_list,
+)
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.catalog import api as catalog_api
 
@@ -561,13 +568,13 @@ async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> 
 
 
 def _area_choices(chosen: list[str]) -> tuple[Button, ...]:
-    """One toggle row per business area, "✓" on the chosen ones, then "Listo"."""
+    """One toggle row per area an invite grants, "✓" on the chosen ones, then "Listo"."""
     rows = [
         Button(
             id=f"{CHOOSE_PREFIX}{area}",
             title=texts.CHOSEN.format(area=AREA_TITLES[area]) if area in chosen else AREA_TITLES[area],
         )
-        for area in BUSINESS_AREAS
+        for area in INVITE_AREAS
     ]
     return (*rows, Button(id=DONE_BUTTON, title=texts.DONE))
 
@@ -590,13 +597,13 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
 
 
 async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
-    """Toggle one business area of the invite and show the choices again (AD-009)."""
+    """Toggle one area of the invite and show the choices again (AD-009)."""
     state = _step_state(ctx, INVITE_AREAS_STEP)
-    if state is None or area not in BUSINESS_AREAS:
+    if state is None or area not in INVITE_AREAS:
         await menu(ctx)
         return
     chosen = set(state["areas"]) ^ {area}
-    state = {**state, "areas": [a for a in BUSINESS_AREAS if a in chosen]}
+    state = {**state, "areas": [a for a in INVITE_AREAS if a in chosen]}
     await ctx.set_focus(INVITE_AREAS_STEP, state)
     await ctx.reply("AD-009", buttons=_area_choices(state["areas"]), name=state["name"])
 

@@ -1,7 +1,8 @@
 """Integration tests for the catalog's parties, categories, contacts and branches store."""
 
-from collections.abc import AsyncIterator
-from dataclasses import replace
+import asyncio
+from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
+from dataclasses import dataclass, replace
 from datetime import UTC, datetime
 from typing import Any
 
@@ -13,7 +14,15 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import SEEDED_GROUPS, clear_catalog
 from invoicebot.kernel.store import sync_config_people
 from invoicebot.modules.catalog import parties
-from invoicebot.modules.catalog.parties import NewBranch, NewContact, NewCustomer, NewSupplier, Party
+from invoicebot.modules.catalog.parties import (
+    Branch,
+    Contact,
+    NewBranch,
+    NewContact,
+    NewCustomer,
+    NewSupplier,
+    Party,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -179,6 +188,174 @@ async def test_add_contact_with_only_a_name_leaves_the_rest_empty(conn: Conn) ->
     assert await parties.contacts(conn, added.id) == [contact]
     assert (contact.name, contact.role, contact.email, contact.phone) == ("Rosa", None, None, None)
     assert (await _audit_rows(conn, f"supplier:{added.id}"))[-1][0] == "contact_added"
+
+
+_Add = Callable[[Conn, int], Awaitable[int]]
+_Edit = Callable[[Conn, int, int], Awaitable[None]]
+
+
+async def _contact(conn: Conn, party_id: int) -> int:
+    new = NewContact("Rosa", email="rosa@cajas.example", phone="900000001")
+    return (await parties.add_contact(conn, party_id, new, actor="ana", now=NOW)).id
+
+
+async def _branch(conn: Conn, party_id: int) -> int:
+    new = NewBranch(name="Norte", address=None, services=["Paletizado"], anexo_code=None)
+    return (await parties.add_branch(conn, party_id, new, actor="ana", now=NOW)).id
+
+
+async def _edit_contact(conn: Conn, party_id: int, row_id: int) -> None:
+    new = NewContact("Rosa", email="otra@cajas.example", phone="900000002")
+    await parties.update_contact(conn, party_id, row_id, new, actor="ana", now=NOW)
+
+
+async def _edit_branch(conn: Conn, party_id: int, row_id: int) -> None:
+    new = NewBranch(name="Sur", address=None, services=["Paletizado"], anexo_code=None)
+    await parties.update_branch(conn, party_id, row_id, new, actor="ana", now=NOW)
+
+
+async def _remove_contact(conn: Conn, party_id: int, row_id: int) -> None:
+    await parties.hide_contact(conn, party_id, row_id, actor="ana", now=NOW)
+
+
+async def _remove_branch(conn: Conn, party_id: int, row_id: int) -> None:
+    await parties.hide_branch(conn, party_id, row_id, actor="ana", now=NOW)
+
+
+@dataclass(frozen=True)
+class _RowKind:
+    name: str
+    table: str
+    add: _Add
+    edit: _Edit
+    remove: _Edit
+    listed: Callable[[Conn, int], Awaitable[Sequence[Contact] | Sequence[Branch]]]
+    changed: list[str]
+
+
+_ROW_KINDS = [
+    _RowKind(
+        "contact",
+        "catalog_contacts",
+        _contact,
+        _edit_contact,
+        _remove_contact,
+        parties.contacts,
+        ["email", "phone"],
+    ),
+    _RowKind("branch", "catalog_branches", _branch, _edit_branch, _remove_branch, parties.branches, ["name"]),
+]
+
+
+@pytest.fixture(params=_ROW_KINDS, ids=lambda kind: kind.name)
+def row_kind(request: pytest.FixtureRequest) -> _RowKind:
+    """Run a test for contacts and again for branches."""
+    value: _RowKind = request.param
+    return value
+
+
+async def _audit_count(conn: Conn) -> int:
+    cur = await conn.execute("SELECT count(*) FROM k_audit")
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_edit_changes_the_row_and_audits_only_the_field_names(conn: Conn, row_kind: _RowKind) -> None:
+    """R-C9, R-C19: an edit is stored; the audit row holds the row id and field names, never values."""
+    party = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+    row_id = await row_kind.add(conn, party.id)
+    before = await row_kind.listed(conn, party.id)
+
+    await row_kind.edit(conn, party.id, row_id)
+
+    assert await row_kind.listed(conn, party.id) != before
+    action, detail = (await _audit_rows(conn, f"supplier:{party.id}"))[-1]
+    assert action == f"{row_kind.name}_edited"
+    assert detail == {"id": row_id, "changed": row_kind.changed}
+
+
+async def test_removed_row_leaves_the_list_but_stays_in_the_table(conn: Conn, row_kind: _RowKind) -> None:
+    """R-C9: removing hides the row with the time of the removal and audits it."""
+    party = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+    row_id = await row_kind.add(conn, party.id)
+
+    await row_kind.remove(conn, party.id, row_id)
+
+    assert await row_kind.listed(conn, party.id) == []
+    cur = await conn.execute(f"SELECT hidden_at FROM {row_kind.table} WHERE id = %s", (row_id,))  # noqa: S608 - fixed table names
+    assert await cur.fetchone() == (NOW,)
+    action, detail = (await _audit_rows(conn, f"supplier:{party.id}"))[-1]
+    assert (action, detail) == (f"{row_kind.name}_removed", {"id": row_id})
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def committed(db_pool: Pool) -> AsyncIterator[Conn]:
+    """Yield a connection on an empty catalog that really commits, cleared again afterwards."""
+    async with db_pool.connection() as connection:
+        await clear_catalog(connection)
+        await connection.commit()
+        yield connection
+        await connection.rollback()
+        await clear_catalog(connection)
+
+
+@pytest.mark.parametrize("change", ["edit", "remove"])
+async def test_a_row_removed_by_another_transaction_meanwhile_is_not_changed(
+    committed: Conn, db_pool: Pool, row_kind: _RowKind, change: str
+) -> None:
+    """R-C9: a change that waited on a removal's lock is refused and writes no audit row."""
+    party = await _add_supplier(committed, _new_supplier(await _category_id(committed)))
+    row_id = await row_kind.add(committed, party.id)
+    await committed.commit()
+    act = row_kind.edit if change == "edit" else row_kind.remove
+
+    await row_kind.remove(committed, party.id, row_id)
+    async with db_pool.connection() as other:
+        waiting = asyncio.create_task(act(other, party.id, row_id))
+        await _until_blocked(db_pool)
+        await committed.commit()
+        with pytest.raises(LookupError, match="removed meanwhile"):
+            await waiting
+
+    actions = [action for action, _ in await _audit_rows(committed, f"supplier:{party.id}")]
+    assert actions[-2:] == [f"{row_kind.name}_added", f"{row_kind.name}_removed"]
+
+
+async def _until_blocked(pool: Pool) -> None:
+    """Wait until some statement on this database waits for a lock."""
+    async with asyncio.timeout(5), pool.connection() as watcher:
+        await watcher.set_autocommit(True)
+        while True:
+            cur = await watcher.execute(
+                "SELECT 1 FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if await cur.fetchone() is not None:
+                break
+            await asyncio.sleep(0.02)
+        await watcher.set_autocommit(False)
+
+
+@pytest.mark.parametrize("change", ["edit", "remove"])
+@pytest.mark.parametrize("wrong", ["another party", "removed row"])
+async def test_a_row_that_is_not_the_partys_visible_one_is_refused(
+    conn: Conn, row_kind: _RowKind, change: str, wrong: str
+) -> None:
+    """R-C9: only a visible row of that party changes; otherwise nothing is written."""
+    category_id = await _category_id(conn)
+    party = await _add_supplier(conn, _new_supplier(category_id))
+    other = await _add_supplier(conn, _new_supplier(category_id, "20000000010", "Otro Ejemplo"))
+    row_id = await row_kind.add(conn, party.id)
+    if wrong == "removed row":
+        await row_kind.remove(conn, party.id, row_id)
+    before = (await row_kind.listed(conn, party.id), await _audit_count(conn))
+    asked = other.id if wrong == "another party" else party.id
+
+    with pytest.raises(LookupError):
+        await (row_kind.edit if change == "edit" else row_kind.remove)(conn, asked, row_id)
+
+    assert (await row_kind.listed(conn, party.id), await _audit_count(conn)) == before
 
 
 async def test_add_branch_without_anexo_is_stored(conn: Conn) -> None:

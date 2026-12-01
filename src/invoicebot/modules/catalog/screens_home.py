@@ -6,11 +6,11 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, get_args
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import doubts, ids, parties, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.format import numbered, row_title
-from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.handler import INSIDE, CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.ruc import is_valid_ruc
@@ -45,7 +45,7 @@ _LISTS: Final = {
 }
 
 
-@screen(ids.HOME)
+@screen(ids.HOME, INSIDE)
 async def _home(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     """Show the home; the "Más" of a search typed on it lands here too."""
     if arg.startswith(_FOUND):
@@ -68,7 +68,7 @@ async def _show_home(ctx: CatalogContext) -> None:
     await show(
         ctx,
         "CA-001",
-        [*(button(ids.button_id(name), title) for name, title in sections), back(ids.ADMIN_MENU)],
+        [*(button(ids.button_id(name), title) for name, title in sections), _last_row(ctx)],
         suppliers=await parties.count_parties(ctx.conn, "supplier"),
         customers=await parties.count_parties(ctx.conn, "customer"),
         products=await products.count_products(ctx.conn),
@@ -76,42 +76,56 @@ async def _show_home(ctx: CatalogContext) -> None:
     )
 
 
-@screen("suppliers")
+def _last_row(ctx: CatalogContext) -> Button:
+    """Return "Volver" to Admin for an admin; ``/admin`` is closed to anyone else (R-C3)."""
+    if "admin" in ctx.areas:
+        return back(ids.ADMIN_MENU)
+    return button(ids.button_id("exit"), texts_es.EXIT)
+
+
+@screen("exit", INSIDE)
+async def _leave(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    """Leave the catalog and say so."""
+    await ctx.close_focus()
+    await show(ctx, "CA-210")
+
+
+@screen("suppliers", "view_suppliers")
 async def _suppliers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "suppliers", arg)
 
 
-@screen("customers")
+@screen("customers", "view_customers")
 async def _customers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "customers", arg)
 
 
-@screen("products")
+@screen("products", "view_products")
 async def _products(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "products", arg)
 
 
-@step(ids.HOME)
+@step(ids.HOME, INSIDE)
 async def _typed_on_home(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _search(ctx, ids.HOME, text, page=0, msg=msg)
 
 
-@step("suppliers")
+@step("suppliers", "view_suppliers")
 async def _typed_on_suppliers(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _search(ctx, "suppliers", text, page=0, msg=msg)
 
 
-@step("customers")
+@step("customers", "view_customers")
 async def _typed_on_customers(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
     await _search(ctx, "customers", text, page=0)
 
 
-@step("products")
+@step("products", "view_products")
 async def _typed_on_products(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
     await _search(ctx, "products", text, page=0)
 
 
-@screen("similar")
+@screen("similar", INSIDE)
 async def _similar(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     """List the products whose names are close to the typed text, best first (A5)."""
     text = _draft_text(ctx)
@@ -189,7 +203,7 @@ async def _search(
 ) -> None:
     """Answer text typed on the home (every kind) or on a list (its kind only) (R-C4)."""
     if len(text) < _MIN_TEXT:
-        await ctx.reply("CA-104", record=texts_es.TITLE)
+        await ctx.reply("CA-104")
         return
     listed = _LISTS.get(name)
     kinds = get_args(catalog_search.HitKind) if listed is None else (listed.kind,)

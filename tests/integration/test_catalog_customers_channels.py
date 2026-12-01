@@ -73,7 +73,7 @@ async def test_new_customer_says_what_it_lacks(chat: CatalogChat, db_pool: Pool)
     [card] = await chat.press(f"cat_customer_{customer.id}")
 
     assert saved.rule_id == "CA-156"
-    assert f"Admin · {NAME}" in saved.text
+    assert f"Catálogo · {NAME}" in saved.text
     assert "Guardado. Falta: correos y representante." in saved.text
     assert [b.title for b in saved.buttons] == ["Agregar correo", "Representante", "Listo"]
     assert (customer.country, customer.tax_id, customer.currency) == ("España", "B00000000", "USD")

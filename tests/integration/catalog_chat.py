@@ -220,7 +220,11 @@ class CatalogChat:
         """Return the canonical message the channel parses from one text or press."""
         received_at = self._next_at or datetime.now(UTC)
         self._next_at = None
-        index = ProfileIndex.from_config(self._cfg)
+        assert self._intake is not None
+        assert self._intake.front_door is not None
+        # The database people, as the app resolves them (R-K19).
+        people = self._intake.front_door.services.db_senders
+        index = ProfileIndex.from_config(self._cfg, fallback=people.resolve)
         if self._channel == "whatsapp":
             parsed = parse_webhook(
                 _payload_whatsapp(self._sender, received_at, text, button_id),

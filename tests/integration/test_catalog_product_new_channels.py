@@ -125,7 +125,7 @@ async def test_searched_text_becomes_a_new_product(chat: CatalogChat, db_pool: P
     assert [b.title for b in export.buttons] == ["Igual", "Caja master", "Otro"]
     assert "¿Cuántas unidades por caja master?" in factor.text
     assert created.rule_id == "CA-014"
-    assert "Admin · Turrón 450 g" in created.text
+    assert "Catálogo · Turrón 450 g" in created.text
     assert f"Creado en {CATEGORY}. Compra: unidad · Exporta: caja master x30." in created.text
     assert [b.title for b in created.buttons] == ["Volver"]
     assert (product.name, product.purchase_unit, product.export_unit, product.factor) == (

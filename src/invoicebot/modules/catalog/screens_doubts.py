@@ -9,7 +9,6 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import doubts, ids, prices, products, texts_es
 from invoicebot.modules.catalog.format import month
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
-from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import button, clip, show
 
 _STEP: Final = "doubts"
@@ -22,10 +21,9 @@ _CHOICES: Final = (
 )
 
 
-@screen(_STEP)
+@screen(_STEP, "doubts")
 async def _doubts_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     """Start a review, or take the answer to the doubt on screen (``<choice>_<doubt id>``)."""
-    require(ctx.areas, "doubts")
     choice, _, number = arg.partition("_")
     review = _review(ctx)
     if not choice or review is None:
@@ -49,9 +47,8 @@ async def _doubts_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     await _ask_next(ctx, msg, review)
 
 
-@step(_STEP)
+@step(_STEP, "doubts")
 async def _typed_on_doubt(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
-    require(ctx.areas, "doubts")
     review = _review(ctx)
     if review is None:
         await _start(ctx, msg)

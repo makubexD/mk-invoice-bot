@@ -12,6 +12,7 @@ from typing import Any, Final
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.screens_suppliers import (
     ask,
     branch_title,
@@ -30,7 +31,7 @@ _PHONE: Final = re.compile(r"[0-9]{6,15}")
 # shortcut: only the oldest lines are listed, so the message stays under 1024 characters;
 # page the list if a supplier ever has more.
 _LISTED: Final = 8
-#: With "Sin anexo aún" the establishments leave one of the list's 10 rows free.
+#: With "Sin anexo aún" the establishments leave one of the list's 10 rows, for "Mantener".
 _ANEXO_ROWS: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
@@ -55,7 +56,7 @@ def parse_reach(text: str) -> tuple[str | None, str | None] | None:
     return (emails[0] if emails else None, phone if rest else None)
 
 
-async def _pressed_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> parties.Party | None:
+async def pressed_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> parties.Party | None:
     """Return the supplier a row names; else open the list and return None."""
     party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
     if party is None:
@@ -64,57 +65,70 @@ async def _pressed_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) 
 
 
 async def _show_sublist(
-    ctx: CatalogContext, party: parties.Party, text_id: str, lines: Sequence[str], add: Button
+    ctx: CatalogContext, party: parties.Party, text_id: str, lines: Sequence[str], actions: Sequence[Button]
 ) -> None:
     # Typing on a sub-list goes back to the card.
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
     await show(
         ctx,
         text_id,
-        [add, back(ids.button_id("supplier", record=party.id))],
+        [*actions, back(ids.button_id("supplier", record=party.id))],
         record=party.short_name,
         lines="\n".join(clip(line) for line in lines[:_LISTED]),
     )
 
 
+def _sublist_actions(
+    ctx: CatalogContext, party: parties.Party, new: str, new_title: str, picker: str | None
+) -> list[Button]:
+    """Return "add", and "Editar o quitar" for who may do either when there is a row to pick."""
+    actions = [button(ids.button_id(new, record=party.id), new_title)]
+    if picker and (allowed(ctx.areas, "edit_supplier") or allowed(ctx.areas, "hide")):
+        actions.append(button(ids.button_id(picker, record=party.id), texts_es.EDIT_OR_REMOVE))
+    return actions
+
+
 # --- Contacts ----------------------------------------------------------------------------
 
 
-@screen("contacts")
+@screen("contacts", "view_suppliers")
 async def _contacts(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _pressed_supplier(ctx, msg, arg)
+    party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
-        await _show_contacts(ctx, party)
+        await show_contacts(ctx, party)
 
 
-async def _show_contacts(ctx: CatalogContext, party: parties.Party) -> None:
-    lines = [_contact_line(contact) for contact in await parties.contacts(ctx.conn, party.id)]
-    add = button(ids.button_id("newcontact", record=party.id), texts_es.ADD_CONTACT)
-    await _show_sublist(ctx, party, "CA-130", lines or [texts_es.PIECES["no_contacts"]], add)
+async def show_contacts(ctx: CatalogContext, party: parties.Party) -> None:
+    """Show a supplier's contacts and what can be done with them."""
+    lines = [contact_line(contact) for contact in await parties.contacts(ctx.conn, party.id)]
+    picker = "conlist" if lines else None
+    actions = _sublist_actions(ctx, party, "newcontact", texts_es.ADD_CONTACT, picker)
+    await _show_sublist(ctx, party, "CA-130", lines or [texts_es.PIECES["no_contacts"]], actions)
 
 
-def _contact_line(contact: parties.Contact) -> str:
+def contact_line(contact: parties.Contact) -> str:
+    """Return a contact's title with whatever reaches them."""
     parts = (contact_title(contact), contact.email, contact.phone)
     return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
 
 
-@screen("newcontact")
+@screen("newcontact", "add_contact")
 async def _new_contact(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _pressed_supplier(ctx, msg, arg)
+    party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
         await ask(ctx, "con_name", "CA-131", party)
 
 
-@step("con_name")
+@step("con_name", "add_contact")
 async def _contact_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_name")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if not 1 <= len(text) <= _NAME_MAX:
-        await ask(ctx, "con_name", "CA-131", party)
+        await ask(ctx, "con_name", "CA-131", party, draft)
         return
-    await _ask_role(ctx, party, {"name": text})
+    await _ask_role(ctx, party, {**draft, "name": text})
 
 
 async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
@@ -123,7 +137,7 @@ async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, 
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
-@screen("conrole")
+@screen("conrole", "add_contact")
 async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "con_role")
     if asked is None:
@@ -138,12 +152,12 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
         await _ask_role(ctx, party, draft)
 
 
-@step("con_role")
+@step("con_role", "add_contact")
 async def _typed_on_roles(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_role(ctx, msg, "")
 
 
-@step("con_role_typed")
+@step("con_role_typed", "add_contact")
 async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_role_typed")
     if asked is None:
@@ -155,7 +169,7 @@ async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
     await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": text})
 
 
-@step("con_reach")
+@step("con_reach", "add_contact")
 async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "con_reach")
     if asked is None:
@@ -166,52 +180,70 @@ async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
         await ask(ctx, "con_reach", "CA-135", party, draft)
         return
     contact = parties.NewContact(draft["name"], draft["role"], *reach)
-    await parties.add_contact(ctx.conn, party.id, contact, actor=ctx.person, now=ctx.now)
-    await show(ctx, "CA-136", record=party.short_name, name=draft["name"], role=draft["role"].lower())
-    await _show_contacts(ctx, party)
+    if "contact_id" in draft:
+        await _save_edit(ctx, party, draft["contact_id"], contact)
+    else:
+        await parties.add_contact(ctx.conn, party.id, contact, actor=ctx.person, now=ctx.now)
+        await show(ctx, "CA-136", record=party.short_name, name=draft["name"], role=draft["role"].lower())
+    await show_contacts(ctx, party)
+
+
+async def _save_edit(
+    ctx: CatalogContext, party: parties.Party, contact_id: int, contact: parties.NewContact
+) -> None:
+    """Store an edited contact, unless it was removed while its questions were asked."""
+    require(ctx.areas, "edit_supplier")
+    try:
+        await parties.update_contact(ctx.conn, party.id, contact_id, contact, actor=ctx.person, now=ctx.now)
+    except LookupError:
+        await show(ctx, "CA-225", record=party.short_name)
+        return
+    await show(ctx, "CA-121", record=party.short_name)
 
 
 # --- Branches ----------------------------------------------------------------------------
 
 
-@screen("branches")
+@screen("branches", "view_suppliers")
 async def _branches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _pressed_supplier(ctx, msg, arg)
+    party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
-        await _show_branches(ctx, party)
+        await show_branches(ctx, party)
 
 
-async def _show_branches(ctx: CatalogContext, party: parties.Party) -> None:
-    lines = [_branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
-    add = button(ids.button_id("newbranch", record=party.id), texts_es.ADD_BRANCH)
-    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], add)
+async def show_branches(ctx: CatalogContext, party: parties.Party) -> None:
+    """Show a supplier's branches and what can be done with them."""
+    lines = [branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
+    actions = _sublist_actions(ctx, party, "newbranch", texts_es.ADD_BRANCH, "brlist" if lines else None)
+    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], actions)
 
 
-def _branch_line(branch: parties.Branch) -> str:
+def branch_line(branch: parties.Branch) -> str:
+    """Return a branch's title with its services."""
     parts = (branch_title(branch), ", ".join(branch.services))
     return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
 
 
-@screen("newbranch")
+@screen("newbranch", "add_branch")
 async def _new_branch(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    party = await _pressed_supplier(ctx, msg, arg)
+    party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
         await ask(ctx, "br_name", "CA-138", party)
 
 
-@step("br_name")
+@step("br_name", "add_branch")
 async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "br_name")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if not 1 <= len(text) <= _NAME_MAX:
-        await ask(ctx, "br_name", "CA-138", party)
+        await ask(ctx, "br_name", "CA-138", party, draft)
         return
-    await ask(ctx, "br_address", "CA-139", party, {"name": text})
+    await ask(ctx, "br_address", "CA-139", party, {**draft, "name": text})
 
 
-@step("br_address")
+@step("br_address", "add_branch")
 async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "br_address")
     if asked is None:
@@ -221,7 +253,8 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
         await ask(ctx, "br_address", "CA-139", party, draft)
         return
     address = None if text.lower() == texts_es.NO_ANSWER else text
-    await _ask_services(ctx, party, {**draft, "address": address, "services": []})
+    # An edit starts with the branch's services marked; a new one with none.
+    await _ask_services(ctx, party, {"services": [], **draft, "address": address})
 
 
 async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
@@ -234,7 +267,7 @@ async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[s
     await ask(ctx, "br_services", "CA-140", party, draft, rows)
 
 
-@screen("brsvc")
+@screen("brsvc", "add_branch")
 async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "br_services")
     if asked is None:
@@ -250,7 +283,7 @@ async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await _ask_services(ctx, party, draft)
 
 
-@step("br_services")
+@step("br_services", "add_branch")
 async def _typed_on_services(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _service_press(ctx, msg, "")
 
@@ -260,14 +293,16 @@ async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str,
     try:
         company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc)
     except SunatPortError:
-        await show(ctx, "CA-142", record=party.short_name)
-        await _save_branch(ctx, party, draft, anexo=None)
+        # An edit keeps its anexo: not reading the list says nothing about it.
+        kept = draft.get("anexo")
+        await show(ctx, "CA-142" if kept is None else "CA-218", record=party.short_name)
+        await _save_branch(ctx, party, draft, anexo=kept)
         return
     # The code goes into a button id, so one that isn't digits (SUNAT's data) is left out.
     usable = [e for e in company.establishments if e.codigo.isascii() and e.codigo.isdigit()]
     offered = usable[:_ANEXO_ROWS]
     if not offered:
-        await _save_branch(ctx, party, draft, anexo=None)
+        await _save_branch(ctx, party, draft, anexo=draft.get("anexo"))
         return
     await _show_anexos(ctx, party, {**draft, "anexos": [[e.codigo, e.direccion] for e in offered]})
 
@@ -277,16 +312,20 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
     lines = [
         texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
+    # An edit marks the branch's anexo, or offers to keep it when SUNAT's rows do not hold it.
+    kept = draft.get("anexo")
     rows = [
-        button(ids.button_id("branexo", code), line)
+        button(ids.button_id("branexo", code), texts_es.MARKED.format(name=line) if code == kept else line)
         for (code, _), line in zip(draft["anexos"], lines, strict=True)
     ]
+    if kept is not None and all(code != kept for code, _ in draft["anexos"]):
+        rows.append(button(ids.button_id("branexo", "keep"), texts_es.KEEP_ANEXO.format(code=kept)))
     rows.append(button(ids.button_id("branexo", "none"), texts_es.NO_BRANCH_ANEXO))
     await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 
 
-@screen("branexo")
+@screen("branexo", "add_branch")
 async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "br_anexo")
     if asked is None:
@@ -294,13 +333,15 @@ async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     party, draft = asked
     if arg == "none":
         await _save_branch(ctx, party, draft, anexo=None)
+    elif arg == "keep" and draft.get("anexo") is not None:
+        await _save_branch(ctx, party, draft, anexo=draft["anexo"])
     elif arg in {code for code, _ in draft["anexos"]}:
         await _save_branch(ctx, party, draft, anexo=arg)
     else:
         await _show_anexos(ctx, party, draft)
 
 
-@step("br_anexo")
+@step("br_anexo", "add_branch")
 async def _typed_on_anexos(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _picked_anexo(ctx, msg, "")
 
@@ -309,6 +350,22 @@ async def _save_branch(
     ctx: CatalogContext, party: parties.Party, draft: dict[str, Any], *, anexo: str | None
 ) -> None:
     branch = parties.NewBranch(draft["name"], draft["address"], draft["services"], anexo)
-    await parties.add_branch(ctx.conn, party.id, branch, actor=ctx.person, now=ctx.now)
-    await show(ctx, "CA-143", record=party.short_name, name=branch.name)
-    await _show_branches(ctx, party)
+    if "branch_id" in draft:
+        await _save_branch_edit(ctx, party, draft["branch_id"], branch)
+    else:
+        await parties.add_branch(ctx.conn, party.id, branch, actor=ctx.person, now=ctx.now)
+        await show(ctx, "CA-143", record=party.short_name, name=branch.name)
+    await show_branches(ctx, party)
+
+
+async def _save_branch_edit(
+    ctx: CatalogContext, party: parties.Party, branch_id: int, branch: parties.NewBranch
+) -> None:
+    """Store an edited branch, unless it was removed while its questions were asked."""
+    require(ctx.areas, "edit_supplier")
+    try:
+        await parties.update_branch(ctx.conn, party.id, branch_id, branch, actor=ctx.person, now=ctx.now)
+    except LookupError:
+        await show(ctx, "CA-225", record=party.short_name)
+        return
+    await show(ctx, "CA-121", record=party.short_name)

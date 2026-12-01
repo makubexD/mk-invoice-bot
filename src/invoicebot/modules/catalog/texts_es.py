@@ -10,6 +10,7 @@ CUSTOMERS = "Clientes"
 PRODUCTS = "Productos"
 CATEGORIES = "Categorías"
 BACK = "Volver"
+EXIT = "Salir"
 MORE = "Más"
 HIDDEN = "Ocultos"
 NEW_SUPPLIER = "Nuevo proveedor"
@@ -32,6 +33,11 @@ DROP = "No guardar"
 TYPE_ANOTHER = "Escribir otro"
 DONE = "Listo"
 ADD_CONTACT = "Agregar contacto"
+EDIT_OR_REMOVE = "Editar o quitar"
+REMOVE = "Quitar"
+PRODUCT_NAMES = "Otros nombres"
+SEPARATE = "Separar"
+MAKE_PRODUCT = "Hacer producto"
 SEE_CARD = "Ver ficha"
 MARKED = "✓ {name}"
 NO_ADDRESS = "dirección pendiente"
@@ -54,6 +60,11 @@ CARD_BANK = "Cuenta bancaria"
 CARD_HIDE = "Ocultar proveedor"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
+    "category_in_group": "{name} ({group})",
+    "other_name": "{name} ({source})",
+    "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
+    # What the Menú says beside the command.
+    "menu_title": "Catálogo de proveedores, clientes y productos",
     "empty": "—",
     "no_bank": "— (opcional)",
     "flag_line": "⚠ {mark}\n",
@@ -98,6 +109,7 @@ NO_ANSWER = "no"
 ADD_BRANCH = "Agregar sede"
 OTHER = "Otro"
 NO_BRANCH_ANEXO = "Sin anexo aún"
+KEEP_ANEXO = "Mantener {code}"
 #: The roles offered for a new contact (CA-132).
 CONTACT_ROLES = ("Ventas", "Despacho")
 #: What a branch can offer (CA-140), in the order shown.
@@ -150,6 +162,7 @@ NEW_CATEGORY = "Nueva categoría"
 RENAME_CATEGORY = "Cambiar nombre"
 MOVE_CATEGORY = "Mover a otro grupo"
 HIDE_CATEGORY = "Ocultar"
+HIDDEN_CATEGORIES = "Ocultas"
 
 
 #: Confirms hiding a record (CA-012), and what a hidden one's card offers instead.
@@ -326,11 +339,48 @@ CATALOG = Catalog(
         "CA-190": "{lines}",
         "CA-191": "¿En qué grupo?",
         "CA-192": "{name} creada en {group}.",
-        "CA-193": "Ya existe {name} en {group}.",
+        "CA-193": "Ya existe {name} en {group}.{note}",
         "CA-194": "¿Cuál?",
         "CA-195": "Oculto. Lo puedes mostrar de nuevo desde {list} → Ocultos.",
         "CA-196": "Visible de nuevo en {list}.",
         "CA-197": "No quedan dudas por revisar.",
         "CA-198": "Ocultos: {count}.{lines}",
+        "CA-210": "Saliste del catálogo.",
+        "CA-211": "¿Qué contacto quieres editar o quitar?",
+        "CA-212": "{line}",
+        "CA-213": "¿Quito a {name}? Desde el chat no se puede recuperar; habría que agregarlo de nuevo.",
+        "CA-214": "Quité a {name}.",
+        "CA-215": "¿Qué sede quieres editar o quitar?",
+        "CA-216": (
+            "¿Quito la sede {name}? Desde el chat no se puede recuperar; habría que agregarla de nuevo."
+        ),
+        "CA-217": "Quité la sede {name}.",
+        "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
+        "CA-219": "No tienes permiso para eso.",
+        "CA-220": (
+            "¿Oculto {name} ({group})?\nProductos que la usan: {products}. Proveedores: {suppliers}. "
+            "La conservan aunque la ocultes.\n"
+            "El nombre sigue ocupado en {group} hasta que la muestres de nuevo."
+        ),
+        "CA-221": "Oculté {name}. La puedes mostrar desde Ocultas.",
+        "CA-222": "Ocultas: {count}. Toca una para mostrarla.\n{lines}",
+        "CA-223": "No hay categorías ocultas.",
+        "CA-224": "{name} visible de nuevo en {group}.",
+        "CA-225": "Ya no está en la lista; no guardé los cambios.",
+        "CA-230": "No tiene otros nombres ni productos unidos.",
+        "CA-231": "Toca uno para separarlo o cambiarlo.\n{lines}",
+        "CA-232": (
+            "¿Separo «{member}»?\nVuelve como producto aparte, con sus nombres y sus precios.\n"
+            "Los precios agregados y las dudas movidas desde la unión se quedan en «{kept}»."
+        ),
+        "CA-233": "Separé «{member}»; vuelve a ser un producto aparte.",
+        "CA-234": (
+            "«{name}» ({source})\n"
+            "Quitar: deja de ser nombre de este producto, pero un texto parecido puede volver a unirse.\n"
+            "Hacer producto: queda aparte, marcado como distinto, y así no vuelve a unirse.\n"
+            "Los precios ya registrados con ese nombre se quedan en este producto."
+        ),
+        "CA-235": "Quité el nombre «{name}».",
+        "CA-236": "«{name}» ahora es un producto aparte.",
     },
 )

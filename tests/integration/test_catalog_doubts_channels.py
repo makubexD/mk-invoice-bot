@@ -90,7 +90,7 @@ async def test_the_surest_doubt_is_asked_first(chat: CatalogChat, three_doubts: 
 
     assert "Revisar dudas (3)" in [b.title for b in home.buttons]
     assert asked.rule_id == "CA-020"
-    assert "Admin · Duda 1 de 3" in asked.text
+    assert "Catálogo · Duda 1 de 3" in asked.text
     assert 'A · "Inca Kola x12" (escrito, 11/2026)\nB · "Inca Kola x24" (escrito, 11/2026)' in asked.text
     assert [b.title for b in asked.buttons] == ["Sí, unir", "Son distintos", "Saltar", "Más tarde"]
 
@@ -106,11 +106,11 @@ async def test_a_review_keeps_apart_merges_and_stops(
     stopped = await _answer(chat, third, "later")
     again = await chat.press("cat_doubts")
 
-    assert "Admin · Duda 2 de 3" in second[0].text
+    assert "Catálogo · Duda 2 de 3" in second[0].text
     assert '"Galleta Menta"' in second[0].text
     assert _rules(third) == ["CA-021", "CA-020"]
     assert 'Unidos como "Galleta Menta".' in third[0].text
-    assert "Admin · Duda 3 de 3" in third[1].text
+    assert "Catálogo · Duda 3 de 3" in third[1].text
     assert _rules(stopped) == ["CA-022", "CA-001"]
     assert "Respondiste 2 de 3. Las otras 1 siguen como productos aparte" in stopped[0].text
     assert "Revisar dudas (1)" in [b.title for b in stopped[1].buttons]
@@ -140,8 +140,8 @@ async def test_skipped_doubts_stay_open(chat: CatalogChat, three_doubts: dict[st
     ended = await _answer(chat, replies, "skip")
 
     assert _rules(repeated) == ["CA-020"]
-    assert "Admin · Duda 2 de 3" in repeated[0].text
-    assert "Admin · Duda 3 de 3" in replies[0].text
+    assert "Catálogo · Duda 2 de 3" in repeated[0].text
+    assert "Catálogo · Duda 3 de 3" in replies[0].text
     assert _rules(ended) == ["CA-022", "CA-001"]
     assert "Respondiste 0 de 3. Las otras 3 siguen" in ended[0].text
 
