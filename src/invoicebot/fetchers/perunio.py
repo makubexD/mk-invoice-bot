@@ -82,9 +82,16 @@ class PerunioFetcher:
             except SunatPortError as err:
                 kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
                 # paid files that could not be kept would be paid again by a retry (R-S5)
-                return _failure(_reason_for(err) if kept else FetchReason.MISSING_DOCS)
-            await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
-            files.extend(fetched.files)
+                if not kept:
+                    return _failure(FetchReason.MISSING_DOCS)
+                reason = _reason_for(err)
+                files.extend(err.paid_files)
+                # a retry asks only for the kinds not kept; any other failure delivers what was paid
+                if reason is FetchReason.TIMEOUT or not files:
+                    return _failure(reason)
+            else:
+                await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
+                files.extend(fetched.files)
         files.sort(key=_kind_position)
         return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
 

@@ -25,6 +25,7 @@ from invoicebot.sunat.port import (
     SunatBlocked,
     SunatInvalid,
     SunatNotDownloadable,
+    SunatNotFound,
     SunatPortError,
     SunatUnavailable,
     Taxpayer,
@@ -497,3 +498,79 @@ async def test_fetch_kept_cdr_is_not_asked_for_again_but_only_asked_kinds_count(
     await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
 
     assert port.asked == [frozenset({"pdf"})]
+
+
+def _pdf_paid() -> tuple[DocFile, ...]:
+    return (DocFile("pdf", "pdf", PDF, "x"),)
+
+
+async def test_fetch_paid_pdf_then_xml_not_found_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a paid pdf is delivered when the xml is not found and only the pdf is required."""
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+
+
+async def test_fetch_paid_pdf_then_xml_not_downloadable_is_kept_and_delivered(out_dir: Path) -> None:
+    """R-S5: the paid pdf is kept and delivered; the pipeline then reports the xml as missing."""
+    port = _RecordingPort(_pdf_xml(), SunatNotDownloadable("no xml", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+
+
+async def test_fetch_paid_pdf_then_xml_blocked_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a blocked xml request does not take the paid pdf away."""
+    port = _RecordingPort(_pdf_xml(), SunatBlocked("changed", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_paid_pdf_then_billed_timeout_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a timeout that may have billed is final, so the paid pdf is delivered, not retried."""
+    error = SunatUnavailable(None, may_have_billed=True, paid_files=_pdf_paid())
+    port = _RecordingPort(_pdf_xml(), error)
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_paid_pdf_then_retryable_timeout_keeps_it_and_asks_for_the_xml_only(
+    out_dir: Path,
+) -> None:
+    """E-D055: a retryable timeout returns TIMEOUT and the next run asks only for the xml."""
+    port = _RecordingPort(_pdf_xml(), SunatUnavailable(30, paid_files=_pdf_paid()))
+    fetcher = _fetcher(port, "pdf", "xml")
+
+    failed = await fetcher.fetch(_invoice(), out_dir)
+
+    assert failed.reason is FetchReason.TIMEOUT
+    assert failed.files == ()
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+    port.error = None
+    again = out_dir.parent / "2-cd"
+    again.mkdir()
+    await fetcher.fetch(_invoice(), again)
+    assert port.asked == [frozenset({"pdf", "xml"}), frozenset({"xml"})]
+
+
+async def test_fetch_nothing_paid_and_not_found_is_unchanged(out_dir: Path) -> None:
+    """R-S5: with nothing paid, a not-found stays NOT_FOUND with no files."""
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("none"))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.NOT_FOUND
+    assert result.files == ()
