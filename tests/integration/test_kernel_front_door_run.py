@@ -15,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel import store
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, merge
 
@@ -230,3 +231,90 @@ async def test_a_button_after_the_timeout_sees_no_focus(
     assert spy.seen == [None]
     assert focus is not None
     assert focus.last_activity_at == late
+
+
+def _db_door(*modules: Module) -> FrontDoor:
+    registry = Registry.build(modules, frozenset({"pendientes", "ayuda", "start"}))
+    texts = merge(registry.catalogs())
+    senders = DbSenders()
+    senders.add(store.DbPerson(PERSON, "Ana", 1, None))
+    return FrontDoor(registry, timedelta(minutes=120), texts, senders)
+
+
+def _ventas() -> Module:
+    return _module("ventas", "ventas", "ve_", RecordingHandler())
+
+
+async def _grant_ventas(conn: AsyncConnection[Any]) -> None:
+    await store.grant(conn, PERSON, "ventas", "owner", NOW)
+    await conn.commit()
+
+
+@pytest.mark.parametrize("text", ["hola", "/ayuda", "/start inv-ABCDEFGH"])
+async def test_database_person_with_an_area_gets_k005(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], text: str
+) -> None:
+    """R-K21 a database person's non-module message is claimed and answered with K-005."""
+    door = _db_door(_ventas())
+    async with db_pool.connection() as conn:
+        await _grant_ventas(conn)
+        assert await door(conn, _msg(text, "sender"))
+        payloads = await _outbox(conn)
+
+    assert [p["rule_id"] for p in payloads] == ["K-005"]
+    assert payloads[0]["text"] == "Aquí puedes usar: /ventas."
+
+
+async def test_database_person_without_grants_gets_k006(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K21 a database person with no areas gets K-006."""
+    door = _db_door(_ventas())
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("hola", "sender"))
+        payloads = await _outbox(conn)
+
+    assert [p["rule_id"] for p in payloads] == ["K-006"]
+
+
+async def test_database_person_pressing_an_admin_button_gets_k002(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K21 a database person's module button still goes through the area check (K-002)."""
+    door = _db_door(_module("admin", "admin", "ad_", RecordingHandler()))
+    button = InboundMessage(
+        channel="telegram",
+        external_id=f"fd-{next(_external_ids)}",
+        profile_id=PERSON,
+        sender_role="sender",
+        text="",
+        received_at=NOW,
+        button_id="ad_x",
+    )
+    async with db_pool.connection() as conn:
+        assert await door(conn, button)
+        payloads = await _outbox(conn)
+
+    assert [p["rule_id"] for p in payloads] == ["K-002"]
+
+
+async def test_config_sender_text_is_not_claimed(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-K21 a sender who is not a database person still reaches capture."""
+    door = _db_door(_ventas())
+    async with db_pool.connection() as conn:
+        msg = _msg("hola", "owner").model_copy(update={"profile_id": "p-cfg"})
+        assert not await door(conn, msg)
+
+
+async def test_database_person_redelivery_gets_one_reply(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K21 the same external id twice from a database person gives one reply."""
+    door = _db_door(_ventas())
+    async with db_pool.connection() as conn:
+        await _grant_ventas(conn)
+        assert await door(conn, _msg("hola", "sender", external_id="fd-db-dup"))
+        assert await door(conn, _msg("hola", "sender", external_id="fd-db-dup"))
+        payloads = await _outbox(conn)
+
+    assert len(payloads) == 1
