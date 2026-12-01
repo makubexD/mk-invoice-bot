@@ -2,8 +2,11 @@
 
 from __future__ import annotations
 
+import ast
 import dataclasses
+import sys
 from datetime import UTC, datetime
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -85,3 +88,15 @@ def test_dataclasses_are_frozen(obj: Any, field: str) -> None:
     """R-S1: the port dataclasses cannot be mutated."""
     with pytest.raises(dataclasses.FrozenInstanceError):
         setattr(obj, field, "other")
+
+
+def test_port_imports_only_the_standard_library() -> None:
+    """R-S1: port.py imports only standard-library modules."""
+    source = Path(__file__).parents[2] / "src" / "invoicebot" / "sunat" / "port.py"
+    modules: set[str] = set()
+    for node in ast.walk(ast.parse(source.read_text(encoding="utf-8"))):
+        if isinstance(node, ast.Import):
+            modules |= {alias.name.split(".")[0] for alias in node.names}
+        elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
+            modules.add(node.module.split(".")[0])
+    assert modules <= set(sys.stdlib_module_names)

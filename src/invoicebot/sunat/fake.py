@@ -7,7 +7,7 @@ raise any R-S1 error for a given RUC or document key.
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,6 +22,7 @@ from invoicebot.sunat.port import (
     Establishment,
     Fetched,
     FileKind,
+    SunatBlocked,
     SunatInvalid,
     SunatNotFound,
     SunatPortError,
@@ -54,9 +55,23 @@ def _entry(raw: object, what: str) -> Mapping[str, Any]:
     return cast("Mapping[str, Any]", raw)
 
 
+_ESTABLISHMENT_FIELDS = frozenset({"codigo", "tipo", "direccion", "ubigeo"})
+_TAXPAYER_FIELDS = frozenset(
+    {"ruc", "razon_social", "estado", "condicion", "direccion_fiscal", "establishments"}
+)
+
+
+def _reject_unknown(entry: Mapping[str, Any], allowed: frozenset[str]) -> None:
+    """Raise ValueError naming the first field of ``entry`` that is not in ``allowed``."""
+    unknown = set(entry) - allowed
+    if unknown:
+        raise ValueError(f"unknown field {sorted(unknown, key=str)[0]!r}")
+
+
 def _establishment(raw: object) -> Establishment:
     """Build one establishment from its YAML entry."""
     entry = _entry(raw, "establishment")
+    _reject_unknown(entry, _ESTABLISHMENT_FIELDS)
     return Establishment(
         codigo=_text(entry, "codigo"),
         tipo=_text(entry, "tipo"),
@@ -68,6 +83,7 @@ def _establishment(raw: object) -> Establishment:
 def _taxpayer(raw: object) -> Taxpayer:
     """Build one taxpayer from its YAML entry."""
     entry = _entry(raw, "taxpayer")
+    _reject_unknown(entry, _TAXPAYER_FIELDS)
     raw_establishments = entry.get("establishments", [])
     if not isinstance(raw_establishments, list):
         raise ValueError("field 'establishments' must be a list")
@@ -117,6 +133,25 @@ def _section(data: Mapping[str, Any], name: str) -> list[object]:
     return items
 
 
+def _build_all[T](
+    items: list[object], name: str, build: Callable[[object], T], identity: Callable[[T], str], label: str
+) -> list[T]:
+    """Build every entry of a section; ValueError carries ``name[i]: `` and rejects a duplicate."""
+    built: list[T] = []
+    seen: set[str] = set()
+    for index, item in enumerate(items):
+        try:
+            value = build(item)
+            ident = identity(value)
+            if ident in seen:
+                raise ValueError(f"duplicate {label} {ident!r}")
+        except ValueError as err:
+            raise ValueError(f"{name}[{index}]: {err}") from err
+        seen.add(ident)
+        built.append(value)
+    return built
+
+
 def _credits(data: Mapping[str, Any]) -> int | None:
     """Return the YAML credits: default when absent, None when null."""
     if "credits" not in data:
@@ -149,8 +184,10 @@ class FakeSunat:
         try:
             data = yaml.safe_load(path.read_text(encoding="utf-8"))
             data = {} if data is None else _entry(data, "file")
-            taxpayers = [_taxpayer(item) for item in _section(data, "taxpayers")]
-            documents = [_document(item) for item in _section(data, "documents")]
+            taxpayers = _build_all(
+                _section(data, "taxpayers"), "taxpayers", _taxpayer, lambda t: t.ruc, "ruc"
+            )
+            documents = _build_all(_section(data, "documents"), "documents", _document, lambda d: d[0], "key")
             starting_credits = _credits(data)
         except (OSError, yaml.YAMLError, ValueError) as err:
             raise ValueError(f"cannot load fake SUNAT file {path}: {err}") from err
@@ -169,9 +206,11 @@ class FakeSunat:
         text = doc_key_text(key)
         self.calls.append(("fetch", text))
         if text in self._failures:
-            raise self._failures[text]
+            raise self._failures[text].with_traceback(None)
         if not kinds <= FILE_KINDS:
             raise SunatInvalid(f"unknown kind {sorted(kinds - FILE_KINDS)[0]!r}")
+        if self._credits is not None and self._credits <= 0:
+            raise SunatBlocked("quota")
         files = self._documents.get(text)
         if files is None:
             raise SunatNotFound(f"unknown document {text}")
@@ -192,7 +231,7 @@ class FakeSunat:
         """Return a known taxpayer, stamped with the time of the call."""
         self.calls.append(("lookup", ruc))
         if ruc in self._failures:
-            raise self._failures[ruc]
+            raise self._failures[ruc].with_traceback(None)
         if not is_ruc(ruc):
             raise SunatInvalid("invalid ruc")
         taxpayer = self._taxpayers.get(ruc)
