@@ -347,3 +347,14 @@ source_modules =
     invoicebot.wiring
 forbidden_modules =
     invoicebot.modules
+
+[importlinter:contract:mk-sunat-one-door]
+name = Only the adapter imports mk_sunat (R-S2)
+type = forbidden
+source_modules =
+    invoicebot
+forbidden_modules =
+    mk_sunat
+ignore_imports =
+    invoicebot.sunat.mk_adapter -> mk_sunat
+unmatched_ignore_imports_alerting = none
