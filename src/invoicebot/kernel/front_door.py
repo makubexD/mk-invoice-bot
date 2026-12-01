@@ -15,6 +15,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.config.models import DB_PERSON_ID_PATTERN
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.context import KernelContext, KernelServices
@@ -163,7 +164,11 @@ class FrontDoor:
         self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
     ) -> bool:
         """Answer a database person here (True); for anyone else end a stale focus and return False."""
-        is_db_person = self.services.db_senders.is_db(msg.profile_id)
+        # By id shape too: an undone add can drop a person from memory with a message in flight.
+        is_db_person = (
+            self.services.db_senders.is_db(msg.profile_id)
+            or DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None
+        )
         if close_focus:
             async with conn.transaction():
                 await store.close_focus(conn, msg.profile_id)
