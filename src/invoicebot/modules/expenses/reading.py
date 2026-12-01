@@ -1,0 +1,134 @@
+"""Reads a payment proof's text and an invoice's number; a help, never a gate (R-G4, R-G13, E-D045)."""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Final, Literal
+
+from invoicebot.modules.expenses.names import doc_text
+
+_MONEY: Final = re.compile(
+    r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE
+)
+_AMOUNT_LABELS: Final = ("monto", "importe", "total")
+_DATE: Final = re.compile(r"\b(\d{1,2})/(\d{1,2})/(\d{4})\b|\b(\d{1,2})\s+([a-z]{3})\s+(\d{4})\b")
+_MONTHS: Final = {
+    "ene": 1,
+    "feb": 2,
+    "mar": 3,
+    "abr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "ago": 8,
+    "set": 9,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dic": 12,
+}
+_PAYEE_LABEL: Final = re.compile(
+    r"^\s*(?:destinatario|beneficiario|para|enviado a|a nombre de)\b\s*:?\s*(.*)$", re.IGNORECASE
+)
+_PAYEE_MAX: Final = 60
+_DOC: Final = re.compile(r"\b([FBE][A-Z0-9]{3})\s*-\s*0*(\d{1,8})\b")
+
+
+@dataclass(frozen=True)
+class ProofReading:
+    """What the rules found in a proof's text; each field is None when not found."""
+
+    amount: Decimal | None
+    currency: Literal["PEN", "USD"] | None
+    paid_on: date | None
+    payee: str | None
+
+
+def _fold(text: str) -> str:
+    """Lower-case a text and drop its accents."""
+    decomposed = unicodedata.normalize("NFKD", text.casefold())
+    return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
+
+
+def _money_of(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
+    """Return the first money in a text."""
+    found = _MONEY.search(text)
+    if found is None:
+        return None
+    currency: Literal["PEN", "USD"] = "PEN" if found.group(1).upper().startswith("S/") else "USD"
+    return Decimal(found.group(2).replace(",", "")), currency
+
+
+def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
+    """Return the money on or after a labelled line, else the only money in the text."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        if any(label in _fold(line) for label in _AMOUNT_LABELS):
+            nearby = _money_of(line) or (_money_of(lines[index + 1]) if index + 1 < len(lines) else None)
+            if nearby is not None:
+                return nearby
+    if len(_MONEY.findall(text)) == 1:
+        return _money_of(text)
+    return None
+
+
+def _read_date(text: str, today: date) -> date | None:
+    """Return the first date of the text, None when it is in the future."""
+    for found in _DATE.finditer(_fold(text)):
+        day, month, year, day2, name, year2 = found.groups()
+        try:
+            paid_on = (
+                date(int(year), int(month), int(day)) if year else date(int(year2), _MONTHS[name], int(day2))
+            )
+        except (KeyError, ValueError):
+            continue
+        return paid_on if paid_on <= today else None
+    return None
+
+
+def _read_payee(text: str) -> str | None:
+    """Return the text after a payee label, on its line or the next non-empty one."""
+    lines = text.splitlines()
+    for index, line in enumerate(lines):
+        labelled = _PAYEE_LABEL.match(line)
+        if labelled is None:
+            continue
+        value = labelled.group(1).strip() or next(
+            (later.strip() for later in lines[index + 1 :] if later.strip()), ""
+        )
+        return value[:_PAYEE_MAX].strip() or None
+    return None
+
+
+def read_proof(text: str, today: date) -> ProofReading:
+    """Read amount, currency, date and payee from a payment proof's text (R-G4)."""
+    money = _read_amount(text)
+    return ProofReading(
+        amount=money[0] if money else None,
+        currency=money[1] if money else None,
+        paid_on=_read_date(text, today),
+        payee=_read_payee(text),
+    )
+
+
+def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
+    """Return the kind and number of the first series-number pair in a text."""
+    found = _DOC.search(text.upper())
+    if found is None:
+        return None
+    kind: Literal["factura", "boleta"] = "boleta" if found.group(1).startswith("B") else "factura"
+    return kind, doc_text(found.group(1), found.group(2))
+
+
+def doc_from_name(name: str) -> tuple[Literal["factura", "boleta"], str] | None:
+    """Return the invoice's kind and number from its file name (R-G13)."""
+    return _doc_in(name)
+
+
+def doc_from_text(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
+    """Return the invoice's kind and number from the PDF's text (R-G13)."""
+    return _doc_in(text)
