@@ -1,5 +1,6 @@
 """Integration tests for the catalog's supplier lookup and daily recheck."""
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,8 +29,8 @@ from invoicebot.modules.catalog.suppliers import (
     Found,
     Invalid,
     NoAnswer,
+    NotInPadron,
     SupplierFacts,
-    Unknown,
 )
 from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.sunat.fake import FakeSunat
@@ -185,9 +186,9 @@ async def test_lookup_port_unavailable_without_padron_row_is_no_answer(db_pool: 
     assert await _lookup(db_pool, catalog_fake_sunat(), NO_ANSWER_RUC) == NoAnswer()
 
 
-async def test_lookup_ruc_sunat_lacks_is_unknown_despite_the_padron(db_pool: Pool) -> None:
-    """R-C6: the port is authoritative over a padrón row."""
-    assert await _lookup(db_pool, catalog_fake_sunat(), OVERRIDDEN_RUC) == Unknown()
+async def test_lookup_ruc_the_padron_copy_lacks_is_not_in_padron(db_pool: Pool) -> None:
+    """R-C6, E-D060: a RUC the port does not have may be new, so it is not refused."""
+    assert await _lookup(db_pool, catalog_fake_sunat(), OVERRIDDEN_RUC) == NotInPadron()
 
 
 @pytest.mark.parametrize(
@@ -277,17 +278,22 @@ async def test_recheck_port_unavailable_stops_at_the_first_supplier(db_pool: Poo
     assert await _notices(db_pool) == []
 
 
-async def test_recheck_ruc_sunat_lacks_is_left_and_logged_by_id_only(
+async def test_recheck_ruc_sunat_lacks_is_left_and_only_counted(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-C21: an unknown RUC stays unverified; the log names the party id, not the supplier."""
+    """R-C21, E-D060: a RUC SUNAT lacks stays as it is; one INFO line counts it and names nobody."""
     unknown = await _add_supplier(db_pool, OVERRIDDEN_RUC, "Envases Ejemplo")
 
-    await _run_recheck(db_pool, catalog_fake_sunat())
+    with caplog.at_level(logging.INFO, logger=suppliers.logger.name):
+        await _run_recheck(db_pool, catalog_fake_sunat())
+        await _run_recheck(db_pool, catalog_fake_sunat())
 
     assert await _stored(db_pool, unknown) == unknown
     assert await _notices(db_pool) == []
-    assert f"[{unknown.id}]" in caplog.text
+    records = [rec for rec in caplog.records if rec.name == suppliers.logger.name]
+    assert [(rec.levelno, rec.getMessage(), getattr(rec, "count", None)) for rec in records] == [
+        (logging.INFO, "supplier recheck: not in the padrón yet", 1)
+    ] * 2
     assert OVERRIDDEN_RUC not in caplog.text
     assert "Envases" not in caplog.text
 

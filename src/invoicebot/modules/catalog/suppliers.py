@@ -76,11 +76,16 @@ class Found:
 
 
 @dataclass(frozen=True)
+class NotInPadron:
+    """The padrón copy has no such RUC yet; it may be new (E-D060)."""
+
+
+@dataclass(frozen=True)
 class NoAnswer:
     """The port cannot answer."""
 
 
-LookupOutcome = Invalid | Existing | Unknown | Found | NoAnswer
+LookupOutcome = Invalid | Existing | Unknown | Found | NotInPadron | NoAnswer
 
 
 async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str) -> LookupOutcome:
@@ -100,7 +105,9 @@ async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str
         return Existing(party)
     try:
         taxpayer = await port.lookup_ruc(ruc)
-    except (SunatNotFound, SunatInvalid):
+    except SunatNotFound:
+        return NotInPadron()
+    except SunatInvalid:
         return Unknown()
     except (SunatUnavailable, SunatBlocked):
         return NoAnswer()
@@ -142,21 +149,21 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
     """
     async with ctx.transaction() as conn:
         suppliers = await parties.unverified_suppliers(conn)
-    unknown_ids: list[int] = []
+    not_in_padron = 0
     for supplier in suppliers:
         if supplier.ruc is None:
             continue
         try:
             taxpayer = await port.lookup_ruc(supplier.ruc)
         except (SunatNotFound, SunatInvalid):
-            unknown_ids.append(supplier.id)
+            not_in_padron += 1  # left as it is until a padrón refresh holds it (E-D060)
         except (SunatUnavailable, SunatBlocked) as err:
             logger.warning("supplier recheck stopped, retrying tomorrow: %s", err)
             break
         else:
             await _verify(ctx, supplier, taxpayer)
-    if unknown_ids:
-        logger.warning("supplier recheck: SUNAT does not know party ids %s", unknown_ids)
+    if not_in_padron:
+        logger.info("supplier recheck: not in the padrón yet", extra={"count": not_in_padron})
 
 
 async def _verify(ctx: TaskContext, supplier: Party, taxpayer: Taxpayer) -> None:

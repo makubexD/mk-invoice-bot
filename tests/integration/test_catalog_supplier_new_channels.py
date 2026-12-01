@@ -155,12 +155,19 @@ async def test_invalid_ruc_never_reaches_sunat(chat: CatalogChat, sunat: FakeSun
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_ruc_unknown_to_sunat_saves_nothing(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C6: a RUC SUNAT does not have is refused."""
-    replies = await _start(chat, "20000000079")
+async def test_ruc_missing_from_the_padron_is_saved_unverified(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C6, E-D060: a RUC the padrón copy lacks may be new; it is saved unverified, not refused."""
+    category = await _category(db_pool)
 
-    assert _rules(replies) == ["CA-005"]
-    assert await _stored(db_pool, "20000000079") is None
+    asked = await _start(chat, "20000000079")
+    assert _rules(asked) == ["CA-241"]
+    assert "20000000079" in asked[0].text
+    saved = await _mark_and_finish(chat, await chat.send("Envases Ejemplo"), category)
+
+    assert _rules(saved) == ["CA-011"]
+    party = await _stored(db_pool, "20000000079")
+    assert party is not None
+    assert (party.verification, party.legal_name) == ("unverified", None)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
