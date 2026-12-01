@@ -606,6 +606,7 @@ def test_mail_send_enabled_in_production_loads(tmp_path: Path) -> None:
     """R-7.7: production is the one environment where real mail may be enabled."""
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
     document["env"] = "production"
+    document["sunat"]["port"] = "mk_sunat"  # the example lists perunio (R-S4)
     document["mail"]["send_enabled"] = True
     path = _write_yaml(tmp_path / "example.yaml", document)
 
@@ -621,6 +622,40 @@ def test_sunat_fake_data_in_production_fails(tmp_path: Path) -> None:
 
     with pytest.raises(ValidationError, match="fake_data"):
         load_config(path)
+
+
+def _perunio_document(env: str, port: str) -> dict[str, Any]:
+    """Return the example config, which lists perunio, with ``env`` and ``sunat.port`` set."""
+    document: dict[str, Any] = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["env"] = env
+    document["sunat"]["port"] = port
+    return document
+
+
+def test_perunio_on_the_fake_port_in_production_fails_naming_flow(tmp_path: Path) -> None:
+    """R-S4: production refuses perunio on the fake port, naming the flow and sunat.port."""
+    path = _write_yaml(tmp_path / "example.yaml", _perunio_document("production", "fake"))
+
+    with pytest.raises(ValidationError, match=r"flow 'personal_google' .*sunat\.port"):
+        load_config(path)
+
+
+@pytest.mark.parametrize(("env", "port"), [("development", "fake"), ("production", "mk_sunat")])
+def test_perunio_loads_in_development_or_on_mk_sunat(tmp_path: Path, env: str, port: str) -> None:
+    """R-S4: perunio loads on the fake port in development, and on mk_sunat in production."""
+    path = _write_yaml(tmp_path / "example.yaml", _perunio_document(env, port))
+
+    assert "perunio" in load_config(path).flows["personal_google"].fetchers
+
+
+def test_fake_port_without_perunio_in_production_loads(tmp_path: Path) -> None:
+    """R-S4: production may keep the fake port while no flow lists perunio."""
+    document = _perunio_document("production", "fake")
+    for flow in document["flows"].values():
+        flow["fetchers"] = [name for name in flow["fetchers"] if name != "perunio"]
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    assert load_config(path).sunat.port == "fake"
 
 
 def test_inbox_rule_without_owner_work_address_fails_naming_flow(tmp_path: Path) -> None:
@@ -1327,6 +1362,7 @@ def _config_with_channel(tmp_path: Path, *channels: dict[str, Any], env: str | N
     document["channels"].extend(channels)
     if env is not None:
         document["env"] = env
+        document["sunat"]["port"] = "mk_sunat"  # production + perunio needs it (R-S4)
     return _write_yaml(tmp_path / "example.yaml", document)
 
 

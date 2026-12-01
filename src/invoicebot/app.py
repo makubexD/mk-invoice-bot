@@ -45,6 +45,7 @@ from invoicebot.config.models import (
     GRAPH_MODE,
     ONEDRIVE_FOLDER_KIND,
     PERSONAL_MICROSOFT_ACCOUNT,
+    PERUNIO_FETCHER,
     Config,
     Flow,
     FlowInbox,
@@ -62,7 +63,7 @@ from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
-from invoicebot.fetchers.perunio import PERUNIO_FETCHER, PerunioFetcher
+from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, PortalFetcher
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts

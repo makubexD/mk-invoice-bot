@@ -36,7 +36,6 @@ from invoicebot.sunat.port import (
 
 logger = logging.getLogger(__name__)
 
-PERUNIO_FETCHER = "perunio"
 _NUMERO = re.compile(r"[0-9]{1,8}")
 
 

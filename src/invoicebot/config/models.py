@@ -667,6 +667,9 @@ class FlowInbox(BaseModel):
 #: The fetcher name that requires ``Flow.email_inbox`` settings (D98, R-5.2).
 EMAIL_INBOX_FETCHER = "email_inbox"
 
+#: The paid fetcher that downloads through the SUNAT port, so the fake has nothing for it (R-S4).
+PERUNIO_FETCHER = "perunio"
+
 #: D206: a document kind a flow keeps for [📎 Ver documentos].
 type ChatDocument = Literal["photo", "pdf", "xml", "excel"]
 
@@ -1032,6 +1035,18 @@ class Config(BaseModel):
         """R-S4: the fake's documents would be filed as real ones, so production refuses its data."""
         if self.sunat.fake_data is not None and self.env == "production":
             raise ValueError("sunat.fake_data requires env: development")
+        return self
+
+    @model_validator(mode="after")
+    def _perunio_in_production_needs_a_real_sunat_port(self) -> Self:
+        """R-S4: the fake port answers "not found" for every invoice, so Perunio is never called."""
+        if self.env != "production" or self.sunat.port != "fake":
+            return self
+        for name, flow in self.flows.items():
+            if PERUNIO_FETCHER in flow.fetchers:
+                raise ValueError(
+                    f"flow '{name}' lists {PERUNIO_FETCHER}, which in production needs sunat.port: mk_sunat"
+                )
         return self
 
     @model_validator(mode="after")
