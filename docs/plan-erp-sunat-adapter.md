@@ -57,7 +57,7 @@ Files: `migrations/versions/0027_padron_address.py` (new: `revision = "0027"`, `
    (one `ALTER TABLE`). No new table.
 3. `downgrade()`: drop the eleven columns (one `ALTER TABLE`, `DROP COLUMN IF EXISTS`).
 4. `test_schema.py`: `EXPECTED_TABLES` is unchanged; new `test_padron_has_the_address_columns`: `_columns(db_pool,
-   "padron")` holds the eleven names.
+"padron")` holds the eleven names.
 
 Test: `uv run pytest -q tests/integration/test_schema.py tests/unit/test_migrations_single_head.py`
 
@@ -68,7 +68,7 @@ Files: `pyproject.toml`, `uv.lock`, `.importlinter`.
 1. With the `py-add-package` skill: `uv add "mk-sunat-api @ git+https://github.com/makubexD/mk-sunat-api@v0.2.0"`.
 2. `.importlinter` gains contract `mk-sunat-one-door` (R-S2): type `forbidden`, name "Only the adapter imports
    mk_sunat (R-S2)", source `invoicebot`, forbidden `mk_sunat`, `ignore_imports = invoicebot.sunat.mk_adapter ->
-   mk_sunat`, and `unmatched_ignore_imports_alerting = none` until Step 6 adds the module.
+mk_sunat`, and `unmatched_ignore_imports_alerting = none` until Step 6 adds the module.
 3. Cases: `uv run python -c "import mk_sunat; assert mk_sunat.__version__ == '0.2.0'"` succeeds; `uv run lint-imports`
    passes with the new contract listed.
 
@@ -79,10 +79,10 @@ Test: `uv run python -c "import mk_sunat; assert mk_sunat.__version__ == '0.2.0'
 Files: `src/invoicebot/sunat/port.py`, `tests/unit/test_sunat_port.py`.
 
 1. `SunatPortError.__init__(self, message: str = "", *, may_have_billed: bool = False, paid_files: tuple[DocFile, ...] =
-   ())` calls `super().__init__(message)` and sets both attributes, documented as in contract §4 ("the provider may
+())` calls `super().__init__(message)` and sets both attributes, documented as in contract §4 ("the provider may
    have charged for the request that failed"; "files already downloaded, and charged, earlier in the same call").
 2. `SunatUnavailable(retry_after: int | None = None, *, may_have_billed: bool = False, paid_files: tuple[DocFile, ...] =
-   ())` and `SunatBlocked(kind, *, may_have_billed: bool = False, paid_files: tuple[DocFile, ...] = ())` pass both to
+())` and `SunatBlocked(kind, *, may_have_billed: bool = False, paid_files: tuple[DocFile, ...] = ())` pass both to
    the base. Their messages and `retry_after` / `kind` are unchanged.
 3. New `class SunatNotDownloadable(SunatPortError)`, between `SunatNotFound` and `SunatUnavailable`, docstring: "The
    key may be right, but the provider cannot give the file (a guía, Perunio `NO_DESCARGABLE`). A sibling of
@@ -104,10 +104,10 @@ Test: `uv run pytest -q tests/unit/test_sunat_port.py && uv run mypy src`
 Files: `src/invoicebot/store/padron.py`, `tests/integration/test_store_padron.py`.
 
 1. `ADDRESS_COLUMNS: tuple[str, ...] = ("ubigeo", "tipo_via", "nombre_via", "codigo_zona", "tipo_zona", "numero",
-   "interior", "lote", "departamento", "manzana", "kilometro")` (the RUC file's order); `RUC_LOADED_KEY =
-   "padron.ruc_loaded_at"` (the `kv` key, R-S16).
+"interior", "lote", "departamento", "manzana", "kilometro")` (the RUC file's order); `RUC_LOADED_KEY =
+"padron.ruc_loaded_at"` (the `kv` key, R-S16).
 2. `@dataclass(frozen=True) class PadronAddress` with those eleven `str` fields, and `@dataclass(frozen=True) class
-   PadronEntry` with `row: PadronRow` and `address: PadronAddress`.
+PadronEntry` with `row: PadronRow` and `address: PadronAddress`.
 3. `async def entry(conn, ruc: str) -> PadronEntry | None`: None, without a query, for a value that is not 11 ASCII
    digits; else the `padron` row with its address columns (None when absent). One query, no commit. `LOOKUP_SQL` and
    `lookup` stay as they are (capture uses them).
@@ -118,9 +118,9 @@ Files: `src/invoicebot/store/padron.py`, `tests/integration/test_store_padron.py
      `numero='120'`, `ubigeo='150101'` → its row and that address;
    - `20000000010` absent → None; `"123"` → None;
    - key `2026-11-30T04:00:00+00:00` → `loaded_at` is that time, timezone-aware; no key → None.
-   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
-   add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
-   test, since Steps 4, 5 and 7 share `erp_sunat_test`.
+     Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+     add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
+     test, since Steps 4, 5 and 7 share `erp_sunat_test`.
 
 Test: `uv run pytest -q tests/integration/test_store_padron.py`
 
@@ -139,17 +139,17 @@ Files: `src/invoicebot/padron.py`, `tests/unit/test_padron.py`, `tests/integrati
    text (as `sunat/credits.py` does), `ttl=None`.
 4. Cases:
    - `"20000000001|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"` → `("20000000001", "EMPRESA",
-     "ACTIVO", "HABIDO", "150101", "AV.", "EJEMPLO", "", "", "120", "", "", "", "", "")`;
+"ACTIVO", "HABIDO", "150101", "AV.", "EJEMPLO", "", "", "120", "", "", "", "", "")`;
    - a 4-column line `"20000000001|EMPRESA|ACTIVO|HABIDO|"` → the four, then eleven `""`;
    - a line with one extra field (`"…|AV.|EJ\|EMPLO|…"`, 16 fields) → the four as today, eleven `""`;
    - the same line ending in `"|\n"` and in `"|\r\n"` → the same tuple;
    - the existing short-line and ten-digit cases still give None; `_VALID_PARSED` in `tests/unit/test_padron.py`
      becomes the 15-tuple (its four values, then eleven `""`, since `_VALID_ROW` has four columns);
    - integration: importing a ZIP with the first line above → `entry(conn, "20000000001").address.nombre_via ==
-     "EJEMPLO"` and `kv` holds `RUC_LOADED_KEY`; a refused (shrunk) import leaves the key as it was.
-   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
-   add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
-   test, since Steps 4, 5 and 7 share `erp_sunat_test`.
+"EJEMPLO"` and `kv` holds `RUC_LOADED_KEY`; a refused (shrunk) import leaves the key as it was.
+     Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+     add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
+     test, since Steps 4, 5 and 7 share `erp_sunat_test`.
 
 Test: `uv run pytest -q tests/unit/test_padron.py tests/integration/test_import_padron.py && uv run mypy src`
 
@@ -160,14 +160,14 @@ Files: `src/invoicebot/sunat/mk_adapter.py` (new), `tests/unit/test_sunat_mk_ada
 1. Module docstring: the one module that imports `mk_sunat` (R-S2). `import mk_sunat` and call
    `mk_sunat.fetch_document` through the module, so tests can monkeypatch it.
 2. `ADAPTER = "perunio"`, `SECRETS = frozenset({"perunio_api_key"})`. `class MkSunatPort` with `__init__(self, secrets:
-   Secrets, timeout_seconds: float, client: httpx.AsyncClient | None = None)`. It reads `perunio_api_key` at once (a
+Secrets, timeout_seconds: float, client: httpx.AsyncClient | None = None)`. It reads `perunio_api_key` at once (a
    missing key raises `SecretMissing` at startup) and keeps `self._fetch_cfg = SunatConfig(providers=("perunio",),
-   sol_enabled=False, perunio_api_key=SecretStr(key), timeout_seconds=timeout_seconds)`. It adds no timeout of its own
+sol_enabled=False, perunio_api_key=SecretStr(key), timeout_seconds=timeout_seconds)`. It adds no timeout of its own
    around the library (a cancelled call loses `paid_files`).
 3. `fetch_document(key, kinds)`: an empty `kinds`, or one outside `FILE_KINDS`, raises `SunatInvalid` before the
    library is called. Then, inside one `try`, it builds `mk_sunat.DocKey` from the port key field by field (the library
    checks the RUC check digit and raises `InvalidKey`) and calls `mk_sunat.fetch_document(self._fetch_cfg, lib_key,
-   frozenset(mk_sunat.FileKind(k) for k in kinds), client=self._client)`. It returns the port `Fetched` field by field;
+frozenset(mk_sunat.FileKind(k) for k in kinds), client=self._client)`. It returns the port `Fetched` field by field;
    each `DocFile` maps with `kind=f.kind.value`.
 4. `_port_error(err: mk_sunat.SunatError) -> SunatPortError | None`, checked in this order, each built with
    `may_have_billed=err.may_have_billed` and `paid_files` mapped to port `DocFile`s: `NotDownloadable` →
@@ -198,15 +198,15 @@ Test: `uv run pytest -q tests/unit/test_sunat_mk_adapter.py && uv run lint-impor
 ## Step 7: The adapter: `lookup_ruc` over the padrón table, with its own deadline `[worker]`
 
 Files: `src/invoicebot/sunat/mk_adapter.py`, `src/invoicebot/config/models.py`,
-`tests/integration/test_sunat_mk_adapter.py` (new), `tests/unit/test_sunat_mk_adapter.py`.
+`tests/integration/test_sunat_mk_lookup.py` (new), `tests/unit/test_sunat_mk_adapter.py`.
 
 1. `config.models.Sunat` gains `lookup_timeout_seconds: float = Field(5, gt=0, le=30)`, commented "R-S1: the deadline
    of a RUC lookup, which a chat message's transaction waits for".
 2. `class PadronTables` (a `mk_sunat.PadronSource`, R-S16) with `__init__(self, pool: Pool)` and `async def
-   buscar(self, ruc: str) -> mk_sunat.PadronMatch | None`: on its own pool connection (never the caller's transaction)
+buscar(self, ruc: str) -> mk_sunat.PadronMatch | None`: on its own pool connection (never the caller's transaction)
    it reads `store.padron.loaded_at`; None raises the module-private `_PadronNotLoaded`; else `store.padron.entry`,
    None → None, else `PadronMatch(contribuyente=Contribuyente(ruc=…, razon_social=…, estado=…, condicion=…,
-   **dataclasses.asdict(entry.address)), locales=(), descargado_at=loaded)`. Keywords only. `locales` is always empty:
+**dataclasses.asdict(entry.address)), locales=(), descargado_at=loaded)`. Keywords only. `locales` is always empty:
    the anexo file is not loaded, since nothing reads it (E-D059); the library accepts an empty tuple.
 3. `MkSunatPort.__init__(self, secrets, timeout_seconds, lookup_timeout_seconds: float, pool: Pool, client=None)` also
    keeps `self._lookup_cfg` (the same config with `timeout_seconds=lookup_timeout_seconds`) and
@@ -218,23 +218,23 @@ Files: `src/invoicebot/sunat/mk_adapter.py`, `src/invoicebot/config/models.py`,
 5. Integration cases (`lookup_timeout_seconds=5`; Step 4's row for `20000000001`, its `padron` row being
    `CAJAS EJEMPLO S.A.C.`, `ACTIVO`, `HABIDO`; RUC key `2026-11-30T04:00:00+00:00`):
    - `20000000001` → `Taxpayer("20000000001", "CAJAS EJEMPLO S.A.C.", "ACTIVO", "HABIDO", "AV. EJEMPLO NRO. 120",
-     (), "padron", datetime(2026, 11, 30, 4, tzinfo=UTC))`;
+(), "padron", datetime(2026, 11, 30, 4, tzinfo=UTC))`;
    - `20000000010` (no row) → `SunatNotFound`; `20000000002` → `SunatInvalid`;
    - the row stored but no RUC key → `SunatUnavailable`, `may_have_billed is False`.
-   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
-   add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
-   test, since Steps 4, 5 and 7 share `erp_sunat_test`.
+     Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+     add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
+     test, since Steps 4, 5 and 7 share `erp_sunat_test`.
 6. Unit case: `PadronTables.buscar` monkeypatched to `await asyncio.sleep(1)`, `lookup_timeout_seconds=0.05` →
    `SunatUnavailable` in under 0.5 s.
 
-Test: `uv run pytest -q tests/integration/test_sunat_mk_adapter.py tests/unit/test_sunat_mk_adapter.py && uv run mypy src`
+Test: `uv run pytest -q tests/integration/test_sunat_mk_lookup.py tests/unit/test_sunat_mk_adapter.py && uv run mypy src`
 
 ## Step 8: `port: mk_sunat` builds the adapter `[worker]`
 
 Files: `src/invoicebot/sunat/factory.py`, `tests/unit/test_sunat_factory.py`.
 
 1. `port: mk_sunat` → `RecordingPort(MkSunatPort(store.scoped(ADAPTER, set(SECRETS)), cfg.sunat.timeout_seconds,
-   cfg.sunat.lookup_timeout_seconds, pool), pool)`. `SunatConfigError`, the `del store` shortcut and their comments go.
+cfg.sunat.lookup_timeout_seconds, pool), pool)`. `SunatConfigError`, the `del store` shortcut and their comments go.
 2. Cases, replacing `test_mk_sunat_port_is_refused_until_the_adapter_exists`: `port: mk_sunat` with the secret → a
    `RecordingPort` over `MkSunatPort` (the pool is not touched while building); without it → `SecretMissing`; the
    two fake cases unchanged.
@@ -313,7 +313,7 @@ Files: `src/invoicebot/fetchers/perunio.py`, `src/invoicebot/fetchers/base.py`, 
 6. Integration case in `test_pipeline_fetch.py`, after `test_failed_commit_leaves_no_fetch_folder` and with its
    trigger: `_run`'s `_handler` registers its fetcher as `portal_registry`, so build the handler directly, as
    `test_ok_without_a_required_document_records_missing_docs_and_chains` does: `make_fetch_handler(db_pool,
-   _config(("perunio",), required_docs=("pdf",)), _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)`, with
+_config(("perunio",), required_docs=("pdf",)), _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)`, with
    `fetcher = PerunioFetcher(fake, frozenset({"pdf"}), <the config's media max bytes>)` over a `FakeSunat` holding the
    invoice's document under `doc_key_text` of the reading `_fetching_invoice` writes. The first run raises "commit
    refused"; after the trigger is dropped, the second run records `ok` and the
@@ -352,7 +352,7 @@ Files: `src/invoicebot/modules/catalog/suppliers.py`, `.importlinter`, `tests/in
    E-D022); `test_verification_for_only_the_port_verifies` loses its `"padron"` row.
 4. `test_catalog_supplier_new_channels.py`: `test_padron_answer_is_saved_unverified` becomes
    `test_sunat_down_is_asked_for_a_name_even_with_a_padron_row`: with the padrón row added, `_start(chat,
-   "20000000028")` → `["CA-007"]`, then as `test_no_answer_is_saved_without_a_legal_name_and_rechecked_later` the
+"20000000028")` → `["CA-007"]`, then as `test_no_answer_is_saved_without_a_legal_name_and_rechecked_later` the
    supplier is saved `unverified` with no legal name. `test_an_old_suggestion_names_no_other_company` takes the
    `sunat` fixture and calls `sunat.clear("20000000028")` instead of `add_padron`.
 

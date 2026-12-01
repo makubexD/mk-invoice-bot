@@ -405,3 +405,23 @@ async def test_taught_link_gains_version(
         await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
     assert row is not None
     assert row[0] == 1
+
+
+async def test_padron_has_the_address_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: padron has the eleven address columns after upgrade head."""
+    expected = {
+        "ubigeo",
+        "tipo_via",
+        "nombre_via",
+        "codigo_zona",
+        "tipo_zona",
+        "numero",
+        "interior",
+        "lote",
+        "departamento",
+        "manzana",
+        "kilometro",
+    }
+    assert expected <= await _columns(db_pool, "padron")

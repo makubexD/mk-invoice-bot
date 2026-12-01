@@ -293,7 +293,6 @@ forbidden_modules =
     invoicebot.wiring
 ignore_imports =
     invoicebot.modules.** -> invoicebot.sunat.port
-    invoicebot.modules.** -> invoicebot.store.padron
     # The Button and InboundMessage a handler receives and replies with.
     invoicebot.modules.** -> invoicebot.channels.base
 
@@ -347,3 +346,13 @@ source_modules =
     invoicebot.wiring
 forbidden_modules =
     invoicebot.modules
+
+[importlinter:contract:mk-sunat-one-door]
+name = Only the adapter imports mk_sunat (R-S2)
+type = forbidden
+source_modules =
+    invoicebot
+forbidden_modules =
+    mk_sunat
+ignore_imports =
+    invoicebot.sunat.mk_adapter -> mk_sunat

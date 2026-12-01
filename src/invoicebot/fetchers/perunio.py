@@ -2,17 +2,25 @@
 
 The port wraps the Perunio provider. A provider block is final for this fetcher and the chain
 moves on. Once the port returns the download is paid, so no later failure may be one the chain or
-the job queue retries. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
+the job queue retries. A port error is retryable (``TIMEOUT``) only when it says nothing may have
+been billed: an ``SunatUnavailable`` that may have billed is ``MISSING_DOCS``, since a retry would pay
+again. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
 so the ``fetchers-are-low`` import contract holds.
 """
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
+import hashlib
 import logging
+import os
 import re
+import uuid
 from pathlib import Path
+from typing import Final
 
+from invoicebot.channels.media_limits import DIRECTORY_MODE
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import (
     TECHNICAL_REASONS,
@@ -24,12 +32,14 @@ from invoicebot.fetchers.base import (
 )
 from invoicebot.fetchers.portal import sha256_hex, xml_reason
 from invoicebot.sunat.port import (
+    FILE_KINDS,
     DocFile,
     DocKey,
+    FileKind,
     SunatBlocked,
     SunatInvalid,
-    SunatNotFound,
     SunatPort,
+    SunatPortError,
     SunatUnavailable,
     doc_key_text,
 )
@@ -37,6 +47,11 @@ from invoicebot.sunat.port import (
 logger = logging.getLogger(__name__)
 
 _NUMERO = re.compile(r"[0-9]{1,8}")
+
+#: The folder, inside the invoice's own folder, where paid files wait for a later run (R-S5, E-D055).
+PAID_DIRECTORY: Final = "perunio-paid"
+#: The order the files are stored and returned in.
+_KIND_ORDER: tuple[FileKind, ...] = ("pdf", "xml", "cdr")
 
 
 class PerunioFetcher:
@@ -48,20 +63,116 @@ class PerunioFetcher:
         self._max_bytes = max_bytes
 
     async def fetch(self, invoice: FetchInvoice, out_dir: Path) -> FetchResult:
-        """Fetch ``invoice`` through the port and map every port error to a reason (R-S5)."""
+        """Fetch ``invoice`` through the port and map every port error to a reason (R-S5).
+
+        Every paid file is kept in ``<invoice folder>/perunio-paid/<key>/`` the moment the port
+        returns or fails, before anything else can fail. A later run for the same key asks the port
+        only for the kinds not kept (E-D055).
+        """
         try:
             key = _key(invoice)
         except SunatInvalid:
             return _failure(FetchReason.NOT_FOUND)
+        paid_dir = out_dir.parent / PAID_DIRECTORY / doc_key_text(key)
+        files = list(await asyncio.to_thread(_load_paid, paid_dir, self._kinds, out_dir))
+        missing = self._kinds - {file.kind for file in files}
+        if missing:
+            try:
+                fetched = await self._port.fetch_document(key, frozenset(missing))
+            except SunatPortError as err:
+                kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
+                # paid files that could not be kept would be paid again by a retry (R-S5)
+                return _failure(_reason_for(err) if kept else FetchReason.MISSING_DOCS)
+            await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
+            files.extend(fetched.files)
+        files.sort(key=_kind_position)
+        return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
+
+
+def _kind_position(file: DocFile) -> int:
+    """Return where ``file`` goes in the stored order; an unknown kind goes last."""
+    return _KIND_ORDER.index(file.kind) if file.kind in _KIND_ORDER else len(_KIND_ORDER)
+
+
+def _where(out_dir: Path) -> dict[str, str]:
+    """Return the log fields naming the run: ``out_dir`` is ``<tmp>/<invoice_id>/<job_id>-<hex>``."""
+    return {"invoice_id": out_dir.parent.name, "run": out_dir.name}
+
+
+def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[DocFile, ...]:
+    """Return the kept files of ``kinds`` in stored order, skipping one that cannot be read (E-D055).
+
+    Only whole files count: a ``.part`` leftover and an empty file are never read.
+    """
+    found: list[DocFile] = []
+    for kind in _KIND_ORDER:
+        if kind not in kinds:
+            continue
         try:
-            fetched = await self._port.fetch_document(key, self._kinds)
-        except (SunatNotFound, SunatInvalid):
-            return _failure(FetchReason.NOT_FOUND)
-        except SunatUnavailable:
-            return _failure(FetchReason.TIMEOUT)
-        except SunatBlocked:
-            return _failure(FetchReason.PROVIDER_BLOCKED)
-        return _store(fetched.files, invoice, out_dir / doc_key_text(key), self._max_bytes)
+            content = _read_regular(paid_dir / kind)
+        except OSError as err:
+            logger.warning(
+                "perunio: reading a kept paid file failed: %s", type(err).__name__, extra=_where(out_dir)
+            )
+            continue
+        if content:
+            found.append(DocFile(kind, kind, content, hashlib.sha256(content).hexdigest()))
+    return tuple(found)
+
+
+def _read_regular(path: Path) -> bytes:
+    """Return the bytes of a regular file, or ``b""`` when there is none (a missing folder or file)."""
+    try:
+        if not path.is_file() or path.is_symlink():
+            return b""
+    except OSError:
+        return b""
+    return path.read_bytes()
+
+
+def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> bool:
+    """Keep every paid file of a known kind in ``paid_dir``; never raises ``OSError`` (R-S5, E-D055).
+
+    Returns False when a file could not be kept.
+
+    Each file goes to a unique ``.part`` file, is flushed and synced, then renamed, so a half-written
+    file is never read. A failure is logged with its type and the fetch goes on with the files in memory.
+    """
+    keepable = [file for file in files if file.kind in FILE_KINDS and file.content]
+    if not keepable:
+        return True
+    try:
+        paid_dir.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        for file in keepable:
+            _write_atomically(paid_dir, file)
+    except OSError as err:
+        logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=_where(out_dir))
+        return False
+    return True
+
+
+def _write_atomically(paid_dir: Path, file: DocFile) -> None:
+    """Write ``file`` to ``paid_dir/<kind>`` through a unique ``.part`` file."""
+    part = paid_dir / f"{file.kind}.{uuid.uuid4().hex}.part"
+    try:
+        with part.open("wb") as handle:
+            handle.write(file.content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        part.replace(paid_dir / file.kind)
+    except OSError:
+        with contextlib.suppress(OSError):
+            part.unlink(missing_ok=True)
+        raise
+
+
+def _reason_for(err: SunatPortError) -> FetchReason:
+    """Return a port error's fetch reason; only a failure that cannot have billed may be retried (R-S5)."""
+    if isinstance(err, SunatUnavailable):
+        return FetchReason.MISSING_DOCS if err.may_have_billed else FetchReason.TIMEOUT
+    if isinstance(err, SunatBlocked):
+        return FetchReason.PROVIDER_BLOCKED
+    return FetchReason.NOT_FOUND
 
 
 def _failure(reason: FetchReason) -> FetchResult:
@@ -86,14 +197,15 @@ def _store(
     """
     paths: list[Path] = []
     written: list[FetchedFile] = []
+    where = _where(stem.parent)
     try:
         reason = _write(files, invoice, stem, max_bytes, written, paths)
     except OSError as err:
-        logger.error("perunio: storing a paid download failed: %s", type(err).__name__)
+        logger.error("perunio: storing a paid download failed: %s", type(err).__name__, extra=where)
         reason = FetchReason.MISSING_DOCS
     else:
         if reason is not None:
-            logger.warning("perunio: a paid download was dropped: %s", reason.value)
+            logger.warning("perunio: a paid download was dropped: %s", reason.value, extra=where)
     if reason is None and written:
         return FetchResult(FetchReason.OK, tuple(written), None)
     _discard(paths)

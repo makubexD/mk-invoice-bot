@@ -196,6 +196,22 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
 The app refreshes it weekly, at `sunat.padron.refresh_cron`. A failed refresh shows up as a `padron refresh failed`
 warning in the logs, with its reason.
 
+The import keeps the RUC file's address columns and records its load time; `--download` and
+`import_padron.py <zip>` both do. Only the RUC file is downloaded: the anexo file is not needed (E-D059). After the
+first deploy with the SUNAT adapter, run `--download` once: until a RUC file is loaded with its load time, every RUC
+lookup answers "SUNAT no responde" and new suppliers are saved unverified.
+
+**Before the first refresh with address columns, check the host's free disk** (`df -h` on the Postgres volume). The
+RUC file is 1.6 GB unzipped, the table grows by its address columns, and the refresh builds a full staging copy
+before the swap, so leave at least twice the current `padron` table size free:
+
+```sh
+podman exec "$PG" psql -U invoicebot invoicebot \
+    -c "SELECT pg_size_pretty(pg_total_relation_size('padron'))"
+```
+
+(`$PG` is the Postgres container, as in §20.)
+
 1. `podman exec "$APP" python scripts/import_padron.py --download`
 2. It prints `rows: <n> skipped: <m>`. `error: padron refresh failed: size` means the ZIP is bigger than
    `sunat.padron.max_mb`. `status` means SUNAT did not answer 200.
@@ -683,3 +699,13 @@ decides which heavy jobs a pull request needs; a skipped job counts as passing.
 
 A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each worker on its own database
 `<name>_gw<N>_test`; run it the same way locally with `uv run pytest -n auto`.
+
+## 22. SUNAT port (R-S1, R-S4, R-S5)
+
+- `sunat.port: mk_sunat` needs the `perunio_api_key` secret at startup, even for lookups only.
+- `sunat.timeout_seconds` is the limit for downloads; `sunat.lookup_timeout_seconds` is the limit for lookups
+  (default 5).
+- `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for. A retry reuses them, and they are
+  removed with the invoice's folder: never delete it by hand while the invoice is open.
+- Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, `FAILED` included, so a later manual retry
+  of a failed invoice pays Perunio again.

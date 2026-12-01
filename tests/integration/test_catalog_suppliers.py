@@ -1,5 +1,6 @@
 """Integration tests for the catalog's supplier lookup and daily recheck."""
 
+import logging
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from pathlib import Path
@@ -28,12 +29,12 @@ from invoicebot.modules.catalog.suppliers import (
     Found,
     Invalid,
     NoAnswer,
+    NotInPadron,
     SupplierFacts,
-    Unknown,
 )
 from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import SunatUnavailable
+from invoicebot.sunat.port import SunatUnavailable, Taxpayer
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -47,6 +48,8 @@ NOW = datetime(2026, 12, 1, 13, 10, tzinfo=UTC)
 PADRON_RUC = "20000000028"
 NO_ANSWER_RUC = "20000000036"
 OVERRIDDEN_RUC = "20000000079"
+NO_ADDRESS_RUC = "20000000044"
+STORED_ADDRESS = "JR. ESTE 45, LIMA"
 
 
 async def _reset(pool: Pool) -> None:
@@ -86,11 +89,11 @@ async def _category_id(conn: Conn) -> int:
     return category.id
 
 
-async def _add_supplier(pool: Pool, ruc: str, short_name: str) -> Party:
+async def _add_supplier(pool: Pool, ruc: str, short_name: str, address: str | None = None) -> Party:
     """Commit one unverified supplier, as saved while SUNAT did not answer."""
     async with pool.connection() as conn, conn.transaction():
         categories = [await _category_id(conn)]
-        supplier = NewSupplier(ruc, short_name, None, None, None, None, "unverified", None, categories)
+        supplier = NewSupplier(ruc, short_name, None, None, None, address, "unverified", None, categories)
         return await parties.add_supplier(conn, supplier, actor="ana", now=NOW)
 
 
@@ -173,13 +176,9 @@ async def test_lookup_ruc_sunat_knows_is_found_by_the_port(db_pool: Pool, text: 
     )
 
 
-async def test_lookup_port_unavailable_uses_the_padron_row(db_pool: Pool) -> None:
-    """E-D022: while the port is down the padrón answers, with no address."""
-    outcome = await _lookup(db_pool, catalog_fake_sunat(), PADRON_RUC)
-
-    assert outcome == Found(
-        SupplierFacts(PADRON_RUC, "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO", None, "padron")
-    )
+async def test_lookup_port_unavailable_is_no_answer_even_with_a_padron_row(db_pool: Pool) -> None:
+    """R-C6, E-D022: while the port is down a padrón row does not answer."""
+    assert await _lookup(db_pool, catalog_fake_sunat(), PADRON_RUC) == NoAnswer()
 
 
 async def test_lookup_port_unavailable_without_padron_row_is_no_answer(db_pool: Pool) -> None:
@@ -187,9 +186,9 @@ async def test_lookup_port_unavailable_without_padron_row_is_no_answer(db_pool: 
     assert await _lookup(db_pool, catalog_fake_sunat(), NO_ANSWER_RUC) == NoAnswer()
 
 
-async def test_lookup_ruc_sunat_lacks_is_unknown_despite_the_padron(db_pool: Pool) -> None:
-    """R-C6: the port is authoritative over a padrón row."""
-    assert await _lookup(db_pool, catalog_fake_sunat(), OVERRIDDEN_RUC) == Unknown()
+async def test_lookup_ruc_the_padron_copy_lacks_is_not_in_padron(db_pool: Pool) -> None:
+    """R-C6, E-D060: a RUC the port does not have may be new, so it is not refused."""
+    assert await _lookup(db_pool, catalog_fake_sunat(), OVERRIDDEN_RUC) == NotInPadron()
 
 
 @pytest.mark.parametrize(
@@ -211,14 +210,13 @@ async def test_flagged_gives_the_first_value_that_differs(
     ("facts", "verification"),
     [
         (SupplierFacts(PADRON_RUC, "X", "ACTIVO", "HABIDO", "AV. 1", "port"), "verified"),
-        (SupplierFacts(PADRON_RUC, "X", "ACTIVO", "HABIDO", None, "padron"), "unverified"),
         (None, "unverified"),
     ],
 )
 async def test_verification_for_only_the_port_verifies(
     facts: SupplierFacts | None, verification: str
 ) -> None:
-    """E-D022: a padrón answer, or none, saves the supplier unverified."""
+    """E-D022: only a port answer verifies; no answer saves the supplier unverified."""
     assert suppliers.verification_for(facts) == verification
 
 
@@ -280,17 +278,22 @@ async def test_recheck_port_unavailable_stops_at_the_first_supplier(db_pool: Poo
     assert await _notices(db_pool) == []
 
 
-async def test_recheck_ruc_sunat_lacks_is_left_and_logged_by_id_only(
+async def test_recheck_ruc_sunat_lacks_is_left_and_only_counted(
     db_pool: Pool, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """R-C21: an unknown RUC stays unverified; the log names the party id, not the supplier."""
+    """R-C21, E-D060: a RUC SUNAT lacks stays as it is; one INFO line counts it and names nobody."""
     unknown = await _add_supplier(db_pool, OVERRIDDEN_RUC, "Envases Ejemplo")
 
-    await _run_recheck(db_pool, catalog_fake_sunat())
+    with caplog.at_level(logging.INFO, logger=suppliers.logger.name):
+        await _run_recheck(db_pool, catalog_fake_sunat())
+        await _run_recheck(db_pool, catalog_fake_sunat())
 
     assert await _stored(db_pool, unknown) == unknown
     assert await _notices(db_pool) == []
-    assert f"[{unknown.id}]" in caplog.text
+    records = [rec for rec in caplog.records if rec.name == suppliers.logger.name]
+    assert [(rec.levelno, rec.getMessage(), getattr(rec, "count", None)) for rec in records] == [
+        (logging.INFO, "supplier recheck: not in the padrón yet", 1)
+    ] * 2
     assert OVERRIDDEN_RUC not in caplog.text
     assert "Envases" not in caplog.text
 
@@ -303,3 +306,54 @@ async def test_recheck_without_unverified_suppliers_does_nothing(db_pool: Pool) 
 
     assert port.calls == []
     assert await _notices(db_pool) == []
+
+
+def _sunat_without_address() -> FakeSunat:
+    """A FakeSunat that knows 20000000044 with an empty fiscal address (the padrón had none)."""
+    taxpayer = Taxpayer(
+        ruc=NO_ADDRESS_RUC,
+        razon_social="DISTRIBUIDORA EJEMPLO ESTE S.R.L.",
+        estado="ACTIVO",
+        condicion="HABIDO",
+        direccion_fiscal="",
+        establishments=(),
+        source="fake",
+        fetched_at=NOW,
+    )
+    return FakeSunat({NO_ADDRESS_RUC: taxpayer}, {})
+
+
+async def test_lookup_empty_sunat_address_is_none(db_pool: Pool) -> None:
+    """R-C6: an empty fiscal address is no address."""
+    outcome = await _lookup(db_pool, _sunat_without_address(), NO_ADDRESS_RUC)
+
+    assert isinstance(outcome, Found)
+    assert outcome.facts.address is None
+
+
+async def test_recheck_empty_sunat_address_keeps_the_stored_one(db_pool: Pool) -> None:
+    """R-C21: an empty address never replaces a stored one, and the audit does not list it."""
+    supplier = await _add_supplier(db_pool, NO_ADDRESS_RUC, "Este Ejemplo", STORED_ADDRESS)
+
+    await _run_recheck(db_pool, _sunat_without_address())
+
+    stored = await _stored(db_pool, supplier)
+    assert stored.verification == "verified"
+    assert stored.address == STORED_ADDRESS
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT detail->'fields' FROM k_audit WHERE subject = %s ORDER BY id DESC LIMIT 1",
+            (f"supplier:{supplier.id}",),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    assert "address" not in row[0]
+
+
+async def test_recheck_sunat_address_replaces_the_stored_one(db_pool: Pool) -> None:
+    """R-C21: a non-empty SUNAT address replaces the stored one."""
+    supplier = await _add_supplier(db_pool, NO_ADDRESS_RUC, "Este Ejemplo", "AV. VIEJA 1")
+
+    await _run_recheck(db_pool, catalog_fake_sunat())
+
+    assert (await _stored(db_pool, supplier)).address == STORED_ADDRESS
