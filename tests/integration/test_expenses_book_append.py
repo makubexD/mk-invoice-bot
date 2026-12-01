@@ -117,6 +117,7 @@ def _cells(sheet: FakeSheet, row: int) -> list[Any]:
 async def test_append_to_an_empty_tab_writes_row_7(db_pool: Pool, sheet: FakeSheet) -> None:
     """R-G15: the first bot row goes to row 7 as seven cells and is marked present."""
     await _open(db_pool)
+    audits_before = await _audits(db_pool)
     result = await _append(db_pool, sheet)
     assert result == book.AppendResult([7], stopped=False)
     assert sheet.writes == [
@@ -124,7 +125,7 @@ async def test_append_to_an_empty_tab_writes_row_7(db_pool: Pool, sheet: FakeShe
     ]
     (row,) = await _rows(db_pool)
     assert (row.state, row.sheet_row, row.synced_at) == ("present", 7, NOW)
-    assert await _audits(db_pool) == 1
+    assert await _audits(db_pool) - audits_before == 1
 
 
 async def test_append_goes_past_the_last_row_with_anything_in_a_to_k(db_pool: Pool, sheet: FakeSheet) -> None:

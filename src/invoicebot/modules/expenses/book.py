@@ -85,9 +85,12 @@ async def _pending(tx: Tx) -> list[int]:
         return [int(found[0]) for found in await cur.fetchall()]
 
 
-async def _fresh_pending(tx: Tx, row_id: int) -> BookRow | None:
+async def _fresh(tx: Tx, row_id: int, state: str) -> BookRow | None:
     async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
-        await cur.execute("SELECT * FROM expenses_book_rows WHERE id = %s AND state = 'pending'", (row_id,))
+        await cur.execute(
+            "SELECT * FROM expenses_book_rows WHERE id = %s AND origin = 'bot' AND state = %s",
+            (row_id, state),
+        )
         return await cur.fetchone()
 
 
@@ -111,16 +114,16 @@ async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sh
             "UPDATE expenses_book_rows SET state = 'present', concept = %s, synced_at = %s WHERE id = %s",
             (concept, now, row.id),
         )
-        await _audit_written(conn, row, now, sheet_row)
+        await _audit(conn, row, now, "book_row_written", {"sheet_row": sheet_row})
 
 
-async def _audit_written(conn: Conn, row: BookRow, now: datetime, sheet_row: int) -> None:
+async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: dict[str, Any]) -> None:
     if row.expense_id is None:
         raise ValueError(f"book row {row.id} has no expense")
     expense = await expenses.get(conn, row.expense_id)
     if expense is None:
         raise ValueError(f"book row {row.id} points at a missing expense")
-    await audit_change(conn, now, _ACTOR, "book_row_written", expense.number, {"sheet_row": sheet_row})
+    await audit_change(conn, now, _ACTOR, action, expense.number, detail)
 
 
 async def _settle_earlier_attempt(
@@ -181,7 +184,7 @@ async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: d
     written: list[int] = []
     async with BOOK_LOCK:
         for row_id in await _pending(tx):
-            row = await _fresh_pending(tx, row_id)
+            row = await _fresh(tx, row_id, "pending")
             if row is None:
                 continue
             sheet_row, stopped = await _append_one(tx, sheets, book, row, now)
@@ -190,3 +193,132 @@ async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: d
             if sheet_row is not None:
                 written.append(sheet_row)
     return AppendResult(written, stopped=False)
+
+
+@dataclass(frozen=True)
+class RewriteResult:
+    """What a rewrite run did: rows rewritten, rows no longer in the sheet, rows with several matches."""
+
+    rewritten: list[int]
+    gone: list[BookRow]
+    ambiguous: list[tuple[BookRow, list[int]]]
+
+
+async def _store_sheet_row(tx: Tx, row: BookRow, sheet_row: int) -> BookRow:
+    if row.sheet_row != sheet_row:
+        async with tx() as conn:
+            await conn.execute(
+                "UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (sheet_row, row.id)
+            )
+    return replace(row, sheet_row=sheet_row)
+
+
+async def _mark_rewritten(tx: Tx, row: BookRow, target: str, now: datetime) -> None:
+    async with tx() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET concept = %s, synced_at = %s WHERE id = %s",
+            (target, now, row.id),
+        )
+        detail = {"old": row.concept, "new": target, "row": row.sheet_row}
+        await _audit(conn, row, now, "book_row_rewritten", detail)
+
+
+def _concept_cell(cells: list[Cell]) -> Cell:
+    return cells[_CONCEPT_INDEX] if len(cells) > _CONCEPT_INDEX else None
+
+
+async def _apply_rewrite(
+    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, target: str, now: datetime
+) -> int | None:
+    """Make column C of the row's sheet row hold ``target``; return that row once it does."""
+    if row.sheet_row is None:
+        raise ValueError(f"book row {row.id} has no sheet row")
+    if _concept_cell(await _read_row(sheets, book, row.sheet_row)) != target:
+        await sheets.write(book.spreadsheet_id, book.tab, row.sheet_row, "C", [target])
+        if _concept_cell(await _read_row(sheets, book, row.sheet_row)) != target:
+            logger.warning("book row %s: column C of sheet row %s was not rewritten", row.id, row.sheet_row)
+            return None
+    await _mark_rewritten(tx, row, target, now)
+    return row.sheet_row
+
+
+async def _candidates(
+    sheets: SheetValues, book: BookSettings, row: BookRow, concepts: Collection[str]
+) -> list[int]:
+    rows = await sheets.read(book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, _LAST_BOT_COL)
+    return [book.first_row + index for index, cells in enumerate(rows) if same_values(cells, row, concepts)]
+
+
+async def _rewrite_one(
+    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, target: str, now: datetime
+) -> tuple[int | None, list[int] | None]:
+    """Rewrite one row; return the row written, or the candidates when it was not found uniquely."""
+    concepts = {row.concept, target}
+    cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    if row.sheet_row is None or not same_values(cells, row, concepts):
+        found = await _candidates(sheets, book, row, concepts)
+        if len(found) != 1:
+            return None, found
+        row = await _store_sheet_row(tx, row, found[0])
+    return await _apply_rewrite(tx, sheets, book, row, target, now), None
+
+
+async def _present_ids(tx: Tx, expense_id: int) -> list[int]:
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT id FROM expenses_book_rows "
+            "WHERE origin = 'bot' AND state = 'present' AND expense_id = %s ORDER BY id",
+            (expense_id,),
+        )
+        return [int(found[0]) for found in await cur.fetchall()]
+
+
+async def rewrite_expense(
+    tx: Tx, sheets: SheetValues, book: BookSettings, expense_id: int, now: datetime
+) -> RewriteResult:
+    """Rewrite column C of the expense's present rows whose concept is no longer the target (R-G16).
+
+    A row is rewritten only where it is uniquely found; one that is gone or ambiguous is reported, never
+    guessed. ``StorageUnavailable`` stops the run, and the next run retries the row.
+    """
+    result = RewriteResult([], [], [])
+    async with BOOK_LOCK:
+        for row_id in await _present_ids(tx, expense_id):
+            row = await _fresh(tx, row_id, "present")
+            if row is None:
+                continue
+            async with tx() as conn:
+                target = await target_concept(conn, row)
+            if row.concept == target:
+                continue
+            written, found = await _rewrite_one(tx, sheets, book, row, target, now)
+            if written is not None:
+                result.rewritten.append(written)
+            elif found is None:
+                continue
+            elif not found:
+                async with tx() as conn:
+                    await conn.execute(
+                        "UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,)
+                    )
+                result.gone.append(row)
+            elif len(found) > 1:
+                result.ambiguous.append((row, found))
+    return result
+
+
+async def rewrite_at(
+    tx: Tx, sheets: SheetValues, book: BookSettings, book_row_id: int, sheet_row: int, now: datetime
+) -> bool:
+    """Rewrite the row at ``sheet_row``, the owner's pick among matches; False if it no longer fits."""
+    async with BOOK_LOCK:
+        row = await _fresh(tx, book_row_id, "present")
+        if row is None:
+            return False
+        async with tx() as conn:
+            target = await target_concept(conn, row)
+        cells = await _read_row(sheets, book, sheet_row)
+        if not same_values(cells, row, {row.concept, target}):
+            return False
+        row = await _store_sheet_row(tx, row, sheet_row)
+        return await _apply_rewrite(tx, sheets, book, row, target, now) is not None
