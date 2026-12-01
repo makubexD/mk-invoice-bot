@@ -1,4 +1,4 @@
-"""Integration tests for the kernel stores (R-K2, R-K8, R-K11, R-K13)."""
+"""Integration tests for the kernel stores (R-K2, R-K8, R-K11, R-K13, R-K19, R-K20)."""
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
@@ -11,15 +11,30 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.kernel.store import (
     AuditEntry,
+    Cover,
+    Invite,
+    add_cover,
+    add_db_person,
     audit,
     close_focus,
+    covers_of,
+    create_invite,
+    db_people,
+    end_cover,
     get_focus,
     grant,
     granted_areas,
+    invite_used_by,
     list_people,
+    own_areas,
+    person_by_telegram,
+    refuse_invite_once,
     revoke,
     set_focus,
+    set_invite_user,
     sync_config_people,
+    take_invite,
+    whatsapp_taken,
 )
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -177,3 +192,171 @@ async def test_person_sequence_counts_from_one(
         first = await _count(conn, "SELECT nextval('k_person_seq')")
         second = await _count(conn, "SELECT nextval('k_person_seq')")
     assert (first, second) == (1, 2)
+
+
+T_END = NOW + timedelta(days=7)
+HASH = "h1"
+INVITE = Invite("Dora", frozenset({"ventas"}), "admin")
+
+
+async def test_add_db_person_twice_numbers_ids_and_lists_only_db_people(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: db people get p-1, p-2 and are listed; config people are not."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"a": "Ana"}, NOW)
+        first = await add_db_person(conn, "Dora", telegram_user_id=7, now=NOW)
+        second = await add_db_person(conn, "Eli", whatsapp="+51900000001", now=NOW)
+
+        assert (first.profile_id, second.profile_id) == ("p-1", "p-2")
+        assert await db_people(conn) == [first, second]
+
+
+async def test_person_by_telegram_finds_inactive_rows_and_misses_others(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: a stored Telegram id resolves even when the row is inactive; another id does not."""
+    async with db_pool.connection() as conn:
+        await add_db_person(conn, "Dora", telegram_user_id=7, now=NOW)
+        assert await person_by_telegram(conn, 7) == "p-1"
+
+        await conn.execute("UPDATE k_people SET active = false")
+        assert await person_by_telegram(conn, 7) == "p-1"
+        assert await person_by_telegram(conn, 8) is None
+
+
+async def test_whatsapp_taken_counts_inactive_rows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: a stored WhatsApp number is taken, active or not; another is free."""
+    async with db_pool.connection() as conn:
+        await add_db_person(conn, "Dora", whatsapp="+51900000001", now=NOW)
+        assert await whatsapp_taken(conn, "+51900000001") is True
+
+        await conn.execute("UPDATE k_people SET active = false")
+        assert await whatsapp_taken(conn, "+51900000001") is True
+        assert await whatsapp_taken(conn, "+51900000002") is False
+
+
+async def test_take_invite_works_once_and_not_after_expiry(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: a fresh invite is returned once; a second take or a take after expiry gives None."""
+    async with db_pool.connection() as conn:
+        await create_invite(conn, HASH, INVITE, NOW, T_END)
+        await create_invite(conn, "h2", INVITE, NOW, T_END)
+
+        assert await take_invite(conn, HASH, NOW) == INVITE
+        assert await take_invite(conn, HASH, NOW) is None
+        assert await take_invite(conn, "h2", T_END) is None
+
+
+async def test_invite_used_by_returns_the_recorded_person(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: set_invite_user records the profile id that invite_used_by returns."""
+    async with db_pool.connection() as conn:
+        await create_invite(conn, HASH, INVITE, NOW, T_END)
+        assert await invite_used_by(conn, HASH) is None
+
+        await set_invite_user(conn, HASH, "p-1")
+        assert await invite_used_by(conn, HASH) == "p-1"
+
+
+async def test_refuse_invite_once_covers_used_expired_open_and_unknown(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: a used or expired invite is refused once; an open or unknown one never."""
+    async with db_pool.connection() as conn:
+        await create_invite(conn, "used", INVITE, NOW, T_END)
+        await create_invite(conn, "expired", INVITE, NOW, NOW + timedelta(hours=1))
+        await create_invite(conn, "open", INVITE, NOW, T_END)
+        await take_invite(conn, "used", NOW)
+        later = NOW + timedelta(hours=2)
+
+        assert await refuse_invite_once(conn, "used", later) is True
+        assert await refuse_invite_once(conn, "used", later) is False
+        assert await refuse_invite_once(conn, "expired", later) is True
+        assert await refuse_invite_once(conn, "open", later) is False
+        assert await refuse_invite_once(conn, "nope", later) is False
+
+
+async def _holder_covering(conn: AsyncConnection[Any]) -> None:
+    await grant(conn, "h", "compras", "admin", NOW)
+    await add_cover(conn, Cover("h", "c", frozenset({"ventas", "embarques"}), T_END), "admin", NOW)
+
+
+async def test_own_areas_leaves_out_cover_rows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: own_areas returns only the person's own grants."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+
+        assert await own_areas(conn, "h") == frozenset({"compras"})
+
+
+async def test_granted_areas_counts_cover_until_it_ends(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: granted_areas includes covered areas before ends_at and drops them at ends_at."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+
+        before = T_END - timedelta(seconds=1)
+        assert await granted_areas(conn, "h", before) == frozenset({"compras", "ventas", "embarques"})
+        assert await granted_areas(conn, "h", T_END) == frozenset({"compras"})
+
+
+async def test_covers_of_lists_active_covers_only(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: covers_of gives one Cover per covered person before ends_at and none at ends_at."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+
+        before = T_END - timedelta(seconds=1)
+        assert await covers_of(conn, "h", before) == [
+            Cover("h", "c", frozenset({"ventas", "embarques"}), T_END)
+        ]
+        assert await covers_of(conn, "h", T_END) == []
+
+
+async def test_revoke_leaves_cover_rows_alone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: revoking an area removes the own grant only; a cover on that area stays."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+
+        await revoke(conn, "h", "ventas")
+
+        assert "ventas" in await granted_areas(conn, "h", NOW)
+        assert await _count(conn, "SELECT count(*) FROM k_grants WHERE covers_profile_id = 'c'") == 2
+
+
+async def test_end_cover_stops_the_cover_and_keeps_rows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: end_cover empties covers_of and granted_areas' cover part, but the rows remain."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+
+        await end_cover(conn, "h", "c", NOW)
+
+        assert await covers_of(conn, "h", NOW) == []
+        assert await granted_areas(conn, "h", NOW) == frozenset({"compras"})
+        assert await _count(conn, "SELECT count(*) FROM k_grants WHERE covers_profile_id = 'c'") == 2
+
+
+async def test_add_cover_again_moves_the_end(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K20: adding the same cover with a later end shows the new end in covers_of."""
+    async with db_pool.connection() as conn:
+        await _holder_covering(conn)
+        later = T_END + timedelta(days=3)
+
+        await add_cover(conn, Cover("h", "c", frozenset({"ventas", "embarques"}), later), "admin", NOW)
+
+        assert [c.ends_at for c in await covers_of(conn, "h", NOW)] == [later]
