@@ -1,0 +1,13 @@
+credits: 100
+taxpayers:
+  - ruc: "20000000001"
+    razon_social: EJEMPLO SAC
+    estado: ACTIVO
+    condicion: HABIDO
+    direccion_fiscal: AV. EJEMPLO 123, LIMA
+    establishments:
+      - {codigo: "0001", tipo: ALMACEN, direccion: CAL. UNO 1, ubigeo: "150101"}
+documents:
+  - key: 20000000001-01-E001-40
+    pdf: "%PDF-1.4 fake"
+    xml: "<Invoice/>"
