@@ -3,8 +3,9 @@
 from __future__ import annotations
 
 import hashlib
+import logging
 from dataclasses import replace
-from datetime import date
+from datetime import date, timedelta
 from decimal import Decimal
 from pathlib import Path
 
@@ -12,9 +13,10 @@ import pytest
 
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchInvoice, FetchReason
+from invoicebot.fetchers.chain import Attempt, Exhausted, decide
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import SunatBlocked, SunatInvalid, SunatUnavailable
+from invoicebot.sunat.port import DocKey, Fetched, SunatBlocked, SunatInvalid, SunatUnavailable
 
 KEY = "20000000001-01-E001-40"
 PDF = b"%PDF-1.4 fake"
@@ -149,7 +151,7 @@ async def test_fetch_lower_case_serie_is_not_found_without_a_call(tmp_path: Path
     ("documents", "reason"),
     [
         ({"pdf": b"<html></html>"}, FetchReason.NOT_FOUND),
-        ({"pdf": b"%PDF-" + b"x" * 1024}, FetchReason.TECHNICAL),
+        ({"pdf": b"%PDF-" + b"x" * 1024}, FetchReason.MISSING_DOCS),
         ({"pdf": PDF, "xml": b"x" * 4097}, FetchReason.XML_INVALID),
         ({"pdf": PDF, "xml": b"not xml"}, FetchReason.XML_INVALID),
         ({"pdf": PDF, "xml": XML_TEXT.replace("118.00", "999.00").encode()}, FetchReason.XML_MISMATCH),
@@ -189,3 +191,102 @@ async def test_fetch_loose_numero_is_not_found_without_a_call(tmp_path: Path, nu
 def test_provider_blocked_is_not_a_technical_reason() -> None:
     """R-S5: a provider block is final for the fetcher, so it is not a technical failure."""
     assert FetchReason.PROVIDER_BLOCKED not in TECHNICAL_REASONS
+
+
+async def test_fetch_unwritable_out_dir_is_missing_docs_and_logs_the_type_only(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a paid download that cannot be stored is MISSING_DOCS, with one error line and no path."""
+    fake = _fake()
+    fetcher = PerunioFetcher(fake, frozenset({"pdf", "xml"}), MAX_BYTES)
+    result = await fetcher.fetch(_invoice(), tmp_path / "missing")
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == []
+    assert len(fake.calls) == 1
+    (record,) = [item for item in caplog.records if item.levelno == logging.ERROR]
+    assert "FileNotFoundError" in record.getMessage()
+    assert str(tmp_path) not in record.getMessage()
+    assert KEY not in record.getMessage()
+    assert record.exc_info is None
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        XML_TEXT.replace(">118.00<", ">1E+999999999<"),
+        XML_TEXT.replace(">E001-40<", f">E001-{'1' * 5000}<"),
+    ],
+    ids=["huge_amount", "huge_numero"],
+)
+async def test_fetch_paid_xml_that_broke_the_parser_ends_with_a_final_reason(
+    tmp_path: Path, xml: str
+) -> None:
+    """R-S5: a paid XML with a huge amount or numero does not raise and is not retryable."""
+    fake = FakeSunat({}, {KEY: {"pdf": PDF, "xml": xml.encode()}})
+    fetcher = PerunioFetcher(fake, frozenset({"pdf", "xml"}), MAX_BYTES.model_copy(update={"xml": 8192}))
+    result = await fetcher.fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.XML_MISMATCH
+    assert len(fake.calls) == 1
+    assert _names(tmp_path) == []
+
+
+class _ExtraKindSunat(FakeSunat):
+    """A port that also returns a file of a kind nobody asked for."""
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        fetched = await super().fetch_document(key, kinds)
+        extra = replace(fetched.files[0], kind="zip/x")
+        return replace(fetched, files=(*fetched.files, extra))
+
+
+async def test_fetch_unexpected_file_kind_is_not_written(tmp_path: Path) -> None:
+    """R-S5: only the pdf and xml are written; another kind from the port is skipped."""
+    port = _ExtraKindSunat({}, {KEY: {"pdf": PDF}})
+    result = await PerunioFetcher(port, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert _names(tmp_path) == [f"{KEY}.pdf"]
+
+
+async def test_fetch_second_write_failing_removes_the_first_file(tmp_path: Path) -> None:
+    """R-S5: when the second write raises OSError, the first file is removed and it is MISSING_DOCS."""
+    # A directory where the xml belongs makes that write raise, even for root.
+    (tmp_path / f"{KEY}.xml").mkdir()
+    result = await PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == [f"{KEY}.xml"]
+
+
+async def test_fetch_oversized_pdf_exhausts_the_chain(
+    tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: an oversized paid PDF is MISSING_DOCS, so the chain never runs perunio again."""
+    fake = FakeSunat({}, {KEY: {"pdf": b"%PDF-" + b"x" * 1024}})
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    decision = decide(
+        ["perunio"],
+        {"perunio"},
+        [Attempt("perunio", result.reason)],
+        lambda _: [timedelta(minutes=5)],
+        no_retry=frozenset(),
+        captcha_tries=1,
+    )
+    assert isinstance(decision, Exhausted)
+    (record,) = [item for item in caplog.records if item.levelno == logging.WARNING]
+    assert str(tmp_path) not in record.getMessage()
+    assert KEY not in record.getMessage()
+
+
+async def test_fetch_xml_read_back_failure_is_missing_docs(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S5: an XML that cannot be read back is TECHNICAL to xml_reason, but never retried once paid."""
+    # Patched because a read that fails right after its write cannot be set up on disk, as root least of all.
+    monkeypatch.setattr("invoicebot.fetchers.perunio.xml_reason", lambda *_: FetchReason.TECHNICAL)
+    result = await PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    assert result.files == ()
+    assert _names(tmp_path) == []

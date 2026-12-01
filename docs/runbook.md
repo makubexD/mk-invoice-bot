@@ -542,7 +542,7 @@ this build `port: mk_sunat` stops the app at startup with `SunatConfigError`.
 1. **Store the API key (§5).** Put the key in the age store as `perunio_api_key`. Only the Perunio adapter can read
    it (scope `perunio`). Never paste it into a chat, the repo or a shell variable.
 2. **Turn on the real port.** In the live config, under `sunat:`, set `port: mk_sunat`. With `port: fake`, the
-   fetcher never calls Perunio.
+   fetcher never calls Perunio, and in production the app refuses to start while a flow lists it.
 3. **Add the fetcher to Mi empresa.** In the live `personal_google` flow, put `perunio` before `manual`:
 
    ```yaml
