@@ -76,17 +76,17 @@ async def _show_home(ctx: CatalogContext) -> None:
     )
 
 
-@screen("suppliers")
+@screen("suppliers", "view_suppliers")
 async def _suppliers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "suppliers", arg)
 
 
-@screen("customers")
+@screen("customers", "view_customers")
 async def _customers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "customers", arg)
 
 
-@screen("products")
+@screen("products", "view_products")
 async def _products(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     await _list_screen(ctx, "products", arg)
 
@@ -96,17 +96,17 @@ async def _typed_on_home(ctx: CatalogContext, msg: InboundMessage, text: str) ->
     await _search(ctx, ids.HOME, text, page=0, msg=msg)
 
 
-@step("suppliers")
+@step("suppliers", "view_suppliers")
 async def _typed_on_suppliers(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _search(ctx, "suppliers", text, page=0, msg=msg)
 
 
-@step("customers")
+@step("customers", "view_customers")
 async def _typed_on_customers(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
     await _search(ctx, "customers", text, page=0)
 
 
-@step("products")
+@step("products", "view_products")
 async def _typed_on_products(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
     await _search(ctx, "products", text, page=0)
 

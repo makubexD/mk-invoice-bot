@@ -6,7 +6,7 @@ from typing import cast
 import pytest
 
 from invoicebot.modules.catalog import api as _api  # noqa: F401  # registers the screens
-from invoicebot.modules.catalog import handler
+from invoicebot.modules.catalog import handler, ids
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed
 
 _TABLES = {"screen": handler.SCREENS, "step": handler.STEPS}
@@ -43,6 +43,22 @@ EXPECTED = [
         screen="supbank supbankcur",
         step="sup_bank_name sup_bank_account sup_bank_currency",
     ),
+    # screens_customers
+    *_each("view_customers", screen="customer", step="cus_card"),
+    *_each(
+        "edit_customer",
+        screen="cusedit cusfield cusemails cusaddemail cusreps cusrep",
+        step="cus_edit cus_reps",
+    ),
+    *_each(
+        "add_customer",
+        screen="newcustomer cuscountry cuscur",
+        step="cus_name cus_tax cus_address cus_country cus_country_typed cus_currency cus_email",
+    ),
+    # screens_home
+    *_each("view_suppliers", screen="suppliers", step="suppliers"),
+    *_each("view_customers", screen="customers", step="customers"),
+    *_each("view_products", screen="products", step="products"),
 ]
 
 
@@ -58,6 +74,13 @@ async def test_screen_declares_its_right(kind: str, name: str, action: Action) -
     with pytest.raises(CatalogDenied) as denied:
         await _press(kind, name, frozenset())
     assert denied.value.action == action
+
+
+@pytest.mark.parametrize(("kind", "name"), [("screen", ids.HOME), ("step", ids.HOME), ("screen", "similar")])
+def test_the_search_screens_ask_for_no_right(kind: str, name: str) -> None:
+    """R-C18: ``api.search`` filters by right, so the home and the similar list declare none."""
+    assert name in _TABLES[kind]
+    assert (kind, name) not in handler.NEEDS
 
 
 async def test_ventas_cannot_add_a_contact() -> None:
