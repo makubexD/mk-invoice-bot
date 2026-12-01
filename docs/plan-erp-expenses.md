@@ -1,7 +1,7 @@
 # Plan: ERP phase E4a · erp-expenses (part 1 of 3)
 
 Roadmap: `docs/plan-erp.md`. Spec: `specs/erp/mvp4a/spec.md` (scope row E4a, requirements R-G1–R-G28, data "migration
-`0026_expenses`", texts K-008, K-009, GA-001–GA-025, decisions E-D027–E-D050; R-G29–R-G35 are E4b's and R-G36–R-G39
+`0028_expenses`", texts K-008, K-009, GA-001–GA-025, decisions E-D027–E-D050; R-G29–R-G35 are E4b's and R-G36–R-G39
 E4c's). Mock-ups: operations page, sections 2 "Numbering" and 8 "Expenses and the bank sheet"; platform chat page,
 sections 4b "Categories" and 6 "A photo arrives in the middle of a quotation".
 
@@ -33,6 +33,10 @@ Lane setup:
   `migrations/versions/0024_people_invites.py` (E1b), `migrations/versions/0025_catalog.py`,
   `src/invoicebot/modules/catalog/api.py` (E3a part 1) or `src/invoicebot/modules/catalog/handler.py` (E3a part 2),
   stop and tell the coordinator.
+- Migrations: this plan owns revision `0028` (`0028_expenses`, down revision `0027`). `0026_catalog_area` (E3a part 3)
+  is on `main`; `0027_padron_anexo` is the E2a adapter plan's Step 1, merged on its own first. Alembic's chain is
+  linear, so if `main` lacks `migrations/versions/0027_padron_anexo.py` when Step 1 starts, stop and tell the
+  coordinator.
 - Worktree `~/WorkspaceMaku/Development/invoice-bot-wt/expenses`, branch `erp/expenses` from the updated `main`.
 - In that shell: `export TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_expenses_test`. Under
   pytest-xdist (`-n`), `tests/integration/conftest.py` gives each worker its own `erp_expenses_<worker>_test`
@@ -98,12 +102,12 @@ chosen its sheet row yet) and the sheet (Step 16, once it is `present`). Between
 row may hold either its stored concept or its expense's target one, so every comparison of column C in Steps 15 and 16
 accepts both.
 
-## Step 1: Migration 0026 `[worker]`
+## Step 1: Migration 0028 `[worker]`
 
-Files: `migrations/versions/0026_expenses.py` (new), `tests/integration/test_schema.py`,
+Files: `migrations/versions/0028_expenses.py` (new), `tests/integration/test_schema.py`,
 `tests/integration/test_expenses_schema.py` (new).
 
-1. Revision `"0026"`, down revision `"0025"`, expand-only (spec §3). Ids are `bigint GENERATED ALWAYS AS IDENTITY
+1. Revision `"0028"`, down revision `"0027"`, expand-only (spec §3). Ids are `bigint GENERATED ALWAYS AS IDENTITY
    PRIMARY KEY`; times `timestamptz`; `created_by`, `filed_by` are profile ids (`text`); money `numeric(12,2)`;
    currencies `text CHECK (... IN ('PEN','USD'))`.
    - `expenses_months`: `year smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `last_nn
@@ -139,22 +143,31 @@ Files: `migrations/versions/0026_expenses.py` (new), `tests/integration/test_sch
      text NOT NULL`, `total_in`, `total_out`, `closing_balance numeric(14,2)` nullable, `filed_by text NOT NULL`,
      `filed_at timestamptz NOT NULL`, `UNIQUE (account_code, year, month)`.
    - `ALTER TABLE k_grants DROP CONSTRAINT k_grants_area_check, ADD CONSTRAINT k_grants_area_check CHECK (area IN
-     ('admin','ventas','compras','embarques','gastos'))`; `k_invites_areas_check` the same way with `areas <@
+     ('admin','ventas','compras','embarques','catalogo','gastos'))` (`0026_catalog_area` named this check and added
+     `catalogo`; dropping it here would break every `catalogo` grant); `k_invites_areas_check` the same way with `areas <@
      ARRAY['ventas','compras','embarques','gastos']::text[]` and the `cardinality(areas) > 0` part kept. The constraint
      names are read from `pg_constraint` before writing the step; if E1b or E3a named them differently, use those names.
    - `catalog_parties_kind_check` widened the same way to `kind IN ('supplier','customer','vendor')`; the existing
      `kind <> 'supplier' OR ...` checks stay, so a vendor's RUC and verification are optional.
    - Seed: group `('Gastos operativos','expenses')` and its categories Combustible, Peajes y estacionamiento,
      Alimentación, Salud, Impuestos y bancos, Otros.
-   - Downgrade drops the new tables (children first), deletes the seeded categories and group, and restores the three
-     checks to their 0025 form.
+   - Downgrade, in this order (each statement after the rows that reference it are gone): drop the new tables,
+     children first (`expenses_book_rows`, `expenses_payments`, `expenses_documents`, `expenses_checks`,
+     `expenses_expenses`, `expenses_months`, `bank_statements`); `DELETE FROM k_grants WHERE area = 'gastos'`;
+     `DELETE FROM k_invites WHERE 'gastos' = ANY(areas)`; for the vendor parties, `UPDATE catalog_aliases SET party_id
+     = NULL` where it names one, then delete their `catalog_party_categories`, `catalog_contacts`, `catalog_branches`
+     and `catalog_customer_reps` rows, then `DELETE FROM catalog_parties WHERE kind = 'vendor'` (a vendor with a
+     `catalog_prices` row makes this fail loudly, by design: prices are append-only); delete the seeded categories
+     and group (a product left in one also fails loudly); last, restore the three checks to their form before this
+     revision (`k_grants` with `catalogo`, as `0026_catalog_area` left it). Case: upgrade, insert a `gastos` grant, an
+     invite `{gastos}`, a vendor with a contact, downgrade to `0027`, upgrade again → succeeds both ways.
 2. `EXPECTED_TABLES` in `test_schema.py` gains the six `expenses_` tables and `bank_statements`.
 3. Test cases in `test_expenses_schema.py`. An autouse fixture runs `TRUNCATE expenses_book_rows, expenses_payments,
    expenses_documents, expenses_expenses, expenses_months, expenses_checks, bank_statements` and then E3a's
    `clear_catalog`; each case that needs a category creates its own group and category (Step 2 makes `clear_catalog`
    keep the seed and adds the seed's cases):
    - a `catalog_parties` row of kind `vendor` without `ruc` inserts; kind `other` → CHECK violation;
-   - a `k_grants` row with area `gastos` inserts; `finanzas` → CHECK violation; a `k_invites` row with areas
+   - a `k_grants` row with area `gastos` inserts, and one with `catalogo` still inserts; `finanzas` → CHECK violation; a `k_invites` row with areas
      `{gastos}` inserts, `{admin}` still → CHECK violation;
    - two expenses with number `G-2026-11-14` → unique violation; the same `(year, month, nn)` with another number →
      unique violation; number `G-2026-11-4` → CHECK violation; an expense without `created_by` or `year` → not-null
@@ -285,7 +298,10 @@ E-D046 amends R-C20's closed list with these two functions, so `expenses` reache
    - `VendorInvalid(reason)`, `VendorExisting(party)`, `VendorNotFound()`, `VendorCreated(party)`; `create_vendor(conn,
      areas, port: SunatPort, *, short_name, ruc: str | None, actor, now)` [`add_vendor`] returns one of them. `ruc`
      None → `VendorCreated` with only the short name (GA-006 "Sin RUC"). Else, through `lookup_supplier` (R-C5,
-     R-C6): `Invalid` → `VendorInvalid(reason)`, nothing written; `Existing(party)` (a supplier or vendor with that
+     R-C6; if `lookup_supplier` already returns `NotInPadron` (E2a adapter plan, E-D060), it is handled as `NoAnswer`;
+     the outcomes are handled by one exhaustive `match` on `LookupOutcome` ending in `assert_never`, so a branch that
+     is missing after a rebase fails `mypy`):
+     `Invalid` → `VendorInvalid(reason)`, nothing written; `Existing(party)` (a supplier or vendor with that
      RUC) → `VendorExisting(party)`, nothing written; `Unknown` → `VendorNotFound()`, nothing written (the port is
      authoritative); `Found(facts)` → `add_vendor` with the facts and `verification_for(facts)`; `NoAnswer` →
      `add_vendor` with the RUC and `verification "unverified"`.
