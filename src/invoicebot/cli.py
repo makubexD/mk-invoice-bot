@@ -641,9 +641,11 @@ async def _telegram_commands(
 async def _module_menu_extras(
     settings: Settings, cfg: Config
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
-    """Return each profile's ERP module entries and the database people's Telegram ids (R-K11, R-K15).
+    """Return each profile's Menú entries beyond capture's, and the database people's Telegram ids.
 
-    Database people count as senders. Both are empty without a database or enabled modules.
+    Those are a profile's ERP module entries (R-K11). Database people count as senders, and each
+    one gets a list that is never empty: ``ayuda`` when it has no module commands (R-K15).
+    Both results are empty without a database or enabled modules.
     Only reads: the registry is built as at startup, without the people sync.
     """
     built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)

@@ -250,6 +250,11 @@ async def granted_areas(conn: AsyncConnection[Any], profile_id: str, now: dateti
     return frozenset(row[0] for row in await cur.fetchall())
 
 
+#: Postgres's name for the unique constraint on ``k_people.whatsapp`` (migration 0024): the only
+#: clash from ``add_db_person`` that means the number is taken.
+WHATSAPP_UNIQUE = "k_people_whatsapp_key"
+
+
 async def add_db_person(
     conn: AsyncConnection[Any],
     display_name: str,

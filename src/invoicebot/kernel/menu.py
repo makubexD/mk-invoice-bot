@@ -18,7 +18,7 @@ from invoicebot.pipeline.commands import menu_entries
 
 logger = logging.getLogger(__name__)
 
-#: Capture's Menú entries of a config profile, ``[]`` for a database person.
+#: Capture's Menú entries of a config profile.
 BaseEntries = Callable[[str], list[tuple[str, str]]]
 #: Sets the Telegram command list of one chat: ``(chat_id, entries)``.
 PublishCommands = Callable[[int, list[tuple[str, str]]], Awaitable[None]]
@@ -49,7 +49,8 @@ def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
     It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
     counts as set, and if it does not, the chat shows capture's default Menú.
     """
-    return entries or [entry for entry in menu_entries(False) if entry[0] == "ayuda"]
+    # next() raises if capture ever drops or renames ``ayuda``: never fall back to an empty Menú.
+    return entries or [next(entry for entry in menu_entries(False) if entry[0] == "ayuda")]
 
 
 async def menu_extras(

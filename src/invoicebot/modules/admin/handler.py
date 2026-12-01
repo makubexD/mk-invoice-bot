@@ -69,9 +69,6 @@ HOLDER_STEP = "cov_holder"
 DATE_STEP = "cov_date"
 CONFIRM_STEP = "cov_confirm"
 
-#: The unique constraint on ``k_people.whatsapp``: the only clash that means "number taken" (AD-015).
-_WHATSAPP_UNIQUE = "k_people_whatsapp_key"
-
 #: How long an invite link works (E-D012).
 INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.
@@ -620,7 +617,7 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
             for area in state["areas"]:
                 await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
     except UniqueViolation as err:
-        if err.diag.constraint_name != _WHATSAPP_UNIQUE:
+        if err.diag.constraint_name != store.WHATSAPP_UNIQUE:
             raise
         await ctx.reply("AD-015")
         return

@@ -15,12 +15,20 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.cli import main
 from invoicebot.kernel.store import add_db_person, db_now, sync_config_people
+from invoicebot.pipeline.commands import menu_entries
 from invoicebot.settings import Settings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 DB_PERSON_TELEGRAM_ID = 55
+#: The synthetic Telegram id of the admin in ``config/example.yaml``.
+CONFIG_ADMIN_TELEGRAM_ID = 100000001
+
+
+def _commands(entries: list[tuple[str, str]]) -> list[dict[str, str]]:
+    """Return the ``setMyCommands`` form of Menú entries."""
+    return [{"command": name, "description": description} for name, description in entries]
 
 
 def _settings(tmp_path: Path, database_url: str) -> Settings:
@@ -56,7 +64,7 @@ async def no_people(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
 async def test_commands_gives_a_database_person_without_commands_only_ayuda(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], test_database_url: str, tmp_path: Path
 ) -> None:
-    """R-K15 the CLI publisher sets exactly the ``ayuda`` entry for that person's chat."""
+    """R-K15 that chat gets exactly ``ayuda``; the config people's Menús stay as before."""
     async with db_pool.connection() as conn:
         now = await db_now(conn)
         await sync_config_people(conn, {"yo": "Yo"}, now)
@@ -78,3 +86,7 @@ async def test_commands_gives_a_database_person_without_commands_only_ayuda(
     assert [b["commands"] for b in bodies if b["scope"] == chat] == [
         [{"command": "ayuda", "description": "esta lista"}]
     ]
+    default, admin, _ = bodies
+    assert default == {"commands": _commands(menu_entries(False)), "scope": {"type": "default"}}
+    assert admin["scope"] == {"type": "chat", "chat_id": CONFIG_ADMIN_TELEGRAM_ID}
+    assert admin["commands"] == _commands([*menu_entries(True), ("admin", "Personas y permisos")])
