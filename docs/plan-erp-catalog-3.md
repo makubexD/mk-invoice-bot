@@ -5,31 +5,37 @@ Roadmap: `docs/plan-erp.md`. Spec: `specs/erp/mvp2a/spec.md`. Parts 1 and 2: `do
 
 The E3b first load brings in everything as it is today; people then clean it up from the chat. This part adds the tools
 that cleanup needs and that are missing: edit and remove contacts and branches, show a hidden category, undo a merge,
-and remove or split a name. It also makes the rights checks uniform, which the edit levels need first, and takes
-branch anexos from the live config. It comes before E3b. It needs no migration.
+and remove or split a name. It makes the rights checks uniform and adds the area `catalogo`, so that a person who is
+not an admin can do the cleanup. It comes before E3b. Its one migration (Step 8) widens a CHECK.
 
 ## Owner decisions this plan rests on (2026-12-01)
 
 - The first load keeps similar products apart (only exact keys join); a person merges later.
-- A branch matches an anexo of the company's own Ficha RUC, entered once in the live config. "Sin anexo aún" stays.
-  Supplier anexos are not saved.
+- Cleanup permissions exist before E3b. The clerk who cleans up is never an admin. Everything must work by the
+  pre-prod check with real information.
+- **Proposed in place of the Ver / Registrar / Limpiar ladder (awaiting the owner's OK):** one area, `catalogo`,
+  titled "Catálogo", which is the Limpiar level. No named person needs Ver. Registrar stays `compras` and `ventas`
+  (R-C18 gives them different sets, which one ladder cannot express) and reaches the screens in E5. `catalogo` holds
+  every catalog action except the supplier's bank account. People and permissions stay `admin`. The catalog's
+  headings change from "Admin" to "Catálogo". `catalogo` is granted only from "Permisos", never by an invite link,
+  because the link works for whoever opens it. A cover ("a cargo") passes it on like any business area, and a cover
+  for the owner or an admin passes it too.
 - Hiding a category asks first, and a hidden one can be shown again.
 - E3b reads the company Drive and also the company mailbox, and keeps suppliers it cannot verify.
 
 ## Not in this plan
 
-- **Edit levels (Ver, Registrar, Limpiar): proposed, not approved, and they need a kernel change.** The kernel refuses
-  anyone who lacks a module's area (`kernel/front_door.py`, `_open`), the catalog's one area is `admin`, and `k_grants`
-  allows four fixed areas. Letting a person clean up without full admin therefore needs a coordinator change to
-  `kernel/` (and a change to R-C1 if the catalog gets its own Menú entry). Until then only the admin reaches these
-  tools, so every cleanup action below keeps an admin-only right (`merge`, `hide`, `categories`), and editing a contact
-  or branch uses `edit_supplier`.
-- **Part 4, deferred review findings** (its plan is written when this one is done): old choice buttons without a record
+- **Part 4** (its plan is written when this one is done; it must be merged before real data is loaded):
+  - Branch anexos from the live config: the owner's decision is a list `modules.catalog.company_anexos` of the
+    company's own Ficha RUC anexos (real values only in the live config), "Sin anexo aún" kept, no SUNAT call, and
+    supplier anexos not saved (changes R-C9 and E-D022). Moved here to keep this plan within 20 steps.
+  - Deferred review findings: old choice buttons without a record
   id, unbounded page numbers in button ids, an old "Más tarde" that continues the review, full bank account and contact
   data in `k_focus` and the audit detail, `create_product` accepting a hidden category, the CA-190 list cut at 900
   characters, and the smaller part 1 and part 2 leftovers.
 - **With the E2a adapter plan:** SUNAT called inside the message transaction, no port deadline, `build_port` running
-  with ERP off.
+  with ERP off. **The adapter also blocks real data:** the fake port answers "unknown RUC" for every supplier it does
+  not list, and R-C6 then saves nothing, whatever the padrón holds.
 - **The matcher does not change for typed text.** Two descriptions that differ only in one word can still score 0.9 or
   more and join silently as a name. "Hacer producto" (Steps 16 and 17) is the way back.
 - E3b's CLI. Step 1 only records its changed rules.
@@ -44,6 +50,10 @@ branch anexos from the live config. It comes before E3b. It needs no migration.
   `search.py` and `tests/integration/catalog_db.py` (a `vendor` kind and the "Gastos operativos" categories). Steps
   10 to 13 and 15 share files with it. Rebase on `main` before each of those and before the pull request. If `main`
   has gained a `@screen` or `@step` registration, it needs a right too (Step 7).
+- **E4a collision:** its plan rewrites `k_grants_area_check` with a fixed list that has `gastos` and not `catalogo`.
+  Whichever of the two migrations merges second must list **both** new areas (otherwise it drops one, and fails once a
+  grant of that area exists). Take the next free revision number on `main` before Step 8 and again before the pull
+  request.
 - Tests use synthetic data only, from `tests/integration/catalog_db.py` and `catalog_chat.py`.
 
 ## Shapes several steps share
@@ -61,9 +71,8 @@ branch anexos from the live config. It comes before E3b. It needs no migration.
 
 File: `specs/erp/mvp2a/spec.md`.
 
-1. R-C9: a contact or branch can be edited (Compras and admin, as an edit of the supplier) and removed (admin only,
-   asks first, soft hide). Adding or editing a branch lists the anexos in `modules.catalog.company_anexos` (at most 9)
-   plus "Sin anexo aún"; with none configured the branch is saved without one. SUNAT is not called.
+1. R-C9: a contact or branch can be edited (as an edit of the supplier) and removed (asks first, soft hide; the chat
+   has no way back, so it is added again if removed by mistake).
 2. R-C11 and R-C16: hiding a category asks first and says what uses it; "Ocultas" lists hidden categories and shows
    one again; a hidden one keeps its name taken. A merge can be undone from the kept product ("Otros nombres"): the
    separated product comes back with its own names and its own price rows, the name copies the merge added are
@@ -71,12 +80,12 @@ File: `specs/erp/mvp2a/spec.md`.
    product. A name that is neither the product's own nor a merge copy can be removed, or made into its own product,
    recorded as distinct from the one it came from. Removing alone does not stop the matcher joining it again.
 3. R-C14: in the first load only an exact key joins; a score of 0.7 or more makes a new product and a doubt. Typed
-   text is unchanged. R-C15, R-C18: the new actions are admin only; every screen declares its right.
+   text is unchanged. R-C1, R-C3, R-C18: the area is `catalogo`, with the Menú command `catalogo`; it joins R-K11's areas as a
+   business area that invites do not offer. `catalogo` and `admin` hold every action, except that only `admin` edits
+   a supplier's bank account (`compras` loses that too). Every screen declares its right.
 4. R-C23: the load also reads the company mailbox (the E3b spike says how, and names the option); a supplier it cannot
    verify is kept `unverified`. No address or account name goes in the spec.
-5. E-D022: remove "so the daily recheck (R-C21) adds its address and anexos"; it adds the address. Suppliers keep no
-   anexos.
-6. Add the dated decisions to the decisions table.
+5. Add the dated decisions to the decisions table.
 
 Test: `uv run pytest -q tests/unit/test_catalog_texts.py` (unchanged, still green).
 
@@ -101,15 +110,18 @@ Test: `uv run pytest -q tests/unit/test_catalog_screen_rights.py tests/integrati
 
 ## Step 3: Supplier screens declare their right `[worker]`
 
-Files: `screens_suppliers.py`, `tests/unit/test_catalog_screen_rights.py`.
+Files: `rights.py`, `screens_suppliers.py`, `tests/unit/test_catalog_screen_rights.py`.
 
 1. `add_supplier`: `newsupplier`, `sup_ruc`, `sup_pick_ruc`, `suppick`, `sup_flagged`, `supkeep`, `supdrop`,
    `supname`, `supother`, `sup_name`, `supcat`, `sup_categories` (the last two also edit; every area that adds a
    supplier also edits one). `view_suppliers`: `supplier`, `sup_card`. `view_prices`: `supprices`. `edit_supplier`:
    `sup_edit_name`, `sup_email`, `supcur`, `sup_currency`, `sup_terms`, `sup_bank_name`, `sup_bank_account`,
-   `supbankcur`, `sup_bank_currency`, `supcats`, and every registration made by `_asks`.
+   `supcats`, and every registration made by `_asks` except `supbank`.
+   New action `edit_bank` in `rights.py`, held by `admin` only: `supbank`, `sup_bank_name`, `sup_bank_account`,
+   `supbankcur`, `sup_bank_currency`. `_asks` takes the right as an argument. The supplier card leaves out the bank
+   row without `edit_bank`; the bank line (last digits) stays visible.
 2. Any name in the file not listed above: stop and report it.
-3. Test: the Step 2 cases, extended to these names.
+3. Test: the Step 2 cases, extended to these names; `compras` is refused `edit_bank` and `admin` is allowed it.
 
 Test: `uv run pytest -q tests/unit/test_catalog_screen_rights.py tests/integration/test_catalog_supplier_new_channels.py tests/integration/test_catalog_supplier_card_channels.py`
 
@@ -161,31 +173,40 @@ Files: `handler.py`, `screens_home.py`, `tests/unit/test_catalog_screen_rights.p
 
 Test: `uv run pytest -q tests/unit/test_catalog_screen_rights.py` and `uv run mypy src`
 
-## Step 8: The company's anexos are a setting `[worker]`
+## Step 8: The kernel gains the area `catalogo` `[inline: shared kernel and existing admin tests]`
 
-Files: `settings.py`, `config/erp.example.yaml`, `tests/unit/test_catalog_settings_ruc.py`.
+Files: `src/invoicebot/kernel/registry.py`, `src/invoicebot/modules/admin/handler.py`,
+`migrations/versions/0026_catalog_area.py` (new), `tests/integration/test_catalog_area.py` (new), and only those
+existing tests that list every area.
 
-1. `CompanyAnexo(code: str, address: str)`, frozen pydantic, `extra="forbid"`: `code` is exactly 4 ASCII digits,
-   `address` 1 to 200 characters. `CatalogSettings.company_anexos: tuple[CompanyAnexo, ...] = ()`, at most 9, codes
-   unique.
-2. `erp.example.yaml`: a commented `company_anexos` block under `catalog` with the synthetic `code: "0001"`,
-   `address: "Av. Ejemplo 123, Lima"`. Say that the real ones go only in the live config.
-3. Test cases: none configured → `()`; two valid → both, in order; code `"1"`, `"000A"`, `"00001"` → error; empty or
-   201-character address → error; a repeated code → error; 10 entries → error; an unknown key → error.
+1. `AREAS` gains `catalogo`; `AREA_TITLES["catalogo"] = "Catálogo"`. New `INVITE_AREAS`: the business areas without
+   `catalogo`. The invite's area choice (`_area_choices`, `_choose_area`) uses it; "Permisos" and covers keep `AREAS`
+   and `BUSINESS_AREAS`. `k_invites_areas_check` does not change.
+2. Migration: replace `k_grants_area_check` with one that also allows `catalogo` (name read from `pg_constraint`).
+   Widening only, so the previous image still runs.
+3. Tests: a `catalogo` grant inserts and an unknown area does not; "Permisos" offers "Dar Catálogo" and then "Quitar
+   Catálogo" (rows at most 10); the invite does not offer it and a forged choice of it changes nothing; the grant
+   writes its audit row; a cover passes it on and ends it.
 
-Test: `uv run pytest -q tests/unit/test_catalog_settings_ruc.py`
+Test: `uv run pytest -q tests/integration/test_catalog_area.py tests/unit/test_admin_handler.py tests/integration/test_kernel_invites.py tests/integration/test_kernel_store.py`
 
-## Step 9: A branch picks from the configured anexos `[worker]`
+## Step 9: The catalog belongs to `catalogo` `[inline: user-facing headings, entry and exit]`
 
-Files: `screens_contacts.py`, `texts_es.py`, `tests/integration/test_catalog_contacts_branches_channels.py`.
+Files: `api.py`, `rights.py`, `ids.py`, `screens_home.py`, `screens_prices.py`, `texts_es.py`,
+`tests/unit/test_catalog_screen_rights.py`, and the catalog tests that expect the "Admin" heading.
 
-1. `_ask_anexo` reads `ctx.catalog.settings.company_anexos`; none → save without anexo. No SUNAT call: remove the
-   `SunatPortError` import and CA-142. The draft still keeps `[code, address]` pairs; `_ANEXO_ROWS` becomes 9.
-2. Test cases: two configured → CA-141 lists both plus "Sin anexo aún", and picking the second stores its code;
-   "Sin anexo aún" stores none; none configured → CA-143 right after "Listo", no CA-141; nine → 10 rows; the fake
-   SUNAT receives no lookup. Replace the tests of the SUNAT picker and CA-142: their behaviour is removed.
+1. The module's area is `catalogo`, with the Menú command `catalogo` ("Catálogo de proveedores, clientes y
+   productos"). `rights.py`: `catalogo` holds every action except `edit_bank`.
+2. Every heading built from "admin" (`api._AREA`, the module title, `heading("admin", ...)` in prices) uses
+   `catalogo`.
+3. `open_catalog` returns the button only to a holder of `catalogo`. The owner and config admins hold it by role; an
+   admin granted from "Permisos" needs "Catálogo" granted too.
+4. The home's last row is "Volver" (to Admin) for an `admin` holder; for anyone else it is "Salir", which ends the
+   focus and says so. `/admin` stays closed to them.
+5. Check where the daily recheck's CA-009 and the other notices go: they stay with the owner.
+6. Tests: the rights table for `catalogo`; Step 7's list of screens without a right includes the exit screen.
 
-Test: `uv run pytest -q tests/integration/test_catalog_contacts_branches_channels.py tests/unit/test_catalog_texts.py`
+Test: every `tests/integration/test_catalog_*` file and `tests/unit/test_catalog_screen_rights.py`.
 
 ## Step 10: Store: edit and remove contacts and branches `[worker]`
 
@@ -225,7 +246,8 @@ Files: `screens_branch_edit.py` (new), `api.py` (its registration import), `scre
 
 Same as Step 11 for branches: name, address, services (the current ones start marked) and anexo again. What Steps 11
 and 12 share is extracted only if it changes for the same reason. Tests: Step 11's cases for branches, and an edit
-that changes the anexo to "Sin anexo aún".
+that changes the anexo to "Sin anexo aún". If the anexo list cannot be read, the edit keeps the stored anexo (`_ask_anexo`
+today saves none, which would erase it); test that too.
 
 Test: as Step 11.
 
@@ -319,13 +341,27 @@ Files: `screens_names.py`, `texts_es.py`, `tests/integration/test_catalog_produc
 
 Test: as Step 15.
 
-## Step 18: The runbook `[worker]`
+## Step 18: A cleanup-only person, end to end `[worker]`
+
+File: `tests/integration/test_catalog_cleanup_role_channels.py` (new).
+
+1. A database person `p-<n>` holding only `catalogo`, on Telegram and on WhatsApp payloads, through `CatalogChat`.
+2. Cases, with expected results: `/catalogo` → the home, headed "Catálogo", last row "Salir"; "Salir" → the focus
+   ends; `/admin` and a pressed `ad_menu` → K-002, nothing written; the supplier card has no bank row, and a pressed
+   bank id → no change to the account; merge, separate, make a name a product, hide and show a product and a category,
+   answer a doubt, edit and remove a contact → each succeeds with one audit row whose actor is `p-<n>`; after
+   "Quitar Catálogo", an old catalog button → K-002 and nothing written; the same grant held through a cover ends on
+   its date; the owner's home still ends in "Volver" and offers the bank row.
+
+Test: `uv run pytest -q tests/integration/test_catalog_cleanup_role_channels.py`
+
+## Step 19: The runbook `[worker]`
 
 File: `docs/runbook.md`.
 
-1. Runbook, ERP catalog section: `modules.catalog.company_anexos` (real values only in the live config, up to 9,
-   restart or reload as the other `erp.yaml` keys need), and one short paragraph per cleanup tool: contacts and
-   branches, "Ocultas", "Otros nombres" (separate, make a product, remove) and what each leaves behind.
+1. Runbook, ERP catalog section: how to give and remove "Catálogo" (a person who also sends invoices stays a config
+   profile **without** `admin: true`, which would give every area), the pre-prod checklist below, a read-only query of
+   `k_audit` for one person's changes, and one short paragraph per cleanup tool: contacts and branches, "Ocultas", "Otros nombres" (separate, make a product, remove) and what each leaves behind.
 
 Test: `uv run pytest -q tests/unit/test_catalog_texts.py`
 
@@ -333,7 +369,18 @@ Test: `uv run pytest -q tests/unit/test_catalog_texts.py`
 
 - The checks of `CLAUDE.md`, then the full suite with coverage once.
 - Reviewers on the whole diff: the usual review and `py-code-reviewer`. `py-security-auditor` too: the diff changes
-  who may do what, and reads a new config key.
+  who may do what.
 - Handoff to the coordinator: the pull request's merge sha; the E3a row of `docs/plan-erp.md` still says part 2 is not
-  done; the edit levels need the kernel change described above.
-- The owner adds `company_anexos` to the live config at deploy.
+  done; this part adds the area `catalogo`, and the E4a collision in Lane setup.
+
+## Before real data (pre-prod gate)
+
+All must hold before the E3b load or any real information:
+
+1. Part 3 and part 4 are merged, and the SUNAT adapter is in place (without it no supplier is saved).
+2. A separate test bot, database and `erp.yaml`; the live bot is not touched. Real data is handled inline only and is
+   never sent to the `mk-exec` worker. That database is deleted or protected like the live one.
+3. The clerk's profile has no `admin: true`; the owner gives "Catálogo" from "Permisos".
+4. On the clerk's own phone: Step 18's cases by hand, then a `--dry-run` of the load, the load, and one real merge
+   undone.
+5. The owner reads that person's `k_audit` rows with the runbook query.
