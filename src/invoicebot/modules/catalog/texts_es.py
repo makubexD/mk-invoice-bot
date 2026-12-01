@@ -78,6 +78,12 @@ PIECES = {
     "price_line": "{supplier} · {amount} ({month})",
     "more_prices": "y {count} más",
     "no_prices": "Sin precios aún.",
+    "prices_heading": "{name} · precios",
+    "history_price": "· {amount} · {month} · {source}",
+    "corrected_price": "· {amount} · {month} · corregido por {name} el {day}",
+    "more_rows": "…y {count} más.",
+    "price_row": "{supplier} {amount}",
+    "price_choice": "{supplier} · {amount} · {month}",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -131,6 +137,20 @@ PRODUCT_MERGE = "Unir con otro"
 PRODUCT_HIDE = "Ocultar"
 MERGE = "Unir"
 CANCEL = "Cancelar"
+
+
+ADD_PRICE = "Agregar precio"
+FIX_PRICE = "Corregir"
+OTHER_SUPPLIER = "Otro proveedor"
+#: What a price is quoted per when the product says no purchase unit.
+UNKNOWN_UNIT = "unidad"
+#: Where a price came from (R-C17), as its line says it.
+PRICE_SOURCES = {
+    "quotation": "respuesta a {ref}",
+    "invoice": "factura {ref}",
+    "typed": "escrito por {name}",
+    "first_load": "carga inicial",
+}
 
 
 def review_doubts(count: int) -> str:
@@ -260,5 +280,14 @@ CATALOG = Catalog(
         "CA-172": 'Ahora se llama "{name}". El nombre anterior queda como alias.',
         "CA-173": "¿Con cuál? Escribe parte del nombre.",
         "CA-174": "Productos:\n{lines}",
+        "CA-180": "{lines}",
+        "CA-181": "Sin precios aún.",
+        "CA-182": "¿Proveedor?{lines}",
+        "CA-183": "Escribe parte del nombre del proveedor.",
+        "CA-184": "Precio por {unit}, sin IGV, en {currency_word}:",
+        "CA-185": "Escribe solo el precio, por ejemplo 119.90.",
+        "CA-186": "¿Qué precio corriges?\n{lines}",
+        "CA-187": "Precio correcto por {unit}, sin IGV, en {currency_word}:",
+        "CA-188": "Corregido: {supplier} · {amount} · {month}. El anterior queda tachado.",
     },
 )

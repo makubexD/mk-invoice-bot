@@ -26,6 +26,9 @@ from invoicebot.modules.catalog import (
 )
 from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
 from invoicebot.modules.catalog import (
+    screens_prices as _screens_prices,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
     screens_products as _screens_products,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import (
