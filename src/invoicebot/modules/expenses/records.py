@@ -1,0 +1,142 @@
+"""The expenses records (one dataclass per table) and the inputs the store functions share."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Collection
+from contextlib import AbstractAsyncContextManager
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
+
+from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings
+
+#: A transaction factory, like ``TaskContext.transaction``: each call opens a fresh short transaction.
+type Tx = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]
+
+
+@dataclass(frozen=True)
+class Expense:
+    """One row of ``expenses_expenses``."""
+
+    id: int
+    number: str
+    year: int
+    month: int
+    nn: int
+    party_id: int
+    category_id: int
+    folder_name: str
+    folder_id: str | None
+    invoice_state: str
+    invoice_kind: str | None
+    invoice_doc: str | None
+    invoice_total: Decimal | None
+    invoice_currency: str | None
+    invoice_file_id: str | None
+    state: str
+    cancelled_at: datetime | None
+    created_by: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Payment:
+    """One row of ``expenses_payments``."""
+
+    id: int
+    expense_id: int
+    account_code: str
+    paid_on: date
+    amount: Decimal
+    currency: str
+    proof_document_id: int | None
+    created_by: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class Document:
+    """One row of ``expenses_documents``."""
+
+    id: int
+    expense_id: int
+    kind: str
+    expected: bool
+    label: str | None
+    file_id: str | None
+    file_name: str | None
+    created_by: str
+    created_at: datetime
+
+
+@dataclass(frozen=True)
+class BookRow:
+    """One row of ``expenses_book_rows``."""
+
+    id: int
+    origin: str
+    idem_key: str
+    sheet_code: str
+    row_date: date | None
+    date_text: str
+    concept: str
+    in_pen: Decimal | None
+    out_pen: Decimal | None
+    in_usd: Decimal | None
+    out_usd: Decimal | None
+    tag: str | None
+    occurrence: int
+    sheet_row: int | None
+    state: str
+    payment_id: int | None
+    expense_id: int | None
+    parsed_nn: int | None
+    parsed_name: str | None
+    parsed_doc: str | None
+    synced_at: datetime | None
+
+
+@dataclass(frozen=True)
+class NewPayment:
+    """A payment to record with its expense; ``proof_ext`` is the proof file's extension, if there is one."""
+
+    amount: Decimal
+    currency: str
+    paid_on: date
+    account: Account
+    proof_ext: str | None
+
+
+@dataclass(frozen=True)
+class NewExpense:
+    """What opening an expense needs.
+
+    ``folder_nns`` are the numbers already used by the payees' folders on Drive, so a new number never
+    reuses one (R-G8).
+    """
+
+    year: int
+    month: int
+    folder_nns: Collection[int]
+    party_id: int
+    short_name: str
+    category_id: int
+    invoice_expected: bool
+    payment: NewPayment | None
+
+
+@dataclass(frozen=True)
+class ExpensesEnv:
+    """The ports and settings the functions that touch Drive or the sheet are given."""
+
+    folders: Folders
+    sheets: SheetValues
+    settings: ExpenseSettings
+    data_dir: Path
+    tz: ZoneInfo

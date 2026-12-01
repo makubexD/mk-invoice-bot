@@ -42,7 +42,7 @@ def nn_text(nn: int) -> str:
 
 def number_text(year: int, month: int, nn: int) -> str:
     """Return the expense number such as ``G-2026-11-14`` (R-G10)."""
-    return f"G-{year}-{month:02d}-{nn}"
+    return f"G-{year}-{month:02d}-{nn_text(nn)}"
 
 
 def folder_name(nn: int, short_name: str) -> str:

@@ -41,6 +41,8 @@ def test_nn_text_has_two_digits_or_three_past_99(nn: int, text: str) -> None:
 def test_number_text_names_the_year_month_and_number() -> None:
     """R-G10: the expense number reads G-year-month-n."""
     assert number_text(2026, 11, 14) == "G-2026-11-14"
+    assert number_text(2026, 11, 1) == "G-2026-11-01"
+    assert number_text(2026, 11, 100) == "G-2026-11-100"
 
 
 def test_folder_name_cleans_the_short_name() -> None:
