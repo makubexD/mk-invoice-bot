@@ -9,7 +9,8 @@ import pytest_asyncio
 from psycopg import AsyncConnection, errors
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import clear_catalog
+from integration.catalog_db import EXPENSES_GROUP, SEEDED_EXPENSE_CATEGORIES, clear_catalog
+from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.test_invoices_store import _run_alembic
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -42,10 +43,7 @@ INSERT_STATEMENT = (
 async def empty_expenses(db_pool: Pool) -> AsyncIterator[None]:
     """Start each test from empty expenses and catalog tables, with no test grants or invites."""
     async with db_pool.connection() as conn:
-        await conn.execute(
-            "TRUNCATE expenses_book_rows, expenses_payments, expenses_documents, expenses_expenses, "
-            "expenses_months, expenses_checks, bank_statements"
-        )
+        await clear_expenses(conn)
         await clear_catalog(conn)
         await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (PROFILE,))
         await conn.execute("DELETE FROM k_invites WHERE created_by = %s", (PROFILE,))
@@ -60,19 +58,7 @@ async def _scalar(conn: AsyncConnection[Any], query: str, params: tuple[Any, ...
 
 
 async def _party_and_category(conn: AsyncConnection[Any]) -> tuple[int, int]:
-    party = await _scalar(
-        conn, "INSERT INTO catalog_parties (kind, short_name) VALUES ('vendor', 'Grifo') RETURNING id"
-    )
-    group = await _scalar(
-        conn,
-        "INSERT INTO catalog_groups (name, purpose) VALUES ('Gastos de prueba', 'expenses') RETURNING id",
-    )
-    category = await _scalar(
-        conn,
-        "INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Combustible') RETURNING id",
-        (group,),
-    )
-    return int(party), int(category)
+    return await add_party(conn, "Grifo"), await category_id(conn, "Combustible")
 
 
 async def _expense(
@@ -242,3 +228,41 @@ async def test_migration_0028_downgrades_with_gastos_data_and_upgrades_again(db_
     async with db_pool.connection() as conn:
         left = await _scalar(conn, "SELECT count(*) FROM catalog_parties WHERE kind = 'vendor'")
     assert left == 0
+
+
+async def test_expenses_group_is_seeded_with_its_six_categories(db_pool: Pool) -> None:
+    """R-G1: the group Gastos operativos has purpose expenses and exactly the six seeded categories."""
+    async with db_pool.connection() as conn:
+        purpose = await _scalar(conn, "SELECT purpose FROM catalog_groups WHERE name = %s", (EXPENSES_GROUP,))
+        cur = await conn.execute(
+            "SELECT c.name FROM catalog_categories c JOIN catalog_groups g ON g.id = c.group_id "
+            "WHERE g.name = %s",
+            (EXPENSES_GROUP,),
+        )
+        names = {row[0] for row in await cur.fetchall()}
+    assert purpose == "expenses"
+    assert names == set(SEEDED_EXPENSE_CATEGORIES)
+
+
+async def test_clear_expenses_empties_every_expenses_table(db_pool: Pool) -> None:
+    """R-G1: clear_expenses leaves every expenses table and bank_statements empty."""
+    async with db_pool.connection() as conn:
+        expense = await _expense(conn, await _party_and_category(conn))
+        payment = await _scalar(conn, INSERT_PAYMENT, (expense, 10, "PEN"))
+        await conn.execute(INSERT_BOOK_ROW, ("bot", "k1", payment, 7))
+        await conn.execute(INSERT_STATEMENT)
+        await conn.execute("INSERT INTO expenses_months (year, month, last_nn) VALUES (2026, 11, 1)")
+        await clear_expenses(conn)
+        counts = [
+            await _scalar(conn, f"SELECT count(*) FROM {table}")  # noqa: S608  fixed table names below
+            for table in (
+                "expenses_book_rows",
+                "expenses_payments",
+                "expenses_documents",
+                "expenses_checks",
+                "expenses_expenses",
+                "expenses_months",
+                "bank_statements",
+            )
+        ]
+    assert counts == [0] * 7
