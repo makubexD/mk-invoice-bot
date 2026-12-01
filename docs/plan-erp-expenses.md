@@ -298,7 +298,9 @@ E-D046 amends R-C20's closed list with these two functions, so `expenses` reache
    - `VendorInvalid(reason)`, `VendorExisting(party)`, `VendorNotFound()`, `VendorCreated(party)`; `create_vendor(conn,
      areas, port: SunatPort, *, short_name, ruc: str | None, actor, now)` [`add_vendor`] returns one of them. `ruc`
      None → `VendorCreated` with only the short name (GA-006 "Sin RUC"). Else, through `lookup_supplier` (R-C5,
-     R-C6; if `lookup_supplier` already returns `NotInPadron` (E2a adapter plan, E-D060), it is handled as `NoAnswer`):
+     R-C6; if `lookup_supplier` already returns `NotInPadron` (E2a adapter plan, E-D060), it is handled as `NoAnswer`;
+     the outcomes are handled by one exhaustive `match` on `LookupOutcome` ending in `assert_never`, so a branch that
+     is missing after a rebase fails `mypy`):
      `Invalid` → `VendorInvalid(reason)`, nothing written; `Existing(party)` (a supplier or vendor with that
      RUC) → `VendorExisting(party)`, nothing written; `Unknown` → `VendorNotFound()`, nothing written (the port is
      authoritative); `Found(facts)` → `add_vendor` with the facts and `verification_for(facts)`; `NoAnswer` →
