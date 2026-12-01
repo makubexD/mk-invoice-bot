@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -243,9 +244,9 @@ async def test_units_are_asked_again_and_stored(chat: CatalogChat, db_pool: Pool
     """R-C12: "Unidades" asks the same questions under the product's name."""
     await chat.press(f"cat_product_{seeded.kept}")
     [buy] = await chat.press(f"cat_produnits_{seeded.kept}")
-    [export] = await chat.press("cat_prodbuy_paquete")
+    [export] = await chat.choose("cat_prodbuy_paquete")
 
-    saved, card = await chat.press("cat_prodexport_same")
+    saved, card = await chat.choose("cat_prodexport_same")
 
     assert [f"Catálogo · {KEPT}" in sent.text for sent in (buy, export, saved)] == [True] * 3
     assert saved.rule_id == "CA-121"
@@ -257,8 +258,8 @@ async def test_units_are_asked_again_and_stored(chat: CatalogChat, db_pool: Pool
 async def test_new_factor_is_stored(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
     """R-C12: a different export unit asks the factor and stores it."""
     await chat.press(f"cat_produnits_{seeded.kept}")
-    await chat.press("cat_prodbuy_caja")
-    await chat.press("cat_prodexport_master")
+    await chat.choose("cat_prodbuy_caja")
+    await chat.choose("cat_prodexport_master")
 
     replies = await chat.send("8")
 
@@ -273,7 +274,7 @@ async def test_category_is_changed_from_the_card(chat: CatalogChat, db_pool: Poo
     await chat.press(f"cat_product_{seeded.kept}")
     [asked] = await chat.press(f"cat_prodcategory_{seeded.kept}")
 
-    saved, card = await chat.press(f"cat_prodcat_{seeded.other_category}")
+    saved, card = await chat.choose(f"cat_prodcat_pick{seeded.other_category}")
 
     assert asked.rule_id == "CA-163"
     assert saved.rule_id == "CA-121"
@@ -293,22 +294,79 @@ async def test_known_name_shows_that_products_card(chat: CatalogChat, seeded: Se
     assert f"Catálogo · {KEPT}" in card.text
 
 
+def _button_id(replies: Replies, base: str) -> str:
+    """Return the id of the button of ``replies`` that is ``base_<digits>``."""
+    pattern = re.compile(re.escape(base) + "_[0-9]+")
+    [found] = [b.id for sent in replies for b in sent.buttons if pattern.fullmatch(b.id)]
+    return found
+
+
+async def _unchanged(db_pool: Pool, seeded: Seeded, before: list[products.Product]) -> None:
+    after = [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)]
+    assert after == before
+    assert await _audit_actions(db_pool, "product_edited") == 0
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_an_old_unit_button_changes_no_units(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
-    """R-C12: a unit button pressed on the category question starts no units edit."""
-    before = await _product(db_pool, seeded.kept)
+    """R-C22: a unit button of an earlier question, pressed on the category question, opens the list."""
+    before = [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)]
+    units = await chat.press(f"cat_produnits_{seeded.kept}")
+    old_buy = _button_id(units, "cat_prodbuy_paquete")
+    old_export = _button_id(await chat.press(old_buy), "cat_prodexport_same")
     await chat.press(f"cat_prodcategory_{seeded.kept}")
 
-    await chat.press("cat_prodbuy_paquete")
-    await chat.press("cat_prodexport_same")
+    replies = [await chat.press(old_buy), await chat.press(old_export)]
 
-    after = await _product(db_pool, seeded.kept)
-    assert (after.purchase_unit, after.export_unit, after.factor) == (
-        before.purchase_unit,
-        before.export_unit,
-        before.factor,
-    )
-    assert await _audit_actions(db_pool, "product_edited") == 0
+    assert [[sent.rule_id for sent in each] for each in replies] == [["CA-105"], ["CA-105"]]
+    await _unchanged(db_pool, seeded, before)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("question", "rule", "answers"),
+    [
+        ("prodbuy", "CA-164", ()),
+        ("prodexport", "CA-165", ("cat_prodbuy_paquete",)),
+    ],
+)
+async def test_a_button_of_another_products_units_asks_again(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded, question: str, rule: str, answers: tuple[str, ...]
+) -> None:
+    """R-C22: A's unit button, pressed while B's units are asked, answers nothing."""
+    before = [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)]
+    first = await chat.press(f"cat_produnits_{seeded.kept}")
+    for base in answers:
+        first = await chat.choose(base)
+    stale = first[0].buttons[0].id
+    second = await chat.press(f"cat_produnits_{seeded.other}")
+    for base in answers:
+        second = await chat.choose(base)
+
+    replies = await chat.press(stale)
+
+    assert stale.startswith(f"cat_{question}_")
+    assert [sent.rule_id for sent in replies] == [rule]
+    assert replies[0].buttons == second[0].buttons
+    assert f"Catálogo · {OTHER}" in replies[0].text
+    await _unchanged(db_pool, seeded, before)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_button_of_another_product_asks_again(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C22: A's category button, pressed while B's category is asked, moves nothing."""
+    before = [await _product(db_pool, seeded.kept), await _product(db_pool, seeded.other)]
+    first = await chat.press(f"cat_prodcategory_{seeded.kept}")
+    stale = _button_id(first, f"cat_prodcat_pick{seeded.other_category}")
+    second = await chat.press(f"cat_prodcategory_{seeded.other}")
+
+    replies = await chat.press(stale)
+
+    assert [sent.rule_id for sent in replies] == ["CA-163"]
+    assert replies[0].buttons == second[0].buttons
+    await _unchanged(db_pool, seeded, before)
 
 
 async def _merged(pool: Pool, seeded: Seeded) -> None:
