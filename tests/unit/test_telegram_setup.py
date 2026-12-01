@@ -341,6 +341,61 @@ async def test_publish_menus_skips_an_admin_without_a_telegram_id() -> None:
     assert json.loads(requests[0].content)["scope"] == {"type": "default"}
 
 
+async def _chat_menus(
+    profiles: dict[str, Profile], extra: dict[str, list[tuple[str, str]]] | None
+) -> tuple[list[str], list[dict[str, object]]]:
+    """Publish with fixed entries; return the names and every setMyCommands body."""
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(200, json={"ok": True, "result": True})
+
+    async with _make_client(handler) as client:
+        names = await publish_menus(client, profiles, [("factura", "Upload")], [("gaps", "Gaps")], extra)
+    return names, [json.loads(request.content) for request in requests]
+
+
+async def test_publish_menus_without_extra_matches_the_plain_call() -> None:
+    """R-K11: an empty extra changes nothing: a non-admin gets no chat menu."""
+    names, bodies = await _chat_menus({"p": _profile(admin=False, telegram_user_id=1)}, {})
+    assert names == ["default"]
+    assert len(bodies) == 1
+
+
+async def test_publish_menus_gives_a_non_admin_with_extra_the_user_entries_plus_extra() -> None:
+    """R-K11: a non-admin with module entries gets a chat menu of user entries then extras."""
+    names, bodies = await _chat_menus(
+        {"p": _profile(admin=False, telegram_user_id=7)}, {"p": [("personas", "People")]}
+    )
+    assert names == ["default", "p"]
+    assert bodies[1]["scope"] == {"type": "chat", "chat_id": 7}
+    assert bodies[1]["commands"] == [
+        {"command": "factura", "description": "Upload"},
+        {"command": "personas", "description": "People"},
+    ]
+
+
+async def test_publish_menus_appends_extra_to_the_admin_entries() -> None:
+    """R-K11: an admin's chat menu is the admin entries then the extras."""
+    _, bodies = await _chat_menus(
+        {"a": _profile(admin=True, telegram_user_id=9)}, {"a": [("personas", "People")]}
+    )
+    assert bodies[1]["commands"] == [
+        {"command": "gaps", "description": "Gaps"},
+        {"command": "personas", "description": "People"},
+    ]
+
+
+async def test_publish_menus_skips_a_non_admin_with_extra_but_no_telegram_id() -> None:
+    """R-K11: extras without a telegram_user_id get no chat menu."""
+    names, bodies = await _chat_menus(
+        {"p": _profile(admin=False, telegram_user_id=None)}, {"p": [("personas", "People")]}
+    )
+    assert names == ["default"]
+    assert len(bodies) == 1
+
+
 def _pending_handler(counts: list[int], calls: list[str]) -> Handler:
     """Answer each getWebhookInfo with the next pending count."""
 

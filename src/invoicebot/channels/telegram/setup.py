@@ -178,16 +178,23 @@ async def publish_menus(
     profiles: Mapping[str, Profile],
     user_entries: Sequence[tuple[str, str]],
     admin_entries: Sequence[tuple[str, str]],
+    extra: Mapping[str, Sequence[tuple[str, str]]] | None = None,
 ) -> list[str]:
-    """Set the default menu, then each admin's chat-scoped one; return what was set (D187).
+    """Set the default menu, then each chat-scoped one; return what was set (D187).
 
-    The returned names are ``"default"`` first, then the profile ids of the admins
-    that have a ``telegram_user_id``. An admin without one gets no chat menu.
+    A profile with a ``telegram_user_id`` gets a chat menu when it is an admin or has
+    ``extra`` entries (its module commands, by profile id). The menu is the base entries
+    (the admin's or the user's) followed by the extras. The returned names are
+    ``"default"`` first, then the profile ids that got a chat menu.
     """
+    extras = extra or {}
     await set_commands(client, user_entries)
     names = ["default"]
     for profile_id, profile in profiles.items():
-        if profile.admin and profile.telegram_user_id is not None:
-            await set_commands(client, admin_entries, chat_id=profile.telegram_user_id)
-            names.append(profile_id)
+        own = extras.get(profile_id, [])
+        if profile.telegram_user_id is None or not (profile.admin or own):
+            continue
+        base = admin_entries if profile.admin else user_entries
+        await set_commands(client, [*base, *own], chat_id=profile.telegram_user_id)
+        names.append(profile_id)
     return names
