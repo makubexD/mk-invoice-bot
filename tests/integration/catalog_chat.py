@@ -8,6 +8,7 @@ the autouse ``clean_catalog_chat`` fixture together with :class:`CatalogChat`.
 from __future__ import annotations
 
 import itertools
+import re
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime
@@ -165,6 +166,7 @@ class CatalogChat:
         self._cfg = _config()
         self._intake: IntakeDeps | None = None
         self._next_at: datetime | None = None
+        self._last = Replies()
 
     def at(self, when: datetime) -> None:
         """Set the time of the next payload only; WhatsApp and Telegram text keep whole seconds."""
@@ -177,6 +179,17 @@ class CatalogChat:
     async def press(self, button_id: str) -> Replies:
         """Deliver one button press and return the rows it queued."""
         return await self._deliver("", button_id)
+
+    def button_for(self, base: str) -> str:
+        """Return the one button id of the last replies that is ``base_<digits>``; fail if none or two."""
+        pattern = re.compile(re.escape(base) + r"_[0-9]+")
+        found = [b.id for sent in self._last for b in sent.buttons if pattern.fullmatch(b.id)]
+        assert len(found) == 1, f"{len(found)} buttons match {base}_<digits>: {found}"
+        return found[0]
+
+    async def choose(self, base: str) -> Replies:
+        """Press the one button of the last replies that is ``base_<digits>``."""
+        return await self.press(self.button_for(base))
 
     async def _deliver(self, text: str, button_id: str | None) -> Replies:
         if self._intake is None:
@@ -191,7 +204,8 @@ class CatalogChat:
         async with self._pool.connection() as conn:
             cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last_id,))
             queued = [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
-        return Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+        self._last = Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+        return self._last
 
     async def _open(self) -> IntakeDeps:
         """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
