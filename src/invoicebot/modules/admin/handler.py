@@ -19,6 +19,8 @@ from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from psycopg.errors import UniqueViolation
+
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
@@ -610,9 +612,15 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
     if ctx.address_taken("whatsapp", number) or await store.whatsapp_taken(ctx.conn, number):
         await ctx.reply("AD-015")
         return
-    person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
-    for area in state["areas"]:
-        await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
+    try:
+        # A savepoint: another admin can add the number after the check above (AD-015).
+        async with ctx.conn.transaction():
+            person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
+            for area in state["areas"]:
+                await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
+    except UniqueViolation:
+        await ctx.reply("AD-015")
+        return
     ctx.person_added(person)
     await ctx.audit("person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"})
     await ctx.close_focus()

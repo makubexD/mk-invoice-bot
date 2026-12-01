@@ -43,6 +43,7 @@ from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
+from invoicebot.kernel import store
 from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE_PATTERN
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
@@ -372,6 +373,34 @@ async def test_invite_by_whatsapp_refuses_an_inactive_persons_number(world: _Wor
     await world.press(await world.to_channel_question(), "WhatsApp")
 
     assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-015"
+
+
+async def test_a_number_taken_after_the_check_answers_ad015(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K22: another admin's insert wins the race: AD-015, nothing added, and the focus is kept."""
+
+    async def _not_taken_yet(conn: AsyncConnection[Any], number: str) -> bool:
+        return False
+
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at, whatsapp)"
+            " VALUES ('p-90', 'Otra Ejemplo', 'db', true, now(), %s)",
+            (NORMAL_NUMBER,),
+        )
+    monkeypatch.setattr(store, "whatsapp_taken", _not_taken_yet)
+    await world.press(await world.to_channel_question(), "WhatsApp")
+
+    assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-015"
+
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT (SELECT count(*) FROM k_people WHERE source = 'db'), (SELECT count(*) FROM k_grants),"
+            " (SELECT count(*) FROM k_audit WHERE action = 'person_added')"
+        )
+        assert await cur.fetchone() == (1, 0, 0)
+        assert await store.get_focus(conn, OWNER) is not None
 
 
 @pytest.mark.parametrize("bot_username", [None], indirect=True)
