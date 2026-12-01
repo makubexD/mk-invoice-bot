@@ -540,6 +540,51 @@ async def test_search_decomposed_accents_are_found(conn: Conn, category_id: int)
     assert await _found(conn, unicodedata.normalize("NFD", "panetón")) == [("product", product_id)]
 
 
+@pytest.mark.parametrize(
+    ("stored", "text"),
+    [
+        ("Aceite 2,25 L", "2.25"),
+        ("Aceite 2,25 L", "2,25"),
+        ("Leche 1.5 L", "1,5"),
+        ("Leche 1.5 L", "1.5"),
+    ],
+)
+async def test_search_reads_a_decimal_point_and_comma_alike(
+    conn: Conn, category_id: int, stored: str, text: str
+) -> None:
+    """R-C4: "2.25" finds "2,25" and the other way round, in a name and in an alias."""
+    named = await _product(conn, category_id, stored)
+    aliased = await _product(conn, category_id, "Gaseosa amarilla")
+    await _alias(conn, aliased, stored.replace("Aceite", "Kola").replace("Leche", "Kola"))
+
+    found = await _found(conn, text)
+
+    assert sorted(found) == sorted([("product", named), ("product", aliased)])
+
+
+async def test_search_finds_a_category_by_the_other_decimal_sign(conn: Conn, category_id: int) -> None:
+    """R-C4: a category written with a comma is found by the dotted form."""
+    cur = await conn.execute("SELECT group_id FROM catalog_categories WHERE id = %s", (category_id,))
+    row = await cur.fetchone()
+    assert row is not None
+    other = await parties.add_category(conn, row[0], "Envases 1,5 L", actor="ana", now=NOW)
+
+    assert await _found(conn, "envases 1.5") == [("category", other.id)]
+
+
+@pytest.mark.parametrize(
+    ("stored", "text"),
+    [("São Pedro", "sao"), ("São Pedro", "São"), ("Sao Joao", "são"), ("Mamões Ltda", "mamoes")],
+)
+async def test_search_reads_a_tilde_vowel_as_the_plain_one(
+    conn: Conn, category_id: int, stored: str, text: str
+) -> None:
+    """R-C4: "sao" finds "São", "são" finds "Sao", and the same for "õ"."""
+    supplier_id = await _supplier(conn, category_id, "20000000010", stored)
+
+    assert await _found(conn, text) == [("supplier", supplier_id)]
+
+
 async def test_search_uses_the_first_eight_different_words(conn: Conn, category_id: int) -> None:
     """R-C4: repeated words take one place, and words after the eighth different one are ignored."""
     words = ["alfa", "bravo", "charlie", "delta", "eco", "foxtrot", "golf", "hotel"]
