@@ -459,6 +459,27 @@ async def test_add_price_takes_the_products_purchase_unit(conn: Conn, category_i
     assert price.unit == "paquete"
 
 
+async def test_a_hidden_supplier_is_not_offered_to_quote_but_keeps_its_price(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C20, D5: ``suppliers_for_product`` skips a hidden supplier; ``latest_prices`` keeps it."""
+    first = await _supplier(conn, category_id, "20000000001", "Ábarrotes Ejemplo")
+    second = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")
+    product_id = await _product(conn, category_id, P1)
+    for supplier, amount, day in ((first, "10.00", 1), (second, "12.00", 2)):
+        await api.add_price(conn, ADMIN, _price(product_id, supplier, amount, day), actor="ana", now=NOW)
+    await parties.hide_party(conn, first, True, actor="ana", now=NOW)
+
+    hidden = await api.suppliers_for_product(conn, ADMIN, product_id)
+    lines = await api.latest_prices(conn, ADMIN, product_id)
+    await parties.hide_party(conn, first, False, actor="ana", now=NOW)
+    shown = await api.suppliers_for_product(conn, ADMIN, product_id)
+
+    assert [party.id for party in hidden] == [second]
+    assert [line.party_id for line in lines] == [first, second]
+    assert [party.id for party in shown] == [second, first]
+
+
 async def test_open_catalog_only_for_a_catalogo_holder() -> None:
     """R-C3, R-C20: only a ``catalogo`` holder gets the button that opens the catalog."""
     assert api.open_catalog({"catalogo"}) == Button(id="cat_open", title="Catálogo")

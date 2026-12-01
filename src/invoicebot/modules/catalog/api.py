@@ -206,8 +206,9 @@ async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], produ
 async def suppliers_for_product(
     conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int
 ) -> list[Party]:
-    """Return the suppliers with a live price for the product, newest price first (R-C17).
+    """Return the visible suppliers with a live price for the product, newest price first (R-C17).
 
+    Hidden suppliers are left out, as a quote is not asked of them; ``latest_prices`` keeps them.
     A merged product stands for the one it was merged into (R-C16).
 
     Raises:
@@ -217,7 +218,8 @@ async def suppliers_for_product(
     require(areas, "view_prices")
     product = await _live_product(conn, product_id)
     party_ids = await prices.suppliers_for(conn, product.id)
-    return [await _priced_supplier(conn, party_id) for party_id in party_ids]
+    priced = [await _priced_supplier(conn, party_id) for party_id in party_ids]
+    return [party for party in priced if party.hidden_at is None]
 
 
 async def latest_prices(
