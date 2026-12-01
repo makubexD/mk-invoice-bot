@@ -48,9 +48,14 @@ class SunatBlocked(SunatPortError):
         self.kind = kind
 
 
+def is_ruc(text: str) -> bool:
+    """Return whether ``text`` has a RUC's shape: 11 ASCII digits (the check digit is the library's job)."""
+    return len(text) == _RUC_LEN and text.isascii() and text.isdigit()
+
+
 def _check_key(ruc_emisor: str, tipo: str, serie: str, numero: int) -> str | None:
     """Return the name of the first wrong DocKey field, or None."""
-    if len(ruc_emisor) != _RUC_LEN or not (ruc_emisor.isascii() and ruc_emisor.isdigit()):
+    if not is_ruc(ruc_emisor):
         return "ruc_emisor"
     if tipo not in _TIPOS:
         return "tipo"
