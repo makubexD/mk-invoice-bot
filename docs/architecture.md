@@ -54,6 +54,12 @@ flowchart LR
         wiring["wiring: builds each chat channel for app.py"]
     end
 
+    subgraph erp["ERP"]
+        kernel["kernel: registry, texts, people, grants, audit, chat focus"]
+        modules["modules: ERP areas, one api.py each"]
+    end
+
+    app["app.py: startup wiring"]
     helpers[["helper subprocesses: extract, browser (sandbox.py)"]]
     events["events (v1.1)"]
 
@@ -95,6 +101,9 @@ flowchart LR
     ops --> store
     routing --> config
     config --> rules
+    api --> kernel
+    modules --> kernel
+    app --> modules
 ```
 
 | Package    | Job                                                                                    |
@@ -116,6 +125,8 @@ flowchart LR
 | `config`   | Typed runtime configuration (R-9.6).                                                   |
 | `ops`      | Scheduled operations: the daily task loop, backups, housekeeping, padrón (R-9.11).     |
 | `gaps`     | Deduplicated missing capabilities that need a repository change (spec 06 §3).          |
+| `kernel`   | Shared services ERP modules build on: registry, texts, people, grants, audit (E1a).    |
+| `modules`  | ERP areas; each is a package with one public `api.py` (R-K2).                          |
 | `events`   | Signed event webhooks to subscribers; a placeholder until v1.1.                        |
 
 Two rules shape the arrows:

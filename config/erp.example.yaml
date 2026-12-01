@@ -1,0 +1,12 @@
+# ERP module config (R-K17). Copy to `config/erp.yaml` beside `config.yaml`.
+# A missing file means no module is enabled; an invalid file starts the bot with every
+# module off. Validate it before a deploy with `uv run python scripts/check_erp_config.py`.
+
+enabled:
+  - admin
+
+# Minutes of inactivity before a person's module focus ends (1 to 1440).
+focus_timeout_minutes: 120
+
+# Per-module sections, keyed by module name.
+modules: {}

@@ -1,0 +1,86 @@
+"""Build the ERP front door from ``erp.yaml`` at startup, or nothing when ERP is off (R-K17)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from datetime import timedelta
+from pathlib import Path
+
+import yaml
+from pydantic import ValidationError
+
+from invoicebot.config.models import Config
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.store import db_now, sync_config_people
+from invoicebot.kernel.texts import merge
+from invoicebot.pipeline.commands import COMMANDS
+from invoicebot.pipeline.intake_config import admin_profiles
+from invoicebot.store.db import Pool
+
+logger = logging.getLogger(__name__)
+
+#: Builds one module from the ERP config and capture's roles; ``modules.AVAILABLE`` maps names to these.
+type ModuleFactory = Callable[[ErpConfig, Roles], Module]
+
+_MODULES_OFF = "every ERP module stays off"
+
+
+async def erp_wiring(
+    pool: Pool, config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+) -> FrontDoor | None:
+    """Return the front door for the enabled modules, or None so capture runs alone.
+
+    Only an enabled setup touches the database, to mirror the config profiles into ``k_people``.
+    """
+    built = erp_registry(config_dir, cfg, available)
+    if built is None:
+        return None
+    registry, erp = built
+    try:
+        texts = merge(registry.catalogs())
+    except ValueError as err:
+        logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
+        return None
+    async with pool.connection() as conn:
+        now = await db_now(conn)
+        await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
+    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts)
+
+
+def erp_registry(
+    config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+) -> tuple[Registry, ErpConfig] | None:
+    """Return the registry of the enabled modules and their config, or None; no database access.
+
+    ERP config never stops capture (R-K17): a missing file, an invalid one, an unknown
+    module name or modules that clash all leave every module off, the last three with an
+    error log.
+    """
+    erp = _load(config_dir)
+    if erp is None or not erp.enabled:
+        return None
+    unknown = sorted(set(erp.enabled) - set(available))
+    if unknown:
+        logger.error("erp.yaml names unknown modules %s: %s", unknown, _MODULES_OFF)
+        return None
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+    try:
+        registry = Registry.build((available[name](erp, roles) for name in erp.enabled), frozenset(COMMANDS))
+    except ValueError as err:
+        logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
+        return None
+    return registry, erp
+
+
+def _load(config_dir: Path) -> ErpConfig | None:
+    """Load ``erp.yaml``, logging why an unreadable or invalid file turns ERP off."""
+    try:
+        return load_erp_config(config_dir)
+    except (ValidationError, yaml.YAMLError, OSError, UnicodeDecodeError) as err:
+        # The error type only: a validation message can echo the file's values.
+        logger.error("erp.yaml rejected (%s): %s", type(err).__name__, _MODULES_OFF)
+        return None

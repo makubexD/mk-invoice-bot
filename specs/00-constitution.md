@@ -2,9 +2,9 @@
 
 These principles govern every spec, design decision and pull request. A change that breaks one of them needs an explicit amendment here first.
 
-**Scope (D39):** this repo builds **mk-invoice-bot**, a standalone bot that captures Peruvian invoices (SUNAT CPE) over WhatsApp and Telegram, validates them, and delivers them to the configured sinks. It works fully on its own. Other systems, such as the personal agent **Jarvis** (separate repo), integrate only through the bot's public contract (P10). The bot never depends on them.
+**Scope (D39):** this repo builds **mk-invoice-bot**, a standalone bot that captures Peruvian invoices (SUNAT CPE) over WhatsApp and Telegram, validates them, and delivers them to the configured sinks, and the ERP areas hosted beside it (`specs/erp/`). It works fully on its own. Other systems, such as the personal agent **Jarvis** (separate repo), integrate only through the bot's public contract (P10). The bot never depends on them.
 
-*Amended 2026-11-10: P1, P2 and P3 were revised (D24, D31, D40), P10 was added (D39). P6 and P9 were extended. Later the same day: P1 (D42), P3 (D43), P6 (secrets, untrusted text), P9 (D44, D46) and P10 (write confirmation).* *2026-11-12: P6 (store directory, D47) and P9 (gap PR from a template as the last v1 step, D52).* *Later on 2026-11-12: P3 reworded (D57, D58).*
+*Amended 2026-11-10: P1, P2 and P3 were revised (D24, D31, D40), P10 was added (D39). P6 and P9 were extended. Later the same day: P1 (D42), P3 (D43), P6 (secrets, untrusted text), P9 (D44, D46) and P10 (write confirmation).* *2026-11-12: P6 (store directory, D47) and P9 (gap PR from a template as the last v1 step, D52).* *Later on 2026-11-12: P3 reworded (D57, D58).* *2026-11-30: the scope and P9 cover the ERP areas (E-D004).*
 
 ## P1 · Near-zero cost
 - Free tiers and open-source software. A paid service is allowed only when it is the official path (Meta Cloud API) or as an **optional, disabled-by-default** adapter (LLM fallback, paid CPE APIs, captcha solvers).
@@ -50,7 +50,7 @@ These principles govern every spec, design decision and pull request. A change t
 - A golden dataset of invoice photos with expected JSON is the acceptance test for extraction. While the repo is public, it is synthetic or anonymised.
 
 ## P9 · Fail loud, never silent
-- Every stop, warning or reroute has a **business rule ID** (`BR-*`) and a clear Spanish message telling the user what happened and what comes next (spec 06).
+- Every stop, warning or reroute has a **business rule ID** (`BR-*`) and a clear Spanish message telling the user what happened and what comes next (spec 06). Each ERP module keeps its own catalog with its own id prefix (`K-`, `AD-`, …); `BR-` stays capture's.
 - When the cause is a missing capability in the repo, the system raises a **gap** (D44):
   - an issue in the private ops repo;
   - a chat alert to the owner.

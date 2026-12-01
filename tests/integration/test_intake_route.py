@@ -7,6 +7,7 @@ Postgres: the body cap is enforced while reading, a batch is stored before the
 
 from __future__ import annotations
 
+import dataclasses
 import json
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
@@ -138,6 +139,37 @@ async def test_redelivered_message_is_a_duplicate(
 
     assert (first.status_code, second.status_code) == (200, 200)
     assert await _counts(db_pool, profile_id) == (1, 1, 1, 1)
+
+
+class _FakeFrontDoor:
+    """A front door that records each message and claims it or not."""
+
+    def __init__(self, *, claims: bool) -> None:
+        self.seen: list[str] = []
+        self._claims = claims
+
+    async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+        self.seen.append(msg.external_id)
+        return self._claims
+
+
+@pytest.mark.parametrize(("claims", "expected_counts"), [(True, (0, 0, 0, 0)), (False, (1, 1, 1, 1))])
+async def test_front_door_claim_decides_whether_capture_runs(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    claims: bool,
+    expected_counts: tuple[int, int, int, int],
+) -> None:
+    """E-D001: a claimed message skips capture; a passed one reaches handle_inbound once."""
+    profile_id = _profile()
+    message = _message(profile_id)
+    front_door = _FakeFrontDoor(claims=claims)
+    deps = dataclasses.replace(_deps(db_pool), front_door=front_door)
+
+    response = await intake(deps, [message])
+
+    assert response.status_code == 200
+    assert front_door.seen == [message.external_id]
+    assert await _counts(db_pool, profile_id) == expected_counts
 
 
 async def test_unavailable_database_returns_503(

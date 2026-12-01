@@ -38,8 +38,8 @@ plan of at most 20 steps. Each ends live with the capture regression suite green
 | Phase | Lane | What | Waits for |
 | --- | --- | --- | --- |
 | E0 `erp-sigil` | coordinator | A lean sigil set chosen by cost (PRs #84, #85): 10 path-scoped Python rules, `py-code-reviewer`, `py-security-auditor`, `py-generate-tests`, `py-add-package`, two hooks; the same set, settings and a CLAUDE.md in `mk-sunat-api` | — |
-| E1a `erp-mvp0-seam` | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
-| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Plan: `docs/plan-erp-mvp0-people.md` | E1a |
+| E1a `erp-mvp0-seam` (done 2026-11-30) | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
+| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Next. Plan: `docs/plan-erp-mvp0-people.md` | E1a |
 | S1 (other repo) | `mk-sunat-api` session | Downloads by key, SIRE registers, RUC and anexo lookup, exchange rate | Runs now |
 | E2a `erp-sunat-port` | `sunat` | MVP 1 (spec `specs/erp/mvp1/spec.md`): the `SunatPort` with its fake (first step, merged alone so E3a can start) and `mk_sunat` adapter, the `perunio` fetcher in capture's chain, credit tracking | E1a; the adapter step waits for a pinned `mk-sunat-api` tag |
 | E2b `erp-sunat-key` | `sunat` | MVP 1: fetch by key in capture, its retries, Perunio admin notices | E2a and the capture branch `feat/t3-fixes` merged (shared capture files) |

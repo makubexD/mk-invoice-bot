@@ -1,0 +1,167 @@
+"""The module registry: validates ERP modules and finds the one that owns a command or a button (E-D008)."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any, Protocol
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import Button, InboundMessage, SenderRole
+from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.texts_es import KERNEL
+
+AREAS = ("admin", "ventas", "compras", "embarques")
+AREA_TITLES = {"admin": "Admin", "ventas": "Ventas", "compras": "Compras", "embarques": "Embarques"}
+
+_PREFIX = re.compile(r"[a-z]{2,10}_")
+_KERNEL_PREFIX = "k_"
+
+
+@dataclass(frozen=True)
+class MenuEntry:
+    """One command of a module: its name (no slash) and the description shown in the Menú."""
+
+    name: str
+    description: str
+
+
+@dataclass(frozen=True)
+class Focus:
+    """The one module conversation a person has open: module, step, its state and last activity."""
+
+    module: str
+    step: str
+    state: dict[str, Any]
+    last_activity_at: datetime
+
+
+class ModuleContext(Protocol):
+    """What the kernel hands a module handler for one claimed message.
+
+    ``conn`` is inside the message's transaction; the module never commits it. ``now`` is the
+    message's ``received_at`` (E-D007), never a Python clock.
+    """
+
+    conn: AsyncConnection[Any]
+    person: str
+    role: SenderRole
+    areas: frozenset[str]
+    now: datetime
+    focus: Focus | None
+
+    async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
+        """Queue the catalog text with its area heading and ``rule_id=text_id``."""
+
+    async def set_focus(self, step: str, state: dict[str, Any]) -> None:
+        """Open or move the person's focus on this module."""
+
+    async def close_focus(self) -> None:
+        """End the person's focus."""
+
+    async def audit(self, action: str, subject: str, detail: dict[str, Any]) -> None:
+        """Write one audit row for a change, in the same transaction (R-K13)."""
+
+
+class Handler(Protocol):
+    """A module's entry point for a message the front door claimed for it."""
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None: ...
+
+
+@dataclass(frozen=True)
+class Module:
+    """An ERP module as the kernel sees it: identity, area, Menú commands, button prefix, handler, texts."""
+
+    name: str
+    area: str
+    title: str
+    commands: tuple[MenuEntry, ...]
+    button_prefix: str
+    handle: Handler
+    catalog: Catalog
+
+
+def _check_prefixes(modules: Iterable[Module]) -> None:
+    prefixes: list[str] = []
+    for module in modules:
+        prefix = module.button_prefix
+        if not _PREFIX.fullmatch(prefix):
+            raise ValueError(f"button prefix {prefix!r} of {module.name} must match [a-z]{{2,10}}_")
+        if prefix == _KERNEL_PREFIX:
+            raise ValueError(f"button prefix {prefix!r} of {module.name} is reserved for the kernel")
+        for other in prefixes:
+            if prefix.startswith(other) or other.startswith(prefix):
+                raise ValueError(f"button prefixes {other!r} and {prefix!r} overlap ({module.name})")
+        prefixes.append(prefix)
+
+
+def _check_identity(modules: Iterable[Module]) -> None:
+    names: set[str] = set()
+    for module in modules:
+        if module.name in names:
+            raise ValueError(f"duplicate module name {module.name!r}")
+        names.add(module.name)
+        if module.area not in AREAS:
+            raise ValueError(f"module {module.name} has unknown area {module.area!r}")
+
+
+def _check_commands(modules: Iterable[Module], bot_commands: frozenset[str]) -> None:
+    seen: set[str] = set()
+    for module in modules:
+        for entry in module.commands:
+            if entry.name in bot_commands:
+                raise ValueError(f"command {entry.name!r} of {module.name} clashes with a bot command")
+            if entry.name in seen:
+                raise ValueError(f"duplicate command {entry.name!r} ({module.name})")
+            seen.add(entry.name)
+
+
+def command_word(text: str) -> str | None:
+    """Return the first word of ``text``, lower-cased, minus a leading ``/`` and ``@bot``; None if empty."""
+    words = text.split(maxsplit=1)
+    if not words:
+        return None
+    return words[0].lower().removeprefix("/").split("@", 1)[0]
+
+
+class Registry:
+    """The validated modules, indexed by name, command and button prefix."""
+
+    def __init__(self, modules: tuple[Module, ...], bot_commands: frozenset[str]) -> None:
+        self.modules = modules
+        self.bot_commands = bot_commands
+        self._by_name = {m.name: m for m in modules}
+        self._by_command = {c.name: m for m in modules for c in m.commands}
+
+    @classmethod
+    def build(cls, modules: Iterable[Module], bot_commands: frozenset[str]) -> Registry:
+        """Validate ``modules`` (E-D008) and index them; raise ``ValueError`` naming the culprit."""
+        built = tuple(modules)
+        _check_identity(built)
+        _check_prefixes(built)
+        _check_commands(built, bot_commands)
+        return cls(built, bot_commands)
+
+    def by_name(self, name: str) -> Module:
+        """Return the module called ``name``."""
+        return self._by_name[name]
+
+    def by_command(self, text: str) -> Module | None:
+        """Return the module owning the first word of ``text``, ignoring case, a ``/`` and an ``@bot``."""
+        word = command_word(text)
+        return None if word is None else self._by_command.get(word)
+
+    def by_button(self, button_id: str) -> Module | None:
+        """Return the module whose button prefix starts ``button_id``."""
+        for module in self.modules:
+            if button_id.startswith(module.button_prefix):
+                return module
+        return None
+
+    def catalogs(self) -> list[Catalog]:
+        """The kernel catalog followed by each module's."""
+        return [KERNEL, *(m.catalog for m in self.modules)]

@@ -94,11 +94,16 @@ from invoicebot.config.models import (
 )
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.menu import menu_extras
+from invoicebot.kernel.store import db_now
+from invoicebot.kernel.wiring import erp_registry
+from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
-from invoicebot.pipeline.intake_config import intake_settings
+from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.queue.jobs import enqueue
 from invoicebot.secrets import Secrets, SecretStore, load_identity
@@ -563,7 +568,7 @@ def _telegram(
         parser.error(f"the secret store lacks {', '.join(sorted(missing))}")
     _check_webhook_secret(parser, secrets, args)
     try:
-        return asyncio.run(_run_telegram(args, secrets, cfg, show, transport))
+        return asyncio.run(_run_telegram(args, settings, secrets, cfg, show, transport))
     except ValueError as error:
         parser.error(str(error))
     except TelegramError as error:
@@ -588,6 +593,7 @@ def _check_webhook_secret(
 
 async def _run_telegram(
     args: argparse.Namespace,
+    settings: Settings,
     secrets: Secrets,
     cfg: Config,
     show: Callable[[str], None],
@@ -599,7 +605,7 @@ async def _run_telegram(
         if args.telegram_command == "ids":
             return await _telegram_ids(client, show)
         if args.telegram_command == "commands":
-            await _telegram_commands(client, cfg, show)
+            await _telegram_commands(client, settings, cfg, show)
             return 0
         return await _telegram_webhook(client, secrets, args, show)
 
@@ -620,13 +626,35 @@ async def _telegram_ids(client: TelegramClient, show: Callable[[str], None]) -> 
 
 async def _telegram_commands(
     client: TelegramClient,
+    settings: Settings,
     cfg: Config,
     show: Callable[[str], None],
 ) -> None:
-    """Publish the default menu and each admin's own, naming profiles never ids (D187)."""
-    names = await publish_menus(client, cfg.profiles, menu_entries(False), menu_entries(True))
+    """Publish the default menu and each person's own, naming profiles never ids (D187, R-K11)."""
+    extras = await _module_menu_extras(settings, cfg)
+    names = await publish_menus(client, cfg.profiles, menu_entries(False), menu_entries(True), extras)
     for name in names:
         show(f"menu set: {name}")
+
+
+async def _module_menu_extras(settings: Settings, cfg: Config) -> dict[str, list[tuple[str, str]]]:
+    """Return each profile's ERP module entries; empty without a database or enabled modules (R-K11).
+
+    Only reads: the registry is built as at startup, without the people sync.
+    """
+    built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)
+    if settings.database_url is None or built is None:
+        return {}
+    registry, _erp = built
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        async with pool.connection() as conn:
+            now = await db_now(conn)
+            return await menu_extras(conn, registry, {pid: roles.of(pid) for pid in cfg.profiles}, now)
+    finally:
+        await pool.close()
 
 
 async def _telegram_webhook(

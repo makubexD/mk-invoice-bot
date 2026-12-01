@@ -1,0 +1,22 @@
+"""The admin module's one public entry: build it for the registry (R-K2)."""
+
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
+from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.handler import PREFIX, AdminHandler
+
+NAME = "admin"
+
+
+def build(_erp: ErpConfig, roles: Roles) -> Module:
+    """Return the admin module; it has no settings of its own in ``erp.yaml``."""
+    return Module(
+        name=NAME,
+        area=NAME,
+        title=AREA_TITLES[NAME],
+        commands=(MenuEntry(NAME, texts.MENU_TITLE),),
+        button_prefix=PREFIX,
+        handle=AdminHandler(roles),
+        catalog=texts.ADMIN_CATALOG,
+    )

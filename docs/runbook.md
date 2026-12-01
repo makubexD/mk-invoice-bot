@@ -472,3 +472,37 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 - **What the script cannot see.** After a run, the Claude session checks with Chrome or `rclone` (read-only
   `onedrive:` remote): the OneDrive folder of each filed invoice, the Sheet row for flow A, the mail for flow B, and
   the portal page for a portal fetch. Flows blocked on an outside party (the PEBSA portal) stay out of the scenarios.
+
+## 19. ERP modules (R-K17, R-K18)
+
+The ERP modules sit in front of capture; capture works the same with every module off.
+
+1. **Turn a module on.** Copy `config/erp.example.yaml` to `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, and
+   list the modules under `enabled`. Check it, then restart the app; `erp.yaml` is read only at startup:
+
+   ```sh
+   uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
+   podman restart "$APP"
+   ```
+
+   The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
+   every module off.
+2. **Publish the Menú.** Run the command from §11 again. Each person with a Telegram id gets the commands of the
+   areas they hold:
+
+   ```sh
+   podman exec "$APP" invoicebot telegram commands
+   ```
+
+   Run it again after a permission change, so the person's menu shows the new area.
+3. **Give someone an area.** As the owner or an admin, send `/admin`, tap **Permisos**, pick the person, then
+   **Dar <área>** or **Quitar <área>**. The owner and config admins always hold every area; taking one from them
+   answers AD-007 and changes nothing.
+4. **Read the audit.** Every change is one row in `k_audit`:
+
+   ```sh
+   PG=$(podman ps -q --filter label=com.docker.compose.project=invoicebot-live \
+       --filter label=com.docker.compose.service=postgres)
+   podman exec "$PG" psql -U invoicebot invoicebot \
+       -c "SELECT at, actor_profile_id, module, action, subject, detail FROM k_audit ORDER BY at DESC LIMIT 20"
+   ```
