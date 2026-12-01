@@ -1,0 +1,140 @@
+"""The ERP's SUNAT doorway: types, errors and the ``SunatPort`` Protocol (R-S1).
+
+It imports only the standard library, so any module may import it.
+
+``invoicebot/sunat/token.py`` already has an unrelated ``SunatUnavailable`` (the
+validez API's, caught by ``pipeline/validate.py``). Port code imports
+``SunatUnavailable`` only from ``invoicebot.sunat.port``.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Literal, Protocol
+
+_TIPOS = frozenset({"01", "03", "07", "08", "09"})
+_RUC_LEN = 11
+_SERIE_LEN = 4
+
+
+class SunatPortError(Exception):
+    """Base of every error the SunatPort raises."""
+
+
+class SunatInvalid(SunatPortError):
+    """The request is malformed."""
+
+
+class SunatNotFound(SunatPortError):
+    """SUNAT has no such document or taxpayer."""
+
+
+class SunatUnavailable(SunatPortError):
+    """SUNAT or its provider is down; retry later."""
+
+    def __init__(self, retry_after: int | None = None) -> None:
+        """Keep the optional retry delay in seconds."""
+        super().__init__(f"SUNAT unavailable (retry after {retry_after}s)")
+        self.retry_after = retry_after
+
+
+class SunatBlocked(SunatPortError):
+    """The provider refuses us: quota spent, bad credentials or a changed page."""
+
+    def __init__(self, kind: Literal["quota", "auth", "changed"]) -> None:
+        """Keep why the provider blocked us."""
+        super().__init__(f"SUNAT blocked: {kind}")
+        self.kind = kind
+
+
+def _check_key(ruc_emisor: str, tipo: str, serie: str, numero: int) -> str | None:
+    """Return the name of the first wrong DocKey field, or None."""
+    if len(ruc_emisor) != _RUC_LEN or not (ruc_emisor.isascii() and ruc_emisor.isdigit()):
+        return "ruc_emisor"
+    if tipo not in _TIPOS:
+        return "tipo"
+    if len(serie) != _SERIE_LEN or serie != serie.upper():
+        return "serie"
+    if numero < 1:
+        return "numero"
+    return None
+
+
+@dataclass(frozen=True)
+class DocKey:
+    """Identifies one electronic document."""
+
+    ruc_emisor: str
+    tipo: str
+    serie: str
+    numero: int
+    modo: Literal["recibido", "emitido"]
+
+    def __post_init__(self) -> None:
+        """Reject a malformed key; the RUC check digit is the library's job."""
+        bad = _check_key(self.ruc_emisor, self.tipo, self.serie, self.numero)
+        if bad is not None:
+            raise SunatInvalid(f"invalid DocKey.{bad}")
+
+
+@dataclass(frozen=True)
+class DocFile:
+    """One file of a fetched document."""
+
+    kind: Literal["pdf", "xml", "cdr"]
+    filename: str
+    content: bytes
+    sha256: str
+
+
+@dataclass(frozen=True)
+class Fetched:
+    """The files fetched for one document."""
+
+    key: DocKey
+    files: tuple[DocFile, ...]
+    provider: Literal["perunio", "sol"]
+    fetched_at: datetime
+    credits_left: int | None
+
+
+@dataclass(frozen=True)
+class Establishment:
+    """One establishment of a taxpayer."""
+
+    codigo: str
+    tipo: str
+    direccion: str
+    ubigeo: str | None
+
+
+@dataclass(frozen=True)
+class Taxpayer:
+    """A taxpayer as SUNAT's RUC register describes it."""
+
+    ruc: str
+    razon_social: str
+    estado: str
+    condicion: str
+    direccion_fiscal: str
+    establishments: tuple[Establishment, ...]
+    source: str
+    fetched_at: datetime
+
+
+class SunatPort(Protocol):
+    """What the ERP needs from SUNAT."""
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        """Fetch the wanted file kinds of one document."""
+        ...
+
+    async def lookup_ruc(self, ruc: str) -> Taxpayer:
+        """Look a taxpayer up by RUC."""
+        ...
+
+
+def doc_key_text(key: DocKey) -> str:
+    """Return ``<ruc>-<tipo>-<serie>-<numero>`` with a plain integer number."""
+    return f"{key.ruc_emisor}-{key.tipo}-{key.serie}-{key.numero}"
