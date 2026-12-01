@@ -172,8 +172,9 @@ Files: `src/invoicebot/channels/profiles.py`, `src/invoicebot/channels/telegram/
 1. `ProfileIndex` takes an optional `fallback: Callable[[str, str], str | None] | None = None`, also through
    `from_config(cfg, fallback=None)`. `resolve` returns the config match first and asks the fallback only on a miss.
    A fallback id gets `sender_role` `sender`.
-2. `parse_update` and `_parse_message` take a keyword `invite_pattern: re.Pattern[str] | None = None`. `channels`
-   cannot import `kernel` (kernel already imports channels), so the caller passes `INVITE_PATTERN`. For an unknown
+2. `ProfileIndex` also takes an optional keyword `invite_pattern: re.Pattern[str] | None = None` (and through
+   `from_config`), read by `_parse_message`; `parse_update` is already at the six-argument cap. `channels` cannot
+   import `kernel` (kernel already imports channels), so the builder passes `INVITE_PATTERN`. For an unknown
    sender whose whole text, `@bot` stripped as today, fullmatches it, append an `InviteStart` to `invite_starts`
    instead of the digest. Every other unknown message keeps today's path. With no pattern, nothing changes.
 3. Config validation refuses a profile id matching `^p-[0-9]+$` (reserved for database people); its test goes in the
@@ -207,8 +208,8 @@ Files: `src/invoicebot/wiring/telegram.py`, `src/invoicebot/wiring/whatsapp.py`,
    - `extra_addresses: Callable[[str], Mapping[str, int | str]]`: `_transport` passes `make_transport` the map
      `ChainMap(config_map, extra_addresses("telegram"))` (or `"whatsapp"`), so a config profile wins and a person
      added later is seen without a rebuild.
-2. `TelegramBuilder` also takes optional `invite_pattern` and sets it on `TelegramWebhookDeps` (Step 13 adds that
-   field; until then, store it on the builder only).
+2. `TelegramBuilder` also takes optional `invite_pattern` and passes it to `ProfileIndex.from_config` in
+   `_webhook_deps` (Step 5 put it on the index).
 
 Test cases:
 
@@ -382,8 +383,8 @@ Test: `uv run pytest -q tests/integration/test_kernel_invites.py`
 Files: `src/invoicebot/api/telegram_webhook.py`, `src/invoicebot/wiring/telegram.py`, `src/invoicebot/app.py`,
 `tests/integration/test_telegram_webhook.py`.
 
-1. `TelegramWebhookDeps` gains optional `invite_pattern` and `on_invite_start: Callable[[InviteStart],
-   Awaitable[Redeemed | Refused | None]]`. The route parses with the pattern, persists the messages as today, and
+1. `TelegramWebhookDeps` gains optional `on_invite_start: Callable[[InviteStart],
+   Awaitable[Redeemed | Refused | None]]`. The route parses (the index carries the pattern), persists the messages as today, and
    only when intake succeeded runs `on_invite_start` for each start. A database error maps to 503, as intake does.
 2. On `Refused`, it sends `K-003` with the client straight to that Telegram id (E-D011), under the same deadline
    pattern as `_answer_callback_query`, logging and swallowing `TelegramError` and `TimeoutError`.
