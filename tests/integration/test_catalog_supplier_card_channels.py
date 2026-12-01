@@ -171,7 +171,7 @@ async def test_quote_email_is_checked_saved_and_audited(chat: CatalogChat, db_po
     assert [sent.rule_id for sent in refused] == ["CA-123"]
     assert [sent.rule_id for sent in saved] == ["CA-121", "CA-120"]
     assert "Cotizaciones: ventas@bebidas-ejemplo.example" in saved[1].text
-    assert await _edits(db_pool) == [{"fields": {"quote_email": "ventas@bebidas-ejemplo.example"}}]
+    assert await _edits(db_pool) == [{"fields": {"quote_email": "(not recorded)"}}]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

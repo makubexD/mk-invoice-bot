@@ -49,7 +49,6 @@ _EMAIL_MAX: Final = 254
 _TERMS_MAX: Final = 200
 _BANK_NAME_MAX: Final = 40
 _ACCOUNT_MAX: Final = 34
-_ACCOUNT_SHOWN: Final = 4
 #: The card's rows and the screen each opens; "Volver" is added after them.
 _CARD_ROWS: Final = (
     ("supedit", texts_es.CARD_EDIT),
@@ -441,7 +440,9 @@ def _listed(names: Sequence[str]) -> str:
 def _bank_line(bank: parties.Bank | None) -> str:
     if bank is None:
         return texts_es.PIECES["no_bank"]
-    return texts_es.PIECES["bank_line"].format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
+    return texts_es.PIECES["bank_line"].format(
+        bank=clip(bank.bank), last=bank.account[-parties.ACCOUNT_SHOWN :]
+    )
 
 
 async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:

@@ -445,3 +445,81 @@ async def test_product_counts_counts_visible_unmerged_products(conn: Conn) -> No
     await conn.execute(insert, ("HIDDEN", category_id, None, NOW))
 
     assert await parties.product_counts(conn) == {category_id: 1}
+
+
+async def _last_audit_fields(conn: Conn, subject: str) -> dict[str, Any]:
+    return (await _audit_rows(conn, subject))[-1][1]["fields"]
+
+
+async def test_update_party_bank_audits_only_the_last_four_digits(conn: Conn) -> None:
+    """R-C19: the audit row holds the bank, currency and last 4 digits; the row keeps the full number."""
+    added = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+    bank = parties.Bank("BCP", "19100000001234", "PEN")
+
+    await parties.update_party(conn, added.id, {"bank": bank}, actor="ana", now=NOW)
+
+    subject = f"supplier:{added.id}"
+    assert (await _last_audit_fields(conn, subject))["bank"] == {
+        "bank": "BCP",
+        "currency": "PEN",
+        "account_last4": "1234",
+    }
+    assert "19100000001234" not in str(await _audit_rows(conn, subject))
+    stored = await parties.get_party(conn, added.id)
+    assert stored is not None
+    assert stored.bank == bank
+
+
+@pytest.mark.parametrize(("value", "audited"), [("a@example.com", "(not recorded)"), (None, None)])
+async def test_update_party_quote_email_audit_does_not_keep_the_address(
+    conn: Conn, value: str | None, audited: str | None
+) -> None:
+    """R-C19: a quote email is audited as given or not, never as its text."""
+    added = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+
+    await parties.update_party(conn, added.id, {"quote_email": value}, actor="ana", now=NOW)
+
+    assert (await _last_audit_fields(conn, f"supplier:{added.id}"))["quote_email"] == audited
+    stored = await parties.get_party(conn, added.id)
+    assert stored is not None
+    assert stored.quote_email == value
+
+
+@pytest.mark.parametrize(("emails", "audited"), [(("a@example.com",), "(not recorded)"), ((), [])])
+async def test_update_party_customer_emails_audit_does_not_keep_the_addresses(
+    conn: Conn, emails: tuple[str, ...], audited: object
+) -> None:
+    """R-C19: a customer's emails are audited as given or not, never as their text."""
+    added = await parties.add_customer(
+        conn, NewCustomer("Importadora Ejemplo", "Chile", None, None, "USD"), actor="ana", now=NOW
+    )
+
+    await parties.update_party(conn, added.id, {"emails": emails}, actor="ana", now=NOW)
+
+    assert (await _last_audit_fields(conn, f"customer:{added.id}"))["emails"] == audited
+    stored = await parties.get_party(conn, added.id)
+    assert stored is not None
+    assert stored.emails == emails
+
+
+async def test_add_contact_audit_does_not_keep_the_email_or_phone(conn: Conn) -> None:
+    """R-C19: a contact's email and phone are audited as given, not their text; the row keeps them."""
+    added = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+
+    contact = await parties.add_contact(
+        conn, added.id, NewContact("Rosa", "Ventas", "rosa@example.com", "987654321"), actor="ana", now=NOW
+    )
+
+    fields = await _last_audit_fields(conn, f"supplier:{added.id}")
+    assert fields == {"name": "Rosa", "role": "Ventas", "email": "(not recorded)", "phone": "(not recorded)"}
+    assert (contact.email, contact.phone) == ("rosa@example.com", "987654321")
+
+
+async def test_add_contact_without_email_or_phone_audits_them_empty(conn: Conn) -> None:
+    """R-C19: an email or phone that was not given is audited as empty."""
+    added = await _add_supplier(conn, _new_supplier(await _category_id(conn)))
+
+    await parties.add_contact(conn, added.id, NewContact("Rosa"), actor="ana", now=NOW)
+
+    fields = await _last_audit_fields(conn, f"supplier:{added.id}")
+    assert (fields["email"], fields["phone"]) == (None, None)
