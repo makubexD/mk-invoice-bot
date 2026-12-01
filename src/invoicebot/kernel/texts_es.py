@@ -1,4 +1,4 @@
-"""The kernel's Spanish text catalog (R-K5) and the words area lists are built from."""
+"""The kernel's Spanish text catalog (R-K5), its area-list words and its Menú description."""
 
 from invoicebot.kernel.texts import Catalog
 
@@ -19,3 +19,6 @@ KERNEL = Catalog(
 
 NO_AREAS = "sin áreas"
 AND = " y "
+
+#: Describes ``ayuda`` in the Menú of a database person with no module commands (R-K15).
+AYUDA_MENU_DESCRIPTION = "Ver qué puedes hacer"

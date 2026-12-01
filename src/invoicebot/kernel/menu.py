@@ -14,7 +14,7 @@ from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, granted_areas
-from invoicebot.pipeline.commands import menu_entries
+from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
 
 logger = logging.getLogger(__name__)
 
@@ -44,13 +44,12 @@ def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str,
 
 
 def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
-    """Return a database person's Menú: ``entries``, or capture's ``ayuda`` entry when there are none.
+    """Return a database person's Menú: ``entries``, or one ``ayuda`` entry when there are none.
 
     It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
     counts as set, and if it does not, the chat shows capture's default Menú.
     """
-    # next() raises if capture ever drops or renames ``ayuda``: never fall back to an empty Menú.
-    return entries or [next(entry for entry in menu_entries(False) if entry[0] == "ayuda")]
+    return entries or [("ayuda", AYUDA_MENU_DESCRIPTION)]
 
 
 async def menu_extras(
