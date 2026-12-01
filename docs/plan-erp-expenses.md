@@ -151,8 +151,16 @@ Files: `migrations/versions/0028_expenses.py` (new), `tests/integration/test_sch
      `kind <> 'supplier' OR ...` checks stay, so a vendor's RUC and verification are optional.
    - Seed: group `('Gastos operativos','expenses')` and its categories Combustible, Peajes y estacionamiento,
      Alimentación, Salud, Impuestos y bancos, Otros.
-   - Downgrade drops the new tables (children first), deletes the seeded categories and group, and restores the three
-     checks to their form before this revision (`k_grants` with `catalogo`, as `0026_catalog_area` left it).
+   - Downgrade, in this order (each statement after the rows that reference it are gone): drop the new tables,
+     children first (`expenses_book_rows`, `expenses_payments`, `expenses_documents`, `expenses_checks`,
+     `expenses_expenses`, `expenses_months`, `bank_statements`); `DELETE FROM k_grants WHERE area = 'gastos'`;
+     `DELETE FROM k_invites WHERE 'gastos' = ANY(areas)`; for the vendor parties, `UPDATE catalog_aliases SET party_id
+     = NULL` where it names one, then delete their `catalog_party_categories`, `catalog_contacts`, `catalog_branches`
+     and `catalog_customer_reps` rows, then `DELETE FROM catalog_parties WHERE kind = 'vendor'` (a vendor with a
+     `catalog_prices` row makes this fail loudly, by design: prices are append-only); delete the seeded categories
+     and group (a product left in one also fails loudly); last, restore the three checks to their form before this
+     revision (`k_grants` with `catalogo`, as `0026_catalog_area` left it). Case: upgrade, insert a `gastos` grant, an
+     invite `{gastos}`, a vendor with a contact, downgrade to `0027`, upgrade again → succeeds both ways.
 2. `EXPECTED_TABLES` in `test_schema.py` gains the six `expenses_` tables and `bank_statements`.
 3. Test cases in `test_expenses_schema.py`. An autouse fixture runs `TRUNCATE expenses_book_rows, expenses_payments,
    expenses_documents, expenses_expenses, expenses_months, expenses_checks, bank_statements` and then E3a's
@@ -290,7 +298,8 @@ E-D046 amends R-C20's closed list with these two functions, so `expenses` reache
    - `VendorInvalid(reason)`, `VendorExisting(party)`, `VendorNotFound()`, `VendorCreated(party)`; `create_vendor(conn,
      areas, port: SunatPort, *, short_name, ruc: str | None, actor, now)` [`add_vendor`] returns one of them. `ruc`
      None → `VendorCreated` with only the short name (GA-006 "Sin RUC"). Else, through `lookup_supplier` (R-C5,
-     R-C6): `Invalid` → `VendorInvalid(reason)`, nothing written; `Existing(party)` (a supplier or vendor with that
+     R-C6; if `lookup_supplier` already returns `NotInPadron` (E2a adapter plan, E-D060), it is handled as `NoAnswer`):
+     `Invalid` → `VendorInvalid(reason)`, nothing written; `Existing(party)` (a supplier or vendor with that
      RUC) → `VendorExisting(party)`, nothing written; `Unknown` → `VendorNotFound()`, nothing written (the port is
      authoritative); `Found(facts)` → `add_vendor` with the facts and `verification_for(facts)`; `NoAnswer` →
      `add_vendor` with the RUC and `verification "unverified"`.

@@ -62,7 +62,8 @@ Files: `src/invoicebot/modules/catalog/match.py`, `tests/unit/test_catalog_match
 2. `match` passes `settings.word_threshold` to `_rank_products`, which passes it to `_score_product`.
    `_ScoredProduct` gains `own_words: bool` after `word_subset`, documented like it: true when any of its aliases and
    the key each have an own word. `_score_product` sets `own_words=any(_has_own_words(key, alias, word_threshold) for
-   alias in aliases)`.
+   alias in aliases)`. Like `word_subset`, it looks at every alias of the product while the score comes from the best
+   one, so one far alias can block a close one: that fails safe (a doubt, never a wrong join).
 3. `_can_be_alias` returns False when `product.word_subset or product.own_words`. `_doubts` and `_reason` are
    unchanged: such a product is a `similar` doubt once its score reaches `doubt_threshold`.
 4. The module docstring cites R-C14 and E-D058.

@@ -131,6 +131,10 @@ Files: `src/invoicebot/store/padron.py`, `tests/integration/test_store_padron.py
    - `20000000010` absent → None; `"123"` → None;
    - keys `2026-11-30T04:00:00+00:00` (RUC) and `2026-11-29T04:00:00+00:00` (anexo) → `loaded_at` is the 29th;
      only the RUC key → None; neither → None.
+   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+   add it to a new file) that runs `DELETE FROM padron`, `DELETE FROM padron_anexo`, `DROP TABLE IF EXISTS
+   padron_anexo_staging` and `DELETE FROM kv WHERE key IN (RUC_LOADED_KEY, ANEXO_LOADED_KEY)` before each test, since
+   Steps 5, 6, 8, 10 and 11 share `erp_sunat_test`.
 
 Test: `uv run pytest -q tests/integration/test_store_padron.py`
 
@@ -139,7 +143,8 @@ Test: `uv run pytest -q tests/integration/test_store_padron.py`
 Files: `src/invoicebot/padron.py`, `tests/unit/test_padron.py`, `tests/integration/test_import_padron.py`.
 
 1. `parse_line` returns a 15-tuple: RUC, razón social, estado, condición exactly as today, then the eleven address
-   values. Strip each field; drop the one empty field the trailing `|` leaves; when exactly 15 fields remain, the
+   values. First strip the line ending (`\r\n` or `\n`), then split, strip each field, and drop the one empty last
+   field the trailing `|` leaves; when exactly 15 fields remain, the
    address values are fields 5 to 15 with `-` turned into `""`; otherwise (fewer, or more, as a value holding `\|`
    gives) the eleven are `""`. Still None for under 4 fields or a first field that is not an 11-digit RUC. The module
    docstring no longer says the address columns are ignored.
@@ -151,9 +156,15 @@ Files: `src/invoicebot/padron.py`, `tests/unit/test_padron.py`, `tests/integrati
      "ACTIVO", "HABIDO", "150101", "AV.", "EJEMPLO", "", "", "120", "", "", "", "", "")`;
    - a 4-column line `"20000000001|EMPRESA|ACTIVO|HABIDO|"` → the four, then eleven `""`;
    - a line with one extra field (`"…|AV.|EJ\|EMPLO|…"`, 16 fields) → the four as today, eleven `""`;
-   - the existing short-line and ten-digit cases still give None;
+   - the same line ending in `"|\n"` and in `"|\r\n"` → the same tuple;
+   - the existing short-line and ten-digit cases still give None; `_VALID_PARSED` in `tests/unit/test_padron.py`
+     becomes the 15-tuple (its four values, then eleven `""`, since `_VALID_ROW` has four columns);
    - integration: importing a ZIP with the first line above → `entry(conn, "20000000001").address.nombre_via ==
      "EJEMPLO"` and `kv` holds `RUC_LOADED_KEY`; a refused (shrunk) import leaves the key as it was.
+   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+   add it to a new file) that runs `DELETE FROM padron`, `DELETE FROM padron_anexo`, `DROP TABLE IF EXISTS
+   padron_anexo_staging` and `DELETE FROM kv WHERE key IN (RUC_LOADED_KEY, ANEXO_LOADED_KEY)` before each test, since
+   Steps 5, 6, 8, 10 and 11 share `erp_sunat_test`.
 
 Test: `uv run pytest -q tests/unit/test_padron.py tests/integration/test_import_padron.py`
 
@@ -226,6 +237,10 @@ Files: `src/invoicebot/sunat/mk_adapter.py`, `src/invoicebot/config/models.py`,
    - `20000000010` (no row) → `SunatNotFound`; `20000000002` → `SunatInvalid`;
    - only the RUC key stored → `SunatUnavailable`, `may_have_billed is False`;
    - a RUC with no anexo rows → `establishments == ()`.
+   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+   add it to a new file) that runs `DELETE FROM padron`, `DELETE FROM padron_anexo`, `DROP TABLE IF EXISTS
+   padron_anexo_staging` and `DELETE FROM kv WHERE key IN (RUC_LOADED_KEY, ANEXO_LOADED_KEY)` before each test, since
+   Steps 5, 6, 8, 10 and 11 share `erp_sunat_test`.
 6. Unit case: `PadronTables.buscar` monkeypatched to `await asyncio.sleep(1)`, `lookup_timeout_seconds=0.05` →
    `SunatUnavailable` in under 0.5 s.
 
@@ -273,8 +288,12 @@ Files: `src/invoicebot/padron.py`, `src/invoicebot/sunat/mk_adapter.py`, `tests/
    - 10 current rows and a new file of 4 → `PadronShrankError`, the 10 stay, no staging table left;
    - a reader that raises `PadronFileError` after its first batch → the error propagates and `padron_anexo` is
      unchanged.
+   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+   add it to a new file) that runs `DELETE FROM padron`, `DELETE FROM padron_anexo`, `DROP TABLE IF EXISTS
+   padron_anexo_staging` and `DELETE FROM kv WHERE key IN (RUC_LOADED_KEY, ANEXO_LOADED_KEY)` before each test, since
+   Steps 5, 6, 8, 10 and 11 share `erp_sunat_test`.
 
-Test: `uv run pytest -q tests/integration/test_padron_anexo.py tests/unit/test_sunat_mk_adapter.py && uv run lint-imports`
+Test: `uv run pytest -q tests/integration/test_padron_anexo.py tests/unit/test_sunat_mk_adapter.py && uv run lint-imports && uv run mypy src`
 
 ## Step 11: The weekly refresh loads the anexo file too `[worker]`
 
@@ -285,7 +304,9 @@ Files: `src/invoicebot/ops/padron_refresh.py`, `src/invoicebot/config/models.py`
    `anexo_url: HttpUrl = HttpUrl("https://www.sunat.gob.pe/descargaPRR/padron_reducido_local_anexo.zip")`, the folder
    where contract §7 item 2 measured both files on 2026-12-01; `config/example.yaml` shows it commented under `url`.
    `url`'s own default (`https://www2.sunat.gob.pe/padron_reducido_ruc.zip`) is capture's and is not changed here; the
-   owner's first `--download` after deploy shows whether both still answer (Step 19).
+   owner's first `--download` after deploy shows whether both still answer (Step 19). The existing https check
+   covers both: `@field_validator("url", "anexo_url")` on `_is_https`, its message naming the field (`padron.<field>
+   must use https`, from `info.field_name`).
 2. `refresh_padron`: after the RUC import (unchanged), the anexo file goes the same way, to
    `<data_dir>/padron/padron_reducido_local_anexo.zip` (`ANEXO_ZIP_NAME`), under the same `max_mb` cap and the same
    two deadlines, and is deleted in `finally`. Its import opens the ZIP in binary and runs `load_anexo_staging(conn,
@@ -299,7 +320,13 @@ Files: `src/invoicebot/ops/padron_refresh.py`, `src/invoicebot/config/models.py`
    - an anexo ZIP with another header → `PadronRefreshError` reason `"layout"`, the old anexo rows stay, the new RUC
      rows are in, no ZIP left;
    - an anexo download over the cap → `"size"`; past its deadline → `"timeout"`, the old anexo rows stay;
-   - the existing RUC cases keep their results.
+   - the existing RUC cases keep their results;
+   - in this file, through its `_cfg(**overrides)` helper: `anexo_url="http://…"` → `ValidationError` with `padron.anexo_url must use https`; `url` still refused the same
+     way with `padron.url must use https`.
+   Each integration test file this step touches has an autouse fixture `empty_padron` (extend the file's existing one;
+   add it to a new file) that runs `DELETE FROM padron`, `DELETE FROM padron_anexo`, `DROP TABLE IF EXISTS
+   padron_anexo_staging` and `DELETE FROM kv WHERE key IN (RUC_LOADED_KEY, ANEXO_LOADED_KEY)` before each test, since
+   Steps 5, 6, 8, 10 and 11 share `erp_sunat_test`.
 
 Test: `uv run pytest -q tests/integration/test_ops_padron_refresh.py && uv run mypy src`
 
@@ -325,9 +352,13 @@ Test: `uv run pytest -q tests/unit/test_fetchers_perunio.py tests/unit/test_fetc
 
 ## Step 13: A retry reuses the files already paid for `[worker:high: reasoning: the keep-before-store order must hold for every failure between the port call and the commit]`
 
-R-S5, E-D055. Every paid file is kept in the invoice's folder the moment the port returns or fails, before anything
-else can fail; the next run asks the port only for the kinds not kept. This covers a failed commit, a lost job lease,
-a crash, and any error after `fetch_document` returned, and it consumes a partial failure's `paid_files`.
+R-S5, E-D055. Every paid file is kept in the invoice's folder, under its document key, the moment the port returns or
+fails, before anything else can fail; the next run for the same key asks the port only for the kinds not kept. This
+covers a failed commit, a lost job lease, a crash after the keep, and any error after `fetch_document` returned, and it
+consumes a partial failure's `paid_files`. It does not cover a crash or cancellation while the call is in flight or
+before the keep finishes: that run can still pay twice (accepted, E-D055). The key is in the path because
+`FETCHING_DOCS` is editable (`states.EDITABLE`, `pipeline/edits.py`): after a correction of serie or numero, files
+paid for the old key must never be returned for the new one.
 
 Files: `src/invoicebot/fetchers/perunio.py`, `src/invoicebot/fetchers/base.py`, `tests/unit/test_fetchers_perunio.py`,
 `tests/integration/test_pipeline_fetch.py`.
@@ -336,36 +367,45 @@ Files: `src/invoicebot/fetchers/perunio.py`, `src/invoicebot/fetchers/base.py`, 
    folder; housekeeping and `forget` remove the parent with the invoice, and the pipeline's cleanup removes only
    `out_dir`, so a fetcher may keep files in the parent that a later run of the same invoice reads.
 2. `perunio.py`: `PAID_DIRECTORY: Final = "perunio-paid"`. `fetch` becomes:
-   - build the key (as now), `paid_dir = out_dir.parent / PAID_DIRECTORY`;
+   - build the key (as now), `paid_dir = out_dir.parent / PAID_DIRECTORY / doc_key_text(key)` (the same stem the
+     stored files use: RUC, tipo, serie and numero; `modo` is not in it, and this fetcher always asks `recibido`. If
+     another `modo` ever writes here, add it to the folder name);
    - `kept = _load_paid(paid_dir, self._kinds)`; `missing = self._kinds - {f.kind for f in kept}`;
    - when `missing` is not empty: call `fetch_document(key, frozenset(missing))`; on `SunatPortError as err`, call
      `_keep_paid(paid_dir, err.paid_files, out_dir)` first, then return Step 12's failure; on success,
      `_keep_paid(paid_dir, fetched.files, out_dir)`;
    - `_store` the kept and new files together, ordered `pdf`, `xml`, `cdr`.
 3. `_load_paid(paid_dir, kinds) -> tuple[DocFile, ...]`: for each kind in `kinds`, the file `paid_dir / kind` when it is
-   a regular file, read whole, as `DocFile(kind, kind, content, sha256 of content)`. A missing folder gives `()`; an
-   `OSError` reading one file skips it (warning with the error type, `invoice_id` and `run`). A `<kind>.part` file is
-   never read.
+   a regular, non-empty file, read whole, as `DocFile(kind, kind, content, sha256 of content)`. A missing folder gives
+   `()`; an `OSError` reading one file skips it (warning with the error type, `invoice_id` and `run`). Names ending in
+   `.part` and 0-byte files are never read.
 4. `_keep_paid(paid_dir, files, out_dir) -> None`: nothing for no files; else
    `paid_dir.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)`
-   (`channels.media_limits`), then for each file write `<kind>.part` and `os.replace` it to `<kind>`, so a half-written
-   file is never read. It never raises `OSError`: one error line "perunio: keeping a paid file failed" with the error
+   (`channels.media_limits`), then for each file write `<kind>.<uuid4 hex>.part` (unique, so two runs never share one),
+   flush and `os.fsync` it, and `os.replace` it to `<kind>`, so a half-written file is never read. It never raises `OSError`: one error line "perunio: keeping a paid file failed" with the error
    type, `invoice_id` and `run`, and the fetch goes on with the files in memory. Every kind is kept, `cdr` too.
 5. Unit cases (`out_dir = tmp_path / "7" / "1-ab"`, made by the test; a small recording port in the test file that
    returns or raises what the case sets and records each `kinds` it is asked for):
-   - success with `pdf` and `xml` → `OK`, and `tmp_path/7/perunio-paid/pdf` and `/xml` hold the same bytes;
+   - success with `pdf` and `xml` → `OK`, and `tmp_path/7/perunio-paid/<doc_key_text(key)>/pdf` and `/xml` hold the
+     same bytes;
    - then a fetch with `out_dir = tmp_path / "7" / "2-cd"` → `OK` with both files, the port not called again;
    - the port raises `SunatUnavailable(None, paid_files=(pdf,))` for `{pdf, xml}` → `TIMEOUT`, `paid/pdf` exists; the
      next fetch, the port now answering, asks for `frozenset({"xml"})` only and returns `OK` with both;
    - the port returns but `out_dir` cannot be written (PR #103's case) → `MISSING_DOCS`, the paid folder still holds
      the `pdf`; the next fetch with a writable `out_dir` → `OK`, the port not called;
-   - `tmp_path/7/perunio-paid` is a regular file → the fetch still returns `OK` with its files, one error record with
+   - `tmp_path/7/perunio-paid` is a regular file (so the key folder can't be made) → the fetch still returns `OK` with its files, one error record with
      the error type and `invoice_id == "7"`, no exception;
-   - a leftover `perunio-paid/pdf.part` → ignored, the port asked for `pdf`;
+   - a leftover `pdf.0a1b.part` and a 0-byte `pdf` in the key's folder → both ignored, the port asked for `pdf`;
+   - files kept for key A (`F001`-1), then a fetch for key B (`F001`-2, same invoice folder) → the port asked for every
+     kind, and none of A's bytes is in B's result; A's folder is left as it is;
    - a kept `cdr` with kinds `{"pdf"}` → the port asked for `{"pdf"}`.
 6. Integration case in `test_pipeline_fetch.py`, after `test_failed_commit_leaves_no_fetch_folder` and with its
-   trigger: a flow whose fetchers are `["perunio"]`, a `PerunioFetcher` over a `FakeSunat` that holds the invoice's
-   document; the first run raises "commit refused"; after the trigger is dropped, the second run records `ok` and the
+   trigger: `_run`'s `_handler` registers its fetcher as `portal_registry`, so build the handler directly, as
+   `test_ok_without_a_required_document_records_missing_docs_and_chains` does: `make_fetch_handler(db_pool,
+   _config(("perunio",), required_docs=("pdf",)), _directory(), {FLOW: {"perunio": fetcher}}, tmp_path)`, with
+   `fetcher = PerunioFetcher(fake, frozenset({"pdf"}), <the config's media max bytes>)` over a `FakeSunat` holding the
+   invoice's document under `doc_key_text` of the reading `_fetching_invoice` writes. The first run raises "commit
+   refused"; after the trigger is dropped, the second run records `ok` and the
    fake's `calls` hold one `fetch`.
 
 Test: `uv run pytest -q tests/unit/test_fetchers_perunio.py tests/integration/test_pipeline_fetch.py`
@@ -437,7 +477,9 @@ Files: `src/invoicebot/modules/catalog/suppliers.py`, `src/invoicebot/modules/ca
 2. `_recheck`: `SunatNotFound` and `SunatInvalid` leave the supplier exactly as it is (no write, no notice) and are
    counted; after the loop, when the count is above 0, one INFO line `"supplier recheck: not in the padrón yet"` with
    `extra={"count": n}`. No WARNING, no party ids, no RUC, no name.
-3. `screens_suppliers._look_up`: `NotInPadron` takes the same path as `NoAnswer` (draft `{"ruc": …, "source": None}`,
+3. If `catalog.api.create_vendor` exists on `main` (E4a), its `lookup_supplier` mapping handles `NotInPadron` as
+   `NoAnswer` (saved `unverified`); add that one branch and its case to its test file.
+   `screens_suppliers._look_up`: `NotInPadron` takes the same path as `NoAnswer` (draft `{"ruc": …, "source": None}`,
    focus `sup_name`), with CA-241 (`ruc=`) instead of CA-007; one helper serves both.
 4. `texts_es.py`: CA-241 exactly as in the spec.
 5. Cases:
@@ -502,7 +544,9 @@ Files: `docs/runbook.md`.
 2. A short section "SUNAT port": `sunat.port: mk_sunat` needs the `perunio_api_key` secret at startup, even for
    lookups only; `sunat.timeout_seconds` (downloads) and `sunat.lookup_timeout_seconds` (lookups, default 5);
    `sunat.padron.anexo_url`; `<data_dir>/tmp/<invoice_id>/perunio-paid/` holds downloads already paid for, reused by
-   a retry and removed with the invoice's folder: never delete it by hand while the invoice is open.
+   a retry and removed with the invoice's folder: never delete it by hand while the invoice is open. Housekeeping
+   removes `tmp/<invoice_id>/` once the invoice is terminal, `FAILED` included, so a later manual retry of a failed
+   invoice pays Perunio again.
 3. In §9, before the first refresh with address columns: check the host's free disk (`df -h` on the Postgres volume).
    The RUC file is 1.6 GB unzipped, the table grows by its address columns, and the refresh builds a full staging copy
    before the swap, so leave at least twice the current `padron` table size free
