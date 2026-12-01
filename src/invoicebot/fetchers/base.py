@@ -64,6 +64,9 @@ class FetchReason(StrEnum):
     XML_INVALID = "xml_invalid"
     XML_MISMATCH = "xml_mismatch"
     MISSING_DOCS = "missing_docs"
+    #: The provider stopped answering this bot (quota, rejected credential, changed response);
+    #: final for this fetcher (R-S5).
+    PROVIDER_BLOCKED = "provider_blocked"
 
 
 #: The reasons that count as a technical failure: the source broke or timed out (D167, spec 06 §3).
