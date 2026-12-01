@@ -6,7 +6,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.kernel.store import (
@@ -36,6 +36,8 @@ async def empty_kernel(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> As
         await conn.execute("DELETE FROM k_grants")
         await conn.execute("DELETE FROM k_audit")
         await conn.execute("DELETE FROM k_focus")
+        await conn.execute("DELETE FROM k_invites")
+        await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
     yield
 
 
@@ -136,3 +138,42 @@ async def test_set_focus_twice_keeps_one_row_and_close_removes_it(
 
         await close_focus(conn, "a")
         assert await get_focus(conn, "a") is None
+
+
+_INSERT_INVITE = (
+    "INSERT INTO k_invites (code_hash, display_name, areas, created_by, expires_at) "
+    "VALUES ('h', 'Ana', %s::text[], 'a', now() + interval '1 day')"
+)
+
+
+@pytest.mark.parametrize("areas", ["{}", "{admin}"])
+async def test_invite_areas_check_rejects_empty_and_admin(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], areas: str
+) -> None:
+    """R-K19: an invite needs at least one area and may not carry admin."""
+    async with db_pool.connection() as conn:
+        with pytest.raises(errors.CheckViolation):
+            await conn.execute(_INSERT_INVITE, (areas,))
+
+
+async def test_people_telegram_user_id_is_unique(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: one Telegram user id belongs to one person."""
+    insert = (
+        "INSERT INTO k_people (profile_id, display_name, source, telegram_user_id) VALUES (%s, 'X', 'db', 42)"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, ("p1",))
+        with pytest.raises(errors.UniqueViolation):
+            await conn.execute(insert, ("p2",))
+
+
+async def test_person_sequence_counts_from_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19: k_person_seq numbers new people 1, 2 (the fixture restarts it)."""
+    async with db_pool.connection() as conn:
+        first = await _count(conn, "SELECT nextval('k_person_seq')")
+        second = await _count(conn, "SELECT nextval('k_person_seq')")
+    assert (first, second) == (1, 2)
