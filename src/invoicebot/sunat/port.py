@@ -9,7 +9,7 @@ validez API's, caught by ``pipeline/validate.py``). Port code imports
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol, get_args
 
@@ -128,7 +128,7 @@ class DocFile:
 
     kind: FileKind
     filename: str
-    content: bytes
+    content: bytes = field(repr=False)
     sha256: str
 
 

@@ -140,3 +140,12 @@ def test_port_imports_only_the_standard_library() -> None:
         elif isinstance(node, ast.ImportFrom) and node.module and node.level == 0:
             modules.add(node.module.split(".")[0])
     assert modules <= set(sys.stdlib_module_names)
+
+
+def test_invoice_bytes_stay_out_of_reprs() -> None:
+    """R-S1: repr of a DocFile, a Fetched and a SunatPortError never shows file content."""
+    paid = DocFile("xml", "a.xml", b"SECRET", "00")
+    fetched = Fetched(KEY, (paid,), "perunio", NOW, None)
+    err = SunatPortError("boom", paid_files=(paid,))
+    for obj in (paid, fetched, err):
+        assert "SECRET" not in repr(obj)
