@@ -289,7 +289,7 @@ async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None
         for name, title in texts_es.CUSTOMER_FIELDS.items()
     ]
     rows.append(back(ids.button_id("customer", record=party.id)))
-    await _ask(ctx, "cus_edit", "CA-161", party.id, {}, rows)
+    await _ask(ctx, "cus_edit", "CA-149", party.id, {}, rows)
 
 
 @step("cus_edit")

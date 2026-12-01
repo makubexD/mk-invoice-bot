@@ -1,0 +1,284 @@
+"""A new product from the chat: matched first, then its category, units and factor, on both channels."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api, doubts, parties, products
+from invoicebot.modules.catalog.normalize import load_dictionary
+from invoicebot.modules.catalog.settings import CatalogSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {**AVAILABLE, "catalog": api.build}
+NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
+CATEGORY = "Panetones y dulces"
+P1 = "INCA KOLA 500ML PQ X 12"
+P2 = "Kola Inglesa 2.25 L · caja x6"
+
+
+@pytest.fixture
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def existing(clean_catalog_chat: None, db_pool: Pool) -> dict[str, int]:  # noqa: F811
+    """The category and the two products every case starts with; their ids by name."""
+    matching = api.Matching(CatalogSettings(), load_dictionary(None))
+    async with db_pool.connection() as conn:
+        group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[0])
+        category = await parties.add_category(conn, group.id, CATEGORY, actor=OWNER, now=NOW)
+        found = {}
+        for name in (P1, P2):
+            request = api.ProductRequest(name, category.id, "caja", "caja", 1, "typed", None)
+            product, _ = await api.create_product(
+                conn, {"admin"}, request, matching=matching, actor=OWNER, now=NOW
+            )
+            found[name] = product.id
+        return found
+
+
+async def _products(pool: Pool) -> list[products.Product]:
+    async with pool.connection() as conn:
+        return await products.list_products(conn, limit=50)
+
+
+async def _new_ones(pool: Pool) -> list[products.Product]:
+    return [product for product in await _products(pool) if product.name not in (P1, P2)]
+
+
+async def _open_doubts(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        return await doubts.count_open(conn)
+
+
+def _rules(replies: Replies) -> list[str | None]:
+    return [sent.rule_id for sent in replies]
+
+
+async def _start(chat: CatalogChat) -> Replies:
+    """Press "Nuevo producto" on the product list."""
+    await chat.press("cat_products")
+    return await chat.press("cat_newproduct")
+
+
+async def _choose_category(chat: CatalogChat, asked: Replies) -> Replies:
+    [question] = asked
+    [row] = [b for b in question.buttons if b.title.startswith("Panetones")]
+    return await chat.press(row.id)
+
+
+async def _up_to_export(chat: CatalogChat, name: str, unit: str) -> Replies:
+    """Answer name, category and purchase unit; return the "¿Cómo lo exportas?" reply."""
+    await _start(chat)
+    await _choose_category(chat, await chat.send(name))
+    return await chat.press(f"cat_prodbuy_{unit}")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_searched_text_becomes_a_new_product(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: from "No tengo …" the product is asked in order and stored with its factor."""
+    await chat.press("cat_home")
+    [missing] = await chat.send("turron 450")
+    [name] = await chat.press("cat_create")
+    [category] = await chat.send("Turrón 450 g")
+    [buy] = await _choose_category(chat, Replies([category]))
+    [export] = await chat.press("cat_prodbuy_unidad")
+    [factor] = await chat.press("cat_prodexport_master")
+    [created] = await chat.send("30")
+
+    [product] = await _new_ones(db_pool)
+
+    assert _rules(Replies([missing, name, category, buy, export, factor])) == [
+        "CA-013",
+        "CA-161",
+        "CA-163",
+        "CA-164",
+        "CA-165",
+        "CA-167",
+    ]
+    assert "Nombre completo:" in name.text
+    assert [b.title for b in name.buttons] == ["turron 450"]
+    assert [b.title for b in buy.buttons] == ["Caja", "Paquete", "Unidad"]
+    assert [b.title for b in export.buttons] == ["Igual", "Caja master", "Otro"]
+    assert "¿Cuántas unidades por caja master?" in factor.text
+    assert created.rule_id == "CA-014"
+    assert "Admin · Turrón 450 g" in created.text
+    assert f"Creado en {CATEGORY}. Compra: unidad · Exporta: caja master x30." in created.text
+    assert [b.title for b in created.buttons] == ["Volver"]
+    assert (product.name, product.purchase_unit, product.export_unit, product.factor) == (
+        "Turrón 450 g",
+        "unidad",
+        "caja master",
+        30,
+    )
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_offered_searched_text_is_taken_as_the_name(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: the button beside "Nombre completo:" takes the searched text."""
+    await chat.press("cat_home")
+    await chat.send("turron 450")
+    [name] = await chat.press("cat_create")
+
+    [category] = await chat.press(name.buttons[0].id)
+    await _choose_category(chat, Replies([category]))
+    await chat.press("cat_prodbuy_unidad")
+    await chat.press("cat_prodexport_same")
+
+    [product] = await _new_ones(db_pool)
+    assert category.rule_id == "CA-163"
+    assert product.name == "turron 450"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_same_export_unit_asks_no_factor(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: "Igual" stores factor 1 and asks nothing more."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+
+    [created] = await chat.press("cat_prodexport_same")
+
+    [product] = await _new_ones(db_pool)
+    assert created.rule_id == "CA-014"
+    assert "Compra: unidad · Exporta: unidad." in created.text
+    assert (product.export_unit, product.factor) == ("unidad", 1)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_export_unit_is_lower_cased_and_counted(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: "Otro" takes a typed unit; the factor is a whole number from 1 to 10000."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+    [unit] = await chat.press("cat_prodexport_other")
+    [factor] = await chat.send("Pallet")
+
+    refused = [await chat.send(text) for text in ("treinta", "0", "10001", "9" * 40)]
+
+    assert (unit.rule_id, factor.rule_id) == ("CA-166", "CA-167")
+    assert "¿Cuántas unidades por pallet?" in factor.text
+    assert [_rules(replies) for replies in refused] == [["CA-168"]] * 4
+    assert "Escribe un número entero, por ejemplo 30." in refused[0][0].text
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_packages_are_counted_in_the_masculine(chat: CatalogChat) -> None:
+    """R-C12: the factor question agrees with the unit bought."""
+    await _up_to_export(chat, "Turrón 450 g", "paquete")
+
+    [factor] = await chat.press("cat_prodexport_master")
+
+    assert "¿Cuántos paquetes por caja master?" in factor.text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_name_out_of_bounds_is_asked_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: a name has 2 to 80 characters."""
+    await _start(chat)
+
+    refused = [await chat.send(text) for text in ("x", "x" * 81)]
+
+    assert [_rules(replies) for replies in refused] == [["CA-161"]] * 2
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_known_name_is_not_added_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C14: an exact match says so before anything is asked."""
+    await _start(chat)
+
+    replies = await chat.send("Inca Kola 500 ml paquete x12")
+
+    assert replies[0].rule_id == "CA-162"
+    assert f'Ya lo tengo: "{P1}".' in replies[0].text
+    assert "CA-163" not in _rules(replies)
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_close_spelling_becomes_an_alias(
+    chat: CatalogChat, db_pool: Pool, existing: dict[str, int]
+) -> None:
+    """R-C14: an alias match adds the typed text to the product it stands for."""
+    await _start(chat)
+
+    replies = await chat.send("Kola Inglés 2.25 L x6")
+
+    async with db_pool.connection() as conn:
+        known = await products.aliases(conn, existing[P2])
+    assert f'Ya lo tengo: "{P2}".' in replies[0].text
+    assert [(a.raw, a.source) for a in known] == [(P2, "typed"), ("Kola Inglés 2.25 L x6", "typed")]
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("name", "resembles"),
+    [("FANTA KOLA INGLESA X 2.25 LT X 6 UN", P2), ("Inca Kola 500 ml caja x24", P1)],
+)
+async def test_new_product_like_another_raises_a_doubt(
+    chat: CatalogChat, db_pool: Pool, name: str, resembles: str
+) -> None:
+    """R-C14, R-C15: a name close to another is a new product with a doubt to review."""
+    await _up_to_export(chat, name, "unidad")
+
+    replies = await chat.press("cat_prodexport_same")
+
+    [product] = await _new_ones(db_pool)
+    assert _rules(replies) == ["CA-014", "CA-169"]
+    assert f'Se parece a "{resembles}"; quedó como duda en Catálogo → Revisar dudas.' in replies[1].text
+    assert [b.title for b in replies[1].buttons] == ["Volver"]
+    assert product.name == name
+    assert await _open_doubts(db_pool) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C11, R-C22: up to 8 categories show at once and "Más" goes round."""
+    async with db_pool.connection() as conn:
+        group = next(g for g in await parties.groups(conn) if g.name == SEEDED_GROUPS[1])
+        for number in range(9):
+            await parties.add_category(conn, group.id, f"Cat {number}", actor=OWNER, now=NOW)
+    await _start(chat)
+
+    [first] = await chat.send("Turrón 450 g")
+    [second] = await chat.press("cat_prodcat_page_1")
+    [again] = await chat.press("cat_prodcat_page_2")
+
+    assert [b.title for b in first.buttons][-1] == "Más"
+    assert len(first.buttons) == 9
+    assert len(second.buttons) == 3
+    assert [b.id for b in again.buttons] == [b.id for b in first.buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_press_after_saving_adds_nothing_more(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C12: a second press of the last button finds no draft and shows the product list."""
+    await _up_to_export(chat, "Turrón 450 g", "unidad")
+    await chat.press("cat_prodexport_same")
+
+    replies = await chat.press("cat_prodexport_same")
+
+    assert _rules(replies) == ["CA-105"]
+    assert len(await _new_ones(db_pool)) == 1

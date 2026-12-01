@@ -107,6 +107,16 @@ NIF_COUNTRY = COUNTRIES[0]
 TAX_LABELS = {"nif": "NIF", "vat": "VAT"}
 
 
+#: The units a product is bought in, as rows; each is stored lower-cased (R-C12).
+PURCHASE_UNITS = ("Caja", "Paquete", "Unidad")
+#: How CA-167 counts each of them.
+HOW_MANY = {"caja": "Cuántas cajas", "paquete": "Cuántos paquetes", "unidad": "Cuántas unidades"}
+#: How a product can be exported: like it is bought, in a master carton, or in another unit.
+SAME_UNIT = "Igual"
+MASTER_CARTON = "Caja master"
+PACKED_UNIT = "{unit} x{factor}"
+
+
 def review_doubts(count: int) -> str:
     """Return the home's row for the doubts still open."""
     return f"Revisar dudas ({count})"
@@ -198,6 +208,7 @@ CATALOG = Catalog(
         "CA-141": "¿Qué anexo de tu Ficha RUC es?\n{lines}",
         "CA-142": "No pude leer tus anexos ahora; la guardo sin anexo.",
         "CA-143": "Sede {name} guardada.",
+        "CA-149": "Editar:",
         "CA-150": "Nombre de la empresa:",
         "CA-151": "País:",
         "CA-152": "¿Qué país?",
@@ -215,6 +226,14 @@ CATALOG = Catalog(
         "CA-158": "Correos:\n{lines}",
         "CA-159": "Correo:",
         "CA-160": "¿Quién lo representa?",
-        "CA-161": "Editar:",
+        "CA-161": "Nombre completo:",
+        "CA-162": 'Ya lo tengo: "{name}".',
+        "CA-163": "¿En qué categoría?",
+        "CA-164": "¿Cómo lo compras?",
+        "CA-165": "¿Cómo lo exportas?",
+        "CA-166": "¿Cuál es la unidad de exportación?",
+        "CA-167": "¿{how_many} por {export_unit}?",
+        "CA-168": "Escribe un número entero, por ejemplo 30.",
+        "CA-169": 'Se parece a "{other}"; quedó como duda en Catálogo → Revisar dudas.',
     },
 )

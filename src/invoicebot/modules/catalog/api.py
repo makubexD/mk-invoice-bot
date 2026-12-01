@@ -17,7 +17,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.catalog import doubts, ids, parties, prices, products
+from invoicebot.modules.catalog import adding, ids, parties, prices, products
 from invoicebot.modules.catalog import (
     screens_contacts as _screens_contacts,  # noqa: F401  registers its screens
 )
@@ -26,15 +26,19 @@ from invoicebot.modules.catalog import (
 )
 from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
 from invoicebot.modules.catalog import (
+    screens_products as _screens_products,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
     screens_suppliers as _screens_suppliers,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.adding import Matching, ProductRequest
 from invoicebot.modules.catalog.handler import CatalogHandler
-from invoicebot.modules.catalog.match import Match, match
-from invoicebot.modules.catalog.normalize import Dictionary, load_dictionary, normalize
+from invoicebot.modules.catalog.match import Match
+from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
-from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
+from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
@@ -113,27 +117,6 @@ class PriceLine:
     priced_on: date
     source: str
     source_ref: str | None
-
-
-@dataclass(frozen=True)
-class ProductRequest:
-    """A described product to find or add; ``source`` and ``party_id`` go to its alias."""
-
-    name: str
-    category_id: int
-    purchase_unit: str | None
-    export_unit: str | None
-    factor: int
-    source: str
-    party_id: int | None
-
-
-@dataclass(frozen=True)
-class Matching:
-    """What the matcher needs besides the products."""
-
-    settings: CatalogSettings
-    dictionary: Dictionary
 
 
 @dataclass(frozen=True)
@@ -269,26 +252,7 @@ async def create_product(
     require(areas, "add_product")
     if request.party_id is not None:
         await _require_supplier(conn, request.party_id)
-    key = normalize(request.name, matching.dictionary)
-    found = match(key, await products.candidates(conn, matching.dictionary), matching.settings)
-    if found.product_id is None:
-        new_product = NewProduct(
-            name=request.name,
-            category_id=request.category_id,
-            purchase_unit=request.purchase_unit,
-            export_unit=request.export_unit,
-            factor=request.factor,
-            merge_key=key.key,
-            source=request.source,
-            party_id=request.party_id,
-        )
-        product = await products.add_product(conn, new_product, actor=actor, now=now)
-        await doubts.add_doubts(conn, product.id, found.doubts)
-        return product, found
-    if found.kind == "alias":
-        alias = NewAlias(request.name, key.key, request.source, request.party_id)
-        await products.add_alias(conn, found.product_id, alias, actor=actor, now=now)
-    return await _stored_product(conn, found.product_id), found
+    return await adding.create(conn, request, matching, actor=actor, now=now)
 
 
 async def add_price(
