@@ -63,8 +63,10 @@ class ModuleContext(Protocol):
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
 
-    async def notify(self, profile_id: str, text_id: str, **values: object) -> None:
-        """Queue the catalog text with the area heading to ``profile_id`` on their channel."""
+    async def notify(
+        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
 
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
@@ -72,8 +74,10 @@ class ModuleContext(Protocol):
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
 
-    async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
-        """Queue the catalog text with its area heading and ``rule_id=text_id``."""
+    async def reply(
+        self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text with its area (and ``record``) heading and ``rule_id=text_id``."""
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus on this module."""

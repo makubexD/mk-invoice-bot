@@ -20,6 +20,12 @@ from invoicebot.pipeline.outgoing import Addressee, queue_message
 DEFAULT_CHANNEL: ChannelName = "telegram"
 
 
+def heading(area: str, record: str | None = None) -> str:
+    """The first line of a module message: the area title, plus ``· record`` once one is shown (R-K10)."""
+    title = AREA_TITLES[area]
+    return title if record is None else f"{title} · {record}"
+
+
 @dataclass(frozen=True)
 class KernelServices:
     """What the kernel shares across messages: database people, addresses, time zone and the Menú hook."""
@@ -92,10 +98,12 @@ class KernelContext:
         """True when a config profile or a database person already uses this address (R-K19)."""
         return self.services.address_taken(channel, sender_id)
 
-    async def notify(self, profile_id: str, text_id: str, **values: object) -> None:
-        """Queue the catalog text, under the area heading, to ``profile_id`` on their channel (R-K10)."""
+    async def notify(
+        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
-        await queue_message(self.conn, to, self._headed(text_id, values), rule_id=text_id)
+        await queue_message(self.conn, to, self._headed(text_id, record, values), rule_id=text_id)
 
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
@@ -106,14 +114,16 @@ class KernelContext:
         self.services.db_senders.add(person)
         self.added_people.append(person)
 
-    def _headed(self, text_id: str, values: Mapping[str, object]) -> str:
-        heading = AREA_TITLES[self.module.area]
-        return f"{heading}\n{self.texts[text_id].format(**values)}"
+    def _headed(self, text_id: str, record: str | None, values: Mapping[str, object]) -> str:
+        return f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
 
-    async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
-        """Queue the catalog text under the module's area heading, with ``rule_id=text_id`` (R-K10)."""
+    async def reply(
+        self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text under the area and ``record`` heading, with ``rule_id=text_id`` (R-K10)."""
         to = Addressee(self.channel, self.person)
-        await queue_message(self.conn, to, self._headed(text_id, values), rule_id=text_id, buttons=buttons)
+        body = self._headed(text_id, record, values)
+        await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""
