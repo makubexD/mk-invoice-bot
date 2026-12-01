@@ -26,9 +26,8 @@ logger = logging.getLogger(__name__)
 async def record_credits(conn: AsyncConnection[Any], remaining: int) -> None:
     """Store the remaining Perunio credits, stamped by the database clock (R-S7). Does not commit."""
     cursor = await conn.execute("SELECT now()")
-    row = await cursor.fetchone()
-    assert row is not None  # noqa: S101  SELECT now() always returns one row
-    value = json.dumps({"credits": remaining, "at": row[0].isoformat()})
+    [(read_at,)] = await cursor.fetchall()
+    value = json.dumps({"credits": remaining, "at": read_at.isoformat()})
     await kv.put(conn, CREDITS_KEY, value, ttl=None)
 
 
