@@ -12,10 +12,11 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import SEEDED_GROUPS, clear_catalog
-from invoicebot.modules.catalog import doubts, parties, prices, products
+from invoicebot.modules.catalog import adding, doubts, parties, prices, products
 from invoicebot.modules.catalog.match import DoubtCandidate
 from invoicebot.modules.catalog.normalize import load_dictionary, normalize
 from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
+from invoicebot.modules.catalog.settings import CatalogSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -462,3 +463,85 @@ async def test_unmerge_gives_back_each_products_prices_and_keeps_later_additions
     assert (returned.id, returned.corrected_by) == (old, correction)
     assert await prices.latest_prices(conn, other.id) == []
     assert "Galletita" in {raw for raw, _, _ in await _own_names(conn, kept)}
+
+
+async def _alias_ids(conn: Conn, product_id: int) -> dict[str, int]:
+    return {a.raw: a.id for a in await products.aliases(conn, product_id)}
+
+
+async def _with_nickname(conn: Conn, category_id: int) -> tuple[Product, int]:
+    """Return a product with one removable name, and that name's id."""
+    product = await _add(conn, category_id, "Galleta Menta")
+    await _same_key_name(conn, product, "Surtida Dulce", "Surtida Dulce")
+    return product, (await _alias_ids(conn, product.id))["Surtida Dulce"]
+
+
+async def test_only_a_products_own_other_names_are_removable(conn: Conn, category_id: int) -> None:
+    """R-C16: not the name, a row with its key, a merge copy, or a merged product's row."""
+    product, nickname = await _with_nickname(conn, category_id)
+    name_key = _key(product.name)
+    await products.rename_product(conn, product.id, "Galleta Menta!", name_key, actor="ana", now=NOW)
+    await _same_key_name(conn, product, "Otra grafía", "Galleta Menta Nueva")
+    member = await _add(conn, category_id, "Galleta Fresa")
+    await _merge(conn, product, member)
+    unrelated = await _add(conn, category_id, "Galleta Coco")
+    shown_key = _key("Galleta Menta Nueva")
+
+    listed = await products.removable_aliases(conn, product.id, shown_key)
+
+    assert [a.id for a in listed] == [
+        a.id
+        for a in await products.aliases(conn, product.id)
+        if a.product_id == product.id
+        and a.source != "merge"
+        and a.merge_key != shown_key
+        and a.raw != "Galleta Menta!"
+    ]
+    assert nickname in [a.id for a in listed]
+    refused = [a.id for a in await products.aliases(conn, product.id) if a.id not in {x.id for x in listed}]
+    refused.append((await _alias_ids(conn, unrelated.id))["Galleta Coco"])
+    assert len(refused) >= 3
+    for alias_id in refused:
+        with pytest.raises(LookupError):
+            await products.remove_alias(conn, product.id, alias_id, shown_key, actor="ana", now=NOW)
+
+
+async def test_removing_a_name_deletes_only_that_row_and_audits_it(conn: Conn, category_id: int) -> None:
+    """R-C16, R-C19: one row goes, its text and key are audited, and a second removal is refused."""
+    product, nickname = await _with_nickname(conn, category_id)
+    name_key = _key(product.name)
+
+    await products.remove_alias(conn, product.id, nickname, name_key, actor="ana", now=NOW)
+
+    assert [a.raw for a in await products.aliases(conn, product.id)] == [product.name]
+    rows = await _audit_rows(conn, f"product:{product.id}")
+    assert rows[-1] == ("alias_removed", {"raw": "Surtida Dulce", "merge_key": _key("Surtida Dulce")})
+    with pytest.raises(LookupError):
+        await products.remove_alias(conn, product.id, nickname, name_key, actor="ana", now=NOW)
+
+
+@pytest.mark.parametrize("origin_hidden", [False, True])
+async def test_splitting_a_name_makes_a_distinct_product_the_matcher_knows(
+    conn: Conn, category_id: int, origin_hidden: bool
+) -> None:
+    """R-C14, R-C16: the new product copies category and units, and its text now matches it exactly."""
+    product, nickname = await _with_nickname(conn, category_id)
+    if origin_hidden:
+        await products.hide_product(conn, product.id, True, actor="ana", now=NOW)
+
+    added = await products.split_alias(conn, product.id, nickname, _key(product.name), actor="ana", now=NOW)
+
+    assert (added.name, added.category_id, added.purchase_unit, added.export_unit, added.factor) == (
+        "Surtida Dulce",
+        category_id,
+        "caja",
+        "caja",
+        1,
+    )
+    assert [a.raw for a in await products.aliases(conn, added.id)] == ["Surtida Dulce"]
+    cur = await conn.execute("SELECT product_a, product_b, state FROM catalog_doubts")
+    assert await cur.fetchall() == [(product.id, added.id, "distinct")]
+    matching = adding.Matching(CatalogSettings(), DICTIONARY)
+    named = adding.NamedAs("Surtida Dulce", "typed")
+    _, found = await adding.find(conn, named, matching, actor="ana", now=NOW)
+    assert (found.kind, found.product_id) == ("exact", added.id)

@@ -197,6 +197,65 @@ async def aliases(conn: AsyncConnection[Any], product_id: int) -> list[Alias]:
         return await cur.fetchall()
 
 
+async def removable_aliases(conn: AsyncConnection[Any], product_id: int, name_key: str) -> list[Alias]:
+    """Return the product's own names that can be removed or made into a product (R-C16).
+
+    Not those of the products merged into it, not a copy a merge made, and not the one that is
+    the product's name: by its text, or by ``name_key``, the merge key of that name, which the
+    caller normalises.
+    """
+    product = await _stored_product(conn, product_id)
+    return [
+        alias
+        for alias in await aliases(conn, product_id)
+        if alias.product_id == product_id
+        and alias.source != "merge"
+        and alias.merge_key != name_key
+        and alias.raw != product.name
+    ]
+
+
+async def remove_alias(
+    conn: AsyncConnection[Any], product_id: int, alias_id: int, name_key: str, *, actor: str, now: datetime
+) -> None:
+    """Remove one of the product's removable names (R-C16). The matcher may join it again.
+
+    Raises:
+        LookupError: the product has no such removable name, or does not exist.
+        ValueError: the product is merged into another.
+    """
+    await _remove_alias(conn, product_id, alias_id, name_key, actor=actor, now=now)
+
+
+async def split_alias(
+    conn: AsyncConnection[Any], product_id: int, alias_id: int, name_key: str, *, actor: str, now: datetime
+) -> Product:
+    """Make a removable name its own product, recorded as distinct from this one (R-C16).
+
+    It takes the origin's category, units and factor. Prices stay with the origin.
+
+    Raises:
+        LookupError: the product has no such removable name, or does not exist.
+        ValueError: the product is merged into another.
+    """
+    alias = await _remove_alias(conn, product_id, alias_id, name_key, actor=actor, now=now)
+    origin = await _stored_product(conn, product_id)
+    new = NewProduct(
+        name=alias.raw,
+        category_id=origin.category_id,
+        purchase_unit=origin.purchase_unit,
+        export_unit=origin.export_unit,
+        factor=origin.factor,
+        merge_key=alias.merge_key,
+        # "rename" says the name was this product's before; the new product never had another.
+        source="typed" if alias.source == "rename" else alias.source,
+        party_id=alias.party_id,
+    )
+    added = await add_product(conn, new, actor=actor, now=now)
+    await record_distinct(conn, origin.id, added.id, actor=actor, now=now)
+    return added
+
+
 async def rename_product(
     conn: AsyncConnection[Any],
     product_id: int,
@@ -406,6 +465,21 @@ async def _lock_unmerged(conn: AsyncConnection[Any], product_ids: Sequence[int])
             raise LookupError(f"no product {product_id}")
         if merged_into[product_id] is not None:
             raise ValueError(f"product {product_id} is already merged")
+
+
+async def _remove_alias(
+    conn: AsyncConnection[Any], product_id: int, alias_id: int, name_key: str, *, actor: str, now: datetime
+) -> Alias:
+    # Locked, so a merge running at once cannot move the name while it is removed.
+    await _lock_unmerged(conn, (product_id,))
+    removable = await removable_aliases(conn, product_id, name_key)
+    alias = next((alias for alias in removable if alias.id == alias_id), None)
+    if alias is None:
+        raise LookupError(f"product {product_id} has no removable name {alias_id}")
+    await conn.execute("DELETE FROM catalog_aliases WHERE id = %s", (alias.id,))
+    detail = {"raw": alias.raw, "merge_key": alias.merge_key}
+    await audit_change(conn, now, actor, "alias_removed", subject_of(_SUBJECT_KIND, product_id), detail)
+    return alias
 
 
 async def _lock_merge(conn: AsyncConnection[Any], other: int) -> int:
