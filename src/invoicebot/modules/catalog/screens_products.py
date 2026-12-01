@@ -1,6 +1,8 @@
-"""Adding a product from the chat: its name, category, units and factor (R-C12, R-C14).
+"""The product screens: adding one, and its card, name, units, category and merge (R-C12 to R-C16).
 
-The focus draft holds the answers so far; nothing but a new alias is written before the last one.
+A new product's answers wait in the focus draft; nothing but a new alias is written before the
+last one. Editing a saved product's category or units asks the same questions, with its
+``product_id`` and name in the draft. A card keeps the product's id in the focus ``record``.
 """
 
 from __future__ import annotations
@@ -8,8 +10,11 @@ from __future__ import annotations
 from typing import Any, Final
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.modules.catalog import adding, ids, parties, products, texts_es
+from invoicebot.modules.catalog import adding, ids, parties, prices, products, texts_es
+from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import back, button, clip, show
 
@@ -21,6 +26,23 @@ _UNIT_MAX: Final = 20
 _FACTOR_MAX: Final = 10_000
 #: With "Más" a page of categories leaves one of the list's 10 rows free.
 _CATEGORY_ROWS: Final = 8
+#: With "Más" and "Volver" a page of products to merge with fills the list's 10 rows.
+_MERGE_ROWS: Final = 8
+_SEARCH_MIN: Final = 2
+_PRODUCT_HITS: Final[tuple[catalog_search.HitKind, ...]] = ("product",)
+# With these the longest card stays under the 1024 characters a text with buttons takes.
+_CARD_ALIASES: Final = 5
+_CARD_PRICES: Final = 6
+_CARD_NAME_MAX: Final = 60
+#: The card's rows and the screen each opens; "Volver" is added after them.
+_CARD_ROWS: Final = (
+    ("prices", texts_es.PRODUCT_PRICES),
+    ("prodrename", texts_es.PRODUCT_RENAME),
+    ("produnits", texts_es.PRODUCT_UNITS),
+    ("prodcategory", texts_es.PRODUCT_CATEGORY),
+    ("prodmerge", texts_es.PRODUCT_MERGE),
+    ("prodhide", texts_es.PRODUCT_HIDE),
+)
 
 
 @screen(_SCREEN)
@@ -94,7 +116,7 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
         rows.append(button(ids.button_id("prodcat", "page", page + 1), texts_es.MORE))
-    await show(ctx, "CA-163", rows)
+    await show(ctx, "CA-163", rows, record=_heading(draft))
 
 
 @screen("prodcat")
@@ -111,6 +133,9 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     if chosen is None:
         await _ask_category(ctx, draft, page=ctx.focus.state["page"])
         return
+    if "product_id" in draft:
+        await _update(ctx, msg, draft["product_id"], {"category_id": chosen.id})
+        return
     await _ask_purchase_unit(ctx, {**draft, "category_id": chosen.id})
 
 
@@ -122,7 +147,7 @@ async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: 
 async def _ask_purchase_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await ctx.set_focus("prod_buy", focus_state(_SCREEN, draft=draft))
     rows = [button(ids.button_id("prodbuy", unit.lower()), unit) for unit in texts_es.PURCHASE_UNITS]
-    await show(ctx, "CA-164", rows)
+    await show(ctx, "CA-164", rows, record=_heading(draft))
 
 
 @screen("prodbuy")
@@ -149,7 +174,7 @@ async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         button(ids.button_id("prodexport", "master"), texts_es.MASTER_CARTON),
         button(ids.button_id("prodexport", "other"), texts_es.OTHER),
     ]
-    await show(ctx, "CA-165", rows)
+    await show(ctx, "CA-165", rows, record=_heading(draft))
 
 
 @screen("prodexport")
@@ -163,7 +188,7 @@ async def _export_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
         await _take_export_unit(ctx, msg, draft, texts_es.MASTER_CARTON.lower())
     elif arg == "other":
         await ctx.set_focus("prod_export_typed", focus_state(_SCREEN, draft=draft))
-        await show(ctx, "CA-166")
+        await show(ctx, "CA-166", record=_heading(draft))
     else:
         await _ask_export_unit(ctx, draft)
 
@@ -181,7 +206,7 @@ async def _typed_export_unit(ctx: CatalogContext, msg: InboundMessage, text: str
         return
     unit = " ".join(text.split()).lower()
     if not 1 <= len(unit) <= _UNIT_MAX:
-        await show(ctx, "CA-166")
+        await show(ctx, "CA-166", record=_heading(draft))
         return
     await _take_export_unit(ctx, msg, draft, unit)
 
@@ -200,7 +225,7 @@ async def _take_export_unit(
 async def _ask_factor(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await ctx.set_focus("prod_factor", focus_state(_SCREEN, draft=draft))
     how_many = texts_es.HOW_MANY[draft["purchase_unit"]]
-    await show(ctx, "CA-167", how_many=how_many, export_unit=draft["export_unit"])
+    await show(ctx, "CA-167", record=_heading(draft), how_many=how_many, export_unit=draft["export_unit"])
 
 
 @step("prod_factor")
@@ -212,13 +237,20 @@ async def _typed_factor(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
     # The length is checked first: int() refuses a very long run of digits.
     short = len(text) <= len(str(_FACTOR_MAX)) and text.isascii() and text.isdecimal()
     if not short or not 1 <= int(text) <= _FACTOR_MAX:
-        await show(ctx, "CA-168")
+        await show(ctx, "CA-168", record=_heading(draft))
         return
     await _save(ctx, msg, draft, factor=int(text))
 
 
 async def _save(ctx: CatalogContext, msg: InboundMessage, draft: dict[str, Any], *, factor: int) -> None:
-    """Add the product and say how it is bought and exported, and any doubt it raised (R-C15)."""
+    """Add the product and say how it is bought and exported, and any doubt it raised (R-C15).
+
+    For a product being edited, store its new units instead.
+    """
+    if "product_id" in draft:
+        units = {name: draft[name] for name in ("purchase_unit", "export_unit")}
+        await _update(ctx, msg, draft["product_id"], {**units, "factor": factor})
+        return
     require(ctx.areas, "add_product")
     category = await _category(ctx, draft["category_id"])
     if category is None:
@@ -257,6 +289,287 @@ async def _save(ctx: CatalogContext, msg: InboundMessage, draft: dict[str, Any],
     if found.doubts:
         other = clip(await _name_of(ctx, found.doubts[0].product_id))
         await show(ctx, "CA-169", home, record=product.name, other=other)
+
+
+@screen("product")
+async def _product_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _standing_for(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _show_card(ctx, product)
+
+
+@step("prod_card")
+async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _product_card(ctx, msg, str(_record(ctx)))
+
+
+async def _show_card(ctx: CatalogContext, product: products.Product) -> None:
+    """Show what the catalog knows about a product (A5, R-C16)."""
+    await ctx.set_focus("prod_card", focus_state("product", record=product.id))
+    rows = [button(ids.button_id(name, record=product.id), title) for name, title in _CARD_ROWS]
+    empty = texts_es.PIECES["empty"]
+    await show(
+        ctx,
+        "CA-170",
+        [*rows, back(ids.button_id("products"))],
+        record=product.name,
+        category=await _category_name(ctx, product.category_id),
+        purchase=product.purchase_unit or empty,
+        export=product.export_unit or empty,
+        factor=product.factor,
+        aliases=await _also_written(ctx, product),
+        prices=await _price_lines(ctx, product.id),
+    )
+
+
+async def _category_name(ctx: CatalogContext, category_id: int) -> str:
+    # A hidden category is not listed.
+    category = await _category(ctx, category_id)
+    return texts_es.PIECES["empty"] if category is None else _short(category.name)
+
+
+async def _also_written(ctx: CatalogContext, product: products.Product) -> str:
+    """Return the line with the other texts the product is known by, or nothing."""
+    known = [alias.raw for alias in await products.aliases(ctx.conn, product.id)]
+    others = [raw for raw in dict.fromkeys(known) if raw != product.name]
+    if not others:
+        return ""
+    quoted = [texts_es.PIECES["quoted"].format(text=_short(raw)) for raw in others[:_CARD_ALIASES]]
+    return texts_es.PIECES["also_written"].format(names=", ".join(quoted))
+
+
+async def _price_lines(ctx: CatalogContext, product_id: int) -> str:
+    """Return each supplier's latest price, one line each (R-C17)."""
+    latest = await prices.latest_prices(ctx.conn, product_id)
+    if not latest:
+        return texts_es.PIECES["no_prices"]
+    lines = []
+    for price in latest[:_CARD_PRICES]:
+        supplier = await parties.get_party(ctx.conn, price.party_id)
+        if supplier is None:
+            raise RuntimeError(f"price {price.id} names no party")
+        lines.append(
+            texts_es.PIECES["price_line"].format(
+                supplier=supplier.short_name,
+                amount=money(price.amount, price.currency),
+                month=month(price.priced_on),
+            )
+        )
+    left = len(latest) - len(lines)
+    if left:
+        lines.append(texts_es.PIECES["more_prices"].format(count=left))
+    return "\n".join(lines)
+
+
+@screen("prodrename")
+async def _rename(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("product", msg, arg)
+        return
+    await _ask_new_name(ctx, product)
+
+
+async def _ask_new_name(ctx: CatalogContext, product: products.Product) -> None:
+    await ctx.set_focus("prod_rename", focus_state("product", record=product.id))
+    await show(ctx, "CA-171", record=product.name)
+
+
+@step("prod_rename")
+async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    product = await _editable(ctx, _record(ctx))
+    if product is None:
+        await ctx.open("product", msg, str(_record(ctx)))
+        return
+    name = " ".join(text.split())
+    if not _NAME_MIN <= len(name) <= _NAME_MAX:
+        await _ask_new_name(ctx, product)
+        return
+    require(ctx.areas, "edit_product")
+    key = normalize(name, ctx.catalog.dictionary).key
+    await products.rename_product(ctx.conn, product.id, name, key, actor=ctx.person, now=ctx.now)
+    await show(ctx, "CA-172", record=name, name=name)
+    await ctx.open("product", msg, str(product.id))
+
+
+@screen("produnits")
+async def _edit_units(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("product", msg, arg)
+        return
+    await _ask_purchase_unit(ctx, _edit_draft(product))
+
+
+@screen("prodcategory")
+async def _edit_category(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("product", msg, arg)
+        return
+    await _ask_category(ctx, _edit_draft(product), page=0)
+
+
+def _edit_draft(product: products.Product) -> dict[str, Any]:
+    return {"product_id": product.id, "name": product.name, "category_id": product.category_id}
+
+
+async def _update(ctx: CatalogContext, msg: InboundMessage, product_id: int, fields: dict[str, Any]) -> None:
+    product = await _editable(ctx, product_id)
+    if product is not None:
+        require(ctx.areas, "edit_product")
+        await products.update_product(ctx.conn, product.id, fields, actor=ctx.person, now=ctx.now)
+        await show(ctx, "CA-121", record=product.name)
+    await ctx.open("product", msg, str(product_id))
+
+
+@screen("prodmerge")
+async def _merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("product", msg, arg)
+        return
+    await ctx.set_focus("prod_merge_search", focus_state("product", record=product.id))
+    await show(ctx, "CA-173", record=product.name)
+
+
+@step("prod_merge_search")
+async def _typed_merge_search(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    product = await _editable(ctx, _record(ctx))
+    if product is None:
+        await ctx.open("product", msg, str(_record(ctx)))
+        return
+    if len(text) < _SEARCH_MIN:
+        await show(ctx, "CA-173", record=product.name)
+        return
+    await _show_matches(ctx, product, text, page=0)
+
+
+@screen("prodfound")
+async def _more_matches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _editable(ctx, _record(ctx))
+    text = _searched_for(ctx)
+    number = arg.rpartition("_")[2]
+    if product is None or text is None or not number.isdecimal():
+        await ctx.open("products", msg)
+        return
+    await _show_matches(ctx, product, text, page=int(number))
+
+
+async def _show_matches(ctx: CatalogContext, product: products.Product, text: str, *, page: int) -> None:
+    """List a page of the other products that match ``text``."""
+    start = page * _MERGE_ROWS
+    # One more than the pages up to this one, and room for the card's product, which is left out.
+    hits = await catalog_search.search(
+        ctx.conn, text, kinds=_PRODUCT_HITS, offset=0, limit=start + _MERGE_ROWS + 2
+    )
+    others = [hit for hit in hits if hit.id != product.id][start:]
+    state = focus_state("product", page=page, record=product.id, draft={"text": text})
+    await ctx.set_focus("prod_merge_search", state)
+    to_card = back(ids.button_id("product", record=product.id))
+    if not others:
+        await show(ctx, "CA-103", [to_card], record=product.name)
+        return
+    shown = others[:_MERGE_ROWS]
+    rows = [button(ids.button_id("prodother", record=hit.id), hit.title) for hit in shown]
+    if len(others) > _MERGE_ROWS:
+        rows.append(button(ids.button_id("prodfound", "page", page + 1), texts_es.MORE))
+    lines = numbered([_short(hit.title) for hit in shown])
+    await show(ctx, "CA-174", [*rows, to_card], record=product.name, lines=lines)
+
+
+@screen("prodother")
+async def _picked_other(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    kept = await _editable(ctx, _record(ctx))
+    other = await _editable(ctx, int(arg) if arg.isdecimal() else None)
+    if kept is None or other is None or kept.id == other.id or _searched_for(ctx) is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_to_merge(ctx, kept, other)
+
+
+async def _ask_to_merge(ctx: CatalogContext, kept: products.Product, other: products.Product) -> None:
+    state = focus_state("product", record=kept.id, draft={"other": other.id})
+    await ctx.set_focus("prod_merge_confirm", state)
+    rows = [
+        button(ids.button_id("produnite", record=other.id), texts_es.MERGE),
+        button(ids.button_id("product", record=kept.id), texts_es.CANCEL),
+    ]
+    count = await prices.count_prices(ctx.conn, other.id)
+    await show(ctx, "CA-015", rows, record=kept.name, kept=kept.name, prices=count)
+
+
+@step("prod_merge_confirm")
+async def _typed_on_confirm(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    kept = await _editable(ctx, _record(ctx))
+    other = await _editable(ctx, _confirming(ctx))
+    if kept is None or other is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_to_merge(ctx, kept, other)
+
+
+@screen("produnite")
+async def _unite(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    kept = await _editable(ctx, _record(ctx))
+    other_id = _confirming(ctx)
+    other = await _editable(ctx, other_id)
+    # An old "Unir" button merges nothing: only the pair on screen does.
+    if kept is None or other is None or arg != str(other_id):
+        await ctx.open("products", msg)
+        return
+    require(ctx.areas, "merge")
+    await products.merge_products(ctx.conn, kept.id, other.id, actor=ctx.person, now=ctx.now)
+    await show(ctx, "CA-021", record=kept.name, kept=kept.name)
+    await ctx.open("product", msg, str(kept.id))
+
+
+async def _standing_for(ctx: CatalogContext, product_id: int | None) -> products.Product | None:
+    """Return the product ``product_id`` stands for now, following its merges."""
+    return None if product_id is None else await products.live_product(ctx.conn, product_id)
+
+
+async def _editable(ctx: CatalogContext, product_id: int | None) -> products.Product | None:
+    """Return the product if it can still be changed: it exists and was not merged away."""
+    product = None if product_id is None else await products.get_product(ctx.conn, product_id)
+    return None if product is None or product.merged_into is not None else product
+
+
+def _record(ctx: CatalogContext) -> int | None:
+    """Return the id of the product the person is on, if they are on one."""
+    if ctx.focus is None or ctx.focus.state.get("screen") != "product":
+        return None
+    record = ctx.focus.state.get("record")
+    return record if isinstance(record, int) else None
+
+
+def _searched_for(ctx: CatalogContext) -> str | None:
+    """Return what the person is searching for to merge with."""
+    if ctx.focus is None or ctx.focus.step != "prod_merge_search":
+        return None
+    text: str | None = ctx.focus.state["draft"].get("text")
+    return text
+
+
+def _confirming(ctx: CatalogContext) -> int | None:
+    """Return the product the person is being asked to merge in."""
+    if ctx.focus is None or ctx.focus.step != "prod_merge_confirm":
+        return None
+    other: int | None = ctx.focus.state["draft"].get("other")
+    return other
+
+
+def _heading(draft: dict[str, Any]) -> str:
+    """Head a question with the edited product's name, or the catalog's for a new one."""
+    name: str = draft["name"] if "product_id" in draft else texts_es.TITLE
+    return name
+
+
+def _short(text: str) -> str:
+    """Return ``text`` cut to what a card or a list line shows of a name."""
+    return text if len(text) <= _CARD_NAME_MAX else text[: _CARD_NAME_MAX - 1] + "…"
 
 
 async def _category(ctx: CatalogContext, category_id: int | None) -> parties.Category | None:

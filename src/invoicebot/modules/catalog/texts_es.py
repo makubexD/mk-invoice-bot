@@ -73,6 +73,11 @@ PIECES = {
     "tax_clause": " · {label} {tax_id}",
     "new_customer_missing": "correos y representante",
     "no_emails": "Aún no hay correos.",
+    "quoted": '"{text}"',
+    "also_written": "También escrito como: {names}\n",
+    "price_line": "{supplier} · {amount} ({month})",
+    "more_prices": "y {count} más",
+    "no_prices": "Sin precios aún.",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -115,6 +120,17 @@ HOW_MANY = {"caja": "Cuántas cajas", "paquete": "Cuántos paquetes", "unidad": 
 SAME_UNIT = "Igual"
 MASTER_CARTON = "Caja master"
 PACKED_UNIT = "{unit} x{factor}"
+
+
+#: The product card's rows, in the order shown (A5).
+PRODUCT_PRICES = "Precios"
+PRODUCT_RENAME = "Cambiar nombre"
+PRODUCT_UNITS = "Unidades"
+PRODUCT_CATEGORY = "Categoría"
+PRODUCT_MERGE = "Unir con otro"
+PRODUCT_HIDE = "Ocultar"
+MERGE = "Unir"
+CANCEL = "Cancelar"
 
 
 def review_doubts(count: int) -> str:
@@ -235,5 +251,14 @@ CATALOG = Catalog(
         "CA-167": "¿{how_many} por {export_unit}?",
         "CA-168": "Escribe un número entero, por ejemplo 30.",
         "CA-169": 'Se parece a "{other}"; quedó como duda en Catálogo → Revisar dudas.',
+        "CA-170": (
+            "Categoría: {category}\n"
+            "Compra: {purchase} · Exporta: {export} · factor {factor}\n"
+            "{aliases}{prices}"
+        ),
+        "CA-171": "Nuevo nombre:",
+        "CA-172": 'Ahora se llama "{name}". El nombre anterior queda como alias.',
+        "CA-173": "¿Con cuál? Escribe parte del nombre.",
+        "CA-174": "Productos:\n{lines}",
     },
 )
