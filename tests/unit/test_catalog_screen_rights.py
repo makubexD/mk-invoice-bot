@@ -91,8 +91,8 @@ EXPECTED = [
     *_each("doubts", screen="doubts", step="doubts"),
     *_each(
         "categories",
-        screen="categories category catnew catgroup catact catpick",
-        step="cat_group cat_move cat_name cat_pick cat_rename",
+        screen="categories category catnew catgroup catact catpick catyes cathidden catshow",
+        step="cat_group cat_move cat_name cat_pick cat_rename cat_confirm",
     ),
     *_each("hide", screen="suphide cushide prodhide hidden", step="hide_confirm"),
 ]

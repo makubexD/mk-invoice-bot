@@ -1,4 +1,4 @@
-"""The category screens: the list by group, adding, renaming, moving and hiding (R-C11)."""
+"""The category screens: the list by group, adding, renaming, moving, hiding and showing again (R-C11)."""
 
 from __future__ import annotations
 
@@ -22,6 +22,8 @@ _NAME_MAX_CHARS: Final = 80
 _LIST_MAX_CHARS: Final = 900
 #: What can be done to a chosen category.
 _ACTIONS: Final = ("rename", "move", "hide")
+#: The step while "¿Oculto …?" is on screen; only then does "Ocultar" hide.
+_CONFIRM: Final = "cat_confirm"
 
 
 @screen(_SCREEN, "categories")
@@ -42,6 +44,7 @@ async def _show_categories(ctx: CatalogContext) -> None:
         button(ids.button_id("catact", "rename"), texts_es.RENAME_CATEGORY),
         button(ids.button_id("catact", "move"), texts_es.MOVE_CATEGORY),
         button(ids.button_id("catact", "hide"), texts_es.HIDE_CATEGORY),
+        button(ids.button_id("cathidden"), texts_es.HIDDEN_CATEGORIES),
         back(ids.HOME_BUTTON),
     ]
     await ctx.set_focus(_SCREEN, focus_state(_SCREEN))
@@ -151,7 +154,11 @@ async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) 
 
 async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     """Say the group already has the name; the focus stays, so another can be typed or chosen."""
-    await _show(ctx, "CA-193", [back(ids.button_id(_SCREEN))], name=clip(name), group=clip(group))
+    hidden = await parties.hidden_categories(ctx.conn)
+    taken_by_hidden = any((c.name, c.group_name) == (name, group) for c in hidden)
+    note = texts_es.PIECES["name_hidden"] if taken_by_hidden else ""
+    rows = [back(ids.button_id(_SCREEN))]
+    await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)
 
 
 # --- Renaming, moving and hiding ---------------------------------------------------------
@@ -206,8 +213,7 @@ async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -
     elif draft["action"] == "move":
         await _ask_group(ctx, draft)
     else:
-        await parties.hide_category(ctx.conn, chosen.id, True, actor=ctx.person, now=ctx.now)
-        await _saved(ctx)
+        await _ask_to_hide(ctx, chosen)
 
 
 @step("cat_pick", "categories")
@@ -253,6 +259,93 @@ async def _move(ctx: CatalogContext, draft: dict[str, Any], group: parties.Group
 
 async def _saved(ctx: CatalogContext) -> None:
     await _show(ctx, "CA-121")
+    await _show_categories(ctx)
+
+
+# --- Hiding and showing again ------------------------------------------------------------
+
+
+async def _ask_to_hide(ctx: CatalogContext, category: parties.Category) -> None:
+    """Ask before hiding, saying what uses the category and that its name stays taken."""
+    await ctx.set_focus(_CONFIRM, focus_state(_SCREEN, draft={"category_id": category.id}))
+    rows = [
+        button(ids.button_id("catyes", record=category.id), texts_es.HIDE),
+        button(ids.button_id(_SCREEN), texts_es.CANCEL),
+    ]
+    counts = await parties.product_counts(ctx.conn)
+    await _show(
+        ctx,
+        "CA-220",
+        rows,
+        name=clip(category.name),
+        group=clip(category.group_name),
+        products=counts.get(category.id, 0),
+        suppliers=await parties.category_suppliers(ctx.conn, category.id),
+    )
+
+
+async def _visible_category(ctx: CatalogContext, number: str) -> parties.Category | None:
+    return next((c for c in await _all_categories(ctx) if str(c.id) == number), None)
+
+
+@screen("catyes", "categories")
+async def _hide(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    category = await _visible_category(ctx, arg)
+    if category is None:
+        await _show_categories(ctx)
+        return
+    draft = _draft(ctx, _CONFIRM)
+    if draft is None or draft["category_id"] != category.id:
+        # An old "Ocultar" asks again.
+        await _ask_to_hide(ctx, category)
+        return
+    await parties.hide_category(ctx.conn, category.id, True, actor=ctx.person, now=ctx.now)
+    await _show(ctx, "CA-221", name=clip(category.name))
+    await _show_categories(ctx)
+
+
+@step(_CONFIRM, "categories")
+async def _typed_on_confirm(ctx: CatalogContext, _msg: InboundMessage, _text: str) -> None:
+    draft = _draft(ctx, _CONFIRM)
+    if draft is None:
+        return
+    category = await _visible_category(ctx, str(draft["category_id"]))
+    if category is None:
+        await _show_categories(ctx)
+        return
+    await _ask_to_hide(ctx, category)
+
+
+@screen("cathidden", "categories")
+async def _hidden(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    """Show one page of the hidden categories; pressing one shows it again."""
+    hidden = await parties.hidden_categories(ctx.conn)
+    # No step takes text here, so typing opens the home.
+    await ctx.set_focus("cathidden", focus_state(_SCREEN))
+    if not hidden:
+        await _show(ctx, "CA-223", [back(ids.button_id(_SCREEN))])
+        return
+    page = int(arg) if arg.isdecimal() else 0
+    if page * _CATEGORY_ROWS >= len(hidden):
+        page = 0
+    shown = hidden[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
+    names = [texts_es.PIECES["category_in_group"].format(name=c.name, group=c.group_name) for c in shown]
+    rows = [button(ids.button_id("catshow", record=c.id), name) for c, name in zip(shown, names, strict=True)]
+    if len(hidden) > _CATEGORY_ROWS:
+        rows.append(button(ids.button_id("cathidden", record=page + 1), texts_es.MORE))
+    rows.append(back(ids.button_id(_SCREEN)))
+    # A row cuts a long name, so the message writes each one out.
+    lines = "\n".join(clip(name) for name in names)
+    await _show(ctx, "CA-222", rows, count=len(hidden), lines=lines)
+
+
+@screen("catshow", "categories")
+async def _show_again(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    hidden = await parties.hidden_categories(ctx.conn)
+    category = next((c for c in hidden if str(c.id) == arg), None)
+    if category is not None:
+        await parties.hide_category(ctx.conn, category.id, False, actor=ctx.person, now=ctx.now)
+        await _show(ctx, "CA-224", name=clip(category.name), group=clip(category.group_name))
     await _show_categories(ctx)
 
 

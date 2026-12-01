@@ -539,6 +539,22 @@ async def categories(conn: AsyncConnection[Any], *, purpose: str = "catalog") ->
     return await _categories(conn, clause + _CATEGORY_ORDER, (purpose,))
 
 
+async def hidden_categories(conn: AsyncConnection[Any]) -> list[Category]:
+    """Return the catalog groups' hidden categories, ordered as ``categories`` (R-C11, R-C16)."""
+    clause = sql.SQL("WHERE g.purpose = 'catalog' AND g.hidden_at IS NULL AND c.hidden_at IS NOT NULL ")
+    return await _categories(conn, clause + _CATEGORY_ORDER, ())
+
+
+async def category_suppliers(conn: AsyncConnection[Any], category_id: int) -> int:
+    """Return how many visible suppliers have the category (R-C11)."""
+    cur = await conn.execute(
+        "SELECT count(*) FROM catalog_party_categories l JOIN catalog_parties p ON p.id = l.party_id "
+        "WHERE l.category_id = %s AND p.kind = 'supplier' AND p.hidden_at IS NULL",
+        (category_id,),
+    )
+    return _count(await cur.fetchone())
+
+
 async def party_categories(conn: AsyncConnection[Any], party_id: int) -> list[Category]:
     """Return every category of a party, hidden ones included, so none is lost (R-C16)."""
     clause = sql.SQL("WHERE c.id IN (SELECT category_id FROM catalog_party_categories WHERE party_id = %s) ")

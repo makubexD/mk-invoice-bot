@@ -57,6 +57,8 @@ CARD_BANK = "Cuenta bancaria"
 CARD_HIDE = "Ocultar proveedor"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
+    "category_in_group": "{name} ({group})",
+    "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
     # What the Menú says beside the command.
     "menu_title": "Catálogo de proveedores, clientes y productos",
     "empty": "—",
@@ -155,6 +157,7 @@ NEW_CATEGORY = "Nueva categoría"
 RENAME_CATEGORY = "Cambiar nombre"
 MOVE_CATEGORY = "Mover a otro grupo"
 HIDE_CATEGORY = "Ocultar"
+HIDDEN_CATEGORIES = "Ocultas"
 
 
 #: Confirms hiding a record (CA-012), and what a hidden one's card offers instead.
@@ -331,7 +334,7 @@ CATALOG = Catalog(
         "CA-190": "{lines}",
         "CA-191": "¿En qué grupo?",
         "CA-192": "{name} creada en {group}.",
-        "CA-193": "Ya existe {name} en {group}.",
+        "CA-193": "Ya existe {name} en {group}.{note}",
         "CA-194": "¿Cuál?",
         "CA-195": "Oculto. Lo puedes mostrar de nuevo desde {list} → Ocultos.",
         "CA-196": "Visible de nuevo en {list}.",
@@ -348,5 +351,13 @@ CATALOG = Catalog(
         ),
         "CA-217": "Quité la sede {name}.",
         "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
+        "CA-220": (
+            "¿Oculto {name} ({group})?\nLa usan, y la conservan: productos {products}, proveedores "
+            "{suppliers}.\nEl nombre sigue ocupado en {group} hasta que la muestres de nuevo."
+        ),
+        "CA-221": "Oculté {name}. La puedes mostrar desde Ocultas.",
+        "CA-222": "Ocultas: {count}. Toca una para mostrarla.\n{lines}",
+        "CA-223": "No hay categorías ocultas.",
+        "CA-224": "{name} visible de nuevo en {group}.",
     },
 )

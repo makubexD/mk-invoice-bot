@@ -107,6 +107,7 @@ async def test_categories_are_listed_by_group(chat: CatalogChat, seeded: dict[st
         "Cambiar nombre",
         "Mover a otro grupo",
         "Ocultar",
+        "Ocultas",
         "Volver",
     ]
 
@@ -144,11 +145,12 @@ async def test_a_category_is_renamed_moved_and_hidden(
     renamed, after_rename = await chat.send("Piqueos")
     [ask_group] = await _pick(chat, "move", snacks)
     moved, after_move = await chat.press(f"cat_catgroup_move_{seeded[PACKING]}")
-    hidden, after_hide = await _pick(chat, "hide", snacks)
+    await _pick(chat, "hide", snacks)
+    hidden, after_hide = await chat.press(f"cat_catyes_{snacks}")
     toggles = await _supplier_toggles(chat)
 
     assert (ask_name.rule_id, ask_group.rule_id) == ("CA-171", "CA-191")
-    assert _rules(Replies([renamed, moved, hidden])) == ["CA-121"] * 3
+    assert _rules(Replies([renamed, moved, hidden])) == ["CA-121", "CA-121", "CA-221"]
     assert "Panetones y dulces (0), Piqueos (0)" in after_rename.text
     assert await _renames(db_pool) == 1
     assert f"{PACKING}: Embalaje (0), Piqueos (0)" in after_move.text
@@ -222,3 +224,75 @@ async def test_a_category_search_hit_opens_the_categories(chat: CatalogChat, see
     replies = await chat.press(f"cat_category_{seeded['Embalaje']}")
 
     assert _rules(replies) == ["CA-190"]
+
+
+async def _hidden_names(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        return [category.name for category in await parties.hidden_categories(conn)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_hiding_asks_first_and_says_what_uses_the_category(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C16: the question counts products and suppliers; "Cancelar" hides nothing."""
+    async with db_pool.connection() as conn:
+        new = parties.NewSupplier(
+            ruc="20000000010",
+            short_name="Bebidas Ejemplo",
+            legal_name=None,
+            estado=None,
+            condicion=None,
+            address=None,
+            verification="unverified",
+            checked_at=None,
+            category_ids=[seeded["Bebidas"]],
+        )
+        await parties.add_supplier(conn, new, actor=OWNER, now=NOW)
+
+    [asked] = await _pick(chat, "hide", seeded["Bebidas"])
+    [listed] = await chat.press("cat_categories")
+
+    assert asked.rule_id == "CA-220"
+    assert "productos 2, proveedores 1." in asked.text
+    assert [b.title for b in asked.buttons] == ["Ocultar", "Cancelar"]
+    assert "Bebidas (2)" in listed.text
+    assert await _hidden_names(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_hide_confirmation_asks_again(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: "Ocultar" kept from another category's question hides nothing."""
+    await _pick(chat, "hide", seeded["Bebidas"])
+    await _pick(chat, "hide", seeded["Embalaje"])
+
+    again = await chat.press(f"cat_catyes_{seeded['Bebidas']}")
+
+    assert _rules(again) == ["CA-220"]
+    assert await _hidden_names(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_hidden_category_keeps_its_name_and_is_shown_again(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C16: a hidden category keeps its name taken, and "Ocultas" shows it again."""
+    [empty] = await chat.press("cat_cathidden")
+    await _pick(chat, "hide", seeded["Bebidas"])
+    await chat.press(f"cat_catyes_{seeded['Bebidas']}")
+    taken = await _new_category(chat, seeded[FOOD], "Bebidas")
+    [hidden] = await chat.press("cat_cathidden")
+
+    shown, listed = await chat.press(f"cat_catshow_{seeded['Bebidas']}")
+
+    assert empty.rule_id == "CA-223"
+    assert _rules(taken) == ["CA-193"]
+    assert "Está oculta" in taken[0].text
+    assert hidden.rule_id == "CA-222"
+    assert f"Bebidas ({FOOD})" in hidden.text
+    assert [b.title for b in hidden.buttons][-1] == "Volver"
+    assert shown.rule_id == "CA-224"
+    assert "Bebidas (2)" in listed.text
+    assert await _hidden_names(db_pool) == []
