@@ -1,0 +1,292 @@
+"""The catalog as other modules see it (R-C20); they import nothing else of the catalog.
+
+Every function takes the caller's areas and checks their rights before it reads or writes
+(R-C18). None commits: the caller owns the transaction.
+"""
+
+from collections.abc import Set as AbstractSet
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any, Final
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import Button
+from invoicebot.modules.catalog import doubts, parties, prices, products
+from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.match import Match, match
+from invoicebot.modules.catalog.normalize import Dictionary, normalize
+from invoicebot.modules.catalog.parties import Party
+from invoicebot.modules.catalog.prices import NewPrice, Price
+from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
+from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
+from invoicebot.modules.catalog.search import Hit, HitKind
+from invoicebot.modules.catalog.settings import CatalogSettings
+
+__all__ = [
+    "OPEN_BUTTON_ID",
+    "CatalogDenied",
+    "Hit",
+    "Matching",
+    "PriceLine",
+    "PriceRequest",
+    "ProductRequest",
+    "add_price",
+    "create_product",
+    "get_customer",
+    "get_product",
+    "get_supplier",
+    "latest_prices",
+    "open_catalog",
+    "search",
+    "suppliers_for_product",
+]
+
+OPEN_BUTTON_ID: Final = "cat_open"
+_OPEN_BUTTON_TITLE: Final = "Catálogo"
+
+# The right it takes to find each kind of record.
+_SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
+    ("supplier", "view_suppliers"),
+    ("customer", "view_customers"),
+    ("product", "view_products"),
+    ("category", "view_products"),
+)
+
+
+@dataclass(frozen=True)
+class PriceLine:
+    """A supplier's latest price of a product; ``supplier`` is its short name."""
+
+    party_id: int
+    supplier: str
+    amount: Decimal
+    currency: str
+    unit: str | None
+    priced_on: date
+    source: str
+    source_ref: str | None
+
+
+@dataclass(frozen=True)
+class ProductRequest:
+    """A described product to find or add; ``source`` and ``party_id`` go to its alias."""
+
+    name: str
+    category_id: int
+    purchase_unit: str | None
+    export_unit: str | None
+    factor: int
+    source: str
+    party_id: int | None
+
+
+@dataclass(frozen=True)
+class Matching:
+    """What the matcher needs besides the products."""
+
+    settings: CatalogSettings
+    dictionary: Dictionary
+
+
+@dataclass(frozen=True)
+class PriceRequest:
+    """A price to add; its unit is the product's purchase unit (R-C17)."""
+
+    product_id: int
+    party_id: int
+    amount: Decimal
+    currency: str
+    priced_on: date
+    source: str
+    source_ref: str | None
+    includes_igv: bool = False
+    corrects_id: int | None = None
+
+
+async def search(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    text: str,
+    *,
+    offset: int = 0,
+    limit: int = catalog_search.PAGE_SIZE,
+) -> list[Hit]:
+    """Return one page of the records the areas may view that match ``text`` (R-C4).
+
+    Raises:
+        CatalogDenied: the areas may view nothing; every area of the catalog views products.
+    """
+    require(areas, "view_products")
+    kinds = [kind for kind, action in _SEARCH_RIGHTS if allowed(areas, action)]
+    return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
+
+
+async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
+    """Return the supplier, hidden or not, or None when ``party_id`` is not one.
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    return await _party_of_kind(conn, party_id, "supplier")
+
+
+async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
+    """Return the customer, hidden or not, or None when ``party_id`` is not one.
+
+    Raises:
+        CatalogDenied: the areas may not view customers.
+    """
+    require(areas, "view_customers")
+    return await _party_of_kind(conn, party_id, "customer")
+
+
+async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int) -> Product | None:
+    """Return the product ``product_id`` stands for after its merges; it may be hidden (R-C16).
+
+    Raises:
+        CatalogDenied: the areas may not view products.
+    """
+    require(areas, "view_products")
+    return await products.live_product(conn, product_id)
+
+
+async def suppliers_for_product(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int
+) -> list[Party]:
+    """Return the suppliers with a live price for the product, newest price first (R-C17).
+
+    Raises:
+        CatalogDenied: the areas may not view prices.
+    """
+    require(areas, "view_prices")
+    party_ids = await prices.suppliers_for(conn, product_id)
+    return [await _priced_supplier(conn, party_id) for party_id in party_ids]
+
+
+async def latest_prices(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int
+) -> list[PriceLine]:
+    """Return each supplier's latest price of the product, by supplier name (R-C17).
+
+    Raises:
+        CatalogDenied: the areas may not view prices.
+    """
+    require(areas, "view_prices")
+    lines = []
+    for price in await prices.latest_prices(conn, product_id):
+        supplier = await _priced_supplier(conn, price.party_id)
+        lines.append(
+            PriceLine(
+                party_id=price.party_id,
+                supplier=supplier.short_name,
+                amount=price.amount,
+                currency=price.currency,
+                unit=price.unit,
+                priced_on=price.priced_on,
+                source=price.source,
+                source_ref=price.source_ref,
+            )
+        )
+    return lines
+
+
+async def create_product(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    request: ProductRequest,
+    *,
+    matching: Matching,
+    actor: str,
+    now: datetime,
+) -> tuple[Product, Match]:
+    """Return the product the request's name stands for, adding what is new (R-C14).
+
+    An ``exact`` match writes nothing; an ``alias`` match adds the name to the matched
+    product; otherwise a product is added with the matcher's doubts about it. In the first
+    two cases the request's category, units and factor are not used.
+
+    Raises:
+        CatalogDenied: the areas may not add products.
+    """
+    require(areas, "add_product")
+    key = normalize(request.name, matching.dictionary)
+    found = match(key, await products.candidates(conn, matching.dictionary), matching.settings)
+    if found.product_id is None:
+        new_product = NewProduct(
+            name=request.name,
+            category_id=request.category_id,
+            purchase_unit=request.purchase_unit,
+            export_unit=request.export_unit,
+            factor=request.factor,
+            merge_key=key.key,
+            source=request.source,
+            party_id=request.party_id,
+        )
+        product = await products.add_product(conn, new_product, actor=actor, now=now)
+        await doubts.add_doubts(conn, product.id, found.doubts)
+        return product, found
+    if found.kind == "alias":
+        alias = NewAlias(request.name, key.key, request.source, request.party_id)
+        await products.add_alias(conn, found.product_id, alias, actor=actor, now=now)
+    return await _stored_product(conn, found.product_id), found
+
+
+async def add_price(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    request: PriceRequest,
+    *,
+    actor: str,
+    now: datetime,
+) -> Price:
+    """Add a price, or a correction of one, in the product's purchase unit (R-C17).
+
+    Raises:
+        CatalogDenied: the areas may not add prices.
+        LookupError: there is no such product.
+        ValueError: ``corrects_id`` is not a price that this one can correct.
+    """
+    require(areas, "add_price")
+    product = await _stored_product(conn, request.product_id)
+    price = NewPrice(
+        product_id=request.product_id,
+        party_id=request.party_id,
+        amount=request.amount,
+        currency=request.currency,
+        unit=product.purchase_unit,
+        priced_on=request.priced_on,
+        source=request.source,
+        source_ref=request.source_ref,
+        includes_igv=request.includes_igv,
+        corrects_id=request.corrects_id,
+    )
+    return await prices.add_price(conn, price, actor=actor, now=now)
+
+
+def open_catalog(areas: AbstractSet[str]) -> Button | None:
+    """Return the button that opens the catalog screens, which are the admin's (E-D023)."""
+    if "admin" not in areas:
+        return None
+    return Button(id=OPEN_BUTTON_ID, title=_OPEN_BUTTON_TITLE)
+
+
+async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:
+    party = await parties.get_party(conn, party_id)
+    return party if party is not None and party.kind == kind else None
+
+
+async def _priced_supplier(conn: AsyncConnection[Any], party_id: int) -> Party:
+    party = await parties.get_party(conn, party_id)
+    if party is None:
+        raise LookupError(f"no party {party_id}")
+    return party
+
+
+async def _stored_product(conn: AsyncConnection[Any], product_id: int) -> Product:
+    product = await products.get_product(conn, product_id)
+    if product is None:
+        raise LookupError(f"no product {product_id}")
+    return product
