@@ -134,7 +134,8 @@ async def import_padron(conn: AsyncConnection[Any], zip_path: Path) -> ImportRes
 async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResult:
     """Copy ``zip_path`` into a fresh ``padron_staging`` table, leaving ``padron`` untouched (R-2.5).
 
-    The staging table is dropped and recreated from ``padron``. The caller's
+    The staging table is dropped and recreated from ``padron``, with the address columns added when
+    ``padron`` lacks them. The caller's
     connection must be in autocommit: each batch of rows is its own ``COPY``,
     whose end flushes libpq's send buffer, so memory stays flat. A new padrón
     under ``MIN_KEPT_SHARE`` of the current rows drops the staging table and
@@ -144,6 +145,12 @@ async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResu
     imported = 0
     await conn.execute("DROP TABLE IF EXISTS padron_staging")
     await conn.execute("CREATE TABLE padron_staging (LIKE padron INCLUDING ALL)")
+    # An older image's refresh can swap in a padrón without the address columns after the migration ran;
+    # the staging copy gets them here, with the migration's defaults, so the swap repairs the table.
+    adds = ", ".join(
+        f"ADD COLUMN IF NOT EXISTS {column} text NOT NULL DEFAULT ''" for column in ADDRESS_COLUMNS
+    )
+    await conn.execute(f"ALTER TABLE padron_staging {adds}")  # nosec B608  # module-constant column names
     with open_member(zip_path) as lines:
         for batch in itertools.batched(rows(lines, skipped), _COPY_BATCH_ROWS):
             async with conn.cursor().copy(_COPY_SQL) as copy:
