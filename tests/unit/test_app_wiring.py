@@ -26,11 +26,15 @@ from invoicebot.app import (
     _daily_tasks,
     _deliver_handlers,
     _deliver_registry,
+    _fetch_registries,
     _fetch_schedules,
+    _FetcherDeps,
     _github_health_run,
     _github_secrets,
     _google_deliver_handler,
     _google_tokens,
+    _InboxDeps,
+    _kinds,
     _laptop_secrets,
     _log_reload_failure,
     _no_cookies,
@@ -44,6 +48,7 @@ from invoicebot.app import (
 from invoicebot.auth.google_oauth import GOOGLE_OAUTH_ADAPTER, google_secrets
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ConsoleChannel, StoreDirectory, SunatSolSite
+from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_CHECK_STEP, PORTAL_PROBE_STEP, SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import skip_recheck
@@ -53,6 +58,7 @@ from invoicebot.sandbox import HelperPrefixes
 from invoicebot.secrets import SecretNotDeclared, Secrets, SecretStore
 from invoicebot.settings import Settings
 from invoicebot.sunat import token as sunat
+from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring.channels import CHANNEL_ADAPTER, CHANNEL_SECRETS, SENDER_HASH_KEY, channel_secrets
 from invoicebot.wiring.whatsapp import WHATSAPP_ADAPTER, WHATSAPP_SECRETS, WhatsAppBuilder
@@ -814,3 +820,35 @@ async def test_smtp_mode_is_wired_only_when_a_mailer_lists_it(
         _deliver_handlers(settings, cfg, cast(Any, None), http, cast(Any, None), _RecordingStore({}))
 
     assert (seen[0] is not None) is expected
+
+
+@pytest.mark.parametrize(
+    ("required_docs", "expected"),
+    [(["pdf"], {"pdf"}), ([], {"pdf"}), (["pdf", "xml"], {"pdf", "xml"})],
+)
+def test_perunio_kinds_follow_the_flows_required_docs(required_docs: list[str], expected: set[str]) -> None:
+    """R-S6: the perunio fetcher asks for the flow's pdf/xml, and pdf when it lists neither."""
+    flow = next(iter(load_config(EXAMPLE).flows.values()))
+
+    assert _kinds(flow.model_copy(update={"required_docs": required_docs})) == expected
+
+
+@pytest.mark.parametrize(("fetchers", "listed"), [(["perunio"], True), (["manual"], False)])
+def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
+    tmp_path: Path, fetchers: list[str], listed: bool
+) -> None:
+    """R-S6: a flow listing perunio gets a PerunioFetcher in its registry; another gets none."""
+    cfg = load_config(EXAMPLE)
+    name, flow = next(iter(cfg.flows.items()))
+    cfg = cfg.model_copy(update={"flows": {name: flow.model_copy(update={"fetchers": fetchers})}})
+
+    registries = _fetch_registries(
+        Settings(data_dir=tmp_path),
+        cfg,
+        _sol_directory("todo"),
+        cast(httpx.AsyncClient, object()),
+        _InboxDeps(cast(httpx.AsyncClient, object()), cast(httpx.AsyncClient, object()), {}),
+        _FetcherDeps(None, HelperPrefixes((), ()), cast(Any, object()), FakeSunat({}, {})),
+    )
+
+    assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed

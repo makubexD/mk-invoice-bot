@@ -62,6 +62,7 @@ from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.fetchers.graph_mail import GraphMailbox
+from invoicebot.fetchers.perunio import PERUNIO_FETCHER, PerunioFetcher
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, LearnedPortals, PortalFetcher
 from invoicebot.fetchers.portal_probe import DEFAULT_PROBE_COMMAND, PortalProber
 from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hosts
@@ -167,6 +168,8 @@ from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
+from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring.channels import ChannelBuilder, ChannelWiring
 from invoicebot.wiring.console import ConsoleBuilder
@@ -429,8 +432,11 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     directory,
                     guarded_http,
                     _InboxDeps(http, graph_http, google_tokens),
-                    _BrowserDeps(
-                        _sol_fetcher(cfg, directory, store, prefixes), prefixes, PoolLearnedPortals(pool)
+                    _FetcherDeps(
+                        _sol_fetcher(cfg, directory, store, prefixes),
+                        prefixes,
+                        PoolLearnedPortals(pool),
+                        build_port(cfg, store, pool, lambda: datetime.now(UTC)),
                     ),
                 ),
                 settings.data_dir,
@@ -1217,12 +1223,13 @@ class PoolLearnedPortals:
 
 
 @dataclass(frozen=True)
-class _BrowserDeps:
-    """What the browser-backed fetchers share: the SOL fetcher and the sandbox prefixes (D147)."""
+class _FetcherDeps:
+    """What several fetchers share: SOL fetcher, sandbox prefixes (D147), learned portals, SUNAT port."""
 
     sol: SunatSolFetcher | None
     prefixes: HelperPrefixes
     learned: LearnedPortals
+    port: SunatPort
 
 
 def _sol_fetcher(
@@ -1257,10 +1264,10 @@ def _fetch_registries(
     directory: StoreDirectory,
     guarded_http: httpx.AsyncClient,
     inbox: _InboxDeps,
-    browser: _BrowserDeps,
+    shared: _FetcherDeps,
 ) -> dict[str, dict[str, Fetcher]]:
     """Return each flow's fetcher registry, sharing one instance where it can (S7.1, D98)."""
-    builders = _fetcher_builders(settings, cfg, directory, guarded_http, inbox, browser)
+    builders = _fetcher_builders(settings, cfg, directory, guarded_http, inbox, shared)
     return {name: _flow_registry(name, flow, builders) for name, flow in cfg.flows.items()}
 
 
@@ -1270,15 +1277,15 @@ def _fetcher_builders(
     directory: StoreDirectory,
     guarded_http: httpx.AsyncClient,
     inbox: _InboxDeps,
-    browser: _BrowserDeps,
+    shared: _FetcherDeps,
 ) -> dict[str, _FetcherBuilder]:
     """Return a builder per fetcher this build runs; adding a fetcher adds an entry (S7.1)."""
     portal = PortalFetcher(
         directory,
         cfg.limits.media.max_bytes,
         cfg.retrieval.portal_timeout_s,
-        learned=browser.learned,
-        helper_command=browser_command(browser.prefixes, DEFAULT_HELPER_COMMAND),
+        learned=shared.learned,
+        helper_command=browser_command(shared.prefixes, DEFAULT_HELPER_COMMAND),
     )
     qr_url = QrUrlFetcher(
         guarded_http,
@@ -1290,8 +1297,15 @@ def _fetcher_builders(
         PORTAL_FETCHER: lambda _name, _flow: portal,
         QR_URL_FETCHER: lambda _name, _flow: qr_url,
         EMAIL_INBOX_FETCHER: lambda name, flow: _email_inbox_fetcher(name, flow, settings, cfg, inbox),
-        SUNAT_SOL: lambda _name, _flow: browser.sol,
+        SUNAT_SOL: lambda _name, _flow: shared.sol,
+        PERUNIO_FETCHER: lambda _name, flow: PerunioFetcher(shared.port, _kinds(flow)),
     }
+
+
+def _kinds(flow: Flow) -> frozenset[str]:
+    """Return the file kinds the perunio fetcher asks for: the flow's pdf/xml, else pdf (R-S6)."""
+    wanted = frozenset(flow.required_docs) & {"pdf", "xml"}
+    return wanted or frozenset({"pdf"})
 
 
 def _fetch_schedules(directory: StoreDirectory) -> Mapping[str, Schedule]:
