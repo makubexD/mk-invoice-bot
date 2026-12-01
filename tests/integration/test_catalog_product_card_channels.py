@@ -41,9 +41,9 @@ ALIASES = ("Kola Inglés 2.25 L x6", "Kola inglesa 2,25 L")
 DICTIONARY = load_dictionary(None)
 #: Each supplier's RUC, then its prices of the kept product and of the other one.
 SUPPLIERS = {
-    "Bebidas Ejemplo": ("20100000017", [(date(2026, 9, 4), "31.20")], []),
-    "Distribuidora Norte": ("20100000025", [(date(2026, 6, 10), "32.00")], []),
-    "Comercial Ejemplo": ("20100000033", [], [(date(2026, 10, 2), "29.90"), (date(2026, 7, 8), "30.40")]),
+    "Bebidas Ejemplo": ("20000000001", [(date(2026, 9, 4), "31.20")], []),
+    "Distribuidora Norte": ("20000000010", [(date(2026, 6, 10), "32.00")], []),
+    "Comercial Ejemplo": ("20000000028", [], [(date(2026, 10, 2), "29.90"), (date(2026, 7, 8), "30.40")]),
 }
 
 

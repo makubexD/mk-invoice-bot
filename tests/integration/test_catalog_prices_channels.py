@@ -38,7 +38,7 @@ NAME = "Panetón 900 g · caja x6"
 SENT_AT = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)
 CORRECTED_AT = datetime(2026, 11, 3, 15, 0, tzinfo=UTC)
 _TEXT_MAX = 1024
-_SUPPLIER_RUCS = {"Dulces Ejemplo": "20100000017", "Panificadora Ejemplo": "20100000025"}
+_SUPPLIER_RUCS = {"Dulces Ejemplo": "20000000001", "Panificadora Ejemplo": "20000000010"}
 
 
 @dataclass(frozen=True)
@@ -139,13 +139,13 @@ async def test_history_names_each_source_and_strikes_the_corrected_row(
 async def test_typed_price_is_added_for_a_picked_supplier(
     chat: CatalogChat, db_pool: Pool, seeded: Seeded, history: None
 ) -> None:
-    """R-C17: a typed price, comma or point, is stored without IGV in the supplier's currency."""
+    """R-C17: a typed price is stored without IGV in the supplier's currency."""
     await chat.press(f"cat_prices_{seeded.product}")
     [offered] = await chat.press(f"cat_pricenew_{seeded.product}")
     [asked] = await chat.press(f"cat_pricesup_{seeded.product}_{seeded.dulces}")
 
     chat.at(SENT_AT)
-    saved, shown = await chat.send("119,90")
+    saved, shown = await chat.send("119.90")
 
     [added] = [p for p in await _stored(db_pool, seeded.product) if p.amount == Decimal("119.9")]
     assert "¿Proveedor?" in offered.text
@@ -169,7 +169,7 @@ async def test_text_that_is_no_price_is_asked_again(chat: CatalogChat, db_pool: 
 
     refused = [
         await chat.send(text)
-        for text in ("abc", "0", "-5", "1e3", "100000000", "1.23456", "1,234.50", "2,500")
+        for text in ("abc", "0", "-5", "1e3", "100000000", "1.23456", "119,90", "12,50.00")
     ]
 
     assert [[sent.rule_id for sent in replies] for replies in refused] == [["CA-185"]] * 8
@@ -187,6 +187,19 @@ async def test_currency_mark_is_dropped_from_the_price(
     await chat.send("S/ 31.20")
 
     assert [p.amount for p in await _stored(db_pool, seeded.product)] == [Decimal("31.2")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(("typed", "stored"), [("2,500.00", "2500"), ("2,500", "2500"), ("2.500", "2.5")])
+async def test_a_comma_groups_thousands_and_a_point_marks_decimals(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded, typed: str, stored: str
+) -> None:
+    """R-C17: "2,500" is two thousand five hundred, and "2.500" is two and a half."""
+    await _up_to_amount(chat, seeded)
+
+    await chat.send(typed)
+
+    assert [p.amount for p in await _stored(db_pool, seeded.product)] == [Decimal(stored)]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

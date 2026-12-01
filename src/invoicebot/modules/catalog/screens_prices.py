@@ -37,19 +37,21 @@ _SEARCH_MIN: Final = 2
 _SUPPLIER_STEPS: Final = ("price_supplier", "price_supplier_search")
 _SUPPLIER_HITS: Final[tuple[catalog_search.HitKind, ...]] = ("supplier",)
 _CURRENCY_MARKS: Final = re.compile(r"S/|US\$|€|\s", re.IGNORECASE)
-_THOUSANDS_COMMA: Final = re.compile(r",[0-9]{3}$")
+_GROUPED: Final = re.compile(r"[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
 # Below 10^8 with at most 4 decimals, as the amount column holds it.
 _AMOUNT: Final = re.compile(r"[0-9]{1,8}(\.[0-9]{1,4})?")
 
 
 def parse_amount(text: str) -> Decimal | None:
-    """Return the price typed, a comma read as the decimal point, or None when it is not one.
+    """Return the price typed, or None when it is not one.
 
-    A comma before exactly three digits is None too: "2,500" may mean 2500 or 2.5.
+    The point is the decimal mark. A comma only groups thousands ("2,500.00"), so one
+    anywhere else, as in "119,90", is None.
     """
-    marked = _CURRENCY_MARKS.sub("", text)
-    bare = marked.replace(",", ".")
-    if _THOUSANDS_COMMA.search(marked) or not _AMOUNT.fullmatch(bare):
+    bare = _CURRENCY_MARKS.sub("", text)
+    if _GROUPED.fullmatch(bare):
+        bare = bare.replace(",", "")
+    if not _AMOUNT.fullmatch(bare):
         return None
     amount = Decimal(bare)
     return amount if amount > 0 else None
