@@ -2,9 +2,6 @@
 
 from invoicebot.kernel.texts import Catalog
 
-#: The heading's record on the catalog's screens, and the title of the button that opens it.
-TITLE = "Catálogo"
-
 SUPPLIERS = "Proveedores"
 CUSTOMERS = "Clientes"
 PRODUCTS = "Productos"

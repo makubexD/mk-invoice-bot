@@ -63,7 +63,7 @@ from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, re
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.catalog.suppliers import recheck_task
-from invoicebot.modules.catalog.texts_es import CATALOG, PIECES, TITLE
+from invoicebot.modules.catalog.texts_es import CATALOG, PIECES
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -319,7 +319,7 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     """Return the button that opens the catalog screens, for a holder of ``catalogo`` (R-C3)."""
     if ids.AREA not in areas:
         return None
-    return Button(id=OPEN_BUTTON_ID, title=TITLE)
+    return Button(id=OPEN_BUTTON_ID, title=AREA_TITLES[ids.AREA])
 
 
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:
