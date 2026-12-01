@@ -5,6 +5,7 @@ After every successful download the adapter's remaining credits are stored in
 or ``events``.
 """
 
+import asyncio
 import json
 import logging
 from datetime import datetime
@@ -19,6 +20,9 @@ from invoicebot.sunat.port import DocKey, Fetched, SunatPort, Taxpayer
 
 #: The ``kv`` key that holds the latest Perunio credit count (R-S7).
 CREDITS_KEY = "perunio.credits_left"
+
+#: How long recording credits waits for a pool connection before giving up (seconds).
+RECORD_TIMEOUT_SECONDS = 5
 
 logger = logging.getLogger(__name__)
 
@@ -46,22 +50,33 @@ class RecordingPort:
     def __init__(self, inner: SunatPort, pool: Pool) -> None:
         self._inner = inner
         self._pool = pool
+        self._pending: set[asyncio.Task[None]] = set()
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
-        """Fetch through the inner port, then record its credits when it reports them."""
+        """Fetch through the inner port and return at once; its credits are recorded in the background.
+
+        The caller keeps the paid files before the record can wait for a pool connection (R-S5, E-D055).
+        """
         fetched = await self._inner.fetch_document(key, kinds)
         if fetched.credits_left is not None:
-            await self._record(fetched.credits_left)
+            task = asyncio.create_task(self._record(fetched.credits_left))
+            self._pending.add(task)
+            task.add_done_callback(self._pending.discard)
         return fetched
+
+    async def settle(self) -> None:
+        """Wait for the credit records started so far; they never raise."""
+        if self._pending:
+            await asyncio.gather(*self._pending)
 
     async def _record(self, remaining: int) -> None:
         """Record the credits, never losing a download that is already paid for."""
         try:
-            async with self._pool.connection() as conn, conn.transaction():
+            async with self._pool.connection(timeout=RECORD_TIMEOUT_SECONDS) as conn, conn.transaction():
                 await record_credits(conn, remaining)
         except psycopg.Error as err:
-            # shortcut: the reading is lost until the next download. Raising would retry the job
-            # and spend another credit for the same document.
+            # shortcut: the reading is lost until the next download, and two records in flight may land
+            # out of order. Raising would retry the job and spend another credit for the same document.
             logger.warning("perunio credits not recorded: %s", type(err).__name__)
 
     async def lookup_ruc(self, ruc: str) -> Taxpayer:
