@@ -415,11 +415,12 @@ async def test_publish_menus_gives_a_database_person_a_menu_of_only_its_extra() 
     assert bodies[1]["commands"] == [{"command": "ventas", "description": "Sales"}]
 
 
-async def test_publish_menus_skips_a_database_person_without_extra() -> None:
-    """R-K15: a database person with no extra entries gets no chat menu."""
+async def test_publish_menus_gives_a_database_person_without_extra_an_empty_menu() -> None:
+    """R-K21: a database person with no commands gets its own empty menu, not capture's."""
     names, bodies = await _chat_menus({}, {}, {"p-1": 7})
-    assert names == ["default"]
-    assert len(bodies) == 1
+    assert names == ["default", "p-1"]
+    assert len(bodies) == 2
+    assert bodies[1] == {"commands": [], "scope": {"type": "chat", "chat_id": 7}}
 
 
 def _pending_handler(counts: list[int], calls: list[str]) -> Handler:
