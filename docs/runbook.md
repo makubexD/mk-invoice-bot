@@ -531,7 +531,46 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
      that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
 
-## 20. What CI runs on a pull request
+## 20. Perunio (R-S6, R-S7, E-D018)
+
+The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses
+Perunio credits.
+
+1. **Store the API key (§5).** Put the key in the age store as `perunio_api_key`. Only the Perunio adapter can read
+   it (scope `perunio`). Never paste it into a chat, the repo or a shell variable.
+2. **Turn on the real port.** In the live config, under `sunat:`, set `port: mk_sunat`. With `port: fake`, the
+   fetcher never calls Perunio.
+3. **Add the fetcher to Mi empresa.** In the live `personal_google` flow, put `perunio` before `manual`:
+
+   ```yaml
+   fetchers: [qr_url, portal_registry, email_inbox, perunio, manual]
+   ```
+
+   Then **reload**. Store the key first: with `port: mk_sunat` and no `perunio_api_key`, the app does not start
+   (`SecretMissing`).
+4. **Read the credits left.** After each download the app stores what Perunio reports:
+
+   ```sh
+   PG=$(podman ps -q --filter label=com.docker.compose.project=invoicebot-live \
+       --filter label=com.docker.compose.service=postgres)
+   podman exec "$PG" psql -U invoicebot invoicebot \
+       -c "SELECT value FROM kv WHERE key = 'perunio.credits_left'"
+   ```
+
+   The value holds `credits` and `at`, the time of the last download. No row means no download yet.
+5. **When Perunio blocks.** If the credits run out or the key is refused, BR-F07 lists the fetcher as
+   "perunio: no encontré el comprobante", the same line as a real miss. Look for `provider_blocked` in the logs to
+   tell them apart:
+
+   ```sh
+   podman logs "$APP" 2>&1 | grep provider_blocked
+   ```
+
+   The owner alert for a block comes in E2b.
+6. **Trabajo stays as it is.** Leave `perunio` out of the `work_microsoft` flow until a one-invoice test with the work
+   RUC passes (E-D018).
+
+## 21. What CI runs on a pull request
 
 CI (`.github/workflows/ci.yml`) runs once per pull request and again on every push to `main`. The `Changed paths` job
 decides which heavy jobs a pull request needs; a skipped job counts as passing.
