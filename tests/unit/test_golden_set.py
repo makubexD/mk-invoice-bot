@@ -6,6 +6,8 @@ import json
 import subprocess
 from pathlib import Path
 
+import pytest
+
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.extract.accuracy import Score, load_expected, score, summarize
@@ -35,6 +37,8 @@ def _score_pair(expected_path: Path, cfg: Config) -> Score:
     return score(reading, load_expected(expected_path))
 
 
+# OCR over the whole golden set: CPU-bound, slower when xdist workers share the runner.
+@pytest.mark.timeout(180)
 def test_golden_set_passes_the_accuracy_targets() -> None:
     """R-2.9: the committed synthetic set reaches 95 % on QR invoices and 80 % of OCR-only fields."""
     cfg = load_config(EXAMPLE)
