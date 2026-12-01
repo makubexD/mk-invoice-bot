@@ -141,7 +141,7 @@ class _Recorder:
 def _ventas_factory(recorder: _Recorder) -> ModuleFactory:
     """Return the factory of a fake ``ventas`` module whose handler is ``recorder``."""
 
-    def build(erp: ErpConfig, roles: Any) -> Module:
+    def build(erp: ErpConfig, roles: Any, deps: Any) -> Module:
         entry = MenuEntry("ventas", "Ventas")
         return Module("ventas", "ventas", "Ventas", (entry,), "ve_", recorder, Catalog("VE-", {}))
 

@@ -17,7 +17,8 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.texts import Catalog
-from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, ModuleFactory, erp_wiring
+from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -30,7 +31,7 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
     """A handler the wiring tests never call."""
 
 
-def _demo(erp: ErpConfig, roles: Roles) -> Module:
+def _demo(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     return Module("demo", "ventas", "Demo", (MenuEntry("demo", "Demo"),), "de_", _ignore, Catalog("DE-", {}))
 
 
@@ -115,3 +116,46 @@ async def test_enabled_module_loads_database_people_into_the_senders(
 
     assert erp is not None
     assert erp.services.db_senders.resolve("telegram", str(DB_TELEGRAM_ID)) == person.profile_id
+
+
+@pytest.mark.parametrize(
+    "deps", [ModuleDeps(FakeSunat({}, {}), "20999999990"), None], ids=["given", "omitted"]
+)
+async def test_factory_receives_the_callers_deps(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, deps: ModuleDeps | None
+) -> None:
+    """R-K2 a module factory gets the very deps the caller passed, or None when it passes none."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    seen: list[ModuleDeps | None] = []
+
+    def recording(erp: ErpConfig, roles: Roles, received: ModuleDeps | None) -> Module:
+        seen.append(received)
+        return _demo(erp, roles, received)
+
+    kwargs = {} if deps is None else {"deps": deps}
+    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": recording}, **kwargs)
+
+    assert erp is not None
+    assert len(seen) == 1
+    assert seen[0] is deps
+
+
+async def test_factory_rejecting_missing_deps_turns_erp_off_with_an_error(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K17 a factory raising ValueError is logged as an error and every module stays off."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+
+    def needy(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+        if deps is None:
+            raise ValueError("needs deps")
+        return _demo(erp, roles, deps)
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
+        erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": needy})
+
+    assert erp is None
+    assert any(
+        r.levelno == logging.ERROR and "ERP modules rejected" in r.getMessage() for r in caplog.records
+    )
+    assert await _people(db_pool) == {}

@@ -24,11 +24,22 @@ from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.store.db import Pool
+from invoicebot.sunat.port import SunatPort
 
 logger = logging.getLogger(__name__)
 
-#: Builds one module from the ERP config and capture's roles; ``modules.AVAILABLE`` maps names to these.
-type ModuleFactory = Callable[[ErpConfig, Roles], Module]
+
+@dataclass(frozen=True, slots=True)
+class ModuleDeps:
+    """What a module needs from outside the ERP config to be built: the SUNAT port and company RUC."""
+
+    sunat: SunatPort
+    company_ruc: str
+
+
+#: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
+#: none); ``modules.AVAILABLE`` maps names to these.
+type ModuleFactory = Callable[[ErpConfig, Roles, ModuleDeps | None], Module]
 
 _MODULES_OFF = "every ERP module stays off"
 
@@ -42,14 +53,20 @@ class ErpWiring:
 
 
 async def erp_wiring(
-    pool: Pool, config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+    pool: Pool,
+    config_dir: Path,
+    cfg: Config,
+    available: Mapping[str, ModuleFactory],
+    *,
+    deps: ModuleDeps | None = None,
 ) -> ErpWiring | None:
     """Return the front door and services for the enabled modules, or None so capture runs alone.
 
     Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
     and loads the database people into the one ``DbSenders`` the channels share (R-K19).
+    ``deps`` is handed to every module factory.
     """
-    built = erp_registry(config_dir, cfg, available)
+    built = erp_registry(config_dir, cfg, available, deps=deps)
     if built is None:
         return None
     registry, erp = built
@@ -76,13 +93,17 @@ async def erp_wiring(
 
 
 def erp_registry(
-    config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+    config_dir: Path,
+    cfg: Config,
+    available: Mapping[str, ModuleFactory],
+    *,
+    deps: ModuleDeps | None = None,
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry of the enabled modules and their config, or None; no database access.
 
     ERP config never stops capture (R-K17): a missing file, an invalid one, an unknown
-    module name or modules that clash all leave every module off, the last three with an
-    error log.
+    module name, a factory raising ``ValueError`` (such as for missing ``deps``) or modules
+    that clash all leave every module off, all but the first with an error log.
     """
     erp = _load(config_dir)
     if erp is None or not erp.enabled:
@@ -93,7 +114,9 @@ def erp_registry(
         return None
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     try:
-        registry = Registry.build((available[name](erp, roles) for name in erp.enabled), frozenset(COMMANDS))
+        registry = Registry.build(
+            (available[name](erp, roles, deps) for name in erp.enabled), frozenset(COMMANDS)
+        )
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None
