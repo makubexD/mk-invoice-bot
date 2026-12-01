@@ -31,8 +31,8 @@ ASCII_WHITESPACE = b" \t\r\n"
 #: The first amount with 11 integer digits; the typed amount columns are NUMERIC(12, 2).
 AMOUNT_LIMIT = Decimal(10) ** 10
 
-#: A longer numero is kept as the XML wrote it: ``int()`` raises on a few thousand digits.
-MAX_CANONICAL_NUMERO_CHARS = 20
+#: A longer numero is never given to ``int()``, which raises on a few thousand digits.
+MAX_NUMERO_CHARS = 20
 # A UTF-16 LE BOM also starts a UTF-32 LE document; UTF-32 BE needs its own entry.
 REJECTED_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 INVOICE_ROOT = "Invoice"
@@ -274,7 +274,7 @@ def _add_id(fields: dict[str, Field], value: str | None) -> None:
     if separator and serie and numero:
         _add(fields, "serie", serie)
         # A non-digit numero is kept as the XML wrote it, so only a plain number is canonicalized.
-        plain = len(numero) <= MAX_CANONICAL_NUMERO_CHARS and numero.isascii() and numero.isdigit()
+        plain = len(numero) <= MAX_NUMERO_CHARS and numero.isascii() and numero.isdigit()
         value = canonical_numero(numero) if plain else numero
         _add(fields, "numero", value)
 
@@ -331,11 +331,11 @@ def _attribute(element: etree._Element, name: str) -> str | None:
 
 
 def integer(value: str | None) -> int | None:
-    """Return ``value`` as an integer, or ``None`` when it is absent or not a number.
+    """Return ``value`` as an integer, or ``None`` when it is absent, too long or not a number.
 
     Only ASCII digits count: ``int`` accepts underscores and Unicode digits, which would
     make a different numero compare equal (R-5.6).
     """
-    if value is None or not (value.isascii() and value.isdigit()):
+    if value is None or len(value) > MAX_NUMERO_CHARS or not (value.isascii() and value.isdigit()):
         return None
     return int(value)
