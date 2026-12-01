@@ -78,6 +78,16 @@ async def _show_sublist(
     )
 
 
+def _sublist_actions(
+    ctx: CatalogContext, party: parties.Party, new: str, new_title: str, picker: str | None
+) -> list[Button]:
+    """Return "add", and "Editar o quitar" for who may do either when there is a row to pick."""
+    actions = [button(ids.button_id(new, record=party.id), new_title)]
+    if picker and (allowed(ctx.areas, "edit_supplier") or allowed(ctx.areas, "hide")):
+        actions.append(button(ids.button_id(picker, record=party.id), texts_es.EDIT_OR_REMOVE))
+    return actions
+
+
 # --- Contacts ----------------------------------------------------------------------------
 
 
@@ -91,9 +101,8 @@ async def _contacts(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 async def show_contacts(ctx: CatalogContext, party: parties.Party) -> None:
     """Show a supplier's contacts and what can be done with them."""
     lines = [contact_line(contact) for contact in await parties.contacts(ctx.conn, party.id)]
-    actions = [button(ids.button_id("newcontact", record=party.id), texts_es.ADD_CONTACT)]
-    if lines and (allowed(ctx.areas, "edit_supplier") or allowed(ctx.areas, "hide")):
-        actions.append(button(ids.button_id("conlist", record=party.id), texts_es.EDIT_OR_REMOVE))
+    picker = "conlist" if lines else None
+    actions = _sublist_actions(ctx, party, "newcontact", texts_es.ADD_CONTACT, picker)
     await _show_sublist(ctx, party, "CA-130", lines or [texts_es.PIECES["no_contacts"]], actions)
 
 
@@ -197,16 +206,18 @@ async def _save_edit(
 async def _branches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await pressed_supplier(ctx, msg, arg)
     if party is not None:
-        await _show_branches(ctx, party)
+        await show_branches(ctx, party)
 
 
-async def _show_branches(ctx: CatalogContext, party: parties.Party) -> None:
-    lines = [_branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
-    add = button(ids.button_id("newbranch", record=party.id), texts_es.ADD_BRANCH)
-    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], [add])
+async def show_branches(ctx: CatalogContext, party: parties.Party) -> None:
+    """Show a supplier's branches and what can be done with them."""
+    lines = [branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
+    actions = _sublist_actions(ctx, party, "newbranch", texts_es.ADD_BRANCH, "brlist" if lines else None)
+    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], actions)
 
 
-def _branch_line(branch: parties.Branch) -> str:
+def branch_line(branch: parties.Branch) -> str:
+    """Return a branch's title with its services."""
     parts = (branch_title(branch), ", ".join(branch.services))
     return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
 
@@ -223,11 +234,11 @@ async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     asked = await question_at(ctx, msg, "br_name")
     if asked is None:
         return
-    party, _ = asked
+    party, draft = asked
     if not 1 <= len(text) <= _NAME_MAX:
-        await ask(ctx, "br_name", "CA-138", party)
+        await ask(ctx, "br_name", "CA-138", party, draft)
         return
-    await ask(ctx, "br_address", "CA-139", party, {"name": text})
+    await ask(ctx, "br_address", "CA-139", party, {**draft, "name": text})
 
 
 @step("br_address", "add_branch")
@@ -240,7 +251,8 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
         await ask(ctx, "br_address", "CA-139", party, draft)
         return
     address = None if text.lower() == texts_es.NO_ANSWER else text
-    await _ask_services(ctx, party, {**draft, "address": address, "services": []})
+    # An edit starts with the branch's services marked; a new one with none.
+    await _ask_services(ctx, party, {"services": [], **draft, "address": address})
 
 
 async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
@@ -279,14 +291,16 @@ async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str,
     try:
         company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc)
     except SunatPortError:
-        await show(ctx, "CA-142", record=party.short_name)
-        await _save_branch(ctx, party, draft, anexo=None)
+        # An edit keeps its anexo: not reading the list says nothing about it.
+        kept = draft.get("anexo")
+        await show(ctx, "CA-142" if kept is None else "CA-218", record=party.short_name)
+        await _save_branch(ctx, party, draft, anexo=kept)
         return
     # The code goes into a button id, so one that isn't digits (SUNAT's data) is left out.
     usable = [e for e in company.establishments if e.codigo.isascii() and e.codigo.isdigit()]
     offered = usable[:_ANEXO_ROWS]
     if not offered:
-        await _save_branch(ctx, party, draft, anexo=None)
+        await _save_branch(ctx, party, draft, anexo=draft.get("anexo"))
         return
     await _show_anexos(ctx, party, {**draft, "anexos": [[e.codigo, e.direccion] for e in offered]})
 
@@ -328,6 +342,20 @@ async def _save_branch(
     ctx: CatalogContext, party: parties.Party, draft: dict[str, Any], *, anexo: str | None
 ) -> None:
     branch = parties.NewBranch(draft["name"], draft["address"], draft["services"], anexo)
-    await parties.add_branch(ctx.conn, party.id, branch, actor=ctx.person, now=ctx.now)
-    await show(ctx, "CA-143", record=party.short_name, name=branch.name)
-    await _show_branches(ctx, party)
+    if "branch_id" in draft:
+        await _save_branch_edit(ctx, party, draft["branch_id"], branch)
+    else:
+        await parties.add_branch(ctx.conn, party.id, branch, actor=ctx.person, now=ctx.now)
+        await show(ctx, "CA-143", record=party.short_name, name=branch.name)
+    await show_branches(ctx, party)
+
+
+async def _save_branch_edit(
+    ctx: CatalogContext, party: parties.Party, branch_id: int, branch: parties.NewBranch
+) -> None:
+    """Store an edited branch, unless it was removed while its questions were asked."""
+    require(ctx.areas, "edit_supplier")
+    if all(stored.id != branch_id for stored in await parties.branches(ctx.conn, party.id)):
+        return
+    await parties.update_branch(ctx.conn, party.id, branch_id, branch, actor=ctx.person, now=ctx.now)
+    await show(ctx, "CA-121", record=party.short_name)

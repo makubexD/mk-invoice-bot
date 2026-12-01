@@ -282,3 +282,105 @@ async def test_a_contact_removed_meanwhile_shows_the_list(chat: CatalogChat, db_
     assert _rules(edited) == ["CA-130"]
     assert _rules(pressed) == ["CA-130"]
     assert await _contacts(db_pool, party_id) == []
+
+
+async def _with_branch(pool: Pool, anexo: str | None = "0002") -> tuple[int, int]:
+    party_id = await _supplier(pool)
+    async with pool.connection() as conn:
+        new = parties.NewBranch("Norte", "AV. EJEMPLO 1", ["Paletizado"], anexo)
+        branch = await parties.add_branch(conn, party_id, new, actor=OWNER, now=NOW)
+    return party_id, branch.id
+
+
+async def _edit_to_services(chat: CatalogChat, party_id: int, branch_id: int) -> Replies:
+    await chat.press(f"cat_bredit_{party_id}_{branch_id}")
+    await chat.send("Sur")
+    return await chat.send("no")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_branch_is_edited_in_place_and_may_lose_its_anexo(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "Editar" starts with the services marked, updates the row and may leave it without anexo."""
+    party_id, branch_id = await _with_branch(db_pool)
+    [listed] = await chat.press(f"cat_branches_{party_id}")
+    [choose] = await chat.press(f"cat_brlist_{party_id}")
+    [one] = await chat.press(f"cat_brone_{party_id}_{branch_id}")
+    [services] = await _edit_to_services(chat, party_id, branch_id)
+    await chat.press("cat_brsvc_done")
+
+    saved = await chat.press("cat_branexo_none")
+
+    assert [b.title for b in listed.buttons] == ["Agregar sede", "Editar o quitar", "Volver"]
+    assert choose.rule_id == "CA-215"
+    assert [b.title for b in one.buttons] == ["Editar", "Quitar", "Volver"]
+    assert [b.title for b in services.buttons if "Paletizado" in b.title] != ["Paletizado"]
+    assert _rules(saved) == ["CA-121", "CA-137"]
+    [branch] = await _branches(db_pool, party_id)
+    assert (branch.id, branch.name, branch.address) == (branch_id, "Sur", None)
+    assert (branch.services, branch.anexo_code) == (("Paletizado",), None)
+    assert await _audit_rows(db_pool, "branch_edited") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_edit_keeps_the_anexo_when_the_list_cannot_be_read(
+    chat: CatalogChat, db_pool: Pool, sunat: FakeSunat
+) -> None:
+    """R-C9: with SUNAT down an edit keeps the stored anexo instead of erasing it."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await _edit_to_services(chat, party_id, branch_id)
+    sunat.fail(COMPANY_RUC, SunatUnavailable(None))
+
+    saved = await chat.press("cat_brsvc_done")
+
+    assert _rules(saved) == ["CA-218", "CA-121", "CA-137"]
+    [branch] = await _branches(db_pool, party_id)
+    assert (branch.name, branch.anexo_code) == ("Sur", "0002")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_branch_is_removed_only_after_the_confirmation(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "Quitar" asks first; "Cancelar" keeps the branch and the second "Quitar" removes it."""
+    party_id, branch_id = await _with_branch(db_pool)
+    [asked] = await chat.press(f"cat_brdel_{party_id}_{branch_id}")
+    await chat.press(f"cat_branches_{party_id}")
+    still_there = await _branches(db_pool, party_id)
+    await chat.press(f"cat_brdel_{party_id}_{branch_id}")
+
+    removed = await chat.press(f"cat_bryes_{party_id}_{branch_id}")
+
+    assert asked.rule_id == "CA-216"
+    assert [b.title for b in asked.buttons] == ["Quitar", "Cancelar"]
+    assert len(still_there) == 1
+    assert _rules(removed) == ["CA-217", "CA-137"]
+    assert await _branches(db_pool, party_id) == []
+    assert await _audit_rows(db_pool, "branch_removed") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_branch_confirmation_asks_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: a "Quitar" kept from an earlier question removes nothing."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await chat.press(f"cat_brdel_{party_id}_{branch_id}")
+    await chat.press(f"cat_newbranch_{party_id}")
+
+    again = await chat.press(f"cat_bryes_{party_id}_{branch_id}")
+
+    assert _rules(again) == ["CA-216"]
+    assert len(await _branches(db_pool, party_id)) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_branch_removed_meanwhile_shows_the_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: a button, or the last answer of an edit, for a branch already removed is no error."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await _edit_to_services(chat, party_id, branch_id)
+    await chat.press("cat_brsvc_done")
+    async with db_pool.connection() as conn:
+        await parties.hide_branch(conn, party_id, branch_id, actor=OWNER, now=NOW)
+
+    edited = await chat.press("cat_branexo_none")
+    pressed = await chat.press(f"cat_brone_{party_id}_{branch_id}")
+
+    assert _rules(edited) == ["CA-137"]
+    assert _rules(pressed) == ["CA-137"]
+    assert await _branches(db_pool, party_id) == []

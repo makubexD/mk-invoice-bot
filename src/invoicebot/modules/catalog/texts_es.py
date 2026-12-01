@@ -342,5 +342,11 @@ CATALOG = Catalog(
         "CA-212": "{line}",
         "CA-213": "¿Quito a {name}? Desde el chat no se puede recuperar; habría que agregarlo de nuevo.",
         "CA-214": "Quité a {name}.",
+        "CA-215": "¿Qué sede quieres editar o quitar?",
+        "CA-216": (
+            "¿Quito la sede {name}? Desde el chat no se puede recuperar; habría que agregarla de nuevo."
+        ),
+        "CA-217": "Quité la sede {name}.",
+        "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
     },
 )

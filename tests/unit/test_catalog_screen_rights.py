@@ -29,6 +29,10 @@ EXPECTED = [
     *_each("view_suppliers", screen="conlist conone"),
     *_each("edit_supplier", screen="conedit"),
     *_each("hide", screen="condel conyes", step="con_confirm"),
+    # screens_branch_edit
+    *_each("view_suppliers", screen="brlist brone"),
+    *_each("edit_supplier", screen="bredit"),
+    *_each("hide", screen="brdel bryes", step="br_confirm"),
     # screens_suppliers
     *_each(
         "add_supplier",

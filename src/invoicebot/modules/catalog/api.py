@@ -20,6 +20,9 @@ from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import adding, ids, parties, prices, products
 from invoicebot.modules.catalog import (
+    screens_branch_edit as _screens_branch_edit,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
     screens_categories as _screens_categories,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import (
