@@ -27,9 +27,12 @@ from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import AREA_TITLES, AREAS, BUSINESS_AREAS, ModuleContext, area_list
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.catalog import api as catalog_api
 
 #: Button ids; each starts with the module's prefix.
 PREFIX = "ad_"
+#: The menu's id: no screen or pick claims it, so a press falls through to the menu.
+MENU_BUTTON = f"{PREFIX}menu"
 PEOPLE_BUTTON = f"{PREFIX}people"
 PERMISSIONS_BUTTON = f"{PREFIX}perms"
 MORE_BUTTON = f"{PREFIX}more"
@@ -128,12 +131,15 @@ class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
     ``bot_username`` is the bot's Telegram username for invite links, or None when invites go
-    by WhatsApp only (E-D012).
+    by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3).
     """
 
-    def __init__(self, roles: Roles, bot_username: str | None = None) -> None:
+    def __init__(
+        self, roles: Roles, bot_username: str | None = None, *, catalog_enabled: bool = False
+    ) -> None:
         self._roles = roles
         self._bot_username = bot_username
+        self._catalog_enabled = catalog_enabled
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -143,18 +149,18 @@ class AdminHandler:
             INVITE_BUTTON: _ask_name,
             DONE_BUTTON: self._areas_done,
             TELEGRAM_BUTTON: self._invite_by_telegram,
-            WHATSAPP_BUTTON: _ask_number,
+            WHATSAPP_BUTTON: partial(_ask_number, menu=self._menu),
             COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
             HOLDER_MORE_BUTTON: self._next_holder_page,
-            CONFIRM_BUTTON: _start_cover,
+            CONFIRM_BUTTON: partial(_start_cover, menu=self._menu),
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
-            (CHOOSE_PREFIX, _choose_area),
+            (CHOOSE_PREFIX, partial(_choose_area, menu=self._menu)),
             (COVERED_PREFIX, self._pick_covered),
             (HOLDER_PREFIX, self._pick_holder),
             (END_PREFIX, self._end),
@@ -174,7 +180,15 @@ class AdminHandler:
             if button.startswith(prefix):
                 await picked(ctx, button.removeprefix(prefix))
                 return
-        await _menu(ctx)
+        await self._menu(ctx)
+
+    async def _menu(self, ctx: ModuleContext) -> None:
+        """Show the admin menu and keep the person in the area (AD-001)."""
+        await ctx.set_focus(MENU_STEP, {})
+        catalog = catalog_api.open_catalog(ctx.areas) if self._catalog_enabled else None
+        *screens, leave = _MENU_BUTTONS
+        buttons = _MENU_BUTTONS if catalog is None else (*screens, catalog, leave)
+        await ctx.reply("AD-001", buttons=buttons)
 
     async def _typed(self, ctx: ModuleContext, text: str) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""
@@ -182,17 +196,17 @@ class AdminHandler:
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step == INVITE_NUMBER_STEP:
-            await _take_number(ctx, text)
+            await _take_number(ctx, text, menu=self._menu)
         elif step == DATE_STEP:
-            await _take_date(ctx, text)
+            await _take_date(ctx, text, menu=self._menu)
         else:
-            await _menu(ctx)
+            await self._menu(ctx)
 
     async def _areas_done(self, ctx: ModuleContext) -> None:
         """Ask the channel once at least one area is chosen (AD-010, AD-011)."""
         state = _step_state(ctx, INVITE_AREAS_STEP)
         if state is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         if not state["areas"]:
             await ctx.reply("AD-010", buttons=_area_choices(state["areas"]))
@@ -207,7 +221,7 @@ class AdminHandler:
         """Store a one-use invite and send the admin its link; only the hash is kept (AD-012, E-D012)."""
         state = _step_state(ctx, INVITE_CHANNEL_STEP)
         if state is None or self._bot_username is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         code = new_invite_code()
         invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
@@ -245,7 +259,7 @@ class AdminHandler:
         area, _sep, tag = rest.rpartition("_")
         person = await _person_by_tag(ctx, tag)
         if person is None or area not in AREAS:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         if not giving and not may_revoke(self._roles.of(person.profile_id), area):
@@ -298,7 +312,7 @@ class AdminHandler:
     async def _pick_covered(self, ctx: ModuleContext, tag: str) -> None:
         """Take the person whose work is left in charge and ask who holds it (AD-020, AD-024)."""
         if _step_state(ctx, COVERED_STEP) is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         person = await _person_by_tag(ctx, tag)
         if person is None:
@@ -319,7 +333,7 @@ class AdminHandler:
     async def _next_holder_page(self, ctx: ModuleContext) -> None:
         state = _step_state(ctx, HOLDER_STEP)
         if state is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         await self._holder_page(ctx, state, state["page"] + 1)
 
@@ -335,7 +349,7 @@ class AdminHandler:
         """Take the person who holds the cover and ask until when (AD-021)."""
         state = _step_state(ctx, HOLDER_STEP)
         if state is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         holder = next(
             (p for p in await self._holders(ctx, state["covered"]) if tag_of(p.profile_id) == tag), None
@@ -352,7 +366,7 @@ class AdminHandler:
         """End the holder's one cover, or ask which when they hold several (AD-019)."""
         holder = await _person_by_tag(ctx, tag)
         if holder is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         covers = await store.covers_of(ctx.conn, holder.profile_id, ctx.now)
         if len(covers) == 1:
@@ -378,7 +392,7 @@ class AdminHandler:
         covers = [] if holder is None else await store.covers_of(ctx.conn, holder.profile_id, ctx.now)
         cover = next((c for c in covers if tag_of(c.covered) == covered_tag), None)
         if holder is None or cover is None:
-            await _menu(ctx)
+            await self._menu(ctx)
             return
         await _end_cover(ctx, holder, cover.covered)
 
@@ -486,11 +500,11 @@ async def _permissions(ctx: ModuleContext) -> None:
     await ctx.reply("AD-018", buttons=_PERMISSIONS_BUTTONS)
 
 
-async def _take_date(ctx: ModuleContext, text: str) -> None:
+async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     """Take the cover's last day and ask to confirm (AD-023); a bad date is asked again (AD-022)."""
     state = _step_state(ctx, DATE_STEP)
     if state is None:
-        await _menu(ctx)
+        await menu(ctx)
         return
     chosen = cover_date(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if chosen is None:
@@ -507,11 +521,11 @@ async def _take_date(ctx: ModuleContext, text: str) -> None:
     )
 
 
-async def _start_cover(ctx: ModuleContext) -> None:
+async def _start_cover(ctx: ModuleContext, *, menu: _Screen) -> None:
     """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013)."""
     state = _step_state(ctx, CONFIRM_STEP)
     if state is None:
-        await _menu(ctx)
+        await menu(ctx)
         return
     chosen = date.fromisoformat(state["date"])
     ends_at = cover_end(chosen, ctx.timezone)
@@ -575,11 +589,11 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
     await ctx.reply("AD-009", buttons=_area_choices([]), name=name)
 
 
-async def _choose_area(ctx: ModuleContext, area: str) -> None:
+async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
     """Toggle one business area of the invite and show the choices again (AD-009)."""
     state = _step_state(ctx, INVITE_AREAS_STEP)
     if state is None or area not in BUSINESS_AREAS:
-        await _menu(ctx)
+        await menu(ctx)
         return
     chosen = set(state["areas"]) ^ {area}
     state = {**state, "areas": [a for a in BUSINESS_AREAS if a in chosen]}
@@ -587,21 +601,21 @@ async def _choose_area(ctx: ModuleContext, area: str) -> None:
     await ctx.reply("AD-009", buttons=_area_choices(state["areas"]), name=state["name"])
 
 
-async def _ask_number(ctx: ModuleContext) -> None:
+async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
     """Ask the WhatsApp number of the person being invited (AD-013)."""
     state = _step_state(ctx, INVITE_CHANNEL_STEP)
     if state is None:
-        await _menu(ctx)
+        await menu(ctx)
         return
     await ctx.set_focus(INVITE_NUMBER_STEP, state)
     await ctx.reply("AD-013", name=state["name"])
 
 
-async def _take_number(ctx: ModuleContext, text: str) -> None:
+async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     """Add the person with a free, valid number at once (AD-016, E-D010); else say why (AD-014, AD-015)."""
     state = _step_state(ctx, INVITE_NUMBER_STEP)
     if state is None:
-        await _menu(ctx)
+        await menu(ctx)
         return
     number = normalize_whatsapp(text)
     if number is None:
@@ -625,12 +639,6 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
     await ctx.audit("person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"})
     await ctx.close_focus()
     await ctx.reply("AD-016", name=person.display_name, number=number)
-
-
-async def _menu(ctx: ModuleContext) -> None:
-    """Show the admin menu and keep the person in the area (AD-001)."""
-    await ctx.set_focus(MENU_STEP, {})
-    await ctx.reply("AD-001", buttons=_MENU_BUTTONS)
 
 
 async def _exit(ctx: ModuleContext) -> None:

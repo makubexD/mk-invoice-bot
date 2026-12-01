@@ -305,6 +305,8 @@ source_modules =
     invoicebot.modules.admin
 forbidden_modules =
     invoicebot.modules.catalog
+ignore_imports =
+    invoicebot.modules.admin.** -> invoicebot.modules.catalog.api
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)

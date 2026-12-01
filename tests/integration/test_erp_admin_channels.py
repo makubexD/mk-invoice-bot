@@ -20,6 +20,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from invoicebot.api.intake_route import IntakeDeps, persist
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.channels.fake import FakeChannel
@@ -29,8 +30,9 @@ from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel.store import sync_config_people
-from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
@@ -197,15 +199,24 @@ class _Chats:
 
 @pytest_asyncio.fixture(loop_scope="session")
 async def chats(
-    channel: Channel, db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+    channel: Channel,
+    catalog_enabled: bool,
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
 ) -> AsyncIterator[_Chats]:
-    """Build the front door with ``enabled: [admin]`` over clean kernel tables."""
+    """Build the front door over clean kernel tables, with admin and, if asked, the catalog enabled."""
     async with db_pool.connection() as conn:
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
-    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE)
+    enabled, factories = "admin", AVAILABLE
+    if catalog_enabled:
+        # The catalog joins AVAILABLE in a later step of its plan.
+        enabled, factories = "admin, catalog", {**AVAILABLE, "catalog": catalog_api.build}
+    (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
+    erp = await erp_wiring(
+        db_pool, tmp_path, cfg, factories, deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC)
+    )
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
@@ -223,13 +234,39 @@ def channel(request: pytest.FixtureRequest) -> Channel:
     return value
 
 
+@pytest.fixture
+def catalog_enabled() -> bool:
+    """Leave the catalog off; a test turns it on by parametrizing this name."""
+    return False
+
+
 async def test_admin_command_shows_the_menu(chats: _Chats) -> None:
     """R-K18: /admin from the owner replies AD-001 with three buttons and an Admin heading."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert len(reply.buttons) == 3
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Salir"]
     assert reply.text.startswith("Admin")
+
+
+@pytest.mark.parametrize("catalog_enabled", [True])
+async def test_menu_with_the_catalog_has_its_row(chats: _Chats) -> None:
+    """R-C3, R-K16: with the catalog enabled AD-001 has four rows, the third opening the catalog."""
+    reply = await chats.send(OWNER, text="/admin")
+
+    assert reply.rule_id == "AD-001"
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Catálogo", "Salir"]
+    assert reply.buttons[2].id == "cat_open"
+
+
+@pytest.mark.parametrize("catalog_enabled", [True])
+async def test_catalogo_opens_the_catalog_home(chats: _Chats) -> None:
+    """R-C3: pressing "Catálogo" in the admin menu replies CA-001."""
+    menu = await chats.send(OWNER, text="/admin")
+
+    reply = await chats.press(OWNER, menu, "Catálogo")
+
+    assert reply.rule_id == "CA-001"
 
 
 async def test_personas_lists_both_people(chats: _Chats) -> None:

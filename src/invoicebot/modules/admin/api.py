@@ -11,13 +11,13 @@ NAME = "admin"
 
 
 def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
-    """Return the admin module; it reads only ``telegram_bot_username`` from ``erp.yaml``."""
+    """Return the admin module; from ``erp.yaml`` it reads ``telegram_bot_username`` and ``enabled``."""
     return Module(
         name=NAME,
         area=NAME,
         title=AREA_TITLES[NAME],
         commands=(MenuEntry(NAME, texts.MENU_TITLE),),
         button_prefix=PREFIX,
-        handle=AdminHandler(roles, erp.telegram_bot_username),
+        handle=AdminHandler(roles, erp.telegram_bot_username, catalog_enabled="catalog" in erp.enabled),
         catalog=texts.ADMIN_CATALOG,
     )
