@@ -30,7 +30,7 @@ from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import Module, ModuleContext
-from invoicebot.kernel.wiring import ModuleFactory, erp_wiring
+from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import api as admin
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -162,13 +162,13 @@ def _config(person: _Person) -> Config:
     )
 
 
-def _raising_admin(erp: ErpConfig, roles: Roles) -> Module:
+def _raising_admin(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Build the admin module with a handler that always fails."""
 
     async def broken(ctx: ModuleContext, msg: Any) -> None:
         raise RuntimeError("synthetic module failure")
 
-    return replace(admin.build(erp, roles), handle=broken)
+    return replace(admin.build(erp, roles, deps), handle=broken)
 
 
 async def _bot_api(request: httpx.Request) -> httpx.Response:

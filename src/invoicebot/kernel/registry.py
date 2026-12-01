@@ -3,9 +3,10 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
@@ -35,6 +36,7 @@ def area_list(areas: frozenset[str] | Sequence[str]) -> str:
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
+_TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 
 @dataclass(frozen=True)
@@ -76,8 +78,10 @@ class ModuleContext(Protocol):
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
 
-    async def notify(self, profile_id: str, text_id: str, **values: object) -> None:
-        """Queue the catalog text with the area heading to ``profile_id`` on their channel."""
+    async def notify(
+        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
 
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
@@ -85,8 +89,10 @@ class ModuleContext(Protocol):
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
 
-    async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
-        """Queue the catalog text with its area heading and ``rule_id=text_id``."""
+    async def reply(
+        self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
+    ) -> None:
+        """Queue the catalog text with its area (and ``record``) heading and ``rule_id=text_id``."""
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus on this module."""
@@ -104,9 +110,45 @@ class Handler(Protocol):
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None: ...
 
 
+class TaskContext(Protocol):
+    """What the kernel hands a module's daily task (R-C21).
+
+    Every write goes through a connection from ``transaction()``; ``notify`` queues in the
+    caller's ``conn`` and never commits, so a message exists only if its transaction does.
+    """
+
+    owner: str
+
+    def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
+        """Open a connection in a transaction that commits when the ``with`` body ends without error."""
+
+    def now(self) -> datetime:
+        """The current time, aware."""
+
+    async def notify(
+        self,
+        conn: AsyncConnection[Any],
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        **values: object,
+    ) -> None:
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+
+
+@dataclass(frozen=True)
+class ModuleTask:
+    """A module's task that runs once per local date after ``at`` in the owner's time zone."""
+
+    key: str
+    at: time
+    run: Callable[[TaskContext], Awaitable[None]]
+
+
 @dataclass(frozen=True)
 class Module:
-    """An ERP module as the kernel sees it: identity, area, Menú commands, button prefix, handler, texts."""
+    """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
     name: str
     area: str
@@ -115,6 +157,7 @@ class Module:
     button_prefix: str
     handle: Handler
     catalog: Catalog
+    daily: tuple[ModuleTask, ...] = ()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:
@@ -152,6 +195,17 @@ def _check_commands(modules: Iterable[Module], bot_commands: frozenset[str]) -> 
             seen.add(entry.name)
 
 
+def _check_tasks(modules: Iterable[Module]) -> None:
+    for module in modules:
+        keys: set[str] = set()
+        for task in module.daily:
+            if not _TASK_KEY.fullmatch(task.key):
+                raise ValueError(f"task key {task.key!r} of {module.name} must match [a-z_]{{1,30}}")
+            if task.key in keys:
+                raise ValueError(f"duplicate task key {task.key!r} ({module.name})")
+            keys.add(task.key)
+
+
 def command_word(text: str) -> str | None:
     """Return the first word of ``text``, lower-cased, minus a leading ``/`` and ``@bot``; None if empty."""
     words = text.split(maxsplit=1)
@@ -176,6 +230,7 @@ class Registry:
         _check_identity(built)
         _check_prefixes(built)
         _check_commands(built, bot_commands)
+        _check_tasks(built)
         return cls(built, bot_commands)
 
     def by_name(self, name: str) -> Module:

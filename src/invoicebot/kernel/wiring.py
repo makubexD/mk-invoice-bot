@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 import yaml
@@ -15,41 +15,61 @@ from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
+from invoicebot.kernel.daily import module_daily_tasks
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
+from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.store.db import Pool
+from invoicebot.sunat.port import SunatPort
 
 logger = logging.getLogger(__name__)
 
-#: Builds one module from the ERP config and capture's roles; ``modules.AVAILABLE`` maps names to these.
-type ModuleFactory = Callable[[ErpConfig, Roles], Module]
+
+@dataclass(frozen=True, slots=True)
+class ModuleDeps:
+    """What a module needs from outside the ERP config to be built: the SUNAT port and company RUC."""
+
+    sunat: SunatPort
+    company_ruc: str
+
+
+#: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
+#: none); ``modules.AVAILABLE`` maps names to these.
+type ModuleFactory = Callable[[ErpConfig, Roles, ModuleDeps | None], Module]
 
 _MODULES_OFF = "every ERP module stays off"
 
 
 @dataclass(frozen=True, slots=True)
 class ErpWiring:
-    """The front door and the kernel services it shares with the channel builders (R-K19)."""
+    """The front door, the services shared with the channel builders (R-K19) and the modules' daily tasks."""
 
     front_door: FrontDoor
     services: KernelServices
+    daily_tasks: tuple[DailyTask, ...] = ()
 
 
 async def erp_wiring(
-    pool: Pool, config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+    pool: Pool,
+    config_dir: Path,
+    cfg: Config,
+    available: Mapping[str, ModuleFactory],
+    *,
+    deps: ModuleDeps | None = None,
 ) -> ErpWiring | None:
     """Return the front door and services for the enabled modules, or None so capture runs alone.
 
     Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
     and loads the database people into the one ``DbSenders`` the channels share (R-K19).
+    ``deps`` is handed to every module factory.
     """
-    built = erp_registry(config_dir, cfg, available)
+    built = erp_registry(config_dir, cfg, available, deps=deps)
     if built is None:
         return None
     registry, erp = built
@@ -73,7 +93,10 @@ async def erp_wiring(
         MenuSlot(),
     )
     front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
-    return ErpWiring(front_door, services)
+    daily_tasks = module_daily_tasks(
+        registry, pool, services, texts, cfg.owner.profile, lambda: datetime.now(UTC)
+    )
+    return ErpWiring(front_door, services, daily_tasks)
 
 
 def _log_shadowed_people(cfg: Config, people: Iterable[DbPerson]) -> None:
@@ -97,13 +120,17 @@ def _log_shadowed_people(cfg: Config, people: Iterable[DbPerson]) -> None:
 
 
 def erp_registry(
-    config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+    config_dir: Path,
+    cfg: Config,
+    available: Mapping[str, ModuleFactory],
+    *,
+    deps: ModuleDeps | None = None,
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry of the enabled modules and their config, or None; no database access.
 
     ERP config never stops capture (R-K17): a missing file, an invalid one, an unknown
-    module name or modules that clash all leave every module off, the last three with an
-    error log.
+    module name, a factory raising ``ValueError`` (such as for missing ``deps``) or modules
+    that clash all leave every module off, all but the first with an error log.
     """
     erp = _load(config_dir)
     if erp is None or not erp.enabled:
@@ -114,7 +141,9 @@ def erp_registry(
         return None
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     try:
-        registry = Registry.build((available[name](erp, roles) for name in erp.enabled), frozenset(COMMANDS))
+        registry = Registry.build(
+            (available[name](erp, roles, deps) for name in erp.enabled), frozenset(COMMANDS)
+        )
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None

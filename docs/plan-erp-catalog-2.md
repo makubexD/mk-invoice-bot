@@ -26,6 +26,11 @@ The capture session may still be changing these files. Read them, never edit the
 
 Fixtures: the synthetic RUCs of part 1's table and `catalog_fake_sunat()` from `tests/integration/catalog_db.py`.
 
+As part 1 shipped: `api.create_product(conn, areas, ProductRequest(...), matching=Matching(...), actor, now)` and
+`api.add_price(conn, areas, PriceRequest(...), actor, now)`; both raise `ValueError` for a party that is not a
+supplier. `doubts.answer` returns False, writing nothing, for a doubt already closed. `search` folds in SQL
+(`catalog_fold`) and looks for the first 8 different words.
+
 Channel limits (R-K16, R-C4, R-C22), for every screen below: up to 3 options are buttons, more are a list of at most
 10 rows; a button or row title is at most 20 characters, cut by `row_title` with "…"; a text with buttons is at most
 1024 characters. A list of records shows at most 9 rows plus "Más"; when the screen also has action rows, the records
@@ -550,7 +555,8 @@ A8 steps 2–3 (the review only; the load's report CA-030 is E3b), R-C15. Admin 
    product's oldest alias `raw`; `{a_source}` is `{label}, {month(alias.created_at)}` with `label` `escrito`, `carga
    inicial`, `factura`, `cotización` or `nombre anterior` *(derived: aliases carry no reference, so the mock-up's
    "factura E001-31" cannot be shown)*.
-2. "Sí, unir" → the product with more prices is kept (the lower id on a tie) → `merge_products` and `answer(merged)`
+2. "Sí, unir" → the product with more prices is kept (the lower id on a tie) → `answer(merged)` first, then
+   `merge_products` (the merge closes the pair, and a closed doubt's `answer` returns False with no audit row)
    → CA-021 and the next doubt in the same reply. "Son distintos" → `answer(distinct)` → the next doubt. "Saltar" →
    added to `skipped` → the next doubt. "Más tarde" → CA-022 `Respondiste {done} de {total}. Las otras {left} siguen
    como productos aparte y están en Catálogo → Revisar dudas.` and the home. When none is left: `left > 0` (skipped

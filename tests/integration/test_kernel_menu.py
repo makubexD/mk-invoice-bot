@@ -39,7 +39,7 @@ def _registry() -> Registry:
     ventas = Module(
         "ventas", "ventas", "Ventas", (MenuEntry("ventas", "Ventas"),), "ve_", _ignore, Catalog("VE-", {})
     )
-    admin = build_admin(ErpConfig(), Roles("o", frozenset()))
+    admin = build_admin(ErpConfig(), Roles("o", frozenset()), None)
     return Registry.build([ventas, admin], frozenset())
 
 

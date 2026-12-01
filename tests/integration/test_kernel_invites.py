@@ -61,7 +61,7 @@ REGISTRY = Registry.build(
 def _production_registry() -> Registry:
     """The modules the bot ships today, as ``modules.AVAILABLE`` builds them."""
     erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles(CREATOR, frozenset())
-    return Registry.build((build(erp, roles) for build in AVAILABLE.values()), frozenset(COMMANDS))
+    return Registry.build((build(erp, roles, None) for build in AVAILABLE.values()), frozenset(COMMANDS))
 
 
 def _services() -> KernelServices:

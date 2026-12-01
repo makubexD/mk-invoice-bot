@@ -75,9 +75,13 @@ Shapes several steps share. They are defined in the step named, and later steps 
 - In `modules/catalog/suppliers.py`, Step 14: `SupplierFacts(ruc, legal_name, estado, condicion, address: str | None,
   source: Literal["port", "padron"])` and the lookup outcomes `Invalid(reason)`, `Existing(party)`, `Unknown()`,
   `Found(facts)`, `NoAnswer()`.
-- In `modules/catalog/api.py`, Step 15: `Hit(kind: Literal["supplier", "customer", "product", "category"], id: int,
-  title: str, detail: str)` and `PriceLine(party_id, supplier, amount: Decimal, currency, unit, priced_on, source,
-  source_ref)`.
+- In `modules/catalog/search.py`, Step 15 (re-exported by `api.py`, which imports it):
+  `Hit(kind: Literal["supplier", "customer", "product", "category"], id: int, title: str, detail: str)`.
+- In `modules/catalog/api.py`, Step 15: `PriceLine(party_id, supplier, amount: Decimal, currency, unit, priced_on,
+  source, source_ref)` and, for lint's 6-argument cap, `ProductRequest(name, category_id, purchase_unit, export_unit,
+  factor, source, party_id)`, `Matching(settings: CatalogSettings, dictionary: Dictionary)` and
+  `PriceRequest(product_id, party_id, amount: Decimal, currency, priced_on, source, source_ref, includes_igv=False,
+  corrects_id=None)`.
 
 Every store function is async, takes `conn` and never commits. Every write takes `actor` and `now` and writes its
 audit row through `audit_change` in the same transaction (R-C19), so the screens and `catalog.api` cannot forget it.
@@ -385,10 +389,11 @@ Files: `src/invoicebot/modules/catalog/match.py` (new), `tests/unit/test_catalog
    - `"Chocolate Sublime Blanco 30 g x24"` → `new`, doubts `[(P6, 0.8814, "similar")]`, and
      `"PANETON D'ONOFRIO 900GR CJ X 6"` → `new`, doubts `[(P5, 0.7805, "similar")]` (the mock-up shows this pair as a
      doubt; a word added to one side never merges silently);
-   - `"X 6"` → `new`, no doubts (P2, P3 and P5 would score 1.0 on `X6` alone);
+   - `"X 6"` → `Match("new", None, 0.0, ())`, compared whole: no brand-item words, so rule 1 applies and nothing
+     is scored (P1–P7 score at most 0.2222 on `X6`);
    - settings `alias_threshold=0.95, doubt_threshold=0.9` (Step 6 refuses a doubt threshold equal to the alias
      one) → `"Galleta Casino Fresa 43 g x6"` → `new`, no doubts; the same settings →
-     `"Chocolate Sublime Blanco 30 g x24"` → still `[(P6, 0.8814, "similar")]` (rule 4 ignores the threshold);
+     `"Chocolate Sublime Blanco 30 g x24"` → `new`, no doubts (0.8814 is below the doubt band, rule 4);
    - settings `alias_threshold=0.99, doubt_threshold=0.7` → `"Aceite Primor Clásico 1 L x12"` still a doubt at 0.84;
    - P3 with a second alias `"GALLETA CASINO FRESA 43GR X6"` → `"Galleta Casino Fresa 43 g x6"` → `exact`, P3;
    - P8 a copy of P4's text as a second product → `"Aceite Primor Clásico 1 L x12"` → doubts `[(P4, 0.84, …), (P8,
@@ -404,9 +409,12 @@ Files: `src/invoicebot/modules/catalog/parties.py` (new), `tests/integration/tes
 Functions (each write audits through `audit_change`, action in brackets, subject `supplier:<id>`, `customer:<id>` or
 `category:<id>`):
 
-- `add_supplier(conn, *, ruc, short_name, legal_name, estado, condicion, address, verification, checked_at,
-  category_ids, actor, now) -> Party` [`supplier_added`]; currency `PEN`.
-- `add_customer(conn, *, short_name, country, tax_id, address, currency, actor, now) -> Party` [`customer_added`].
+- The four `add_*` writes take their record fields as a frozen dataclass, to stay within lint's six arguments:
+  `NewSupplier(ruc, short_name, legal_name, estado, condicion, address, verification, checked_at, category_ids)`,
+  `NewCustomer(short_name, country, tax_id, address, currency)`, `NewContact(name, role=None, email=None,
+  phone=None)`, `NewBranch(name, address, services, anexo_code)`.
+- `add_supplier(conn, supplier: NewSupplier, *, actor, now) -> Party` [`supplier_added`]; currency `PEN`.
+- `add_customer(conn, customer: NewCustomer, *, actor, now) -> Party` [`customer_added`].
 - `party_by_ruc(conn, ruc) -> Party | None` (hidden ones too); `get_party(conn, party_id) -> Party | None`.
 - `update_party(conn, party_id, fields: Mapping[str, object], *, actor, now)` [`supplier_edited` or
   `customer_edited`, detail `{"fields": fields}`]: only `short_name`, `legal_name`, `country`, `tax_id`, `address`,
@@ -418,9 +426,9 @@ Functions (each write audits through `audit_change`, action in brackets, subject
   folded; `count_parties(conn, kind) -> int` (visible).
 - `unverified_suppliers(conn) -> list[Party]`: visible or not, ordered by id.
 - `hide_party(conn, party_id, hidden: bool, *, actor, now)` [`hidden` or `shown`]: sets or clears `hidden_at`.
-- `add_contact(conn, party_id, *, name, role, email, phone, actor, now) -> Contact` [`contact_added`];
+- `add_contact(conn, party_id, contact: NewContact, *, actor, now) -> Contact` [`contact_added`];
   `contacts(conn, party_id) -> list[Contact]` (visible, by id).
-- `add_branch(conn, party_id, *, name, address, services, anexo_code, actor, now) -> Branch` [`branch_added`];
+- `add_branch(conn, party_id, branch: NewBranch, *, actor, now) -> Branch` [`branch_added`];
   `branches(conn, party_id)`.
 - `set_reps(conn, party_id, profile_ids, *, actor, now)` [`reps_set`]; `reps(conn, party_id) -> list[str]`.
 - `groups(conn, purpose=None) -> list[Group]` (visible, by name); `categories(conn, *, purpose="catalog") ->
@@ -459,15 +467,18 @@ Files: `src/invoicebot/modules/catalog/products.py` (new), `tests/integration/te
 
 Functions (subject `product:<id>`):
 
-- `add_product(conn, *, name, category_id, purchase_unit, export_unit, factor, merge_key, source, party_id, actor,
-  now) -> Product` [`product_added`]: also adds the alias `(raw=name, merge_key, source)`.
-- `add_alias(conn, product_id, *, raw, merge_key, source, party_id, actor, now) -> bool` [`alias_added`]: `ON
-  CONFLICT (merge_key, product_id) DO NOTHING`; False when it existed (no audit then).
+- `add_product(conn, product: NewProduct, *, actor, now) -> Product` [`product_added`], with `NewProduct(name,
+  category_id, purchase_unit, export_unit, factor, merge_key, source, party_id)`: also adds the alias `(raw=name,
+  merge_key, source)`.
+- `add_alias(conn, product_id, alias: NewAlias, *, actor, now) -> bool` [`alias_added`], with `NewAlias(raw,
+  merge_key, source, party_id=None)`: `ON CONFLICT (merge_key, product_id) DO NOTHING`; False when it existed (no
+  audit then).
 - `get_product(conn, product_id) -> Product | None`; `live_product(conn, product_id) -> Product | None`: follows
   `merged_into` to the end.
 - `candidates(conn) -> list[Candidate]`: one per alias of a visible, unmerged product, its `MergeKey` rebuilt with
   `normalize(alias.raw, dictionary)` (the dictionary is a parameter), so a dictionary change applies to old aliases.
-- `aliases(conn, product_id) -> list[Alias]`: of the whole family, oldest first.
+- `aliases(conn, product_id) -> list[Alias]`: of the whole family, oldest first. A merge copies texts, so a screen
+  that lists them (CA-170) drops repeats by `raw`.
 - `rename_product(conn, product_id, name, merge_key, *, actor, now)` [`product_renamed`, detail old and new]: the old
   name stays an alias (`source "rename"`), the new name is added as an alias (R-C16).
 - `update_product(conn, product_id, fields, *, actor, now)` [`product_edited`]: only `category_id`, `purchase_unit`,
@@ -505,10 +516,10 @@ Files: `src/invoicebot/modules/catalog/prices.py` (new), `src/invoicebot/modules
 
 `prices.py` (R-C17; inserts only):
 
-- `add_price(conn, *, product_id, party_id, amount: Decimal, currency, unit, priced_on, includes_igv=False, source,
-  source_ref, corrects_id=None, actor, now) -> Price` [`price_added` or `price_corrected`, subject `product:<id>`]: a
-  correction must name a price of the same product family and supplier that no other row corrects, else
-  `ValueError`.
+- `add_price(conn, price: NewPrice, *, actor, now) -> Price` [`price_added` or `price_corrected`, subject
+  `product:<id>`], with `NewPrice(product_id, party_id, amount: Decimal, currency, unit, priced_on, source,
+  source_ref, includes_igv=False, corrects_id=None)`: a correction must name a price of the same product family and
+  supplier that no other row corrects, else `ValueError`.
 - `prices_for(conn, product_id) -> list[Price]`: the family's rows, by supplier short name, newest `priced_on` then
   `id` first, each with `corrected_by` (the id of the row correcting it, or None).
 - `latest_prices(conn, product_id) -> list[Price]`: per supplier, the newest row not corrected.
@@ -517,7 +528,7 @@ Files: `src/invoicebot/modules/catalog/prices.py` (new), `src/invoicebot/modules
 
 `doubts.py` (R-C14, R-C15):
 
-- `add_doubts(conn, product_id, found: Sequence[DoubtCandidate], *, now) -> int`: one row per candidate, the pair
+- `add_doubts(conn, product_id, found: Sequence[DoubtCandidate]) -> int` (the table stores no time): one row per candidate, the pair
   ordered `(min, max)`, `ON CONFLICT (product_a, product_b) DO NOTHING`, so a pair answered `distinct` is never asked
   again; returns the rows added. No audit: the matcher's doubt is not a person's change.
 - `next_doubt(conn, *, skip: Collection[int]) -> Doubt | None`: the open doubt with the highest score, then lowest
@@ -624,13 +635,12 @@ Files: `src/invoicebot/modules/catalog/search.py` (new), `src/invoicebot/modules
      `get_product(conn, areas, product_id) -> Product | None` [`view_products`, returns the live product];
    - `suppliers_for_product(conn, areas, product_id) -> list[Party]` and `latest_prices(conn, areas, product_id) ->
      list[PriceLine]` [`view_prices`];
-   - `create_product(conn, areas, *, name, category_id, purchase_unit, export_unit, factor, source, party_id, actor,
-     now, settings, dictionary) -> tuple[Product, Match]` [`add_product`]: normalises `name`, runs `match` on
+   - `create_product(conn, areas, request: ProductRequest, *, matching: Matching, actor, now) ->
+     tuple[Product, Match]` [`add_product`]: normalises `request.name`, runs `match` on
      `candidates`; `exact` → the existing product, no write; `alias` → `add_alias` on it and that product (R-C14,
-     logged by its audit row); `new` → `add_product`, then `add_doubts`;
-   - `add_price(conn, areas, *, product_id, party_id, amount, currency, priced_on, source, source_ref, actor, now,
-     includes_igv=False, corrects_id=None) -> Price` [`add_price`]: `unit` is the product's `purchase_unit`
-     (R-C17);
+     logged by its audit row); `new` → `add_product`, then `add_doubts` (it takes no `now`);
+   - `add_price(conn, areas, request: PriceRequest, *, actor, now) -> Price` [`add_price`]: `unit` is the product's
+     `purchase_unit` (R-C17);
    - `OPEN_BUTTON_ID = "cat_open"` and `open_catalog(areas) -> Button | None`: `Button(id=OPEN_BUTTON_ID,
      title="Catálogo")` when `admin` is in the areas, else None (E3a's catalog screens are the admin's, E-D023).
    - `CatalogDenied` is re-exported.

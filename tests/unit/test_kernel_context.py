@@ -15,6 +15,7 @@ from invoicebot.kernel.context import (
     KernelContext,
     KernelServices,
     address_taken_for,
+    heading,
     recipient_channel_for,
 )
 from invoicebot.kernel.menu import MenuSlot
@@ -25,6 +26,9 @@ from invoicebot.kernel.texts import Catalog
 
 _EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 _HEADING = "Admin"
+_TEXTS = {"AD-001": "Hola {name}"}
+# Local stand-ins for the admin texts; the real AD-004 also takes {covers}.
+_RECORD_TEXTS = {"AD-001": "¿Qué quieres ver?", "AD-004": "{name} tiene: {areas}."}
 
 
 def _profile(**kwargs: Any) -> Profile:
@@ -71,7 +75,7 @@ def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
     return rec
 
 
-def _ctx(cfg: Config, senders: DbSenders | None = None) -> KernelContext:
+def _ctx(cfg: Config, senders: DbSenders | None = None, texts: dict[str, str] = _TEXTS) -> KernelContext:
     senders = senders or DbSenders()
     services = KernelServices(
         db_senders=senders,
@@ -89,7 +93,7 @@ def _ctx(cfg: Config, senders: DbSenders | None = None) -> KernelContext:
         focus=None,
         module=_module(),
         channel="telegram",
-        texts={"AD-001": "Hola {name}"},
+        texts=texts,
         services=services,
     )
 
@@ -112,6 +116,38 @@ async def test_notify_database_person_with_only_whatsapp(recorder: _Recorder) ->
     senders.add(DbPerson("p-1", "Pia", None, "+51911111111"))
     await _ctx(_config(), senders).notify("p-1", "AD-001", name="Pia")
     assert recorder.calls[0][:2] == ("whatsapp", "p-1")
+
+
+@pytest.mark.parametrize(
+    ("text_id", "record", "values", "expected"),
+    [
+        ("AD-001", None, {}, "Admin\n¿Qué quieres ver?"),
+        ("AD-001", "Catálogo", {}, "Admin · Catálogo\n¿Qué quieres ver?"),
+        ("AD-004", "X", {"name": "Ana", "areas": "Ventas"}, "Admin · X\nAna tiene: Ventas."),
+    ],
+)
+async def test_reply_heading_names_the_record_when_given(
+    recorder: _Recorder, text_id: str, record: str | None, values: dict[str, str], expected: str
+) -> None:
+    """R-K10: reply writes the area, adds a shown record to it, and keeps ``record`` out of the text."""
+    await _ctx(_config(), texts=_RECORD_TEXTS).reply(text_id, record=record, **values)
+    assert recorder.calls == [("telegram", "beto", expected, text_id)]
+
+
+async def test_notify_with_record_names_it_in_the_heading(recorder: _Recorder) -> None:
+    """R-K10: notify takes the same record keyword as reply."""
+    ctx = _ctx(_config(), texts=_RECORD_TEXTS)
+    await ctx.notify("ana", "AD-001", record="Bebidas Ejemplo")
+    assert recorder.calls[0][2].startswith("Admin · Bebidas Ejemplo\n")
+
+
+@pytest.mark.parametrize(
+    ("area", "record", "expected"),
+    [("ventas", None, "Ventas"), ("admin", "Catálogo", "Admin · Catálogo")],
+)
+def test_heading_joins_area_title_and_record(area: str, record: str | None, expected: str) -> None:
+    """R-K10: the heading is the area title, followed by the record when there is one."""
+    assert heading(area, record) == expected
 
 
 def test_person_added_is_resolvable_at_once() -> None:

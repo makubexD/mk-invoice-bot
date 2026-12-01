@@ -3,13 +3,14 @@
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import PREFIX, AdminHandler
 
 NAME = "admin"
 
 
-def build(erp: ErpConfig, roles: Roles) -> Module:
+def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
     """Return the admin module; it reads only ``telegram_bot_username`` from ``erp.yaml``."""
     return Module(
         name=NAME,
