@@ -16,7 +16,14 @@ from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchInvoice, FetchReaso
 from invoicebot.fetchers.chain import Attempt, Exhausted, decide
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import DocKey, Fetched, SunatBlocked, SunatInvalid, SunatUnavailable
+from invoicebot.sunat.port import (
+    DocKey,
+    Fetched,
+    SunatBlocked,
+    SunatInvalid,
+    SunatNotDownloadable,
+    SunatUnavailable,
+)
 
 KEY = "20000000001-01-E001-40"
 PDF = b"%PDF-1.4 fake"
@@ -129,6 +136,39 @@ async def test_fetch_provider_blocked_is_provider_blocked(tmp_path: Path) -> Non
     assert result.files == ()
 
 
+async def test_fetch_provider_down_after_billing_is_missing_docs_and_exhausts(tmp_path: Path) -> None:
+    """R-S5: an unavailable provider that may have billed is MISSING_DOCS, so the chain never retries it."""
+    fake = _fake()
+    fake.fail(KEY, SunatUnavailable(None, may_have_billed=True))
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.MISSING_DOCS
+    decision = decide(
+        ["perunio"],
+        {"perunio"},
+        [Attempt("perunio", result.reason)],
+        lambda _: [timedelta(minutes=5)],
+        no_retry=frozenset(),
+        captcha_tries=1,
+    )
+    assert isinstance(decision, Exhausted)
+
+
+async def test_fetch_not_downloadable_is_not_found(tmp_path: Path) -> None:
+    """R-S5: a document the provider cannot give (a guía) is NOT_FOUND."""
+    fake = _fake()
+    fake.fail(KEY, SunatNotDownloadable("x"))
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.NOT_FOUND
+
+
+async def test_fetch_blocked_after_billing_is_provider_blocked(tmp_path: Path) -> None:
+    """R-S5: a block that may have billed is still PROVIDER_BLOCKED."""
+    fake = _fake()
+    fake.fail(KEY, SunatBlocked("changed", may_have_billed=True))
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    assert result.reason is FetchReason.PROVIDER_BLOCKED
+
+
 async def test_fetch_numero_not_a_number_is_not_found_without_a_call(tmp_path: Path) -> None:
     """R-S5: a numero that is not digits is NOT_FOUND and the port is not called."""
     fake = _fake()
@@ -199,7 +239,7 @@ async def test_fetch_unwritable_out_dir_is_missing_docs_and_logs_the_type_only(
     """R-S5: a paid download that cannot be stored is MISSING_DOCS, with one error line and no path."""
     fake = _fake()
     fetcher = PerunioFetcher(fake, frozenset({"pdf", "xml"}), MAX_BYTES)
-    result = await fetcher.fetch(_invoice(), tmp_path / "missing")
+    result = await fetcher.fetch(_invoice(), tmp_path / "7" / "1-ab")
     assert result.reason is FetchReason.MISSING_DOCS
     assert result.files == ()
     assert _names(tmp_path) == []
@@ -209,6 +249,7 @@ async def test_fetch_unwritable_out_dir_is_missing_docs_and_logs_the_type_only(
     assert str(tmp_path) not in record.getMessage()
     assert KEY not in record.getMessage()
     assert record.exc_info is None
+    assert (record.__dict__["invoice_id"], record.__dict__["run"]) == ("7", "1-ab")
 
 
 @pytest.mark.parametrize(
@@ -264,7 +305,9 @@ async def test_fetch_oversized_pdf_exhausts_the_chain(
 ) -> None:
     """R-S5: an oversized paid PDF is MISSING_DOCS, so the chain never runs perunio again."""
     fake = FakeSunat({}, {KEY: {"pdf": b"%PDF-" + b"x" * 1024}})
-    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), tmp_path)
+    out_dir = tmp_path / "7" / "1-ab"
+    out_dir.mkdir(parents=True)
+    result = await PerunioFetcher(fake, frozenset({"pdf"}), MAX_BYTES).fetch(_invoice(), out_dir)
     assert result.reason is FetchReason.MISSING_DOCS
     decision = decide(
         ["perunio"],
@@ -276,6 +319,7 @@ async def test_fetch_oversized_pdf_exhausts_the_chain(
     )
     assert isinstance(decision, Exhausted)
     (record,) = [item for item in caplog.records if item.levelno == logging.WARNING]
+    assert (record.__dict__["invoice_id"], record.__dict__["run"]) == ("7", "1-ab")
     assert str(tmp_path) not in record.getMessage()
     assert KEY not in record.getMessage()
 

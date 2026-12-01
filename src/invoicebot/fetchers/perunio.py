@@ -2,7 +2,9 @@
 
 The port wraps the Perunio provider. A provider block is final for this fetcher and the chain
 moves on. Once the port returns the download is paid, so no later failure may be one the chain or
-the job queue retries. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
+the job queue retries. A port error is retryable (``TIMEOUT``) only when it says nothing may have
+been billed: an ``SunatUnavailable`` that may have billed is ``MISSING_DOCS``, since a retry would pay
+again. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
 so the ``fetchers-are-low`` import contract holds.
 """
 
@@ -28,8 +30,8 @@ from invoicebot.sunat.port import (
     DocKey,
     SunatBlocked,
     SunatInvalid,
-    SunatNotFound,
     SunatPort,
+    SunatPortError,
     SunatUnavailable,
     doc_key_text,
 )
@@ -55,13 +57,18 @@ class PerunioFetcher:
             return _failure(FetchReason.NOT_FOUND)
         try:
             fetched = await self._port.fetch_document(key, self._kinds)
-        except (SunatNotFound, SunatInvalid):
-            return _failure(FetchReason.NOT_FOUND)
-        except SunatUnavailable:
-            return _failure(FetchReason.TIMEOUT)
-        except SunatBlocked:
-            return _failure(FetchReason.PROVIDER_BLOCKED)
+        except SunatPortError as err:
+            return _failure(_reason_for(err))
         return _store(fetched.files, invoice, out_dir / doc_key_text(key), self._max_bytes)
+
+
+def _reason_for(err: SunatPortError) -> FetchReason:
+    """Return a port error's fetch reason; only a failure that cannot have billed may be retried (R-S5)."""
+    if isinstance(err, SunatUnavailable):
+        return FetchReason.MISSING_DOCS if err.may_have_billed else FetchReason.TIMEOUT
+    if isinstance(err, SunatBlocked):
+        return FetchReason.PROVIDER_BLOCKED
+    return FetchReason.NOT_FOUND
 
 
 def _failure(reason: FetchReason) -> FetchResult:
@@ -86,14 +93,16 @@ def _store(
     """
     paths: list[Path] = []
     written: list[FetchedFile] = []
+    # ``pipeline/fetch`` names the run folder ``<data_dir>/tmp/<invoice_id>/<job_id>-<hex>``.
+    where = {"invoice_id": stem.parent.parent.name, "run": stem.parent.name}
     try:
         reason = _write(files, invoice, stem, max_bytes, written, paths)
     except OSError as err:
-        logger.error("perunio: storing a paid download failed: %s", type(err).__name__)
+        logger.error("perunio: storing a paid download failed: %s", type(err).__name__, extra=where)
         reason = FetchReason.MISSING_DOCS
     else:
         if reason is not None:
-            logger.warning("perunio: a paid download was dropped: %s", reason.value)
+            logger.warning("perunio: a paid download was dropped: %s", reason.value, extra=where)
     if reason is None and written:
         return FetchResult(FetchReason.OK, tuple(written), None)
     _discard(paths)
