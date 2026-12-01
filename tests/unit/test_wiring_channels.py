@@ -7,7 +7,7 @@ from typing import Any
 
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Channel, Config, Profile, TelegramChannel, WhatsAppChannel
-from invoicebot.wiring.channels import alert_profiles
+from invoicebot.wiring.channels import ConfigFirst, alert_profiles
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"
@@ -95,3 +95,16 @@ def test_alert_profiles_does_not_mutate_the_config() -> None:
 
     assert cfg.profiles == before
     assert profiles["yo"] is not cfg.profiles["yo"]
+
+
+def test_config_first_prefers_config_and_reads_the_extra_map_live() -> None:
+    """R-K19: config addresses win, extra ones are seen live, and keys are listed once."""
+    extra = {"yo": 5, "p-1": 7}
+    merged = ConfigFirst({"yo": 1}, extra)
+    extra["p-2"] = 9
+
+    assert merged["yo"] == 1
+    assert merged["p-2"] == 9
+    assert list(merged) == ["yo", "p-1", "p-2"]
+    assert len(merged) == 3
+    assert "p-3" not in merged

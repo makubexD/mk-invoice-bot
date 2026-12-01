@@ -15,7 +15,6 @@ INVITE_CODE_LENGTH = 8
 INVITE_PATTERN = re.compile(rf"/start inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})")
 WHATSAPP_NUMBER = re.compile(r"[1-9][0-9]{7,14}")
 _WHATSAPP_NOISE = " -()"
-_EMPTY: Mapping[str, int | str] = MappingProxyType({})
 
 
 class DbSenders:
@@ -23,11 +22,14 @@ class DbSenders:
 
     def __init__(self) -> None:
         self._people: dict[str, DbPerson] = {}
-        self._telegram: dict[str, int | str] = {}
-        self._whatsapp: dict[str, int | str] = {}
-        self._views: dict[str, Mapping[str, int | str]] = {
-            "telegram": MappingProxyType(self._telegram),
-            "whatsapp": MappingProxyType(self._whatsapp),
+        self._telegram: dict[str, int] = {}
+        self._whatsapp: dict[str, str] = {}
+        #: Live read-only views, profile id to Telegram user id or WhatsApp number.
+        self.telegram_ids: Mapping[str, int] = MappingProxyType(self._telegram)
+        self.whatsapp_numbers: Mapping[str, str] = MappingProxyType(self._whatsapp)
+        self._by_channel: dict[str, Mapping[str, int | str]] = {
+            "telegram": self.telegram_ids,
+            "whatsapp": self.whatsapp_numbers,
         }
 
     def load(self, people: Iterable[DbPerson]) -> None:
@@ -55,7 +57,7 @@ class DbSenders:
 
     def resolve(self, channel: str, sender_id: str) -> str | None:
         """Return the profile id whose address on ``channel`` is ``sender_id``, or None."""
-        for profile_id, address in self.addresses(channel).items():
+        for profile_id, address in self._by_channel.get(channel, {}).items():
             if str(address) == sender_id:
                 return profile_id
         return None
@@ -67,10 +69,6 @@ class DbSenders:
     def get(self, profile_id: str) -> DbPerson | None:
         """Return the database person with this id, or None."""
         return self._people.get(profile_id)
-
-    def addresses(self, channel: str) -> Mapping[str, int | str]:
-        """Return a live read-only view of profile id to address on ``channel``."""
-        return self._views.get(channel, _EMPTY)
 
 
 def normalize_whatsapp(text: str) -> str | None:

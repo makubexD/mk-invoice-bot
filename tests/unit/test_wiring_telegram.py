@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import re
 import secrets
 from collections.abc import AsyncIterator
 from pathlib import Path
@@ -229,3 +230,102 @@ def test_webhook_secret_is_strong_accepts_a_32_character_secret() -> None:
 def test_webhook_secret_is_strong_rejects_a_weak_secret(secret: str) -> None:
     """D184: a secret shorter than 32 characters or outside the charset is weak."""
     assert webhook_secret_is_strong(secret) is False
+
+
+def _captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Replace the transport and router factories with recorders of what they were given."""
+    seen: dict[str, Any] = {}
+
+    def fake_transport(client: object, **kwargs: Any) -> Any:
+        seen["user_ids"] = kwargs["user_ids"]
+        return cast(Any, None)
+
+    def fake_router(deps: Any) -> APIRouter:
+        seen["deps"] = deps
+        return APIRouter()
+
+    monkeypatch.setattr("invoicebot.wiring.telegram.make_transport", fake_transport)
+    monkeypatch.setattr("invoicebot.wiring.telegram.make_router", fake_router)
+    return seen
+
+
+async def _build(http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> dict[str, Any]:
+    """Build the enabled Telegram channel with ``kwargs`` and return what its factories received."""
+    seen = _captured(monkeypatch)
+    cfg = _enabled_config()
+    builder = TelegramBuilder(Path("/nonexistent-data-dir"), **kwargs)
+    assert builder(cfg, SecretStore(_secrets()), http, _intake_deps(cfg)) is not None
+    return seen
+
+
+async def test_builder_without_new_arguments_keeps_config_maps_and_index(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: no new arguments give the plain config map and an index with no fallback."""
+    seen = await _build(http, monkeypatch)
+
+    assert seen["user_ids"] == {"yo": 100000001}
+    assert type(seen["user_ids"]) is dict
+    assert seen["deps"].index.resolve("telegram", 100000001) == "yo"
+    assert seen["deps"].index.resolve("telegram", 7) is None
+    assert seen["deps"].index.invite_pattern is None
+
+
+async def test_extra_addresses_resolve_a_database_person(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: an extra address map resolves a profile id the config does not have."""
+    seen = await _build(http, monkeypatch, extra_addresses={"p-1": 123})
+
+    assert seen["user_ids"]["p-1"] == 123
+    assert seen["user_ids"]["yo"] == 100000001
+
+
+async def test_config_address_wins_over_the_extra_one(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: a key in both maps resolves to the config value."""
+    seen = await _build(http, monkeypatch, extra_addresses={"yo": 5})
+
+    assert seen["user_ids"]["yo"] == 100000001
+
+
+async def test_extra_address_added_after_the_build_is_seen(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: a person added to the extra map after the transport was built resolves."""
+    extra: dict[str, int] = {}
+
+    seen = await _build(http, monkeypatch, extra_addresses=extra)
+    assert "p-2" not in seen["user_ids"]
+
+    extra["p-2"] = 456
+
+    assert seen["user_ids"]["p-2"] == 456
+
+
+async def test_sender_fallback_resolves_a_database_sender_in_the_webhook_index(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: the webhook index asks the fallback for a sender the config does not list."""
+    seen = await _build(
+        http,
+        monkeypatch,
+        sender_fallback=lambda channel, sender: "p-1" if (channel, sender) == ("telegram", "7") else None,
+    )
+
+    index = seen["deps"].index
+    assert index.resolve("telegram", 7) == "p-1"
+    assert index.resolve("telegram", 8) is None
+    assert index.resolve("telegram", 100000001) == "yo"
+
+
+async def test_invite_pattern_reaches_the_webhook_index(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: the invite pattern given to the builder is the one on the webhook index."""
+    pattern = re.compile(r"^/start inv-(\w+)$")
+
+    seen = await _build(http, monkeypatch, invite_pattern=pattern)
+
+    assert seen["deps"].index.invite_pattern is pattern

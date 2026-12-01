@@ -29,7 +29,7 @@ def test_add_updates_live_view_and_load_empties_it() -> None:
     """R-K19: a view taken before add or load stays live."""
     senders = DbSenders()
     senders.load([DbPerson("p-1", "Luis", 123, None)])
-    view = senders.addresses("whatsapp")
+    view = senders.whatsapp_numbers
     senders.add(DbPerson("p-2", "Ana", None, "51987654321"))
     assert senders.resolve("whatsapp", "51987654321") == "p-2"
     assert view["p-2"] == "51987654321"
@@ -52,7 +52,6 @@ def test_is_db() -> None:
     senders.load([DbPerson("p-1", "Luis", 123, None)])
     assert senders.is_db("p-1")
     assert not senders.is_db("ana")
-    assert senders.addresses("sms") == {}
 
 
 @pytest.mark.parametrize(
