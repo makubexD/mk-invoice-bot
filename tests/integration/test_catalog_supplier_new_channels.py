@@ -164,21 +164,22 @@ async def test_ruc_unknown_to_sunat_saves_nothing(chat: CatalogChat, db_pool: Po
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_padron_answer_is_saved_unverified(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C6: with SUNAT down, the padrón's facts are shown and saved as unverified."""
+async def test_sunat_down_is_asked_for_a_name_even_with_a_padron_row(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C6, E-D022: with SUNAT down a padrón row is not used; the typed name is saved unverified."""
     category = await _category(db_pool)
     async with db_pool.connection() as conn:
         await add_padron(conn, "20000000028", "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO")
 
-    facts = await _start(chat, "20000000028")
+    asked = await _start(chat, "20000000028")
+    assert _rules(asked) == ["CA-007"]
+    saved = await _mark_and_finish(chat, await chat.send("Pallets Ejemplo"), category)
 
-    assert "PALLETS EJEMPLO E.I.R.L." in facts[0].text
-    assert "dirección pendiente" in facts[0].text
-    saved = await _mark_and_finish(chat, await chat.press("cat_supname_20000000028"), category)
-    assert "Falta: verificación en SUNAT, correo de cotizaciones, contactos." in saved[0].text
+    assert _rules(saved) == ["CA-011"]
     party = await _stored(db_pool, "20000000028")
     assert party is not None
-    assert (party.verification, party.sunat_checked_at) == ("unverified", None)
+    assert (party.verification, party.legal_name) == ("unverified", None)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -349,11 +350,12 @@ async def test_suggested_short_name(legal_name: str, short: str) -> None:
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_an_old_suggestion_names_no_other_company(chat: CatalogChat, db_pool: Pool) -> None:
+async def test_an_old_suggestion_names_no_other_company(
+    chat: CatalogChat, db_pool: Pool, sunat: FakeSunat
+) -> None:
     """R-C6: the suggested name of one RUC is not taken once another RUC is on screen."""
     await _category(db_pool)
-    async with db_pool.connection() as conn:
-        await add_padron(conn, "20000000028", "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO")
+    sunat.clear("20000000028")
     await _start(chat, "20000000001")
     await _start(chat, "20000000028")
 

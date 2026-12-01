@@ -173,13 +173,9 @@ async def test_lookup_ruc_sunat_knows_is_found_by_the_port(db_pool: Pool, text: 
     )
 
 
-async def test_lookup_port_unavailable_uses_the_padron_row(db_pool: Pool) -> None:
-    """E-D022: while the port is down the padrón answers, with no address."""
-    outcome = await _lookup(db_pool, catalog_fake_sunat(), PADRON_RUC)
-
-    assert outcome == Found(
-        SupplierFacts(PADRON_RUC, "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO", None, "padron")
-    )
+async def test_lookup_port_unavailable_is_no_answer_even_with_a_padron_row(db_pool: Pool) -> None:
+    """R-C6, E-D022: while the port is down a padrón row does not answer."""
+    assert await _lookup(db_pool, catalog_fake_sunat(), PADRON_RUC) == NoAnswer()
 
 
 async def test_lookup_port_unavailable_without_padron_row_is_no_answer(db_pool: Pool) -> None:
@@ -211,14 +207,13 @@ async def test_flagged_gives_the_first_value_that_differs(
     ("facts", "verification"),
     [
         (SupplierFacts(PADRON_RUC, "X", "ACTIVO", "HABIDO", "AV. 1", "port"), "verified"),
-        (SupplierFacts(PADRON_RUC, "X", "ACTIVO", "HABIDO", None, "padron"), "unverified"),
         (None, "unverified"),
     ],
 )
 async def test_verification_for_only_the_port_verifies(
     facts: SupplierFacts | None, verification: str
 ) -> None:
-    """E-D022: a padrón answer, or none, saves the supplier unverified."""
+    """E-D022: only a port answer verifies; no answer saves the supplier unverified."""
     assert suppliers.verification_for(facts) == verification
 
 

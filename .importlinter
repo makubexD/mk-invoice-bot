@@ -293,7 +293,6 @@ forbidden_modules =
     invoicebot.wiring
 ignore_imports =
     invoicebot.modules.** -> invoicebot.sunat.port
-    invoicebot.modules.** -> invoicebot.store.padron
     # The Button and InboundMessage a handler receives and replies with.
     invoicebot.modules.** -> invoicebot.channels.base
 
