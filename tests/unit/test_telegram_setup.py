@@ -415,8 +415,8 @@ async def test_publish_menus_gives_a_database_person_a_menu_of_only_its_extra() 
     assert bodies[1]["commands"] == [{"command": "ventas", "description": "Sales"}]
 
 
-async def test_publish_menus_gives_a_database_person_without_extra_an_empty_menu() -> None:
-    """R-K21: a database person with no commands gets its own empty menu, not capture's."""
+async def test_publish_menus_adds_nothing_to_a_database_person_without_extra() -> None:
+    """R-K21: the publisher adds nothing of capture's to a database person's entries."""
     names, bodies = await _chat_menus({}, {}, {"p-1": 7})
     assert names == ["default", "p-1"]
     assert len(bodies) == 2

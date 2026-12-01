@@ -406,6 +406,29 @@ async def test_a_number_taken_after_the_check_answers_ad015(
     assert focus.step == INVITE_NUMBER_STEP
 
 
+async def test_a_person_id_clash_is_not_reported_as_a_taken_number(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K14, R-K19: a clash on the next p-<n> id leaves the handler: K-001, no AD-015, nobody added."""
+    async with world.pool.connection() as conn:
+        # _clean restarts the sequence, so FIRST_PERSON is the id the invite gets next.
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at)"
+            " VALUES (%s, 'Manual Ejemplo', 'db', true, now())",
+            (FIRST_PERSON,),
+        )
+    await world.press(await world.to_channel_question(), "WhatsApp")
+
+    reply = await world.send(text=TYPED_NUMBER)
+
+    assert reply.rule_id == "K-001"
+    assert [getattr(r, "error_type", None) for r in caplog.records if r.levelname == "ERROR"] == [
+        "UniqueViolation"
+    ]
+    assert await world.outbox("AD-015") == []
+    assert world.erp.services.db_senders.resolve("whatsapp", NORMAL_NUMBER) is None
+
+
 @pytest.mark.parametrize("bot_username", [None], indirect=True)
 async def test_without_a_bot_username_only_whatsapp_is_offered(world: _World) -> None:
     """E-D012: with no telegram_bot_username, AD-011 offers only the WhatsApp button."""

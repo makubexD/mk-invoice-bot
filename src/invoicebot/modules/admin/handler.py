@@ -616,7 +616,9 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
             person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
             for area in state["areas"]:
                 await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
-    except UniqueViolation:
+    except UniqueViolation as err:
+        if err.diag.constraint_name != store.WHATSAPP_UNIQUE:
+            raise
         await ctx.reply("AD-015")
         return
     ctx.person_added(person)

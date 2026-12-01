@@ -96,7 +96,7 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.menu import menu_extras
+from invoicebot.kernel.menu import db_person_menu, menu_extras
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -641,9 +641,11 @@ async def _telegram_commands(
 async def _module_menu_extras(
     settings: Settings, cfg: Config
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
-    """Return each profile's ERP module entries and the database people's Telegram ids (R-K11, R-K15).
+    """Return each profile's Menú entries beyond capture's, and the database people's Telegram ids.
 
-    Database people count as senders. Both are empty without a database or enabled modules.
+    Those are a profile's ERP module entries (R-K11). Database people count as senders, and each
+    one gets a list that is never empty: ``ayuda`` when it has no module commands (R-K15).
+    Both results are empty without a database or enabled modules.
     Only reads: the registry is built as at startup, without the people sync.
     """
     built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)
@@ -660,6 +662,8 @@ async def _module_menu_extras(
             by_role: dict[str, SenderRole] = {pid: roles.of(pid) for pid in cfg.profiles}
             by_role.update({person.profile_id: "sender" for person in people})
             extras = await menu_extras(conn, registry, by_role, now)
+            for person in people:
+                extras[person.profile_id] = db_person_menu(extras.get(person.profile_id, []))
             telegram_ids = {
                 p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
             }
