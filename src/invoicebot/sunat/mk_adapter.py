@@ -6,11 +6,13 @@ around it: a cancelled call would lose ``paid_files``.
 """
 
 import dataclasses
+import logging
 from collections.abc import Callable
 from typing import Literal, TypedDict
 
 import httpx
 import mk_sunat
+import psycopg
 from pydantic import SecretStr
 
 from invoicebot.secrets import Secrets
@@ -29,6 +31,8 @@ from invoicebot.sunat.port import (
     SunatUnavailable,
     Taxpayer,
 )
+
+logger = logging.getLogger(__name__)
 
 
 class _Billing(TypedDict):
@@ -81,12 +85,17 @@ _ERRORS: tuple[tuple[type[mk_sunat.SunatError], Callable[[mk_sunat.SunatError], 
 )
 
 
-def _port_error(err: mk_sunat.SunatError) -> SunatPortError | None:
-    """Return the port error for a library error, or None when the library error is a bug."""
+def _port_error(err: mk_sunat.SunatError) -> SunatPortError:
+    """Return the port error for a library error; one the table lacks is a blocked ``changed`` source.
+
+    A raw library error would escape the fetcher's ``SunatPortError`` catch, and the job queue would
+    retry and pay again (R-S5).
+    """
     for lib_type, build in _ERRORS:
         if isinstance(err, lib_type):
             return build(err)
-    return None
+    logger.error("sunat: unmapped library error: %s", type(err).__name__)
+    return SunatBlocked("changed", **_billing(err))
 
 
 class _PadronNotLoaded(Exception):
@@ -164,10 +173,10 @@ class MkSunatPort:
                 client=self._client,
             )
         except mk_sunat.SunatError as err:
-            mapped = _port_error(err)
-            if mapped is None:
-                raise
-            raise mapped from None
+            raise _port_error(err) from None
+        except Exception as err:
+            logger.error("sunat: unexpected library failure: %s", type(err).__name__)
+            raise SunatBlocked("changed") from None
         return Fetched(
             key=key,
             files=tuple(_port_file(f) for f in fetched.files),
@@ -183,10 +192,11 @@ class MkSunatPort:
         except _PadronNotLoaded:
             raise SunatUnavailable(None) from None
         except mk_sunat.SunatError as err:
-            mapped = _port_error(err)
-            if mapped is None:
-                raise
-            raise mapped from None
+            raise _port_error(err) from None
+        except (ValueError, psycopg.Error) as err:
+            # a bad stored load time, or a lookup waiting on the table swap: one lookup fails, no more
+            logger.error("sunat: padrón lookup failed: %s", type(err).__name__)
+            raise SunatUnavailable(None) from None
         return Taxpayer(
             ruc=found.ruc,
             razon_social=found.razon_social,

@@ -96,3 +96,15 @@ async def test_lookup_without_load_time_is_unavailable(
         await _port(db_pool).lookup_ruc(RUC)
 
     assert raised.value.may_have_billed is False
+
+
+async def test_lookup_with_a_malformed_load_time_is_unavailable(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a stored load time that is not ISO ends as SunatUnavailable, never a raw ValueError."""
+    await _seed_row(db_pool)
+    async with db_pool.connection() as conn:
+        await kv.put(conn, RUC_LOADED_KEY, "yesterday-ish", ttl=None)
+
+    with pytest.raises(SunatUnavailable):
+        await _port(db_pool).lookup_ruc(RUC)

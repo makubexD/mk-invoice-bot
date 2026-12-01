@@ -7,6 +7,7 @@ from typing import Any, cast
 
 import httpx
 import mk_sunat
+import psycopg
 import pytest
 
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
@@ -153,16 +154,56 @@ async def test_blocked_carries_billing(monkeypatch: pytest.MonkeyPatch) -> None:
     assert raised.value.may_have_billed is True
 
 
-async def test_unknown_library_error_propagates(monkeypatch: pytest.MonkeyPatch) -> None:
-    """R-S2: a library error the adapter does not know is a bug and propagates as itself."""
+async def test_unmapped_library_error_is_blocked_changed_with_its_billing(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a SunatError the table lacks becomes SunatBlocked("changed") and keeps the paid files."""
 
     class Other(mk_sunat.SunatError):
         pass
 
-    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(Other("x")))
+    error = Other("x", may_have_billed=True, paid_files=(LIB_PDF,))
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(error))
 
-    with pytest.raises(Other):
+    with pytest.raises(SunatBlocked) as raised:
         await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value.kind == "changed"
+    assert raised.value.may_have_billed is True
+    assert raised.value.paid_files == (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)
+    assert "Other" in caplog.text
+
+
+async def test_non_library_error_from_fetch_is_blocked_changed(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a ValueError from the library is SunatBlocked("changed"), logged by type only."""
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(ValueError("20000000001 secret detail")))
+
+    with pytest.raises(SunatBlocked) as raised:
+        await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value.kind == "changed"
+    assert "ValueError" in caplog.text
+    assert "20000000001" not in caplog.text
+
+
+@pytest.mark.parametrize("error", [ValueError("not iso"), psycopg.errors.UndefinedTable("gone")])
+async def test_padron_failure_is_unavailable(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """R-S1: a bad load time or a table swapped away is SunatUnavailable, logged without the RUC."""
+
+    async def broken(self: PadronTables, ruc: str) -> None:
+        raise error
+
+    monkeypatch.setattr(PadronTables, "buscar", broken)
+
+    with pytest.raises(SunatUnavailable):
+        await _port().lookup_ruc("20000000001")
+
+    assert type(error).__name__ in caplog.text
+    assert "20000000001" not in caplog.text
 
 
 @pytest.mark.parametrize("kinds", [frozenset({"zip"}), frozenset[str]()])
