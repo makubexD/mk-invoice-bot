@@ -1,0 +1,244 @@
+"""Integration tests for migration 0028: expenses tables, the gastos area and the vendor party kind."""
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection, errors
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_db import clear_catalog
+from integration.test_invoices_store import _run_alembic
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+PROFILE = "gastos-test"
+INSERT_EXPENSE = (
+    "INSERT INTO expenses_expenses "
+    "(number, year, month, nn, party_id, category_id, folder_name, created_by, created_at) "
+    "VALUES (%s, %s, %s, %s, %s, %s, 'folder', 'owner', now()) RETURNING id"
+)
+INSERT_PAYMENT = (
+    "INSERT INTO expenses_payments "
+    "(expense_id, account_code, paid_on, amount, currency, created_by, created_at) "
+    "VALUES (%s, 'BCP', '2026-11-14', %s, %s, 'owner', now()) RETURNING id"
+)
+INSERT_BOOK_ROW = (
+    "INSERT INTO expenses_book_rows "
+    "(origin, idem_key, sheet_code, date_text, concept, state, payment_id, sheet_row) "
+    "VALUES (%s, %s, 'BCP', '14/11', 'Gasolina', 'pending', %s, %s)"
+)
+INSERT_STATEMENT = (
+    "INSERT INTO bank_statements (account_code, year, month, file_id, file_name, filed_by, filed_at) "
+    "VALUES ('BCP', 2026, 11, 'f1', 'nov.pdf', 'owner', now())"
+)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def empty_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """Start each test from empty expenses and catalog tables, with no test grants or invites."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "TRUNCATE expenses_book_rows, expenses_payments, expenses_documents, expenses_expenses, "
+            "expenses_months, expenses_checks, bank_statements"
+        )
+        await clear_catalog(conn)
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (PROFILE,))
+        await conn.execute("DELETE FROM k_invites WHERE created_by = %s", (PROFILE,))
+    yield
+
+
+async def _scalar(conn: AsyncConnection[Any], query: str, params: tuple[Any, ...] = ()) -> Any:
+    cur = await conn.execute(query, params)
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0]
+
+
+async def _party_and_category(conn: AsyncConnection[Any]) -> tuple[int, int]:
+    party = await _scalar(
+        conn, "INSERT INTO catalog_parties (kind, short_name) VALUES ('vendor', 'Grifo') RETURNING id"
+    )
+    group = await _scalar(
+        conn,
+        "INSERT INTO catalog_groups (name, purpose) VALUES ('Gastos de prueba', 'expenses') RETURNING id",
+    )
+    category = await _scalar(
+        conn,
+        "INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Combustible') RETURNING id",
+        (group,),
+    )
+    return int(party), int(category)
+
+
+async def _expense(
+    conn: AsyncConnection[Any], refs: tuple[int, int], number: str = "G-2026-11-14", nn: int = 14
+) -> int:
+    return int(await _scalar(conn, INSERT_EXPENSE, (number, 2026, 11, nn, *refs)))
+
+
+async def test_vendor_party_without_ruc_inserts_and_other_kind_is_refused(db_pool: Pool) -> None:
+    """R-G1: a vendor needs no RUC; an unknown party kind violates the CHECK."""
+    async with db_pool.connection() as conn:
+        await conn.execute("INSERT INTO catalog_parties (kind, short_name) VALUES ('vendor', 'Grifo')")
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute("INSERT INTO catalog_parties (kind, short_name) VALUES ('other', 'Grifo')")
+
+
+async def test_grants_accept_gastos_and_catalogo_but_not_finanzas(db_pool: Pool) -> None:
+    """R-G2: a grant may name gastos or catalogo; any other area violates the CHECK."""
+    insert = (
+        "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, %s, 'owner') ON CONFLICT DO NOTHING"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, (PROFILE, "gastos"))
+        await conn.execute(insert, (PROFILE, "catalogo"))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(insert, (PROFILE, "finanzas"))
+
+
+async def test_invites_accept_gastos_but_not_admin(db_pool: Pool) -> None:
+    """R-G2: an invite may offer gastos; admin still violates the CHECK."""
+    insert = (
+        "INSERT INTO k_invites (code_hash, display_name, areas, created_by, expires_at) "
+        "VALUES (%s, 'Ana', %s, %s, now() + interval '1 day')"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(insert, ("hash-gastos", ["gastos"], PROFILE))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(insert, ("hash-admin", ["admin"], PROFILE))
+
+
+async def test_expense_number_is_unique_and_so_is_year_month_nn(db_pool: Pool) -> None:
+    """R-G8: a number and a (year, month, nn) each belong to one expense."""
+    async with db_pool.connection() as conn:
+        refs = await _party_and_category(conn)
+        await _expense(conn, refs)
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await _expense(conn, refs)
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await _expense(conn, refs, number="G-2026-11-99")
+
+
+async def test_expense_number_without_two_digit_nn_is_refused(db_pool: Pool) -> None:
+    """R-G8: the number must end in at least two digits."""
+    async with db_pool.connection() as conn:
+        refs = await _party_and_category(conn)
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await _expense(conn, refs, number="G-2026-11-4", nn=4)
+
+
+@pytest.mark.parametrize("missing", ["created_by", "year"])
+async def test_expense_without_required_column_is_refused(db_pool: Pool, missing: str) -> None:
+    """R-G8: an expense needs its creator and its year."""
+    async with db_pool.connection() as conn:
+        refs = await _party_and_category(conn)
+    columns = {
+        "number": "G-2026-11-14",
+        "year": 2026,
+        "month": 11,
+        "nn": 14,
+        "party_id": refs[0],
+        "category_id": refs[1],
+        "folder_name": "folder",
+        "created_by": "owner",
+    }
+    columns.pop(missing)
+    names = ", ".join([*columns, "created_at"])
+    marks = ", ".join(["%s"] * len(columns))
+    with pytest.raises(errors.NotNullViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(
+                f"INSERT INTO expenses_expenses ({names}) VALUES ({marks}, now())",  # noqa: S608  fixed names above
+                tuple(columns.values()),
+            )
+
+
+async def test_filed_invoice_needs_its_file_and_cancelled_needs_its_time(db_pool: Pool) -> None:
+    """R-G9: a filed invoice carries its file and a cancelled expense its cancel time."""
+    async with db_pool.connection() as conn:
+        expense = await _expense(conn, await _party_and_category(conn))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(
+                "UPDATE expenses_expenses SET invoice_state = 'filed', invoice_doc = 'F001-1' WHERE id = %s",
+                (expense,),
+            )
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute("UPDATE expenses_expenses SET state = 'cancelled' WHERE id = %s", (expense,))
+
+
+async def test_book_row_origin_bot_needs_payment_and_keys_are_checked(db_pool: Pool) -> None:
+    """R-G20: a bot row names its payment, an idem_key is unique and a sheet row is at least 7."""
+    async with db_pool.connection() as conn:
+        expense = await _expense(conn, await _party_and_category(conn))
+        payment = await _scalar(conn, INSERT_PAYMENT, (expense, 10, "PEN"))
+        await conn.execute(INSERT_BOOK_ROW, ("bot", "k1", payment, 7))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_BOOK_ROW, ("bot", "k2", None, 7))
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_BOOK_ROW, ("owner", "k1", None, 7))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_BOOK_ROW, ("owner", "k3", None, 6))
+
+
+async def test_payment_refuses_zero_amount_unknown_currency_and_no_currency(db_pool: Pool) -> None:
+    """R-G12: a payment is positive and in PEN or USD."""
+    async with db_pool.connection() as conn:
+        expense = await _expense(conn, await _party_and_category(conn))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_PAYMENT, (expense, 0, "PEN"))
+    with pytest.raises(errors.CheckViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_PAYMENT, (expense, 10, "EUR"))
+    with pytest.raises(errors.NotNullViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_PAYMENT, (expense, 10, None))
+
+
+async def test_bank_statement_is_unique_per_account_and_month(db_pool: Pool) -> None:
+    """R-G33: one statement per account and month."""
+    async with db_pool.connection() as conn:
+        await conn.execute(INSERT_STATEMENT)
+    with pytest.raises(errors.UniqueViolation):
+        async with db_pool.connection() as conn:
+            await conn.execute(INSERT_STATEMENT)
+
+
+async def test_migration_0028_downgrades_with_gastos_data_and_upgrades_again(db_pool: Pool) -> None:
+    """R-9.4: with a gastos grant, a gastos invite and a vendor with a contact, 0028 goes down and up."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'gastos', 'owner')", (PROFILE,)
+        )
+        await conn.execute(
+            "INSERT INTO k_invites (code_hash, display_name, areas, created_by, expires_at) "
+            "VALUES ('hash-down', 'Ana', ARRAY['gastos'], %s, now() + interval '1 day')",
+            (PROFILE,),
+        )
+        vendor = await _scalar(
+            conn, "INSERT INTO catalog_parties (kind, short_name) VALUES ('vendor', 'Grifo') RETURNING id"
+        )
+        await conn.execute("INSERT INTO catalog_contacts (party_id, name) VALUES (%s, 'Luis')", (vendor,))
+    try:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "0027", downgrade=True)
+    finally:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
+    async with db_pool.connection() as conn:
+        left = await _scalar(conn, "SELECT count(*) FROM catalog_parties WHERE kind = 'vendor'")
+    assert left == 0
