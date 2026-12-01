@@ -323,7 +323,11 @@ vendor's short name (E-D048).
 1. `Hit.kind` gains `"vendor"`; `search(..., kinds)` accepts `vendor` over the vendor's `short_name`, `legal_name` and
    `ruc`, by the same word rule. Order: `supplier`, `vendor`, `customer`, `product`, `category`. A vendor hit's
    `detail` is its legal name, or `""`.
-2. `api.search`: areas allowed `view_payees` add `supplier` and `vendor` to the kinds.
+2. `api.search`: areas allowed `view_payees` add `supplier` and `vendor` to the kinds (no kind twice). Replace its
+   `require(areas, "view_products")`, which would deny `gastos` before any kind is added: compute the kinds first, and
+   raise `CatalogDenied("view_products")` only when none is allowed. Update the docstring.
+   Also, in `search.py`, the `category` branch finds only groups with `purpose = 'catalog'`, so the seeded expense
+   categories never show in a catalog search (review of PRs #105 and #106, 2026-12-01).
 3. `api.get_supplier(conn, areas, party_id)`: a supplier with `view_suppliers` or `view_payees`; a vendor with
    `view_payees`; otherwise `CatalogDenied` as today. A customer id → None.
 4. Test cases (supplier `Bebidas Ejemplo` with RUC `20000000010`, vendor `Peaje Norte` without RUC, vendor `Ávila
@@ -335,7 +339,10 @@ vendor's short name (E-D048).
      "peaje")` → the vendor;
    - `get_supplier(conn, {"gastos"}, <vendor id>)` → the vendor; `get_supplier(conn, {"compras"}, <vendor id>)` →
      `CatalogDenied`; `get_supplier(conn, {"gastos"}, <customer id>)` → None;
-   - a hidden vendor is not found.
+   - a hidden vendor is not found;
+   - `search(conn, {"ventas"}, <the name of one seeded category under "Gastos operativos">)` → no `category` hit; the
+     same for `{"admin"}`; a visible catalog category is still found;
+   - `search(conn, set(), "peaje")` → `CatalogDenied("view_products")`.
 
 Test: `uv run pytest -q tests/integration/test_catalog_payee_search.py tests/integration/test_catalog_api.py`
 
