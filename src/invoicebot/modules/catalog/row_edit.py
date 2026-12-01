@@ -156,7 +156,12 @@ async def remove[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKind
     if asked is None or (asked["record"], asked["draft"]["row_id"]) != (party.id, row.id):
         await _confirm(ctx, kind, party, row)
         return
-    await kind.hide(ctx.conn, party.id, row.id, actor=ctx.person, now=ctx.now)
+    try:
+        await kind.hide(ctx.conn, party.id, row.id, actor=ctx.person, now=ctx.now)
+    except LookupError:
+        # Removed from another chat at the same moment.
+        await kind.show_sublist(ctx, party)
+        return
     await show(ctx, kind.removed_text, record=party.short_name, name=row.name)
     await kind.show_sublist(ctx, party)
 

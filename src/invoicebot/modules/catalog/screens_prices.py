@@ -93,12 +93,11 @@ async def _history_lines(ctx: CatalogContext, history: Sequence[prices.Price], *
     """
     names = await _names(ctx)
     suppliers = await _supplier_names(ctx, history)
-    correcting = {price.id: price for price in history}
     shown: list[str] = []
     party_id = None
     for position, price in enumerate(history):
         added = [] if price.party_id == party_id else [suppliers[price.party_id]]
-        added.append(_history_line(ctx, price, correcting, names))
+        added.append(_history_line(ctx, price, names))
         left = len(history) - position - 1
         # While rows follow, the closing line that would count them must still fit.
         closing = [texts_es.PIECES["more_rows"].format(count=left)] if left else []
@@ -111,21 +110,15 @@ async def _history_lines(ctx: CatalogContext, history: Sequence[prices.Price], *
     return "\n".join(shown)
 
 
-def _history_line(
-    ctx: CatalogContext,
-    price: prices.Price,
-    by_id: dict[int, prices.Price],
-    names: dict[str, str],
-) -> str:
+def _history_line(ctx: CatalogContext, price: prices.Price, names: dict[str, str]) -> str:
     amount = money(price.amount, price.currency)
     when = month(price.priced_on)
-    if price.corrected_by is not None:
-        correction = by_id[price.corrected_by]
+    if price.corrected_at is not None:
         return texts_es.PIECES["corrected_price"].format(
             amount=strike(amount),
             month=when,
-            name=_name(names, correction.created_by),
-            day=day(correction.created_at.astimezone(ZoneInfo(ctx.timezone)).date()),
+            name=_name(names, price.corrected_by_person),
+            day=day(price.corrected_at.astimezone(ZoneInfo(ctx.timezone)).date()),
         )
     source = texts_es.PRICE_SOURCES[price.source].format(
         ref=price.source_ref or texts_es.PIECES["empty"], name=_name(names, price.created_by)

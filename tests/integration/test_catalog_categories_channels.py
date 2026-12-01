@@ -254,7 +254,7 @@ async def test_hiding_asks_first_and_says_what_uses_the_category(
     [listed] = await chat.press("cat_categories")
 
     assert asked.rule_id == "CA-220"
-    assert "productos 2, proveedores 1." in asked.text
+    assert "Productos que la usan: 2. Proveedores: 1." in asked.text
     assert [b.title for b in asked.buttons] == ["Ocultar", "Cancelar"]
     assert "Bebidas (2)" in listed.text
     assert await _hidden_names(db_pool) == []

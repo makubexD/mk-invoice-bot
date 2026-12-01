@@ -20,7 +20,7 @@ from invoicebot.kernel.registry import Focus, ModuleContext
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import ids
 from invoicebot.modules.catalog.normalize import Dictionary
-from invoicebot.modules.catalog.rights import Action, require
+from invoicebot.modules.catalog.rights import Action, CatalogDenied, require
 from invoicebot.modules.catalog.settings import CatalogSettings
 
 #: A screen gets the pressed id's rest as ``arg``; a focus step gets the typed text.
@@ -30,8 +30,9 @@ SCREENS: dict[str, ScreenFn] = {}
 STEPS: dict[str, ScreenFn] = {}
 #: The right each registration asks for, by ``("screen" | "step", name)`` (R-C18).
 NEEDS: dict[tuple[str, str], Action] = {}
-#: For a registration with no right of its own: the home and the similar list check inside, because
-#: ``api.search`` filters what they show by the caller's rights.
+#: For a registration with no right of its own: the home and the similar list.
+# shortcut: they show every section, which is right only while every area that enters the module
+# (``admin``, ``catalogo``) holds every view right; filter them before a narrower area gets in.
 INSIDE: Final = None
 
 
@@ -105,7 +106,16 @@ class CatalogHandler:
             function = None if asked or ctx.focus is None else STEPS.get(ctx.focus.step)
         if function is None:
             function, arg = SCREENS[ids.HOME], ""
-        await function(CatalogContext(ctx, self), msg, arg)
+        context = CatalogContext(ctx, self)
+        try:
+            # A refused screen leaves nothing it wrote.
+            async with ctx.conn.transaction():
+                await function(context, msg, arg)
+        except CatalogDenied:
+            # The right was taken away while its button or question was still around.
+            await context.close_focus()
+            await context.reply("CA-219")
+            await context.open(ids.HOME, msg)
 
 
 @dataclass(frozen=True)

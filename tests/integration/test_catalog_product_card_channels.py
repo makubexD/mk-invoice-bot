@@ -342,6 +342,29 @@ async def test_a_merge_is_undone_from_otros_nombres(chat: CatalogChat, db_pool: 
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_prices_open_after_separating_a_price_corrected_while_merged(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16, R-C17: the struck price still says who corrected it, though the correction stayed behind."""
+    await _merged(db_pool, seeded)
+    async with db_pool.connection() as conn:
+        old = next(p for p in await prices.prices_for(conn, seeded.kept) if p.product_id == seeded.other)
+        fix = prices.NewPrice(
+            seeded.kept, old.party_id, Decimal("99.00"), "PEN", "caja", old.priced_on, "typed", None,
+            corrects_id=old.id,
+        )  # fmt: skip
+        await prices.add_price(conn, fix, actor=OWNER, now=NOW)
+    await _listed_names(chat, seeded)
+    await chat.press(f"cat_prodpart_{seeded.other}")
+    await chat.press(f"cat_prodsep_{seeded.other}")
+
+    await chat.press(f"cat_product_{seeded.other}")
+    [history] = await chat.press(f"cat_prices_{seeded.other}")
+
+    assert history.rule_id == "CA-180"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_cancelling_keeps_the_merge(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
     """R-C16: "Cancelar" shows the card and separates nothing."""
     await _merged(db_pool, seeded)

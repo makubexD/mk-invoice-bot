@@ -279,7 +279,7 @@ async def test_a_contact_removed_meanwhile_shows_the_list(chat: CatalogChat, db_
     edited = await chat.send("no")
     pressed = await chat.press(f"cat_conone_{party_id}_{contact_id}")
 
-    assert _rules(edited) == ["CA-130"]
+    assert _rules(edited) == ["CA-225", "CA-130"]
     assert _rules(pressed) == ["CA-130"]
     assert await _contacts(db_pool, party_id) == []
 
@@ -296,6 +296,27 @@ async def _edit_to_services(chat: CatalogChat, party_id: int, branch_id: int) ->
     await chat.press(f"cat_bredit_{party_id}_{branch_id}")
     await chat.send("Sur")
     return await chat.send("no")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("stored", "pressed", "title"),
+    [("0003", "cat_branexo_0003", "✓ 0003"), ("0099", "cat_branexo_keep", "Mantener 0099")],
+    ids=["offered", "not offered"],
+)
+async def test_an_edit_can_keep_the_stored_anexo(
+    chat: CatalogChat, db_pool: Pool, stored: str, pressed: str, title: str
+) -> None:
+    """R-C9: the stored anexo is marked, or offered apart when SUNAT's rows do not hold it."""
+    party_id, branch_id = await _with_branch(db_pool, stored)
+    await _edit_to_services(chat, party_id, branch_id)
+    [asked] = await chat.press("cat_brsvc_done")
+
+    await chat.press(pressed)
+
+    assert any(b.id == pressed and b.title.startswith(title) for b in asked.buttons)
+    [branch] = await _branches(db_pool, party_id)
+    assert (branch.name, branch.anexo_code) == ("Sur", stored)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -381,6 +402,6 @@ async def test_a_branch_removed_meanwhile_shows_the_list(chat: CatalogChat, db_p
     edited = await chat.press("cat_branexo_none")
     pressed = await chat.press(f"cat_brone_{party_id}_{branch_id}")
 
-    assert _rules(edited) == ["CA-137"]
+    assert _rules(edited) == ["CA-225", "CA-137"]
     assert _rules(pressed) == ["CA-137"]
     assert await _branches(db_pool, party_id) == []

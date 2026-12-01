@@ -461,6 +461,7 @@ async def test_unmerge_gives_back_each_products_prices_and_keeps_later_additions
     assert sorted(p.id for p in await prices.prices_for(conn, kept.id)) == [own, correction]
     [returned] = await prices.prices_for(conn, other.id)
     assert (returned.id, returned.corrected_by) == (old, correction)
+    assert (returned.corrected_by_person, returned.corrected_at) == ("ana", NOW)
     assert await prices.latest_prices(conn, other.id) == []
     assert "Galletita" in {raw for raw, _, _ in await _own_names(conn, kept)}
 

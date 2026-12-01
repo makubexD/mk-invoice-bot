@@ -31,7 +31,7 @@ _PHONE: Final = re.compile(r"[0-9]{6,15}")
 # shortcut: only the oldest lines are listed, so the message stays under 1024 characters;
 # page the list if a supplier ever has more.
 _LISTED: Final = 8
-#: With "Sin anexo aún" the establishments leave one of the list's 10 rows free.
+#: With "Sin anexo aún" the establishments leave one of the list's 10 rows, for "Mantener".
 _ANEXO_ROWS: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
@@ -193,9 +193,11 @@ async def _save_edit(
 ) -> None:
     """Store an edited contact, unless it was removed while its questions were asked."""
     require(ctx.areas, "edit_supplier")
-    if all(stored.id != contact_id for stored in await parties.contacts(ctx.conn, party.id)):
+    try:
+        await parties.update_contact(ctx.conn, party.id, contact_id, contact, actor=ctx.person, now=ctx.now)
+    except LookupError:
+        await show(ctx, "CA-225", record=party.short_name)
         return
-    await parties.update_contact(ctx.conn, party.id, contact_id, contact, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-121", record=party.short_name)
 
 
@@ -310,10 +312,14 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
     lines = [
         texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
+    # An edit marks the branch's anexo, or offers to keep it when SUNAT's rows do not hold it.
+    kept = draft.get("anexo")
     rows = [
-        button(ids.button_id("branexo", code), line)
+        button(ids.button_id("branexo", code), texts_es.MARKED.format(name=line) if code == kept else line)
         for (code, _), line in zip(draft["anexos"], lines, strict=True)
     ]
+    if kept is not None and all(code != kept for code, _ in draft["anexos"]):
+        rows.append(button(ids.button_id("branexo", "keep"), texts_es.KEEP_ANEXO.format(code=kept)))
     rows.append(button(ids.button_id("branexo", "none"), texts_es.NO_BRANCH_ANEXO))
     await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
@@ -327,6 +333,8 @@ async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     party, draft = asked
     if arg == "none":
         await _save_branch(ctx, party, draft, anexo=None)
+    elif arg == "keep" and draft.get("anexo") is not None:
+        await _save_branch(ctx, party, draft, anexo=draft["anexo"])
     elif arg in {code for code, _ in draft["anexos"]}:
         await _save_branch(ctx, party, draft, anexo=arg)
     else:
@@ -355,7 +363,9 @@ async def _save_branch_edit(
 ) -> None:
     """Store an edited branch, unless it was removed while its questions were asked."""
     require(ctx.areas, "edit_supplier")
-    if all(stored.id != branch_id for stored in await parties.branches(ctx.conn, party.id)):
+    try:
+        await parties.update_branch(ctx.conn, party.id, branch_id, branch, actor=ctx.person, now=ctx.now)
+    except LookupError:
+        await show(ctx, "CA-225", record=party.short_name)
         return
-    await parties.update_branch(ctx.conn, party.id, branch_id, branch, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-121", record=party.short_name)

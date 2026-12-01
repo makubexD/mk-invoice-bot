@@ -133,7 +133,12 @@ async def _separate(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         await _confirm(ctx, member, kept)
         return
     name_key = normalize(kept.name, ctx.catalog.dictionary).key
-    await products.unmerge_product(ctx.conn, member.id, name_key, actor=ctx.person, now=ctx.now)
+    try:
+        await products.unmerge_product(ctx.conn, member.id, name_key, actor=ctx.person, now=ctx.now)
+    except (LookupError, ValueError):
+        # Separated, or merged further, from another chat at the same moment.
+        await ctx.open("product", msg, str(kept.id))
+        return
     await show(ctx, "CA-233", record=kept.name, member=clip(member.name))
     await ctx.open("product", msg, str(kept.id))
 
@@ -209,7 +214,12 @@ async def _remove_name(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
         return
     product, alias = chosen
     key = _name_key(ctx, product)
-    await products.remove_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    try:
+        await products.remove_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    except (LookupError, ValueError):
+        # Removed, or its product merged, from another chat at the same moment.
+        await ctx.open("product", msg, str(product.id))
+        return
     await show(ctx, "CA-235", record=product.name, name=clip(alias.raw))
     await ctx.open("product", msg, str(product.id))
 
@@ -221,7 +231,12 @@ async def _make_product(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
         return
     product, alias = chosen
     key = _name_key(ctx, product)
-    added = await products.split_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    try:
+        added = await products.split_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    except (LookupError, ValueError):
+        # Removed, or its product merged, from another chat at the same moment.
+        await ctx.open("product", msg, str(product.id))
+        return
     await show(ctx, "CA-236", record=product.name, name=clip(added.name))
     await ctx.open("product", msg, str(product.id))
 

@@ -181,12 +181,13 @@ async def test_the_bank_account_is_not_offered_or_changed(chat: CatalogChat, db_
     [card] = await chat.press(f"cat_supplier_{ids['supplier']}")
     before = await _written(db_pool)
 
-    await chat.press(f"cat_supbank_{ids['supplier']}")
+    [refused, home] = await chat.press(f"cat_supbank_{ids['supplier']}")
     await chat.send("Otro Banco")
     await chat.send("000-1111111-1-11")
     await chat.press("cat_supbankcur_usd")
 
     assert "Cuenta bancaria" not in [b.title for b in card.buttons]
+    assert (refused.rule_id, home.rule_id) == ("CA-219", "CA-001")
     assert await _account(db_pool, ids["supplier"]) == ACCOUNT
     assert await _written(db_pool) == before
 

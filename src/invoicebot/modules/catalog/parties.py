@@ -365,6 +365,12 @@ async def contacts(conn: AsyncConnection[Any], party_id: int) -> list[Contact]:
         return await cur.fetchall()
 
 
+def _require_still_visible(updated: int, kind: str, row_id: int) -> None:
+    """Raise when the row was removed between the read and the write, by another transaction."""
+    if updated == 0:
+        raise LookupError(f"{kind} {row_id} was removed meanwhile")
+
+
 async def update_contact(
     conn: AsyncConnection[Any],
     party_id: int,
@@ -380,10 +386,12 @@ async def update_contact(
         LookupError: the party has no visible contact with this id.
     """
     old = _visible(await contacts(conn, party_id), "contact", party_id, contact_id)
-    await conn.execute(
-        "UPDATE catalog_contacts SET name = %s, role = %s, email = %s, phone = %s WHERE id = %s",
+    cur = await conn.execute(
+        "UPDATE catalog_contacts SET name = %s, role = %s, email = %s, phone = %s "
+        "WHERE id = %s AND hidden_at IS NULL",
         (contact.name, contact.role, contact.email, contact.phone, contact_id),
     )
+    _require_still_visible(cur.rowcount, "contact", contact_id)
     changed = [name for name, value in asdict(contact).items() if getattr(old, name) != value]
     detail = {"id": contact_id, "changed": changed}
     await _audit_row_change(conn, now, actor, "contact_edited", party_id, detail)
@@ -398,7 +406,10 @@ async def hide_contact(
         LookupError: the party has no visible contact with this id.
     """
     _visible(await contacts(conn, party_id), "contact", party_id, contact_id)
-    await conn.execute("UPDATE catalog_contacts SET hidden_at = %s WHERE id = %s", (now, contact_id))
+    cur = await conn.execute(
+        "UPDATE catalog_contacts SET hidden_at = %s WHERE id = %s AND hidden_at IS NULL", (now, contact_id)
+    )
+    _require_still_visible(cur.rowcount, "contact", contact_id)
     await _audit_row_change(conn, now, actor, "contact_removed", party_id, {"id": contact_id})
 
 
@@ -465,10 +476,12 @@ async def update_branch(
     """
     old = _visible(await branches(conn, party_id), "branch", party_id, branch_id)
     new = {**asdict(branch), "services": tuple(branch.services)}
-    await conn.execute(
-        "UPDATE catalog_branches SET name = %s, address = %s, services = %s, anexo_code = %s WHERE id = %s",
+    cur = await conn.execute(
+        "UPDATE catalog_branches SET name = %s, address = %s, services = %s, anexo_code = %s "
+        "WHERE id = %s AND hidden_at IS NULL",
         (branch.name, branch.address, list(branch.services), branch.anexo_code, branch_id),
     )
+    _require_still_visible(cur.rowcount, "branch", branch_id)
     changed = [name for name, value in new.items() if getattr(old, name) != value]
     detail = {"id": branch_id, "changed": changed}
     await _audit_row_change(conn, now, actor, "branch_edited", party_id, detail)
@@ -483,7 +496,10 @@ async def hide_branch(
         LookupError: the party has no visible branch with this id.
     """
     _visible(await branches(conn, party_id), "branch", party_id, branch_id)
-    await conn.execute("UPDATE catalog_branches SET hidden_at = %s WHERE id = %s", (now, branch_id))
+    cur = await conn.execute(
+        "UPDATE catalog_branches SET hidden_at = %s WHERE id = %s AND hidden_at IS NULL", (now, branch_id)
+    )
+    _require_still_visible(cur.rowcount, "branch", branch_id)
     await _audit_row_change(conn, now, actor, "branch_removed", party_id, {"id": branch_id})
 
 

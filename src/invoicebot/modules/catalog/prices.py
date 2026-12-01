@@ -27,7 +27,7 @@ _SUBJECT_KIND = "product"
 _SELECT_FAMILY_PRICES = sql.SQL(
     "SELECT p.id, p.product_id, p.party_id, p.amount, p.currency, p.unit, p.priced_on, "
     "p.includes_igv, p.source, p.source_ref, p.corrects_id, p.created_by, p.created_at, "
-    "c.id AS corrected_by "
+    "c.id AS corrected_by, c.created_by AS corrected_by_person, c.created_at AS corrected_at "
     "FROM catalog_prices p "
     "JOIN catalog_parties s ON s.id = p.party_id "
     "LEFT JOIN catalog_prices c ON c.corrects_id = p.id "
@@ -38,7 +38,11 @@ _SELECT_FAMILY_PRICES = sql.SQL(
 
 @dataclass(frozen=True)
 class Price:
-    """One ``catalog_prices`` row; ``corrected_by`` is the id of the row correcting it."""
+    """One ``catalog_prices`` row; ``corrected_by`` is the id of the row correcting it.
+
+    That row can be another product's: separating a merge leaves a correction where it was written, so
+    who corrected and when come with the corrected row.
+    """
 
     id: int
     product_id: int
@@ -54,6 +58,8 @@ class Price:
     created_by: str | None
     created_at: datetime
     corrected_by: int | None
+    corrected_by_person: str | None
+    corrected_at: datetime | None
 
 
 @dataclass(frozen=True)

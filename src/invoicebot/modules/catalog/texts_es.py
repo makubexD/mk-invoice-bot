@@ -109,6 +109,7 @@ NO_ANSWER = "no"
 ADD_BRANCH = "Agregar sede"
 OTHER = "Otro"
 NO_BRANCH_ANEXO = "Sin anexo aún"
+KEEP_ANEXO = "Mantener {code}"
 #: The roles offered for a new contact (CA-132).
 CONTACT_ROLES = ("Ventas", "Despacho")
 #: What a branch can offer (CA-140), in the order shown.
@@ -355,21 +356,24 @@ CATALOG = Catalog(
         ),
         "CA-217": "Quité la sede {name}.",
         "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
+        "CA-219": "Ya no tienes permiso para eso.",
         "CA-220": (
-            "¿Oculto {name} ({group})?\nLa usan, y la conservan: productos {products}, proveedores "
-            "{suppliers}.\nEl nombre sigue ocupado en {group} hasta que la muestres de nuevo."
+            "¿Oculto {name} ({group})?\nProductos que la usan: {products}. Proveedores: {suppliers}. "
+            "La conservan aunque la ocultes.\n"
+            "El nombre sigue ocupado en {group} hasta que la muestres de nuevo."
         ),
         "CA-221": "Oculté {name}. La puedes mostrar desde Ocultas.",
         "CA-222": "Ocultas: {count}. Toca una para mostrarla.\n{lines}",
         "CA-223": "No hay categorías ocultas.",
         "CA-224": "{name} visible de nuevo en {group}.",
+        "CA-225": "Ya no está en la lista; no guardé los cambios.",
         "CA-230": "No tiene otros nombres ni productos unidos.",
-        "CA-231": "Toca uno para cambiarlo.\n{lines}",
+        "CA-231": "Toca uno para separarlo o cambiarlo.\n{lines}",
         "CA-232": (
             "¿Separo «{member}»?\nVuelve como producto aparte, con sus nombres y sus precios.\n"
             "Los precios agregados y las dudas movidas desde la unión se quedan en «{kept}»."
         ),
-        "CA-233": "Separé «{member}». Vuelve a salir en Productos.",
+        "CA-233": "Separé «{member}»; vuelve a ser un producto aparte.",
         "CA-234": (
             "«{name}» ({source})\n"
             "Quitar: deja de ser nombre de este producto, pero un texto parecido puede volver a unirse.\n"

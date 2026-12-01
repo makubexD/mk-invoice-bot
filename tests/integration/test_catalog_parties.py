@@ -1,5 +1,6 @@
 """Integration tests for the catalog's parties, categories, contacts and branches store."""
 
+import asyncio
 from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
 from datetime import UTC, datetime
@@ -286,6 +287,54 @@ async def test_removed_row_leaves_the_list_but_stays_in_the_table(conn: Conn, ro
     assert await cur.fetchone() == (NOW,)
     action, detail = (await _audit_rows(conn, f"supplier:{party.id}"))[-1]
     assert (action, detail) == (f"{row_kind.name}_removed", {"id": row_id})
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def committed(db_pool: Pool) -> AsyncIterator[Conn]:
+    """Yield a connection on an empty catalog that really commits, cleared again afterwards."""
+    async with db_pool.connection() as connection:
+        await clear_catalog(connection)
+        await connection.commit()
+        yield connection
+        await connection.rollback()
+        await clear_catalog(connection)
+
+
+@pytest.mark.parametrize("change", ["edit", "remove"])
+async def test_a_row_removed_by_another_transaction_meanwhile_is_not_changed(
+    committed: Conn, db_pool: Pool, row_kind: _RowKind, change: str
+) -> None:
+    """R-C9: a change that waited on a removal's lock is refused and writes no audit row."""
+    party = await _add_supplier(committed, _new_supplier(await _category_id(committed)))
+    row_id = await row_kind.add(committed, party.id)
+    await committed.commit()
+    act = row_kind.edit if change == "edit" else row_kind.remove
+
+    await row_kind.remove(committed, party.id, row_id)
+    async with db_pool.connection() as other:
+        waiting = asyncio.create_task(act(other, party.id, row_id))
+        await _until_blocked(db_pool)
+        await committed.commit()
+        with pytest.raises(LookupError, match="removed meanwhile"):
+            await waiting
+
+    actions = [action for action, _ in await _audit_rows(committed, f"supplier:{party.id}")]
+    assert actions[-2:] == [f"{row_kind.name}_added", f"{row_kind.name}_removed"]
+
+
+async def _until_blocked(pool: Pool) -> None:
+    """Wait until some statement on this database waits for a lock."""
+    async with asyncio.timeout(5), pool.connection() as watcher:
+        await watcher.set_autocommit(True)
+        while True:
+            cur = await watcher.execute(
+                "SELECT 1 FROM pg_stat_activity "
+                "WHERE datname = current_database() AND wait_event_type = 'Lock'"
+            )
+            if await cur.fetchone() is not None:
+                break
+            await asyncio.sleep(0.02)
+        await watcher.set_autocommit(False)
 
 
 @pytest.mark.parametrize("change", ["edit", "remove"])
