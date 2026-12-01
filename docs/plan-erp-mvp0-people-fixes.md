@@ -28,8 +28,8 @@ Files: `specs/erp/mvp0/spec.md`, `src/invoicebot/kernel/texts_es.py`, `src/invoi
 1. Spec texts table, after K-007, and the same two rows in `texts_es.py`:
    - `K-008 | Hola, {name}. Ya estás en el bot, con {areas}. Aún no hay comandos para esas áreas.`
    - `K-009 | Aún no hay comandos para {areas}.`
-   R-K21 gains: a database person whose granted areas have no commands gets K-009 (K-006 stays for no areas at all);
-   the welcome is K-008 when the invited areas have no commands.
+     R-K21 gains: a database person whose granted areas have no commands gets K-009 (K-006 stays for no areas at all);
+     the welcome is K-008 when the invited areas have no commands.
 2. Move `area_list` from `modules/admin/handler.py` to `kernel/registry.py` (next to `AREA_TITLES`; the kernel may not
    import modules) and import it in the handler. No behaviour change.
 3. `invites.py` welcome: no entries → K-008 with `areas=area_list(invite.areas)`; else K-007 as now.
@@ -70,7 +70,7 @@ from that person is in flight, so a `p-<n>` message could reach capture (K-005, 
 Files: `src/invoicebot/kernel/front_door.py`, `tests/integration/test_erp_db_people_capture.py`.
 
 1. In `_capture_or_db_person`: `is_db_person = self.services.db_senders.is_db(msg.profile_id) or
-   DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None` (`DB_PERSON_ID_PATTERN` from `invoicebot.config.models`).
+DB_PERSON_ID_PATTERN.fullmatch(msg.profile_id) is not None` (`DB_PERSON_ID_PATTERN` from `invoicebot.config.models`).
 2. Test cases:
    - a message with `profile_id="p-7"` that `db_senders` does not hold → answered as a database person (K-006 queued),
      capture's handler is not called;
@@ -92,7 +92,7 @@ Files: `src/invoicebot/kernel/people.py`, `specs/erp/mvp0/spec.md`, `tests/unit/
    - `"987654321"` → `None`;
    - `"51987654321"` → `"51987654321"`; `"+51 987 654 321"` → `"51987654321"`;
    - `"12345678"` → `"12345678"` (8 digits not starting with 9 still pass).
-   If an existing test treats a `9XXXXXXXX` number as valid, change it to the `51`-prefixed form.
+     If an existing test treats a `9XXXXXXXX` number as valid, change it to the `51`-prefixed form.
 
 Test: `uv run pytest -q tests/unit/test_kernel_people.py tests/unit/test_docs.py`
 
@@ -151,10 +151,21 @@ Files: `src/invoicebot/kernel/wiring.py`, `tests/integration/test_kernel_wiring.
 
 1. In `erp_wiring`, after `db_people()`: for each database person whose `telegram_user_id` or `whatsapp` equals a config
    profile's on the same channel, `logger.error("erp database person shadowed by config", extra={"profile_id": ...,
-   "config_profile_id": ..., "channel": ...})`. No number or Telegram id in the log. The bot keeps starting.
+"config_profile_id": ..., "channel": ...})`. No number or Telegram id in the log. The bot keeps starting.
 2. Test cases:
    - config profile with `whatsapp: "51944444444"` and a database person with the same number → exactly one error
      record naming both ids and `whatsapp`, and `51944444444` appears in no log record;
    - no shared address → no error record.
 
 Test: `uv run pytest -q tests/integration/test_kernel_wiring.py`
+
+## Open after the finish
+
+**Empty chat menu, not proven (review: High, conditional).** `publish_menus` (step 2) and the runtime Menú refresher both
+send `setMyCommands` with an empty list for a database person with no commands. The Bot API does not say whether Telegram
+shows an empty menu or falls back to the default menu (capture's commands). `getMyCommands` cannot tell them apart, so it
+needs a look at the `/` menu in a real chat. If it falls back, publish a one-entry chat menu from both paths. Database
+people still never reach capture either way (R-K21).
+
+Left as they are (low): the cover end date is judged at the message's time (the coordinator's deferred item); an 8-digit
+local number without a country code still passes; step 8 logs one error per shadowed person, as the plan asks.
