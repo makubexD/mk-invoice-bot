@@ -70,6 +70,9 @@ PIECES = {
     "no_branches": "Aún no hay sedes.",
     "detail_separator": " · ",
     "anexo_line": "{code} · {address}",
+    "tax_clause": " · {label} {tax_id}",
+    "new_customer_missing": "correos y representante",
+    "no_emails": "Aún no hay correos.",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -81,6 +84,27 @@ NO_BRANCH_ANEXO = "Sin anexo aún"
 CONTACT_ROLES = ("Ventas", "Despacho")
 #: What a branch can offer (CA-140), in the order shown.
 BRANCH_SERVICES = ("Carga de contenedor", "Paletizado", "Almacenaje")
+
+#: The customer card's rows, in the order shown (A4).
+EMAILS = "Correos"
+REPRESENTATIVE = "Representante"
+HIDE_CUSTOMER = "Ocultar cliente"
+ADD_EMAIL = "Agregar correo"
+#: The countries offered before "Otro" (R-C10).
+COUNTRIES = ("España", "Estados Unidos")
+#: The currencies a customer is offered, in this order (CA-155).
+CUSTOMER_CURRENCIES = ("USD", "EUR", "PEN")
+#: The rows of "Editar": the field each one asks again, in the order a new customer is asked.
+CUSTOMER_FIELDS = {
+    "name": "Nombre",
+    "country": "País",
+    "tax": "Número fiscal",
+    "address": "Dirección",
+    "currency": "Moneda",
+}
+#: The country whose tax number is called NIF; the others' is a VAT number.
+NIF_COUNTRY = COUNTRIES[0]
+TAX_LABELS = {"nif": "NIF", "vat": "VAT"}
 
 
 def review_doubts(count: int) -> str:
@@ -174,5 +198,23 @@ CATALOG = Catalog(
         "CA-141": "¿Qué anexo de tu Ficha RUC es?\n{lines}",
         "CA-142": "No pude leer tus anexos ahora; la guardo sin anexo.",
         "CA-143": "Sede {name} guardada.",
+        "CA-150": "Nombre de la empresa:",
+        "CA-151": "País:",
+        "CA-152": "¿Qué país?",
+        "CA-153": 'Número fiscal (NIF/VAT), o "no":',
+        "CA-154": "Dirección (sale en el packing list como consignatario):",
+        "CA-155": "Moneda:",
+        "CA-156": "Guardado. Falta: {missing}.",
+        "CA-157": (
+            "{name} · {country}{tax}\n"
+            "{address}\n"
+            "Moneda: {currency} · Incoterm en cotizaciones: EXW\n"
+            "Correos: {emails}\n"
+            "Representante: {reps}"
+        ),
+        "CA-158": "Correos:\n{lines}",
+        "CA-159": "Correo:",
+        "CA-160": "¿Quién lo representa?",
+        "CA-161": "Editar:",
     },
 )
