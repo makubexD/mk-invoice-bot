@@ -473,7 +473,7 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
   `onedrive:` remote): the OneDrive folder of each filed invoice, the Sheet row for flow A, the mail for flow B, and
   the portal page for a portal fetch. Flows blocked on an outside party (the PEBSA portal) stay out of the scenarios.
 
-## 19. ERP modules (R-K17, R-K18)
+## 19. ERP modules (R-K17, R-K18, R-K24)
 
 The ERP modules sit in front of capture; capture works the same with every module off.
 
@@ -494,7 +494,9 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman exec "$APP" invoicebot telegram commands
    ```
 
-   Run it again after a permission change, so the person's menu shows the new area.
+   A grant, a removal, a cover or a used invite republishes the affected person's Menú by itself (R-K24); run the
+   command when a Menú looks wrong, after a deploy, or after a cover ends on its date (below). It republishes
+   every Menú, the database people's included.
 3. **Give someone an area.** As the owner or an admin, send `/admin`, tap **Permisos**, pick the person, then
    **Dar <área>** or **Quitar <área>**. The owner and config admins always hold every area; taking one from them
    answers AD-007 and changes nothing.
@@ -506,3 +508,25 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman exec "$PG" psql -U invoicebot invoicebot \
        -c "SELECT at, actor_profile_id, module, action, subject, detail FROM k_audit ORDER BY at DESC LIMIT 20"
    ```
+5. **Set the bot's username for invite links.** Telegram invites are `https://t.me/<bot>?start=inv-<code>` links,
+   so `erp.yaml` needs the bot's username, without the `@` (E-D012):
+
+   ```yaml
+   telegram_bot_username: EjemploBot
+   ```
+
+   Check and restart as in step 1. Without it, an invite offers only WhatsApp.
+6. **Invite someone.** Send `/admin`, tap **Personas**, then **Invitar**. Type the person's name, tick their areas,
+   tap **Listo**, then pick the channel:
+   - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
+     they open it the bot greets them, tells you, and publishes their Menú.
+   - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person exists at once, but the bot
+     does not write to them first: outside WhatsApp's 24-hour window it would need an approved template (E-D010).
+     Tell them to send the bot any message; from then on it answers them.
+7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
+   (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
+   tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
+   the day after the chosen date, in the owner's time zone (E-D013).
+   - **End it early:** **Permisos**, **Ver permisos**, the holder, then **Terminar encargo**.
+   - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
+     that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
