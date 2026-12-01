@@ -77,7 +77,7 @@ COVER_DATE_TEXT = "15/12"
 TYPED_LATE = datetime(2026, 12, 16, 4, 50, tzinfo=UTC)
 CONFIRMED_SAME_DAY = datetime(2026, 12, 16, 4, 55, tzinfo=UTC)
 CONFIRMED_NEXT_DAY = datetime(2026, 12, 16, 5, 5, tzinfo=UTC)
-ALL_OWNER_AREAS = "Ventas, Compras y Embarques"
+ALL_OWNER_AREAS = "Ventas, Compras, Embarques y Catálogo"
 OWNER_NAME = "Yo"
 VENTAS_COMMAND = "/ventas"
 
@@ -368,7 +368,7 @@ async def test_a_person_with_no_areas_has_nothing_to_leave(world: _World) -> Non
 
 
 async def test_the_owners_own_work_is_all_the_business_areas(world: _World) -> None:
-    """R-K20, R-K23: the owner's own work left with Luis names Ventas, Compras y Embarques, never Admin."""
+    """R-K20, R-K23: the owner's own work left with Luis names every business area, never Admin."""
     question = await world.to_confirmation(OWNER_NAME, LUIS_NAME, COVER_DATE_TEXT)
 
     assert question.rule_id == "AD-023"

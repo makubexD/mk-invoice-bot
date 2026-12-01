@@ -296,6 +296,43 @@ async def test_give_then_take_ventas(chats: _Chats) -> None:
     assert await chats.grants() == []
 
 
+async def test_permisos_gives_and_takes_catalogo_and_audits_it(chats: _Chats) -> None:
+    """R-C1, R-K13: "Dar Catálogo" stores one grant and one audit row; "Quitar Catálogo" removes it."""
+    person = await chats.open_person(SENDER_NAME)
+    assert len(person.buttons) <= MAX_LIST_ROWS
+
+    given = await chats.press(OWNER, person, "Dar Catálogo")
+
+    assert given.rule_id == "AD-005"
+    assert await chats.grants() == [(SENDER, "catalogo", "")]
+    assert await chats.audit_count() == 1
+    assert len(given.buttons) <= MAX_LIST_ROWS
+
+    taken = await chats.press(OWNER, given, "Quitar Catálogo")
+
+    assert taken.rule_id == "AD-006"
+    assert await chats.grants() == []
+
+
+async def test_an_invite_neither_offers_catalogo_nor_takes_a_forged_choice(chats: _Chats) -> None:
+    """R-C1, R-K22: an invite link works for whoever opens it, so it never carries ``catalogo``."""
+    menu = await chats.send(OWNER, text="/admin")
+    people = await chats.press(OWNER, menu, "Personas")
+    asked = await chats.press(OWNER, people, "Invitar")
+    assert asked.rule_id == "AD-008"
+    choices = await chats.send(OWNER, text="Eva Ejemplo")
+    assert choices.rule_id == "AD-009"
+    assert [b.title for b in choices.buttons] == ["Ventas", "Compras", "Embarques", "Listo"]
+
+    forged = await chats.send(OWNER, button_id="ad_choose_catalogo")
+
+    assert forged.rule_id == "AD-001"
+    async with chats.pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_invites")
+        assert await cur.fetchone() == (0,)
+    assert await chats.grants() == []
+
+
 async def test_owner_keeps_every_area(chats: _Chats) -> None:
     """R-K11, R-K18: Quitar Admin on the owner replies AD-007 and changes nothing."""
     person = await chats.open_person("Yo")
