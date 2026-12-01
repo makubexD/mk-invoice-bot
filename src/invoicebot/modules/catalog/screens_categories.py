@@ -10,7 +10,6 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
-from invoicebot.modules.catalog.rights import require
 from invoicebot.modules.catalog.view import back, button, clip, show
 
 _SCREEN: Final = "categories"
@@ -25,13 +24,12 @@ _LIST_MAX_CHARS: Final = 900
 _ACTIONS: Final = ("rename", "move", "hide")
 
 
-@screen(_SCREEN)
+@screen(_SCREEN, "categories")
 async def _categories(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
-    require(ctx.areas, "categories")
     await _show_categories(ctx)
 
 
-@screen("category")
+@screen("category", "categories")
 async def _category_hit(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     """Open the categories screen from a search hit."""
     await _categories(ctx, msg, "")
@@ -78,9 +76,8 @@ async def _group_lines(ctx: CatalogContext) -> str:
 # --- A new category ----------------------------------------------------------------------
 
 
-@screen("catnew")
+@screen("catnew", "categories")
 async def _new_category(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
-    require(ctx.areas, "categories")
     await _ask_group(ctx, {"action": "new"})
 
 
@@ -97,9 +94,8 @@ async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await _show(ctx, "CA-191", rows)
 
 
-@screen("catgroup")
+@screen("catgroup", "categories")
 async def _group_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_group", "cat_move")
     if draft is None:
         await _show_categories(ctx)
@@ -116,10 +112,9 @@ async def _group_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> N
     await _move(ctx, draft, chosen)
 
 
-@step("cat_group")
-@step("cat_move")
+@step("cat_group", "categories")
+@step("cat_move", "categories")
 async def _typed_on_groups(ctx: CatalogContext, _msg: InboundMessage, _text: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_group", "cat_move")
     if draft is not None:
         await _ask_group(ctx, draft)
@@ -130,9 +125,8 @@ async def _ask_name(ctx: CatalogContext, focus_step: str, text_id: str, draft: d
     await _show(ctx, text_id)
 
 
-@step("cat_name")
+@step("cat_name", "categories")
 async def _typed_new_name(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_name")
     if draft is None:
         await _show_categories(ctx)
@@ -163,9 +157,8 @@ async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
 # --- Renaming, moving and hiding ---------------------------------------------------------
 
 
-@screen("catact")
+@screen("catact", "categories")
 async def _action_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
-    require(ctx.areas, "categories")
     if arg not in _ACTIONS:
         await _show_categories(ctx)
         return
@@ -193,9 +186,8 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
     await _show(ctx, "CA-194", rows)
 
 
-@screen("catpick")
+@screen("catpick", "categories")
 async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_pick")
     if draft is None or ctx.focus is None:
         await _show_categories(ctx)
@@ -218,17 +210,15 @@ async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -
         await _saved(ctx)
 
 
-@step("cat_pick")
+@step("cat_pick", "categories")
 async def _typed_on_pick(ctx: CatalogContext, _msg: InboundMessage, _text: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_pick")
     if draft is not None and ctx.focus is not None:
         await _ask_which(ctx, draft, page=ctx.focus.state["page"])
 
 
-@step("cat_rename")
+@step("cat_rename", "categories")
 async def _typed_rename(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
-    require(ctx.areas, "categories")
     draft = _draft(ctx, "cat_rename")
     category = None
     if draft is not None:

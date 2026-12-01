@@ -79,6 +79,14 @@ EXPECTED = [
         screen="pricenew pricesearch pricesup pricefix pricefixpage pricerow",
         step="price_supplier price_supplier_search price_amount price_fix_pick price_fix_amount",
     ),
+    # screens_doubts, screens_categories, screens_hidden
+    *_each("doubts", screen="doubts", step="doubts"),
+    *_each(
+        "categories",
+        screen="categories category catnew catgroup catact catpick",
+        step="cat_group cat_move cat_name cat_pick cat_rename",
+    ),
+    *_each("hide", screen="suphide cushide prodhide hidden", step="hide_confirm"),
 ]
 
 
