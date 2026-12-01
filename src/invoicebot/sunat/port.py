@@ -22,7 +22,23 @@ _SERIE_LEN = 4
 
 
 class SunatPortError(Exception):
-    """Base of every error the SunatPort raises."""
+    """Base of every error the SunatPort raises.
+
+    ``may_have_billed``: the provider may have charged for the request that failed.
+    ``paid_files``: files already downloaded, and charged, earlier in the same call.
+    """
+
+    def __init__(
+        self,
+        message: str = "",
+        *,
+        may_have_billed: bool = False,
+        paid_files: tuple[DocFile, ...] = (),
+    ) -> None:
+        """Keep the message and the billing facts."""
+        super().__init__(message)
+        self.may_have_billed = may_have_billed
+        self.paid_files = paid_files
 
 
 class SunatInvalid(SunatPortError):
@@ -33,22 +49,41 @@ class SunatNotFound(SunatPortError):
     """SUNAT has no such document or taxpayer."""
 
 
+class SunatNotDownloadable(SunatPortError):
+    """The key may be right, but the provider cannot give the file (a guía, Perunio `NO_DESCARGABLE`).
+
+    A sibling of ``SunatInvalid`` on purpose: never ask the person to correct the key (E-D057).
+    """
+
+
 class SunatUnavailable(SunatPortError):
     """SUNAT or its provider is down; retry later."""
 
-    def __init__(self, retry_after: int | None = None) -> None:
+    def __init__(
+        self,
+        retry_after: int | None = None,
+        *,
+        may_have_billed: bool = False,
+        paid_files: tuple[DocFile, ...] = (),
+    ) -> None:
         """Keep the optional retry delay in seconds."""
         detail = "" if retry_after is None else f" (retry after {retry_after}s)"
-        super().__init__(f"SUNAT unavailable{detail}")
+        super().__init__(f"SUNAT unavailable{detail}", may_have_billed=may_have_billed, paid_files=paid_files)
         self.retry_after = retry_after
 
 
 class SunatBlocked(SunatPortError):
     """The provider refuses us: quota spent, bad credentials or a changed page."""
 
-    def __init__(self, kind: Literal["quota", "auth", "changed"]) -> None:
+    def __init__(
+        self,
+        kind: Literal["quota", "auth", "changed"],
+        *,
+        may_have_billed: bool = False,
+        paid_files: tuple[DocFile, ...] = (),
+    ) -> None:
         """Keep why the provider blocked us."""
-        super().__init__(f"SUNAT blocked: {kind}")
+        super().__init__(f"SUNAT blocked: {kind}", may_have_billed=may_have_billed, paid_files=paid_files)
         self.kind = kind
 
 
@@ -135,10 +170,11 @@ class Taxpayer:
 class SunatPort(Protocol):
     """What the ERP needs from SUNAT.
 
-    Every expected failure is one of the errors above: ``SunatUnavailable`` means try
-    again later (after ``retry_after`` seconds when known), ``SunatBlocked`` means this
-    provider will not answer until someone acts. Any other exception is a bug and
-    propagates.
+    Every expected failure is one of the errors above, and each carries ``may_have_billed``
+    and ``paid_files``: ``SunatUnavailable`` means try again later (after ``retry_after``
+    seconds when known), ``SunatBlocked`` means this provider will not answer until someone
+    acts. Every call returns or fails within its deadline; a passed deadline is
+    ``SunatUnavailable``. Any other exception is a bug and propagates.
     """
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
@@ -151,6 +187,7 @@ class SunatPort(Protocol):
         Raises:
             SunatInvalid: a kind outside ``FILE_KINDS``.
             SunatNotFound: the document, or one of the kinds asked, does not exist.
+            SunatNotDownloadable: the provider cannot give the file; the key is not at fault.
             SunatUnavailable: the provider is down; retry later.
             SunatBlocked: the provider refuses (quota, auth or a changed page).
         """
