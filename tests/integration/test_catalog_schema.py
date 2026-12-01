@@ -8,7 +8,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection, errors, sql
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import SEEDED_GROUPS, clear_catalog
+from integration.catalog_db import EXPENSES_GROUP, SEEDED_EXPENSE_CATEGORIES, SEEDED_GROUPS, clear_catalog
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -232,7 +232,9 @@ async def test_correction_of_a_missing_price_is_rejected(db_pool: Pool) -> None:
 async def test_seeded_groups_exist(db_pool: Pool) -> None:
     """R-C10: the two catalog groups of the mock-up are seeded."""
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT name, purpose FROM catalog_groups ORDER BY name")
+        cur = await conn.execute(
+            "SELECT name, purpose FROM catalog_groups WHERE purpose = 'catalog' ORDER BY name"
+        )
         rows = await cur.fetchall()
     assert rows == [(name, "catalog") for name in sorted(SEEDED_GROUPS)]
 
@@ -249,3 +251,37 @@ async def test_clear_catalog_empties_prices(db_pool: Pool) -> None:
         await conn.execute(INSERT_PRICE, (await _product(conn), await _party(conn)))
         await clear_catalog(conn)
         assert await _scalar(conn, "SELECT count(*) FROM catalog_prices") == 0
+
+
+async def test_clear_catalog_keeps_the_expenses_group_and_its_categories(db_pool: Pool) -> None:
+    """R-C11: clear_catalog leaves Gastos operativos and its six seeded categories in place."""
+    async with db_pool.connection() as conn:
+        await clear_catalog(conn)
+        cur = await conn.execute(
+            "SELECT c.name FROM catalog_categories c JOIN catalog_groups g ON g.id = c.group_id "
+            "WHERE g.name = %s",
+            (EXPENSES_GROUP,),
+        )
+        names = {row[0] for row in await cur.fetchall()}
+    assert names == set(SEEDED_EXPENSE_CATEGORIES)
+
+
+async def test_clear_catalog_drops_extra_categories_and_keeps_the_seeded_groups(db_pool: Pool) -> None:
+    """R-C11: an extra category in the expenses group or in a catalog group is gone after clear_catalog."""
+    async with db_pool.connection() as conn:
+        expenses_group = await _scalar(
+            conn, "SELECT id FROM catalog_groups WHERE name = %s", (EXPENSES_GROUP,)
+        )
+        catalog_group = await _scalar(
+            conn, "SELECT id FROM catalog_groups WHERE name = %s", (SEEDED_GROUPS[0],)
+        )
+        await conn.execute(
+            "INSERT INTO catalog_categories (group_id, name) VALUES (%s, 'Extra'), (%s, 'Extra')",
+            (expenses_group, catalog_group),
+        )
+        await clear_catalog(conn)
+        extras = await _scalar(conn, "SELECT count(*) FROM catalog_categories WHERE name = 'Extra'")
+        cur = await conn.execute("SELECT name FROM catalog_groups")
+        groups = {row[0] for row in await cur.fetchall()}
+    assert extras == 0
+    assert groups == {*SEEDED_GROUPS, EXPENSES_GROUP}

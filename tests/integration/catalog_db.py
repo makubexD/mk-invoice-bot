@@ -18,16 +18,27 @@ _CATALOG_TABLES = (
     "catalog_branches",
     "catalog_contacts",
     "catalog_party_categories",
-    "catalog_categories",
     "catalog_parties",
 )
 SEEDED_GROUPS = ("Alimentos y bebidas", "Embalaje y logística")
+# Migration 0028 seeds this group and its categories; expense tests need them to survive.
+EXPENSES_GROUP = "Gastos operativos"
+SEEDED_EXPENSE_CATEGORIES = (
+    "Combustible",
+    "Peajes y estacionamiento",
+    "Alimentación",
+    "Salud",
+    "Impuestos y bancos",
+    "Otros",
+)
 
 COMPANY_RUC = "20999999990"
 
 
 async def clear_catalog(conn: AsyncConnection[Any]) -> None:
-    """Empty every catalog table but the seeded groups, in one transaction.
+    """Empty every catalog table but the seeded groups and expense categories, in one transaction.
+
+    Run ``clear_expenses`` first: expenses point at catalog parties and categories.
 
     ``session_replication_role = replica`` keeps the append-only triggers on
     ``catalog_prices`` from firing; the test user is a superuser.
@@ -36,7 +47,14 @@ async def clear_catalog(conn: AsyncConnection[Any]) -> None:
         await conn.execute("SET LOCAL session_replication_role = replica")
         for table in _CATALOG_TABLES:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
-        await conn.execute("DELETE FROM catalog_groups WHERE name <> ALL(%s)", (list(SEEDED_GROUPS),))
+        await conn.execute(
+            "DELETE FROM catalog_categories WHERE NOT (name = ANY(%s) AND group_id IN "
+            "(SELECT id FROM catalog_groups WHERE name = %s))",
+            (list(SEEDED_EXPENSE_CATEGORIES), EXPENSES_GROUP),
+        )
+        await conn.execute(
+            "DELETE FROM catalog_groups WHERE name <> ALL(%s)", ([*SEEDED_GROUPS, EXPENSES_GROUP],)
+        )
 
 
 def _taxpayer(
