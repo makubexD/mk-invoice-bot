@@ -1,0 +1,144 @@
+"""The expense lists a person sees: pending, a payee's, and what creators lack (R-G3, R-G6, R-G21, R-G22)."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from collections.abc import Collection, Sequence
+from dataclasses import dataclass
+from datetime import datetime
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+
+from invoicebot.kernel import store
+from invoicebot.modules.expenses import changes, expenses
+from invoicebot.modules.expenses.records import Document, Expense
+
+Conn = AsyncConnection[Any]
+
+_ADMIN = "admin"
+_PAGE = 9
+_IN_SCOPE = "(%s OR e.created_by = ANY(%s))"
+
+
+@dataclass(frozen=True)
+class Scope:
+    """Whose expenses a person may see: everybody's, or those of these creators."""
+
+    all: bool
+    creators: frozenset[str]
+
+
+@dataclass(frozen=True)
+class PendingRow:
+    """One line of a list: an expense, its payee and what it lacks."""
+
+    expense_id: int
+    number: str
+    short_name: str
+    missing: tuple[str, ...]
+    created_by: str
+    created_at: datetime
+
+
+async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) -> Scope:
+    """Return what ``person`` sees: all with ``admin``, else their own and their covered people's now."""
+    if _ADMIN in areas:
+        return Scope(True, frozenset())
+    covered = {cover.covered for cover in await store.covers_of(conn, person, now)}
+    return Scope(False, frozenset({person, *covered}))
+
+
+async def _expenses(conn: Conn, where: str, params: Sequence[Any], order: str) -> list[Expense]:
+    async with conn.cursor(row_factory=class_row(Expense)) as cur:
+        await cur.execute(
+            f"SELECT e.* FROM expenses_expenses e WHERE {where} ORDER BY {order}",  # noqa: S608  fixed text
+            params,
+        )
+        return await cur.fetchall()
+
+
+async def _rows(conn: Conn, found: Sequence[Expense]) -> list[PendingRow]:
+    """Turn expenses into list lines, with their payees' names and what each lacks."""
+    ids = [expense.id for expense in found]
+    cur = await conn.execute(
+        "SELECT id, short_name FROM catalog_parties WHERE id = ANY(%s)", ([e.party_id for e in found],)
+    )
+    short_names = dict(await cur.fetchall())
+    by_expense: defaultdict[int, list[Document]] = defaultdict(list)
+    async with conn.cursor(row_factory=class_row(Document)) as docs:
+        await docs.execute("SELECT * FROM expenses_documents WHERE expense_id = ANY(%s) ORDER BY id", (ids,))
+        for document in await docs.fetchall():
+            by_expense[document.expense_id].append(document)
+    return [
+        PendingRow(
+            e.id,
+            e.number,
+            short_names[e.party_id],
+            changes.lacking(e, by_expense[e.id]),
+            e.created_by,
+            e.created_at,
+        )
+        for e in found
+    ]
+
+
+async def _all_pending(conn: Conn, scope_: Scope) -> list[PendingRow]:
+    found = await _expenses(
+        conn,
+        f"e.state = 'open' AND {_IN_SCOPE}",
+        (scope_.all, list(scope_.creators)),
+        "e.created_at, e.id",
+    )
+    return [row for row in await _rows(conn, found) if row.missing]
+
+
+async def pending(conn: Conn, scope_: Scope, *, offset: int = 0, limit: int = _PAGE) -> list[PendingRow]:
+    """Return a page of the open expenses that lack something, oldest first."""
+    return (await _all_pending(conn, scope_))[offset : offset + limit]
+
+
+async def count_pending(conn: Conn, scope_: Scope) -> int:
+    """Return how many open expenses lack something."""
+    return len(await _all_pending(conn, scope_))
+
+
+async def visible(conn: Conn, scope_: Scope, expense_id: int) -> Expense | None:
+    """Return the expense when ``scope_`` may see it."""
+    expense = await expenses.get(conn, expense_id)
+    if expense is None or not (scope_.all or expense.created_by in scope_.creators):
+        return None
+    return expense
+
+
+async def of_parties(
+    conn: Conn, scope_: Scope, party_ids: Sequence[int], *, offset: int = 0, limit: int = _PAGE
+) -> list[PendingRow]:
+    """Return a page of the expenses of these payees, newest first, cancelled ones too (R-G22)."""
+    found = await _expenses(
+        conn,
+        f"e.party_id = ANY(%s) AND {_IN_SCOPE}",
+        (list(party_ids), scope_.all, list(scope_.creators)),
+        "e.created_at DESC, e.id DESC",
+    )
+    return await _rows(conn, found[offset : offset + limit])
+
+
+async def missing_by_creator(conn: Conn) -> dict[str, list[PendingRow]]:
+    """Return every open expense that lacks something, by creator, oldest first (R-G21)."""
+    grouped: dict[str, list[PendingRow]] = {}
+    for row in await _all_pending(conn, Scope(True, frozenset())):
+        grouped.setdefault(row.created_by, []).append(row)
+    return grouped
+
+
+async def last_category(conn: Conn, party_id: int) -> int | None:
+    """Return the category of the payee's latest expense (R-G6)."""
+    cur = await conn.execute(
+        "SELECT category_id FROM expenses_expenses WHERE party_id = %s "
+        "ORDER BY created_at DESC, id DESC LIMIT 1",
+        (party_id,),
+    )
+    row = await cur.fetchone()
+    return int(row[0]) if row else None

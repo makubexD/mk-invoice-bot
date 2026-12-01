@@ -8,6 +8,7 @@ raises ``ValueError`` before any write when the expense is cancelled.
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
@@ -188,18 +189,25 @@ async def set_document_file(conn: Conn, document_id: int, file_id: str) -> None:
     await conn.execute("UPDATE expenses_documents SET file_id = %s WHERE id = %s", (file_id, document_id))
 
 
-async def missing(conn: Conn, expense_id: int) -> tuple[str, ...]:
-    """Return what the expense still lacks: ``factura``, then each expected document not filed (R-G13)."""
-    expense = await expenses.get(conn, expense_id)
-    if expense is None or expense.state == "cancelled":
+def lacking(expense: Expense, documents: Iterable[Document]) -> tuple[str, ...]:
+    """Return what an expense still lacks: ``factura``, then each expected document not filed (R-G13)."""
+    if expense.state == "cancelled":
         return ()
-    lacking = ["factura"] if expense.invoice_state == "missing" else []
-    for document in await expenses.documents(conn, expense_id):
+    found = ["factura"] if expense.invoice_state == "missing" else []
+    for document in documents:
         if document.kind != "invoice" and document.expected and document.file_id is None:
-            lacking.append(
-                document.label or "" if document.kind == "other" else _MISSING_LABELS[document.kind]
+            found.append(
+                (document.label or "") if document.kind == "other" else _MISSING_LABELS[document.kind]
             )
-    return tuple(lacking)
+    return tuple(found)
+
+
+async def missing(conn: Conn, expense_id: int) -> tuple[str, ...]:
+    """Return what the expense still lacks (R-G13)."""
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        return ()
+    return lacking(expense, await expenses.documents(conn, expense_id))
 
 
 async def paid(conn: Conn, expense_id: int) -> dict[str, Decimal]:
