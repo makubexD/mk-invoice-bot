@@ -3,10 +3,11 @@
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import datetime
 from typing import Final
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.catalog import texts_es
+from invoicebot.modules.catalog import ids, texts_es
 from invoicebot.modules.catalog.format import row_title
 from invoicebot.modules.catalog.handler import CatalogContext
 
@@ -29,6 +30,13 @@ async def show(
 def button(button_id: str, title: str) -> Button:
     """Return a button or list row, its title cut to fit."""
     return Button(id=button_id, title=row_title(title))
+
+
+def hide_row(screen: str, record: int, title: str, hidden_at: datetime | None) -> Button:
+    """Return a card's hide row, or "Mostrar" on a record already hidden (R-C16)."""
+    if hidden_at is None:
+        return button(ids.button_id(screen, record=record), title)
+    return button(ids.button_id(screen, "show", record), texts_es.SHOW)
 
 
 def back(target: str) -> Button:

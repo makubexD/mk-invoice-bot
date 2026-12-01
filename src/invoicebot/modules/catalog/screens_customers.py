@@ -15,7 +15,7 @@ from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.screens_suppliers import email_of
-from invoicebot.modules.catalog.view import back, button, clip, show
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
 
 # shortcut: only the first addresses are listed, so the message stays under 1024 characters.
 _LISTED: Final = 8
@@ -237,7 +237,7 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         button(ids.button_id("cusedit", record=party.id), texts_es.CARD_EDIT),
         button(ids.button_id("cusemails", record=party.id), texts_es.EMAILS),
         button(ids.button_id("cusreps", record=party.id), texts_es.REPRESENTATIVE),
-        button(ids.button_id("cushide", record=party.id), texts_es.HIDE_CUSTOMER),
+        hide_row("cushide", party.id, texts_es.HIDE_CUSTOMER, party.hidden_at),
         back(ids.button_id("customers")),
     ]
     await show(

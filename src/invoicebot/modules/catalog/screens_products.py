@@ -16,7 +16,7 @@ from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.rights import require
-from invoicebot.modules.catalog.view import back, button, clip, show
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
 
 _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
@@ -41,7 +41,6 @@ _CARD_ROWS: Final = (
     ("produnits", texts_es.PRODUCT_UNITS),
     ("prodcategory", texts_es.PRODUCT_CATEGORY),
     ("prodmerge", texts_es.PRODUCT_MERGE),
-    ("prodhide", texts_es.PRODUCT_HIDE),
 )
 
 
@@ -309,6 +308,7 @@ async def _show_card(ctx: CatalogContext, product: products.Product) -> None:
     """Show what the catalog knows about a product (A5, R-C16)."""
     await ctx.set_focus("prod_card", focus_state("product", record=product.id))
     rows = [button(ids.button_id(name, record=product.id), title) for name, title in _CARD_ROWS]
+    rows.append(hide_row("prodhide", product.id, texts_es.PRODUCT_HIDE, product.hidden_at))
     empty = texts_es.PIECES["empty"]
     await show(
         ctx,

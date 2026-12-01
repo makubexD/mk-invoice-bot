@@ -28,7 +28,7 @@ from invoicebot.modules.catalog.suppliers import (
     lookup_supplier,
     verification_for,
 )
-from invoicebot.modules.catalog.view import back, button, clip, show
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
 
 # A reply this short made of digits and separators is a RUC; anything else is a forwarded email.
 _TYPED_RUC: Final = re.compile(r"[0-9 -]{1,15}")
@@ -58,7 +58,6 @@ _CARD_ROWS: Final = (
     ("supemail", texts_es.CARD_QUOTE_EMAIL),
     ("supterms", texts_es.CARD_TERMS),
     ("supbank", texts_es.CARD_BANK),
-    ("suphide", texts_es.CARD_HIDE),
 )
 
 
@@ -368,6 +367,7 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
     rows = [button(ids.button_id(name, record=party.id), title) for name, title in _CARD_ROWS]
+    rows.append(hide_row("suphide", party.id, texts_es.CARD_HIDE, party.hidden_at))
     mark = _mark(party)
     await show(
         ctx,

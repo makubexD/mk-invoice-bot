@@ -86,6 +86,9 @@ PIECES = {
     "price_choice": "{supplier} · {amount} · {month}",
     "category_count": "{name} ({count})",
     "expenses_group": "{group} (solo Gastos)",
+    "history_prices": "{count} precios",
+    "no_history": "sin movimientos",
+    "hidden_title": "{title} ocultos",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
@@ -145,6 +148,11 @@ NEW_CATEGORY = "Nueva categoría"
 RENAME_CATEGORY = "Cambiar nombre"
 MOVE_CATEGORY = "Mover a otro grupo"
 HIDE_CATEGORY = "Ocultar"
+
+
+#: Confirms hiding a record (CA-012), and what a hidden one's card offers instead.
+HIDE = "Ocultar"
+SHOW = "Mostrar"
 
 
 ADD_PRICE = "Agregar precio"
@@ -302,5 +310,8 @@ CATALOG = Catalog(
         "CA-192": "{name} creada en {group}.",
         "CA-193": "Ya existe {name} en {group}.",
         "CA-194": "¿Cuál?",
+        "CA-195": "Oculto. Lo puedes mostrar de nuevo desde {list} → Ocultos.",
+        "CA-196": "Visible de nuevo en {list}.",
+        "CA-198": "Ocultos: {count}.{lines}",
     },
 )
