@@ -19,6 +19,17 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 REPO_ROOT = Path(__file__).resolve().parents[2]
 
 EXPECTED_TABLES = {
+    "catalog_aliases",
+    "catalog_branches",
+    "catalog_categories",
+    "catalog_contacts",
+    "catalog_customer_reps",
+    "catalog_doubts",
+    "catalog_groups",
+    "catalog_parties",
+    "catalog_party_categories",
+    "catalog_prices",
+    "catalog_products",
     "k_audit",
     "k_focus",
     "k_grants",
