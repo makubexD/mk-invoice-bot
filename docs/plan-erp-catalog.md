@@ -405,9 +405,12 @@ Files: `src/invoicebot/modules/catalog/parties.py` (new), `tests/integration/tes
 Functions (each write audits through `audit_change`, action in brackets, subject `supplier:<id>`, `customer:<id>` or
 `category:<id>`):
 
-- `add_supplier(conn, *, ruc, short_name, legal_name, estado, condicion, address, verification, checked_at,
-  category_ids, actor, now) -> Party` [`supplier_added`]; currency `PEN`.
-- `add_customer(conn, *, short_name, country, tax_id, address, currency, actor, now) -> Party` [`customer_added`].
+- The four `add_*` writes take their record fields as a frozen dataclass, to stay within lint's six arguments:
+  `NewSupplier(ruc, short_name, legal_name, estado, condicion, address, verification, checked_at, category_ids)`,
+  `NewCustomer(short_name, country, tax_id, address, currency)`, `NewContact(name, role=None, email=None,
+  phone=None)`, `NewBranch(name, address, services, anexo_code)`.
+- `add_supplier(conn, supplier: NewSupplier, *, actor, now) -> Party` [`supplier_added`]; currency `PEN`.
+- `add_customer(conn, customer: NewCustomer, *, actor, now) -> Party` [`customer_added`].
 - `party_by_ruc(conn, ruc) -> Party | None` (hidden ones too); `get_party(conn, party_id) -> Party | None`.
 - `update_party(conn, party_id, fields: Mapping[str, object], *, actor, now)` [`supplier_edited` or
   `customer_edited`, detail `{"fields": fields}`]: only `short_name`, `legal_name`, `country`, `tax_id`, `address`,
@@ -419,9 +422,9 @@ Functions (each write audits through `audit_change`, action in brackets, subject
   folded; `count_parties(conn, kind) -> int` (visible).
 - `unverified_suppliers(conn) -> list[Party]`: visible or not, ordered by id.
 - `hide_party(conn, party_id, hidden: bool, *, actor, now)` [`hidden` or `shown`]: sets or clears `hidden_at`.
-- `add_contact(conn, party_id, *, name, role, email, phone, actor, now) -> Contact` [`contact_added`];
+- `add_contact(conn, party_id, contact: NewContact, *, actor, now) -> Contact` [`contact_added`];
   `contacts(conn, party_id) -> list[Contact]` (visible, by id).
-- `add_branch(conn, party_id, *, name, address, services, anexo_code, actor, now) -> Branch` [`branch_added`];
+- `add_branch(conn, party_id, branch: NewBranch, *, actor, now) -> Branch` [`branch_added`];
   `branches(conn, party_id)`.
 - `set_reps(conn, party_id, profile_ids, *, actor, now)` [`reps_set`]; `reps(conn, party_id) -> list[str]`.
 - `groups(conn, purpose=None) -> list[Group]` (visible, by name); `categories(conn, *, purpose="catalog") ->
