@@ -187,8 +187,9 @@ async def publish_menus(
     ``extra`` entries (its module commands, by profile id). The menu is the base entries
     (the admin's or the user's) followed by the extras. ``extra_people`` maps a database
     person's profile id to a Telegram id; each one gets a chat menu of only its ``extra``
-    entries, empty when it has none, since a database person has no capture entries (R-K15,
-    R-K21). The returned names are ``"default"`` first, then the profile ids that got a chat menu.
+    entries, since a database person has no capture entries; the caller decides what one with
+    no module commands gets (R-K15, R-K21). The returned names are ``"default"`` first,
+    then the profile ids that got a chat menu.
     """
     extras = extra or {}
     await set_commands(client, user_entries)

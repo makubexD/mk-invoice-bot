@@ -287,9 +287,10 @@ async def test_database_person_with_an_area_gets_k005(
     assert payloads[0]["text"] == "Aquí puedes usar: /ventas."
 
 
+@pytest.mark.parametrize("text", ["hola", "/ayuda"])
 @pytest.mark.parametrize("areas", [(), ("admin",)])
 async def test_database_person_without_business_areas_gets_k006(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], areas: tuple[str, ...]
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], areas: tuple[str, ...], text: str
 ) -> None:
     """R-K21 a database person with no areas, or only an admin area without commands, gets K-006."""
     door = _db_door(_ventas())
@@ -297,14 +298,15 @@ async def test_database_person_without_business_areas_gets_k006(
         for area in areas:
             await store.grant(conn, PERSON, area, "owner", NOW)
         await conn.commit()
-        assert await door(conn, _msg("hola", "sender"))
+        assert await door(conn, _msg(text, "sender"))
         payloads = await _outbox(conn)
 
     assert [p["rule_id"] for p in payloads] == ["K-006"]
 
 
+@pytest.mark.parametrize("text", ["hola", "/ayuda"])
 async def test_database_person_whose_areas_have_no_commands_gets_k009(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], text: str
 ) -> None:
     """R-K21 with today's modules a person granted Ventas and Compras gets K-009 naming them, not K-006."""
     door = _db_door_for(_production_registry())
@@ -312,7 +314,7 @@ async def test_database_person_whose_areas_have_no_commands_gets_k009(
         for area in ("ventas", "compras"):
             await store.grant(conn, PERSON, area, "owner", NOW)
         await conn.commit()
-        assert await door(conn, _msg("hola", "sender"))
+        assert await door(conn, _msg(text, "sender"))
         payloads = await _outbox(conn)
 
     assert [(p["rule_id"], p["text"]) for p in payloads] == [

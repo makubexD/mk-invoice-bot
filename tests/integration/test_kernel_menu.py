@@ -143,6 +143,21 @@ async def test_refresher_database_person_gets_module_entries_only(
     assert published == [(55, [VENTAS_ENTRY])]
 
 
+async def test_refresher_database_person_without_commands_gets_only_ayuda(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K15 a database person with no module commands gets exactly the ``ayuda`` entry."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga"}, NOW)
+        person = await add_db_person(conn, "Pia", telegram_user_id=55, now=NOW)
+    senders = DbSenders()
+    senders.add(person)
+    published: Published = []
+    await _refresher(db_pool, {}, senders, published)([person.profile_id])
+
+    assert published == [(55, [("ayuda", "esta lista")])]
+
+
 async def test_refresher_skips_a_person_without_a_telegram_id(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
