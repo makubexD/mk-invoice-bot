@@ -89,7 +89,7 @@ Out of scope:
 | R-G38 | Parallel run: until the switch, the old book keeps receiving the bot's rows and the owner's (R-G15 to R-G17), and each monthly check adds GA-030: whether the old and the generated totals match per bank and currency. |
 | R-G39 | Switch: Gastos → "Libro de bancos" shows GA-026 with "Usar libro nuevo" (only to the admin) and "Volver". "Usar libro nuevo" asks GA-031 with "Sí, cambiar" and "Volver", and is refused with GA-032 unless the last monthly check matched. After the switch the bot stops writing to the old book and renames it with the suffix " (archivo)"; the accountants' copy is generated from the database in the same file, tab and columns A to M. This step ships only when E-D041 is settled. |
 
-## 3. Data (migration `0026_expenses`, after E3a's `0025_catalog`, expand-only)
+## 3. Data (migration `0028_expenses`, after E2a's `0027_padron_anexo`, which follows E3a's `0026_catalog_area`; expand-only)
 
 | Table | Columns |
 | --- | --- |
@@ -101,7 +101,7 @@ Out of scope:
 | `expenses_checks` | `id`, `year`, `month`, `ran_at`, `result` jsonb |
 | `bank_statements` | `id`, `account_code`, `year`, `month`, `file_id`, `file_name`, `total_in`, `total_out`, `closing_balance` (all three nullable: totals unreadable, R-G33, R-G34), `filed_by`, `filed_at`; unique (`account_code`, `year`, `month`) |
 
-- `k_grants.area` CHECK widens to the five areas (`gastos` added); `k_invites.areas` CHECK widens the same way.
+- `k_grants.area` CHECK widens to the six areas (`gastos` added to the five `0026_catalog_area` allows); `k_invites.areas` CHECK widens the same way (`gastos` added; it never holds `catalogo`).
 - `catalog_parties.kind` CHECK widens with `vendor`. The migration seeds the group "Gastos operativos" (purpose
   `expenses`) with the categories Combustible, Peajes y estacionamiento, Alimentación, Salud, Impuestos y bancos and
   Otros (chat section 4b, round 13). R-C11 (MVP 2a) names this group "Gastos operativos" too; this spec amended its
