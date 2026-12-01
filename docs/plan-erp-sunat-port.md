@@ -48,12 +48,17 @@ Shapes several steps share. They are defined in the step named, and later steps 
 
 ## Step 1: Port types, errors and protocol `[worker]`
 
-Files: `src/invoicebot/sunat/port.py` (new), `tests/unit/test_sunat_port.py` (new).
+Files: `src/invoicebot/sunat/port.py` (new), `src/invoicebot/sunat/__init__.py` (docstring only),
+`tests/unit/test_sunat_port.py` (new).
 
 1. The shapes above. `port.py` imports only the standard library (it is the seam other modules may import, mvp2a
    R-C2). `DocKey.__post_init__` raises `SunatInvalid` when: `ruc_emisor` is not 11 digits; `tipo` is not one of
    `01`, `03`, `07`, `08`, `09`; `serie` is not 4 characters or not upper-case; `numero < 1`. It does not check the
    RUC check digit (the library does, contract §3).
+   `invoicebot/sunat/token.py` already has an unrelated `SunatUnavailable` (the validez API's, caught by
+   `pipeline/validate.py`). `port.py`'s docstring says so, and the package docstring in `sunat/__init__.py` becomes
+   "SUNAT access: the validez API client (`token`, `validez`, `verdict`) and the ERP's `SunatPort` seam (`port`,
+   `fake`, `credits`, `factory`, `mk_adapter`)". Port code imports `SunatUnavailable` only from `invoicebot.sunat.port`.
 2. Test cases:
    - `DocKey("20000000001", "01", "E001", 40, "recibido")` builds; `doc_key_text` → `"20000000001-01-E001-40"`;
    - ruc `"2000000001"` (10 digits) → `SunatInvalid`;
@@ -93,7 +98,9 @@ Files: `src/invoicebot/sunat/fake.py` (new), `tests/fixtures/sunat_fake.yaml` (n
    A missing file or a malformed document raises `ValueError` naming the path.
 2. `fetch_document(key, kinds)`: unknown key → `SunatNotFound`; a kind the document lacks → `SunatNotFound`; else a
    `Fetched` with one `DocFile` per kind asked (filename `<doc_key_text>.<kind>`, sha256 of the content), provider
-   `perunio`, `credits_left` = credits minus one per call (stays `None` when `credits` is `None`).
+   `perunio`, `fetched_at` = `datetime.now(UTC)`, `credits_left` = credits minus one per successful call (a call that
+   raises spends nothing; stays `None` when `credits` is `None`). Taxpayers get `source = "fake"` and `fetched_at` =
+   `datetime.now(UTC)`.
 3. `lookup_ruc(ruc)`: a RUC not 11 digits → `SunatInvalid`; unknown → `SunatNotFound`; else the taxpayer.
 4. `fail(target: str, error: SunatPortError)`: from then on, a call whose RUC (lookup) or `doc_key_text` (fetch)
    equals `target` raises `error`; `clear(target)` removes it. `calls: list[tuple[str, str]]` records
@@ -109,7 +116,8 @@ Files: `src/invoicebot/sunat/fake.py` (new), `tests/fixtures/sunat_fake.yaml` (n
    - `calls` after one lookup and one fetch → `[("lookup", "20000000001"), ("fetch", "20000000001-01-E001-40")]`;
    - a YAML document without `key` → `ValueError` naming the file.
 
-Test: `uv run pytest -q tests/unit/test_sunat_fake.py && uv run python scripts/check_fixtures.py`
+Test: `git add tests/fixtures/sunat_fake.yaml && uv run pytest -q tests/unit/test_sunat_fake.py && uv run python
+scripts/check_fixtures.py` (the check reads only tracked files)
 
 ## Step 3: Merge the seam `[inline: lane gate for E3a]`
 
@@ -159,7 +167,7 @@ Test: `uv run pytest -q tests/integration/test_sunat_credits.py`
 ## Step 6: The `perunio` fetcher `[worker]`
 
 Files: `src/invoicebot/fetchers/perunio.py` (new), `src/invoicebot/fetchers/base.py`,
-`tests/unit/test_fetchers_perunio.py` (new).
+`tests/unit/test_fetchers_perunio.py` (new), `tests/unit/test_fetchers_chain.py`.
 
 1. `base.py`: `FetchReason` gains `PROVIDER_BLOCKED = "provider_blocked"` with the comment "The provider stopped
    answering this bot (quota, rejected credential, changed response); final for this fetcher (R-S5)". It is not in
@@ -179,18 +187,23 @@ Files: `src/invoicebot/fetchers/perunio.py` (new), `src/invoicebot/fetchers/base
    - `fail(key, SunatBlocked("auth"))` → `PROVIDER_BLOCKED`;
    - `numero = "00A1"` → `NOT_FOUND`, the port not called (`fake.calls == []`);
    - serie `"e001"` from a reading → `NOT_FOUND` (DocKey refuses lower case; capture upper-cases before this);
-   - `FetchReason.PROVIDER_BLOCKED not in TECHNICAL_REASONS`.
+   - `FetchReason.PROVIDER_BLOCKED not in TECHNICAL_REASONS`;
+   - in `test_fetchers_chain.py`: order `[perunio, manual]`, history `[(perunio, PROVIDER_BLOCKED)]` → the chain's
+     next decision is `Run("manual")` (final, moves on: R-S5).
 
 Test: `uv run pytest -q tests/unit/test_fetchers_perunio.py tests/unit/test_fetchers_chain.py && uv run lint-imports`
 
 ## Step 7: Factory and chain wiring `[worker]`
 
-Files: `src/invoicebot/sunat/factory.py` (new), `src/invoicebot/app.py`, `tests/unit/test_sunat_factory.py` (new).
+Files: `src/invoicebot/sunat/factory.py` (new), `src/invoicebot/app.py`, `tests/unit/test_sunat_factory.py` (new),
+`tests/unit/test_app_wiring.py`.
 
 1. `build_port(cfg, store, pool, now)`: `port: fake` → `RecordingPort(FakeSunat.from_yaml(cfg.sunat.fake_data) or an
    empty FakeSunat when None, pool, now)`; `port: mk_sunat` → raises `SunatConfigError("sunat.port mk_sunat needs
    the adapter (E2a Step 10)")` for now. `SunatConfigError(Exception)` lives in `factory.py`.
-2. `app.py`: build the port once where the fetcher builders are built, and add
+2. `app.py`: add a `port: SunatPort` parameter to `_fetch_registries` and `_fetcher_builders`; in `_runtime`, where
+   `pool` and the secret store exist, build `build_port(cfg, store, pool, lambda: datetime.now(UTC))` once and pass it
+   to the `_fetch_registries` call. In `_fetcher_builders` add
    `PERUNIO_FETCHER: lambda _name, flow: PerunioFetcher(port, _kinds(flow))` to `_fetcher_builders`, where
    `_kinds(flow)` is `frozenset(flow.required_docs) & {"pdf", "xml"}` or `{"pdf"}` when that is empty. No schedule
    entry in `_fetch_schedules`: `TIMEOUT` gets the default schedule like any fetcher without one. No flow lists
@@ -199,9 +212,12 @@ Files: `src/invoicebot/sunat/factory.py` (new), `src/invoicebot/app.py`, `tests/
    - `port: fake`, `fake_data` the fixture → a `RecordingPort`; lookup `20000000001` answers;
    - `port: fake`, `fake_data: null` → lookup `20000000001` → `SunatNotFound`;
    - `port: mk_sunat` → `SunatConfigError`;
-   - `_kinds` of a flow with `required_docs: [pdf]` → `{"pdf"}`; `[]` → `{"pdf"}`; `[pdf, xml]` → both.
+   - in `test_app_wiring.py`: `_kinds` of a flow with `required_docs: [pdf]` → `{"pdf"}`; `[]` → `{"pdf"}`;
+     `[pdf, xml]` → both;
+   - in `test_app_wiring.py`: a flow listing `perunio` → its registry holds a `PerunioFetcher`; a flow without it →
+     no `perunio` entry.
 
-Test: `uv run pytest -q tests/unit/test_sunat_factory.py tests/integration/test_pipeline_fetch.py && uv run lint-imports`
+Test: `uv run pytest -q tests/unit/test_sunat_factory.py tests/unit/test_app_wiring.py && uv run lint-imports`
 
 ## Step 8: Example flow and runbook `[inline: docs for the owner]`
 
@@ -212,7 +228,8 @@ Files: `config/example.yaml`, `docs/runbook.md`.
    unchanged (E-D018).
 2. `docs/runbook.md`, a "Perunio" section: where the API key goes (the secrets file, scope `perunio`), the line to add
    to the live Mi empresa flow, how to read the stored credits (`perunio.credits_left` in `kv`), and that Trabajo
-   waits for the one-invoice test (E-D018).
+   waits for the one-invoice test (E-D018). Until E2b, a Perunio block (quota, rejected key) shows in BR-F07 as
+   "perunio: no encontré el comprobante"; check the logs for `provider_blocked`.
 
 Test: `uv run pytest -q tests/unit/test_docs.py tests/unit/test_config_models.py`
 
@@ -234,7 +251,7 @@ Test: `uv run python -c "import mk_sunat" && uv run lint-imports`
 ## Step 10: The `mk_sunat` adapter `[worker]`
 
 Files: `src/invoicebot/sunat/mk_adapter.py` (new), `src/invoicebot/sunat/factory.py`,
-`tests/unit/test_sunat_mk_adapter.py` (new).
+`tests/unit/test_sunat_mk_adapter.py` (new), `tests/unit/test_sunat_factory.py`, `.importlinter`.
 
 1. `ADAPTER = "perunio"`, `SECRETS = frozenset({"perunio_api_key"})`. `MkSunatPort(secrets: Secrets, timeout_seconds:
    int, client: httpx.AsyncClient | None = None)`, a `SunatPort`. Its constructor reads `perunio_api_key` (so a missing
@@ -243,15 +260,19 @@ Files: `src/invoicebot/sunat/mk_adapter.py` (new), `src/invoicebot/sunat/factory
    dataclasses field by field and its errors: `InvalidKey`, `InvalidRuc` → `SunatInvalid`; `NotFound` →
    `SunatNotFound`; `ProviderUnavailable` → `SunatUnavailable(retry_after)`; `QuotaExhausted` → `SunatBlocked("quota")`;
    `AuthFailed` → `SunatBlocked("auth")`; `SourceChanged` → `SunatBlocked("changed")`. Any other exception propagates.
+   `kinds` becomes `frozenset(FileKind(k) for k in kinds)`.
 2. `factory.py`: `port: mk_sunat` → `RecordingPort(MkSunatPort(store.scoped(ADAPTER, set(SECRETS)),
-   cfg.sunat.timeout_seconds), pool, now)`; `SunatConfigError` goes away.
-3. Test cases, `httpx.MockTransport` as the client (no network):
-   - a Perunio answer with a PDF → `Fetched` with one `pdf` file, `provider == "perunio"`, `credits_left` from the
-     answer;
+   cfg.sunat.timeout_seconds), pool, now)`; `SunatConfigError` goes away. `.importlinter`: drop
+   `unmatched_ignore_imports_alerting = none` from `mk-sunat-one-door`.
+3. Test cases, with `mk_sunat.fetch_document` and `mk_sunat.lookup_ruc` monkeypatched to return or raise the
+   library's own types (no HTTP shape needed, no network):
+   - a library `Fetched` with one `pdf` `DocFile` → port `Fetched` with one `pdf` file, `provider == "perunio"`,
+     `credits_left` carried;
    - one case per library error above → the mapped port error (`retry_after` carried through);
    - a lookup answer → `Taxpayer` with its establishments mapped;
    - a store without `perunio_api_key` → constructing `MkSunatPort` raises `SecretMissing`;
    - the built `SunatConfig` has `providers == ("perunio",)` and `sol_enabled is False`;
-   - `build_port` with `port: mk_sunat` and the secret present → a `RecordingPort` over `MkSunatPort`.
+   - in `test_sunat_factory.py`, replacing the `SunatConfigError` case: `port: mk_sunat` with the secret → a
+     `RecordingPort` over `MkSunatPort`; without it → `SecretMissing`.
 
 Test: `uv run pytest -q tests/unit/test_sunat_mk_adapter.py tests/unit/test_sunat_factory.py && uv run lint-imports`
