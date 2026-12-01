@@ -17,8 +17,8 @@ replaces the draft's recommendation to keep `E-D059`.
   `modules.catalog.company_anexos`. Real codes live only in the live config (never in the repo); `config/erp.example.yaml`
   holds synthetic ones. Nothing comes from SUNAT, so the picker makes no `lookup_ruc` call. "Sin anexo aún" and
   "Mantener {code}" stay. Supplier anexos are not saved (`E-D022` as amended already says so).
-- The coordinator rewrites `R-C9`, `E-D059`, CA-141 and CA-240 in `specs/erp/mvp2a/spec.md` in a separate docs pull
-  request, and removes the typed-code picker (Steps 4 and 18) from the E2a adapter plan. **This plan does not edit those
+- The coordinator rewrote `R-C9`, `E-D059` and CA-141 in `specs/erp/mvp2a/spec.md` in a separate docs pull request
+  (merged, `82d4291`) and removed the typed-code picker from the E2a adapter plan. **This plan does not edit those
   rows.** Steps 19 and 20 rely on them reading: a branch's anexo is picked from the config list `company_anexos`; "Sin
   anexo aún" is kept; no SUNAT call; an anexo code is 4 digits.
 - Steps 19 (the setting) and 20 (the picker) are the work. The finding "`codigo` None" (the anexo picker calling
@@ -54,7 +54,7 @@ Checked against `main` at `7b9d730` on 2026-12-01.
 | Part 2 | Uneven rights checks                                                                                                                          | Fixed in part 3: every `screen` and `step` registration must name its right. What is left is the next table's last row                                                                                                       |
 | Part 2 | SUNAT called inside the message transaction, no port deadline                                                                                 | E2a adapter: it adds `sunat.lookup_timeout_seconds` (default 5), the deadline of a lookup the transaction waits for                                                                                                          |
 | Part 2 | `build_port` runs with the ERP off                                                                                                            | E2a adapter: kept on purpose, capture's `perunio` fetcher uses the port (`R-S5`); the adapter ends the `mk_sunat` startup failure                                                                                            |
-| Part 2 | Anexo picker and `codigo` None                                                                                                                | E2a adapter, Steps 4 and 18 (D1)                                                                                                                                                                                             |
+| Part 2 | Anexo picker and `codigo` None                                                                                                                | Steps 19 and 20 (D1); the E2a adapter plan no longer has the typed-code picker                                                                                                                                               |
 | Part 2 | Module title                                                                                                                                  | Fixed in part 3 (`7c99232`, the module takes `AREA_TITLES`). A second copy, `texts_es.TITLE`, goes in Step 18                                                                                                                |
 | Part 2 | Unused `MENU_BUTTON`; stale comment in `test_erp_admin_channels.py`                                                                           | Step 18                                                                                                                                                                                                                      |
 | Part 2 | Buttons that only re-ask or read the current draft: `supother`, `supname` (RUC in its id), `prodsearched`, `create`, `similar`, `pricesearch` | Checked, left as they are: each opens a question or takes text from the current focus and writes nothing by itself                                                                                                           |
@@ -90,11 +90,9 @@ plan did not look at the live database).
 - Never touch the live bot, its database, its secrets or a deploy script. No test reaches the network. Synthetic data
   only.
 - Before Step 1, update the branch from `main`. Two other plans share files; rebase again before the pull request:
-  - `docs/plan-erp-catalog-oneword.md` (not on `main` yet; the roadmap runs it first): `settings.py`, `match.py`,
-    `test_catalog_api.py`.
-  - The E2a adapter (D2): `texts_es.py`, `suppliers.py`, `catalog_db.py`, and its Step 4 if the coordinator left
-    it, which edits `_ask_anexo`: Step 20 replaces that function, so take Step 20's version.
-  - The coordinator's spec pull request for `R-C9`, `E-D059`, CA-141 and CA-240 (D1): merge it first; read those rows
+  - `docs/plan-erp-catalog-oneword.md` (merged, #112): `settings.py`, `match.py`, `test_catalog_api.py`.
+  - The E2a adapter (D2): `texts_es.py`, `suppliers.py`, `catalog_db.py`; the coordinator removed its anexo step, so Step 20 owns `_ask_anexo`.
+  - The coordinator's spec pull request for `R-C9`, `E-D059` and CA-141 (D1) has merged (`82d4291`); read those rows
     before Steps 19 and 20.
   - E4a (`docs/plan-erp-expenses.md`): `parties.py`, `api.py`, `search.py`, `catalog_db.py`. If it has merged, a new
     `@screen` or `@step` of its own with a choice list is not covered here; name it in the pull request.
@@ -125,15 +123,15 @@ Files: `specs/erp/mvp2a/spec.md`.
 7. Texts: add `CA-242 | Ahora: {value}`.
 8. Decisions: one row, the next free id (`E-D061` on 2026-12-01; check with `grep -r E-D06 specs docs`): part 4's
    rules above and why (D3, D4, D5), citing this plan.
-9. If an owner decision above was changed, write the changed rule instead. Do not touch `R-C9`, `E-D059`, CA-141 or
-   CA-240.
+9. If an owner decision above was changed, write the changed rule instead. Do not touch `R-C9`, `E-D059` or CA-141.
 
 Test: `grep -q "CA-242" specs/erp/mvp2a/spec.md && grep -q "full bank account number" specs/erp/mvp2a/spec.md`
 
 ## Step 2: The audit detail holds no account number, email or phone `[worker]`
 
 Files: `src/invoicebot/modules/catalog/parties.py`, `src/invoicebot/modules/catalog/screens_suppliers.py`,
-`tests/integration/test_catalog_parties.py`.
+`tests/integration/test_catalog_parties.py`, `tests/integration/test_catalog_supplier_card_channels.py` (its quote
+email audit assertion takes the new shape).
 
 `R-C19`. Only the audit detail changes; the stored records do not.
 
@@ -288,7 +286,8 @@ Files: `src/invoicebot/modules/catalog/screens_suppliers.py`,
 2. `_pick_currency` and `_bank_currency` read `_currency_of(choice_of(arg, draft) or "")`; the typed-text handlers
    still ask again.
 3. Tests press with `chat.choose(...)`. New cases, both channels: a terms currency of supplier A pressed while
-   supplier B's is asked → B's question again; the same for the bank currency.
+   supplier B's is asked → B's question again; the same for the bank currency. Older question, same flow (as `question_at` does): a terms currency button pressed after the terms question moved on, and a bank currency button pressed at the
+   number question → the suppliers list, nothing saved.
 
 Test: `uv run pytest -q tests/integration/test_catalog_supplier_card_channels.py tests/integration/test_catalog_cleanup_role_channels.py`
 
@@ -307,7 +306,8 @@ Files: `src/invoicebot/modules/catalog/screens_customers.py`,
 3. Tests press with `chat.choose(...)`. New cases, both channels: a country and a currency button of an earlier new
    customer pressed during a second one → the second's question again, nothing saved; the same buttons from editing
    customer A pressed while editing B → B unchanged; "Listo" of A's representative list pressed on B's → B's
-   representatives unchanged.
+   representatives unchanged. Older question, same flow: a country button pressed at the currency question → the
+   suppliers list (as `question_at` does), nothing saved.
 
 Test: `uv run pytest -q tests/integration/test_catalog_customers_channels.py`
 
@@ -326,11 +326,8 @@ Files: `src/invoicebot/modules/catalog/screens_products.py`,
    page).
 3. Tests press with `chat.choose(...)`. New cases, both channels: while a second new product is at each of the three
    questions, the first one's button for that question → the question again, nothing advanced; the same from editing
-   product A's units while editing B's → B unchanged.
-
-4. The merge-search pager (`prodfound page`, `_more_matches` → `_show_matches`, whose `LIMIT` is `page * rows`) reads
-   its number with `view.page_number` (Step 4); the check that opens the products list for a non-decimal number
-   stays. Case, both channels: `cat_prodfound_page_` plus 20 digits → the first page of matches, no error.
+   product A's units while editing B's → B unchanged. Older question, same flow: the category button pressed at the
+   purchase question → the question is not advanced (as `question_at` does: the list opens), nothing saved.
 
 Test: `uv run pytest -q tests/integration/test_catalog_product_new_channels.py tests/integration/test_catalog_product_card_channels.py`
 
@@ -346,6 +343,8 @@ Files: `src/invoicebot/modules/catalog/screens_categories.py`,
    the group again. A new flow (a new `catpick` or `catnew`) starts a draft without a token.
 2. Tests press with `chat.choose(...)`. New cases, both channels: start moving category A, then start moving B and
    press a group of A's list → B's group question again and neither moved; the same between two "new category" flows.
+   Older question, same flow: a group button pressed after the category was already moved → the categories list,
+   nothing moved.
 
 Test: `uv run pytest -q tests/integration/test_catalog_categories_channels.py`
 
@@ -360,7 +359,10 @@ Files: `src/invoicebot/modules/catalog/adding.py`, `src/invoicebot/modules/catal
    `request.category_id` is not the id of one of `parties.categories(conn)` (visible `catalog` categories of visible
    groups), raise `ValueError(f"category {request.category_id} takes no new product")` before anything is written.
 2. `api.create_product`'s `Raises:` names it.
-3. Cases through `api.create_product`: a hidden category, a visible category of a hidden group, an `expenses`
+3. `screens_products._save` re-checks the category with `_category` before `adding.create`: read `_category` first. If
+   it is weaker than the new rule (a hidden group, an `expenses` purpose), `_save` catches the `ValueError` and asks the
+   category again; if it already applies the same rule, say so in the docstring of `create`.
+4. Cases through `api.create_product`: a hidden category, a visible category of a hidden group, an `expenses`
    category and an unknown id → `ValueError`, and no product, alias or doubt row; a visible catalog category → added;
    a name that matches an existing product exactly, with a hidden `category_id` → that product, no error.
    A test that now expects a foreign key error for an unknown category expects the `ValueError`.
@@ -471,7 +473,8 @@ D1 (`R-C9` as the coordinator rewrites it). The company's own anexos, entered on
    comment: the real codes and addresses go in the live `erp.yaml` only, never in the repo; an empty or missing list
    means branches are saved without an anexo.
 3. `docs/runbook.md`: where the catalog's settings are listed, add `company_anexos` with the same meaning and where the
-   real values come from (the company's Ficha RUC, SOL), and that changing it needs the config reload.
+   real values come from (the company's Ficha RUC, SOL), and that `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then
+   restart. A bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns the catalog off.
 4. Cases: default `()`; two valid entries load in order; code `"001"`, `"00001"`, `"00a1"` and `"٠٠٠١"` (non-ASCII
    digits) → `ValidationError` naming `company_anexos`; a blank or 121-character address → the same; nine entries →
    the same; two entries with code `"0001"` → the same; `{"company_anexos": []}` → `()`.
@@ -481,12 +484,13 @@ Test: `uv run pytest -q tests/unit/test_catalog_settings_ruc.py`
 ## Step 20: The branch picker reads the config list `[inline: user-facing screens and copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_contacts.py`, `src/invoicebot/modules/catalog/texts_es.py`,
-`tests/integration/catalog_db.py`, `tests/integration/test_catalog_contacts_branches_channels.py`; also
+`tests/integration/catalog_db.py`, `tests/integration/test_catalog_contacts_branches_channels.py`,
+`tests/unit/test_catalog_texts.py`; also
 `tests/integration/catalog_chat.py` if that is where the tests build the catalog's settings (read both first).
 
 `R-C9` as the coordinator's spec rows read after D1: the branch anexo is picked from `company_anexos`, "Sin anexo aún"
-is kept, no SUNAT call. Use CA-141 and CA-240 exactly as that spec words them; if the pull request has not merged,
-stop and tell the owner.
+is kept, no SUNAT call. Use CA-141 exactly as that spec words it (the spec pull request merged in `82d4291`; if the rows do not
+read that way, stop and tell the owner).
 
 1. `_ask_anexo` drops its `lookup_ruc` call and its `SunatPortError` path: `offered` is
    `ctx.catalog.settings.company_anexos`. None configured → the branch is saved without asking, and an edit keeps its
@@ -496,7 +500,7 @@ stop and tell the owner.
    at this question shows the question again.
 2. `texts_es.py`: remove CA-142 and CA-218 (their only use was the SUNAT failure) after checking nobody else uses
    them; CA-141 and the `anexo_line` piece take the spec's wording.
-3. The picker no longer imports `SunatPortError`; `ModuleDeps.company_ruc` is left alone (other modules may use it).
+3. `_ANEXO_ROWS` and its slice go (Step 19 caps the list at 8). The picker no longer imports `SunatPortError`; `ModuleDeps.company_ruc` is left alone (other modules may use it).
 4. `catalog_db.py` (or `catalog_chat.py`): the tests' catalog settings get two synthetic anexos, `0001` and `0002`
    with the example addresses; `catalog_fake_sunat`'s company establishments are no longer read by the picker.
 5. Cases, both channels, in the contacts and branches test (existing anexo cases are rewritten to this, not removed):
@@ -509,6 +513,8 @@ stop and tell the owner.
      changes it;
    - editing a branch whose code `0009` is not on the list → "Mantener 0009" is offered and keeps it;
    - a button from another branch's question (Step 7) shows the question again and saves nothing;
+   - editing a branch with code `0009` while `company_anexos` is empty is saved without asking and keeps `0009`;
+   - typed text at the anexo question shows it again;
    - the old SUNAT-failure cases (CA-142, CA-218) are removed with their texts.
 
 Test: `uv run pytest -q tests/integration/test_catalog_contacts_branches_channels.py tests/unit/test_catalog_texts.py && uv run mypy src && uv run lint-imports`
