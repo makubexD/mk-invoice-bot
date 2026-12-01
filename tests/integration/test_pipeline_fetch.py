@@ -682,6 +682,38 @@ async def test_ok_without_a_required_document_records_missing_docs_and_chains(
     assert (first.calls, second.calls) == (1, 1)
 
 
+async def test_unremovable_file_of_a_missing_required_document_still_chains(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """R-S5: a file that cannot be removed still records missing_docs and chains, with no raise."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id)
+    first = FakeFetcher(FetchReason.OK, kinds=("pdf",))
+    second = FakeFetcher(FetchReason.TECHNICAL)
+    handler = make_fetch_handler(
+        db_pool,
+        _config(("portal_registry", "manual")),
+        _directory(),
+        {FLOW: {"portal_registry": first, "manual": second}},
+        tmp_path,
+    )
+
+    def refuse(self: Path, missing_ok: bool = False) -> None:
+        raise PermissionError("read-only")
+
+    monkeypatch.setattr(Path, "unlink", refuse)
+
+    await handler(_job(invoice_id))
+
+    async with db_pool.connection() as conn:
+        attempts = await _attempts(conn, invoice_id)
+        jobs = await _fetch_jobs(conn, invoice_id)
+    assert attempts == [("portal_registry", PORTAL_KEY, False, "missing_docs")]
+    assert len(jobs) == 1
+
+
 async def test_not_found_yet_schedules_one_retry_and_one_status_message(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
