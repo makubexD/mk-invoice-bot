@@ -186,8 +186,8 @@ async def publish_menus(
     A profile with a ``telegram_user_id`` gets a chat menu when it is an admin or has
     ``extra`` entries (its module commands, by profile id). The menu is the base entries
     (the admin's or the user's) followed by the extras. ``extra_people`` maps a database
-    person's profile id to a Telegram id; each one with ``extra`` entries gets the user
-    entries followed by its own, as the Menú refresher publishes them (R-K15). The returned
+    person's profile id to a Telegram id; each one with ``extra`` entries gets a chat menu of
+    only those, since a database person has no capture entries (R-K15, R-K21). The returned
     names are ``"default"`` first, then the profile ids that got a chat menu.
     """
     extras = extra or {}
@@ -202,6 +202,6 @@ async def publish_menus(
         names.append(profile_id)
     for profile_id, telegram_id in (extra_people or {}).items():
         if person_entries := extras.get(profile_id):
-            await set_commands(client, [*user_entries, *person_entries], chat_id=telegram_id)
+            await set_commands(client, person_entries, chat_id=telegram_id)
             names.append(profile_id)
     return names

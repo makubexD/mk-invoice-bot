@@ -442,3 +442,20 @@ async def test_a_whatsapp_holder_who_never_wrote_fails_the_notice_but_holds_the_
     assert await world.outbox_state("AD-026") == ["dead"]
     assert requests == []
     assert [c.covered for c in await world.covers_of(MARTA.profile_id, AFTER_FLOW)] == [ANA.profile_id]
+
+
+async def test_a_new_cover_of_the_same_pair_replaces_the_old_one(world: _World) -> None:
+    """R-K20, E-D013: re-covering Ana with Luis to 10/12 ends the old cover's areas, so none keeps 15/12."""
+    async with world.pool.connection() as conn:
+        await store.grant(conn, ANA.profile_id, "compras", OWNER, FLOW_AT)
+    await world.start_cover()
+    async with world.pool.connection() as conn:
+        assert await store.revoke(conn, ANA.profile_id, "compras")
+
+    question = await world.to_confirmation(ANA_NAME, LUIS_NAME, "10/12")
+    [confirm] = [b for b in question.buttons if b.title == "Confirmar"]
+    await world.deliver(ADMIN, button_id=confirm.id)
+
+    [cover] = await world.covers_of(LUIS.profile_id, AFTER_FLOW)
+    assert cover.areas == frozenset({"ventas"})
+    assert cover.ends_at == datetime(2026, 12, 11, 5, 0, tzinfo=UTC)

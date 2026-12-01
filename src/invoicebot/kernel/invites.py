@@ -2,12 +2,11 @@
 
 Everything runs in the caller's transaction. The invite row's lock (``take_invite``) is what
 serializes two taps of one code; a loser re-reads the committed row. Codes are secrets: nothing
-here logs or stores one, and only the outcome is logged.
+here logs or stores one; the webhook logs the outcome.
 """
 
 from __future__ import annotations
 
-import logging
 from dataclasses import dataclass
 from typing import Any
 
@@ -25,8 +24,6 @@ from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
-
-logger = logging.getLogger(__name__)
 
 _TELEGRAM: ChannelName = "telegram"
 _ADMIN_MODULE = "admin"
@@ -56,25 +53,18 @@ async def redeem(
 
     Return ``Redeemed`` for a fresh invite, ``Refused`` the first time a used or expired code is
     presented, and None when the start must be ignored: an address already known, an unknown code, a
-    double tap or a redelivery. Does not commit; the caller removes the new person from
-    ``services.db_senders`` when the transaction rolls back.
+    double tap or a redelivery. Does not commit. The new person joins ``services.db_senders`` as
+    the last step, so when the commit fails the caller removes ``Redeemed.person`` again.
     """
     sender_id = start.telegram_user_id
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
-        return _outcome(None)
+        return None
     code_hash = hash_code(start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
-        return _outcome(await _admit(conn, start, invite, code_hash, services, registry))
-    return _outcome(await _refuse_or_ignore(conn, start, code_hash))
-
-
-def _outcome[T: Redeemed | Refused | None](result: T) -> T:
-    """Log the outcome word and pass ``result`` on; the sender and the code stay out of the log."""
-    word = "ignored" if result is None else type(result).__name__.lower()
-    logger.info("invite start %s", word)
-    return result
+        return await _admit(conn, start, invite, code_hash, services, registry)
+    return await _refuse_or_ignore(conn, start, code_hash)
 
 
 async def _refuse_or_ignore(conn: AsyncConnection[Any], start: InviteStart, code_hash: str) -> Refused | None:
@@ -99,7 +89,6 @@ async def _admit(
     person = await store.add_db_person(
         conn, invite.display_name, telegram_user_id=start.telegram_user_id, now=now
     )
-    services.db_senders.add(person)
     for area in sorted(invite.areas):
         await store.grant(conn, person.profile_id, area, invite.created_by, now)
     await store.set_invite_user(conn, code_hash, person.profile_id)
@@ -108,6 +97,8 @@ async def _admit(
     entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _INVITE_USED, person.profile_id, detail)
     await store.audit(conn, now, entry)
     await _queue_notices(conn, person, invite, services, registry)
+    # Last, so a failure before it leaves the senders untouched and only the commit can follow.
+    services.db_senders.add(person)
     return Redeemed(person)
 
 

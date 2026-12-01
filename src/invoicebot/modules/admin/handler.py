@@ -526,6 +526,8 @@ async def _start_cover(ctx: ModuleContext) -> None:
     chosen = date.fromisoformat(state["date"])
     holder, covered = state["holder"], state["covered"]
     cover = store.Cover(holder, covered, frozenset(state["areas"]), cover_end(chosen, ctx.timezone))
+    # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
+    await store.end_cover(ctx.conn, holder, covered, ctx.now)
     await store.add_cover(ctx.conn, cover, ctx.person, ctx.now)
     detail = {"covered": covered, "areas": state["areas"], "date": state["date"]}
     await ctx.audit("cover_started", holder, detail)
@@ -609,7 +611,7 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
     if number is None:
         await ctx.reply("AD-014")
         return
-    if ctx.address_taken("whatsapp", number):
+    if ctx.address_taken("whatsapp", number) or await store.whatsapp_taken(ctx.conn, number):
         await ctx.reply("AD-015")
         return
     person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)

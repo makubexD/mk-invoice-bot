@@ -360,6 +360,19 @@ async def test_invite_by_whatsapp_number_adds_the_person_at_once(world: _World) 
     assert answers[0] in DB_PERSON_ANSWERS
 
 
+async def test_invite_by_whatsapp_refuses_an_inactive_persons_number(world: _World) -> None:
+    """R-K22: a number an inactive database person holds answers AD-015 and adds nobody."""
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at, whatsapp)"
+            " VALUES ('p-90', 'Antes Ejemplo', 'db', false, now(), %s)",
+            (NORMAL_NUMBER,),
+        )
+    await world.press(await world.to_channel_question(), "WhatsApp")
+
+    assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-015"
+
+
 @pytest.mark.parametrize("bot_username", [None], indirect=True)
 async def test_without_a_bot_username_only_whatsapp_is_offered(world: _World) -> None:
     """E-D012: with no telegram_bot_username, AD-011 offers only the WhatsApp button."""

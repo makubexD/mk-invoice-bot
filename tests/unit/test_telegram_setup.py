@@ -407,15 +407,12 @@ async def test_publish_menus_without_extra_people_matches_the_plain_call() -> No
     assert len(bodies) == 1
 
 
-async def test_publish_menus_gives_a_database_person_the_user_menu_and_its_extra() -> None:
-    """R-K15: a database person with extra entries gets the user entries, then its own."""
+async def test_publish_menus_gives_a_database_person_a_menu_of_only_its_extra() -> None:
+    """R-K15, R-K21: a database person with extra entries gets a chat menu of exactly those entries."""
     names, bodies = await _chat_menus({}, {"p-1": [("ventas", "Sales")]}, {"p-1": 7})
     assert names == ["default", "p-1"]
     assert bodies[1]["scope"] == {"type": "chat", "chat_id": 7}
-    assert bodies[1]["commands"] == [
-        {"command": "factura", "description": "Upload"},
-        {"command": "ventas", "description": "Sales"},
-    ]
+    assert bodies[1]["commands"] == [{"command": "ventas", "description": "Sales"}]
 
 
 async def test_publish_menus_skips_a_database_person_without_extra() -> None:

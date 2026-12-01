@@ -183,26 +183,31 @@ async def _redeem_start(
 ) -> Redeemed | Refused | None:
     """Redeem ``start`` in its own transaction, then publish the new person's Menú (E-D011, R-K15).
 
-    ``redeem`` adds the new person to the in-memory senders before the commit, so a rollback
-    takes them out again: the senders must never name someone the database does not hold.
+    ``redeem`` adds the new person to the in-memory senders as its last step, so a failed commit
+    takes out that person only, never one a concurrent start committed: the senders must never
+    name someone the database does not hold.
     """
-    senders = erp.services.db_senders
-    sender_id = str(start.telegram_user_id)
-    known = senders.resolve(TELEGRAM_ADAPTER, sender_id)
+    outcome: Redeemed | Refused | None = None
     try:
         async with pool.connection() as conn, conn.transaction():
             outcome = await redeem(conn, start, services=erp.services, registry=erp.front_door.registry)
     except BaseException:
-        added = senders.resolve(TELEGRAM_ADAPTER, sender_id)
-        if known is None and added is not None:
-            # shortcut: a concurrent start by the same id that fails before its own add could drop
-            # the other request's person; it needs a database error inside a double tap, and the
-            # next start re-reads the committed row.
-            senders.remove(added)
+        if isinstance(outcome, Redeemed):
+            erp.services.db_senders.remove(outcome.person.profile_id)
         raise
     if isinstance(outcome, Redeemed):
-        await refresher([outcome.person.profile_id])
+        await _refresh_after_commit(refresher, outcome.person.profile_id)
     return outcome
+
+
+async def _refresh_after_commit(refresher: TelegramMenuRefresher, profile_id: str) -> None:
+    """Publish the new person's Menú; a failure is logged and never undoes the redeem (R-K24)."""
+    try:
+        await refresher([profile_id])
+    # R-K24: the person is already committed, so the refresher is a boundary and any failure of it
+    # ends here; a 503 would only make Telegram redeliver a start that is now ignored.
+    except Exception as exc:
+        logger.error("invite Menú refresh failed", extra={"error_type": type(exc).__name__})
 
 
 def _webhook_deps(

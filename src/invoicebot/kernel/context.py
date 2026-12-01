@@ -51,7 +51,7 @@ def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str],
 def address_taken_for(cfg: Config, db_senders: DbSenders) -> Callable[[str, str], bool]:
     """Build ``address_taken`` over config profiles and the people in ``db_senders``.
 
-    Inactive database people are not in ``db_senders``; later steps check them against the database.
+    Inactive database people are not in ``db_senders``; the admin's number check asks the database too.
     """
 
     def taken(channel: str, sender_id: str) -> bool:
