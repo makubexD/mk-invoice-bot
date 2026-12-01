@@ -382,9 +382,123 @@ async def test_a_product_no_longer_merged_shows_the_card(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_otros_nombres_with_nothing_merged_says_so(chat: CatalogChat, seeded: Seeded) -> None:
-    """R-C16: a product nothing was merged into has nothing to separate."""
-    [empty] = await _listed_names(chat, seeded)
+async def test_otros_nombres_with_nothing_to_list_says_so(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-C16: a product with only its own name has nothing to separate or remove."""
+    await chat.press(f"cat_product_{seeded.other}")
+    [empty] = await chat.press(f"cat_prodnames_{seeded.other}")
 
     assert empty.rule_id == "CA-230"
     assert [b.title for b in empty.buttons] == ["Volver"]
+
+
+async def _alias_id(pool: Pool, product_id: int, raw: str) -> int:
+    async with pool.connection() as conn:
+        return next(a.id for a in await products.aliases(conn, product_id) if a.raw == raw)
+
+
+async def _names_of(pool: Pool, product_id: int) -> set[str]:
+    async with pool.connection() as conn:
+        return {a.raw for a in await products.aliases(conn, product_id)}
+
+
+async def _choices(chat: CatalogChat, pool: Pool, seeded: Seeded) -> tuple[str, Replies]:
+    pair = f"{seeded.kept}_{await _alias_id(pool, seeded.kept, ALIASES[0])}"
+    await _listed_names(chat, seeded)
+    return pair, await chat.press(f"cat_prodalias_{pair}")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_name_offers_to_become_a_product_to_go_or_to_stay(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a name's screen says what each choice does; "Cancelar" changes nothing."""
+    [listed] = await _listed_names(chat, seeded)
+    _, [offered] = await _choices(chat, db_pool, seeded)
+    [card] = await chat.press(f"cat_product_{seeded.kept}")
+
+    assert f"{ALIASES[0]} (escrito)" in listed.text
+    assert offered.rule_id == "CA-234"
+    assert [b.title for b in offered.buttons] == ["Hacer producto", "Quitar", "Cancelar"]
+    assert "se quedan en este producto" in offered.text
+    assert card.rule_id == "CA-170"
+    assert await _names_of(db_pool, seeded.kept) == {KEPT, *ALIASES}
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_quitar_removes_only_the_name(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C16: "Quitar" removes the name and shows the card."""
+    pair, _ = await _choices(chat, db_pool, seeded)
+
+    removed = await chat.press(f"cat_aliasdel_{pair}")
+
+    assert _rules(removed) == ["CA-235", "CA-170"]
+    assert await _names_of(db_pool, seeded.kept) == {KEPT, ALIASES[1]}
+    assert await _audit_actions(db_pool, "alias_removed") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_hacer_producto_makes_the_name_its_own_product(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: "Hacer producto" names the new product and shows the origin's card."""
+    pair, _ = await _choices(chat, db_pool, seeded)
+
+    made = await chat.press(f"cat_aliassplit_{pair}")
+
+    assert _rules(made) == ["CA-236", "CA-170"]
+    assert ALIASES[0] in made[0].text
+    assert KEPT in made[1].text
+    async with db_pool.connection() as conn:
+        assert ALIASES[0] in {p.name for p in await products.list_products(conn)}
+
+
+@pytest.mark.parametrize("choice", ["aliasdel", "aliassplit"])
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_name_button_asks_again(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded, choice: str
+) -> None:
+    """R-C16: a choice kept from an earlier question changes nothing."""
+    pair, _ = await _choices(chat, db_pool, seeded)
+    await chat.press(f"cat_product_{seeded.kept}")
+
+    again = await chat.press(f"cat_{choice}_{pair}")
+
+    assert _rules(again) == ["CA-234"]
+    assert await _names_of(db_pool, seeded.kept) == {KEPT, *ALIASES}
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_name_removed_meanwhile_shows_the_list(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a button for a name already gone lists what is left."""
+    pair, _ = await _choices(chat, db_pool, seeded)
+    await chat.press(f"cat_aliasdel_{pair}")
+
+    pressed = await chat.press(f"cat_aliasdel_{pair}")
+
+    assert _rules(pressed) == ["CA-231"]
+    assert ALIASES[0] not in pressed[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_merged_products_and_long_names_share_two_pages(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C4, R-C22: merged products and names page together and a full page fits one message."""
+    await _merged(db_pool, seeded)
+    long_names = [f"Bebida de ejemplo con un nombre muy largo y repetido {n} " + "x" * 40 for n in range(8)]
+    async with db_pool.connection() as conn:
+        for raw in long_names:
+            alias = products.NewAlias(raw, raw.lower(), "first_load")
+            await products.add_alias(conn, seeded.kept, alias, actor=OWNER, now=NOW)
+
+    [first] = await _listed_names(chat, seeded)
+    [second] = await chat.press(f"cat_prodnames_p1_{seeded.kept}")
+
+    assert f"{OTHER} (unido)" in first.text
+    assert [b.title for b in first.buttons][-2:] == ["Más", "Volver"]
+    assert len(first.buttons) == 10
+    assert len(first.text) <= 1024
+    assert second.rule_id == "CA-231"
+    assert "(carga inicial)" in second.text

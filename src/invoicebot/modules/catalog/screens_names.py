@@ -1,4 +1,7 @@
-"""A product's "Otros nombres": the products merged into it, and separating one again (R-C16)."""
+"""A product's "Otros nombres": the products merged into it and its other names (R-C16).
+
+A merged product can be separated again; a name can be removed or made into its own product.
+"""
 
 from __future__ import annotations
 
@@ -13,8 +16,12 @@ from invoicebot.modules.catalog.view import back, button, clip, show
 
 #: With "Más" and "Volver" a page fills the list's 10 rows (R-C22).
 _PAGE_ROWS: Final = 8
+#: A line of the list is cut here, so a full page stays under the channels' 1024 characters.
+_NAME_SHOWN: Final = 60
 #: The step while "¿Separo …?" is on screen; only then does "Separar" separate.
 _CONFIRM: Final = "prod_separate"
+#: The step while a name's choices are on screen; only then do they act.
+_CHOOSING: Final = "prod_alias"
 
 
 async def _unmerged(ctx: CatalogContext, product_id: int | None) -> products.Product | None:
@@ -34,30 +41,52 @@ def _on_product(ctx: CatalogContext) -> int | None:
 
 @screen("prodnames", "merge")
 async def _names(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    """Show a page of what was merged into a product: ``<product>``, or ``p<page>_<product>``."""
+    """Show a page of a product's other names: ``<product>``, or ``p<page>_<product>``."""
     first, _, number = arg.rpartition("_")
     product = await _unmerged(ctx, int(number) if number.isdecimal() else None)
     if product is None:
         await ctx.open("product", msg, number)
         return
+    await _show_names(ctx, product, int(first[1:]) if first[1:].isdecimal() else 0)
+
+
+def _name_key(ctx: CatalogContext, product: products.Product) -> str:
+    return normalize(product.name, ctx.catalog.dictionary).key
+
+
+async def _entries(ctx: CatalogContext, product: products.Product) -> list[tuple[str, str, str]]:
+    """Return ``(button id, name, where it came from)``: merged products, then removable names."""
+    merged = [
+        (ids.button_id("prodpart", record=member.id), member.name, texts_es.ALIAS_SOURCES["merge"])
+        for member in await products.merged_members(ctx.conn, product.id)
+    ]
+    removable = await products.removable_aliases(ctx.conn, product.id, _name_key(ctx, product))
+    return merged + [
+        (ids.button_id("prodalias", str(product.id), a.id), a.raw, texts_es.ALIAS_SOURCES[a.source])
+        for a in removable
+    ]
+
+
+async def _show_names(ctx: CatalogContext, product: products.Product, page: int = 0) -> None:
     # Typing here goes back to the card.
     await ctx.set_focus("prod_card", focus_state("product", record=product.id))
     to_card = back(ids.button_id("product", record=product.id))
-    members = await products.merged_members(ctx.conn, product.id)
-    if not members:
+    entries = await _entries(ctx, product)
+    if not entries:
         await show(ctx, "CA-230", [to_card], record=product.name)
         return
-    page = int(first[1:]) if first[1:].isdecimal() else 0
-    if page * _PAGE_ROWS >= len(members):
+    if page * _PAGE_ROWS >= len(entries):
         page = 0
-    shown = members[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS]
-    rows = [button(ids.button_id("prodpart", record=member.id), member.name) for member in shown]
-    if len(members) > _PAGE_ROWS:
+    shown = entries[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS]
+    rows = [button(pressed, name) for pressed, name, _ in shown]
+    if len(entries) > _PAGE_ROWS:
         # "Más" goes round, back to the first page after the last.
         rows.append(button(ids.button_id("prodnames", f"p{page + 1}", product.id), texts_es.MORE))
     rows.append(to_card)
     # A row cuts a long name, so the message writes each one out.
-    lines = numbered([texts_es.PIECES["merged_product"].format(name=clip(m.name)) for m in shown])
+    lines = numbered(
+        [texts_es.PIECES["other_name"].format(name=_cut(name), source=source) for _, name, source in shown]
+    )
     await show(ctx, "CA-231", rows, record=product.name, lines=lines)
 
 
@@ -113,3 +142,92 @@ async def _separate(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 async def _typed_on_confirm(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     if ctx.focus is not None:
         await _ask_to_separate(ctx, msg, str(ctx.focus.state["draft"]["member"]))
+
+
+def _cut(name: str) -> str:
+    return name if len(name) <= _NAME_SHOWN else name[: _NAME_SHOWN - 1] + "…"
+
+
+async def _pressed_name(
+    ctx: CatalogContext, msg: InboundMessage, arg: str
+) -> tuple[products.Product, products.Alias] | None:
+    """Return the product and name of ``<product>_<alias>``; else show what is left and return None."""
+    product_id, _, number = arg.partition("_")
+    product = await _unmerged(ctx, int(product_id) if product_id.isdecimal() else None)
+    if product is None:
+        await ctx.open("product", msg, product_id)
+        return None
+    removable = await products.removable_aliases(ctx.conn, product.id, _name_key(ctx, product))
+    alias = next((alias for alias in removable if str(alias.id) == number), None)
+    if alias is None:
+        # Removed since the button was sent.
+        await _show_names(ctx, product)
+        return None
+    return product, alias
+
+
+async def _offer(ctx: CatalogContext, product: products.Product, alias: products.Alias) -> None:
+    state = focus_state("product", record=product.id, draft={"alias": alias.id})
+    await ctx.set_focus(_CHOOSING, state)
+    pair = str(product.id)
+    rows = [
+        button(ids.button_id("aliassplit", pair, alias.id), texts_es.MAKE_PRODUCT),
+        button(ids.button_id("aliasdel", pair, alias.id), texts_es.REMOVE),
+        button(ids.button_id("product", record=product.id), texts_es.CANCEL),
+    ]
+    source = texts_es.ALIAS_SOURCES[alias.source]
+    await show(ctx, "CA-234", rows, record=product.name, name=clip(alias.raw), source=source)
+
+
+@screen("prodalias", "merge")
+async def _name_choices(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    pressed = await _pressed_name(ctx, msg, arg)
+    if pressed is not None:
+        await _offer(ctx, *pressed)
+
+
+async def _chosen_name(
+    ctx: CatalogContext, msg: InboundMessage, arg: str
+) -> tuple[products.Product, products.Alias] | None:
+    """Return the name only when its choices are on screen; an older button offers them again."""
+    pressed = await _pressed_name(ctx, msg, arg)
+    if pressed is None:
+        return None
+    product, alias = pressed
+    focus = ctx.focus
+    asked = None if focus is None or focus.step != _CHOOSING else focus.state
+    if asked is None or (asked["record"], asked["draft"]["alias"]) != (product.id, alias.id):
+        await _offer(ctx, product, alias)
+        return None
+    return pressed
+
+
+@screen("aliasdel", "merge")
+async def _remove_name(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    chosen = await _chosen_name(ctx, msg, arg)
+    if chosen is None:
+        return
+    product, alias = chosen
+    key = _name_key(ctx, product)
+    await products.remove_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    await show(ctx, "CA-235", record=product.name, name=clip(alias.raw))
+    await ctx.open("product", msg, str(product.id))
+
+
+@screen("aliassplit", "merge")
+async def _make_product(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    chosen = await _chosen_name(ctx, msg, arg)
+    if chosen is None:
+        return
+    product, alias = chosen
+    key = _name_key(ctx, product)
+    added = await products.split_alias(ctx.conn, product.id, alias.id, key, actor=ctx.person, now=ctx.now)
+    await show(ctx, "CA-236", record=product.name, name=clip(added.name))
+    await ctx.open("product", msg, str(product.id))
+
+
+@step(_CHOOSING, "merge")
+async def _typed_on_choices(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    focus = ctx.focus
+    if focus is not None:
+        await _name_choices(ctx, msg, f"{focus.state['record']}_{focus.state['draft']['alias']}")

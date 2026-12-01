@@ -81,7 +81,11 @@ EXPECTED = [
         step="prod_name prod_category prod_buy prod_export prod_export_typed prod_factor",
     ),
     # screens_names
-    *_each("merge", screen="prodnames prodpart prodsep", step="prod_separate"),
+    *_each(
+        "merge",
+        screen="prodnames prodpart prodsep prodalias aliasdel aliassplit",
+        step="prod_separate prod_alias",
+    ),
     # screens_prices
     *_each("view_prices", screen="prices", step="price_list"),
     *_each(

@@ -37,6 +37,7 @@ EDIT_OR_REMOVE = "Editar o quitar"
 REMOVE = "Quitar"
 PRODUCT_NAMES = "Otros nombres"
 SEPARATE = "Separar"
+MAKE_PRODUCT = "Hacer producto"
 SEE_CARD = "Ver ficha"
 MARKED = "✓ {name}"
 NO_ADDRESS = "dirección pendiente"
@@ -60,7 +61,7 @@ CARD_HIDE = "Ocultar proveedor"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
     "category_in_group": "{name} ({group})",
-    "merged_product": "{name} (unido)",
+    "other_name": "{name} ({source})",
     "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
     # What the Menú says beside the command.
     "menu_title": "Catálogo de proveedores, clientes y productos",
@@ -362,12 +363,20 @@ CATALOG = Catalog(
         "CA-222": "Ocultas: {count}. Toca una para mostrarla.\n{lines}",
         "CA-223": "No hay categorías ocultas.",
         "CA-224": "{name} visible de nuevo en {group}.",
-        "CA-230": "No hay productos unidos a este.",
-        "CA-231": "Toca uno para separarlo.\n{lines}",
+        "CA-230": "No tiene otros nombres ni productos unidos.",
+        "CA-231": "Toca uno para cambiarlo.\n{lines}",
         "CA-232": (
             "¿Separo «{member}»?\nVuelve como producto aparte, con sus nombres y sus precios.\n"
             "Los precios agregados y las dudas movidas desde la unión se quedan en «{kept}»."
         ),
         "CA-233": "Separé «{member}». Vuelve a salir en Productos.",
+        "CA-234": (
+            "«{name}» ({source})\n"
+            "Quitar: deja de ser nombre de este producto, pero un texto parecido puede volver a unirse.\n"
+            "Hacer producto: queda aparte, marcado como distinto, y así no vuelve a unirse.\n"
+            "Los precios ya registrados con ese nombre se quedan en este producto."
+        ),
+        "CA-235": "Quité el nombre «{name}».",
+        "CA-236": "«{name}» ahora es un producto aparte.",
     },
 )
