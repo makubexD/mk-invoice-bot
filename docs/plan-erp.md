@@ -39,10 +39,12 @@ plan of at most 20 steps. Each ends live with the capture regression suite green
 | --- | --- | --- | --- |
 | E0 `erp-sigil` | coordinator | A lean sigil set chosen by cost (PRs #84, #85): 10 path-scoped Python rules, `py-code-reviewer`, `py-security-auditor`, `py-generate-tests`, `py-add-package`, two hooks; the same set, settings and a CLAUDE.md in `mk-sunat-api` | — |
 | E1a `erp-mvp0-seam` (done 2026-11-30) | `mvp0` | MVP 0, part 1 (`docs/plan-erp-mvp0-seam.md`, spec `specs/erp/mvp0/spec.md`): kernel registry, texts, people, grants, audit and chat focus; the front door in `persist`; module config; Menú entries; `/admin` with Personas and Permisos | E0 |
-| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Next. Plan written while E1a runs | E1a |
+| E1b `erp-mvp0-people` | `mvp0` | MVP 0, part 2: invites (people outside config), "a cargo" grants with an end date, Menú refreshed on grant changes. Next. Plan: `docs/plan-erp-mvp0-people.md` | E1a |
 | S1 (other repo) | `mk-sunat-api` session | Downloads by key, SIRE registers, RUC and anexo lookup, exchange rate | Runs now |
-| E2 `erp-sunat-port` | `sunat` | MVP 1, this repo's side: the SUNAT port, "fetch by key" in capture, RUC/anexo lookup used by the catalog, generic jobs | E1b, S1 contract |
-| E3 `erp-catalog` | `catalog` | MVP 2a: suppliers with branches and contacts, customers, categories, products and units, price history, admin screens, initial load with sanitization | E1b (RUC lookup through a fake until E2 lands) |
+| E2a `erp-sunat-port` | `sunat` | MVP 1 (spec `specs/erp/mvp1/spec.md`): the `SunatPort` with its fake (first step, merged alone so E3a can start) and `mk_sunat` adapter, the `perunio` fetcher in capture's chain, credit tracking | E1a; the adapter step waits for a pinned `mk-sunat-api` tag |
+| E2b `erp-sunat-key` | `sunat` | MVP 1: fetch by key in capture, its retries, Perunio admin notices | E2a and the capture branch `feat/t3-fixes` merged (shared capture files) |
+| E3a `erp-catalog` | `catalog` | MVP 2a (spec `specs/erp/mvp2a/spec.md`): suppliers with branches and contacts, customers, categories, products and units, matcher and doubts, append-only prices, Admin → Catálogo, `catalog.api`, daily recheck | E1b and E2a's first step (port and fake) merged |
+| E3b `erp-catalog-load` | `catalog` | MVP 2a: first load from the company Drive (CLI, dry-run, repeatable), doubts to the chat | E3a, a Drive-sources spike |
 | E4 `erp-expenses` | `finance` | MVP 4a: expenses `G-YYYY-MM-NN` and Facturas folders, Gastos sheet rows, accountants' copy, bank statements | E1b |
 | E5 `erp-quotations` | `quotations` | MVP 2b: sale and purchase quotations, request emails, payments both ways, merma check | E3 |
 | E6 `erp-exports` | `exports` | MVP 3: operation per container, booking thread, load-day notice, guía, packing list, export invoice and credit notes through `mk-sunat-api` | E5, S1 issuing |
@@ -58,7 +60,7 @@ Waves (lanes side by side within a wave):
 
 1. Now: E0, S1, the E1 spec and plan, spikes in scratch folders (packing-list renderer, padrón anexo code).
 2. E1a, then E1b: the only gate.
-3. E2, E3, E4 together (S1 continues).
+3. E2a, E3a (after E2a's port-and-fake step), E4 together (S1 continues); E2b once `feat/t3-fixes` merges; E3b after E3a. Generic jobs moved to their first caller (spec E-D016).
 4. E5.
 5. E6 and E7 together.
 6. E8, then E9; E10 last.
