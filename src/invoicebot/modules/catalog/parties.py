@@ -365,6 +365,43 @@ async def contacts(conn: AsyncConnection[Any], party_id: int) -> list[Contact]:
         return await cur.fetchall()
 
 
+async def update_contact(
+    conn: AsyncConnection[Any],
+    party_id: int,
+    contact_id: int,
+    contact: NewContact,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Replace a visible contact's facts; the audit row names the changed fields only (R-C9, R-C19).
+
+    Raises:
+        LookupError: the party has no visible contact with this id.
+    """
+    old = _visible(await contacts(conn, party_id), "contact", party_id, contact_id)
+    await conn.execute(
+        "UPDATE catalog_contacts SET name = %s, role = %s, email = %s, phone = %s WHERE id = %s",
+        (contact.name, contact.role, contact.email, contact.phone, contact_id),
+    )
+    changed = [name for name, value in asdict(contact).items() if getattr(old, name) != value]
+    detail = {"id": contact_id, "changed": changed}
+    await _audit_row_change(conn, now, actor, "contact_edited", party_id, detail)
+
+
+async def hide_contact(
+    conn: AsyncConnection[Any], party_id: int, contact_id: int, *, actor: str, now: datetime
+) -> None:
+    """Remove a contact from the party; the row stays (R-C9).
+
+    Raises:
+        LookupError: the party has no visible contact with this id.
+    """
+    _visible(await contacts(conn, party_id), "contact", party_id, contact_id)
+    await conn.execute("UPDATE catalog_contacts SET hidden_at = %s WHERE id = %s", (now, contact_id))
+    await _audit_row_change(conn, now, actor, "contact_removed", party_id, {"id": contact_id})
+
+
 async def add_branch(
     conn: AsyncConnection[Any], party_id: int, branch: NewBranch, *, actor: str, now: datetime
 ) -> Branch:
@@ -410,6 +447,44 @@ async def branches(conn: AsyncConnection[Any], party_id: int) -> list[Branch]:
         )
         for row in await cur.fetchall()
     ]
+
+
+async def update_branch(
+    conn: AsyncConnection[Any],
+    party_id: int,
+    branch_id: int,
+    branch: NewBranch,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Replace a visible branch's facts; the audit row names the changed fields only (R-C9, R-C19).
+
+    Raises:
+        LookupError: the party has no visible branch with this id.
+    """
+    old = _visible(await branches(conn, party_id), "branch", party_id, branch_id)
+    new = {**asdict(branch), "services": tuple(branch.services)}
+    await conn.execute(
+        "UPDATE catalog_branches SET name = %s, address = %s, services = %s, anexo_code = %s WHERE id = %s",
+        (branch.name, branch.address, list(branch.services), branch.anexo_code, branch_id),
+    )
+    changed = [name for name, value in new.items() if getattr(old, name) != value]
+    detail = {"id": branch_id, "changed": changed}
+    await _audit_row_change(conn, now, actor, "branch_edited", party_id, detail)
+
+
+async def hide_branch(
+    conn: AsyncConnection[Any], party_id: int, branch_id: int, *, actor: str, now: datetime
+) -> None:
+    """Remove a branch from the party; the row stays (R-C9).
+
+    Raises:
+        LookupError: the party has no visible branch with this id.
+    """
+    _visible(await branches(conn, party_id), "branch", party_id, branch_id)
+    await conn.execute("UPDATE catalog_branches SET hidden_at = %s WHERE id = %s", (now, branch_id))
+    await _audit_row_change(conn, now, actor, "branch_removed", party_id, {"id": branch_id})
 
 
 async def set_reps(
@@ -576,6 +651,27 @@ def _party_from_row(row: Mapping[str, Any]) -> Party:
     bank = row["bank"]
     values = {**row, "emails": tuple(row["emails"]), "bank": None if bank is None else Bank(**bank)}
     return Party(**values)
+
+
+def _visible[Row: (Contact, Branch)](rows: Sequence[Row], what: str, party_id: int, row_id: int) -> Row:
+    """Return the row ``row_id`` of a party's visible ones."""
+    found = next((row for row in rows if row.id == row_id), None)
+    if found is None:
+        raise LookupError(f"party {party_id} has no visible {what} {row_id}")
+    return found
+
+
+async def _audit_row_change(
+    conn: AsyncConnection[Any],
+    now: datetime,
+    actor: str,
+    action: str,
+    party_id: int,
+    detail: dict[str, object],
+) -> None:
+    """Audit a change to one of a party's rows; its values, an email or a phone, stay out."""
+    kind = await _party_kind(conn, party_id)
+    await audit_change(conn, now, actor, action, subject_of(kind, party_id), detail)
 
 
 async def _stored_party(conn: AsyncConnection[Any], party_id: int) -> Party:
