@@ -25,6 +25,10 @@ EXPECTED = [
         screen="newbranch brsvc branexo",
         step="br_name br_address br_services br_anexo",
     ),
+    # screens_contact_edit
+    *_each("view_suppliers", screen="conlist conone"),
+    *_each("edit_supplier", screen="conedit"),
+    *_each("hide", screen="condel conyes", step="con_confirm"),
     # screens_suppliers
     *_each(
         "add_supplier",

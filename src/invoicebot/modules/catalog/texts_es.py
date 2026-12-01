@@ -33,6 +33,8 @@ DROP = "No guardar"
 TYPE_ANOTHER = "Escribir otro"
 DONE = "Listo"
 ADD_CONTACT = "Agregar contacto"
+EDIT_OR_REMOVE = "Editar o quitar"
+REMOVE = "Quitar"
 SEE_CARD = "Ver ficha"
 MARKED = "✓ {name}"
 NO_ADDRESS = "dirección pendiente"
@@ -336,5 +338,9 @@ CATALOG = Catalog(
         "CA-197": "No quedan dudas por revisar.",
         "CA-198": "Ocultos: {count}.{lines}",
         "CA-210": "Saliste del catálogo.",
+        "CA-211": "¿Qué contacto quieres editar o quitar?",
+        "CA-212": "{line}",
+        "CA-213": "¿Quito a {name}? Desde el chat no se puede recuperar; habría que agregarlo de nuevo.",
+        "CA-214": "Quité a {name}.",
     },
 )

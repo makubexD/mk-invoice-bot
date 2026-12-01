@@ -199,3 +199,86 @@ async def test_an_anexo_code_that_is_not_digits_is_left_out(
     [asked] = await chat.press("cat_brsvc_done")
 
     assert [b.id for b in asked.buttons] == ["cat_branexo_0002", "cat_branexo_none"]
+
+
+async def _with_contact(pool: Pool) -> tuple[int, int]:
+    party_id = await _supplier(pool)
+    async with pool.connection() as conn:
+        new = parties.NewContact("Jorge", "Despacho", "jorge@bebidas-ejemplo.example", "999000002")
+        contact = await parties.add_contact(conn, party_id, new, actor=OWNER, now=NOW)
+    return party_id, contact.id
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_contact_is_edited_in_place(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "Editar" asks the contact again and the last answer updates that row, adding none."""
+    party_id, contact_id = await _with_contact(db_pool)
+    [listed] = await chat.press(f"cat_contacts_{party_id}")
+    [choose] = await chat.press(f"cat_conlist_{party_id}")
+    [one] = await chat.press(f"cat_conone_{party_id}_{contact_id}")
+    await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    await chat.send("Jorge Ruiz")
+    await chat.press("cat_conrole_ventas")
+
+    saved = await chat.send("no")
+
+    assert [b.title for b in listed.buttons] == ["Agregar contacto", "Editar o quitar", "Volver"]
+    assert [b.title for b in choose.buttons] == ["Jorge (despacho)", "Volver"]
+    assert "Jorge (despacho) · jorge@bebidas-ejemplo.example · 999000002" in one.text
+    assert [b.title for b in one.buttons] == ["Editar", "Quitar", "Volver"]
+    assert _rules(saved) == ["CA-121", "CA-130"]
+    assert await _contacts(db_pool, party_id) == [("Jorge Ruiz", "Ventas", None, None)]
+    assert await _audit_rows(db_pool, "contact_edited") == 1
+    assert await _audit_rows(db_pool, "contact_added") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_contact_is_removed_only_after_the_confirmation(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: "Quitar" asks first; "Cancelar" keeps the contact and the second "Quitar" removes it."""
+    party_id, contact_id = await _with_contact(db_pool)
+    [asked] = await chat.press(f"cat_condel_{party_id}_{contact_id}")
+    [kept] = await chat.press(f"cat_contacts_{party_id}")
+    still_there = await _contacts(db_pool, party_id)
+    await chat.press(f"cat_condel_{party_id}_{contact_id}")
+
+    removed = await chat.press(f"cat_conyes_{party_id}_{contact_id}")
+
+    assert asked.rule_id == "CA-213"
+    assert [b.title for b in asked.buttons] == ["Quitar", "Cancelar"]
+    assert kept.rule_id == "CA-130"
+    assert len(still_there) == 1
+    assert _rules(removed) == ["CA-214", "CA-130"]
+    assert "Aún no hay contactos." in removed[1].text
+    assert await _contacts(db_pool, party_id) == []
+    assert await _audit_rows(db_pool, "contact_removed") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_remove_confirmation_asks_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: a "Quitar" kept from an earlier question removes nothing."""
+    party_id, contact_id = await _with_contact(db_pool)
+    await chat.press(f"cat_condel_{party_id}_{contact_id}")
+    await chat.press(f"cat_newcontact_{party_id}")
+
+    again = await chat.press(f"cat_conyes_{party_id}_{contact_id}")
+
+    assert _rules(again) == ["CA-213"]
+    assert len(await _contacts(db_pool, party_id)) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_contact_removed_meanwhile_shows_the_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: a button, or the last answer of an edit, for a contact already removed is no error."""
+    party_id, contact_id = await _with_contact(db_pool)
+    await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    await chat.send("Jorge Ruiz")
+    await chat.press("cat_conrole_ventas")
+    async with db_pool.connection() as conn:
+        await parties.hide_contact(conn, party_id, contact_id, actor=OWNER, now=NOW)
+
+    edited = await chat.send("no")
+    pressed = await chat.press(f"cat_conone_{party_id}_{contact_id}")
+
+    assert _rules(edited) == ["CA-130"]
+    assert _rules(pressed) == ["CA-130"]
+    assert await _contacts(db_pool, party_id) == []
