@@ -62,10 +62,14 @@ def test_is_db() -> None:
         ("0987654321", None),
         ("1234567", None),
         ("51 98a", None),
+        ("987654321", None),
+        ("51987654321", "51987654321"),
+        ("+51 987 654 321", "51987654321"),
+        ("12345678", "12345678"),
     ],
 )
 def test_normalize_whatsapp(text: str, expected: str | None) -> None:
-    """R-K19: numbers are reduced to digits and checked."""
+    """R-K19, R-K22: numbers are reduced to digits and checked."""
     assert normalize_whatsapp(text) == expected
 
 

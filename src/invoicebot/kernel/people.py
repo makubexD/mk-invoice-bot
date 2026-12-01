@@ -15,6 +15,8 @@ INVITE_CODE_LENGTH = 8
 INVITE_PATTERN = re.compile(rf"/start inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})")
 WHATSAPP_NUMBER = re.compile(r"[1-9][0-9]{7,14}")
 _WHATSAPP_NOISE = " -()"
+#: A Peruvian mobile typed without the country code 51, which would bind a number that is not theirs.
+_PE_MOBILE_WITHOUT_CODE = re.compile(r"9[0-9]{8}")
 
 
 class DbSenders:
@@ -75,6 +77,8 @@ def normalize_whatsapp(text: str) -> str | None:
     """Return the digits of a WhatsApp number typed by a person, or None when it is not one."""
     cleaned = text.translate({ord(c): None for c in _WHATSAPP_NOISE})
     cleaned = cleaned.removeprefix("+")
+    if _PE_MOBILE_WITHOUT_CODE.fullmatch(cleaned):
+        return None
     return cleaned if WHATSAPP_NUMBER.fullmatch(cleaned) else None
 
 
