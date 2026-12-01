@@ -17,6 +17,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.rights import Action, allowed
 from invoicebot.modules.catalog.ruc import rucs_in_text
 from invoicebot.modules.catalog.suppliers import (
     Existing,
@@ -74,14 +75,14 @@ def suggest_short_name(legal_name: str) -> str:
     return head.rstrip(" ,-") if space else name[:_SHORT_NAME_SUGGESTED]
 
 
-@screen("newsupplier")
+@screen("newsupplier", "add_supplier")
 async def _new_supplier(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
     await show(ctx, "CA-002")
 
 
-@step("sup_ruc")
-@step("sup_pick_ruc")
+@step("sup_ruc", "add_supplier")
+@step("sup_pick_ruc", "add_supplier")
 async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     """Look up a typed RUC, or the one in a forwarded email (R-C5)."""
     await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
@@ -100,7 +101,7 @@ async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
         await show(ctx, "CA-110", [*rows, back(ids.HOME_BUTTON)])
 
 
-@screen("suppick")
+@screen("suppick", "add_supplier")
 async def _picked_ruc(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "rucs")
     if draft is None or arg not in draft["rucs"]:
@@ -152,7 +153,7 @@ async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     )
 
 
-@step("sup_flagged")
+@step("sup_flagged", "add_supplier")
 async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     draft = _draft(ctx, "legal_name")
     if draft is None:
@@ -161,7 +162,7 @@ async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str
     await _warn(ctx, draft)
 
 
-@screen("supkeep")
+@screen("supkeep", "add_supplier")
 async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     draft = _draft(ctx, "legal_name")
     if draft is None:
@@ -170,7 +171,7 @@ async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> N
     await _ask_name(ctx, draft)
 
 
-@screen("supdrop")
+@screen("supdrop", "add_supplier")
 async def _drop(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     await show(ctx, "CA-111")
     await ctx.open("suppliers", msg)
@@ -195,7 +196,7 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     )
 
 
-@screen("supname")
+@screen("supname", "add_supplier")
 async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "legal_name")
     if draft is None or arg != draft["ruc"]:
@@ -204,7 +205,7 @@ async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -
     await _choose_categories(ctx, {**draft, "short_name": suggest_short_name(draft["legal_name"])})
 
 
-@screen("supother")
+@screen("supother", "add_supplier")
 async def _type_another(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     if _draft(ctx, "ruc") is None:
         await ctx.open("suppliers", msg)
@@ -212,7 +213,7 @@ async def _type_another(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> 
     await show(ctx, "CA-112")
 
 
-@step("sup_name")
+@step("sup_name", "add_supplier")
 async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     draft = _draft(ctx, "ruc")
     if draft is None:
@@ -258,7 +259,7 @@ async def _show_categories(
     await show(ctx, text_id, rows, record=draft["short_name"])
 
 
-@screen("supcat")
+@screen("supcat", "add_supplier")
 async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "categories")
     if draft is None or ctx.focus is None:
@@ -277,7 +278,7 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     await _show_categories(ctx, "CA-113", draft, available, page=page)
 
 
-@step("sup_categories")
+@step("sup_categories", "add_supplier")
 async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _category_press(ctx, msg, "")
 
@@ -349,7 +350,7 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
         await show(ctx, "CA-116", record=party.short_name, condicion=mark)
 
 
-@screen("supplier")
+@screen("supplier", "view_suppliers")
 async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
     if party is None:
@@ -358,7 +359,7 @@ async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await _show_card(ctx, party)
 
 
-@step("sup_card")
+@step("sup_card", "view_suppliers")
 async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     record = None if ctx.focus is None else ctx.focus.state.get("record")
     await _supplier_card(ctx, msg, str(record))
@@ -373,7 +374,12 @@ async def supplier_of(ctx: CatalogContext, party_id: int | None) -> parties.Part
 async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
-    rows = [button(ids.button_id(name, record=party.id), title) for name, title in _CARD_ROWS]
+    banker = allowed(ctx.areas, "edit_bank")
+    rows = [
+        button(ids.button_id(name, record=party.id), title)
+        for name, title in _CARD_ROWS
+        if banker or name != "supbank"
+    ]
     rows.append(hide_row("suphide", party.id, texts_es.CARD_HIDE, party.hidden_at))
     mark = _mark(party)
     await show(
@@ -512,7 +518,7 @@ def _currency_of(arg: str) -> str | None:
     return code if code in CURRENCY_CODES else None
 
 
-def _asks(name: str, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
+def _asks(name: str, needs: Action, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
     """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
 
     async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
@@ -522,13 +528,13 @@ def _asks(name: str, focus_step: str, text_id: str, rows: Sequence[Button] = ())
             return
         await ask(ctx, focus_step, text_id, party, rows=rows)
 
-    screen(name)(open_question)
+    screen(name, needs)(open_question)
 
 
-_asks("supedit", "sup_edit_name", "CA-112")
-_asks("supemail", "sup_email", "CA-122")
-_asks("supterms", "sup_currency", "CA-124", _currency_rows("supcur"))
-_asks("supbank", "sup_bank_name", "CA-126")
+_asks("supedit", "edit_supplier", "sup_edit_name", "CA-112")
+_asks("supemail", "edit_supplier", "sup_email", "CA-122")
+_asks("supterms", "edit_supplier", "sup_currency", "CA-124", _currency_rows("supcur"))
+_asks("supbank", "edit_bank", "sup_bank_name", "CA-126")
 
 
 def email_of(text: str) -> str | None:
@@ -536,7 +542,7 @@ def email_of(text: str) -> str | None:
     return text if len(text) <= _EMAIL_MAX and _EMAIL.fullmatch(text) else None
 
 
-@step("sup_edit_name")
+@step("sup_edit_name", "edit_supplier")
 async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "sup_edit_name")
     if asked is None:
@@ -548,7 +554,7 @@ async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None
     await _save_fields(ctx, party.id, {"short_name": text})
 
 
-@step("sup_email")
+@step("sup_email", "edit_supplier")
 async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "sup_email")
     if asked is None:
@@ -560,7 +566,7 @@ async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     await _save_fields(ctx, party.id, {"quote_email": text.lower()})
 
 
-@screen("supcur")
+@screen("supcur", "edit_supplier")
 async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "sup_currency")
     if asked is None:
@@ -573,12 +579,12 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
 
 
-@step("sup_currency")
+@step("sup_currency", "edit_supplier")
 async def _typed_on_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _pick_currency(ctx, msg, "")
 
 
-@step("sup_terms")
+@step("sup_terms", "edit_supplier")
 async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "sup_terms")
     if asked is None:
@@ -591,7 +597,7 @@ async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     await _save_fields(ctx, party.id, {"currency": draft["currency"], "terms": terms})
 
 
-@step("sup_bank_name")
+@step("sup_bank_name", "edit_bank")
 async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "sup_bank_name")
     if asked is None:
@@ -603,7 +609,7 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     await ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
 
 
-@step("sup_bank_account")
+@step("sup_bank_account", "edit_bank")
 async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     asked = await question_at(ctx, msg, "sup_bank_account")
     if asked is None:
@@ -622,7 +628,7 @@ async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
     )
 
 
-@screen("supbankcur")
+@screen("supbankcur", "edit_bank")
 async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked = await question_at(ctx, msg, "sup_bank_currency")
     if asked is None:
@@ -636,12 +642,12 @@ async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await _save_fields(ctx, party.id, {"bank": bank})
 
 
-@step("sup_bank_currency")
+@step("sup_bank_currency", "edit_bank")
 async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _bank_currency(ctx, msg, "")
 
 
-@screen("supcats")
+@screen("supcats", "edit_supplier")
 async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
     if party is None:
@@ -671,7 +677,7 @@ async def _save_categories(
     await _saved(ctx, party_id)
 
 
-@screen("supprices")
+@screen("supprices", "view_prices")
 async def _supplier_prices(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     """List the products with a price from the supplier; ``arg`` is ``<id>`` or ``p<page>_<id>``."""
     action, _, number = arg.rpartition("_")

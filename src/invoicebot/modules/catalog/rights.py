@@ -10,6 +10,7 @@ Action = Literal[
     "view_customers",
     "add_supplier",
     "edit_supplier",
+    "edit_bank",
     "add_customer",
     "edit_customer",
     "add_contact",
