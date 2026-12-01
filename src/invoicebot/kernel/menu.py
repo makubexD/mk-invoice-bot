@@ -14,6 +14,7 @@ from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, granted_areas
+from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
 
 logger = logging.getLogger(__name__)
 
@@ -48,7 +49,7 @@ def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
     It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
     counts as set, and if it does not, the chat shows capture's default Menú.
     """
-    return entries or [("ayuda", "Ver qué puedes hacer")]
+    return entries or [("ayuda", AYUDA_MENU_DESCRIPTION)]
 
 
 async def menu_extras(
