@@ -357,4 +357,3 @@ forbidden_modules =
     mk_sunat
 ignore_imports =
     invoicebot.sunat.mk_adapter -> mk_sunat
-unmatched_ignore_imports_alerting = none
