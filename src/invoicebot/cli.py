@@ -96,7 +96,8 @@ from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.menu import menu_extras
-from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.kernel.store import db_now
+from invoicebot.kernel.wiring import erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
@@ -639,25 +640,19 @@ async def _telegram_commands(
 async def _module_menu_extras(settings: Settings, cfg: Config) -> dict[str, list[tuple[str, str]]]:
     """Return each profile's ERP module entries; empty without a database or enabled modules (R-K11).
 
-    The registry comes from ``erp_wiring``, as at startup, and the time from the database clock.
+    Only reads: the registry is built as at startup, without the people sync.
     """
-    if settings.database_url is None:
+    built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)
+    if settings.database_url is None or built is None:
         return {}
+    registry, _erp = built
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     pool = create_pool(settings.database_url)
     await pool.open(wait=True)
     try:
-        front_door = await erp_wiring(pool, settings.config_path.parent, cfg, AVAILABLE_MODULES)
-        if front_door is None:
-            return {}
-        roles = Roles(cfg.owner.profile, admin_profiles(cfg))
         async with pool.connection() as conn:
-            cur = await conn.execute("SELECT now()")
-            row = await cur.fetchone()
-            if row is None:
-                raise RuntimeError("SELECT now() returned no row")
-            return await menu_extras(
-                conn, front_door.registry, {pid: roles.of(pid) for pid in cfg.profiles}, row[0]
-            )
+            now = await db_now(conn)
+            return await menu_extras(conn, registry, {pid: roles.of(pid) for pid in cfg.profiles}, now)
     finally:
         await pool.close()
 

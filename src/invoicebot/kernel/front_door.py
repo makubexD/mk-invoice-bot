@@ -26,6 +26,7 @@ from invoicebot.store.messages import store_inbound
 logger = logging.getLogger(__name__)
 
 #: The per-sender lock capture takes too, so a module and capture never interleave (R-K7).
+#: It must stay the same statement and key as ``pipeline.intake``'s lock.
 _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
 
 #: The step a focus starts at when another module's command takes it over (R-K8).
@@ -79,6 +80,9 @@ def decide(
     if msg.button_id is not None:
         module = registry.by_button(msg.button_id)
         return Pass() if module is None else Claim(module, "button")
+    if msg.attachments:
+        # R-K6, R-K8: in E1a every file is capture's, even when its caption starts with a module command.
+        return Pass() if focus is None else PassAndCloseFocus()
     module = registry.by_command(msg.text)
     if module is not None:
         return Claim(module, "command")
@@ -124,6 +128,9 @@ class FrontDoor:
         ctx = await self._context(conn, msg, claim.module)
         if claim.module.area not in ctx.areas:
             await ctx.reply(_NO_ACCESS, area=AREA_TITLES[claim.module.area])
+            if claim.reason == "focus":
+                # The area was taken during the focus; end it so the next text is capture's (R-K8).
+                await ctx.close_focus()
             return
         if claim.reason == "command" and ctx.focus is not None and ctx.focus.module != claim.module.name:
             await ctx.set_focus(FOCUS_START, {})
@@ -141,11 +148,18 @@ class FrontDoor:
             role=msg.sender_role,
             areas=areas_for(msg.sender_role, granted),
             now=msg.received_at,
-            focus=await store.get_focus(conn, msg.profile_id),
+            focus=await self._live_focus(conn, msg),
             module=module,
             channel=msg.channel,
             texts=self.texts,
         )
+
+    async def _live_focus(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Focus | None:
+        """The person's focus, or None once timed out, so a late button press can't revive it (R-K8)."""
+        focus = await store.get_focus(conn, msg.profile_id)
+        if focus is None or msg.received_at - focus.last_activity_at > self.focus_timeout:
+            return None
+        return focus
 
 
 async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
@@ -154,12 +168,13 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
     try:
         async with ctx.conn.transaction():
             await ctx.module.handle(ctx, msg)
-    except Exception:  # R-K14: any module failure is contained here, logged and answered
-        logger.exception(
+    except Exception as exc:  # R-K14: any module failure is contained here, logged and answered
+        # The error type only: a database or format error can echo row values (people, RUCs).
+        logger.error(
             "ERP module %s failed at step %s",
             ctx.module.name,
             step,
-            extra={"erp_module": ctx.module.name, "step": step},
+            extra={"erp_module": ctx.module.name, "step": step, "error_type": type(exc).__name__},
         )
         await ctx.reply(_MODULE_FAILED)
         return False

@@ -26,12 +26,14 @@ def test_areas_for_sender_gets_only_granted(granted: frozenset[str]) -> None:
     [
         ("owner", "admin", False),
         ("admin", "admin", False),
-        ("admin", "ventas", True),
+        ("owner", "ventas", False),
+        ("admin", "ventas", False),
         ("sender", "admin", True),
+        ("sender", "ventas", True),
     ],
 )
-def test_may_revoke_protects_admin_of_owner_and_admins(
+def test_may_revoke_protects_every_area_of_owner_and_admins(
     target_role: SenderRole, area: str, expected: bool
 ) -> None:
-    """R-K11 the owner and config admins cannot lose ``admin``; everything else can be revoked."""
+    """R-K11 the owner and config admins always hold every area; a sender's grants can be revoked."""
     assert may_revoke(target_role, area) is expected

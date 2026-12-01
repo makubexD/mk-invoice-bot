@@ -1,7 +1,7 @@
 """The kernel stores: people, area grants, the audit trail and chat focus (R-K8, R-K11, R-K13).
 
 Every function takes the caller's connection and never commits: the caller owns the
-transaction. Time is passed in as ``now`` (E-D007), never read from the database clock.
+transaction. Time is passed in as ``now`` (E-D007); ``db_now`` is only for work with no message.
 """
 
 from collections.abc import Mapping
@@ -81,6 +81,16 @@ CLOSE_FOCUS_SQL = """
 """
 
 
+async def db_now(conn: AsyncConnection[Any]) -> datetime:
+    """Return the database clock, for work that has no message time (startup, the CLI)."""
+    cur = await conn.execute("SELECT now()")
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("SELECT now() returned no row")
+    value: datetime = row[0]
+    return value
+
+
 @dataclass(frozen=True)
 class Person:
     """An active person of the ERP: a profile id and the name shown in lists."""
@@ -125,12 +135,13 @@ async def grant(conn: AsyncConnection[Any], profile_id: str, area: str, by: str,
     await conn.execute(GRANT_SQL, (profile_id, area, by, now, OWN_GRANT))
 
 
-async def revoke(conn: AsyncConnection[Any], profile_id: str, area: str) -> None:
-    """Remove the person's own grant on ``area``; no error when there is none (R-K11).
+async def revoke(conn: AsyncConnection[Any], profile_id: str, area: str) -> bool:
+    """Remove the person's own grant on ``area``; return False when there was none (R-K11).
 
     Does not commit.
     """
-    await conn.execute(REVOKE_SQL, (profile_id, area, OWN_GRANT))
+    cur = await conn.execute(REVOKE_SQL, (profile_id, area, OWN_GRANT))
+    return cur.rowcount > 0
 
 
 async def granted_areas(conn: AsyncConnection[Any], profile_id: str, now: datetime) -> frozenset[str]:

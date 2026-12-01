@@ -28,6 +28,7 @@ from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
+from invoicebot.kernel.store import sync_config_people
 from invoicebot.kernel.wiring import erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.handlers import MEGABYTE
@@ -50,6 +51,7 @@ HASH_KEY = "synthetic-hash-key"
 #: R-K16: a button or list row title is at most 20 characters; a reply has 3 buttons, or a list of 10 rows.
 TITLE_MAX_CHARS = 20
 MAX_LIST_ROWS = 10
+TEXT_WITH_BUTTONS_MAX_CHARS = 1024
 _NEXT_UPDATE_ID = itertools.count(1)
 
 #: Synthetic channel ids per profile: (WhatsApp number, Telegram user id).
@@ -207,6 +209,9 @@ async def chats(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
     )
     yield _Chats(channel, cfg, db_pool, IntakeDeps(pool=db_pool, intake=settings, front_door=door))
+    async with db_pool.connection() as conn:
+        # The replies stamp real times on these windows; leave none for tests that read "yo"'s.
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = ANY(%s)", ([OWNER, SENDER],))
 
 
 @pytest.fixture(params=CHANNELS)
@@ -282,3 +287,41 @@ async def test_every_reply_fits_the_channel_limits(chats: _Chats) -> None:
         assert all(len(button.title) <= TITLE_MAX_CHARS for button in reply.buttons)
         # More than 3 entries is a list, capped at MAX_LIST_ROWS rows.
         assert len(reply.buttons) <= MAX_LIST_ROWS
+
+
+async def test_an_old_screen_acts_on_the_person_it_showed(chats: _Chats) -> None:
+    """R-K18, R-K13: after another person is opened, a button on luis's older screen still changes luis."""
+    old_screen = await chats.open_person(SENDER_NAME)
+    await chats.open_person("Yo")
+
+    given = await chats.press(OWNER, old_screen, "Dar Ventas")
+
+    assert given.rule_id == "AD-005"
+    assert SENDER_NAME in given.text
+    assert await chats.grants() == [(SENDER, "ventas", "")]
+
+
+async def test_a_revoke_that_changes_nothing_is_not_audited(chats: _Chats) -> None:
+    """R-K13: a second Quitar on an area already taken writes no audit row."""
+    person = await chats.open_person(SENDER_NAME)
+    given = await chats.press(OWNER, person, "Dar Ventas")
+    await chats.press(OWNER, given, "Quitar Ventas")
+
+    again = await chats.press(OWNER, given, "Quitar Ventas")
+
+    assert again.rule_id == "AD-006"
+    assert await chats.audit_count() == 2
+
+
+async def test_personas_with_many_people_fits_the_text_limit(chats: _Chats) -> None:
+    """R-K16: Personas with many people stays within 1024 characters and says how many are left out."""
+    many = {f"p{n:02d}": f"Persona con nombre largo {n:02d}" for n in range(60)}
+    async with chats.pool.connection() as conn:
+        await sync_config_people(conn, {OWNER: "Yo", SENDER: SENDER_NAME, **many}, datetime.now(UTC))
+    menu = await chats.send(OWNER, text="/admin")
+
+    reply = await chats.press(OWNER, menu, "Personas")
+
+    assert reply.rule_id == "AD-002"
+    assert len(reply.text) <= TEXT_WITH_BUTTONS_MAX_CHARS
+    assert "más." in reply.text

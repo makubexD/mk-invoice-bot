@@ -15,7 +15,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.registry import Module, Registry
-from invoicebot.kernel.store import sync_config_people
+from invoicebot.kernel.store import db_now, sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake_config import admin_profiles
@@ -34,10 +34,31 @@ async def erp_wiring(
 ) -> FrontDoor | None:
     """Return the front door for the enabled modules, or None so capture runs alone.
 
+    Only an enabled setup touches the database, to mirror the config profiles into ``k_people``.
+    """
+    built = erp_registry(config_dir, cfg, available)
+    if built is None:
+        return None
+    registry, erp = built
+    try:
+        texts = merge(registry.catalogs())
+    except ValueError as err:
+        logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
+        return None
+    async with pool.connection() as conn:
+        now = await db_now(conn)
+        await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
+    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts)
+
+
+def erp_registry(
+    config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
+) -> tuple[Registry, ErpConfig] | None:
+    """Return the registry of the enabled modules and their config, or None; no database access.
+
     ERP config never stops capture (R-K17): a missing file, an invalid one, an unknown
     module name or modules that clash all leave every module off, the last three with an
-    error log. Only an enabled setup touches the database, to mirror the config profiles
-    into ``k_people``.
+    error log.
     """
     erp = _load(config_dir)
     if erp is None or not erp.enabled:
@@ -49,24 +70,17 @@ async def erp_wiring(
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     try:
         registry = Registry.build((available[name](erp, roles) for name in erp.enabled), frozenset(COMMANDS))
-        texts = merge(registry.catalogs())
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None
-    async with pool.connection() as conn:
-        cur = await conn.execute("SELECT now()")
-        row = await cur.fetchone()
-        if row is None:
-            raise RuntimeError("SELECT now() returned no row")
-        await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, row[0])
-    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts)
+    return registry, erp
 
 
 def _load(config_dir: Path) -> ErpConfig | None:
     """Load ``erp.yaml``, logging why an unreadable or invalid file turns ERP off."""
     try:
         return load_erp_config(config_dir)
-    except (ValidationError, yaml.YAMLError, OSError) as err:
+    except (ValidationError, yaml.YAMLError, OSError, UnicodeDecodeError) as err:
         # The error type only: a validation message can echo the file's values.
         logger.error("erp.yaml rejected (%s): %s", type(err).__name__, _MODULES_OFF)
         return None

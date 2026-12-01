@@ -174,3 +174,59 @@ async def test_pass_leaves_the_connection_idle(db_pool: AsyncConnectionPool[Asyn
 
         assert claimed is False
         assert conn.info.transaction_status == TransactionStatus.IDLE
+
+
+async def test_focus_on_a_lost_area_answers_k002_and_ends(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K8, R-K12 text in a focus whose area the person lost gets K-002 once and ends the focus."""
+    handler = RecordingHandler()
+    door = _front_door(_module("ventas", "ventas", "ve_", handler))
+    async with db_pool.connection() as conn:
+        await store.set_focus(conn, PERSON, "ventas", "pick", {}, NOW)
+        await conn.commit()
+        assert await door(conn, _msg("hola", "sender"))
+        focus = await store.get_focus(conn, PERSON)
+        payloads = await _outbox(conn)
+
+    assert handler.calls == []
+    assert [p["rule_id"] for p in payloads] == ["K-002"]
+    assert focus is None
+
+
+class FocusSpy:
+    """A module handler that records the focus the kernel hands it."""
+
+    def __init__(self) -> None:
+        self.seen: list[object] = []
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        self.seen.append(ctx.focus)
+
+
+async def test_a_button_after_the_timeout_sees_no_focus(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K8 a module button pressed after the focus timeout gets no focus and does not revive it."""
+    spy = FocusSpy()
+    door = _front_door(
+        Module("admin", "admin", "Admin", (MenuEntry("admin", "Admin"),), "ad_", spy, Catalog("AD-", {}))
+    )
+    late = NOW - timedelta(minutes=121)
+    press = InboundMessage(
+        channel="telegram",
+        external_id="fd-late",
+        profile_id=PERSON,
+        sender_role="owner",
+        button_id="ad_people",
+        received_at=NOW,
+    )
+    async with db_pool.connection() as conn:
+        await store.set_focus(conn, PERSON, "admin", "person", {"person": "x"}, late)
+        await conn.commit()
+        assert await door(conn, press)
+        focus = await store.get_focus(conn, PERSON)
+
+    assert spy.seen == [None]
+    assert focus is not None
+    assert focus.last_activity_at == late

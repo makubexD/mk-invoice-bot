@@ -97,6 +97,15 @@ def test_photo_with_focus_closes_it() -> None:
     ("focus", "expected"),
     [(_focus(5), PassAndCloseFocus()), (None, Pass())],
 )
+def test_photo_captioned_with_a_command_goes_to_capture(focus: Focus | None, expected: Decision) -> None:
+    """R-K6, R-K8: a file is capture's even when its caption starts with a module command."""
+    assert _decide(_msg("/admin", photo=True), focus) == expected
+
+
+@pytest.mark.parametrize(
+    ("focus", "expected"),
+    [(_focus(5), PassAndCloseFocus()), (None, Pass())],
+)
 def test_bot_command(focus: Focus | None, expected: Decision) -> None:
     """R-K8: a bot command passes, closing the focus only when one is open."""
     assert _decide(_msg("/Pendientes@MyBot"), focus) == expected

@@ -6,7 +6,6 @@ from invoicebot.channels.base import SenderRole
 from invoicebot.channels.profiles import sender_role
 from invoicebot.kernel.registry import AREAS
 
-_ADMIN_AREA = "admin"
 _ALWAYS_ALL_AREAS: frozenset[SenderRole] = frozenset({"owner", "admin"})
 
 
@@ -18,8 +17,8 @@ def areas_for(role: SenderRole, granted: frozenset[str]) -> frozenset[str]:
 
 
 def may_revoke(target_role: SenderRole, area: str) -> bool:
-    """False only for taking ``admin`` from the owner or a config admin, so nobody is locked out."""
-    return not (area == _ADMIN_AREA and target_role in _ALWAYS_ALL_AREAS)
+    """False when the role alone holds ``area``: the owner and config admins keep every area (R-K11)."""
+    return area not in areas_for(target_role, frozenset())
 
 
 @dataclass(frozen=True)
