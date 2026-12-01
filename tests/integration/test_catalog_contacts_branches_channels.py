@@ -23,7 +23,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api, parties
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import SunatUnavailable
+from invoicebot.sunat.port import Establishment, SunatUnavailable, Taxpayer
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -182,3 +182,20 @@ async def test_branch_is_saved_when_sunat_is_down(chat: CatalogChat, db_pool: Po
     assert _rules(saved) == ["CA-142", "CA-143", "CA-137"]
     [branch] = await _branches(db_pool, party_id)
     assert branch.anexo_code is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_anexo_code_that_is_not_digits_is_left_out(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C9: an establishment whose code can't go into a button is skipped, not an error."""
+    codes = ("A-1", "0002")
+    places = tuple(Establishment(code, "sucursal", f"AV. {code}", None) for code in codes)
+    company = Taxpayer(COMPANY_RUC, "EMPRESA EJEMPLO", "ACTIVO", "HABIDO", "AV. 1", places, "fake", NOW)
+    deps = ModuleDeps(sunat=FakeSunat({COMPANY_RUC: company}, {}), company_ruc=COMPANY_RUC)
+    chat = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+    await _to_services(chat, await _supplier(db_pool))
+
+    [asked] = await chat.press("cat_brsvc_done")
+
+    assert [b.id for b in asked.buttons] == ["cat_branexo_0002", "cat_branexo_none"]

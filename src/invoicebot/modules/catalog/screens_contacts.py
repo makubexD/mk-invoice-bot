@@ -263,7 +263,9 @@ async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str,
         await show(ctx, "CA-142", record=party.short_name)
         await _save_branch(ctx, party, draft, anexo=None)
         return
-    offered = company.establishments[:_ANEXO_ROWS]
+    # The code goes into a button id, so one that isn't digits (SUNAT's data) is left out.
+    usable = [e for e in company.establishments if e.codigo.isascii() and e.codigo.isdigit()]
+    offered = usable[:_ANEXO_ROWS]
     if not offered:
         await _save_branch(ctx, party, draft, anexo=None)
         return

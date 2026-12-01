@@ -371,7 +371,7 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
     for place, person in enumerate(shown):
         marked = person.profile_id in draft["marked"]
         title = texts_es.MARKED.format(name=person.display_name) if marked else person.display_name
-        rows.append(button(ids.button_id("cusrep", "toggle", place), title))
+        rows.append(button(ids.button_id("cusrep", f"toggle{page}", place), title))
     if len(people) > _PEOPLE_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _PEOPLE_ROWS >= len(people) else page + 1
@@ -397,7 +397,7 @@ async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     page = draft["page"]
     if action == "page" and number.isdecimal():
         page = int(number)
-    elif action == "toggle" and number.isdecimal() and int(number) < len(draft["shown"]):
+    elif action == f"toggle{page}" and number.isdecimal() and int(number) < len(draft["shown"]):
         draft = {**draft, "marked": sorted(set(draft["marked"]) ^ {draft["shown"][int(number)]})}
     await _show_people(ctx, party_id, draft, page=page)
 

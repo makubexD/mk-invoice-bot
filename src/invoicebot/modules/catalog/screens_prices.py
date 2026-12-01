@@ -34,16 +34,22 @@ _FOUND_ROWS: Final = 8
 #: With "Más" and "Volver" a page of prices to correct fills the list's 10 rows.
 _FIX_ROWS: Final = 8
 _SEARCH_MIN: Final = 2
+_SUPPLIER_STEPS: Final = ("price_supplier", "price_supplier_search")
 _SUPPLIER_HITS: Final[tuple[catalog_search.HitKind, ...]] = ("supplier",)
 _CURRENCY_MARKS: Final = re.compile(r"S/|US\$|€|\s", re.IGNORECASE)
+_THOUSANDS_COMMA: Final = re.compile(r",[0-9]{3}$")
 # Below 10^8 with at most 4 decimals, as the amount column holds it.
 _AMOUNT: Final = re.compile(r"[0-9]{1,8}(\.[0-9]{1,4})?")
 
 
 def parse_amount(text: str) -> Decimal | None:
-    """Return the price typed, a comma read as the decimal point, or None when it is not one."""
-    bare = _CURRENCY_MARKS.sub("", text).replace(",", ".")
-    if not _AMOUNT.fullmatch(bare):
+    """Return the price typed, a comma read as the decimal point, or None when it is not one.
+
+    A comma before exactly three digits is None too: "2,500" may mean 2500 or 2.5.
+    """
+    marked = _CURRENCY_MARKS.sub("", text)
+    bare = marked.replace(",", ".")
+    if _THOUSANDS_COMMA.search(marked) or not _AMOUNT.fullmatch(bare):
         return None
     amount = Decimal(bare)
     return amount if amount > 0 else None
@@ -152,7 +158,8 @@ async def _show_suppliers(
     offered: Sequence[tuple[int, str]],
     extra: Sequence[Any],
 ) -> None:
-    rows = [button(ids.button_id("pricesup", record=party_id), name) for party_id, name in offered]
+    # The product is in the id: prices are only added, so an old row must not price another one.
+    rows = [button(ids.button_id("pricesup", str(product.id), party_id), name) for party_id, name in offered]
     # A name a row had to cut is written out in the message.
     cut = [clip(name) for _, name in offered if row_title(name) != name]
     lines = "".join(f"\n{line}" for line in cut)
@@ -195,9 +202,11 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
 
 @screen("pricesup")
 async def _picked_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked_for, _, number = arg.partition("_")
     product = await _product(ctx, _record(ctx))
-    supplier = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
-    if product is None or supplier is None:
+    supplier = await supplier_of(ctx, int(number) if number.isdecimal() else None)
+    asking = ctx.focus is not None and ctx.focus.step in _SUPPLIER_STEPS
+    if product is None or supplier is None or not asking or asked_for != str(product.id):
         await ctx.open("products", msg)
         return
     await _ask_amount(ctx, product, supplier)

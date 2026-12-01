@@ -10,6 +10,7 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Final
 
+import yaml
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
@@ -105,6 +106,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     except OSError as err:
         # The ERP wiring turns the modules off on a ValueError; anything else would stop the app.
         raise ValueError(f"catalog dictionary: {err}") from err
+    except yaml.YAMLError as err:
+        # Without the parser's message, which quotes the file.
+        raise ValueError("catalog dictionary: not valid YAML") from err
     return Module(
         name=NAME,
         area=_AREA,

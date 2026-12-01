@@ -272,6 +272,16 @@ async def test_missing_dictionary_is_a_value_error() -> None:
         api.build(erp, Roles(None, frozenset()), _deps())
 
 
+async def test_dictionary_that_is_not_yaml_is_a_value_error(tmp_path: Path) -> None:
+    """R-K17: a broken dictionary file turns the modules off, not the app."""
+    broken = tmp_path / "dictionary.yaml"
+    broken.write_text("units: [", encoding="utf-8")
+    erp = ErpConfig(enabled=("catalog",), modules={"catalog": {"dictionary": str(broken)}})
+
+    with pytest.raises(ValueError, match="not valid YAML"):
+        api.build(erp, Roles(None, frozenset()), _deps())
+
+
 async def test_bad_settings_leave_erp_off(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

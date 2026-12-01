@@ -112,7 +112,7 @@ async def _stored(pool: Pool, product_id: int) -> list[prices.Price]:
 async def _up_to_amount(chat: CatalogChat, seeded: Seeded) -> Replies:
     await chat.press(f"cat_prices_{seeded.product}")
     await chat.press(f"cat_pricenew_{seeded.product}")
-    return await chat.press(f"cat_pricesup_{seeded.dulces}")
+    return await chat.press(f"cat_pricesup_{seeded.product}_{seeded.dulces}")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -142,7 +142,7 @@ async def test_typed_price_is_added_for_a_picked_supplier(
     """R-C17: a typed price, comma or point, is stored without IGV in the supplier's currency."""
     await chat.press(f"cat_prices_{seeded.product}")
     [offered] = await chat.press(f"cat_pricenew_{seeded.product}")
-    [asked] = await chat.press(f"cat_pricesup_{seeded.dulces}")
+    [asked] = await chat.press(f"cat_pricesup_{seeded.product}_{seeded.dulces}")
 
     chat.at(SENT_AT)
     saved, shown = await chat.send("119,90")
@@ -168,10 +168,11 @@ async def test_text_that_is_no_price_is_asked_again(chat: CatalogChat, db_pool: 
     await _up_to_amount(chat, seeded)
 
     refused = [
-        await chat.send(text) for text in ("abc", "0", "-5", "1e3", "100000000", "1.23456", "1,234.50")
+        await chat.send(text)
+        for text in ("abc", "0", "-5", "1e3", "100000000", "1.23456", "1,234.50", "2,500")
     ]
 
-    assert [[sent.rule_id for sent in replies] for replies in refused] == [["CA-185"]] * 7
+    assert [[sent.rule_id for sent in replies] for replies in refused] == [["CA-185"]] * 8
     assert "Escribe solo el precio, por ejemplo 119.90." in refused[0][0].text
     assert await _stored(db_pool, seeded.product) == []
 
@@ -196,7 +197,7 @@ async def test_other_supplier_is_found_by_name(chat: CatalogChat, seeded: Seeded
     [ask] = await chat.press("cat_pricesearch")
 
     [found] = await chat.send("panificadora")
-    [amount] = await chat.press(f"cat_pricesup_{seeded.panificadora}")
+    [amount] = await chat.press(f"cat_pricesup_{seeded.product}_{seeded.panificadora}")
 
     assert "Escribe parte del nombre del proveedor." in ask.text
     assert [b.title for b in found.buttons] == ["Panificadora Ejemplo", "Volver"]
@@ -284,3 +285,13 @@ async def test_prices_stay_append_only(
     async with db_pool.connection() as conn:
         with pytest.raises(psycopg.errors.InsufficientPrivilege, match="append-only"):
             await conn.execute("UPDATE catalog_prices SET amount = 1")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_another_products_supplier_row_asks_no_price(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-C17: a supplier row offered for another product does not open this one's price question."""
+    await chat.press(f"cat_pricenew_{seeded.product}")
+
+    replies = await chat.press(f"cat_pricesup_{seeded.product + 1000}_{seeded.dulces}")
+
+    assert "CA-184" not in [sent.rule_id for sent in replies]

@@ -67,7 +67,7 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
 
 @screen("prodsearched")
 async def _take_searched(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
-    draft = _draft(ctx, "searched")
+    draft = _draft_at(ctx, "prod_name", "searched")
     if draft is None:
         await ctx.open("products", msg)
         return
@@ -120,7 +120,7 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
 
 @screen("prodcat")
 async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    draft = _draft(ctx, "name")
+    draft = _draft_at(ctx, "prod_category", "name")
     if draft is None or ctx.focus is None:
         await ctx.open("products", msg)
         return
@@ -151,7 +151,7 @@ async def _ask_purchase_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None
 
 @screen("prodbuy")
 async def _purchase_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    draft = _draft(ctx, "category_id")
+    draft = _draft_at(ctx, "prod_buy", "category_id")
     if draft is None:
         await ctx.open("products", msg)
         return
@@ -178,7 +178,7 @@ async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
 
 @screen("prodexport")
 async def _export_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    draft = _draft(ctx, "purchase_unit")
+    draft = _draft_at(ctx, "prod_export", "purchase_unit")
     if draft is None:
         await ctx.open("products", msg)
     elif arg == "same":
@@ -587,6 +587,13 @@ async def _name_of(ctx: CatalogContext, product_id: int) -> str:
 
 def _matching(ctx: CatalogContext) -> adding.Matching:
     return adding.Matching(ctx.catalog.settings, ctx.catalog.dictionary)
+
+
+def _draft_at(ctx: CatalogContext, focus_step: str, key: str) -> dict[str, Any] | None:
+    """Return the draft only at ``focus_step``: an old button from another question changes nothing."""
+    if ctx.focus is None or ctx.focus.step != focus_step:
+        return None
+    return _draft(ctx, key)
 
 
 def _draft(ctx: CatalogContext, key: str | None = None) -> dict[str, Any] | None:

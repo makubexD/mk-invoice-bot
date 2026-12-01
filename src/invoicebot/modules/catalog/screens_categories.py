@@ -31,6 +31,12 @@ async def _categories(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> N
     await _show_categories(ctx)
 
 
+@screen("category")
+async def _category_hit(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+    """Open the categories screen from a search hit."""
+    await _categories(ctx, msg, "")
+
+
 async def _show_categories(ctx: CatalogContext) -> None:
     """Show every group with its categories, and what can be done with them."""
     rows = [
@@ -82,8 +88,12 @@ async def _ask_group(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Ask the group of a new category, or where a chosen one moves to."""
     focus_step = "cat_group" if draft["action"] == "new" else "cat_move"
     await ctx.set_focus(focus_step, focus_state(_SCREEN, draft=draft))
-    groups = await parties.groups(ctx.conn)
-    rows = [button(ids.button_id("catgroup", record=group.id), group.name) for group in groups[:_GROUP_ROWS]]
+    groups = await parties.groups(ctx.conn, "catalog")
+    # The action is in the id, so an old list can't act for the one on screen.
+    rows = [
+        button(ids.button_id("catgroup", draft["action"], group.id), group.name)
+        for group in groups[:_GROUP_ROWS]
+    ]
     await _show(ctx, "CA-191", rows)
 
 
@@ -94,8 +104,10 @@ async def _group_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> N
     if draft is None:
         await _show_categories(ctx)
         return
-    chosen = next((group for group in await parties.groups(ctx.conn) if str(group.id) == arg), None)
-    if chosen is None:
+    action, _, number = arg.rpartition("_")
+    available = await parties.groups(ctx.conn, "catalog")
+    chosen = next((group for group in available if str(group.id) == number), None)
+    if chosen is None or action != draft["action"]:
         await _ask_group(ctx, draft)
         return
     if draft["action"] == "new":
@@ -170,7 +182,10 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
         page = 0
     await ctx.set_focus("cat_pick", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
-    rows = [button(ids.button_id("catpick", record=category.id), category.name) for category in shown]
+    # As in _ask_group: without the action, an old "rename" row would hide while hiding is asked.
+    rows = [
+        button(ids.button_id("catpick", draft["action"], category.id), category.name) for category in shown
+    ]
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
         rows.append(button(ids.button_id("catpick", "page", page + 1), texts_es.MORE))
@@ -190,7 +205,7 @@ async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -
         await _ask_which(ctx, draft, page=int(number))
         return
     chosen = next((category for category in await _all_categories(ctx) if str(category.id) == number), None)
-    if chosen is None:
+    if chosen is None or action != draft["action"]:
         await _ask_which(ctx, draft, page=ctx.focus.state["page"])
         return
     draft = {**draft, "category_id": chosen.id, "name": chosen.name}
@@ -259,9 +274,8 @@ async def _show(ctx: CatalogContext, text_id: str, rows: Sequence[Button] = (), 
 
 
 async def _all_categories(ctx: CatalogContext) -> list[parties.Category]:
-    """Return the visible categories of both purposes, the catalog's first."""
-    catalog = await parties.categories(ctx.conn)
-    return [*catalog, *await parties.categories(ctx.conn, purpose="expenses")]
+    """Return the categories the catalog manages: the visible ones of its own groups (R-C11)."""
+    return await parties.categories(ctx.conn)
 
 
 def _draft(ctx: CatalogContext, *steps: str) -> dict[str, Any] | None:

@@ -290,3 +290,21 @@ async def test_known_name_shows_that_products_card(chat: CatalogChat, seeded: Se
     assert said.rule_id == "CA-162"
     assert card.rule_id == "CA-170"
     assert f"Admin · {KEPT}" in card.text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_unit_button_changes_no_units(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C12: a unit button pressed on the category question starts no units edit."""
+    before = await _product(db_pool, seeded.kept)
+    await chat.press(f"cat_prodcategory_{seeded.kept}")
+
+    await chat.press("cat_prodbuy_paquete")
+    await chat.press("cat_prodexport_same")
+
+    after = await _product(db_pool, seeded.kept)
+    assert (after.purchase_unit, after.export_unit, after.factor) == (
+        before.purchase_unit,
+        before.export_unit,
+        before.factor,
+    )
+    assert await _audit_actions(db_pool, "product_edited") == 0

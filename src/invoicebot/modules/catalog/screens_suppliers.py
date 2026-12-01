@@ -180,7 +180,9 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Show what SUNAT says and ask the short name, suggesting one (R-C6)."""
     await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
     suggestion = suggest_short_name(draft["legal_name"])
-    rows = [button(ids.button_id("supname"), suggestion)] if suggestion else []
+    # The RUC is in the id, so an old suggestion can't name another company.
+    taking = ids.button_id("supname", record=int(draft["ruc"]))
+    rows = [button(taking, suggestion)] if suggestion else []
     rows.append(button(ids.button_id("supother"), texts_es.TYPE_ANOTHER))
     await show(
         ctx,
@@ -194,9 +196,9 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
 
 
 @screen("supname")
-async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "legal_name")
-    if draft is None:
+    if draft is None or arg != draft["ruc"]:
         await ctx.open("suppliers", msg)
         return
     await _choose_categories(ctx, {**draft, "short_name": suggest_short_name(draft["legal_name"])})
@@ -266,7 +268,7 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     available = await parties.categories(ctx.conn)
     page = ctx.focus.state["page"]
     if action == "done":
-        await _finish(ctx, draft, available, page=page)
+        await _finish(ctx, msg, draft, available, page=page)
         return
     if action == "page" and number.isdecimal():
         page = int(number)
@@ -281,7 +283,12 @@ async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: 
 
 
 async def _finish(
-    ctx: CatalogContext, draft: dict[str, Any], available: Sequence[parties.Category], *, page: int
+    ctx: CatalogContext,
+    msg: InboundMessage,
+    draft: dict[str, Any],
+    available: Sequence[parties.Category],
+    *,
+    page: int,
 ) -> None:
     # A category hidden since it was marked is left out.
     chosen = [category for category in available if category.id in draft["categories"]]
@@ -294,8 +301,8 @@ async def _finish(
     existing = await parties.party_by_ruc(ctx.conn, draft["ruc"])
     if existing is not None:
         # Added from another chat while this one was choosing.
-        await show(ctx, "CA-006", short_name=existing.short_name, since=_since(ctx, existing))
         await ctx.set_focus("suppliers", focus_state("suppliers"))
+        await _already_there(ctx, msg, existing)
         return
     await _save(ctx, draft, chosen)
 

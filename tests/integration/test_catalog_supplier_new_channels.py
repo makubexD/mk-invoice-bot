@@ -100,7 +100,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
     assert [b.title for b in facts[0].buttons] == ["Cajas Ejemplo", "Escribir otro"]
     # Close to the real clock: the focus times out on the gap between two messages.
     when = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
-    await chat.press("cat_supname")
+    await chat.press("cat_supname_20000000001")
     await chat.press(f"cat_supcat_toggle_{category}")
     chat.at(when)
     saved = await chat.press("cat_supcat_done")
@@ -177,7 +177,7 @@ async def test_padron_answer_is_saved_unverified(chat: CatalogChat, db_pool: Poo
 
     assert "PALLETS EJEMPLO E.I.R.L." in facts[0].text
     assert "dirección pendiente" in facts[0].text
-    saved = await _mark_and_finish(chat, await chat.press("cat_supname"), category)
+    saved = await _mark_and_finish(chat, await chat.press("cat_supname_20000000028"), category)
     assert "Falta: verificación en SUNAT, correo de cotizaciones, contactos." in saved[0].text
     party = await _stored(db_pool, "20000000028")
     assert party is not None
@@ -252,7 +252,7 @@ async def test_flagged_supplier_kept_is_marked(chat: CatalogChat, db_pool: Pool)
     assert [b.title for b in warned[0].buttons] == ["Guardar igual", "No guardar"]
     facts = await chat.press("cat_supkeep")
     assert _rules(facts) == ["CA-010"]
-    saved = await _mark_and_finish(chat, await chat.press("cat_supname"), category)
+    saved = await _mark_and_finish(chat, await chat.press("cat_supname_20000000044"), category)
     assert _rules(saved) == ["CA-011", "CA-116"]
     assert saved[1].text.endswith("Guardado con la marca ⚠ no habido. Se verá al pedirle cotización.")
 
@@ -308,7 +308,7 @@ async def test_finishing_without_a_category_asks_for_one(chat: CatalogChat, db_p
     """R-C8: a supplier needs at least one category."""
     await _category(db_pool)
     await _start(chat, "20000000001")
-    await chat.press("cat_supname")
+    await chat.press("cat_supname_20000000001")
 
     replies = await chat.press("cat_supcat_done")
 
@@ -322,7 +322,7 @@ async def test_without_any_category_nothing_is_saved(chat: CatalogChat, db_pool:
     """R-C8: with no category in the catalog the admin is sent to create one."""
     await _start(chat, "20000000001")
 
-    assert _rules(await chat.press("cat_supname")) == ["CA-115"]
+    assert _rules(await chat.press("cat_supname_20000000001")) == ["CA-115"]
     assert await _stored(db_pool, "20000000001") is None
 
 
@@ -349,3 +349,17 @@ async def test_typed_short_name_is_checked(chat: CatalogChat, db_pool: Pool) -> 
 async def test_suggested_short_name(legal_name: str, short: str) -> None:
     """R-C8: the suggestion drops the legal form and fits a button."""
     assert suggest_short_name(legal_name) == short
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_suggestion_names_no_other_company(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C6: the suggested name of one RUC is not taken once another RUC is on screen."""
+    await _category(db_pool)
+    async with db_pool.connection() as conn:
+        await add_padron(conn, "20000000028", "PALLETS EJEMPLO E.I.R.L.", "ACTIVO", "HABIDO")
+    await _start(chat, "20000000001")
+    await _start(chat, "20000000028")
+
+    replies = await chat.press("cat_supname_20000000001")
+
+    assert "CA-113" not in _rules(replies)

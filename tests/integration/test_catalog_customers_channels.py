@@ -100,7 +100,7 @@ async def test_email_and_representative_show_on_the_card(chat: CatalogChat, db_p
     [people] = await chat.press(f"cat_cusreps_{customer.id}")
     place = [b.title for b in people.buttons].index(DB_PERSON_NAME)
 
-    [marked] = await chat.press(f"cat_cusrep_toggle_{place}")
+    [marked] = await chat.press(f"cat_cusrep_toggle0_{place}")
     saved = await chat.press("cat_cusrep_done")
 
     assert _rules(refused) == ["CA-123"]

@@ -61,14 +61,14 @@ def _rules(replies: Replies) -> list[str | None]:
 
 async def _new_category(chat: CatalogChat, group_id: int, name: str) -> Replies:
     await chat.press("cat_catnew")
-    await chat.press(f"cat_catgroup_{group_id}")
+    await chat.press(f"cat_catgroup_new_{group_id}")
     return await chat.send(name)
 
 
 async def _pick(chat: CatalogChat, action: str, category_id: int) -> Replies:
     [which] = await chat.press(f"cat_catact_{action}")
     assert which.rule_id == "CA-194"
-    return await chat.press(f"cat_catpick_{category_id}")
+    return await chat.press(f"cat_catpick_{action}_{category_id}")
 
 
 async def _category_id(pool: Pool, name: str) -> int:
@@ -115,14 +115,14 @@ async def test_categories_are_listed_by_group(chat: CatalogChat, seeded: dict[st
 async def test_a_new_category_is_added_once(chat: CatalogChat, seeded: dict[str, int]) -> None:
     """R-C11: a category is added to a chosen group, and a name the group has is refused."""
     [asked] = await chat.press("cat_catnew")
-    [name] = await chat.press(f"cat_catgroup_{seeded[FOOD]}")
+    [name] = await chat.press(f"cat_catgroup_new_{seeded[FOOD]}")
     added, listed = await chat.send("Snacks")
     again = await _new_category(chat, seeded[FOOD], "Snacks")
     # The refusal keeps the question open: another name is taken straight away.
     other = await chat.send("Galletas")
 
     assert asked.rule_id == "CA-191"
-    assert [b.id for b in asked.buttons] == [f"cat_catgroup_{seeded[g]}" for g in (FOOD, PACKING)]
+    assert [b.id for b in asked.buttons] == [f"cat_catgroup_new_{seeded[g]}" for g in (FOOD, PACKING)]
     assert name.rule_id == "CA-131"
     assert added.rule_id == "CA-192"
     assert f"Snacks creada en {FOOD}." in added.text
@@ -143,7 +143,7 @@ async def test_a_category_is_renamed_moved_and_hidden(
     [ask_name] = await _pick(chat, "rename", snacks)
     renamed, after_rename = await chat.send("Piqueos")
     [ask_group] = await _pick(chat, "move", snacks)
-    moved, after_move = await chat.press(f"cat_catgroup_{seeded[PACKING]}")
+    moved, after_move = await chat.press(f"cat_catgroup_move_{seeded[PACKING]}")
     hidden, after_hide = await _pick(chat, "hide", snacks)
     toggles = await _supplier_toggles(chat)
 
@@ -167,7 +167,7 @@ async def test_a_taken_name_is_refused_on_rename_and_move(
     await _pick(chat, "rename", seeded["Panetones y dulces"])
     renaming = await chat.send("Bebidas")
     await _pick(chat, "move", seeded["Bebidas"])
-    moving = await chat.press(f"cat_catgroup_{seeded[PACKING]}")
+    moving = await chat.press(f"cat_catgroup_move_{seeded[PACKING]}")
     [listed] = await chat.press("cat_categories")
 
     assert _rules(renaming) == ["CA-193"]
@@ -191,8 +191,34 @@ async def test_an_expenses_group_is_not_offered_to_suppliers(
         await parties.add_category(conn, row[0], "Útiles", actor=OWNER, now=NOW)
 
     [listed] = await chat.press("cat_categories")
+    [groups] = await chat.press("cat_catnew")
+    [which] = await chat.press("cat_catact_hide")
     toggles = await _supplier_toggles(chat)
 
     assert f"{EXPENSES} (solo Gastos): Útiles" in listed.text
+    assert [b.title for b in groups.buttons] == [FOOD, PACKING]
+    assert "Útiles" not in [b.title for b in which.buttons]
     assert "Útiles" not in toggles
     assert "Embalaje" in toggles
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_rename_row_hides_nothing(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11: a row of the rename list does nothing once hiding is being asked."""
+    await chat.press("cat_catact_rename")
+    await chat.press("cat_catact_hide")
+
+    replies = await chat.press(f"cat_catpick_rename_{seeded['Embalaje']}")
+
+    assert _rules(replies) == ["CA-194"]
+    assert await _category_id(db_pool, "Embalaje") == seeded["Embalaje"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_search_hit_opens_the_categories(chat: CatalogChat, seeded: dict[str, int]) -> None:
+    """R-C4: a category found by searching opens the categories screen."""
+    replies = await chat.press(f"cat_category_{seeded['Embalaje']}")
+
+    assert _rules(replies) == ["CA-190"]
