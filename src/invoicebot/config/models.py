@@ -252,6 +252,12 @@ class Sunat(BaseModel):
     validez_api: ValidezApi
     sol: Sol
     padron: Padron
+    # Which SunatPort implementation the ERP uses (R-S4).
+    port: Literal["fake", "mk_sunat"] = "fake"
+    # The fake's YAML file; None means an empty fake.
+    fake_data: Path | None = None
+    # Per-call timeout for the SUNAT port, in seconds.
+    timeout_seconds: int = Field(20, gt=0, le=120)
 
 
 class Ocr(BaseModel):

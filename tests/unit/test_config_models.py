@@ -420,6 +420,45 @@ def test_example_config_has_pdf_and_validez_settings() -> None:
     assert cfg.sunat.validez_api.timeout_s == 10
 
 
+def test_example_config_has_sunat_port_defaults() -> None:
+    """R-S4: the example config picks the fake SUNAT port, no fake file and a 20 s timeout."""
+    cfg = load_config(EXAMPLE)
+
+    assert cfg.sunat.port == "fake"
+    assert cfg.sunat.fake_data is None
+    assert cfg.sunat.timeout_seconds == 20
+
+
+def test_sunat_port_mk_sunat_loads(tmp_path: Path) -> None:
+    """R-S4: sunat.port accepts mk_sunat."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"]["port"] = "mk_sunat"
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    assert load_config(path).sunat.port == "mk_sunat"
+
+
+def test_sunat_port_unknown_fails(tmp_path: Path) -> None:
+    """R-S4: sunat.port is fake or mk_sunat, so any other value fails at load."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"]["port"] = "perunio"
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    with pytest.raises(ValidationError, match=r"sunat\.port"):
+        load_config(path)
+
+
+@pytest.mark.parametrize("bad", [0, 121])
+def test_sunat_timeout_seconds_out_of_range_fails(tmp_path: Path, bad: int) -> None:
+    """R-S4: sunat.timeout_seconds is 1 to 120, so 0 and 121 fail at load."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"]["timeout_seconds"] = bad
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    with pytest.raises(ValidationError, match=r"sunat\.timeout_seconds"):
+        load_config(path)
+
+
 def test_zero_max_pdf_pages_fails(tmp_path: Path) -> None:
     """R-2.15: limits.media.max_pdf_pages is a positive page bound, so 0 fails at load."""
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
