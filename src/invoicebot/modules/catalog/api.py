@@ -10,19 +10,53 @@ from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Final
 
+import yaml
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.catalog import doubts, parties, prices, products
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import AREA_TITLES, Module
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.catalog import adding, ids, parties, prices, products
+from invoicebot.modules.catalog import (
+    screens_categories as _screens_categories,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_contacts as _screens_contacts,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_customers as _screens_customers,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_doubts as _screens_doubts,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_hidden as _screens_hidden,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
+from invoicebot.modules.catalog import (
+    screens_prices as _screens_prices,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_products as _screens_products,  # noqa: F401  registers its screens
+)
+from invoicebot.modules.catalog import (
+    screens_suppliers as _screens_suppliers,  # noqa: F401  registers its screens
+)
 from invoicebot.modules.catalog import search as catalog_search
-from invoicebot.modules.catalog.match import Match, match
-from invoicebot.modules.catalog.normalize import Dictionary, normalize
+from invoicebot.modules.catalog.adding import Matching, ProductRequest
+from invoicebot.modules.catalog.handler import CatalogHandler
+from invoicebot.modules.catalog.match import Match
+from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
-from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
+from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.modules.catalog.suppliers import recheck_task
+from invoicebot.modules.catalog.texts_es import CATALOG, TITLE
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -33,6 +67,7 @@ __all__ = [
     "PriceRequest",
     "ProductRequest",
     "add_price",
+    "build",
     "create_product",
     "get_customer",
     "get_product",
@@ -43,8 +78,10 @@ __all__ = [
     "suppliers_for_product",
 ]
 
-OPEN_BUTTON_ID: Final = "cat_open"
-_OPEN_BUTTON_TITLE: Final = "Catálogo"
+NAME: Final = "catalog"
+#: The catalog has no command of its own: it is a screen of the admin area (R-C3).
+_AREA: Final = "admin"
+OPEN_BUTTON_ID: Final = ids.OPEN
 
 # The right it takes to find each kind of record.
 _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
@@ -53,6 +90,35 @@ _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
     ("product", "view_products"),
     ("category", "view_products"),
 )
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """Return the catalog module (R-C1).
+
+    Raises:
+        ValueError: no deps, a bad ``modules.catalog`` section, or a dictionary that cannot be read.
+    """
+    if deps is None:
+        raise ValueError("catalog needs the SUNAT port")
+    settings = CatalogSettings.from_erp(erp)
+    try:
+        dictionary = load_dictionary(settings.dictionary)
+    except OSError as err:
+        # The ERP wiring turns the modules off on a ValueError; anything else would stop the app.
+        raise ValueError(f"catalog dictionary: {err}") from err
+    except yaml.YAMLError as err:
+        # Without the parser's message, which quotes the file.
+        raise ValueError("catalog dictionary: not valid YAML") from err
+    return Module(
+        name=NAME,
+        area=_AREA,
+        title=AREA_TITLES[_AREA],
+        commands=(),
+        button_prefix=ids.PREFIX,
+        handle=CatalogHandler(deps, settings, dictionary, roles),
+        catalog=CATALOG,
+        daily=(recheck_task(deps.sunat, settings),),
+    )
 
 
 @dataclass(frozen=True)
@@ -67,27 +133,6 @@ class PriceLine:
     priced_on: date
     source: str
     source_ref: str | None
-
-
-@dataclass(frozen=True)
-class ProductRequest:
-    """A described product to find or add; ``source`` and ``party_id`` go to its alias."""
-
-    name: str
-    category_id: int
-    purchase_unit: str | None
-    export_unit: str | None
-    factor: int
-    source: str
-    party_id: int | None
-
-
-@dataclass(frozen=True)
-class Matching:
-    """What the matcher needs besides the products."""
-
-    settings: CatalogSettings
-    dictionary: Dictionary
 
 
 @dataclass(frozen=True)
@@ -223,26 +268,7 @@ async def create_product(
     require(areas, "add_product")
     if request.party_id is not None:
         await _require_supplier(conn, request.party_id)
-    key = normalize(request.name, matching.dictionary)
-    found = match(key, await products.candidates(conn, matching.dictionary), matching.settings)
-    if found.product_id is None:
-        new_product = NewProduct(
-            name=request.name,
-            category_id=request.category_id,
-            purchase_unit=request.purchase_unit,
-            export_unit=request.export_unit,
-            factor=request.factor,
-            merge_key=key.key,
-            source=request.source,
-            party_id=request.party_id,
-        )
-        product = await products.add_product(conn, new_product, actor=actor, now=now)
-        await doubts.add_doubts(conn, product.id, found.doubts)
-        return product, found
-    if found.kind == "alias":
-        alias = NewAlias(request.name, key.key, request.source, request.party_id)
-        await products.add_alias(conn, found.product_id, alias, actor=actor, now=now)
-    return await _stored_product(conn, found.product_id), found
+    return await adding.create(conn, request, matching, actor=actor, now=now)
 
 
 async def add_price(
@@ -285,7 +311,7 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     """Return the button that opens the catalog screens, which are the admin's (E-D023)."""
     if "admin" not in areas:
         return None
-    return Button(id=OPEN_BUTTON_ID, title=_OPEN_BUTTON_TITLE)
+    return Button(id=OPEN_BUTTON_ID, title=TITLE)
 
 
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:

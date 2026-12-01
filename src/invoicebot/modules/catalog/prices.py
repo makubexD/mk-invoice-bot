@@ -72,6 +72,41 @@ class NewPrice:
     corrects_id: int | None = None
 
 
+@dataclass(frozen=True)
+class SupplierProduct:
+    """A product a supplier has a live price for, and the date of the newest one."""
+
+    product_id: int
+    name: str
+    priced_on: date
+
+
+# A price on a merged product counts for the product at the end of its merges (R-C16).
+_SELECT_SUPPLIER_PRODUCTS = sql.SQL(
+    "WITH RECURSIVE live AS ("
+    "SELECT p.product_id, p.priced_on FROM catalog_prices p WHERE p.party_id = %s "
+    "AND NOT EXISTS (SELECT 1 FROM catalog_prices c WHERE c.corrects_id = p.id)"
+    "), chain (start_id, id, merged_into) AS ("
+    "SELECT id, id, merged_into FROM catalog_products WHERE id IN (SELECT product_id FROM live) "
+    "UNION "
+    "SELECT c.start_id, n.id, n.merged_into FROM chain c JOIN catalog_products n ON n.id = c.merged_into"
+    ") "
+    "SELECT r.id AS product_id, r.name, max(live.priced_on) AS priced_on "
+    "FROM live "
+    "JOIN chain ON chain.start_id = live.product_id AND chain.merged_into IS NULL "
+    "JOIN catalog_products r ON r.id = chain.id "
+    "WHERE r.hidden_at IS NULL "
+    "GROUP BY r.id, r.name ORDER BY max(live.priced_on) DESC, r.id DESC"
+)
+
+
+async def supplier_products(conn: AsyncConnection[Any], party_id: int) -> list[SupplierProduct]:
+    """Return the visible products with an uncorrected price from the supplier, newest price first."""
+    async with conn.cursor(row_factory=class_row(SupplierProduct)) as cur:
+        await cur.execute(_SELECT_SUPPLIER_PRODUCTS, (party_id,))
+        return await cur.fetchall()
+
+
 async def add_price(conn: AsyncConnection[Any], price: NewPrice, *, actor: str, now: datetime) -> Price:
     """Add a price, or a correction of one (R-C17). The writes rely on the caller's transaction.
 

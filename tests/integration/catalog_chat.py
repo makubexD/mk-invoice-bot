@@ -1,0 +1,256 @@
+"""The chat harness of the catalog flow tests: one person on one channel, through the ERP front door.
+
+Real Bot API updates go through ``parse_update``, real Meta payloads through ``parse_webhook`` and
+intake through ``persist``; replies are the outbox rows each message queued. A test module imports
+the autouse ``clean_catalog_chat`` fixture together with :class:`CatalogChat`.
+"""
+
+from __future__ import annotations
+
+import itertools
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any, Literal
+from uuid import uuid4
+
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_db import COMPANY_RUC, clear_catalog
+from invoicebot.api.intake_route import IntakeDeps, persist
+from invoicebot.channels.base import Button, InboundMessage, OutboundMessage
+from invoicebot.channels.profiles import ProfileIndex
+from invoicebot.channels.telegram.parse import parse_update
+from invoicebot.channels.whatsapp.parse import parse_webhook
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config, MediaMaxBytes
+from invoicebot.kernel.store import db_now, grant
+from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
+from invoicebot.pipeline.handlers import MEGABYTE
+from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
+
+type Channel = Literal["telegram", "whatsapp"]
+
+CHANNELS: tuple[Channel, ...] = ("telegram", "whatsapp")
+OWNER = "o"
+OWNER_NAME = "Dueño"
+SENDER = "daniel"
+SENDER_NAME = "Daniel"
+#: A database person with no channel address, for the screens that list people.
+DB_PERSON = "marta"
+DB_PERSON_NAME = "Marta"
+
+_EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+_MAX_QUEUED = 10
+_MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
+_TIMEZONE = "America/Lima"
+_HASH_KEY = "synthetic-hash-key"
+#: A range of its own: messages are unique by update id, and other test modules count from 1.
+_NEXT_UPDATE_ID = itertools.count(700_000_000)
+#: Synthetic channel ids per profile: (WhatsApp number, Telegram user id).
+_CHANNEL_IDS = {OWNER: ("51900000000", 7), SENDER: ("51900000001", 8)}
+
+
+@dataclass(frozen=True)
+class Sent:
+    """One outbox row a message queued."""
+
+    text: str
+    buttons: tuple[Button, ...]
+    rule_id: str | None
+
+
+class Replies(list[Sent]):
+    """The rows one message queued, oldest first."""
+
+    def texts_with(self, rule_id: str) -> list[str]:
+        """Return the texts of the rows with ``rule_id``."""
+        return [sent.text for sent in self if sent.rule_id == rule_id]
+
+
+def _config() -> Config:
+    """Return the example config with the test company and ``o`` and ``daniel`` as its only profiles."""
+    cfg = load_config(_EXAMPLE_CONFIG)
+    owner = cfg.profiles["yo"].model_copy(
+        update={
+            "name": OWNER_NAME,
+            "whatsapp": _CHANNEL_IDS[OWNER][0],
+            "telegram_user_id": _CHANNEL_IDS[OWNER][1],
+        }
+    )
+    sender = cfg.profiles["asistente"].model_copy(
+        update={
+            "name": SENDER_NAME,
+            "whatsapp": _CHANNEL_IDS[SENDER][0],
+            "telegram_user_id": _CHANNEL_IDS[SENDER][1],
+        }
+    )
+    return cfg.model_copy(
+        update={
+            "owner": cfg.owner.model_copy(update={"ruc": COMPANY_RUC, "profile": OWNER}),
+            "profiles": {OWNER: owner, SENDER: sender},
+        }
+    )
+
+
+def _payload_whatsapp(sender: str, received_at: datetime, text: str, button_id: str | None) -> dict[str, Any]:
+    """Return a Meta webhook body carrying one text or button press."""
+    message: dict[str, Any] = {
+        "from": _CHANNEL_IDS[sender][0],
+        "id": f"wamid.{uuid4().hex}",
+        "timestamp": str(int(received_at.timestamp())),
+    }
+    if button_id is not None:
+        message.update(
+            type="interactive",
+            interactive={"type": "button_reply", "button_reply": {"id": button_id, "title": "x"}},
+        )
+    else:
+        message.update(type="text", text={"body": text})
+    value = {"messaging_product": "whatsapp", "messages": [message]}
+    return {
+        "object": "whatsapp_business_account",
+        "entry": [{"id": "WABA_ID", "changes": [{"field": "messages", "value": value}]}],
+    }
+
+
+def _payload_telegram(sender: str, received_at: datetime, text: str, button_id: str | None) -> dict[str, Any]:
+    """Return a Bot API update carrying one text or button press."""
+    update_id = next(_NEXT_UPDATE_ID)
+    user_id = _CHANNEL_IDS[sender][1]
+    chat = {"id": user_id, "type": "private"}
+    if button_id is not None:
+        callback = {
+            "id": f"cbq-{uuid4().hex}",
+            "from": {"id": user_id},
+            "data": button_id,
+            "message": {"message_id": update_id, "chat": chat},
+        }
+        return {"update_id": update_id, "callback_query": callback}
+    message = {
+        "message_id": update_id,
+        "from": {"id": user_id},
+        "chat": chat,
+        "date": int(received_at.timestamp()),
+        "text": text,
+    }
+    return {"update_id": update_id, "message": message}
+
+
+class CatalogChat:
+    """One person (``sender``: ``o`` or ``daniel``) chatting with the ERP modules on one channel.
+
+    The front door is built over ``factories``, all enabled in their order, on the first message.
+    """
+
+    def __init__(
+        self,
+        pool: AsyncConnectionPool[AsyncConnection[Any]],
+        tmp_path: Path,
+        channel: Channel,
+        *,
+        factories: Mapping[str, ModuleFactory],
+        deps: ModuleDeps | None,
+        sender: str,
+    ) -> None:
+        self._pool = pool
+        self._tmp_path = tmp_path
+        self._channel: Channel = channel
+        self._factories = factories
+        self._deps = deps
+        self._sender = sender
+        self._cfg = _config()
+        self._intake: IntakeDeps | None = None
+        self._next_at: datetime | None = None
+
+    def at(self, when: datetime) -> None:
+        """Set the time of the next payload only; WhatsApp and Telegram text keep whole seconds."""
+        self._next_at = when
+
+    async def send(self, text: str) -> Replies:
+        """Deliver one typed text and return the rows it queued."""
+        return await self._deliver(text, None)
+
+    async def press(self, button_id: str) -> Replies:
+        """Deliver one button press and return the rows it queued."""
+        return await self._deliver("", button_id)
+
+    async def _deliver(self, text: str, button_id: str | None) -> Replies:
+        if self._intake is None:
+            self._intake = await self._open()
+        message = self._inbound(text, button_id)
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+            row = await cur.fetchone()
+            assert row is not None
+            last_id = row[0]
+        await persist(self._intake, [message])
+        async with self._pool.connection() as conn:
+            cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last_id,))
+            queued = [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
+        return Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+
+    async def _open(self) -> IntakeDeps:
+        """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
+        enabled = ", ".join(self._factories)
+        (self._tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
+        erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, self._factories, deps=self._deps)
+        assert erp is not None
+        async with self._pool.connection() as conn:
+            now = await db_now(conn)
+            await grant(conn, SENDER, "compras", OWNER, now)
+            # A fixed id, which add_db_person cannot give; a second chat finds her already there.
+            await conn.execute(
+                "INSERT INTO k_people (profile_id, display_name, source, created_at) "
+                "VALUES (%s, %s, 'db', %s) ON CONFLICT (profile_id) DO NOTHING",
+                (DB_PERSON, DB_PERSON_NAME, now),
+            )
+        settings = IntakeSettings(
+            max_queued_per_sender=_MAX_QUEUED,
+            media_max_bytes=_MEDIA_MAX_BYTES,
+            timezone=_TIMEZONE,
+            roles=NO_ROLES,
+        )
+        return IntakeDeps(pool=self._pool, intake=settings, front_door=erp.front_door)
+
+    def _inbound(self, text: str, button_id: str | None) -> InboundMessage:
+        """Return the canonical message the channel parses from one text or press."""
+        received_at = self._next_at or datetime.now(UTC)
+        self._next_at = None
+        index = ProfileIndex.from_config(self._cfg)
+        if self._channel == "whatsapp":
+            parsed = parse_webhook(
+                _payload_whatsapp(self._sender, received_at, text, button_id),
+                index,
+                owner_profile=OWNER,
+                admin_profiles=frozenset(),
+                sender_hash_key=_HASH_KEY,
+            )
+        else:
+            parsed = parse_update(
+                _payload_telegram(self._sender, received_at, text, button_id),
+                index,
+                owner_profile=OWNER,
+                admin_profiles=frozenset(),
+                sender_hash_key=_HASH_KEY,
+                now=received_at,
+            )
+        assert len(parsed.messages) == 1
+        return parsed.messages[0]
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean_catalog_chat(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Give each test an empty catalog, no focus and clean kernel tables and outbox."""
+    async with db_pool.connection() as conn:
+        await clear_catalog(conn)
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+    yield
+    async with db_pool.connection() as conn:
+        # Leave no unsent reply or reply window behind for the tests of other modules.
+        await conn.execute("DELETE FROM outbox")
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = ANY(%s)", ([OWNER, SENDER],))

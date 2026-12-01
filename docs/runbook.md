@@ -531,6 +531,41 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
      that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
 
+### Catálogo (R-C1, R-C21, E-D025, E-D026)
+
+Suppliers, customers, categories, products and prices, under **Admin → Catálogo**.
+
+- **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
+  step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
+  `config/erp.example.yaml` shows them.
+- **RUC lookups use the fake** until `sunat.port: mk_sunat` works (E2a, §20); this build cannot start with it. With
+  `port: fake` and no `fake_data` (production allows none), the fake knows no taxpayer: every new valid RUC answers
+  CA-005 ("SUNAT no tiene el RUC"), so no supplier can be added by RUC yet. A development config can list test
+  taxpayers in `sunat.fake_data`.
+- **An outage doesn't block a supplier.** When SUNAT doesn't answer, the bot asks for a name and saves the supplier
+  as "sin verificar" (CA-007). Every day at `recheck_at` (default `07:00`, the owner's time zone) it asks again for
+  each one, and tells the owner about each one it verifies (CA-009). If SUNAT is still down or blocked, it stops and
+  retries the next day. For a RUC that SUNAT doesn't know, the log says `SUNAT does not know party ids`.
+- **Matcher settings (E-D025)** are under `modules.catalog` in `erp.yaml`: `alias_threshold` (0.9),
+  `doubt_threshold` (0.7) and `dictionary`. `dictionary: null` uses the built-in
+  `src/invoicebot/modules/catalog/dictionary.yaml`. For your own copy, put it beside `erp.yaml` and give the path
+  the app sees, `/app/runtime-config/<file>`. That path exists only in the container, so check with
+  `podman exec "$APP" python scripts/check_erp_config.py /app/runtime-config/erp.yaml`. Restart after a change: the
+  file is read at startup. The next match applies it to old aliases too, because it rebuilds each key from the
+  stored text.
+- **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
+  because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
+  runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in
+  step 4); `UPDATE`, `DELETE` and `TRUNCATE` must be absent:
+
+  ```sh
+  podman exec "$PG" psql -U invoicebot invoicebot \
+      -c "SELECT a.grantee::regrole, a.privilege_type FROM pg_class c, aclexplode(c.relacl) a
+          WHERE c.oid = 'catalog_prices'::regclass ORDER BY 1, 2"
+  ```
+
+- **First load.** Importing the existing catalog from the company Drive is a later phase (E3b).
+
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses

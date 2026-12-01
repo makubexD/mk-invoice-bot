@@ -1,0 +1,407 @@
+"""The customer screens: adding one, its card, emails and representatives (R-C10).
+
+The five facts are asked one at a time. While the focus has no ``record`` they build a new
+customer in the draft; with one, the answer is saved on that customer straight away.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.store import list_people
+from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.screens_suppliers import email_of
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
+
+# shortcut: only the first addresses are listed, so the message stays under 1024 characters.
+_LISTED: Final = 8
+#: With "Más" and "Listo" a page of people fills the list's 10 rows.
+_PEOPLE_ROWS: Final = 8
+_OTHER_COUNTRY: Final = "other"
+_COUNTRY_ARGS: Final = dict(zip(("es", "us"), texts_es.COUNTRIES, strict=True))
+
+
+@dataclass(frozen=True)
+class _Field:
+    """One of a customer's facts: its focus step, its question and the column it is saved in."""
+
+    step: str
+    question: str
+    column: str
+    max_chars: int
+
+
+# In the order a new customer is asked.
+_FIELDS: Final = {
+    "name": _Field("cus_name", "CA-150", "short_name", 80),
+    "country": _Field("cus_country", "CA-151", "country", 40),
+    "tax": _Field("cus_tax", "CA-153", "tax_id", 20),
+    "address": _Field("cus_address", "CA-154", "address", 200),
+    "currency": _Field("cus_currency", "CA-155", "currency", 3),
+}
+
+
+def _field_rows(name: str) -> list[Button]:
+    """Return the choices under a question; a typed field has none."""
+    if name == "country":
+        rows = [button(ids.button_id("cuscountry", arg), title) for arg, title in _COUNTRY_ARGS.items()]
+        return [*rows, button(ids.button_id("cuscountry", _OTHER_COUNTRY), texts_es.OTHER)]
+    if name == "currency":
+        return [button(ids.button_id("cuscur", code.lower()), code) for code in texts_es.CUSTOMER_CURRENCIES]
+    return []
+
+
+async def _ask(
+    ctx: CatalogContext,
+    focus_step: str,
+    text_id: str,
+    party_id: int | None,
+    draft: dict[str, Any],
+    rows: Sequence[Button] = (),
+) -> None:
+    """Ask one answer, under the customer's name once there is one."""
+    party = None if party_id is None else await _customer(ctx, party_id)
+    await ctx.set_focus(focus_step, focus_state("customer", record=party_id, draft=draft))
+    record = texts_es.TITLE if party is None else party.short_name
+    await show(ctx, text_id, rows, record=record)
+
+
+async def _ask_field(ctx: CatalogContext, name: str, party_id: int | None, draft: dict[str, Any]) -> None:
+    field = _FIELDS[name]
+    await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(name))
+
+
+async def _question_at(
+    ctx: CatalogContext, msg: InboundMessage, focus_step: str
+) -> tuple[int | None, dict[str, Any]] | None:
+    """Return the record and draft of ``focus_step``; else open the list and return None."""
+    focus = ctx.focus
+    if focus is None or focus.step != focus_step:
+        await ctx.open("customers", msg)
+        return None
+    return focus.state.get("record"), focus.state["draft"]
+
+
+async def _answer(
+    ctx: CatalogContext, name: str, value: str | None, party_id: int | None, draft: dict[str, Any]
+) -> None:
+    """Save one fact of a stored customer, or keep it and ask the next of a new one."""
+    if party_id is not None:
+        fields = {_FIELDS[name].column: value}
+        await parties.update_party(ctx.conn, party_id, fields, actor=ctx.person, now=ctx.now)
+        await _saved(ctx, party_id)
+        return
+    draft = {**draft, name: value}
+    order = list(_FIELDS)
+    if name == order[-1]:
+        await _add(ctx, draft)
+        return
+    await _ask_field(ctx, order[order.index(name) + 1], None, draft)
+
+
+async def _typed(ctx: CatalogContext, msg: InboundMessage, name: str, text: str) -> None:
+    """Take a typed fact; an empty or too long one is asked again."""
+    asked = await _question_at(ctx, msg, _FIELDS[name].step)
+    if asked is None:
+        return
+    if not 1 <= len(text) <= _FIELDS[name].max_chars:
+        await _ask_field(ctx, name, *asked)
+        return
+    # Only the tax number may be left out.
+    value = None if name == "tax" and text.lower() == texts_es.NO_ANSWER else text
+    await _answer(ctx, name, value, *asked)
+
+
+@screen("newcustomer")
+async def _new_customer(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    await _ask_field(ctx, "name", None, {})
+
+
+@step("cus_name")
+async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, msg, "name", text)
+
+
+@step("cus_tax")
+async def _typed_tax(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, msg, "tax", text)
+
+
+@step("cus_address")
+async def _typed_address(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, msg, "address", text)
+
+
+@screen("cuscountry")
+async def _picked_country(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_country")
+    if asked is None:
+        return
+    if arg in _COUNTRY_ARGS:
+        await _answer(ctx, "country", _COUNTRY_ARGS[arg], *asked)
+    elif arg == _OTHER_COUNTRY:
+        await _ask(ctx, "cus_country_typed", "CA-152", *asked)
+    else:
+        await _ask_field(ctx, "country", *asked)
+
+
+@step("cus_country")
+async def _typed_on_countries(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _picked_country(ctx, msg, "")
+
+
+@step("cus_country_typed")
+async def _typed_country(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_country_typed")
+    if asked is None:
+        return
+    if not 1 <= len(text) <= _FIELDS["country"].max_chars:
+        await _ask(ctx, "cus_country_typed", "CA-152", *asked)
+        return
+    await _answer(ctx, "country", text, *asked)
+
+
+@screen("cuscur")
+async def _picked_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_currency")
+    if asked is None:
+        return
+    if arg.upper() in texts_es.CUSTOMER_CURRENCIES:
+        await _answer(ctx, "currency", arg.upper(), *asked)
+    else:
+        await _ask_field(ctx, "currency", *asked)
+
+
+@step("cus_currency")
+async def _typed_on_currencies(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _picked_currency(ctx, msg, "")
+
+
+async def _add(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    """Store the new customer and say what it still lacks (R-C10)."""
+    new = parties.NewCustomer(
+        short_name=draft["name"],
+        country=draft["country"],
+        tax_id=draft["tax"],
+        address=draft["address"],
+        currency=draft["currency"],
+    )
+    party = await parties.add_customer(ctx.conn, new, actor=ctx.person, now=ctx.now)
+    await ctx.set_focus("customers", focus_state("customers"))
+    rows = [
+        button(ids.button_id("cusaddemail", record=party.id), texts_es.ADD_EMAIL),
+        button(ids.button_id("cusreps", record=party.id), texts_es.REPRESENTATIVE),
+        button(ids.button_id("customers"), texts_es.DONE),
+    ]
+    missing = texts_es.PIECES["new_customer_missing"]
+    await show(ctx, "CA-156", rows, record=party.short_name, missing=missing)
+
+
+# --- The card ----------------------------------------------------------------------------
+
+
+async def _customer(ctx: CatalogContext, party_id: int | None) -> parties.Party | None:
+    """Return the customer ``party_id``, or None when it is not one."""
+    party = None if party_id is None else await parties.get_party(ctx.conn, party_id)
+    return party if party is not None and party.kind == "customer" else None
+
+
+async def _pressed_customer(ctx: CatalogContext, msg: InboundMessage, arg: str) -> parties.Party | None:
+    """Return the customer a row names; else open the list and return None."""
+    party = await _customer(ctx, int(arg) if arg.isdecimal() else None)
+    if party is None:
+        await ctx.open("customers", msg)
+    return party
+
+
+@screen("customer")
+async def _customer_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is not None:
+        await _show_card(ctx, party)
+
+
+@step("cus_card")
+async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    record = None if ctx.focus is None else ctx.focus.state.get("record")
+    await _customer_card(ctx, msg, str(record))
+
+
+async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
+    await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
+    rows = [
+        button(ids.button_id("cusedit", record=party.id), texts_es.CARD_EDIT),
+        button(ids.button_id("cusemails", record=party.id), texts_es.EMAILS),
+        button(ids.button_id("cusreps", record=party.id), texts_es.REPRESENTATIVE),
+        hide_row("cushide", party.id, texts_es.HIDE_CUSTOMER, party.hidden_at),
+        back(ids.button_id("customers")),
+    ]
+    await show(
+        ctx,
+        "CA-157",
+        rows,
+        record=party.short_name,
+        name=clip(party.short_name.upper()),
+        country=party.country or texts_es.PIECES["empty"],
+        tax=_tax_clause(party),
+        address=clip(party.address or texts_es.PIECES["empty"]),
+        currency=party.currency,
+        emails=clip(", ".join(party.emails)) or texts_es.PIECES["empty"],
+        reps=await _reps_line(ctx, party.id),
+    )
+
+
+def _tax_clause(party: parties.Party) -> str:
+    if party.tax_id is None:
+        return ""
+    label = texts_es.TAX_LABELS["nif" if party.country == texts_es.NIF_COUNTRY else "vat"]
+    return texts_es.PIECES["tax_clause"].format(label=label, tax_id=party.tax_id)
+
+
+async def _reps_line(ctx: CatalogContext, party_id: int) -> str:
+    linked = set(await parties.reps(ctx.conn, party_id))
+    names = [p.display_name for p in await list_people(ctx.conn) if p.profile_id in linked]
+    return clip(", ".join(names)) or texts_es.PIECES["empty"]
+
+
+async def _saved(ctx: CatalogContext, party_id: int) -> None:
+    party = await _customer(ctx, party_id)
+    if party is None:
+        raise LookupError(f"no customer {party_id} after saving it")
+    await show(ctx, "CA-121", record=party.short_name)
+    await _show_card(ctx, party)
+
+
+# --- Editing, emails and representatives -------------------------------------------------
+
+
+@screen("cusedit")
+async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is None:
+        return
+    rows = [
+        button(ids.button_id("cusfield", name, party.id), title)
+        for name, title in texts_es.CUSTOMER_FIELDS.items()
+    ]
+    rows.append(back(ids.button_id("customer", record=party.id)))
+    await _ask(ctx, "cus_edit", "CA-149", party.id, {}, rows)
+
+
+@step("cus_edit")
+async def _typed_on_edit_menu(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    record = None if ctx.focus is None else ctx.focus.state.get("record")
+    await _edit_menu(ctx, msg, str(record))
+
+
+@screen("cusfield")
+async def _edit_field(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    name, _, number = arg.partition("_")
+    party = await _pressed_customer(ctx, msg, number)
+    if party is None:
+        return
+    if name not in _FIELDS:
+        await _show_card(ctx, party)
+        return
+    await _ask_field(ctx, name, party.id, {})
+
+
+@screen("cusemails")
+async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is None:
+        return
+    # Typing on the list goes back to the card.
+    await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
+    rows = [
+        button(ids.button_id("cusaddemail", record=party.id), texts_es.ADD_EMAIL),
+        back(ids.button_id("customer", record=party.id)),
+    ]
+    lines = [clip(email) for email in party.emails[:_LISTED]] or [texts_es.PIECES["no_emails"]]
+    await show(ctx, "CA-158", rows, record=party.short_name, lines="\n".join(lines))
+
+
+@screen("cusaddemail")
+async def _add_email(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is not None:
+        await _ask(ctx, "cus_email", "CA-159", party.id, {})
+
+
+@step("cus_email")
+async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_email")
+    if asked is None:
+        return
+    party = await _customer(ctx, asked[0])
+    if party is None:
+        await ctx.open("customers", msg)
+        return
+    email = email_of(text)
+    if email is None:
+        await _ask(ctx, "cus_email", "CA-123", party.id, {})
+        return
+    emails = tuple(dict.fromkeys([*party.emails, email.lower()]))
+    await parties.update_party(ctx.conn, party.id, {"emails": emails}, actor=ctx.person, now=ctx.now)
+    await _saved(ctx, party.id)
+
+
+@screen("cusreps")
+async def _representatives(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await _pressed_customer(ctx, msg, arg)
+    if party is None:
+        return
+    draft = {"marked": await parties.reps(ctx.conn, party.id)}
+    await _show_people(ctx, party.id, draft, page=0)
+
+
+async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any], *, page: int) -> None:
+    """Show a page of toggles over the active people (A4)."""
+    people = await list_people(ctx.conn)
+    if page * _PEOPLE_ROWS >= len(people):
+        page = 0
+    shown = people[page * _PEOPLE_ROWS : (page + 1) * _PEOPLE_ROWS]
+    # A press names a row by its place, so the draft keeps who was on it.
+    draft = {**draft, "shown": [person.profile_id for person in shown], "page": page}
+    rows = []
+    for place, person in enumerate(shown):
+        marked = person.profile_id in draft["marked"]
+        title = texts_es.MARKED.format(name=person.display_name) if marked else person.display_name
+        rows.append(button(ids.button_id("cusrep", f"toggle{page}", place), title))
+    if len(people) > _PEOPLE_ROWS:
+        # "Más" goes round, so an earlier page's marks can be reached again.
+        following = 0 if (page + 1) * _PEOPLE_ROWS >= len(people) else page + 1
+        rows.append(button(ids.button_id("cusrep", "page", following), texts_es.MORE))
+    rows.append(button(ids.button_id("cusrep", "done"), texts_es.DONE))
+    await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
+
+
+@screen("cusrep")
+async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await _question_at(ctx, msg, "cus_reps")
+    if asked is None:
+        return
+    party_id, draft = asked
+    if party_id is None:
+        await ctx.open("customers", msg)
+        return
+    if arg == "done":
+        await parties.set_reps(ctx.conn, party_id, draft["marked"], actor=ctx.person, now=ctx.now)
+        await _saved(ctx, party_id)
+        return
+    action, _, number = arg.partition("_")
+    page = draft["page"]
+    if action == "page" and number.isdecimal():
+        page = int(number)
+    elif action == f"toggle{page}" and number.isdecimal() and int(number) < len(draft["shown"]):
+        draft = {**draft, "marked": sorted(set(draft["marked"]) ^ {draft["shown"][int(number)]})}
+    await _show_people(ctx, party_id, draft, page=page)
+
+
+@step("cus_reps")
+async def _typed_on_people(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _person_press(ctx, msg, "")

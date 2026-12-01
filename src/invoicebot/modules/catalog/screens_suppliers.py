@@ -1,0 +1,708 @@
+"""The supplier screens: adding one, and its card and fields (R-C5 to R-C8).
+
+Until it is saved a new supplier lives in the focus draft: the RUC, SUNAT's facts (``source`` is
+None when nobody answered), the short name and the ids of the marked categories. A saved one's
+card keeps its id in the focus ``record``, and the draft holds the answers not saved yet.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from dataclasses import asdict
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.modules.catalog import ids, parties, prices, texts_es
+from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
+from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.ruc import rucs_in_text
+from invoicebot.modules.catalog.suppliers import (
+    Existing,
+    Found,
+    Invalid,
+    SupplierFacts,
+    Unknown,
+    flagged,
+    lookup_supplier,
+    verification_for,
+)
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
+
+# A reply this short made of digits and separators is a RUC; anything else is a forwarded email.
+_TYPED_RUC: Final = re.compile(r"[0-9 -]{1,15}")
+_LEGAL_FORMS: Final = frozenset({"SAC", "SA", "SRL", "EIRL", "SAA"})
+_SHORT_NAME_SUGGESTED: Final = 20
+_SHORT_NAME_MAX: Final = 40
+#: With "Más" and "Listo" a page of categories fills the list's 10 rows.
+_CATEGORY_ROWS: Final = 8
+#: How many RUCs of an email are offered: the list's 10 rows but "Volver".
+_RUC_ROWS: Final = 9
+#: With "Más" and "Volver" a page of a supplier's products fills the list's 10 rows.
+_PRODUCT_ROWS: Final = 8
+_EMAIL: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
+# The longest answer each typed field takes; a longer one is asked again.
+_EMAIL_MAX: Final = 254
+_TERMS_MAX: Final = 200
+_BANK_NAME_MAX: Final = 40
+_ACCOUNT_MAX: Final = 34
+_ACCOUNT_SHOWN: Final = 4
+#: The card's rows and the screen each opens; "Volver" is added after them.
+_CARD_ROWS: Final = (
+    ("supedit", texts_es.CARD_EDIT),
+    ("contacts", texts_es.CARD_CONTACTS),
+    ("branches", texts_es.CARD_BRANCHES),
+    ("supcats", texts_es.CARD_CATEGORIES),
+    ("supprices", texts_es.CARD_PRODUCTS),
+    ("supemail", texts_es.CARD_QUOTE_EMAIL),
+    ("supterms", texts_es.CARD_TERMS),
+    ("supbank", texts_es.CARD_BANK),
+)
+
+
+def suggest_short_name(legal_name: str) -> str:
+    """Return the legal name without its legal form, title-cased, cut at a word to 20 characters.
+
+    '' when nothing but the legal form is there.
+    """
+    words = [w for w in legal_name.split() if w.upper().replace(".", "").strip(",") not in _LEGAL_FORMS]
+    name = " ".join(words).strip(" ,-").title()
+    if len(name) <= _SHORT_NAME_SUGGESTED:
+        return name
+    head, space, _ = name[: _SHORT_NAME_SUGGESTED + 1].rpartition(" ")
+    return head.rstrip(" ,-") if space else name[:_SHORT_NAME_SUGGESTED]
+
+
+@screen("newsupplier")
+async def _new_supplier(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
+    await show(ctx, "CA-002")
+
+
+@step("sup_ruc")
+@step("sup_pick_ruc")
+async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    """Look up a typed RUC, or the one in a forwarded email (R-C5)."""
+    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
+    if _TYPED_RUC.fullmatch(text):
+        await _look_up(ctx, msg, text)
+        return
+    found = rucs_in_text(text, exclude=ctx.catalog.deps.company_ruc)
+    if not found:
+        await show(ctx, "CA-004")
+    elif len(found) == 1:
+        await _look_up(ctx, msg, found[0])
+    else:
+        offered = found[:_RUC_ROWS]
+        await ctx.set_focus("sup_pick_ruc", focus_state("newsupplier", draft={"rucs": offered}))
+        rows = [button(ids.button_id("suppick", record=int(ruc)), ruc) for ruc in offered]
+        await show(ctx, "CA-110", [*rows, back(ids.HOME_BUTTON)])
+
+
+@screen("suppick")
+async def _picked_ruc(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = _draft(ctx, "rucs")
+    if draft is None or arg not in draft["rucs"]:
+        await ctx.open("suppliers", msg)
+        return
+    await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
+    await _look_up(ctx, msg, arg)
+
+
+async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    """Ask the catalog and SUNAT about a RUC and say what comes next (R-C6, R-C7)."""
+    outcome = await lookup_supplier(ctx.conn, ctx.catalog.deps.sunat, text)
+    if isinstance(outcome, Invalid):
+        await show(ctx, "CA-003", reason=outcome.reason)
+    elif isinstance(outcome, Existing):
+        await _already_there(ctx, msg, outcome.party)
+    elif isinstance(outcome, Unknown):
+        await show(ctx, "CA-005", ruc=_digits(text))
+    elif isinstance(outcome, Found):
+        draft = asdict(outcome.facts)
+        if flagged(outcome.facts.estado, outcome.facts.condicion) is None:
+            await _ask_name(ctx, draft)
+        else:
+            await _warn(ctx, draft)
+    else:
+        draft = {"ruc": _digits(text), "source": None}
+        await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
+        await show(ctx, "CA-007")
+
+
+async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: parties.Party) -> None:
+    await show(ctx, "CA-006", short_name=party.short_name, since=_since(ctx, party))
+    await ctx.open(party.kind, msg, str(party.id))
+
+
+async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    await ctx.set_focus("sup_flagged", focus_state("newsupplier", draft=draft))
+    rows = [
+        button(ids.button_id("supkeep"), texts_es.KEEP_ANYWAY),
+        button(ids.button_id("supdrop"), texts_es.DROP),
+    ]
+    await show(
+        ctx,
+        "CA-008",
+        rows,
+        legal_name=draft["legal_name"],
+        estado=draft["estado"].lower(),
+        condicion=draft["condicion"].lower(),
+    )
+
+
+@step("sup_flagged")
+async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    draft = _draft(ctx, "legal_name")
+    if draft is None:
+        await ctx.open("suppliers", msg)
+        return
+    await _warn(ctx, draft)
+
+
+@screen("supkeep")
+async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+    draft = _draft(ctx, "legal_name")
+    if draft is None:
+        await ctx.open("suppliers", msg)
+        return
+    await _ask_name(ctx, draft)
+
+
+@screen("supdrop")
+async def _drop(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+    await show(ctx, "CA-111")
+    await ctx.open("suppliers", msg)
+
+
+async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    """Show what SUNAT says and ask the short name, suggesting one (R-C6)."""
+    await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
+    suggestion = suggest_short_name(draft["legal_name"])
+    # The RUC is in the id, so an old suggestion can't name another company.
+    taking = ids.button_id("supname", record=int(draft["ruc"]))
+    rows = [button(taking, suggestion)] if suggestion else []
+    rows.append(button(ids.button_id("supother"), texts_es.TYPE_ANOTHER))
+    await show(
+        ctx,
+        "CA-010",
+        rows,
+        legal_name=draft["legal_name"],
+        estado=draft["estado"].lower(),
+        condicion=draft["condicion"].lower(),
+        address=draft["address"] or texts_es.NO_ADDRESS,
+    )
+
+
+@screen("supname")
+async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = _draft(ctx, "legal_name")
+    if draft is None or arg != draft["ruc"]:
+        await ctx.open("suppliers", msg)
+        return
+    await _choose_categories(ctx, {**draft, "short_name": suggest_short_name(draft["legal_name"])})
+
+
+@screen("supother")
+async def _type_another(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+    if _draft(ctx, "ruc") is None:
+        await ctx.open("suppliers", msg)
+        return
+    await show(ctx, "CA-112")
+
+
+@step("sup_name")
+async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    draft = _draft(ctx, "ruc")
+    if draft is None:
+        await ctx.open("suppliers", msg)
+        return
+    if not 1 <= len(text) <= _SHORT_NAME_MAX:
+        await show(ctx, "CA-112")
+        return
+    await _choose_categories(ctx, {**draft, "short_name": text})
+
+
+async def _choose_categories(ctx: CatalogContext, draft: dict[str, Any], *, page: int = 0) -> None:
+    """Show a page of category toggles, or say there are none and save nothing."""
+    available = await parties.categories(ctx.conn)
+    if not available:
+        await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
+        await show(ctx, "CA-115", [back(ids.HOME_BUTTON)])
+        return
+    await _show_categories(ctx, "CA-113", {"categories": [], **draft}, available, page=page)
+
+
+async def _show_categories(
+    ctx: CatalogContext,
+    text_id: str,
+    draft: dict[str, Any],
+    available: Sequence[parties.Category],
+    *,
+    page: int,
+) -> None:
+    if page * _CATEGORY_ROWS >= len(available):
+        page = 0
+    await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
+    rows = []
+    for category in available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]:
+        marked = category.id in draft["categories"]
+        title = texts_es.MARKED.format(name=category.name) if marked else category.name
+        rows.append(button(ids.button_id("supcat", "toggle", category.id), title))
+    if len(available) > _CATEGORY_ROWS:
+        # "Más" goes round, so an earlier page's marks can be reached again.
+        following = 0 if (page + 1) * _CATEGORY_ROWS >= len(available) else page + 1
+        rows.append(button(ids.button_id("supcat", "page", following), texts_es.MORE))
+    rows.append(button(ids.button_id("supcat", "done"), texts_es.DONE))
+    await show(ctx, text_id, rows, record=draft["short_name"])
+
+
+@screen("supcat")
+async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = _draft(ctx, "categories")
+    if draft is None or ctx.focus is None:
+        await ctx.open("suppliers", msg)
+        return
+    action, _, number = arg.partition("_")
+    available = await parties.categories(ctx.conn)
+    page = ctx.focus.state["page"]
+    if action == "done":
+        await _finish(ctx, msg, draft, available, page=page)
+        return
+    if action == "page" and number.isdecimal():
+        page = int(number)
+    elif action == "toggle" and number.isdecimal():
+        draft = {**draft, "categories": sorted(set(draft["categories"]) ^ {int(number)})}
+    await _show_categories(ctx, "CA-113", draft, available, page=page)
+
+
+@step("sup_categories")
+async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _category_press(ctx, msg, "")
+
+
+async def _finish(
+    ctx: CatalogContext,
+    msg: InboundMessage,
+    draft: dict[str, Any],
+    available: Sequence[parties.Category],
+    *,
+    page: int,
+) -> None:
+    # A category hidden since it was marked is left out.
+    chosen = [category for category in available if category.id in draft["categories"]]
+    if not chosen:
+        await _show_categories(ctx, "CA-114", draft, available, page=page)
+        return
+    if "party_id" in draft:
+        await _save_categories(ctx, draft["party_id"], chosen, available)
+        return
+    existing = await parties.party_by_ruc(ctx.conn, draft["ruc"])
+    if existing is not None:
+        # Added from another chat while this one was choosing.
+        await ctx.set_focus("suppliers", focus_state("suppliers"))
+        await _already_there(ctx, msg, existing)
+        return
+    await _save(ctx, draft, chosen)
+
+
+async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[parties.Category]) -> None:
+    """Store the supplier and say what it still lacks (R-C8)."""
+    source = draft["source"]
+    facts = None
+    if source is not None:
+        facts = SupplierFacts(
+            draft["ruc"], draft["legal_name"], draft["estado"], draft["condicion"], draft["address"], source
+        )
+    verification = verification_for(facts)
+    new = parties.NewSupplier(
+        ruc=draft["ruc"],
+        short_name=draft["short_name"],
+        legal_name=None if facts is None else facts.legal_name,
+        estado=None if facts is None else facts.estado,
+        condicion=None if facts is None else facts.condicion,
+        address=None if facts is None else facts.address,
+        verification=verification,
+        checked_at=ctx.now if verification == "verified" else None,
+        category_ids=[category.id for category in chosen],
+    )
+    party = await parties.add_supplier(ctx.conn, new, actor=ctx.person, now=ctx.now)
+    lacks = ["verification"] if verification == "unverified" else []
+    lacks += ["quote_email", "contacts"]
+    await ctx.set_focus("suppliers", focus_state("suppliers"))
+    rows = [
+        button(ids.button_id("newcontact", record=party.id), texts_es.ADD_CONTACT),
+        button(ids.button_id("supplier", record=party.id), texts_es.SEE_CARD),
+        button(ids.button_id("suppliers"), texts_es.DONE),
+    ]
+    await show(
+        ctx,
+        "CA-011",
+        rows,
+        record=party.short_name,
+        categories=", ".join(category.name for category in chosen),
+        missing=", ".join(texts_es.MISSING[lack] for lack in lacks),
+    )
+    mark = None if facts is None else flagged(facts.estado, facts.condicion)
+    if mark is not None:
+        await show(ctx, "CA-116", record=party.short_name, condicion=mark)
+
+
+@screen("supplier")
+async def _supplier_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    await _show_card(ctx, party)
+
+
+@step("sup_card")
+async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    record = None if ctx.focus is None else ctx.focus.state.get("record")
+    await _supplier_card(ctx, msg, str(record))
+
+
+async def supplier_of(ctx: CatalogContext, party_id: int | None) -> parties.Party | None:
+    """Return the supplier ``party_id``, or None when it is not one."""
+    party = None if party_id is None else await parties.get_party(ctx.conn, party_id)
+    return party if party is not None and party.kind == "supplier" else None
+
+
+async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
+    """Show everything the catalog knows about a supplier (A3, R-C7, R-C8)."""
+    await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
+    rows = [button(ids.button_id(name, record=party.id), title) for name, title in _CARD_ROWS]
+    rows.append(hide_row("suphide", party.id, texts_es.CARD_HIDE, party.hidden_at))
+    mark = _mark(party)
+    await show(
+        ctx,
+        "CA-120",
+        [*rows, back(ids.button_id("suppliers"))],
+        record=party.short_name,
+        flag="" if mark is None else texts_es.PIECES["flag_line"].format(mark=mark),
+        identity=_identity(party),
+        sunat=_sunat_line(ctx, party),
+        categories=_listed([c.name for c in await parties.party_categories(ctx.conn, party.id)]),
+        quote_email=clip(party.quote_email or texts_es.PIECES["empty"]),
+        currency_word=currency_word(party.currency),
+        terms=clip(party.terms or texts_es.PIECES["empty"]),
+        bank=_bank_line(party.bank),
+        contacts=await _contacts_line(ctx, party.id),
+        branches=await _branches_line(ctx, party.id),
+        products=await _products_line(ctx, party.id),
+    )
+
+
+def _mark(party: parties.Party) -> str | None:
+    if party.sunat_estado is None or party.sunat_condicion is None:
+        return None
+    return flagged(party.sunat_estado, party.sunat_condicion)
+
+
+def _identity(party: parties.Party) -> str:
+    if party.legal_name is None:
+        return texts_es.PIECES["bare_ruc"].format(ruc=party.ruc)
+    return texts_es.PIECES["named_ruc"].format(legal_name=clip(party.legal_name), ruc=party.ruc)
+
+
+def _sunat_line(ctx: CatalogContext, party: parties.Party) -> str:
+    """Say what SUNAT answered and when; the padrón's facts alone do not verify a supplier."""
+    facts = [value.lower() for value in (party.sunat_estado, party.sunat_condicion) if value]
+    if party.verification != "verified":
+        return ", ".join([texts_es.PIECES["sunat_unverified"], *facts])
+    line = ", ".join(facts) or texts_es.PIECES["empty"]
+    if party.sunat_checked_at is None:
+        return line
+    checked = day(party.sunat_checked_at.astimezone(ZoneInfo(ctx.timezone)).date())
+    return texts_es.PIECES["sunat_checked"].format(facts=line, checked=checked)
+
+
+def _listed(names: Sequence[str]) -> str:
+    return clip(", ".join(names)) or texts_es.PIECES["empty"]
+
+
+def _bank_line(bank: parties.Bank | None) -> str:
+    if bank is None:
+        return texts_es.PIECES["no_bank"]
+    return texts_es.PIECES["bank_line"].format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
+
+
+async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:
+    return _listed([contact_title(contact) for contact in await parties.contacts(ctx.conn, party_id)])
+
+
+async def _branches_line(ctx: CatalogContext, party_id: int) -> str:
+    return _listed([branch_title(branch) for branch in await parties.branches(ctx.conn, party_id)])
+
+
+def contact_title(contact: parties.Contact) -> str:
+    """Return ``Eva (ventas)``, or the name alone without a role."""
+    if contact.role is None:
+        return contact.name
+    return texts_es.PIECES["contact_with_role"].format(name=contact.name, role=contact.role.lower())
+
+
+def branch_title(branch: parties.Branch) -> str:
+    """Return the branch's name with its anexo code, or saying it has none."""
+    if branch.anexo_code is None:
+        return texts_es.PIECES["branch_no_anexo"].format(name=branch.name)
+    return texts_es.PIECES["branch_with_anexo"].format(name=branch.name, anexo=branch.anexo_code)
+
+
+async def _products_line(ctx: CatalogContext, party_id: int) -> str:
+    priced = await prices.supplier_products(ctx.conn, party_id)
+    if not priced:
+        return "0"
+    return texts_es.PIECES["last_price"].format(count=len(priced), month=month(priced[0].priced_on))
+
+
+# --- The card's fields -------------------------------------------------------------------
+
+
+async def ask(
+    ctx: CatalogContext,
+    focus_step: str,
+    text_id: str,
+    party: parties.Party,
+    draft: dict[str, Any] | None = None,
+    rows: Sequence[Button] = (),
+) -> None:
+    """Ask one answer about a supplier, keeping the ones already given."""
+    await ctx.set_focus(focus_step, focus_state("supplier", record=party.id, draft=draft))
+    await show(ctx, text_id, rows, record=party.short_name)
+
+
+async def question_at(
+    ctx: CatalogContext, msg: InboundMessage, focus_step: str
+) -> tuple[parties.Party, dict[str, Any]] | None:
+    """Return the supplier and draft of ``focus_step``; else open the list and return None."""
+    focus = ctx.focus
+    if focus is not None and focus.step == focus_step:
+        party = await supplier_of(ctx, focus.state.get("record"))
+        if party is not None:
+            return party, focus.state["draft"]
+    await ctx.open("suppliers", msg)
+    return None
+
+
+async def _save_fields(ctx: CatalogContext, party_id: int, fields: dict[str, object]) -> None:
+    """Save the fields, which writes the audit row, and show the card again (R-C19)."""
+    await parties.update_party(ctx.conn, party_id, fields, actor=ctx.person, now=ctx.now)
+    await _saved(ctx, party_id)
+
+
+async def _saved(ctx: CatalogContext, party_id: int) -> None:
+    party = await supplier_of(ctx, party_id)
+    if party is None:
+        raise LookupError(f"no supplier {party_id} after saving it")
+    await show(ctx, "CA-121", record=party.short_name)
+    await _show_card(ctx, party)
+
+
+def _currency_rows(name: str) -> list[Button]:
+    return [
+        button(ids.button_id(name, code.lower()), currency_word(code).capitalize()) for code in CURRENCY_CODES
+    ]
+
+
+def _currency_of(arg: str) -> str | None:
+    code = arg.upper()
+    return code if code in CURRENCY_CODES else None
+
+
+def _asks(name: str, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
+    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
+
+    async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+        party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
+        if party is None:
+            await ctx.open("suppliers", msg)
+            return
+        await ask(ctx, focus_step, text_id, party, rows=rows)
+
+    screen(name)(open_question)
+
+
+_asks("supedit", "sup_edit_name", "CA-112")
+_asks("supemail", "sup_email", "CA-122")
+_asks("supterms", "sup_currency", "CA-124", _currency_rows("supcur"))
+_asks("supbank", "sup_bank_name", "CA-126")
+
+
+def email_of(text: str) -> str | None:
+    """Return ``text`` when it looks like one email address, else None."""
+    return text if len(text) <= _EMAIL_MAX and _EMAIL.fullmatch(text) else None
+
+
+@step("sup_edit_name")
+async def _new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_edit_name")
+    if asked is None:
+        return
+    party, _ = asked
+    if not 1 <= len(text) <= _SHORT_NAME_MAX:
+        await ask(ctx, "sup_edit_name", "CA-112", party)
+        return
+    await _save_fields(ctx, party.id, {"short_name": text})
+
+
+@step("sup_email")
+async def _new_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_email")
+    if asked is None:
+        return
+    party, _ = asked
+    if email_of(text) is None:
+        await ask(ctx, "sup_email", "CA-123", party)
+        return
+    await _save_fields(ctx, party.id, {"quote_email": text.lower()})
+
+
+@screen("supcur")
+async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await question_at(ctx, msg, "sup_currency")
+    if asked is None:
+        return
+    party, _ = asked
+    code = _currency_of(arg)
+    if code is None:
+        await ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
+        return
+    await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
+
+
+@step("sup_currency")
+async def _typed_on_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _pick_currency(ctx, msg, "")
+
+
+@step("sup_terms")
+async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_terms")
+    if asked is None:
+        return
+    party, draft = asked
+    if not 1 <= len(text) <= _TERMS_MAX:
+        await ask(ctx, "sup_terms", "CA-125", party, draft)
+        return
+    terms = None if text.lower() == texts_es.NO_ANSWER else text
+    await _save_fields(ctx, party.id, {"currency": draft["currency"], "terms": terms})
+
+
+@step("sup_bank_name")
+async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_bank_name")
+    if asked is None:
+        return
+    party, _ = asked
+    if not 1 <= len(text) <= _BANK_NAME_MAX:
+        await ask(ctx, "sup_bank_name", "CA-126", party)
+        return
+    await ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
+
+
+@step("sup_bank_account")
+async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_bank_account")
+    if asked is None:
+        return
+    party, draft = asked
+    if not 1 <= len(text) <= _ACCOUNT_MAX:
+        await ask(ctx, "sup_bank_account", "CA-127", party, draft)
+        return
+    await ask(
+        ctx,
+        "sup_bank_currency",
+        "CA-128",
+        party,
+        {**draft, "account": text},
+        _currency_rows("supbankcur"),
+    )
+
+
+@screen("supbankcur")
+async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await question_at(ctx, msg, "sup_bank_currency")
+    if asked is None:
+        return
+    party, draft = asked
+    code = _currency_of(arg)
+    if code is None:
+        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
+        return
+    bank = parties.Bank(draft["bank"], draft["account"], code)
+    await _save_fields(ctx, party.id, {"bank": bank})
+
+
+@step("sup_bank_currency")
+async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _bank_currency(ctx, msg, "")
+
+
+@screen("supcats")
+async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    marked = sorted(category.id for category in await parties.party_categories(ctx.conn, party.id))
+    draft = {"party_id": party.id, "short_name": party.short_name, "categories": marked}
+    available = await parties.categories(ctx.conn)
+    if not available:
+        await show(ctx, "CA-115", [back(ids.button_id("supplier", record=party.id))], record=party.short_name)
+        return
+    await _show_categories(ctx, "CA-113", draft, available, page=0)
+
+
+async def _save_categories(
+    ctx: CatalogContext,
+    party_id: int,
+    chosen: Sequence[parties.Category],
+    available: Sequence[parties.Category],
+) -> None:
+    offered = {category.id for category in available}
+    # A hidden category has no toggle, so the supplier keeps it (R-C16).
+    kept = [c.id for c in await parties.party_categories(ctx.conn, party_id) if c.id not in offered]
+    await parties.set_party_categories(
+        ctx.conn, party_id, [*kept, *(c.id for c in chosen)], actor=ctx.person, now=ctx.now
+    )
+    await _saved(ctx, party_id)
+
+
+@screen("supprices")
+async def _supplier_prices(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    """List the products with a price from the supplier; ``arg`` is ``<id>`` or ``p<page>_<id>``."""
+    action, _, number = arg.rpartition("_")
+    party = await supplier_of(ctx, int(number) if number.isdecimal() else None)
+    if party is None:
+        await ctx.open("suppliers", msg)
+        return
+    priced = await prices.supplier_products(ctx.conn, party.id)
+    page = int(action[1:]) if action[1:].isdecimal() else 0
+    shown = priced[page * _PRODUCT_ROWS : (page + 1) * _PRODUCT_ROWS]
+    rows = [button(ids.button_id("product", record=item.product_id), item.name) for item in shown]
+    if len(priced) > (page + 1) * _PRODUCT_ROWS:
+        rows.append(button(ids.button_id("supprices", f"p{page + 1}", party.id), texts_es.MORE))
+    rows.append(back(ids.button_id("supplier", record=party.id)))
+    # A name a row had to cut is written out in the message.
+    lines = "".join(f"\n{clip(item.name)}" for item in shown if row_title(item.name) != item.name)
+    await show(ctx, "CA-129", rows, record=party.short_name, count=len(priced), lines=lines)
+
+
+def _since(ctx: CatalogContext, party: parties.Party) -> str:
+    """Return the month the party was added, on the owner's calendar."""
+    return month(party.created_at.astimezone(ZoneInfo(ctx.timezone)).date())
+
+
+def _draft(ctx: CatalogContext, key: str) -> dict[str, Any] | None:
+    """Return the new supplier's draft if the focus still holds one with ``key``."""
+    if ctx.focus is None or ctx.focus.state.get("screen") != "newsupplier":
+        return None
+    draft = ctx.focus.state.get("draft")
+    return draft if isinstance(draft, dict) and key in draft else None
+
+
+def _digits(text: str) -> str:
+    return "".join(character for character in text if character.isdigit())

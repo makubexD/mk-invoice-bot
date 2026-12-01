@@ -98,7 +98,7 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals,
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.menu import db_person_menu, menu_extras
 from invoicebot.kernel.store import db_now, db_people
-from invoicebot.kernel.wiring import erp_registry
+from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
@@ -116,6 +116,7 @@ from invoicebot.sinks.onedrive import GraphError, GraphTransient
 from invoicebot.store.db import create_pool
 from invoicebot.store.invoices import resume_pending_auth
 from invoicebot.store.reset import ResetBusy
+from invoicebot.sunat.factory import build_port
 from invoicebot.text import normalize_email
 
 _SAMPLE = TypeAdapter(FetchInvoice)
@@ -646,16 +647,22 @@ async def _module_menu_extras(
     Those are a profile's ERP module entries (R-K11). Database people count as senders, and each
     one gets a list that is never empty: ``ayuda`` when it has no module commands (R-K15).
     Both results are empty without a database or enabled modules.
-    Only reads: the registry is built as at startup, without the people sync.
+    Only reads: the registry is built as at startup, without the people sync. The SUNAT port
+    is only built, because a module needs it to exist; the menus never call it.
     """
-    built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)
-    if settings.database_url is None or built is None:
+    secrets_path, identity_path = settings.secrets_path, settings.age_identity_path
+    if settings.database_url is None or secrets_path is None or identity_path is None:
         return {}, {}
-    registry, _erp = built
-    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     pool = create_pool(settings.database_url)
     await pool.open(wait=True)
     try:
+        store = SecretStore.load(secrets_path, identity_path)
+        deps = ModuleDeps(build_port(cfg, store, pool), cfg.owner.ruc)
+        built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES, deps=deps)
+        if built is None:
+            return {}, {}
+        registry, _erp = built
+        roles = Roles(cfg.owner.profile, admin_profiles(cfg))
         async with pool.connection() as conn:
             now = await db_now(conn)
             people = await db_people(conn)

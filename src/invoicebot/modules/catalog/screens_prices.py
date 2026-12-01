@@ -1,0 +1,433 @@
+"""The price screens: a product's price history, a new price and a correction (R-C17).
+
+Prices are only ever added: a correction is a new row naming the one it replaces, which is shown
+struck through. The focus keeps the product's id in ``record``.
+"""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Sequence
+from decimal import Decimal
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.context import heading
+from invoicebot.kernel.store import list_people
+from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
+from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.format import currency_word, day, money, month, numbered, row_title, strike
+from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.rights import require
+from invoicebot.modules.catalog.screens_suppliers import supplier_of
+from invoicebot.modules.catalog.view import back, button, clip, show
+
+_SCREEN: Final = "prices"
+_SOURCE: Final = "typed"
+#: What a text with buttons takes on both channels, the heading included (R-C22).
+_TEXT_MAX: Final = 1024
+_HISTORY_LINES: Final = 20
+#: With "Otro proveedor" and "Volver" these and a search's suppliers fit the list's 10 rows.
+_SUGGESTED_ROWS: Final = 7
+_FOUND_ROWS: Final = 8
+#: With "Más" and "Volver" a page of prices to correct fills the list's 10 rows.
+_FIX_ROWS: Final = 8
+_SEARCH_MIN: Final = 2
+_SUPPLIER_STEPS: Final = ("price_supplier", "price_supplier_search")
+_SUPPLIER_HITS: Final[tuple[catalog_search.HitKind, ...]] = ("supplier",)
+_CURRENCY_MARKS: Final = re.compile(r"S/|US\$|€|\s", re.IGNORECASE)
+_GROUPED: Final = re.compile(r"[1-9][0-9]{0,2}(,[0-9]{3})+(\.[0-9]*)?")
+# Below 10^8 with at most 4 decimals, as the amount column holds it.
+_AMOUNT: Final = re.compile(r"[0-9]{1,8}(\.[0-9]{1,4})?")
+
+
+def parse_amount(text: str) -> Decimal | None:
+    """Return the price typed, or None when it is not one.
+
+    The point is the decimal mark. A comma only groups thousands ("2,500.00"), so one
+    anywhere else, as in "119,90", is None.
+    """
+    bare = _CURRENCY_MARKS.sub("", text)
+    if _GROUPED.fullmatch(bare):
+        bare = bare.replace(",", "")
+    if not _AMOUNT.fullmatch(bare):
+        return None
+    amount = Decimal(bare)
+    return amount if amount > 0 else None
+
+
+@screen(_SCREEN)
+async def _price_history(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _product(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _show_history(ctx, product)
+
+
+@step("price_list")
+async def _typed_on_history(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _price_history(ctx, msg, str(_record(ctx)))
+
+
+async def _show_history(ctx: CatalogContext, product: products.Product) -> None:
+    """Show every price by supplier, newest first (A6)."""
+    await ctx.set_focus("price_list", focus_state(_SCREEN, record=product.id))
+    history = await prices.prices_for(ctx.conn, product.id)
+    add = button(ids.button_id("pricenew", record=product.id), texts_es.ADD_PRICE)
+    to_card = back(ids.button_id("product", record=product.id))
+    record = _heading(product)
+    if not history:
+        await show(ctx, "CA-181", [add, to_card], record=record)
+        return
+    fix = button(ids.button_id("pricefix", record=product.id), texts_es.FIX_PRICE)
+    lines = await _history_lines(ctx, history, room=_TEXT_MAX - len(heading("admin", record)) - 1)
+    await show(ctx, "CA-180", [add, fix, to_card], record=record, lines=lines)
+
+
+async def _history_lines(ctx: CatalogContext, history: Sequence[prices.Price], *, room: int) -> str:
+    """Return the listing in ``room`` characters and 20 lines, saying how many rows are left out.
+
+    A struck character counts twice: its combining mark is a character too.
+    """
+    names = await _names(ctx)
+    suppliers = await _supplier_names(ctx, history)
+    correcting = {price.id: price for price in history}
+    shown: list[str] = []
+    party_id = None
+    for position, price in enumerate(history):
+        added = [] if price.party_id == party_id else [suppliers[price.party_id]]
+        added.append(_history_line(ctx, price, correcting, names))
+        left = len(history) - position - 1
+        # While rows follow, the closing line that would count them must still fit.
+        closing = [texts_es.PIECES["more_rows"].format(count=left)] if left else []
+        too_long = len("\n".join([*shown, *added, *closing])) > room
+        if too_long or len(shown) + len(added) > _HISTORY_LINES:
+            shown.append(texts_es.PIECES["more_rows"].format(count=left + 1))
+            break
+        shown += added
+        party_id = price.party_id
+    return "\n".join(shown)
+
+
+def _history_line(
+    ctx: CatalogContext,
+    price: prices.Price,
+    by_id: dict[int, prices.Price],
+    names: dict[str, str],
+) -> str:
+    amount = money(price.amount, price.currency)
+    when = month(price.priced_on)
+    if price.corrected_by is not None:
+        correction = by_id[price.corrected_by]
+        return texts_es.PIECES["corrected_price"].format(
+            amount=strike(amount),
+            month=when,
+            name=_name(names, correction.created_by),
+            day=day(correction.created_at.astimezone(ZoneInfo(ctx.timezone)).date()),
+        )
+    source = texts_es.PRICE_SOURCES[price.source].format(
+        ref=price.source_ref or texts_es.PIECES["empty"], name=_name(names, price.created_by)
+    )
+    return texts_es.PIECES["history_price"].format(amount=amount, month=when, source=source)
+
+
+@screen("pricenew")
+async def _new_price(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    """Offer the suppliers who have priced the product, newest price first."""
+    product = await _product(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_supplier(ctx, product)
+
+
+async def _ask_supplier(ctx: CatalogContext, product: products.Product) -> None:
+    offered = []
+    for party_id in await prices.suppliers_for(ctx.conn, product.id):
+        party = await supplier_of(ctx, party_id)
+        if party is not None and party.hidden_at is None:
+            offered.append((party.id, party.short_name))
+    await ctx.set_focus("price_supplier", focus_state(_SCREEN, record=product.id))
+    other = button(ids.button_id("pricesearch"), texts_es.OTHER_SUPPLIER)
+    await _show_suppliers(ctx, product, offered[:_SUGGESTED_ROWS], [other])
+
+
+async def _show_suppliers(
+    ctx: CatalogContext,
+    product: products.Product,
+    offered: Sequence[tuple[int, str]],
+    extra: Sequence[Any],
+) -> None:
+    # The product is in the id: prices are only added, so an old row must not price another one.
+    rows = [button(ids.button_id("pricesup", str(product.id), party_id), name) for party_id, name in offered]
+    # A name a row had to cut is written out in the message.
+    cut = [clip(name) for _, name in offered if row_title(name) != name]
+    lines = "".join(f"\n{line}" for line in cut)
+    to_prices = back(ids.button_id(_SCREEN, record=product.id))
+    await show(ctx, "CA-182", [*rows, *extra, to_prices], record=_heading(product), lines=lines)
+
+
+@screen("pricesearch")
+async def _other_supplier(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_which_supplier(ctx, product)
+
+
+async def _ask_which_supplier(ctx: CatalogContext, product: products.Product) -> None:
+    await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
+    await show(ctx, "CA-183", record=_heading(product))
+
+
+@step("price_supplier")
+@step("price_supplier_search")
+async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    if len(text) < _SEARCH_MIN:
+        await _ask_which_supplier(ctx, product)
+        return
+    hits = await catalog_search.search(ctx.conn, text, kinds=_SUPPLIER_HITS, limit=_FOUND_ROWS)
+    await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
+    if not hits:
+        to_prices = back(ids.button_id(_SCREEN, record=product.id))
+        await show(ctx, "CA-103", [to_prices], record=_heading(product))
+        return
+    await _show_suppliers(ctx, product, [(hit.id, hit.title) for hit in hits], [])
+
+
+@screen("pricesup")
+async def _picked_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked_for, _, number = arg.partition("_")
+    product = await _product(ctx, _record(ctx))
+    supplier = await supplier_of(ctx, int(number) if number.isdecimal() else None)
+    asking = ctx.focus is not None and ctx.focus.step in _SUPPLIER_STEPS
+    if product is None or supplier is None or not asking or asked_for != str(product.id):
+        await ctx.open("products", msg)
+        return
+    await _ask_amount(ctx, product, supplier)
+
+
+async def _ask_amount(ctx: CatalogContext, product: products.Product, supplier: parties.Party) -> None:
+    state = focus_state(_SCREEN, record=product.id, draft={"supplier": supplier.id})
+    await ctx.set_focus("price_amount", state)
+    await show(
+        ctx,
+        "CA-184",
+        record=_heading(product),
+        unit=product.purchase_unit or texts_es.UNKNOWN_UNIT,
+        currency_word=currency_word(supplier.currency),
+    )
+
+
+@step("price_amount")
+async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    supplier = await supplier_of(ctx, _drafted(ctx, "supplier"))
+    if product is None or supplier is None:
+        await ctx.open("products", msg)
+        return
+    amount = parse_amount(text)
+    if amount is None:
+        await show(ctx, "CA-185", record=_heading(product))
+        return
+    today = ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
+    new = prices.NewPrice(
+        product.id, supplier.id, amount, supplier.currency, product.purchase_unit, today, _SOURCE, None
+    )
+    await _store(ctx, new)
+    names = await _names(ctx)
+    await show(
+        ctx,
+        "CA-016",
+        record=_heading(product),
+        supplier=supplier.short_name,
+        amount=money(amount, new.currency),
+        month=month(today),
+        source=texts_es.PRICE_SOURCES[_SOURCE].format(name=_name(names, ctx.person)),
+    )
+    await _show_history(ctx, product)
+
+
+@screen("pricefix")
+async def _fix(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _product(ctx, int(arg) if arg.isdecimal() else None)
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    await _pick_price(ctx, product, page=0)
+
+
+@screen("pricefixpage")
+async def _more_to_fix(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    number = arg.rpartition("_")[2]
+    if product is None or not number.isdecimal():
+        await ctx.open("products", msg)
+        return
+    await _pick_price(ctx, product, page=int(number))
+
+
+async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: int) -> None:
+    """List the prices that can still be corrected, newest first."""
+    live = [p for p in await prices.prices_for(ctx.conn, product.id) if p.corrected_by is None]
+    live.sort(key=lambda price: (price.priced_on, price.id), reverse=True)
+    if not live:
+        await _show_history(ctx, product)
+        return
+    if page * _FIX_ROWS >= len(live):
+        page = 0
+    await ctx.set_focus("price_fix_pick", focus_state(_SCREEN, page=page, record=product.id))
+    shown = live[page * _FIX_ROWS : (page + 1) * _FIX_ROWS]
+    suppliers = await _supplier_names(ctx, shown)
+    rows = []
+    for price in shown:
+        title = texts_es.PIECES["price_row"].format(
+            supplier=suppliers[price.party_id], amount=money(price.amount, price.currency)
+        )
+        rows.append(button(ids.button_id("pricerow", record=price.id), title))
+    if (page + 1) * _FIX_ROWS < len(live):
+        rows.append(button(ids.button_id("pricefixpage", "page", page + 1), texts_es.MORE))
+    rows.append(back(ids.button_id(_SCREEN, record=product.id)))
+    # A row cuts the amount of a long name, so every choice is written out.
+    lines = numbered(
+        [
+            texts_es.PIECES["price_choice"].format(
+                supplier=suppliers[price.party_id],
+                amount=money(price.amount, price.currency),
+                month=month(price.priced_on),
+            )
+            for price in shown
+        ]
+    )
+    await show(ctx, "CA-186", rows, record=_heading(product), lines=lines)
+
+
+@step("price_fix_pick")
+async def _typed_on_pick(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _more_to_fix(ctx, msg, str(0 if ctx.focus is None else ctx.focus.state["page"]))
+
+
+@screen("pricerow")
+async def _picked_price(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    price = None if product is None else await _correctable(ctx, product, arg)
+    if product is None or price is None:
+        await ctx.open("products", msg)
+        return
+    await _ask_correct_amount(ctx, product, price)
+
+
+async def _ask_correct_amount(ctx: CatalogContext, product: products.Product, price: prices.Price) -> None:
+    state = focus_state(_SCREEN, record=product.id, draft={"price": price.id})
+    await ctx.set_focus("price_fix_amount", state)
+    await show(
+        ctx,
+        "CA-187",
+        record=_heading(product),
+        unit=product.purchase_unit or texts_es.UNKNOWN_UNIT,
+        currency_word=currency_word(price.currency),
+    )
+
+
+@step("price_fix_amount")
+async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    product = await _product(ctx, _record(ctx))
+    if product is None:
+        await ctx.open("products", msg)
+        return
+    old = await _correctable(ctx, product, str(_drafted(ctx, "price")))
+    if old is None:
+        # Corrected from another chat meanwhile.
+        await _show_history(ctx, product)
+        return
+    amount = parse_amount(text)
+    if amount is None:
+        await show(ctx, "CA-185", record=_heading(product))
+        return
+    # The correction is of the same quote: its supplier, currency and date stay.
+    new = prices.NewPrice(
+        product.id,
+        old.party_id,
+        amount,
+        old.currency,
+        product.purchase_unit,
+        old.priced_on,
+        _SOURCE,
+        None,
+        corrects_id=old.id,
+    )
+    await _store(ctx, new)
+    suppliers = await _supplier_names(ctx, [old])
+    await show(
+        ctx,
+        "CA-188",
+        record=_heading(product),
+        supplier=suppliers[old.party_id],
+        amount=money(amount, old.currency),
+        month=month(old.priced_on),
+    )
+    await _show_history(ctx, product)
+
+
+async def _store(ctx: CatalogContext, price: prices.NewPrice) -> None:
+    require(ctx.areas, "add_price")
+    await prices.add_price(ctx.conn, price, actor=ctx.person, now=ctx.now)
+
+
+async def _correctable(ctx: CatalogContext, product: products.Product, price_id: str) -> prices.Price | None:
+    """Return the product's price ``price_id`` if no row corrects it yet."""
+    history = await prices.prices_for(ctx.conn, product.id)
+    return next((p for p in history if str(p.id) == price_id and p.corrected_by is None), None)
+
+
+async def _product(ctx: CatalogContext, product_id: int | None) -> products.Product | None:
+    """Return the product ``product_id`` stands for now, following its merges."""
+    return None if product_id is None else await products.live_product(ctx.conn, product_id)
+
+
+async def _names(ctx: CatalogContext) -> dict[str, str]:
+    return {person.profile_id: person.display_name for person in await list_people(ctx.conn)}
+
+
+def _name(names: dict[str, str], profile_id: str | None) -> str:
+    # Someone no longer active is not listed; their id is all there is.
+    if profile_id is None:
+        return texts_es.PIECES["empty"]
+    return names.get(profile_id, profile_id)
+
+
+async def _supplier_names(ctx: CatalogContext, priced: Sequence[prices.Price]) -> dict[int, str]:
+    found = {}
+    for party_id in {price.party_id for price in priced}:
+        party = await parties.get_party(ctx.conn, party_id)
+        if party is None:
+            raise RuntimeError(f"a price names no party {party_id}")
+        found[party_id] = party.short_name
+    return found
+
+
+def _heading(product: products.Product) -> str:
+    return texts_es.PIECES["prices_heading"].format(name=clip(product.name))
+
+
+def _record(ctx: CatalogContext) -> int | None:
+    """Return the id of the product whose prices the person is on."""
+    if ctx.focus is None or ctx.focus.state.get("screen") != _SCREEN:
+        return None
+    record = ctx.focus.state.get("record")
+    return record if isinstance(record, int) else None
+
+
+def _drafted(ctx: CatalogContext, key: str) -> int | None:
+    """Return the id the focus draft holds under ``key``."""
+    if _record(ctx) is None or ctx.focus is None:
+        return None
+    value = ctx.focus.state["draft"].get(key)
+    return value if isinstance(value, int) else None

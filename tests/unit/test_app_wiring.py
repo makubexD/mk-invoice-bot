@@ -44,12 +44,15 @@ from invoicebot.app import (
     _sol_secrets,
     _validation_handlers,
     _validation_secrets,
+    _with_erp_tasks,
 )
 from invoicebot.auth.google_oauth import GOOGLE_OAUTH_ADAPTER, google_secrets
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
 from invoicebot.fetchers.sunat_sol import SECRETS, SunatSolFetcher
+from invoicebot.kernel.wiring import ErpWiring
+from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.steps import DELIVER_STEP, PORTAL_CHECK_STEP, PORTAL_PROBE_STEP, SUNAT_RECHECK_STEP
 from invoicebot.pipeline.sunat_recheck import skip_recheck
 from invoicebot.pipeline.validate import VALIDATE_STEP
@@ -852,3 +855,13 @@ def test_perunio_is_in_a_flows_registry_only_when_the_flow_lists_it(
     )
 
     assert isinstance(registries[name].get("perunio"), PerunioFetcher) is listed
+
+
+@pytest.mark.parametrize("erp_on", [False, True], ids=["erp_off", "erp_on"])
+def test_with_erp_tasks_appends_the_module_tasks_last_only_when_erp_is_on(erp_on: bool) -> None:
+    """R-C21: the daily loop runs capture's tasks, then the ERP modules' tasks when ERP is on."""
+    base = [DailyTask(key="backup", at=time(2, 0), run=_noop)]
+    recheck = DailyTask(key="erp_catalog_recheck", at=time(7, 0), run=_noop)
+    erp = ErpWiring(cast(Any, object()), cast(Any, object()), (recheck,)) if erp_on else None
+
+    assert _with_erp_tasks(base, erp) == ([*base, recheck] if erp_on else base)

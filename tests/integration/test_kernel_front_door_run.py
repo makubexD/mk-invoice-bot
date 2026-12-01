@@ -22,8 +22,10 @@ from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, merge
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.commands import COMMANDS
+from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -260,7 +262,8 @@ def _db_door_for(registry: Registry) -> FrontDoor:
 def _production_registry() -> Registry:
     """The modules the bot ships today, as ``modules.AVAILABLE`` builds them."""
     erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles("owner", frozenset())
-    return Registry.build((build(erp, roles, None) for build in AVAILABLE.values()), frozenset(COMMANDS))
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+    return Registry.build((build(erp, roles, deps) for build in AVAILABLE.values()), frozenset(COMMANDS))
 
 
 def _ventas() -> Module:
