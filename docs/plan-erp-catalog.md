@@ -75,9 +75,13 @@ Shapes several steps share. They are defined in the step named, and later steps 
 - In `modules/catalog/suppliers.py`, Step 14: `SupplierFacts(ruc, legal_name, estado, condicion, address: str | None,
   source: Literal["port", "padron"])` and the lookup outcomes `Invalid(reason)`, `Existing(party)`, `Unknown()`,
   `Found(facts)`, `NoAnswer()`.
-- In `modules/catalog/api.py`, Step 15: `Hit(kind: Literal["supplier", "customer", "product", "category"], id: int,
-  title: str, detail: str)` and `PriceLine(party_id, supplier, amount: Decimal, currency, unit, priced_on, source,
-  source_ref)`.
+- In `modules/catalog/search.py`, Step 15 (re-exported by `api.py`, which imports it):
+  `Hit(kind: Literal["supplier", "customer", "product", "category"], id: int, title: str, detail: str)`.
+- In `modules/catalog/api.py`, Step 15: `PriceLine(party_id, supplier, amount: Decimal, currency, unit, priced_on,
+  source, source_ref)` and, for lint's 6-argument cap, `ProductRequest(name, category_id, purchase_unit, export_unit,
+  factor, source, party_id)`, `Matching(settings: CatalogSettings, dictionary: Dictionary)` and
+  `PriceRequest(product_id, party_id, amount: Decimal, currency, priced_on, source, source_ref, includes_igv=False,
+  corrects_id=None)`.
 
 Every store function is async, takes `conn` and never commits. Every write takes `actor` and `now` and writes its
 audit row through `audit_change` in the same transaction (R-C19), so the screens and `catalog.api` cannot forget it.
@@ -631,13 +635,12 @@ Files: `src/invoicebot/modules/catalog/search.py` (new), `src/invoicebot/modules
      `get_product(conn, areas, product_id) -> Product | None` [`view_products`, returns the live product];
    - `suppliers_for_product(conn, areas, product_id) -> list[Party]` and `latest_prices(conn, areas, product_id) ->
      list[PriceLine]` [`view_prices`];
-   - `create_product(conn, areas, *, name, category_id, purchase_unit, export_unit, factor, source, party_id, actor,
-     now, settings, dictionary) -> tuple[Product, Match]` [`add_product`]: normalises `name`, runs `match` on
+   - `create_product(conn, areas, request: ProductRequest, *, matching: Matching, actor, now) ->
+     tuple[Product, Match]` [`add_product`]: normalises `request.name`, runs `match` on
      `candidates`; `exact` → the existing product, no write; `alias` → `add_alias` on it and that product (R-C14,
-     logged by its audit row); `new` → `add_product`, then `add_doubts`;
-   - `add_price(conn, areas, *, product_id, party_id, amount, currency, priced_on, source, source_ref, actor, now,
-     includes_igv=False, corrects_id=None) -> Price` [`add_price`]: `unit` is the product's `purchase_unit`
-     (R-C17);
+     logged by its audit row); `new` → `add_product`, then `add_doubts` (it takes no `now`);
+   - `add_price(conn, areas, request: PriceRequest, *, actor, now) -> Price` [`add_price`]: `unit` is the product's
+     `purchase_unit` (R-C17);
    - `OPEN_BUTTON_ID = "cat_open"` and `open_catalog(areas) -> Button | None`: `Button(id=OPEN_BUTTON_ID,
      title="Catálogo")` when `admin` is in the areas, else None (E3a's catalog screens are the admin's, E-D023).
    - `CatalogDenied` is re-exported.
