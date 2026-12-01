@@ -8,7 +8,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal, assert_never
 
 import yaml
 from psycopg import AsyncConnection
@@ -56,14 +56,25 @@ from invoicebot.modules.catalog.adding import Matching, ProductRequest
 from invoicebot.modules.catalog.handler import CatalogHandler
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary
-from invoicebot.modules.catalog.parties import Party
+from invoicebot.modules.catalog.parties import NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
-from invoicebot.modules.catalog.suppliers import recheck_task
+from invoicebot.modules.catalog.suppliers import (
+    Existing,
+    Found,
+    Invalid,
+    NoAnswer,
+    NotInPadron,
+    Unknown,
+    lookup_supplier,
+    recheck_task,
+    verification_for,
+)
 from invoicebot.modules.catalog.texts_es import CATALOG, PIECES, TITLE
+from invoicebot.sunat.port import SunatPort
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -73,9 +84,16 @@ __all__ = [
     "PriceLine",
     "PriceRequest",
     "ProductRequest",
+    "VendorCreated",
+    "VendorExisting",
+    "VendorInvalid",
+    "VendorNotFound",
+    "VendorRequest",
     "add_price",
     "build",
+    "categories",
     "create_product",
+    "create_vendor",
     "get_customer",
     "get_product",
     "get_supplier",
@@ -310,6 +328,103 @@ async def add_price(
         corrects_id=request.corrects_id,
     )
     return await prices.add_price(conn, price, actor=actor, now=now)
+
+
+@dataclass(frozen=True)
+class VendorInvalid:
+    """The text is not a RUC; ``reason`` says why."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class VendorExisting:
+    """A supplier or vendor already has the RUC; nothing was written."""
+
+    party: Party
+
+
+@dataclass(frozen=True)
+class VendorNotFound:
+    """The port refused the RUC as invalid; nothing was written."""
+
+
+@dataclass(frozen=True)
+class VendorCreated:
+    """The vendor that was added."""
+
+    party: Party
+
+
+@dataclass(frozen=True)
+class VendorRequest:
+    """A vendor to add: its short name and, when it has one, the RUC the person typed."""
+
+    short_name: str
+    ruc: str | None
+
+
+VendorResult = VendorInvalid | VendorExisting | VendorNotFound | VendorCreated
+
+
+async def create_vendor(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    port: SunatPort,
+    request: VendorRequest,
+    *,
+    actor: str,
+    now: datetime,
+) -> VendorResult:
+    """Add a vendor, checking its RUC with SUNAT when it has one (E-D046, R-C5, R-C6).
+
+    Without a RUC only the short name is saved. When SUNAT cannot answer the vendor is saved
+    ``unverified`` and the daily recheck completes it (R-C21).
+
+    Raises:
+        CatalogDenied: the areas may not add vendors.
+    """
+    require(areas, "add_vendor")
+    name = request.short_name
+    if request.ruc is None:
+        return VendorCreated(await parties.add_vendor(conn, NewVendor(name), actor=actor, now=now))
+    outcome = await lookup_supplier(conn, port, request.ruc)
+    match outcome:
+        case Invalid(reason=reason):
+            return VendorInvalid(reason)
+        case Existing(party=party):
+            return VendorExisting(party)
+        case Unknown():
+            return VendorNotFound()
+        case Found(facts=facts):
+            new = NewVendor(
+                name,
+                ruc=facts.ruc,
+                legal_name=facts.legal_name,
+                estado=facts.estado,
+                condicion=facts.condicion,
+                address=facts.address,
+                verification=verification_for(facts),
+                checked_at=now,
+            )
+        case NotInPadron() | NoAnswer():
+            digits = "".join(char for char in request.ruc if char.isdigit())
+            new = NewVendor(name, ruc=digits, verification=verification_for(None))
+        case _:
+            assert_never(outcome)
+    return VendorCreated(await parties.add_vendor(conn, new, actor=actor, now=now))
+
+
+async def categories(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], purpose: Literal["catalog", "expenses"]
+) -> list[parties.Category]:
+    """Return the visible categories of the visible groups of ``purpose``, by group then name (E-D046).
+
+    Raises:
+        CatalogDenied: the areas may not pick categories.
+    """
+    require(areas, "pick_categories")
+    return await parties.categories(conn, purpose=purpose)
 
 
 def open_catalog(areas: AbstractSet[str]) -> Button | None:
