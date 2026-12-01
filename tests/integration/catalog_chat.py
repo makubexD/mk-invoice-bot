@@ -8,8 +8,9 @@ the autouse ``clean_catalog_chat`` fixture together with :class:`CatalogChat`.
 from __future__ import annotations
 
 import itertools
+import json
 import re
-from collections.abc import AsyncIterator, Mapping
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -20,7 +21,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import COMPANY_RUC, clear_catalog
+from integration.catalog_db import COMPANY_ANEXOS, COMPANY_RUC, clear_catalog
 from invoicebot.api.intake_route import IntakeDeps, persist
 from invoicebot.channels.base import Button, InboundMessage, OutboundMessage
 from invoicebot.channels.profiles import ProfileIndex
@@ -163,6 +164,8 @@ class CatalogChat:
         self._factories = factories
         self._deps = deps
         self._sender = sender
+        #: The catalog's ``company_anexos`` as (code, address); set before the first message.
+        self.company_anexos: Sequence[tuple[str, str]] = COMPANY_ANEXOS
         self._cfg = _config()
         self._intake: IntakeDeps | None = None
         self._next_at: datetime | None = None
@@ -210,7 +213,11 @@ class CatalogChat:
     async def _open(self) -> IntakeDeps:
         """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
         enabled = ", ".join(self._factories)
-        (self._tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
+        catalog = {"company_anexos": [{"code": c, "address": a} for c, a in self.company_anexos]}
+        modules = {"catalog": catalog} if "catalog" in self._factories else {}
+        # JSON is YAML, so the settings need no quoting care.
+        text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n"
+        (self._tmp_path / "erp.yaml").write_text(text, encoding="utf-8")
         erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, self._factories, deps=self._deps)
         assert erp is not None
         async with self._pool.connection() as conn:

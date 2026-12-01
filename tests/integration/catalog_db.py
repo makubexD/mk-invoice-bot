@@ -24,6 +24,8 @@ _CATALOG_TABLES = (
 SEEDED_GROUPS = ("Alimentos y bebidas", "Embalaje y logística")
 
 COMPANY_RUC = "20999999990"
+#: The company's own anexos in the catalog's settings, as (code, address): the picker's list (R-C9).
+COMPANY_ANEXOS = (("0001", "AV. EJEMPLO 100, LIMA"), ("0002", "JR. EJEMPLO 200, CALLAO"))
 
 
 async def clear_catalog(conn: AsyncConnection[Any]) -> None:

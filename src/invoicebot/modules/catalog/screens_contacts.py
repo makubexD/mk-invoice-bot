@@ -24,7 +24,6 @@ from invoicebot.modules.catalog.screens_suppliers import (
     tell_current,
 )
 from invoicebot.modules.catalog.view import back, button, clip, show
-from invoicebot.sunat.port import SunatPortError
 
 _NAME_MAX: Final = 40
 _ADDRESS_MAX: Final = 200
@@ -33,8 +32,6 @@ _PHONE: Final = re.compile(r"[0-9]{6,15}")
 # shortcut: only the oldest lines are listed, so the message stays under 1024 characters;
 # page the list if a supplier ever has more.
 _LISTED: Final = 8
-#: With "Sin anexo aún" the establishments leave one of the list's 10 rows, for "Mantener".
-_ANEXO_ROWS: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
 #: What a role button's id carries instead of its shown title, in the order of ``texts_es.CONTACT_ROLES``.
@@ -311,29 +308,19 @@ async def _typed_on_services(ctx: CatalogContext, msg: InboundMessage, _text: st
 
 async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     """Ask which of the company's own establishments the branch is (R-C9)."""
-    try:
-        company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc)
-    except SunatPortError:
-        # An edit keeps its anexo: not reading the list says nothing about it.
-        kept = draft.get("anexo")
-        await show(ctx, "CA-142" if kept is None else "CA-218", record=party.short_name)
-        await _save_branch(ctx, party, draft, anexo=kept)
-        return
-    # The code goes into a button id, so one that isn't digits (SUNAT's data) is left out.
-    usable = [e for e in company.establishments if e.codigo.isascii() and e.codigo.isdigit()]
-    offered = usable[:_ANEXO_ROWS]
+    offered = ctx.catalog.settings.company_anexos
     if not offered:
         await _save_branch(ctx, party, draft, anexo=draft.get("anexo"))
         return
-    await _show_anexos(ctx, party, {**draft, "anexos": [[e.codigo, e.direccion] for e in offered]})
+    await _show_anexos(ctx, party, {**draft, "anexos": [[anexo.code, anexo.address] for anexo in offered]})
 
 
 async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
-    # The draft keeps what SUNAT answered, so asking again does not call it again.
+    # The draft keeps the setting's list the buttons were built from.
     lines = [
         texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
-    # An edit marks the branch's anexo, or offers to keep it when SUNAT's rows do not hold it.
+    # An edit marks the branch's anexo, or offers to keep it when the list does not hold it.
     kept = draft.get("anexo")
     rows = [
         button(choice_id("branexo", code, draft), texts_es.MARKED.format(name=line) if code == kept else line)

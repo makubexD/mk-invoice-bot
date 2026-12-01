@@ -286,7 +286,6 @@ CATALOG = Catalog(
         "CA-139": 'Dirección, o "no":',
         "CA-140": "Servicios:",
         "CA-141": "¿Qué anexo de tu Ficha RUC es?\n{lines}",
-        "CA-142": "No pude leer tus anexos ahora; la guardo sin anexo.",
         "CA-143": "Sede {name} guardada.",
         "CA-149": "Editar:",
         "CA-150": "Nombre de la empresa:",
@@ -352,7 +351,6 @@ CATALOG = Catalog(
             "¿Quito la sede {name}? Desde el chat no se puede recuperar; habría que agregarla de nuevo."
         ),
         "CA-217": "Quité la sede {name}.",
-        "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
         "CA-219": "No tienes permiso para eso.",
         "CA-220": (
             "¿Oculto {name} ({group})?\nProductos que la usan: {products}. Proveedores: {suppliers}. "
