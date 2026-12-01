@@ -13,6 +13,15 @@ Lane setup:
 
 The port's shapes and errors, `RecordingPort` and `build_port` are defined in `docs/plan-erp-sunat-port.md`.
 
+## Before this plan runs
+
+Two retry risks can still pay for the same download twice. The coordinator settles both first.
+
+1. Reuse of a paid download: a failed database commit or a lost job lease after `fetch_document` still makes the next
+   run pay again. Decide how a retry reuses the files already paid for, and add it as a step.
+2. Contract: `ProviderUnavailable` must say whether Perunio may have billed (for example a read timeout after the
+   request was sent). `SunatUnavailable` maps to `TIMEOUT`, which retries once and would pay twice.
+
 ## Step 1: The `mk_sunat` dependency and its import contract `[worker]`
 
 Prerequisite (S1): `mk-sunat-api` has a pinned release tag that `uv add` can install. If it has none, stop the lane
