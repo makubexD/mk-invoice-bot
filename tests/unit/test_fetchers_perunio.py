@@ -241,6 +241,7 @@ async def test_fetch_xml_read_back_failure_is_missing_docs(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     """R-S5: an XML that cannot be read back is TECHNICAL to xml_reason, but never retried once paid."""
+    # Patched because a read that fails right after its write cannot be set up on disk, as root least of all.
     monkeypatch.setattr("invoicebot.fetchers.perunio.xml_reason", lambda *_: FetchReason.TECHNICAL)
     result = await PerunioFetcher(_fake(), frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), tmp_path)
     assert result.reason is FetchReason.MISSING_DOCS

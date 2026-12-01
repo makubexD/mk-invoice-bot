@@ -30,6 +30,9 @@ UTF8_BOM = b"\xef\xbb\xbf"
 ASCII_WHITESPACE = b" \t\r\n"
 #: The first amount with 11 integer digits; the typed amount columns are NUMERIC(12, 2).
 AMOUNT_LIMIT = Decimal(10) ** 10
+
+#: A longer numero is kept as the XML wrote it: ``int()`` raises on a few thousand digits.
+MAX_CANONICAL_NUMERO_CHARS = 20
 # A UTF-16 LE BOM also starts a UTF-32 LE document; UTF-32 BE needs its own entry.
 REJECTED_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 INVOICE_ROOT = "Invoice"
@@ -271,7 +274,8 @@ def _add_id(fields: dict[str, Field], value: str | None) -> None:
     if separator and serie and numero:
         _add(fields, "serie", serie)
         # A non-digit numero is kept as the XML wrote it, so only a plain number is canonicalized.
-        value = canonical_numero(numero) if numero.isascii() and numero.isdigit() else numero
+        plain = len(numero) <= MAX_CANONICAL_NUMERO_CHARS and numero.isascii() and numero.isdigit()
+        value = canonical_numero(numero) if plain else numero
         _add(fields, "numero", value)
 
 
@@ -288,7 +292,8 @@ def _add_amount(fields: dict[str, Field], name: str, value: str | None) -> None:
     so it is dropped like a non-number instead of failing the save (R-2.12).
     """
     amount = finite_decimal(value) if value is not None else None
-    if amount is not None and abs(amount) < AMOUNT_LIMIT:
+    # copy_abs, not abs: abs() applies the decimal context and raises Overflow on 1E+999999999.
+    if amount is not None and amount.copy_abs() < AMOUNT_LIMIT:
         fields[name] = Field(value=str(amount), source="xml", confidence=FULL_CONFIDENCE)
 
 

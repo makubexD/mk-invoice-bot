@@ -161,7 +161,7 @@ def test_parse_reduced_rate_invoice_without_charges() -> None:
     assert "discounts" not in reading.fields
 
 
-@pytest.mark.parametrize("amount", ["10000000000", "1E+15", "-10000000000"])
+@pytest.mark.parametrize("amount", ["10000000000", "1E+15", "-10000000000", "1E+999999999", "-1E+999999999"])
 def test_parse_invoice_xml_drops_an_amount_too_large_to_store(amount: str) -> None:
     """R-2.12: an amount with more than 10 integer digits is dropped, not stored."""
     reading = parse_invoice_xml(_invoice_xml(base=amount).encode())
@@ -293,6 +293,15 @@ def test_parse_invoice_xml_accepts_a_utf8_bom_and_leading_newline() -> None:
     reading = parse_invoice_xml(b"\xef\xbb\xbf\n" + invoice)
 
     assert reading.value("numero") == "15160"
+
+
+def test_parse_invoice_xml_keeps_a_huge_numero_as_written() -> None:
+    """R-S5: a numero of thousands of digits does not raise, so a paid XML is never retried."""
+    numero = "1" * 5000
+
+    reading = parse_invoice_xml(_invoice_xml(numero=numero).encode())
+
+    assert reading.fields["numero"].value == numero
 
 
 def test_parse_invoice_xml_strips_leading_zeros_from_numero() -> None:

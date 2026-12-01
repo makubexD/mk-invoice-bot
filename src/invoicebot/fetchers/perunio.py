@@ -81,7 +81,7 @@ def _store(
 ) -> FetchResult:
     """Store the paid files; a failure keeps none and is never retried (R-5.6, R-S5).
 
-    The CDR is not an invoice file (R-S5). ``stem`` comes from the key, never from ``DocFile.filename``.
+    Only the pdf and xml are invoice files (R-S5). ``stem`` comes from the key, not ``DocFile.filename``.
     A storing failure is MISSING_DOCS: a technical reason or a raised OSError would pay again.
     """
     paths: list[Path] = []
@@ -91,6 +91,9 @@ def _store(
     except OSError as err:
         logger.error("perunio: storing a paid download failed: %s", type(err).__name__)
         reason = FetchReason.MISSING_DOCS
+    else:
+        if reason is not None:
+            logger.warning("perunio: a paid download was dropped: %s", reason.value)
     if reason is None and written:
         return FetchResult(FetchReason.OK, tuple(written), None)
     _discard(paths)
@@ -117,7 +120,8 @@ def _write(
         OSError: when a file cannot be written or hashed.
     """
     for file in files:
-        if file.kind == "cdr":
+        # An allow-list: any other kind from a provider must not reach a path or a consumer.
+        if file.kind not in ("pdf", "xml"):
             continue
         reason = _size_or_type_reason(file, max_bytes)
         if reason is not None:

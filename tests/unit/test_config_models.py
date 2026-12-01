@@ -1362,6 +1362,7 @@ def _config_with_channel(tmp_path: Path, *channels: dict[str, Any], env: str | N
     document["channels"].extend(channels)
     if env is not None:
         document["env"] = env
+    if env == "production":
         document["sunat"]["port"] = "mk_sunat"  # production + perunio needs it (R-S4)
     return _write_yaml(tmp_path / "example.yaml", document)
 
