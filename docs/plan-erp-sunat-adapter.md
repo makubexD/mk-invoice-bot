@@ -151,7 +151,7 @@ Files: `src/invoicebot/padron.py`, `tests/unit/test_padron.py`, `tests/integrati
    add it to a new file) that runs `DELETE FROM padron` and `DELETE FROM kv WHERE key = RUC_LOADED_KEY` before each
    test, since Steps 4, 5 and 7 share `erp_sunat_test`.
 
-Test: `uv run pytest -q tests/unit/test_padron.py tests/integration/test_import_padron.py`
+Test: `uv run pytest -q tests/unit/test_padron.py tests/integration/test_import_padron.py && uv run mypy src`
 
 ## Step 6: The adapter: `fetch_document` and the error mapping `[worker]`
 

@@ -49,7 +49,7 @@ Out of scope, each moved to its first caller (the repo forbids a hook without a 
 ## 3. Data
 
 One migration, `0027_padron_address` (E2a adapter plan, expand-only, after `0026_catalog_area`): the `padron` address columns (R-S16).
-Credits, the "Perunio skipped" flag and the two padrón load times live in `kv`. Fetch by key uses the existing `invoices`, `files`,
+Credits, the "Perunio skipped" flag and the padrón load time (`padron.ruc_loaded_at`) live in `kv`. Fetch by key uses the existing `invoices`, `files`,
 `jobs` and `messages` tables; `fetch_key` is a new step name in `pipeline/steps.py`.
 
 ## 4. Key parser cases
