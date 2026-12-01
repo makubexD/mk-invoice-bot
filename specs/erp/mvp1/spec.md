@@ -57,7 +57,7 @@ No migration. Credits and the "Perunio skipped" flag live in `kv`. Fetch by key 
 | `20000000001-01-E001-00000040` | same |
 | `20000000001 e001 40` | same |
 | `20000000001 B001-7` | tipo 03 |
-| `20100070970 E001-12 NC` | tipo 07 |
+| `20000000001 E001-12 NC` | tipo 07 |
 | `20000000001 07 F001-3` | tipo 07 |
 | `2000000002 E001-40` | BR-K02 (10 digits) |
 | `20000000002 E001-40` (check digit should be 1) | BR-K02 |
