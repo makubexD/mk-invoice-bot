@@ -11,8 +11,8 @@ Lane setup:
   holds part 1.
 - In that shell: `export TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_catalog_test`.
 - Never touch the live bot, its database, its secrets or a deploy script. No test reaches the network.
-- Step 14 also needs E2a's Step 7 (`invoicebot.sunat.factory.build_port`) on `main`; if it is not there when Step 13
-  is done, stop and tell the coordinator.
+- Steps 15 and 16 also need E2a's Step 7 (`invoicebot.sunat.factory.build_port`) on `main`; if it is not there when
+  Step 14 is done, stop and tell the coordinator.
 
 This part turns the catalog on: Admin gains "Catálogo", and the admin can keep suppliers, customers, products,
 prices and categories and answer doubts from the chat on Telegram and WhatsApp (R-C22). The Compras and Ventas rows
@@ -38,7 +38,7 @@ Shapes several steps share. They are defined in the step named, and later steps 
   deps, sender)`; `await chat.send(text)` and `await chat.press(button_id)` return the outbox rows that message
   queued as `Sent(text, buttons: tuple[Button, ...], rule_id)`; `chat.at(when)` sets the next payload's time. People:
   owner `o`, display name `Dueño` (Telegram 7, WhatsApp `51900000000`), and `daniel`, display name `Daniel` (sender,
-  `compras` granted), with `marta` (display name `Marta`) in `k_people` for Step 7. `sent.texts_with(rule_id)`
+  `compras` granted), with `marta` (display name `Marta`) in `k_people` for Step 8. `sent.texts_with(rule_id)`
   filters. Every flow test runs with `@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])`.
 - `modules/catalog/ids.py`, Step 2: every button id the catalog sends, built as `cat_<screen>[_<action>][_<id>]`
   (record ids are integers, so an id stays far below Telegram's 64 bytes). Admin's "Volver" target is the literal
@@ -51,7 +51,7 @@ Shapes several steps share. They are defined in the step named, and later steps 
   `ids.py` screen to a screen function `async (ctx, msg, arg) -> None`, and typed text by the focus `step`. The focus
   state is `{"screen": str, "page": int, "record": int | None, "draft": dict}`; each step below names the `step`
   values it adds. Screen functions live in `screens_<area>.py` files next to the handler.
-- `api.build(erp, roles, deps) -> Module`: Step 2.
+- `api.build(erp, roles, deps) -> Module`: Step 3.
 
 ## Step 1: The catalog chat harness `[worker]`
 
@@ -72,18 +72,40 @@ Files: `tests/integration/catalog_chat.py` (new), `tests/integration/test_catalo
 
 Test: `uv run pytest -q tests/integration/test_catalog_chat.py`
 
-## Step 2: The catalog module, its home and search `[inline: user-facing copy]`
+## Step 2: Formats, button ids and the handler skeleton `[inline: user-facing formats and the handler's routing shape]`
 
-Files: `src/invoicebot/modules/catalog/api.py`, `src/invoicebot/modules/catalog/handler.py` (new),
-`src/invoicebot/modules/catalog/ids.py` (new), `src/invoicebot/modules/catalog/format.py` (new),
-`src/invoicebot/modules/catalog/screens_home.py` (new), `src/invoicebot/modules/catalog/texts_es.py`,
-`src/invoicebot/modules/__init__.py`, `tests/integration/test_catalog_home_channels.py` (new).
+Files: `src/invoicebot/modules/catalog/ids.py` (new), `src/invoicebot/modules/catalog/format.py` (new),
+`src/invoicebot/modules/catalog/handler.py` (new), `tests/unit/test_catalog_format.py` (new).
+
+1. `ids.py` and `format.py` as in the shared shapes.
+2. `CatalogHandler` as in the shared shapes. Its screen table and focus-step table are module-level dicts in
+   `handler.py`, filled by the decorators `@screen("<screen>")` and `@step("<step>")` that the `screens_<area>.py`
+   modules apply; `api.py` imports each screens module so they register (Step 3 adds the first). A press whose screen
+   is not in the table, and typed text with a focus step not in the table, open the `home` screen.
+3. Test cases:
+   - `row_title("Distribuidora Ejemplo Este")` → 20 characters ending in `…`; a 20-character text → unchanged;
+   - `money(Decimal("31.2"), "PEN")` → `S/ 31.20`; `money(Decimal("1234.5"), "USD")` → `US$ 1,234.50`;
+     `money(Decimal("10"), "EUR")` → `€ 10.00`;
+   - `currency_word("PEN")` → `soles`, `"USD"` → `dólares`, `"EUR"` → `euros`;
+   - `month(date(2026, 9, 3))` → `09/2026`; `day(date(2026, 11, 28))` → `28/11`;
+   - `strike("S/ 1")` → each of the 4 characters followed by U+0336 (8 code points);
+   - `numbered(["a", "b"])` → `"1. a\n2. b"`;
+   - every id `ids.py` builds for a record id of 10^12 is at most 64 bytes and starts with `cat_`;
+   - two functions decorated `@screen("x")` → `ValueError` naming `x` at import (a screen registered twice).
+
+Test: `uv run pytest -q tests/unit/test_catalog_format.py`
+
+## Step 3: The catalog module, its home and search `[inline: user-facing copy]`
+
+Files: `src/invoicebot/modules/catalog/api.py`, `src/invoicebot/modules/catalog/screens_home.py` (new),
+`src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_home_channels.py` (new).
 
 1. `api.build(erp, roles, deps)` (R-C1): `deps is None` → `ValueError("catalog needs the SUNAT port")`; settings from
    `CatalogSettings.from_erp(erp)` (a `ValidationError` is a `ValueError`, so bad settings turn ERP off with the
    existing log); `Module(name="catalog", area="admin", title="Catálogo", commands=(), button_prefix="cat_",
    handle=CatalogHandler(...), catalog=CATALOG, daily=(recheck_task(deps.sunat, settings),))`. `AVAILABLE` gains
-   `"catalog": catalog.build`.
+   `"catalog"` in Step 15, together with the app's `deps`; until then the tests pass
+   `factories={**AVAILABLE, "catalog": catalog.api.build}` to `CatalogChat` and `erp_wiring`.
 2. Home, pressed through `cat_open` (A1, R-C3), heading `Admin · Catálogo` (`record="Catálogo"`), focus step `home`:
    CA-001 with the counts (`count_parties` per kind, `count_products`, `count_open`) and the list "Proveedores",
    "Clientes", "Productos", "Categorías", "Revisar dudas ({n})", "Volver". "Volver" is `ad_menu`.
@@ -92,12 +114,12 @@ Files: `src/invoicebot/modules/catalog/api.py`, `src/invoicebot/modules/catalog/
    - hits → CA-101 "Encontré:\n{lines}", lines `numbered` as "Proveedor · {short_name}", "Cliente · {short_name}",
      "Producto · {name}", "Categoría · {name} ({n} productos)"; rows: up to 7 hits (`row_title` of the name), "Más"
      when more, "Nuevo proveedor", "Volver"; "Más" pages by 7 within the same text;
-   - no hit and the text is a valid RUC → the new-supplier lookup of Step 4 with that RUC;
+   - no hit and the text is a valid RUC → the new-supplier lookup of Step 5 with that RUC;
    - no hit otherwise → CA-013 with "Crear producto" and "Buscar parecido" (A5);
    - "Buscar parecido" → products whose `similarity` to the text's `MergeKey` is at least 0.5, best first, up to 7:
      CA-102 *(derived)* `Parecidos a "{text}":\n{lines}` with those rows and "Volver"; none → CA-103 *(derived)* "No
      encontré nada parecido." with "Crear producto" and "Volver".
-   A hit row opens that record's card (Steps 5, 7, 9, 11). "Crear producto" starts Step 8 with the typed text as the
+   A hit row opens that record's card (Steps 6, 8, 10, 12). "Crear producto" starts Step 9 with the typed text as the
    name proposal.
 4. The three list screens (steps `suppliers`, `customers`, `products`): CA-105 *(derived)* "{title}: {count}. Escribe
    parte de un nombre para buscar." with the records' rows, "Más", "Nuevo proveedor" / "Nuevo cliente" / "Nuevo
@@ -112,8 +134,8 @@ Files: `src/invoicebot/modules/catalog/api.py`, `src/invoicebot/modules/catalog/
      the two names, "Nuevo proveedor", "Volver";
    - type "zzz" → CA-013 `No tengo "zzz". ¿Lo creo?` with "Crear producto" and "Buscar parecido";
    - products `INCA KOLA 500ML PQ X 12`, `Kola Inglesa 2.25 L · caja x6`, `Panetón 900 g caja x6`: type "kola inca
-     900" → CA-013 → "Buscar parecido" → CA-102 listing the Inca Kola product (0.82) then Kola Inglesa (0.51), not the
-     Panetón (0.41);
+     600 ml" (key `INCA KOLA 600 ML`; no product holds `600`, so search finds nothing) → CA-013 → "Buscar parecido" →
+     CA-102 listing the Inca Kola product (0.8333) then Kola Inglesa (0.5789), not the Panetón (0.375);
    - type "x" → CA-104;
    - 12 suppliers → "Proveedores" shows 6 rows, "Más", "Nuevo proveedor", "Ocultos", "Volver" (10 rows); "Más" → the
      next 6;
@@ -124,12 +146,16 @@ Files: `src/invoicebot/modules/catalog/api.py`, `src/invoicebot/modules/catalog/
 
 Test: `uv run pytest -q tests/integration/test_catalog_home_channels.py tests/unit/test_catalog_texts.py`
 
-## Step 3: Admin's "Catálogo" row `[worker]`
+## Step 4: Admin's "Catálogo" row `[worker]`
 
 Files: `src/invoicebot/modules/admin/handler.py`, `src/invoicebot/modules/admin/api.py`,
 `tests/integration/test_erp_admin_channels.py`, `.importlinter`.
 
 1. `admin.build(erp, roles, deps)` passes `AdminHandler(roles, catalog_enabled="catalog" in erp.enabled)`.
+   In `test_erp_admin_channels.py`, every `erp_wiring(db_pool, tmp_path, cfg, AVAILABLE)` call passes
+   `deps=ModuleDeps(catalog_fake_sunat(), "20999999990")` (`20999999990` is allowlisted in
+   `tests/synthetic_rucs.txt` and its check digit is valid); the catalog-enabled cases pass
+   `{**AVAILABLE, "catalog": catalog.api.build}` as the factories (the catalog joins `AVAILABLE` in Step 15).
 2. Admin's menu (AD-001, R-C3) becomes "Personas", "Permisos", "Catálogo", "Salir" when the catalog is enabled: four
    options, so a list (R-K16). The "Catálogo" row is `catalog.api.open_catalog(ctx.areas)` (id `cat_open`, title
    "Catálogo"); the front door routes its press to the catalog by prefix. Without the catalog the menu stays the three
@@ -146,7 +172,7 @@ Files: `src/invoicebot/modules/admin/handler.py`, `src/invoicebot/modules/admin/
 
 Test: `uv run pytest -q tests/integration/test_erp_admin_channels.py && uv run lint-imports`
 
-## Step 4: A new supplier `[inline: user-facing copy]`
+## Step 5: A new supplier `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_suppliers.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_supplier_new_channels.py` (new).
@@ -163,7 +189,7 @@ Catálogo` until the supplier has a short name, then `Admin · {short_name}`.
    - `Invalid(reason)` → CA-003 (`Ese RUC no es válido (tiene 10 dígitos; debe tener 11). Envíamelo de nuevo.`; the
      mock-up's wording is replaced by the spec's), step stays `sup_ruc`;
    - `Existing(party)` → CA-006 `Ese RUC ya es {short_name} (desde {since}).` with `since` = `month(created_at)`, then
-     the supplier card (Step 5) in the same reply. The spec opens the card; the mock-up's "Ver ficha" / "Otro RUC"
+     the supplier card (Step 6) in the same reply. The spec opens the card; the mock-up's "Ver ficha" / "Otro RUC"
      buttons are dropped;
    - `Unknown` → CA-005, step stays `sup_ruc`;
    - `Found(facts)` with `flagged(...)` → CA-008 with "Guardar igual" and "No guardar" (step `sup_flagged`); "No
@@ -184,7 +210,7 @@ Catálogo` until the supplier has a short name, then `Admin · {short_name}`.
    otherwise) → CA-011 `Guardado en {categories}. Falta: {missing}.` with "Agregar contacto", "Ver ficha", "Listo";
    `missing` joins, in this order, "verificación en SUNAT" (unverified), "correo de cotizaciones", "contactos". A
    flagged supplier then gets CA-116 "Guardado con la marca ⚠ {condicion}. Se verá al pedirle cotización." in the
-   same reply. "Agregar contacto" → Step 6; "Ver ficha" → Step 5; "Listo" → the supplier list.
+   same reply. "Agregar contacto" → Step 7; "Ver ficha" → Step 6; "Listo" → the supplier list.
 7. Test cases, on both channels (owner):
    - `20000000001` → CA-010 with `CAJAS EJEMPLO S.A.C.`, `SUNAT: activo, habido · AV. EJEMPLO 120, LIMA`, buttons
      "Cajas Ejemplo" and "Escribir otro" → "Cajas Ejemplo" → CA-113 → toggle "Embalaje" → "Listo" → CA-011 `Guardado
@@ -206,7 +232,7 @@ Catálogo` until the supplier has a short name, then `Admin · {short_name}`.
 
 Test: `uv run pytest -q tests/integration/test_catalog_supplier_new_channels.py`
 
-## Step 5: The supplier card and its fields `[inline: user-facing copy]`
+## Step 6: The supplier card and its fields `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_suppliers.py`, `src/invoicebot/modules/catalog/texts_es.py`,
 `tests/integration/test_catalog_supplier_card_channels.py` (new).
@@ -227,7 +253,7 @@ A3, R-C7, R-C8. Steps `sup_card`, `sup_edit_name`, `sup_email`, `sup_currency`, 
 2. Rows (10): "Editar", "Contactos", "Sedes", "Categorías", "Productos y precios", "Correo cotizaciones", "Moneda y
    términos", "Cuenta bancaria", "Ocultar proveedor", "Volver" (to the supplier list).
 3. "Editar" → CA-112 → `update_party(short_name)` → CA-121 *(derived)* "Guardado." and the card.
-   "Categorías" → Step 4's toggle list, pre-marked → `set_party_categories` → CA-121 and the card.
+   "Categorías" → Step 5's toggle list, pre-marked → `set_party_categories` → CA-121 and the card.
    "Correo cotizaciones" → CA-122 *(derived)* "Correo de cotizaciones:"; a reply not matching
    `^[^@\s]+@[^@\s]+\.[^@\s]+$` → CA-123 *(derived)* "Ese correo no parece válido. Envíamelo de nuevo."; else saved
    lower-cased → CA-121 and the card.
@@ -236,8 +262,8 @@ A3, R-C7, R-C8. Steps `sup_card`, `sup_edit_name`, `sup_email`, `sup_currency`, 
    "Cuenta bancaria" → CA-126 *(derived)* "Banco:" → CA-127 *(derived)* "Número de cuenta:" → CA-128 *(derived)*
    "Moneda de la cuenta:" with "Soles", "Dólares", "Euros" → `bank` saved → CA-121 and the card.
    "Productos y precios" → the products with a live price from this supplier as rows (up to 8, "Más", "Volver"); a
-   row opens the product card (Step 9).
-   "Ocultar proveedor" → Step 12.
+   row opens the product card (Step 10).
+   "Ocultar proveedor" → Step 13.
 4. Each save writes one `supplier_edited` audit row with the changed fields (R-C19).
 5. Test cases, on both channels (owner), supplier `Bebidas Ejemplo` (`20000000010`, verified 28/11, category
    Bebidas, contact Eva (Ventas), branch Norte anexo 0003, one price 09/2026):
@@ -255,7 +281,7 @@ A3, R-C7, R-C8. Steps `sup_card`, `sup_edit_name`, `sup_email`, `sup_currency`, 
 
 Test: `uv run pytest -q tests/integration/test_catalog_supplier_card_channels.py`
 
-## Step 6: Contacts and branches `[inline: user-facing copy]`
+## Step 7: Contacts and branches `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_suppliers.py`, `src/invoicebot/modules/catalog/texts_es.py`,
 `tests/integration/test_catalog_contacts_branches_channels.py` (new).
@@ -293,7 +319,7 @@ A3, R-C9. Steps `con_name`, `con_role`, `con_role_typed`, `con_reach`, `br_name`
 
 Test: `uv run pytest -q tests/integration/test_catalog_contacts_branches_channels.py`
 
-## Step 7: Customers `[inline: user-facing copy]`
+## Step 8: Customers `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_customers.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_customers_channels.py` (new).
@@ -312,7 +338,7 @@ A4, R-C10 (no SUNAT lookup). Steps `cus_name`, `cus_country`, `cus_country_typed
    {emails}` / `Representante: {reps}` (display names joined by `, `; empty `—`). Rows: "Editar", "Correos",
    "Representante", "Ocultar cliente", "Volver".
 3. "Correos" → CA-158 *(derived)* "Correos:\n{lines}" with "Agregar correo" and "Volver"; "Agregar correo" → CA-159
-   *(derived)* "Correo:" → Step 5's check (CA-123) → added to `emails` → CA-121 and the card.
+   *(derived)* "Correo:" → Step 6's check (CA-123) → added to `emails` → CA-121 and the card.
 4. "Representante" → CA-160 *(derived)* "¿Quién lo representa?" with a toggle row per active person (`✓ Marta` when
    linked), up to 8, "Más", "Listo" → `set_reps` → CA-121 and the card. The representative is invited as a person
    through Admin → Personas first (A4).
@@ -332,7 +358,7 @@ A4, R-C10 (no SUNAT lookup). Steps `cus_name`, `cus_country`, `cus_country_typed
 
 Test: `uv run pytest -q tests/integration/test_catalog_customers_channels.py`
 
-## Step 8: A new product and its units `[inline: user-facing copy]`
+## Step 9: A new product and its units `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_products.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_product_new_channels.py` (new).
@@ -342,7 +368,7 @@ A5, R-C12, R-C14. Steps `prod_name`, `prod_category`, `prod_buy`, `prod_export`,
 1. "Nuevo producto" or "Crear producto" → CA-161 "Nombre completo:" (from CA-013, the searched text is offered as a
    button `row_title(text)` beside the question *(derived)*).
 2. The name (2 to 80 characters) is normalised and matched against `candidates` before anything is asked:
-   - `exact` → CA-162 *(derived)* `Ya lo tengo: "{name}".` and that product's card (Step 9);
+   - `exact` → CA-162 *(derived)* `Ya lo tengo: "{name}".` and that product's card (Step 10);
    - `alias` → `add_alias` (`source "typed"`), CA-162 and the card;
    - `new` → CA-163 *(derived)* "¿En qué categoría?" with category rows (up to 8, "Más"); the mock-up's flow does
      not show this question, but a product has exactly one category (R-C11, R-C12).
@@ -365,17 +391,19 @@ A5, R-C12, R-C14. Steps `prod_name`, `prod_category`, `prod_buy`, `prod_export`,
    - "Otro" → "pallet" → CA-167 `¿Cuántas unidades por pallet?`;
    - "treinta" → CA-168;
    - "Inca Kola 500 ml paquete x12" → CA-162 and P1's card, no new product;
-   - "FANTA KOLA INGLESA X 2.25 LT X 6 UN" → CA-162 and P2's card; P2 gains that alias;
+   - "Kola Inglés 2.25 L x6" (alias of P2 at 0.9767) → CA-162 and P2's card; P2 gains that alias;
+   - "FANTA KOLA INGLESA X 2.25 LT X 6 UN" → CA-163 (a new product, never an alias of P2: its words hold all of P2's)
+     → … → CA-014 then CA-169 naming P2's name;
    - "Inca Kola 500 ml caja x24" → … → CA-014 then CA-169 naming P1's name; one open doubt.
 
 Test: `uv run pytest -q tests/integration/test_catalog_product_new_channels.py`
 
-## Step 9: The product card, rename, units, category and merge `[inline: user-facing copy]`
+## Step 10: The product card, rename, units, category and merge `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_products.py`, `src/invoicebot/modules/catalog/texts_es.py`,
 `tests/integration/test_catalog_product_card_channels.py` (new).
 
-A5, R-C16. Steps `prod_card`, `prod_rename`, `prod_merge_search`, `prod_merge_confirm`, and Step 8's unit steps.
+A5, R-C16. Steps `prod_card`, `prod_rename`, `prod_merge_search`, `prod_merge_confirm`, and Step 9's unit steps.
 Heading `Admin · {name}`.
 
 1. CA-170 the card: `Categoría: {category}` / `Compra: {purchase} · Exporta: {export} · factor {factor}` /
@@ -385,7 +413,7 @@ Heading `Admin · {name}`.
    "Ocultar", "Volver".
 2. "Cambiar nombre" → CA-171 *(derived)* "Nuevo nombre:" → `rename_product` → CA-172 *(derived)* `Ahora se llama
    "{name}". El nombre anterior queda como alias.` and the card.
-   "Unidades" → CA-164, CA-165, CA-167 as in Step 8 → `update_product` → CA-121 and the card.
+   "Unidades" → CA-164, CA-165, CA-167 as in Step 9 → `update_product` → CA-121 and the card.
    "Categoría" → CA-163 → `update_product` → CA-121 and the card.
 3. "Unir con otro" → CA-173 "¿Con cuál? Escribe parte del nombre." → a product search without this product → CA-174
    *(derived)* "Productos:\n{lines}" with their rows (up to 8, "Más", "Volver"); none → CA-103 → a row → CA-015
@@ -394,20 +422,22 @@ Heading `Admin · {name}`.
    → CA-021 `Unidos como "{kept}". Los dos nombres quedan como alias; la próxima vez lo reconozco solo.` and the card;
    "Cancelar" → the card.
 4. Test cases, on both channels (owner):
-   - P2 with aliases `FANTA KOLA INGLESA X 2.25 LT X 6 UN` and `Kola inglesa 2,25 L`, prices from Bebidas Ejemplo S/
-     31.20 (09/2026) and Distribuidora Norte S/ 32.00 (06/2026) → CA-170 with `También escrito como: "FANTA KOLA
-     INGLESA X 2.25 LT X 6 UN", "Kola inglesa 2,25 L"`, `Bebidas Ejemplo · S/ 31.20 (09/2026)` and `Distribuidora
-     Norte · S/ 32.00 (06/2026)`;
-   - "Unir con otro" → "kola 2,25" → CA-174 with `Kola Inglesa 2,25 L paquete` → that row → CA-015 `Queda "Kola
-     Inglesa 2.25 L · caja x6". El otro nombre pasa a alias y sus 2 precios se suman al historial. ¿Unir?` → "Unir" →
-     CA-021; the other product no longer lists; the card shows its prices;
+   - P2 with aliases `Kola Inglés 2.25 L x6` and `Kola inglesa 2,25 L`, prices from Bebidas Ejemplo S/ 31.20
+     (09/2026) and Distribuidora Norte S/ 32.00 (06/2026) → CA-170 with `También escrito como: "Kola Inglés 2.25 L
+     x6", "Kola inglesa 2,25 L"`, `Bebidas Ejemplo · S/ 31.20 (09/2026)` and `Distribuidora Norte · S/ 32.00
+     (06/2026)`;
+   - a second product `Kola Inglesa 2,25 L paquete` with 2 prices of its own, from Comercial Ejemplo S/ 29.90
+     (10/2026) and S/ 30.40 (07/2026): "Unir con otro" → "kola 2,25" → CA-174 with `Kola Inglesa 2,25 L paquete` →
+     that row → CA-015 `Queda "Kola Inglesa 2.25 L · caja x6". El otro nombre pasa a alias y sus 2 precios se suman al
+     historial. ¿Unir?` → "Unir" → CA-021; the other product no longer lists; P2's card adds `Comercial Ejemplo · S/
+     29.90 (10/2026)` and `count_prices(P2)` is 4;
    - "Cancelar" → the card, nothing merged;
    - "Cambiar nombre" → "Kola Inglesa 2.25 L x6" → CA-172; searching the old name still finds the product;
    - "Unidades" → "Paquete" → "Igual" → card `Compra: paquete · Exporta: paquete · factor 1`.
 
 Test: `uv run pytest -q tests/integration/test_catalog_product_card_channels.py`
 
-## Step 10: Prices `[inline: user-facing copy]`
+## Step 11: Prices `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_prices.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_prices_channels.py` (new).
@@ -418,8 +448,9 @@ Heading `Admin · {name} · precios`.
 1. "Precios" → CA-180 "{lines}": per supplier (short name on its own line), its rows from `prices_for`, each `·
    {money} · {month} · {source}`; `source` is `respuesta a {ref}` (quotation), `factura {ref}` (invoice), `escrito por
    {name}` (typed), `carga inicial` (first load); a corrected row is `· {strike(money)} · {month} · corregido por
-   {name} el {day}` (the correcting row's creator and creation day). At most 20 lines, then `…y {n} más.`
-   *(derived)*. Buttons "Agregar precio", "Corregir", "Volver" (to the card). No price → CA-181 *(derived)* "Sin
+   {name} el {day}` (the correcting row's creator and creation day). At most 20 lines, and fewer when the sent text
+   (heading included, each U+0336 counted as a character) would pass 1024 characters, the channel limit above: lines
+   are added while the text plus the closing `…y {n} más.` *(derived)* still fits, then that closing line. Buttons "Agregar precio", "Corregir", "Volver" (to the card). No price → CA-181 *(derived)* "Sin
    precios aún." with "Agregar precio" and "Volver".
 2. "Agregar precio" → CA-182 "¿Proveedor?" with `suppliers_for` rows (up to 7), "Otro proveedor", "Volver"; "Otro
    proveedor" → CA-183 *(derived)* "Escribe parte del nombre del proveedor." → supplier search rows → a supplier →
@@ -443,11 +474,14 @@ Heading `Admin · {name} · precios`.
    - "abc" → CA-185; "0" → CA-185;
    - "Corregir" → the S/ 119.90 row → "118.90" → CA-188; the prices screen strikes S/ 119.90;
    - no prices → CA-181;
+   - 20 prices of one supplier, each corrected (20 struck rows and their 20 corrections, `corregido por Daniel`) →
+     CA-180's sent text, heading included, is at most 1024 characters and ends with `…y {n} más.` for the rows left
+     out;
    - the database still refuses `UPDATE` on `catalog_prices` after these flows (part 1's trigger).
 
 Test: `uv run pytest -q tests/integration/test_catalog_prices_channels.py`
 
-## Step 11: Categories `[inline: user-facing copy]`
+## Step 12: Categories `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_categories.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_categories_channels.py` (new).
@@ -472,12 +506,12 @@ Heading `Admin · Categorías`.
      creada en Alimentos y bebidas.`; again "Snacks" → CA-193;
    - "Cambiar nombre" → "Snacks" → "Piqueos" → listed as Piqueos; one `category_renamed` row;
    - "Mover a otro grupo" → "Piqueos" → "Embalaje y logística" → listed there;
-   - "Ocultar" → "Piqueos" → gone from the screen and from Step 4's category toggles;
-   - an `expenses` group inserted by the test → its line ends `(solo Gastos)` and it is not offered in Step 4.
+   - "Ocultar" → "Piqueos" → gone from the screen and from Step 5's category toggles;
+   - an `expenses` group inserted by the test → its line ends `(solo Gastos)` and it is not offered in Step 5.
 
 Test: `uv run pytest -q tests/integration/test_catalog_categories_channels.py`
 
-## Step 12: Hiding and showing `[inline: user-facing copy]`
+## Step 13: Hiding and showing `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_hidden.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_hidden_channels.py` (new).
@@ -502,7 +536,7 @@ A3, R-C16. Admin only (R-C18 `hide`). Step `hide_confirm`.
 
 Test: `uv run pytest -q tests/integration/test_catalog_hidden_channels.py`
 
-## Step 13: Reviewing doubts `[inline: user-facing copy]`
+## Step 14: Reviewing doubts `[inline: user-facing copy]`
 
 Files: `src/invoicebot/modules/catalog/screens_doubts.py` (new), `src/invoicebot/modules/catalog/handler.py`,
 `src/invoicebot/modules/catalog/texts_es.py`, `tests/integration/test_catalog_doubts_channels.py` (new).
@@ -522,8 +556,8 @@ A8 steps 2–3 (the review only; the load's report CA-030 is E3b), R-C15. Admin 
    como productos aparte y están en Catálogo → Revisar dudas.` and the home. When none is left: `left > 0` (skipped
    ones) → CA-022; else CA-197 *(derived)* "No quedan dudas por revisar." and the home. With no open doubt at the
    start → CA-197.
-3. Test cases, on both channels (owner), three open doubts: (Panetón D'Onofrio, Panetón 900 g) 0.85, (Inca Kola x12,
-   Inca Kola x24) 0.95, (Galleta Menta, Galleta Fresa) 0.89:
+3. Test cases, on both channels (owner), three open doubts: (Panetón D'Onofrio, Panetón 900 g) 0.7805, (Inca Kola x12,
+   Inca Kola x24) 0.95, (Galleta Menta, Galleta Fresa) 0.7857 (the part 1 matcher's scores):
    - "Revisar dudas (3)" → CA-020 for the Inca Kola pair first, heading `Admin · Duda 1 de 3`, the four rows;
    - "Son distintos" → CA-020 `Duda 2 de 3`, the Galleta pair; that pair state `distinct`, the Inca Kola pair never
      shown again in a new review;
@@ -537,29 +571,59 @@ A8 steps 2–3 (the review only; the load's report CA-030 is E3b), R-C15. Admin 
 
 Test: `uv run pytest -q tests/integration/test_catalog_doubts_channels.py`
 
-## Step 14: App wiring `[worker]`
+## Step 15: App wiring `[worker]`
 
-Files: `src/invoicebot/app.py`, `tests/unit/test_app_wiring.py`.
+Files: `src/invoicebot/app.py`, `src/invoicebot/modules/__init__.py`, `tests/unit/test_app_wiring.py`,
+`tests/integration/test_kernel_wiring.py`.
 
 Prerequisite: E2a Step 7 (`build_port`) is on `main` (lane setup).
 
-1. In `_runtime`, build the port once, before `erp_wiring`: `port = build_port(cfg, store, pool, lambda:
+1. `AVAILABLE` gains `"catalog": catalog.api.build` (Step 3 left it out until the app passes `deps`); the tests of
+   Steps 3 and 4 that passed `{**AVAILABLE, "catalog": ...}` keep working unchanged.
+
+2. In `_runtime`, build the port once, before `erp_wiring`: `port = build_port(cfg, store, pool, lambda:
    datetime.now(UTC))`; pass `deps=ModuleDeps(port, cfg.owner.ruc)` to `erp_wiring`, and the same `port` to
    `_fetch_registries` (E2a Step 7 built it later; this moves the call, it does not add a second one).
-2. `_with_erp_tasks(tasks: list[DailyTask], erp: ErpWiring | None) -> list[DailyTask]`: `tasks + list(erp.daily_tasks)`
+3. `_with_erp_tasks(tasks: list[DailyTask], erp: ErpWiring | None) -> list[DailyTask]`: `tasks + list(erp.daily_tasks)`
    when ERP is on, else `tasks`; `_runtime` uses it for the `daily` background task.
-3. Test cases:
+4. Test cases in `test_app_wiring.py`:
    - `_with_erp_tasks(base, None)` → `base`;
-   - with an `ErpWiring` holding `erp_catalog_recheck` → `base` plus it, last;
-   - the catalog enabled in a test `erp.yaml` and `erp_wiring(..., deps=ModuleDeps(FakeSunat({}, {}),
-     "20999999990"))` → `daily_tasks` keys `["erp_catalog_recheck"]`, `at` 07:00;
-   - `erp.yaml` with `modules: {catalog: {recheck_at: "06:30"}}` → `at` 06:30.
+   - with an `ErpWiring` holding `erp_catalog_recheck` → `base` plus it, last.
+5. Test cases in `tests/integration/test_kernel_wiring.py` (they need `db_pool`, which `erp_wiring` takes):
+   - the catalog enabled in a test `erp.yaml` and `erp_wiring(db_pool, tmp_path, cfg, AVAILABLE,
+     deps=ModuleDeps(FakeSunat({}, {}), "20999999990"))` → `daily_tasks` keys `["erp_catalog_recheck"]`, `at` 07:00;
+   - `erp.yaml` with `modules: {catalog: {recheck_at: "06:30"}}` → `at` 06:30;
+   - the catalog enabled and no `deps` → `erp_wiring` returns None (the catalog's `ValueError`).
 
 Test: `uv run pytest -q tests/unit/test_app_wiring.py tests/integration/test_kernel_wiring.py`
 
-## Step 15: The catalog's settings in `erp.yaml` `[worker]`
+## Step 16: The Telegram menu command builds the catalog too `[worker]`
 
-Files: `config/erp.example.yaml`, `scripts/check_erp_config.py`, `tests/unit/test_check_erp_config.py`.
+Files: `src/invoicebot/cli.py`, `tests/integration/test_cli_menu_extras.py` (new).
+
+`_module_menu_extras` (`cli.py`, the `telegram menu` command) calls `erp_registry(settings.config_path.parent, cfg,
+AVAILABLE_MODULES)` without `deps`; with the catalog enabled its factory raises, `erp_registry` returns None and every
+person loses the ERP module entries in their menu.
+
+1. In `_module_menu_extras`: return `{}` first when `settings.database_url is None` (as today); then create and open
+   the pool, load the secret store the way the other `cli.py` commands do (`SecretStore.load(settings.secrets_path,
+   settings.age_identity_path)`), and call `erp_registry(..., deps=ModuleDeps(build_port(cfg, store, pool, lambda:
+   datetime.now(UTC)), cfg.owner.ruc))`; `built is None` → `{}`. The pool is closed in the existing `finally`. The
+   port is only built, never called: the menus need the module list, not a lookup.
+2. Test cases (an `erp.yaml` in `tmp_path` enabling `admin` and `catalog`, `settings.database_url` =
+   `TEST_DATABASE_URL`; `cli.SecretStore.load` and `cli.build_port` monkeypatched, the latter returning
+   `FakeSunat({}, {})`):
+   - the owner's entries are not empty and are the ones `menu_extras` gives for the admin module (before this step:
+     `{}`);
+   - `build_port` was called once, with `cfg`;
+   - `settings.database_url = None` → `{}` and `build_port` not called.
+
+Test: `uv run pytest -q tests/integration/test_cli_menu_extras.py`
+
+## Step 17: The catalog's settings in `erp.yaml` `[worker]`
+
+Files: `config/erp.example.yaml`, `scripts/check_erp_config.py`, `tests/unit/test_kernel_config.py` (E1a's tests of
+the ERP config file and `check_erp_config.py`; the cases below are added to it).
 
 1. `config/erp.example.yaml`: `catalog` in a commented-out `enabled` line, and under `modules:` a commented
    `catalog:` block with `alias_threshold: 0.9`, `doubt_threshold: 0.7`, `dictionary: null  # a YAML file like
@@ -574,9 +638,9 @@ Files: `config/erp.example.yaml`, `scripts/check_erp_config.py`, `tests/unit/tes
    - `dictionary` pointing at a missing file → exit 1;
    - `catalog` not enabled with a bad section → exit 0 (an off module is not checked).
 
-Test: `uv run pytest -q tests/unit/test_check_erp_config.py`
+Test: `uv run pytest -q tests/unit/test_kernel_config.py`
 
-## Step 16: Runbook `[inline: docs for the owner]`
+## Step 18: Runbook `[inline: docs for the owner]`
 
 Files: `docs/runbook.md`.
 

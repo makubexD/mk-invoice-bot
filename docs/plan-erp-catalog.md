@@ -115,8 +115,8 @@ Files: `migrations/versions/0025_catalog.py` (new), `tests/integration/test_sche
      `('Alimentos y bebidas','catalog')` and `('Embalaje y logística','catalog')` (mock-up A7; the "Gastos" group is
      E4's).
    - `catalog_categories`: `group_id` references `catalog_groups`, `UNIQUE (group_id, name)`.
-   - `catalog_party_categories`, `catalog_customer_reps`: composite primary keys; `profile_id` references
-     `k_people (profile_id)`.
+   - `catalog_party_categories`, `catalog_customer_reps`: composite primary keys; `catalog_customer_reps.profile_id`
+     references `k_people (profile_id) ON DELETE CASCADE`.
    - `catalog_contacts`: `name text NOT NULL`. `catalog_branches`: `anexo_code text CHECK (anexo_code ~
      '^[0-9]{4}$')`, `services text[] NOT NULL DEFAULT '{}' CHECK (services <@ ARRAY['Carga de contenedor',
      'Paletizado','Almacenaje']::text[])`.
@@ -149,7 +149,8 @@ Files: `migrations/versions/0025_catalog.py` (new), `tests/integration/test_sche
      from `catalog_groups` except the two seeded names.
    - `catalog_fake_sunat() -> FakeSunat` with the taxpayers of the table above (`20000000028` and `20000000036` are
      present and set to fail with `SunatUnavailable(None)`; `20000000079` is absent).
-   - `async add_padron(conn, ruc, razon_social, estado, condicion)`: one `padron` row (`ruc` is `int(ruc)`).
+   - `async add_padron(conn, ruc, razon_social, estado, condicion)`: one `padron` row (`ruc` is `int(ruc)`), written
+     with `INSERT ... ON CONFLICT (ruc) DO UPDATE` of the other columns, so a test may set a RUC's row twice.
 4. `EXPECTED_TABLES` in `test_schema.py` gains the eleven `catalog_` tables.
 5. Test cases in `test_catalog_schema.py` (an autouse fixture calls `clear_catalog`):
    - a supplier without `ruc` → CHECK violation; a customer without `ruc` → inserted;
@@ -181,14 +182,15 @@ R-K10 says the heading becomes `Admin · Personas` once a record is shown; the k
 
 1. `KernelContext.reply` and the `ModuleContext` protocol take a keyword `record: str | None = None` before
    `**values`. The heading is `AREA_TITLES[area]`, or `f"{AREA_TITLES[area]} · {record}"` when `record` is given.
-   `notify` (E1b Step 8) takes the same keyword with the same rule. A shared private `_heading(area, record)` builds
-   both.
+   `notify` (E1b Step 8) takes the same keyword with the same rule. A public `heading(area, record=None) -> str` in
+   `context.py` builds both (Step 5's daily tasks call it from `daily.py`).
 2. Test cases, with the fake connection E1b's `test_kernel_context.py` uses:
    - `reply("AD-001")` → text `"Admin\n¿Qué quieres ver?"`;
    - `reply("AD-001", record="Catálogo")` → `"Admin · Catálogo\n¿Qué quieres ver?"`;
    - `notify("ana", "AD-001", record="Bebidas Ejemplo")` → text starting `"Admin · Bebidas Ejemplo\n"`;
    - a text that has a `{record}` placeholder is not needed: `reply` never passes `record` into `format`
-     (`reply("AD-004", record="X", name="Ana", areas="Ventas")` → `"Admin · X\nAna tiene: Ventas."`).
+     (`reply("AD-004", record="X", name="Ana", areas="Ventas")` → `"Admin · X\nAna tiene: Ventas."`);
+   - `heading("ventas")` → `"Ventas"`; `heading("admin", "Catálogo")` → `"Admin · Catálogo"`.
 
 Test: `uv run pytest -q tests/unit/test_kernel_context.py`
 
@@ -225,7 +227,7 @@ Deferred by the mvp0 spec (§1 "Module daily tasks: E3a") to its first caller, t
    (ValueError naming the module) a task key not matching `[a-z_]{1,30}` and a key used twice in one module.
 2. `daily.py`: `KernelTaskContext(pool, module, services, texts, owner, clock)` implements `TaskContext`:
    `transaction()` opens a pool connection and a transaction around the `with` body; `now()` returns `clock()`;
-   `notify` builds the heading with the module's area and `record` (Step 3's `_heading`) and queues through
+   `notify` builds the heading with the module's area and `record` (`kernel.context.heading`, Step 3) and queues through
    `queue_message` to `Addressee(services.recipient_channel(profile_id), profile_id)` with `rule_id` = the text id.
    `module_daily_tasks(registry, pool, services, texts, owner, clock) -> tuple[DailyTask, ...]`: one
    `ops.daily.DailyTask(key=f"erp_{module.name}_{task.key}", at=task.at, run=...)` per module task, the run awaiting
@@ -346,7 +348,7 @@ Files: `src/invoicebot/modules/catalog/normalize.py` (new), `src/invoicebot/modu
 
 Test: `uv run pytest -q tests/unit/test_catalog_normalize.py`
 
-## Step 9: The matcher `[worker:high: reasoning: the rule order (exact, alias, size or pack guard, doubt band) and per-product deduplication across many aliases are where a plausible implementation silently merges two different products]`
+## Step 9: The matcher `[worker:high: reasoning: the rule order (exact, subset guard, alias, size or pack guard, doubt band) and per-product deduplication across many aliases are where a plausible implementation silently merges two different products]`
 
 Files: `src/invoicebot/modules/catalog/match.py` (new), `tests/unit/test_catalog_match.py` (new).
 
@@ -355,34 +357,42 @@ Files: `src/invoicebot/modules/catalog/match.py` (new), `tests/unit/test_catalog
    1. `key.tokens` empty → `Match("new", None, 0.0, ())`: a description with no brand-item words never matches;
    2. a candidate whose `key.key` equals `key.key` → `Match("exact", <its product, lowest id on a tie>, 1.0, ())`;
    3. per product, the best score over its candidates (a product has one candidate per alias);
-   4. a product with the same `size` and `pack` and a score `>= alias_threshold` → `Match("alias", <highest score,
+   4. when one key's tokens are a strict subset of the other's (`key.tokens` against any candidate's of the product),
+      that product is never an alias, whatever the score: it skips rule 5 and goes to rule 6 like any other product
+      (a doubt only when its score is `>= doubt_threshold`, with the usual reason);
+   5. a product with the same `size` and `pack` and a score `>= alias_threshold` → `Match("alias", <highest score,
       lowest id on a tie>, score, ())`;
-   5. otherwise `Match("new", None, <best score or 0.0>, doubts)`: every product whose score is `>=
-      doubt_threshold`, reason `"size"` when the sizes differ, else `"pack"` when the packs differ, else
-      `"similar"`, sorted by score (high first) then product id, at most 3. A size or pack difference never yields
-      an alias, whatever the score.
+   6. otherwise `Match("new", None, <best score or 0.0>, doubts)`: every product (rule 4's included)
+      whose score is `>= doubt_threshold`, reason `"size"` when the sizes differ, else `"pack"` when the packs
+      differ, else `"similar"`; sorted by score (high first) then product id, at most 3. A size or pack difference
+      never yields an alias, whatever the score.
 3. Test cases, candidates: P1 `"INCA KOLA 500ML PQ X 12"`, P2 `"Kola Inglesa 2.25 L · caja x6"`, P3 `"Galleta Casino
    Menta 43 g x6"`, P4 `"Aceite Primor 1 L x12"`, P5 `"Panetón 900 g caja x6"`, P6 `"Chocolate Sublime 30 g x24"`, P7
-   `"Azúcar rubia 1 kg"`, each normalised with the default dictionary and default settings. The outcome, the product and the doubt
-   reason listed are the expected results; the scores were first worked out with token-set, so the worker computes each
-   with `similarity` on the Step 8 keys, writes the exact value into the test, and stops if an outcome changes:
+   `"Azúcar rubia 1 kg"`, each normalised with the default dictionary and default settings. Every score below was
+   computed with `rapidfuzz 3.14.6`, `fuzz.token_sort_ratio(a, b, processor=None) / 100` on the Step 8 keys, and the
+   test asserts it exactly (rounded to 4 places):
    - `"Inca Kola 500 ml paquete x12"` → `exact`, P1, 1.0;
-   - `"FANTA KOLA INGLESA X 2.25 LT X 6 UN"` → `new`, doubts `[(P2, ≈0.88, "similar")]` (the brand word `FANTA` is
-     not a filler, so the admin confirms it once; the alias is then exact);
+   - `"Kola Inglés 2.25 L x6"` (key `INGLES KOLA 2.25 L X6`) → `alias`, P2, 0.9767;
+   - `"FANTA KOLA INGLESA X 2.25 LT X 6 UN"` → `new`, doubts `[(P2, 0.88, "similar")]` (its tokens hold all of P2's:
+     the brand word `FANTA` is not a filler, so the admin confirms it once; the alias is then exact);
    - `"Inca Kola 500 ml caja x24"` → `new`, doubts `[(P1, 0.95, "pack")]` (P2 scores 0.6667, below 0.7);
    - `"Panetón 1 kg caja x6"` → `new`, doubts `[(P5, 0.8387, "size")]`;
-   - `"Galleta Casino Fresa 43 g x6"` → `new`, doubts `[(P3, 0.8929, "similar")]`;
-   - `"Aceite Cocinero 1 L x12"` → `new`, doubts `[(P4, 0.8, "similar")]`;
+   - `"Galleta Casino Fresa 43 g x6"` → `new`, doubts `[(P3, 0.7857, "similar")]`;
+   - `"Aceite Primor Clásico 1 L x12"` → `new`, doubts `[(P4, 0.84, "similar")]`;
+   - `"Aceite Primor Oro 1 L x12"` → `new`, doubts `[(P4, 0.913, "similar")]`: same size and pack and above 0.9, but
+     its tokens hold all of P4's, so rule 4 keeps it a doubt;
    - `"Arroz Costeño 1 kg"` → `new`, no doubts;
-   - `"Chocolate Sublime Blanco 30 g x24"` → `new`, doubts `[(P6, ≈0.88, "similar")]`, and
-     `"PANETON D'ONOFRIO 900GR CJ X 6"` → `new`, doubts `[(P5, ≈0.78, "similar")]` (the mock-up shows this pair as a
+   - `"Chocolate Sublime Blanco 30 g x24"` → `new`, doubts `[(P6, 0.8814, "similar")]`, and
+     `"PANETON D'ONOFRIO 900GR CJ X 6"` → `new`, doubts `[(P5, 0.7805, "similar")]` (the mock-up shows this pair as a
      doubt; a word added to one side never merges silently);
    - `"X 6"` → `new`, no doubts (P2, P3 and P5 would score 1.0 on `X6` alone);
-   - settings `doubt_threshold=0.9` → `"Galleta Casino Fresa 43 g x6"` → `new`, no doubts;
-   - settings `alias_threshold=0.99, doubt_threshold=0.7` → `"Aceite Cocinero 1 L x12"` still a doubt at 0.8;
+   - settings `alias_threshold=0.95, doubt_threshold=0.9` (Step 6 refuses a doubt threshold equal to the alias
+     one) → `"Galleta Casino Fresa 43 g x6"` → `new`, no doubts; the same settings →
+     `"Chocolate Sublime Blanco 30 g x24"` → still `[(P6, 0.8814, "similar")]` (rule 4 ignores the threshold);
+   - settings `alias_threshold=0.99, doubt_threshold=0.7` → `"Aceite Primor Clásico 1 L x12"` still a doubt at 0.84;
    - P3 with a second alias `"GALLETA CASINO FRESA 43GR X6"` → `"Galleta Casino Fresa 43 g x6"` → `exact`, P3;
-   - P8 a copy of P4's text as a second product → `"Aceite Cocinero 1 L x12"` → doubts `[(P4, 0.8, …), (P8, 0.8,
-     …)]` in id order;
+   - P8 a copy of P4's text as a second product → `"Aceite Primor Clásico 1 L x12"` → doubts `[(P4, 0.84, …), (P8,
+     0.84, …)]` in id order;
    - five products above 0.7 → three doubts, the highest scores.
 
 Test: `uv run pytest -q tests/unit/test_catalog_match.py`
@@ -433,7 +443,9 @@ Test cases:
   hidden ones only with `hidden=True`; `count_parties` counts visible;
 - `add_contact` with only a name → stored with the other fields None;
 - `add_branch` with `anexo_code=None`, services `["Paletizado"]` → stored;
-- `set_reps(c, ["ana"])` then `["luis"]` → `reps` → `["luis"]`;
+- `ana` and `luis` first put in `k_people` with the kernel store's `sync_config_people(conn, {"ana": "Ana", "luis":
+  "Luis"}, now)` (the reps' foreign key); `set_reps(c, ["ana"])` then `["luis"]` → `reps` → `["luis"]`;
+  `set_reps(c, ["nadie"])` (not in `k_people`) → `psycopg.errors.ForeignKeyViolation`;
 - `categories()` excludes an `expenses` group's categories and hidden ones; `add_category` with an existing name in
   the group → `UniqueViolation`;
 - `unverified_suppliers` → only `unverified`, hidden ones included;
@@ -527,7 +539,9 @@ Test cases:
 - three open doubts scored 0.8, 0.95, 0.8 → `next_doubt` order 0.95 then the two 0.8 by id; `skip` the first →
   the second;
 - a doubt whose product was hidden → skipped by `next_doubt` and still `open`;
-- a doubt `(a, c)` where `a` was merged into `c` → `next_doubt` closes it as `merged` and returns the next one;
+- an open doubt `(b, c)`, then `merge_products(a, b)` and `merge_products(c, a)` (b into a, then a into c; neither
+  merge is between `b` and `c`, so neither closes the doubt) → `next_doubt` closes it as `merged`, since both resolve to `c`, and
+  returns the next one;
 - `count_open` counts only `open`.
 
 Test: `uv run pytest -q tests/integration/test_catalog_prices_doubts.py`
@@ -571,7 +585,8 @@ Files: `src/invoicebot/modules/catalog/suppliers.py` (new), `tests/integration/t
    reads `bot`), then `ctx.notify(conn, ctx.owner, "CA-009", record=<short name>, legal_name=…, estado=…,
    condicion=…)` with estado and condición lower-cased. `SunatNotFound` or `SunatInvalid` → left as is, logged with the
    party id only. `SunatUnavailable` or `SunatBlocked` → the run stops (SUNAT is down; tomorrow retries).
-5. Test cases, with `catalog_fake_sunat()` and padrón rows from `catalog_db`:
+5. Test cases, with `catalog_fake_sunat()` and padrón rows from `catalog_db.add_padron` (an upsert, so the fixture
+   may run before each case):
    - `"2000000001"` → `Invalid("tiene 10 dígitos; debe tener 11")`, `fake.calls == []`;
    - `"20000000010"` already stored → `Existing`, the port not called;
    - `"20000000001"` → `Found`, legal name `CAJAS EJEMPLO S.A.C.`, address `AV. EJEMPLO 120, LIMA`, source `port`;
@@ -630,7 +645,10 @@ Files: `src/invoicebot/modules/catalog/search.py` (new), `src/invoicebot/modules
    - `get_supplier(conn, {"ventas"}, id)` → `CatalogDenied`; `get_customer(conn, {"compras"}, id)` → `CatalogDenied`;
    - `latest_prices(conn, {"ventas"}, id)` → `CatalogDenied`; with `{"compras"}` → one line per supplier;
    - `create_product` of `"Inca Kola 500 ml paquete x12"` over P1 → `(P1, exact)`, no new row, no audit row;
-   - `create_product` of `"FANTA KOLA INGLESA X 2.25 LT X 6 UN"` over P2 → `(P2, alias)` and a new alias;
+   - `create_product` of `"Kola Inglés 2.25 L x6"` (key `INGLES KOLA 2.25 L X6`, 0.9767 against P2, same size and
+     pack) over P2 → `(P2, alias)` and a new alias with that `raw`, one `alias_added` audit row;
+   - `create_product` of `"FANTA KOLA INGLESA X 2.25 LT X 6 UN"` over P2 → a new product and one open doubt with P2,
+     reason `similar` (its words hold all of P2's);
    - `create_product` of `"Inca Kola 500 ml caja x24"` → a new product and one open doubt with P1, reason `pack`;
    - `create_product(conn, {"ventas"}, ...)` → allowed; `add_price(conn, {"ventas"}, ...)` → `CatalogDenied`;
    - `add_price` → the row's `unit` is the product's `purchase_unit`;
@@ -654,7 +672,7 @@ R-C2 lands the contract R-K3 deferred. Import-linter checks only `invoicebot` mo
      invoicebot.store.padron`, `invoicebot.modules.** -> invoicebot.channels.base` (the `Button` and
      `InboundMessage` a handler receives; R-C2 does not list it, but `ModuleContext.reply` takes `Button`s).
 2. Contract `catalog-internals-private`, type `forbidden`, `allow_indirect_imports = True`: `source_modules =
-   invoicebot.modules.admin`, `forbidden_modules = invoicebot.modules.catalog`. Part 2 Step 3 adds the ignore for
+   invoicebot.modules.admin`, `forbidden_modules = invoicebot.modules.catalog`. Part 2 Step 4 adds the ignore for
    `catalog.api` when admin first imports it.
 3. Cases: `uv run lint-imports` passes with both contracts listed; a scratch line `from invoicebot.sunat.fake import
    FakeSunat` in `modules/catalog/suppliers.py` makes it fail naming `modules-import-seams-only` (checked by hand,
