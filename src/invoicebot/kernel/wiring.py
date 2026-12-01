@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -20,7 +20,7 @@ from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
-from invoicebot.kernel.store import db_now, db_people, sync_config_people
+from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
@@ -82,6 +82,7 @@ async def erp_wiring(
         now = await db_now(conn)
         await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
         people = await db_people(conn)
+    _log_shadowed_people(cfg, people)
     senders = DbSenders()
     senders.load(people)
     services = KernelServices(
@@ -96,6 +97,26 @@ async def erp_wiring(
         registry, pool, services, texts, cfg.owner.profile, lambda: datetime.now(UTC)
     )
     return ErpWiring(front_door, services, daily_tasks)
+
+
+def _log_shadowed_people(cfg: Config, people: Iterable[DbPerson]) -> None:
+    """Log each database person whose address a config profile also holds; the config one wins."""
+    for person in people:
+        addresses = {"telegram": person.telegram_user_id, "whatsapp": person.whatsapp}
+        for channel, address in addresses.items():
+            if address is None:
+                continue
+            for config_profile_id, profile in cfg.profiles.items():
+                if profile.sender_id(channel) == str(address):
+                    # Ids only: the number or Telegram id must never reach the log.
+                    logger.error(
+                        "erp database person shadowed by config",
+                        extra={
+                            "profile_id": person.profile_id,
+                            "config_profile_id": config_profile_id,
+                            "channel": channel,
+                        },
+                    )
 
 
 def erp_registry(

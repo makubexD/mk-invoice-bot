@@ -117,7 +117,7 @@ async def test_fetch_unmetered_keeps_credits_none() -> None:
 @pytest.mark.parametrize(
     ("text", "reason"),
     [
-        ("documents:\n  - pdf: x\n", "'key'"),
+        ("documents:\n  - pdf: x\n", "documents[0]: field 'key'"),
         ("documents:\n  - {key: 20000000001-01-E001-040, pdf: x}\n", "not canonical"),
         ("documents:\n  - {key: 20000000001-01-E001, pdf: x}\n", "is not <ruc>"),
         (
@@ -139,3 +139,58 @@ def test_missing_file(tmp_path: Path) -> None:
     path = tmp_path / "absent.yaml"
     with pytest.raises(ValueError, match=re.escape(str(path))):
         FakeSunat.from_yaml(path)
+
+
+_EST = "{codigo: '0001', tipo: SE, direccion: X"
+_TAXPAYER = "ruc: '20000000001', razon_social: A, estado: B, condicion: C, direccion_fiscal: D"
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        (
+            f"taxpayers:\n  - {{{_TAXPAYER}, establishment: []}}\n",
+            r"taxpayers\[0\]: unknown field 'establishment'",
+        ),
+        (
+            f"taxpayers:\n  - {{{_TAXPAYER}, establishments: [{_EST}, foo: 1}}]}}\n",
+            r"taxpayers\[0\]: unknown field 'foo'",
+        ),
+        (f"taxpayers:\n  - {{{_TAXPAYER}}}\n  - {{{_TAXPAYER}}}\n", r"taxpayers\[1\]: duplicate ruc"),
+        (
+            "documents:\n  - {key: 20000000001-01-E001-40, pdf: x}\n  - {key: 20000000001-01-E001-40}\n",
+            r"documents\[1\]: duplicate key",
+        ),
+    ],
+)
+def test_yaml_unknown_field_and_duplicates(tmp_path: Path, text: str, reason: str) -> None:
+    """R-S3: an unknown field or a duplicate ruc or key raises ValueError with the entry path."""
+    path = tmp_path / "bad.yaml"
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=reason):
+        FakeSunat.from_yaml(path)
+
+
+async def test_fetch_quota_exhausted_blocks() -> None:
+    """R-S3: with no credits left a fetch raises SunatBlocked quota and credits stay at 0."""
+    fake = FakeSunat({}, {KEY_TEXT: {"pdf": b"x"}}, 1)
+    assert (await fake.fetch_document(KEY, frozenset({"pdf"}))).credits_left == 0
+    for _ in range(2):
+        with pytest.raises(SunatBlocked) as raised:
+            await fake.fetch_document(KEY, frozenset({"pdf"}))
+        assert raised.value.kind == "quota"
+
+
+async def test_fail_reraise_does_not_grow_traceback(fake: FakeSunat) -> None:
+    """R-S3: raising the same failed error twice keeps the traceback the same length."""
+    fake.fail(RUC, SunatUnavailable(60))
+    depths: list[int] = []
+    for _ in range(2):
+        with pytest.raises(SunatUnavailable) as raised:
+            await fake.lookup_ruc(RUC)
+        assert raised.value.retry_after == 60
+        depth, tb = 0, raised.value.__traceback__
+        while tb is not None:
+            depth, tb = depth + 1, tb.tb_next
+        depths.append(depth)
+    assert depths[1] <= depths[0]

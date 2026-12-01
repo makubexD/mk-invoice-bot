@@ -23,12 +23,14 @@ from fastapi import FastAPI
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import TelegramWebhookDeps, make_router
+from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel import store
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleFactory, erp_wiring
@@ -52,6 +54,8 @@ SECOND = timedelta(seconds=1)
 PERSON_NAME = "Ana Ejemplo"
 DB_PERSON_ID = "p-1"
 DB_PERSON_TELEGRAM = 7
+UNHELD_DB_ID = "p-7"
+CONFIG_OWNER_ID = "owner"
 DB_PERSON_RULE = "K-005"
 NO_AREAS_RULE = "K-006"
 VENTAS_COMMAND = "/ventas"
@@ -74,6 +78,7 @@ class _App:
     pool: Pool
     config_person: _Person
     start: datetime
+    front_door: FrontDoor | None
     next_update_id: int = 1
 
     async def send(self, user_id: int, *, text: str | None = None, photo: bool = False) -> httpx.Response:
@@ -170,8 +175,9 @@ async def _clean(pool: Pool) -> None:
     async with pool.connection() as conn:
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_invites", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
-        await conn.execute("DELETE FROM messages WHERE profile_id = %s", (DB_PERSON_ID,))
-        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (DB_PERSON_ID,))
+        for profile_id in (DB_PERSON_ID, UNHELD_DB_ID):
+            await conn.execute("DELETE FROM messages WHERE profile_id = %s", (profile_id,))
+            await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (profile_id,))
         await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
 
 
@@ -220,7 +226,8 @@ async def _build_app(
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            yield _App(client, pool, person, datetime.now(UTC) - timedelta(minutes=1))
+            start = datetime.now(UTC) - timedelta(minutes=1)
+            yield _App(client, pool, person, start, front_door)
     await _clean(pool)
 
 
@@ -298,6 +305,34 @@ async def test_config_profile_text_and_photo_still_reach_capture(erp_app: _App) 
     assert DB_PERSON_RULE not in rule_ids
     assert NO_AREAS_RULE not in rule_ids
     assert await erp_app.replies(DB_PERSON_ID) == []
+
+
+async def _front_door_claims(app: _App, profile_id: str) -> bool:
+    """Run a "hola" from ``profile_id`` through the front door; return whether it kept the message."""
+    assert app.front_door is not None
+    assert not app.front_door.services.db_senders.is_db(profile_id)
+    msg = InboundMessage(
+        channel="telegram",
+        external_id=uuid4().hex,
+        profile_id=profile_id,
+        sender_role="sender",
+        text="hola",
+        received_at=app.start,
+    )
+    async with app.pool.connection() as conn:
+        return await app.front_door(conn, msg)
+
+
+async def test_db_id_not_held_by_db_senders_never_reaches_capture(erp_app: _App) -> None:
+    """R-K21, K-006: a ``p-<n>`` id that db_senders lost is still answered here, not by capture."""
+    assert await _front_door_claims(erp_app, UNHELD_DB_ID)
+    assert [rule_id for rule_id, _text in await erp_app.replies(UNHELD_DB_ID)] == [NO_AREAS_RULE]
+
+
+async def test_config_id_not_held_by_db_senders_goes_to_capture(erp_app: _App) -> None:
+    """R-K6, R-K21: a config profile id is not a database id, so the front door leaves it to capture."""
+    assert not await _front_door_claims(erp_app, CONFIG_OWNER_ID)
+    assert await erp_app.replies(CONFIG_OWNER_ID) == []
 
 
 async def test_erp_off_telegram_id_of_a_db_person_is_ignored(erp_off_app: _App) -> None:

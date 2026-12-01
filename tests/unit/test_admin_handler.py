@@ -6,7 +6,8 @@ from datetime import UTC, date, datetime
 
 import pytest
 
-from invoicebot.modules.admin.handler import area_list, cover_date, cover_end
+from invoicebot.kernel.registry import area_list
+from invoicebot.modules.admin.handler import cover_date, cover_end
 
 TODAY = date(2026, 11, 30)
 

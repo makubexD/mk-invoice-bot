@@ -25,6 +25,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 #: A synthetic Telegram user id no example profile uses.
 DB_TELEGRAM_ID = 900_000_001
+#: A synthetic WhatsApp number a test gives to both a config profile and a database person.
+SHARED_NUMBER = "51944444444"
+SHADOWED_MESSAGE = "erp database person shadowed by config"
 
 
 async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -159,3 +162,37 @@ async def test_factory_rejecting_missing_deps_turns_erp_off_with_an_error(
         r.levelno == logging.ERROR and "ERP modules rejected" in r.getMessage() for r in caplog.records
     )
     assert await _people(db_pool) == {}
+
+
+@pytest.mark.parametrize(("channel", "address"), [("whatsapp", SHARED_NUMBER), ("telegram", DB_TELEGRAM_ID)])
+@pytest.mark.parametrize("shared", [True, False])
+async def test_a_database_address_a_config_profile_holds_is_logged(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    shared: bool,
+    channel: str,
+    address: str | int,
+) -> None:
+    """R-K19 a shared address is one error naming both ids and the channel, never the address."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    cfg = load_config(EXAMPLE_CONFIG)
+    owner_id = cfg.owner.profile
+    field = {"whatsapp": "whatsapp", "telegram": "telegram_user_id"}[channel]
+    if shared:
+        owner = cfg.profiles[owner_id].model_copy(update={field: address})
+        cfg = cfg.model_copy(update={"profiles": {**cfg.profiles, owner_id: owner}})
+    async with db_pool.connection() as conn:
+        now = await db_now(conn)
+        person = await add_db_person(conn, "Ana Demo", now=now, **{field: address})
+
+    with caplog.at_level(logging.DEBUG):
+        assert await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE) is not None
+
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    expected = [(SHADOWED_MESSAGE, person.profile_id, owner_id, channel)] if shared else []
+    assert [
+        (r.getMessage(), r.__dict__["profile_id"], r.__dict__["config_profile_id"], r.__dict__["channel"])
+        for r in errors
+    ] == expected
+    assert all(str(address) not in str(r.__dict__) for r in caplog.records)

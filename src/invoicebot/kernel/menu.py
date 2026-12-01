@@ -14,10 +14,11 @@ from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, granted_areas
+from invoicebot.pipeline.commands import menu_entries
 
 logger = logging.getLogger(__name__)
 
-#: Capture's Menú entries of a config profile, ``[]`` for a database person.
+#: Capture's Menú entries of a config profile.
 BaseEntries = Callable[[str], list[tuple[str, str]]]
 #: Sets the Telegram command list of one chat: ``(chat_id, entries)``.
 PublishCommands = Callable[[int, list[tuple[str, str]]], Awaitable[None]]
@@ -40,6 +41,16 @@ class MenuSlot:
 def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str, str]]:
     """Return ``(name, description)`` of each command whose module area is in ``areas``, in registry order."""
     return [(c.name, c.description) for m in registry.modules if m.area in areas for c in m.commands]
+
+
+def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+    """Return a database person's Menú: ``entries``, or capture's ``ayuda`` entry when there are none.
+
+    It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
+    counts as set, and if it does not, the chat shows capture's default Menú.
+    """
+    # next() raises if capture ever drops or renames ``ayuda``: never fall back to an empty Menú.
+    return entries or [next(entry for entry in menu_entries(False) if entry[0] == "ayuda")]
 
 
 async def menu_extras(
@@ -102,6 +113,9 @@ class TelegramMenuRefresher:
     async def _entries(
         self, conn: AsyncConnection[Any], profile_id: str, now: datetime
     ) -> list[tuple[str, str]]:
-        """Return capture's entries for ``profile_id`` followed by the module entries it may see."""
+        """Return capture's entries plus the module entries; a database person has only the latter."""
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
-        return [*self._ports.base_entries(profile_id), *module_entries(self._registry, areas)]
+        entries = module_entries(self._registry, areas)
+        if self._db_senders.is_db(profile_id):
+            return db_person_menu(entries)
+        return [*self._ports.base_entries(profile_id), *entries]

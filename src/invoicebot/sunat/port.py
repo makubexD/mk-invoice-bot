@@ -63,7 +63,7 @@ def _check_key(ruc_emisor: str, tipo: str, serie: str, numero: int) -> str | Non
         return "ruc_emisor"
     if tipo not in _TIPOS:
         return "tipo"
-    if len(serie) != _SERIE_LEN or serie != serie.upper():
+    if len(serie) != _SERIE_LEN or not (serie.isascii() and serie.isalnum()) or serie != serie.upper():
         return "serie"
     if numero < 1:
         return "numero"

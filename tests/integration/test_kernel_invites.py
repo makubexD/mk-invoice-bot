@@ -13,13 +13,17 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import InboundMessage
 from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.invites import Redeemed, Refused, redeem
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog
+from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
+from invoicebot.pipeline.commands import COMMANDS
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -54,6 +58,12 @@ REGISTRY = Registry.build(
 )
 
 
+def _production_registry() -> Registry:
+    """The modules the bot ships today, as ``modules.AVAILABLE`` builds them."""
+    erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles(CREATOR, frozenset())
+    return Registry.build((build(erp, roles, None) for build in AVAILABLE.values()), frozenset(COMMANDS))
+
+
 def _services() -> KernelServices:
     """A fresh sender snapshot; ``CONFIG_USER`` plays a config profile's Telegram id."""
     return KernelServices(
@@ -76,18 +86,22 @@ async def _open_invite(
     code: str = CODE,
     *,
     expires_at: datetime | None = None,
+    areas: frozenset[str] = AREAS,
 ) -> None:
-    invite = store.Invite("Ana", AREAS, CREATOR)
+    invite = store.Invite("Ana", areas, CREATOR)
     async with db_pool.connection() as conn:
         await store.create_invite(conn, hash_code(code), invite, NOW, expires_at or NOW + timedelta(hours=24))
 
 
 async def _redeem(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], start: InviteStart, services: KernelServices
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    start: InviteStart,
+    services: KernelServices,
+    registry: Registry = REGISTRY,
 ) -> Redeemed | Refused | None:
     """Redeem in its own connection and transaction, as the caller does."""
     async with db_pool.connection() as conn, conn.transaction():
-        return await redeem(conn, start, services=services, registry=REGISTRY)
+        return await redeem(conn, start, services=services, registry=registry)
 
 
 async def _rows(db_pool: AsyncConnectionPool[AsyncConnection[Any]], query: str, *args: object) -> list[Any]:
@@ -170,6 +184,19 @@ async def test_fresh_invite_creates_the_person_with_areas_audit_inbound_and_both
         (CREATOR, "AD-017", "Admin\nAna ya está en el bot."),
     ]
     assert await _invite_state(db_pool) == (True, False)
+
+
+async def test_invite_to_areas_without_commands_welcomes_with_k008(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K21 with today's modules an invite to Ventas is welcomed with K-008 naming the area, not K-007."""
+    await _open_invite(db_pool, areas=frozenset({"ventas"}))
+
+    result = await _redeem(db_pool, _start(), _services(), _production_registry())
+
+    assert isinstance(result, Redeemed)
+    welcome = "Hola, Ana. Ya estás en el bot, con Ventas. Aún no hay comandos para esas áreas."
+    assert (await _outbox(db_pool))[0] == (result.person.profile_id, "K-008", welcome)
 
 
 async def test_code_never_reaches_a_stored_row(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:

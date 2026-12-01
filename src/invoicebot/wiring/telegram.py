@@ -168,7 +168,7 @@ def _erp_invites(cfg: Config, erp: ErpWiring, pool: Pool, client: TelegramClient
 
 
 def _base_entries(cfg: Config, profile_id: str) -> list[tuple[str, str]]:
-    """Capture's Menú entries of a config profile; a database person has none (R-K21)."""
+    """Capture's Menú entries of a config profile, ``[]`` for any other id (R-K15)."""
     profile = cfg.profiles.get(profile_id)
     return [] if profile is None else menu_entries(profile.admin)
 

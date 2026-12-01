@@ -5,8 +5,10 @@ from __future__ import annotations
 import logging
 import re
 import secrets
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any, cast
 
 import httpx
@@ -18,8 +20,11 @@ from invoicebot.channels.telegram.client import TELEGRAM_SECRETS, webhook_secret
 from invoicebot.channels.telegram.media import TelegramMediaSource
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.kernel.invites import Redeemed
+from invoicebot.kernel.people import DbPerson, DbSenders
 from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.secrets import SecretStore
+from invoicebot.wiring import telegram as telegram_module
 from invoicebot.wiring.channels import CHANNEL_SECRETS, SENDER_HASH_KEY
 from invoicebot.wiring.telegram import TelegramBuilder
 
@@ -329,3 +334,85 @@ async def test_invite_pattern_reaches_the_webhook_index(
     seen = await _build(http, monkeypatch, invite_pattern=pattern)
 
     assert seen["deps"].index.invite_pattern is pattern
+
+
+class _CommitError(Exception):
+    """The fake pool's failed commit."""
+
+
+class _FakePool:
+    """A pool whose transaction raises ``commit_error``, when given, as it exits."""
+
+    def __init__(self, commit_error: Exception | None = None) -> None:
+        self.commit_error = commit_error
+
+    @asynccontextmanager
+    async def connection(self) -> AsyncIterator[_FakePool]:
+        yield self
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        yield
+        if self.commit_error is not None:
+            raise self.commit_error
+
+
+class _FakeRefresher:
+    """Record the ids each refresh names, then raise ``error`` when it is given."""
+
+    def __init__(self, error: Exception | None = None) -> None:
+        self.calls: list[list[str]] = []
+        self.error = error
+
+    async def __call__(self, profile_ids: Sequence[str]) -> None:
+        self.calls.append(list(profile_ids))
+        if self.error is not None:
+            raise self.error
+
+
+INVITED = DbPerson("p-1", "Ana Ejemplo", 100000001, None)
+
+
+async def _redeem_with_fakes(
+    monkeypatch: pytest.MonkeyPatch, senders: DbSenders, pool: _FakePool, refresher: _FakeRefresher
+) -> object:
+    """Run ``_redeem_start`` with a ``redeem`` that admits ``INVITED`` into ``senders``."""
+
+    async def fake_redeem(*_args: object, **_kwargs: object) -> Redeemed:
+        senders.add(INVITED)
+        return Redeemed(INVITED)
+
+    monkeypatch.setattr(telegram_module, "redeem", fake_redeem)
+    erp = SimpleNamespace(
+        services=SimpleNamespace(db_senders=senders), front_door=SimpleNamespace(registry=None)
+    )
+    return await telegram_module._redeem_start(
+        cast(Any, pool), cast(Any, erp), cast(Any, refresher), cast(Any, None)
+    )
+
+
+async def test_redeem_start_failed_commit_forgets_the_person(monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-D011: a failed commit propagates, takes the person out of the senders and refreshes no Menú."""
+    senders, refresher = DbSenders(), _FakeRefresher()
+
+    with pytest.raises(_CommitError):
+        await _redeem_with_fakes(monkeypatch, senders, _FakePool(_CommitError()), refresher)
+
+    assert not senders.is_db(INVITED.profile_id)
+    assert refresher.calls == []
+
+
+async def test_redeem_start_failed_refresh_is_logged_and_keeps_the_person(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K24: a failed Menú refresh is one error log; the person stays and the outcome is returned."""
+    senders, refresher = DbSenders(), _FakeRefresher(RuntimeError("synthetic"))
+
+    outcome = await _redeem_with_fakes(monkeypatch, senders, _FakePool(), refresher)
+
+    assert outcome == Redeemed(INVITED)
+    assert senders.is_db(INVITED.profile_id)
+    assert refresher.calls == [[INVITED.profile_id]]
+    [record] = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    assert record.getMessage() == "invite Menú refresh failed"
+    assert record.__dict__["error_type"] == "RuntimeError"
