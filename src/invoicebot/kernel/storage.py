@@ -1,0 +1,73 @@
+"""The storage ports a module is given for files and spreadsheets (R-G2); standard library only.
+
+The Google implementations live outside the modules, so a module never imports Google code.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from decimal import Decimal
+from typing import Protocol
+
+#: One spreadsheet cell: a number, text, or empty.
+type Cell = str | Decimal | None
+
+
+class StorageUnavailable(Exception):
+    """A Google call failed in a way a retry may fix."""
+
+
+@dataclass(frozen=True)
+class DriveItem:
+    """One entry of a Drive folder."""
+
+    id: str
+    name: str
+    is_folder: bool
+
+
+class Folders(Protocol):
+    """Drive folders and files. Every failure a retry may fix raises ``StorageUnavailable``."""
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        """Return the non-trashed entry of ``parent_id`` called exactly ``name``; never create it."""
+        ...
+
+    async def children(self, parent_id: str) -> list[DriveItem]:
+        """Return every non-trashed entry of ``parent_id``."""
+        ...
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        """Return the id of the folder ``name`` in ``parent_id``, creating it when missing."""
+        ...
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Create the file ``name`` in ``folder_id`` and return its id."""
+        ...
+
+
+class SheetValues(Protocol):
+    """Spreadsheet cells. Every failure a retry may fix raises ``StorageUnavailable``."""
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        """Return one list per row from ``first_row``, each padded with ``None`` to the column count.
+
+        Numbers come back as ``Decimal``, text as ``str``. ``last_row=None`` reads to the tab's last
+        row that holds a value.
+        """
+        ...
+
+    async def write(
+        self, spreadsheet_id: str, tab: str, row: int, first_col: str, values: Sequence[Cell]
+    ) -> None:
+        """Write ``values`` raw from ``first_col``: a ``str`` stays text, a ``Decimal`` is a number."""
+        ...
