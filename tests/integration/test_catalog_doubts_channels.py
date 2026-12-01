@@ -161,3 +161,55 @@ async def test_only_the_admin_reaches_the_doubts(db_pool: Pool, tmp_path: Path, 
     replies = await _chat(db_pool, tmp_path, channel, SENDER).press("cat_open")
 
     assert _rules(replies) == ["K-002"]
+
+
+def _later_id(replies: Replies) -> str:
+    [asked] = [sent for sent in replies if sent.rule_id == "CA-020"]
+    [later] = [b.id for b in asked.buttons if "_later_" in b.id]
+    return later
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_later_button_goes_home_and_does_not_restart_the_review(
+    chat: CatalogChat, db_pool: Pool, three_doubts: dict[str, int]
+) -> None:
+    """R-C15: "Más tarde" pressed again after the review ended opens the home, not a new review."""
+    asked = await chat.press("cat_doubts")
+    old_later = _later_id(asked)
+    await chat.press(old_later)
+
+    repeated = await chat.press(old_later)
+
+    assert _rules(repeated) == ["CA-001"]
+    focus = await _rows(db_pool, "SELECT step FROM k_focus")
+    assert ("doubts",) not in focus
+    assert all("doubts" not in str(row) for row in focus)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_later_button_after_another_screen_only_goes_home(
+    chat: CatalogChat, three_doubts: dict[str, int]
+) -> None:
+    """R-C15: the same after the person opened a product list."""
+    asked = await chat.press("cat_doubts")
+    old_later = _later_id(asked)
+    await chat.press(old_later)
+    await chat.press("cat_products")
+
+    repeated = await chat.press(old_later)
+
+    assert _rules(repeated) == ["CA-001"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_earlier_doubts_later_button_stops_the_review(
+    chat: CatalogChat, three_doubts: dict[str, int]
+) -> None:
+    """R-C15: during a review, "Más tarde" of an earlier doubt's message stops it."""
+    first = await chat.press("cat_doubts")
+    old_later = _later_id(first)
+    await _answer(chat, first, "skip")
+
+    stopped = await chat.press(old_later)
+
+    assert _rules(stopped) == ["CA-022", "CA-001"]
