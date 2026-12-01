@@ -48,7 +48,8 @@ _MAX_QUEUED = 10
 _MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
 _TIMEZONE = "America/Lima"
 _HASH_KEY = "synthetic-hash-key"
-_NEXT_UPDATE_ID = itertools.count(1)
+#: A range of its own: messages are unique by update id, and other test modules count from 1.
+_NEXT_UPDATE_ID = itertools.count(700_000_000)
 #: Synthetic channel ids per profile: (WhatsApp number, Telegram user id).
 _CHANNEL_IDS = {OWNER: ("51900000000", 7), SENDER: ("51900000001", 8)}
 
