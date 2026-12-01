@@ -118,7 +118,9 @@ class PadronTables:
     async def buscar(self, ruc: str) -> mk_sunat.PadronMatch | None:
         """Return the padrón row of ``ruc`` with its load time, or None when it has none."""
         if self._conn is not None:
-            return await self._match(self._conn, ruc)
+            # a savepoint: a failed read must not abort the caller's transaction, which goes on to write
+            async with self._conn.transaction():
+                return await self._match(self._conn, ruc)
         async with self._pool.connection() as conn:
             return await self._match(conn, ruc)
 
@@ -184,7 +186,7 @@ class MkSunatPort:
             raise _port_error(err) from None
         except Exception as err:
             logger.error("sunat: unexpected library failure: %s", type(err).__name__)
-            raise SunatBlocked("changed") from None
+            raise SunatBlocked("changed", may_have_billed=True) from None
         return Fetched(
             key=key,
             files=tuple(_port_file(f) for f in fetched.files),

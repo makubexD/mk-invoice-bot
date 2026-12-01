@@ -356,10 +356,17 @@ async def test_import_repairs_a_padron_without_the_address_columns(
         tmp_path / "padron.zip",
         [f"{OLD_RUC}|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"],
     )
+    try:
+        await _import(zip_path, db_pool)
+        async with db_pool.connection() as conn:
+            found = await entry(conn, OLD_RUC)
+    finally:
+        # later tests share the table: put the columns back whatever happened
+        adds = ", ".join(
+            f"ADD COLUMN IF NOT EXISTS {column} text NOT NULL DEFAULT ''" for column in ADDRESS_COLUMNS
+        )
+        async with db_pool.connection() as conn:
+            await conn.execute(f"ALTER TABLE padron {adds}")
 
-    await _import(zip_path, db_pool)
-
-    async with db_pool.connection() as conn:
-        found = await entry(conn, OLD_RUC)
     assert found is not None
     assert found.address.ubigeo == "150101"

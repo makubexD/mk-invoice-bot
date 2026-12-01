@@ -139,3 +139,29 @@ async def test_lookup_without_a_connection_borrows_from_the_pool(
     found = await _port(db_pool).lookup_ruc(RUC, None)
 
     assert found.ruc == RUC
+
+
+async def test_failed_padron_read_on_the_callers_connection_leaves_its_transaction_usable(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a padrón read that fails on the caller's connection rolls back alone; the caller goes on."""
+    await _seed_row(db_pool)
+    await _seed_loaded_at(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("ALTER TABLE padron RENAME COLUMN ubigeo TO ubigeo_moved")
+        try:
+            async with conn.transaction():
+                with pytest.raises(SunatUnavailable):
+                    await _port(db_pool).lookup_ruc(RUC, conn)
+                cur = await conn.execute("SELECT 1")
+                assert await cur.fetchone() == (1,)
+        finally:
+            await conn.execute("ALTER TABLE padron RENAME COLUMN ubigeo_moved TO ubigeo")
+
+
+async def test_lookup_with_a_connection_of_another_type_is_refused(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a connection that is not a psycopg AsyncConnection raises TypeError before any read."""
+    with pytest.raises(TypeError, match="AsyncConnection"):
+        await _port(db_pool).lookup_ruc(RUC, object())

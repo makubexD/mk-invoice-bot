@@ -81,6 +81,31 @@ async def test_fetcher_keeps_the_files_even_when_the_record_cannot_run(
     assert "20000000001" not in caplog.text
 
 
+async def test_record_waiting_for_the_pool_does_not_delay_the_files() -> None:
+    """R-S5: fetch_document returns while the record still waits for a connection."""
+    release = asyncio.Event()
+
+    class _Waiting:
+        def connection(self, timeout: float | None = None) -> Any:
+            return _WaitingContext()
+
+    class _WaitingContext:
+        async def __aenter__(self) -> Any:
+            await release.wait()
+            raise psycopg_pool.PoolTimeout("pool exhausted")
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    port = RecordingPort(FakeSunat.from_yaml(FIXTURE), cast("Pool", _Waiting()))
+
+    fetched = await asyncio.wait_for(port.fetch_document(KEY, PDF), timeout=1)
+
+    assert [file.kind for file in fetched.files] == ["pdf"]
+    release.set()
+    await port.settle()
+
+
 async def test_settle_without_a_record_returns() -> None:
     """R-S7: settle with nothing pending is a no-op."""
     await asyncio.wait_for(_port(_ExhaustedPool()).settle(), timeout=1)

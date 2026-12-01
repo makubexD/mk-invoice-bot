@@ -147,6 +147,7 @@ async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResu
     await conn.execute("CREATE TABLE padron_staging (LIKE padron INCLUDING ALL)")
     # An older image's refresh can swap in a padrón without the address columns after the migration ran;
     # the staging copy gets them here, with the migration's defaults, so the swap repairs the table.
+    # keep the column type and default equal to migration 0027's, which cannot import from the app
     adds = ", ".join(
         f"ADD COLUMN IF NOT EXISTS {column} text NOT NULL DEFAULT ''" for column in ADDRESS_COLUMNS
     )

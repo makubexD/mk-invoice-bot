@@ -1,7 +1,8 @@
 """The ``perunio`` fetcher: get an invoice's files through the SUNAT port (R-S5).
 
 The port wraps the Perunio provider. A provider block is final for this fetcher and the chain
-moves on. Once the port returns the download is paid, so no later failure may be one the chain or
+moves on; paid files that came with an error that cannot be retried are still delivered.
+Once the port returns the download is paid, so no later failure may be one the chain or
 the job queue retries. A port error is retryable (``TIMEOUT``) only when it says nothing may have
 been billed: an ``SunatUnavailable`` that may have billed is ``MISSING_DOCS``, since a retry would pay
 again. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
