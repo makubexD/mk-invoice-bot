@@ -564,7 +564,8 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   each one, and tells the owner about each one it verifies (CA-009). If SUNAT is still down or blocked, it stops and
   retries the next day. For a RUC that SUNAT doesn't know, the log says `SUNAT does not know party ids`.
 - **Matcher settings (E-D025)** are under `modules.catalog` in `erp.yaml`: `alias_threshold` (0.9),
-  `doubt_threshold` (0.7) and `dictionary`. `dictionary: null` uses the built-in
+  `doubt_threshold` (0.7), `word_threshold` (0.9: two words at least this close, as a character ratio from 0 to 1,
+  count as the same word) and `dictionary`. `dictionary: null` uses the built-in
   `src/invoicebot/modules/catalog/dictionary.yaml`. For your own copy, put it beside `erp.yaml` and give the path
   the app sees, `/app/runtime-config/<file>`. That path exists only in the container, so check with
   `podman exec "$APP" python scripts/check_erp_config.py /app/runtime-config/erp.yaml`. Restart after a change: the
