@@ -1,0 +1,66 @@
+"""Who may do what in the catalog, by the areas a person holds (R-C18)."""
+
+from collections.abc import Set as AbstractSet
+from typing import Literal, get_args
+
+Action = Literal[
+    "view_suppliers",
+    "view_products",
+    "view_prices",
+    "view_customers",
+    "add_supplier",
+    "edit_supplier",
+    "add_customer",
+    "edit_customer",
+    "add_contact",
+    "add_branch",
+    "add_product",
+    "edit_product",
+    "add_price",
+    "merge",
+    "hide",
+    "categories",
+    "doubts",
+]
+
+_RIGHTS: dict[str, frozenset[Action]] = {
+    "admin": frozenset(get_args(Action)),
+    "compras": frozenset(
+        {
+            "view_suppliers",
+            "view_products",
+            "view_prices",
+            "add_supplier",
+            "edit_supplier",
+            "add_contact",
+            "add_branch",
+            "add_product",
+            "edit_product",
+            "add_price",
+        }
+    ),
+    "ventas": frozenset({"view_products", "view_customers", "add_customer", "edit_customer", "add_product"}),
+}
+
+
+class CatalogDenied(Exception):
+    """The caller's areas do not allow a catalog action."""
+
+    def __init__(self, action: Action) -> None:
+        super().__init__(action)
+        self.action = action
+
+
+def allowed(areas: AbstractSet[str], action: Action) -> bool:
+    """Return whether any of ``areas`` allows ``action``."""
+    return any(action in _RIGHTS.get(area, frozenset()) for area in areas)
+
+
+def require(areas: AbstractSet[str], action: Action) -> None:
+    """Check that ``areas`` allow ``action``.
+
+    Raises:
+        CatalogDenied: when none of the areas allows it.
+    """
+    if not allowed(areas, action):
+        raise CatalogDenied(action)
