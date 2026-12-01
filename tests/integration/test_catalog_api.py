@@ -359,6 +359,67 @@ async def test_create_product_doubtful_match_adds_a_product_and_a_doubt(
     assert await _doubts(conn) == [(old, product.id, reason, "open")]
 
 
+async def _group_category(conn: Conn, purpose: str, *, hidden: bool = False) -> int:
+    """Add a group of ``purpose`` (hidden or not) with one category; return the category's id."""
+    cur = await conn.execute(
+        "INSERT INTO catalog_groups (name, purpose, hidden_at) "
+        "VALUES (%s, %s, CASE WHEN %s THEN %s END) RETURNING id",
+        (f"{purpose} {hidden}", purpose, hidden, NOW),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return (await parties.add_category(conn, row[0], "Útiles", actor="ana", now=NOW)).id
+
+
+async def _hidden_category(conn: Conn, category_id: int) -> int:
+    await parties.hide_category(conn, category_id, True, actor="ana", now=NOW)
+    return category_id
+
+
+@pytest.mark.parametrize("kind", ["hidden category", "hidden group", "expenses group", "unknown id"])
+async def test_create_product_in_a_category_that_takes_none_is_refused(
+    conn: Conn, category_id: int, kind: str
+) -> None:
+    """R-C20, R-C11: a new product needs a visible catalog category; nothing is written otherwise."""
+    chosen = {
+        "hidden category": lambda: _hidden_category(conn, category_id),
+        "hidden group": lambda: _group_category(conn, "catalog", hidden=True),
+        "expenses group": lambda: _group_category(conn, "expenses"),
+        "unknown id": lambda: _unknown(),
+    }[kind]
+    target = await chosen()
+    before = await _row_counts(conn)
+
+    with pytest.raises(ValueError, match=f"category {target} takes no new product"):
+        await _create(conn, P1, target)
+
+    assert await _row_counts(conn) == before
+    assert await _doubts(conn) == []
+
+
+async def _unknown() -> int:
+    return 2_000_000_000
+
+
+async def test_create_product_in_a_visible_catalog_category_is_added(conn: Conn, category_id: int) -> None:
+    """R-C20: a visible catalog category takes the new product."""
+    product, found = await _create(conn, P1, category_id)
+
+    assert (found.kind, product.category_id) == ("new", category_id)
+
+
+async def test_create_product_known_name_in_a_hidden_category_returns_that_product(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C20: a name that matches exactly is the existing product; the category is not looked at."""
+    old = await _product(conn, category_id, P1)
+    hidden = await _group_category(conn, "catalog", hidden=True)
+
+    product, found = await _create(conn, P1, hidden)
+
+    assert (product.id, found.kind) == (old, "exact")
+
+
 async def test_ventas_creates_a_product_but_adds_no_price(conn: Conn, category_id: int) -> None:
     """R-C18: Ventas may add products, not prices."""
     supplier_id = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")

@@ -268,7 +268,8 @@ async def create_product(
 
     Raises:
         CatalogDenied: the areas may not add products.
-        ValueError: ``request.party_id`` is not a supplier.
+        ValueError: ``request.party_id`` is not a supplier, or the name is new and
+            ``request.category_id`` is not a visible catalog category.
     """
     require(areas, "add_product")
     if request.party_id is not None:
