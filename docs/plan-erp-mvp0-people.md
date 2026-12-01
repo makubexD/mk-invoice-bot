@@ -144,7 +144,8 @@ Files: `src/invoicebot/kernel/people.py` (new), `tests/unit/test_kernel_people.p
    digits when they match `^[1-9][0-9]{7,14}$`, else None.
 3. `INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"`, `new_invite_code() -> str` (8 chars, `secrets.choice`),
    `hash_code(code) -> str` (SHA-256 hex of the UTF-8 code),
-   `INVITE_PATTERN = re.compile(r"/start inv-([A-HJ-NP-Z2-9]{8})")` (E-D012), used with `fullmatch`.
+   `INVITE_PATTERN = re.compile(rf"/start inv-([{INVITE_ALPHABET}]{{8}})")` (E-D012, built from the alphabet so `L`
+   stays out), used with `fullmatch`.
 
 Test cases:
 
@@ -158,7 +159,7 @@ Test cases:
 - `normalize_whatsapp("+51 987-654-321")` → `"51987654321"`; `"0987654321"` → None; `"1234567"` → None;
   `"51 98a"` → None;
 - `new_invite_code()` → 8 characters, all in the alphabet; `INVITE_PATTERN.fullmatch("/start inv-" + code)` matches;
-  `"/start inv-abcdefgh"`, `"/start inv-ABCDEFG"` and `"/start inv-ABCDEFGHJ"` do not;
+  `"/start inv-abcdefgh"`, `"/start inv-ABCDEFG"`, `"/start inv-ABCDEFGHJ"` and `"/start inv-ABCDEFGL"` do not;
 - `hash_code("ABCDEFGH")` → the SHA-256 hex of that string.
 
 Test: `uv run pytest -q tests/unit/test_kernel_people.py`
