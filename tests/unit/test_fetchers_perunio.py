@@ -444,6 +444,17 @@ async def test_fetch_unkeepable_paid_folder_still_returns_the_files(
     assert record.__dict__["invoice_id"] == "7"
 
 
+async def test_fetch_partial_failure_that_cannot_keep_its_paid_file_is_not_retried(out_dir: Path) -> None:
+    """R-S5: a paid file that cannot be kept must not come back as a retryable timeout."""
+    (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatUnavailable(None, paid_files=(paid_pdf,)))
+
+    failed = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert failed.reason is FetchReason.MISSING_DOCS
+
+
 async def test_fetch_ignores_a_part_file_and_an_empty_file(out_dir: Path) -> None:
     """E-D055: a leftover .part file and a 0-byte kept file are never read, so the port is asked."""
     paid = _paid(out_dir)

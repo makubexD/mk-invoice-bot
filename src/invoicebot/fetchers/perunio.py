@@ -10,6 +10,7 @@ so the ``fetchers-are-low`` import contract holds.
 
 from __future__ import annotations
 
+import asyncio
 import contextlib
 import hashlib
 import logging
@@ -73,15 +74,16 @@ class PerunioFetcher:
         except SunatInvalid:
             return _failure(FetchReason.NOT_FOUND)
         paid_dir = out_dir.parent / PAID_DIRECTORY / doc_key_text(key)
-        files = list(_load_paid(paid_dir, self._kinds, out_dir))
+        files = list(await asyncio.to_thread(_load_paid, paid_dir, self._kinds, out_dir))
         missing = self._kinds - {file.kind for file in files}
         if missing:
             try:
                 fetched = await self._port.fetch_document(key, frozenset(missing))
             except SunatPortError as err:
-                _keep_paid(paid_dir, err.paid_files, out_dir)
-                return _failure(_reason_for(err))
-            _keep_paid(paid_dir, fetched.files, out_dir)
+                kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
+                # paid files that could not be kept would be paid again by a retry (R-S5)
+                return _failure(_reason_for(err) if kept else FetchReason.MISSING_DOCS)
+            await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
             files.extend(fetched.files)
         files.sort(key=_kind_position)
         return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
@@ -128,21 +130,25 @@ def _read_regular(path: Path) -> bytes:
     return path.read_bytes()
 
 
-def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> None:
+def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> bool:
     """Keep every paid file of a known kind in ``paid_dir``; never raises ``OSError`` (R-S5, E-D055).
+
+    Returns False when a file could not be kept.
 
     Each file goes to a unique ``.part`` file, is flushed and synced, then renamed, so a half-written
     file is never read. A failure is logged with its type and the fetch goes on with the files in memory.
     """
     keepable = [file for file in files if file.kind in FILE_KINDS and file.content]
     if not keepable:
-        return
+        return True
     try:
         paid_dir.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
         for file in keepable:
             _write_atomically(paid_dir, file)
     except OSError as err:
         logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=_where(out_dir))
+        return False
+    return True
 
 
 def _write_atomically(paid_dir: Path, file: DocFile) -> None:

@@ -17,7 +17,10 @@ def build_port(cfg: Config, store: SecretStore, pool: Pool) -> SunatPort:
     if cfg.sunat.port == "mk_sunat":
         secrets = store.scoped(ADAPTER, set(SECRETS))
         inner: SunatPort = MkSunatPort(
-            secrets, cfg.sunat.timeout_seconds, cfg.sunat.lookup_timeout_seconds, pool
+            secrets,
+            timeout_seconds=cfg.sunat.timeout_seconds,
+            lookup_timeout_seconds=cfg.sunat.lookup_timeout_seconds,
+            pool=pool,
         )
         return RecordingPort(inner, pool)
     data = cfg.sunat.fake_data

@@ -65,7 +65,7 @@ class Existing:
 
 @dataclass(frozen=True)
 class Unknown:
-    """SUNAT has no such RUC."""
+    """The port refused the RUC as invalid (CA-005)."""
 
 
 @dataclass(frozen=True)
@@ -155,8 +155,10 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
             continue
         try:
             taxpayer = await port.lookup_ruc(supplier.ruc)
-        except (SunatNotFound, SunatInvalid):
+        except SunatNotFound:
             not_in_padron += 1  # left as it is until a padrón refresh holds it (E-D060)
+        except SunatInvalid:
+            logger.warning("supplier recheck: the port refused a stored RUC as invalid")
         except (SunatUnavailable, SunatBlocked) as err:
             logger.warning("supplier recheck stopped, retrying tomorrow: %s", err)
             break

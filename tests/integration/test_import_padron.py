@@ -9,6 +9,7 @@ import tracemalloc
 import zipfile
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -196,6 +197,7 @@ async def test_import_keeps_the_address_and_stamps_the_load_time(
     assert found is not None
     assert found.address.nombre_via == "EJEMPLO"
     assert stamp is not None
+    assert datetime.fromisoformat(stamp).utcoffset() is not None  # the library refuses a naive time
 
 
 async def test_refused_import_leaves_the_load_time(
