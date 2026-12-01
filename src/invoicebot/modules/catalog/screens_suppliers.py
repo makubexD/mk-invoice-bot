@@ -8,8 +8,9 @@ card keeps its id in the focus ``record``, and the draft holds the answers not s
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
+from functools import partial
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
@@ -531,9 +532,10 @@ async def _saved(ctx: CatalogContext, party_id: int) -> None:
     await _show_card(ctx, party)
 
 
-def _currency_rows(name: str) -> list[Button]:
+def _currency_rows(name: str, draft: dict[str, Any]) -> list[Button]:
     return [
-        button(ids.button_id(name, code.lower()), currency_word(code).capitalize()) for code in CURRENCY_CODES
+        button(choice_id(name, code.lower(), draft), currency_word(code).capitalize())
+        for code in CURRENCY_CODES
     ]
 
 
@@ -542,22 +544,35 @@ def _currency_of(arg: str) -> str | None:
     return code if code in CURRENCY_CODES else None
 
 
-def _asks(name: str, needs: Action, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
-    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
+def _asks(
+    name: str,
+    needs: Action,
+    focus_step: str,
+    text_id: str,
+    rows_for: Callable[[dict[str, Any]], Sequence[Button]] | None = None,
+) -> None:
+    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``.
+
+    ``rows_for`` builds the question's buttons from its stamped draft (R-C22).
+    """
 
     async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
         if party is None:
             await ctx.open("suppliers", msg)
             return
-        await ask(ctx, focus_step, text_id, party, rows=rows)
+        if rows_for is None:
+            await ask(ctx, focus_step, text_id, party)
+            return
+        draft = stamped({})
+        await ask(ctx, focus_step, text_id, party, draft, rows_for(draft))
 
     screen(name, needs)(open_question)
 
 
 _asks("supedit", "edit_supplier", "sup_edit_name", "CA-112")
 _asks("supemail", "edit_supplier", "sup_email", "CA-122")
-_asks("supterms", "edit_supplier", "sup_currency", "CA-124", _currency_rows("supcur"))
+_asks("supterms", "edit_supplier", "sup_currency", "CA-124", partial(_currency_rows, "supcur"))
 _asks("supbank", "edit_bank", "sup_bank_name", "CA-126")
 
 
@@ -595,10 +610,10 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     asked = await question_at(ctx, msg, "sup_currency")
     if asked is None:
         return
-    party, _ = asked
-    code = _currency_of(arg)
+    party, draft = asked
+    code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
+        await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", draft))
         return
     await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
 
@@ -630,7 +645,8 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     if not 1 <= len(text) <= _BANK_NAME_MAX:
         await ask(ctx, "sup_bank_name", "CA-126", party)
         return
-    await ask(ctx, "sup_bank_currency", "CA-128", party, {"bank": text}, _currency_rows("supbankcur"))
+    draft = stamped({"bank": text})
+    await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
 
 
 @screen("supbankcur", "edit_bank")
@@ -639,9 +655,9 @@ async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if asked is None:
         return
     party, draft = asked
-    code = _currency_of(arg)
+    code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
+        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
         return
     await ask(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
 

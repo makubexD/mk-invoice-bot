@@ -180,7 +180,7 @@ async def test_currency_and_terms_are_saved_together(chat: CatalogChat, db_pool:
     party_id, _ = await _supplier(db_pool)
 
     [asked] = await chat.press(f"cat_supterms_{party_id}")
-    await chat.press("cat_supcur_usd")
+    await chat.choose("cat_supcur_usd")
     saved = await chat.send("50 % adelanto, saldo a la entrega")
 
     assert [b.title for b in asked.buttons] == ["Soles", "Dólares", "Euros"]
@@ -188,7 +188,7 @@ async def test_currency_and_terms_are_saved_together(chat: CatalogChat, db_pool:
     assert len(await _edits(db_pool)) == 1
 
     await chat.press(f"cat_supterms_{party_id}")
-    await chat.press("cat_supcur_pen")
+    await chat.choose("cat_supcur_pen")
     cleared = await chat.send("No")
 
     assert "Moneda: soles · Condiciones: —" in cleared[1].text
@@ -209,7 +209,7 @@ async def test_bank_account_is_asked_last_and_shows_its_last_digits(chat: Catalo
 
     [bank_q] = await chat.press(f"cat_supbank_{party_id}")
     [currency_q] = await chat.send("Banco A")
-    [account_q] = await chat.press("cat_supbankcur_pen")
+    [account_q] = await chat.choose("cat_supbankcur_pen")
     assert "0011001234" not in await _focus_text(db_pool)
     saved = await chat.send("0011001234")
 
@@ -239,7 +239,7 @@ async def test_bank_account_too_long_is_asked_again_and_never_kept_in_focus(
     party_id, _ = await _supplier(db_pool)
     await chat.press(f"cat_supbank_{party_id}")
     await chat.send("Banco A")
-    await chat.press("cat_supbankcur_usd")
+    await chat.choose("cat_supbankcur_usd")
     too_long = "1" * 35
 
     [again] = await chat.send(too_long)
@@ -298,3 +298,85 @@ async def test_products_row_lists_the_priced_products(chat: CatalogChat, db_pool
         f"cat_product_{product_id}",
         f"cat_supplier_{party_id}",
     ]
+
+
+async def _second_supplier(pool: Pool) -> int:
+    """Store a second supplier, "Otro Proveedor", and return its id."""
+    async with pool.connection() as conn:
+        category_id = await _category(conn, "Otros")
+        facts = replace(_facts(category_id), ruc="20000000029", short_name="Otro Proveedor")
+        return (await parties.add_supplier(conn, facts, actor=OWNER, now=NOW)).id
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_terms_currency_of_another_supplier_asks_this_one_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C8: supplier A's currency button pressed on supplier B's question asks B's again."""
+    first_id, _ = await _supplier(db_pool)
+    second_id = await _second_supplier(db_pool)
+    [first] = await chat.press(f"cat_supterms_{first_id}")
+    old = next(b.id for b in first.buttons if b.id.startswith("cat_supcur_usd_"))
+    await chat.press(f"cat_supterms_{second_id}")
+
+    [again] = await chat.press(old)
+
+    assert again.rule_id == "CA-124"
+    assert "Otro Proveedor" in again.text
+    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros"]
+    await chat.choose("cat_supcur_eur")
+    saved = await chat.send("30 días")
+    assert "Moneda: euros · Condiciones: 30 días" in saved[1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_bank_currency_of_another_supplier_asks_this_one_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C19: supplier A's bank currency button pressed on supplier B's question asks B's again."""
+    first_id, _ = await _supplier(db_pool)
+    second_id = await _second_supplier(db_pool)
+    await chat.press(f"cat_supbank_{first_id}")
+    [first] = await chat.send("Banco A")
+    old = next(b.id for b in first.buttons if b.id.startswith("cat_supbankcur_usd_"))
+    await chat.press(f"cat_supbank_{second_id}")
+    await chat.send("Banco B")
+
+    [again] = await chat.press(old)
+
+    assert again.rule_id == "CA-128"
+    assert [b.title for b in again.buttons] == ["Soles", "Dólares", "Euros"]
+    await chat.choose("cat_supbankcur_pen")
+    saved = await chat.send("0011001234")
+    assert "Cuenta bancaria: Banco B ···1234" in saved[1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_terms_currency_after_the_flow_moved_on_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C8: a currency button pressed at the terms question opens the list; nothing is saved."""
+    party_id, _ = await _supplier(db_pool)
+    [asked] = await chat.press(f"cat_supterms_{party_id}")
+    old = next(b.id for b in asked.buttons if b.id.startswith("cat_supcur_usd_"))
+    await chat.choose("cat_supcur_pen")
+
+    [listed] = await chat.press(old)
+
+    assert listed.rule_id == "CA-105"
+    assert await _edits(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_bank_currency_at_the_number_question_opens_the_list(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C19: a bank currency button pressed at the number question opens the list, saving nothing."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supbank_{party_id}")
+    [asked] = await chat.send("Banco A")
+    old = next(b.id for b in asked.buttons if b.id.startswith("cat_supbankcur_usd_"))
+    await chat.choose("cat_supbankcur_pen")
+
+    [listed] = await chat.press(old)
+
+    assert listed.rule_id == "CA-105"
+    assert await _edits(db_pool) == []
