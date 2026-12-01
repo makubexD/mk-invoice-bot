@@ -356,7 +356,7 @@ CATALOG = Catalog(
         ),
         "CA-217": "Quité la sede {name}.",
         "CA-218": "No pude leer los anexos de la empresa en SUNAT. La sede conserva el anexo que tenía.",
-        "CA-219": "Ya no tienes permiso para eso.",
+        "CA-219": "No tienes permiso para eso.",
         "CA-220": (
             "¿Oculto {name} ({group})?\nProductos que la usan: {products}. Proveedores: {suppliers}. "
             "La conservan aunque la ocultes.\n"

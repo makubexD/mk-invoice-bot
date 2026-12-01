@@ -86,7 +86,6 @@ __all__ = [
 ]
 
 NAME: Final = "catalog"
-_AREA: Final = "catalogo"
 OPEN_BUTTON_ID: Final = ids.OPEN
 
 # The right it takes to find each kind of record.
@@ -117,8 +116,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ValueError("catalog dictionary: not valid YAML") from err
     return Module(
         name=NAME,
-        area=_AREA,
-        title=AREA_TITLES[_AREA],
+        area=ids.AREA,
+        title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, PIECES["menu_title"]),),
         button_prefix=ids.PREFIX,
         handle=CatalogHandler(deps, settings, dictionary, roles),
@@ -315,7 +314,7 @@ async def add_price(
 
 def open_catalog(areas: AbstractSet[str]) -> Button | None:
     """Return the button that opens the catalog screens, for a holder of ``catalogo`` (R-C3)."""
-    if _AREA not in areas:
+    if ids.AREA not in areas:
         return None
     return Button(id=OPEN_BUTTON_ID, title=TITLE)
 

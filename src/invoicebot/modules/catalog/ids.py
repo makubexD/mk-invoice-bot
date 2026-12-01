@@ -10,6 +10,8 @@ PREFIX: Final = "cat_"
 HOME: Final = "home"
 #: The Menú command that opens the home (R-C1).
 COMMAND: Final = "catalogo"
+#: The area the module belongs to; it also heads its screens (R-C1).
+AREA: Final = "catalogo"
 #: Admin's menu, the home's "Volver". A literal: the catalog may not import admin, and admin
 #: answers any unknown ``ad_`` id with its menu.
 ADMIN_MENU: Final = "ad_menu"
