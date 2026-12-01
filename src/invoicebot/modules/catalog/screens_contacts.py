@@ -11,6 +11,7 @@ from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.screens_suppliers import (
@@ -35,6 +36,9 @@ _LISTED: Final = 8
 _ANEXO_ROWS: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
+#: What a role button's id carries instead of its shown title, in the order of ``texts_es.CONTACT_ROLES``.
+_ROLE_KEYS: Final = ("sales", "dispatch")
+_ROLES: Final = dict(zip(_ROLE_KEYS, texts_es.CONTACT_ROLES, strict=True))
 
 
 def parse_reach(text: str) -> tuple[str | None, str | None] | None:
@@ -132,8 +136,9 @@ async def _contact_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
 
 
 async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
-    rows = [button(ids.button_id("conrole", role.lower()), role) for role in texts_es.CONTACT_ROLES]
-    rows.append(button(ids.button_id("conrole", _OTHER_ROLE), texts_es.OTHER))
+    draft = stamped(draft)
+    rows = [button(choice_id("conrole", key, draft), role) for key, role in _ROLES.items()]
+    rows.append(button(choice_id("conrole", _OTHER_ROLE, draft), texts_es.OTHER))
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
@@ -143,10 +148,11 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
     if asked is None:
         return
     party, draft = asked
-    role = next((role for role in texts_es.CONTACT_ROLES if role.lower() == arg), None)
+    choice = choice_of(arg, draft)
+    role = _ROLES.get(choice) if choice is not None else None
     if role is not None:
         await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": role})
-    elif arg == _OTHER_ROLE:
+    elif choice == _OTHER_ROLE:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
     else:
         await _ask_role(ctx, party, draft)
@@ -258,12 +264,13 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
 
 
 async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     rows = []
     for number, service in enumerate(texts_es.BRANCH_SERVICES):
         marked = service in draft["services"]
         title = texts_es.MARKED.format(name=service) if marked else service
-        rows.append(button(ids.button_id("brsvc", "toggle", number), title))
-    rows.append(button(ids.button_id("brsvc", "done"), texts_es.DONE))
+        rows.append(button(choice_id("brsvc", f"toggle{number}", draft), title))
+    rows.append(button(choice_id("brsvc", "done", draft), texts_es.DONE))
     await ask(ctx, "br_services", "CA-140", party, draft, rows)
 
 
@@ -273,11 +280,12 @@ async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if asked is None:
         return
     party, draft = asked
-    if arg == "done":
+    choice = choice_of(arg, draft)
+    if choice == "done":
         await _ask_anexo(ctx, party, draft)
         return
-    action, _, number = arg.partition("_")
-    if action == "toggle" and number.isdecimal() and int(number) < len(texts_es.BRANCH_SERVICES):
+    number = (choice or "").removeprefix("toggle")
+    if number.isdecimal() and int(number) < len(texts_es.BRANCH_SERVICES):
         marked = set(draft["services"]) ^ {texts_es.BRANCH_SERVICES[int(number)]}
         draft = {**draft, "services": [s for s in texts_es.BRANCH_SERVICES if s in marked]}
     await _ask_services(ctx, party, draft)
@@ -315,12 +323,12 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
     # An edit marks the branch's anexo, or offers to keep it when SUNAT's rows do not hold it.
     kept = draft.get("anexo")
     rows = [
-        button(ids.button_id("branexo", code), texts_es.MARKED.format(name=line) if code == kept else line)
+        button(choice_id("branexo", code, draft), texts_es.MARKED.format(name=line) if code == kept else line)
         for (code, _), line in zip(draft["anexos"], lines, strict=True)
     ]
     if kept is not None and all(code != kept for code, _ in draft["anexos"]):
-        rows.append(button(ids.button_id("branexo", "keep"), texts_es.KEEP_ANEXO.format(code=kept)))
-    rows.append(button(ids.button_id("branexo", "none"), texts_es.NO_BRANCH_ANEXO))
+        rows.append(button(choice_id("branexo", "keep", draft), texts_es.KEEP_ANEXO.format(code=kept)))
+    rows.append(button(choice_id("branexo", "none", draft), texts_es.NO_BRANCH_ANEXO))
     await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 
@@ -331,12 +339,13 @@ async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     if asked is None:
         return
     party, draft = asked
-    if arg == "none":
+    choice = choice_of(arg, draft)
+    if choice == "none":
         await _save_branch(ctx, party, draft, anexo=None)
-    elif arg == "keep" and draft.get("anexo") is not None:
+    elif choice == "keep" and draft.get("anexo") is not None:
         await _save_branch(ctx, party, draft, anexo=draft["anexo"])
-    elif arg in {code for code, _ in draft["anexos"]}:
-        await _save_branch(ctx, party, draft, anexo=arg)
+    elif choice in {code for code, _ in draft["anexos"]}:
+        await _save_branch(ctx, party, draft, anexo=choice)
     else:
         await _show_anexos(ctx, party, draft)
 

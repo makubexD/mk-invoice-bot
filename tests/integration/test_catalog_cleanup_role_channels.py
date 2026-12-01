@@ -220,7 +220,7 @@ async def test_every_cleanup_action_works_and_is_audited_as_them(
     # Edit and remove a contact.
     await press(f"cat_conedit_{supplier}_{contact}")
     await chat.send("Jorge Ruiz")
-    await press("cat_conrole_ventas")
+    await chat.choose("cat_conrole_sales")
     await chat.send("no")
     await press(f"cat_condel_{supplier}_{contact}", f"cat_conyes_{supplier}_{contact}")
 
