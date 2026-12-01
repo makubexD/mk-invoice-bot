@@ -288,10 +288,19 @@ async def test_prices_stay_append_only(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_another_products_supplier_row_asks_no_price(chat: CatalogChat, seeded: Seeded) -> None:
-    """R-C17: a supplier row offered for another product does not open this one's price question."""
+async def test_another_products_supplier_row_asks_no_price(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C17: a supplier row offered for one product asks no price once another one is on screen."""
+    async with db_pool.connection() as conn:
+        first = await products.get_product(conn, seeded.product)
+        assert first is not None
+        new = products.NewProduct("Otro", first.category_id, "caja", "caja", 1, "otro", "typed", None)
+        other = await products.add_product(conn, new, actor=OWNER, now=SENT_AT)
     await chat.press(f"cat_pricenew_{seeded.product}")
+    [found] = await chat.send("Dulces")
+    await chat.press(f"cat_pricenew_{other.id}")
 
-    replies = await chat.press(f"cat_pricesup_{seeded.product + 1000}_{seeded.dulces}")
+    replies = await chat.press(found.buttons[0].id)
 
     assert "CA-184" not in [sent.rule_id for sent in replies]
