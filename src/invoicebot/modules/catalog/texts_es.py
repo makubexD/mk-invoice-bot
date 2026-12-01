@@ -10,6 +10,7 @@ CUSTOMERS = "Clientes"
 PRODUCTS = "Productos"
 CATEGORIES = "Categorías"
 BACK = "Volver"
+EXIT = "Salir"
 MORE = "Más"
 HIDDEN = "Ocultos"
 NEW_SUPPLIER = "Nuevo proveedor"
@@ -54,6 +55,8 @@ CARD_BANK = "Cuenta bancaria"
 CARD_HIDE = "Ocultar proveedor"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
+    # What the Menú says beside the command.
+    "menu_title": "Catálogo de proveedores, clientes y productos",
     "empty": "—",
     "no_bank": "— (opcional)",
     "flag_line": "⚠ {mark}\n",
@@ -332,5 +335,6 @@ CATALOG = Catalog(
         "CA-196": "Visible de nuevo en {list}.",
         "CA-197": "No quedan dudas por revisar.",
         "CA-198": "Ocultos: {count}.{lines}",
+        "CA-210": "Saliste del catálogo.",
     },
 )

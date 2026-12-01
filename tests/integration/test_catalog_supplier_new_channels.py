@@ -94,7 +94,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
 
     assert _rules(facts) == ["CA-010"]
     assert facts[0].text == (
-        "Admin · Catálogo\nCAJAS EJEMPLO S.A.C.\nSUNAT: activo, habido · AV. EJEMPLO 120, LIMA\n"
+        "Catálogo\nCAJAS EJEMPLO S.A.C.\nSUNAT: activo, habido · AV. EJEMPLO 120, LIMA\n"
         "¿Con qué nombre corto lo llamamos?"
     )
     assert [b.title for b in facts[0].buttons] == ["Cajas Ejemplo", "Escribir otro"]
@@ -107,7 +107,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
 
     assert _rules(saved) == ["CA-011"]
     assert saved[0].text == (
-        "Admin · Cajas Ejemplo\nGuardado en Embalaje. Falta: correo de cotizaciones, contactos."
+        "Catálogo · Cajas Ejemplo\nGuardado en Embalaje. Falta: correo de cotizaciones, contactos."
     )
     assert [b.title for b in saved[0].buttons] == ["Agregar contacto", "Ver ficha", "Listo"]
     party = await _stored(db_pool, "20000000001")
@@ -139,10 +139,7 @@ async def test_stored_ruc_names_the_supplier(chat: CatalogChat, db_pool: Pool) -
     replies = await _start(chat, "20000000010")
 
     assert replies[0].rule_id == "CA-006"
-    assert (
-        replies[0].text
-        == "Admin · Catálogo\nEse RUC ya es Bebidas Ejemplo (desde 03/2025). Te muestro su ficha."
-    )
+    assert replies[0].text == "Catálogo\nEse RUC ya es Bebidas Ejemplo (desde 03/2025). Te muestro su ficha."
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

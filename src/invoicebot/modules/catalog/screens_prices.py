@@ -82,7 +82,7 @@ async def _show_history(ctx: CatalogContext, product: products.Product) -> None:
         await show(ctx, "CA-181", [add, to_card], record=record)
         return
     fix = button(ids.button_id("pricefix", record=product.id), texts_es.FIX_PRICE)
-    lines = await _history_lines(ctx, history, room=_TEXT_MAX - len(heading("admin", record)) - 1)
+    lines = await _history_lines(ctx, history, room=_TEXT_MAX - len(heading("catalogo", record)) - 1)
     await show(ctx, "CA-180", [add, fix, to_card], record=record, lines=lines)
 
 

@@ -108,7 +108,7 @@ async def test_home_shows_counts_and_sections(chat: CatalogChat, seeded: None) -
 
     rule_id, text, titles = _only(replies)
     assert rule_id == "CA-001"
-    assert text == ("Admin · Catálogo\nProveedores: 2 · Clientes: 1 · Productos: 3 · Dudas por revisar: 1")
+    assert text == ("Catálogo\nProveedores: 2 · Clientes: 1 · Productos: 3 · Dudas por revisar: 1")
     assert titles == [
         "Proveedores",
         "Clientes",

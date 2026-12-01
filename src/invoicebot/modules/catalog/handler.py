@@ -100,7 +100,9 @@ class CatalogHandler:
             function = SCREENS.get(name)
         else:
             arg = (msg.text or "").strip()
-            function = None if ctx.focus is None else STEPS.get(ctx.focus.step)
+            # The Menú command, with or without its slash, opens the home whatever is being asked.
+            asked = arg.startswith("/") or arg.lower() == ids.COMMAND
+            function = None if asked or ctx.focus is None else STEPS.get(ctx.focus.step)
         if function is None:
             function, arg = SCREENS[ids.HOME], ""
         await function(CatalogContext(ctx, self), msg, arg)

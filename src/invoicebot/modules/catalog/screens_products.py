@@ -559,10 +559,9 @@ def _confirming(ctx: CatalogContext) -> int | None:
     return other
 
 
-def _heading(draft: dict[str, Any]) -> str:
-    """Head a question with the edited product's name, or the catalog's for a new one."""
-    name: str = draft["name"] if "product_id" in draft else texts_es.TITLE
-    return name
+def _heading(draft: dict[str, Any]) -> str | None:
+    """Return the edited product's name to head a question with; a new one has none yet."""
+    return draft["name"] if "product_id" in draft else None
 
 
 def _short(text: str) -> str:

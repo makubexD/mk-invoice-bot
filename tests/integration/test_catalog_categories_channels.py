@@ -99,7 +99,7 @@ async def test_categories_are_listed_by_group(chat: CatalogChat, seeded: dict[st
     [listed] = await chat.press("cat_categories")
 
     assert listed.rule_id == "CA-190"
-    assert "Admin · Categorías" in listed.text
+    assert "Catálogo · Categorías" in listed.text
     assert f"{FOOD}: Bebidas (2), Panetones y dulces (0)" in listed.text
     assert f"{PACKING}: Embalaje (0)" in listed.text
     assert [b.title for b in listed.buttons] == [

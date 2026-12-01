@@ -66,7 +66,7 @@ async def _ask(
     """Ask one answer, under the customer's name once there is one."""
     party = None if party_id is None else await _customer(ctx, party_id)
     await ctx.set_focus(focus_step, focus_state("customer", record=party_id, draft=draft))
-    record = texts_es.TITLE if party is None else party.short_name
+    record = None if party is None else party.short_name
     await show(ctx, text_id, rows, record=record)
 
 

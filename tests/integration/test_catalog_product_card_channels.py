@@ -142,7 +142,7 @@ async def test_card_shows_aliases_and_each_suppliers_latest_price(chat: CatalogC
     [card] = await chat.press(f"cat_product_{seeded.kept}")
 
     assert card.rule_id == "CA-170"
-    assert f"Admin · {KEPT}" in card.text
+    assert f"Catálogo · {KEPT}" in card.text
     assert f"Categoría: {CATEGORY}\nCompra: caja · Exporta: caja · factor 6\n" in card.text
     assert 'También escrito como: "Kola Inglés 2.25 L x6", "Kola inglesa 2,25 L"\n' in card.text
     assert "Bebidas Ejemplo · S/ 31.20 (09/2026)\nDistribuidora Norte · S/ 32.00 (06/2026)" in card.text
@@ -232,7 +232,7 @@ async def test_rename_keeps_the_old_name_as_an_alias(
 
     assert "Nuevo nombre:" in asked.text
     assert 'Ahora se llama "Kola Inglesa 2.25 L x6". El nombre anterior queda como alias.' in renamed.text
-    assert "Admin · Kola Inglesa 2.25 L x6" in card.text
+    assert "Catálogo · Kola Inglesa 2.25 L x6" in card.text
     assert f"cat_product_{seeded.kept}" in [b.id for b in found.buttons]
     assert (await _product(db_pool, seeded.kept)).name == "Kola Inglesa 2.25 L x6"
 
@@ -246,7 +246,7 @@ async def test_units_are_asked_again_and_stored(chat: CatalogChat, db_pool: Pool
 
     saved, card = await chat.press("cat_prodexport_same")
 
-    assert [f"Admin · {KEPT}" in sent.text for sent in (buy, export, saved)] == [True] * 3
+    assert [f"Catálogo · {KEPT}" in sent.text for sent in (buy, export, saved)] == [True] * 3
     assert saved.rule_id == "CA-121"
     assert "Compra: paquete · Exporta: paquete · factor 1" in card.text
     assert await _audit_actions(db_pool, "product_edited") == 1
@@ -289,7 +289,7 @@ async def test_known_name_shows_that_products_card(chat: CatalogChat, seeded: Se
 
     assert said.rule_id == "CA-162"
     assert card.rule_id == "CA-170"
-    assert f"Admin · {KEPT}" in card.text
+    assert f"Catálogo · {KEPT}" in card.text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

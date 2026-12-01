@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import AREA_TITLES, Module
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import adding, ids, parties, prices, products
 from invoicebot.modules.catalog import (
@@ -56,7 +56,7 @@ from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, re
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.catalog.suppliers import recheck_task
-from invoicebot.modules.catalog.texts_es import CATALOG, TITLE
+from invoicebot.modules.catalog.texts_es import CATALOG, PIECES, TITLE
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -79,8 +79,7 @@ __all__ = [
 ]
 
 NAME: Final = "catalog"
-#: The catalog has no command of its own: it is a screen of the admin area (R-C3).
-_AREA: Final = "admin"
+_AREA: Final = "catalogo"
 OPEN_BUTTON_ID: Final = ids.OPEN
 
 # The right it takes to find each kind of record.
@@ -113,7 +112,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         name=NAME,
         area=_AREA,
         title=AREA_TITLES[_AREA],
-        commands=(),
+        commands=(MenuEntry(ids.COMMAND, PIECES["menu_title"]),),
         button_prefix=ids.PREFIX,
         handle=CatalogHandler(deps, settings, dictionary, roles),
         catalog=CATALOG,
@@ -308,8 +307,8 @@ async def add_price(
 
 
 def open_catalog(areas: AbstractSet[str]) -> Button | None:
-    """Return the button that opens the catalog screens, which are the admin's (E-D023)."""
-    if "admin" not in areas:
+    """Return the button that opens the catalog screens, for a holder of ``catalogo`` (R-C3)."""
+    if _AREA not in areas:
         return None
     return Button(id=OPEN_BUTTON_ID, title=TITLE)
 

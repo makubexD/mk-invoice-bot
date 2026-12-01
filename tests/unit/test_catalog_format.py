@@ -99,6 +99,6 @@ def test_registering_a_name_twice_fails(monkeypatch: pytest.MonkeyPatch, decorat
 
     async def first(ctx: handler.CatalogContext, msg: InboundMessage, arg: str) -> None: ...
 
-    register("x")(first)
+    register("x", handler.INSIDE)(first)
     with pytest.raises(ValueError, match="'x'"):
-        register("x")(first)
+        register("x", handler.INSIDE)(first)

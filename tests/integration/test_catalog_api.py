@@ -398,9 +398,10 @@ async def test_add_price_takes_the_products_purchase_unit(conn: Conn, category_i
     assert price.unit == "paquete"
 
 
-async def test_open_catalog_only_for_the_admin() -> None:
-    """R-C20: only the admin gets the button that opens the catalog."""
-    assert api.open_catalog({"admin"}) == Button(id="cat_open", title="Catálogo")
+async def test_open_catalog_only_for_a_catalogo_holder() -> None:
+    """R-C3, R-C20: only a ``catalogo`` holder gets the button that opens the catalog."""
+    assert api.open_catalog({"catalogo"}) == Button(id="cat_open", title="Catálogo")
+    assert api.open_catalog({"admin"}) is None
     assert api.open_catalog({"compras"}) is None
 
 

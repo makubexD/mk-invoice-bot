@@ -219,7 +219,7 @@ async def test_new_short_name_changes_the_heading(chat: CatalogChat, db_pool: Po
     saved = await chat.send("Bebidas Norte")
 
     assert [sent.rule_id for sent in refused] == ["CA-112"]
-    assert "Admin · Bebidas Norte" in saved[1].text
+    assert "Catálogo · Bebidas Norte" in saved[1].text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

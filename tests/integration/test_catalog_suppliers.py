@@ -117,7 +117,7 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
 async def _run_recheck(pool: Pool, port: FakeSunat) -> None:
     """Run the task with the kernel's own context, as the ops loop does."""
     task = suppliers.recheck_task(port, CatalogSettings())
-    module = Module("catalog", "admin", "Catálogo", (), "ca_", _ignore, Catalog("CA-", {}), (task,))
+    module = Module("catalog", "catalogo", "Catálogo", (), "ca_", _ignore, Catalog("CA-", {}), (task,))
     senders = DbSenders()
     services = KernelServices(
         senders,
@@ -261,7 +261,7 @@ async def test_recheck_verifies_the_supplier_sunat_now_answers_for(db_pool: Pool
     [(to, text)] = await _notices(db_pool)
     assert to == OWNER
     assert text == (
-        "Admin · Pallets Ejemplo\n✅ Verificado más tarde: PALLETS EJEMPLO E.I.R.L., activo, habido."
+        "Catálogo · Pallets Ejemplo\n✅ Verificado más tarde: PALLETS EJEMPLO E.I.R.L., activo, habido."
     )
 
 

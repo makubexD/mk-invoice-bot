@@ -6,7 +6,7 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Final, get_args
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import doubts, ids, parties, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.format import numbered, row_title
@@ -68,12 +68,26 @@ async def _show_home(ctx: CatalogContext) -> None:
     await show(
         ctx,
         "CA-001",
-        [*(button(ids.button_id(name), title) for name, title in sections), back(ids.ADMIN_MENU)],
+        [*(button(ids.button_id(name), title) for name, title in sections), _last_row(ctx)],
         suppliers=await parties.count_parties(ctx.conn, "supplier"),
         customers=await parties.count_parties(ctx.conn, "customer"),
         products=await products.count_products(ctx.conn),
         doubts=open_doubts,
     )
+
+
+def _last_row(ctx: CatalogContext) -> Button:
+    """Return "Volver" to Admin for an admin; ``/admin`` is closed to anyone else (R-C3)."""
+    if "admin" in ctx.areas:
+        return back(ids.ADMIN_MENU)
+    return button(ids.button_id("exit"), texts_es.EXIT)
+
+
+@screen("exit", INSIDE)
+async def _leave(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    """Leave the catalog and say so."""
+    await ctx.close_focus()
+    await show(ctx, "CA-210")
 
 
 @screen("suppliers", "view_suppliers")
@@ -189,7 +203,7 @@ async def _search(
 ) -> None:
     """Answer text typed on the home (every kind) or on a list (its kind only) (R-C4)."""
     if len(text) < _MIN_TEXT:
-        await ctx.reply("CA-104", record=texts_es.TITLE)
+        await ctx.reply("CA-104")
         return
     listed = _LISTS.get(name)
     kinds = get_args(catalog_search.HitKind) if listed is None else (listed.kind,)

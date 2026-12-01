@@ -111,6 +111,7 @@ def test_only_the_search_screens_ask_for_no_right() -> None:
         ("screen", ids.HOME),
         ("step", ids.HOME),
         ("screen", "similar"),
+        ("screen", "exit"),
     }
 
 

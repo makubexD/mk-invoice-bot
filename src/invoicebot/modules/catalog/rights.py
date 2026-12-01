@@ -26,6 +26,8 @@ Action = Literal[
 
 _RIGHTS: dict[str, frozenset[Action]] = {
     "admin": frozenset(get_args(Action)),
+    # Everything the cleanup needs; the bank account stays the admin's (R-C18).
+    "catalogo": frozenset(get_args(Action)) - {"edit_bank"},
     "compras": frozenset(
         {
             "view_suppliers",
