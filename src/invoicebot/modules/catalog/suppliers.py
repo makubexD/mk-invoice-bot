@@ -110,7 +110,7 @@ async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str
             legal_name=taxpayer.razon_social,
             estado=taxpayer.estado,
             condicion=taxpayer.condicion,
-            address=taxpayer.direccion_fiscal,
+            address=taxpayer.direccion_fiscal or None,
             source="port",
         )
     )
@@ -163,20 +163,16 @@ async def _verify(ctx: TaskContext, supplier: Party, taxpayer: Taxpayer) -> None
     """Save SUNAT's facts on the supplier and tell the owner, in one transaction (CA-009)."""
     async with ctx.transaction() as conn:
         now = await db_now(conn)
-        await parties.update_party(
-            conn,
-            supplier.id,
-            {
-                "legal_name": taxpayer.razon_social,
-                "sunat_estado": taxpayer.estado,
-                "sunat_condicion": taxpayer.condicion,
-                "address": taxpayer.direccion_fiscal,
-                "sunat_checked_at": now,
-                "verification": "verified",
-            },
-            actor=_BOT_ACTOR,
-            now=now,
-        )
+        changes: dict[str, Any] = {
+            "legal_name": taxpayer.razon_social,
+            "sunat_estado": taxpayer.estado,
+            "sunat_condicion": taxpayer.condicion,
+            "sunat_checked_at": now,
+            "verification": "verified",
+        }
+        if taxpayer.direccion_fiscal:  # an empty address never replaces a stored one (R-C21)
+            changes["address"] = taxpayer.direccion_fiscal
+        await parties.update_party(conn, supplier.id, changes, actor=_BOT_ACTOR, now=now)
         await ctx.notify(
             conn,
             ctx.owner,
