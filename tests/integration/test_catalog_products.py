@@ -3,6 +3,7 @@
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
+from decimal import Decimal
 from typing import Any
 
 import pytest
@@ -11,7 +12,8 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import SEEDED_GROUPS, clear_catalog
-from invoicebot.modules.catalog import parties, products
+from invoicebot.modules.catalog import doubts, parties, prices, products
+from invoicebot.modules.catalog.match import DoubtCandidate
 from invoicebot.modules.catalog.normalize import load_dictionary, normalize
 from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
 
@@ -297,3 +299,166 @@ async def test_product_write_on_a_missing_product_is_refused_without_audit(
     assert await _audit_rows(conn, f"product:{missing}") == []
     assert await products.get_product(conn, existing.id) == existing
     assert await products.live_product(conn, missing) is None
+
+
+async def _own_names(conn: Conn, product: Product) -> set[tuple[str, str, str]]:
+    """Return the product's own names, without those of the products merged into it."""
+    found = await products.aliases(conn, product.id)
+    return {(a.raw, a.merge_key, a.source) for a in found if a.product_id == product.id}
+
+
+async def _unmerge(conn: Conn, other: Product, kept_name: str) -> int:
+    return await products.unmerge_product(conn, other.id, _key(kept_name), actor="ana", now=NOW)
+
+
+async def _same_key_name(conn: Conn, product: Product, raw: str, key_of: str) -> None:
+    await products.add_alias(conn, product.id, NewAlias(raw, _key(key_of), "invoice"), actor="ana", now=NOW)
+
+
+async def test_unmerge_gives_each_product_the_names_it_had(conn: Conn, category_id: int) -> None:
+    """R-C16: undoing a merge removes the copied names and brings the other product back."""
+    kept = await _add(conn, category_id, "Galleta Menta")
+    other = await _add(conn, category_id, "Galleta Fresa")
+    before = (await _own_names(conn, kept), await _own_names(conn, other))
+    await _merge(conn, kept, other)
+
+    returned = await _unmerge(conn, other, kept.name)
+
+    assert returned == kept.id
+    assert (await _own_names(conn, kept), await _own_names(conn, other)) == before
+    assert await products.merged_members(conn, kept.id) == []
+    rows = await _audit_rows(conn, f"product:{kept.id}")
+    assert rows[-1] == ("product_unmerged", {"other": other.id})
+
+
+async def test_unmerge_leaves_a_name_both_had_on_both(conn: Conn, category_id: int) -> None:
+    """R-C16: a name the kept product had before the merge is not a copy and stays."""
+    kept = await _add(conn, category_id, "Galleta Menta")
+    other = await _add(conn, category_id, "Galleta Fresa")
+    await _same_key_name(conn, kept, "Galletita", "Galletita surtida")
+    await _same_key_name(conn, other, "Galletita", "Galletita surtida")
+    await _merge(conn, kept, other)
+
+    await _unmerge(conn, other, kept.name)
+
+    for product in (kept, other):
+        assert "Galletita" in {raw for raw, _, _ in await _own_names(conn, product)}
+
+
+async def test_unmerge_keeps_a_copy_another_merged_product_still_needs(conn: Conn, category_id: int) -> None:
+    """R-C16: a copied name two merged products share stays until the last one leaves."""
+    kept = await _add(conn, category_id, "Galleta Menta")
+    first = await _add(conn, category_id, "Galleta Fresa")
+    second = await _add(conn, category_id, "Galleta Coco")
+    for product in (first, second):
+        await _same_key_name(conn, product, "Galletita", "Galletita surtida")
+        await _merge(conn, kept, product)
+    shared = _key("Galletita surtida")
+
+    await _unmerge(conn, first, kept.name)
+    with_one_left = {key for _, key, _ in await _own_names(conn, kept)}
+    await _unmerge(conn, second, kept.name)
+
+    assert shared in with_one_left
+    assert shared not in {key for _, key, _ in await _own_names(conn, kept)}
+
+
+async def test_a_merge_inside_a_merge_is_undone_from_the_outside(conn: Conn, category_id: int) -> None:
+    """R-C16: with C in B and B in A, C waits for B; undoing B leaves C in B."""
+    a = await _add(conn, category_id, "Galleta Menta")
+    b = await _add(conn, category_id, "Galleta Fresa")
+    c = await _add(conn, category_id, "Galleta Coco")
+    await _merge(conn, b, c)
+    await _merge(conn, a, b)
+
+    with pytest.raises(ValueError, match="itself merged"):
+        await _unmerge(conn, c, b.name)
+    await _unmerge(conn, b, a.name)
+
+    assert [m.id for m in await products.merged_members(conn, b.id)] == [c.id]
+    assert {raw for raw, _, _ in await _own_names(conn, a)} == {a.name}
+
+
+async def test_unmerge_keeps_the_copy_that_is_now_the_kept_products_name(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C16: a copy with the key of the kept product's current name stays, whatever its text."""
+    kept = await _add(conn, category_id, "Galleta Menta")
+    other = await _add(conn, category_id, "Galleta Fresa")
+    await _merge(conn, kept, other)
+    renamed = "GALLETA FRESA."
+    assert _key(renamed) == _key(other.name)
+    await products.rename_product(conn, kept.id, renamed, _key(renamed), actor="ana", now=NOW)
+
+    await _unmerge(conn, other, renamed)
+
+    assert (other.name, _key(other.name), "merge") in await _own_names(conn, kept)
+
+
+async def test_unmerge_refuses_a_product_that_is_not_merged_or_unknown(conn: Conn, category_id: int) -> None:
+    """R-C16: only a merged product can be taken out again."""
+    product = await _add(conn, category_id, "Galleta Menta")
+
+    with pytest.raises(ValueError, match="not merged"):
+        await _unmerge(conn, product, product.name)
+    with pytest.raises(LookupError):
+        await products.unmerge_product(conn, product.id + 1000, "x", actor="ana", now=NOW)
+
+
+async def test_unmerge_records_the_pair_as_distinct_for_good(conn: Conn, category_id: int) -> None:
+    """R-C15, R-C16: the separated pair is never asked again."""
+    kept = await _add(conn, category_id, "Galleta Menta")
+    other = await _add(conn, category_id, "Galleta Fresa")
+    await _merge(conn, kept, other)
+
+    await _unmerge(conn, other, kept.name)
+    added = await doubts.add_doubts(conn, other.id, [DoubtCandidate(kept.id, 0.8, "similar")])
+
+    cur = await conn.execute("SELECT state, answered_by FROM catalog_doubts")
+    assert (added, await cur.fetchall()) == (0, [("distinct", "ana")])
+
+
+async def _priced(
+    conn: Conn, product: Product, party_id: int, amount: str, corrects: int | None = None
+) -> int:
+    price = prices.NewPrice(
+        product.id, party_id, Decimal(amount), "PEN", "caja", NOW.date(), "typed", None, corrects_id=corrects
+    )
+    return (await prices.add_price(conn, price, actor="ana", now=NOW)).id
+
+
+async def test_unmerge_gives_back_each_products_prices_and_keeps_later_additions(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C16, R-C17: price rows stay where they are; a price corrected after the merge stays corrected."""
+    supplier = await parties.add_supplier(
+        conn,
+        parties.NewSupplier(
+            ruc="20000000010",
+            short_name="Bebidas Ejemplo",
+            legal_name=None,
+            estado=None,
+            condicion=None,
+            address=None,
+            verification="unverified",
+            checked_at=None,
+            category_ids=[category_id],
+        ),
+        actor="ana",
+        now=NOW,
+    )
+    kept = await _add(conn, category_id, "Galleta Menta")
+    other = await _add(conn, category_id, "Galleta Fresa")
+    own = await _priced(conn, kept, supplier.id, "5.00")
+    old = await _priced(conn, other, supplier.id, "10.00")
+    await _merge(conn, kept, other)
+    correction = await _priced(conn, kept, supplier.id, "12.00", corrects=old)
+    await _same_key_name(conn, kept, "Galletita", "Galletita surtida")
+
+    await _unmerge(conn, other, kept.name)
+
+    assert sorted(p.id for p in await prices.prices_for(conn, kept.id)) == [own, correction]
+    [returned] = await prices.prices_for(conn, other.id)
+    assert (returned.id, returned.corrected_by) == (old, correction)
+    assert await prices.latest_prices(conn, other.id) == []
+    assert "Galletita" in {raw for raw, _, _ in await _own_names(conn, kept)}
