@@ -490,7 +490,7 @@ async def test_fetch_never_returns_files_kept_for_another_key(out_dir: Path) -> 
     assert (_paid(out_dir, "20000000001-01-F001-1") / "pdf").read_bytes() == old_bytes
 
 
-async def test_fetch_kept_cdr_is_not_asked_for_again_but_only_asked_kinds_count(out_dir: Path) -> None:
+async def test_fetch_kept_cdr_is_ignored_when_only_the_pdf_is_asked(out_dir: Path) -> None:
     """E-D055: a kept cdr is ignored when the fetcher asks for the pdf alone."""
     paid = _paid(out_dir)
     paid.mkdir(parents=True)
