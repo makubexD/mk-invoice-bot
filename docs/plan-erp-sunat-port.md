@@ -30,10 +30,10 @@ Shapes several steps share. They are defined in the step named, and later steps 
   - `DocKey(ruc_emisor: str, tipo: str, serie: str, numero: int, modo: Literal["recibido", "emitido"])`;
   - `DocFile(kind: Literal["pdf", "xml", "cdr"], filename: str, content: bytes, sha256: str)`;
   - `Fetched(key: DocKey, files: tuple[DocFile, ...], provider: Literal["perunio", "sol"], fetched_at: datetime,
-    credits_left: int | None)`;
+credits_left: int | None)`;
   - `Establishment(codigo: str, tipo: str, direccion: str, ubigeo: str | None)`;
   - `Taxpayer(ruc, razon_social, estado, condicion, direccion_fiscal: str, establishments:
-    tuple[Establishment, ...], source: str, fetched_at: datetime)`.
+tuple[Establishment, ...], source: str, fetched_at: datetime)`.
 - Errors in `port.py`, Step 1: base `SunatPortError`; `SunatInvalid(SunatPortError)`, `SunatNotFound`,
   `SunatUnavailable(retry_after: int | None)`, `SunatBlocked(kind: Literal["quota", "auth", "changed"])`.
 - `SunatPort` Protocol in `port.py`, Step 1: `async fetch_document(key: DocKey, kinds: frozenset[str]) -> Fetched` and
@@ -41,10 +41,15 @@ Shapes several steps share. They are defined in the step named, and later steps 
 - `doc_key_text(key) -> str`: `"<ruc>-<tipo>-<serie>-<numero>"` (numero without zeros), in `port.py`, Step 1; the
   fake's table and its failure targets use it.
 - `FakeSunat`: in `invoicebot/sunat/fake.py`, Step 2.
-- `RecordingPort(inner: SunatPort, pool, now: Callable[[], datetime])` and `credits_left(conn) ->
-  tuple[int, datetime] | None`: in `invoicebot/sunat/credits.py`, Step 5.
-- `build_port(cfg: Config, store: SecretStore, pool, now) -> SunatPort`: in `invoicebot/sunat/factory.py`, Step 7,
+- `RecordingPort(inner: SunatPort, pool)` and `credits_left(conn) ->
+tuple[int, datetime] | None`: in `invoicebot/sunat/credits.py`, Step 5.
+- `build_port(cfg: Config, store: SecretStore, pool) -> SunatPort`: in `invoicebot/sunat/factory.py`, Step 7,
   always returning a `RecordingPort`.
+
+Changed by the finish review, over the step texts below: the fetcher checks every file (size, PDF type, XML match,
+R-5.6), names it from the key and hashes it itself; credit times come from the database clock, so `RecordingPort` and
+`build_port` take no `now`; a failed credit write is logged and the download is kept; `sunat.fake_data` is refused
+under `env: production`.
 
 ## Step 1: Port types, errors and protocol `[worker]`
 
@@ -77,7 +82,7 @@ Files: `src/invoicebot/sunat/fake.py` (new), `tests/fixtures/sunat_fake.yaml` (n
 (new).
 
 1. `FakeSunat(taxpayers: Mapping[str, Taxpayer], documents: Mapping[str, Mapping[str, bytes]], credits: int | None =
-   100)`, a `SunatPort`. `FakeSunat.from_yaml(path)` reads:
+100)`, a `SunatPort`. `FakeSunat.from_yaml(path)` reads:
 
    ```yaml
    credits: 100
@@ -88,7 +93,12 @@ Files: `src/invoicebot/sunat/fake.py` (new), `tests/fixtures/sunat_fake.yaml` (n
        condicion: HABIDO
        direccion_fiscal: AV. EJEMPLO 123, LIMA
        establishments:
-         - {codigo: "0001", tipo: ALMACEN, direccion: CAL. UNO 1, ubigeo: "150101"}
+         - {
+             codigo: "0001",
+             tipo: ALMACEN,
+             direccion: CAL. UNO 1,
+             ubigeo: "150101",
+           }
    documents:
      - key: 20000000001-01-E001-40
        pdf: "%PDF-1.4 fake"
@@ -96,6 +106,7 @@ Files: `src/invoicebot/sunat/fake.py` (new), `tests/fixtures/sunat_fake.yaml` (n
    ```
 
    A missing file or a malformed document raises `ValueError` naming the path.
+
 2. `fetch_document(key, kinds)`: unknown key → `SunatNotFound`; a kind the document lacks → `SunatNotFound`; else a
    `Fetched` with one `DocFile` per kind asked (filename `<doc_key_text>.<kind>`, sha256 of the content), provider
    `perunio`, `fetched_at` = `datetime.now(UTC)`, `credits_left` = credits minus one per successful call (a call that
@@ -175,7 +186,7 @@ Files: `src/invoicebot/fetchers/perunio.py` (new), `src/invoicebot/fetchers/base
 2. `perunio.py`: `PERUNIO_FETCHER = "perunio"`; `PerunioFetcher(port: SunatPort, kinds: frozenset[str])`, a `Fetcher`.
    It imports `invoicebot.sunat.port` only (the `fetchers-are-low` contract forbids `store`).
    `fetch(invoice, out_dir)`: builds `DocKey(invoice.ruc_emisor, invoice.tipo, invoice.serie, int(invoice.numero),
-   "recibido")`, calls `fetch_document(key, kinds)`, writes each file to `out_dir / file.filename` and returns
+"recibido")`, calls `fetch_document(key, kinds)`, writes each file to `out_dir / file.filename` and returns
    `FetchResult(OK, files, None)` with `FetchedFile(kind, path, size, sha256)`. Mapping, never raising:
    `SunatNotFound` → `NOT_FOUND`; `SunatUnavailable` → `TIMEOUT`; `SunatInvalid` (also from `DocKey` or a
    non-numeric `numero`) → `NOT_FOUND`; `SunatBlocked` → `PROVIDER_BLOCKED`. A `cdr` file is not written.
@@ -199,8 +210,8 @@ Files: `src/invoicebot/sunat/factory.py` (new), `src/invoicebot/app.py`, `tests/
 `tests/unit/test_app_wiring.py`.
 
 1. `build_port(cfg, store, pool, now)`: `port: fake` → `RecordingPort(FakeSunat.from_yaml(cfg.sunat.fake_data) or an
-   empty FakeSunat when None, pool, now)`; `port: mk_sunat` → raises `SunatConfigError("sunat.port mk_sunat needs
-   the adapter (E2a Step 10)")` for now. `SunatConfigError(Exception)` lives in `factory.py`.
+empty FakeSunat when None, pool, now)`; `port: mk_sunat` → raises `SunatConfigError("sunat.port mk_sunat needs
+the adapter (E2a Step 11)")` for now. `SunatConfigError(Exception)` lives in `factory.py`.
 2. `app.py`: add a `port: SunatPort` parameter to `_fetch_registries` and `_fetcher_builders`; in `_runtime`, where
    `pool` and the secret store exist, build `build_port(cfg, store, pool, lambda: datetime.now(UTC))` once and pass it
    to the `_fetch_registries` call. In `_fetcher_builders` add
@@ -233,47 +244,34 @@ Files: `config/example.yaml`, `docs/runbook.md`.
 
 Test: `uv run pytest -q tests/unit/test_docs.py tests/unit/test_config_models.py`
 
-## Step 9: The `mk_sunat` dependency and its import contract `[worker]`
+## Step 9: FakeSunat review fixes from the coordinator `[worker]`
 
-Prerequisite (S1): `mk-sunat-api` has a pinned release tag that `uv add` can install. If it has none, stop the lane
-here and tell the coordinator; Steps 1–8 stand on their own.
+Files: `src/invoicebot/sunat/fake.py`, `tests/unit/test_sunat_fake.py`, `tests/unit/test_sunat_port.py`.
 
-Files: `pyproject.toml`, `uv.lock`, `.importlinter`.
+The coordinator's review of PR #99. E3a builds on `FakeSunat` as merged, so its public surface (constructor,
+`from_yaml`, `fail`, `clear`, `calls`) does not change.
 
-1. `uv add "mk-sunat-api @ git+https://github.com/makubexD/mk-sunat-api@<tag>"`.
-2. `.importlinter` gains contract `mk-sunat-one-door` (R-S2): type `forbidden`, source `invoicebot`, forbidden
-   `mk_sunat`, `ignore_imports = invoicebot.sunat.mk_adapter -> mk_sunat`, and
-   `unmatched_ignore_imports_alerting = none` until Step 10 adds the module.
-3. Cases: `uv run python -c "import mk_sunat"` succeeds; `uv run lint-imports` passes with the new contract listed.
+1. `_taxpayer` and `_establishment` reject a field they don't know, as `_document` does (`ValueError` naming the
+   field). A typo such as `establishment:` no longer loads a taxpayer with no establishments.
+2. `from_yaml` prefixes every entry error with `taxpayers[<i>]: ` or `documents[<i>]: ` (0-based), and rejects a
+   duplicate RUC or document key: `taxpayers[1]: duplicate ruc '20000000001'`, `documents[1]: duplicate key '…'`.
+3. `fetch_document` with credits at 0 raises `SunatBlocked("quota")` (how the adapter maps Perunio's
+   `QuotaExhausted`) and spends nothing, so `credits_left` never goes below 0. Order of checks: fail target, unknown
+   kind, quota, unknown document or kind.
+4. `fail`: re-raising the stored error no longer grows its traceback: raise `error.with_traceback(None)`. Not
+   `copy.copy`: `SunatUnavailable` and `SunatBlocked` rebuild from `args` (their message), so a copy gets a wrong
+   message.
+5. Test cases:
+   - a taxpayer with `establishment:` (typo) → `ValueError` naming the path and `'establishment'`; an establishment
+     with an unknown field → `ValueError`;
+   - two taxpayers with the same RUC → `ValueError` matching `taxpayers[1]: duplicate ruc`; two documents with the
+     same key → `documents[1]: duplicate key`;
+   - a document without `key` → the message holds `documents[0]`;
+   - `FakeSunat({}, {KEY_TEXT: {"pdf": b"x"}}, 1)`: the first fetch → `credits_left == 0`; the second →
+     `SunatBlocked` with `kind == "quota"`;
+   - `fail(RUC, SunatUnavailable(60))` and two lookups: both raise with `retry_after == 60`, and the second
+     traceback has no more frames than the first;
+   - in `test_sunat_port.py` (R-S1): `port.py`, parsed with `ast`, imports only modules in
+     `sys.stdlib_module_names`.
 
-Test: `uv run python -c "import mk_sunat" && uv run lint-imports`
-
-## Step 10: The `mk_sunat` adapter `[worker]`
-
-Files: `src/invoicebot/sunat/mk_adapter.py` (new), `src/invoicebot/sunat/factory.py`,
-`tests/unit/test_sunat_mk_adapter.py` (new), `tests/unit/test_sunat_factory.py`, `.importlinter`.
-
-1. `ADAPTER = "perunio"`, `SECRETS = frozenset({"perunio_api_key"})`. `MkSunatPort(secrets: Secrets, timeout_seconds:
-   int, client: httpx.AsyncClient | None = None)`, a `SunatPort`. Its constructor reads `perunio_api_key` (so a missing
-   key raises `SecretMissing` at startup) and builds `SunatConfig(providers=("perunio",), sol_enabled=False,
-   perunio_api_key=SecretStr(key), timeout_seconds=timeout_seconds)`. Calls map the library's types to the port's
-   dataclasses field by field and its errors: `InvalidKey`, `InvalidRuc` → `SunatInvalid`; `NotFound` →
-   `SunatNotFound`; `ProviderUnavailable` → `SunatUnavailable(retry_after)`; `QuotaExhausted` → `SunatBlocked("quota")`;
-   `AuthFailed` → `SunatBlocked("auth")`; `SourceChanged` → `SunatBlocked("changed")`. Any other exception propagates.
-   `kinds` becomes `frozenset(FileKind(k) for k in kinds)`, after a kind outside the port's `FILE_KINDS` raises
-   `SunatInvalid` (the `SunatPort` docstring's contract).
-2. `factory.py`: `port: mk_sunat` → `RecordingPort(MkSunatPort(store.scoped(ADAPTER, set(SECRETS)),
-   cfg.sunat.timeout_seconds), pool, now)`; `SunatConfigError` goes away. `.importlinter`: drop
-   `unmatched_ignore_imports_alerting = none` from `mk-sunat-one-door`.
-3. Test cases, with `mk_sunat.fetch_document` and `mk_sunat.lookup_ruc` monkeypatched to return or raise the
-   library's own types (no HTTP shape needed, no network):
-   - a library `Fetched` with one `pdf` `DocFile` → port `Fetched` with one `pdf` file, `provider == "perunio"`,
-     `credits_left` carried;
-   - one case per library error above → the mapped port error (`retry_after` carried through);
-   - a lookup answer → `Taxpayer` with its establishments mapped;
-   - a store without `perunio_api_key` → constructing `MkSunatPort` raises `SecretMissing`;
-   - the built `SunatConfig` has `providers == ("perunio",)` and `sol_enabled is False`;
-   - in `test_sunat_factory.py`, replacing the `SunatConfigError` case: `port: mk_sunat` with the secret → a
-     `RecordingPort` over `MkSunatPort`; without it → `SecretMissing`.
-
-Test: `uv run pytest -q tests/unit/test_sunat_mk_adapter.py tests/unit/test_sunat_factory.py && uv run lint-imports`
+Test: `uv run pytest -q tests/unit/test_sunat_fake.py tests/unit/test_sunat_port.py`

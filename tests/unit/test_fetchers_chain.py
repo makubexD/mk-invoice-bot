@@ -69,6 +69,19 @@ def test_technical_failure_passes_to_the_next_fetcher() -> None:
     ) == Run("email_inbox")
 
 
+def test_provider_blocked_is_final_and_moves_on() -> None:
+    """R-S5: a provider block is final for perunio and the chain runs the next fetcher."""
+    history = [Attempt("perunio", FetchReason.PROVIDER_BLOCKED)]
+    assert decide(
+        ["perunio", "manual"],
+        {"perunio", "manual"},
+        history,
+        schedule_for,
+        no_retry=frozenset(),
+        captcha_tries=2,
+    ) == Run("manual")
+
+
 def test_technical_failure_without_a_schedule_moves_on() -> None:
     """D167: a technical failure with an empty schedule has no retry; the chain moves on."""
 

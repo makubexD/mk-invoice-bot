@@ -252,6 +252,12 @@ class Sunat(BaseModel):
     validez_api: ValidezApi
     sol: Sol
     padron: Padron
+    # Which SunatPort implementation the ERP uses (R-S4).
+    port: Literal["fake", "mk_sunat"] = "fake"
+    # The fake's YAML file; None means an empty fake.
+    fake_data: Path | None = None
+    # Per-call timeout for the SUNAT port, in seconds.
+    timeout_seconds: int = Field(20, gt=0, le=120)
 
 
 class Ocr(BaseModel):
@@ -1019,6 +1025,13 @@ class Config(BaseModel):
         """R-7.7: sending real mail is only allowed in production."""
         if self.mail.send_enabled and self.env != "production":
             raise ValueError(f"mail.send_enabled requires env: production, got {self.env!r}")
+        return self
+
+    @model_validator(mode="after")
+    def _fake_sunat_data_needs_development(self) -> Self:
+        """R-S4: the fake's documents would be filed as real ones, so production refuses its data."""
+        if self.sunat.fake_data is not None and self.env == "production":
+            raise ValueError("sunat.fake_data requires env: development")
         return self
 
     @model_validator(mode="after")
