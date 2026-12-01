@@ -251,6 +251,61 @@ source_modules =
 forbidden_modules =
     invoicebot.modules
 
+[importlinter:contract:modules-import-seams-only]
+name = An ERP module imports only the kernel and its seams (R-C2)
+type = forbidden
+# A module may reach capture through the kernel; only its own imports are checked.
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules
+forbidden_modules =
+    invoicebot.api
+    invoicebot.auth
+    invoicebot.channels
+    invoicebot.config
+    invoicebot.events
+    invoicebot.extract
+    invoicebot.fetchers
+    invoicebot.gaps
+    invoicebot.github
+    invoicebot.helper
+    invoicebot.importer
+    invoicebot.logging
+    invoicebot.net
+    invoicebot.ops
+    invoicebot.padron
+    invoicebot.pipeline
+    invoicebot.queue
+    invoicebot.rehearse
+    invoicebot.reload
+    invoicebot.routing
+    invoicebot.rules
+    invoicebot.runtime_config
+    invoicebot.sandbox
+    invoicebot.secrets
+    invoicebot.settings
+    invoicebot.sinks
+    invoicebot.states
+    invoicebot.store
+    invoicebot.sunat
+    invoicebot.sunat_origins
+    invoicebot.text
+    invoicebot.wiring
+ignore_imports =
+    invoicebot.modules.** -> invoicebot.sunat.port
+    invoicebot.modules.** -> invoicebot.store.padron
+    # The Button and InboundMessage a handler receives and replies with.
+    invoicebot.modules.** -> invoicebot.channels.base
+
+[importlinter:contract:catalog-internals-private]
+name = Admin does not import the catalog (R-C20)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+forbidden_modules =
+    invoicebot.modules.catalog
+
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
 type = forbidden
