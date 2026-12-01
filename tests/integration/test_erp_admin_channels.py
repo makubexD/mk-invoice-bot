@@ -322,7 +322,7 @@ async def test_an_invite_neither_offers_catalogo_nor_takes_a_forged_choice(chats
     assert asked.rule_id == "AD-008"
     choices = await chats.send(OWNER, text="Eva Ejemplo")
     assert choices.rule_id == "AD-009"
-    assert [b.title for b in choices.buttons] == ["Ventas", "Compras", "Embarques", "Listo"]
+    assert [b.title for b in choices.buttons] == ["Ventas", "Compras", "Embarques", "Gastos", "Listo"]
 
     forged = await chats.send(OWNER, button_id="ad_choose_catalogo")
 

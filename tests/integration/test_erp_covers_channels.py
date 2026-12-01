@@ -77,7 +77,7 @@ COVER_DATE_TEXT = "15/12"
 TYPED_LATE = datetime(2026, 12, 16, 4, 50, tzinfo=UTC)
 CONFIRMED_SAME_DAY = datetime(2026, 12, 16, 4, 55, tzinfo=UTC)
 CONFIRMED_NEXT_DAY = datetime(2026, 12, 16, 5, 5, tzinfo=UTC)
-ALL_OWNER_AREAS = "Ventas, Compras, Embarques y Catálogo"
+ALL_OWNER_AREAS = "Ventas, Compras, Embarques, Catálogo y Gastos"
 OWNER_NAME = "Yo"
 VENTAS_COMMAND = "/ventas"
 
@@ -503,3 +503,16 @@ async def test_a_cover_confirmed_before_its_end_date_is_created(world: _World) -
     assert {r.rule_id for r in replies} == {"AD-025", "AD-026", "AD-027"}
     [cover] = await world.covers_of(LUIS.profile_id, CONFIRMED_SAME_DAY)
     assert cover.ends_at == COVER_ENDED
+
+
+async def test_a_cover_that_names_gastos_gives_the_holder_gastos_until_it_ends(world: _World) -> None:
+    """R-G1, R-K20: Ana's own gastos grant is passed on to Luis with the cover and gone when it ends."""
+    async with world.pool.connection() as conn:
+        await store.grant(conn, ANA.profile_id, "gastos", OWNER, FLOW_AT)
+
+    await world.start_cover()
+
+    during = {a for cover in await world.covers_of(LUIS.profile_id, AFTER_FLOW) for a in cover.areas}
+    assert "gastos" in during
+    after = await world.covers_of(LUIS.profile_id, COVER_ENDED)
+    assert all("gastos" not in cover.areas for cover in after)

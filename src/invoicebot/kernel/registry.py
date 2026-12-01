@@ -18,7 +18,7 @@ from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
-AREAS = ("admin", "ventas", "compras", "embarques", "catalogo")
+AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos")
 #: The areas of the business, without ``admin``: what a cover passes on (R-K23) and K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
@@ -29,6 +29,7 @@ AREA_TITLES = {
     "compras": "Compras",
     "embarques": "Embarques",
     "catalogo": "Catálogo",
+    "gastos": "Gastos",
 }
 
 
