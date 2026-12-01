@@ -9,7 +9,7 @@ validez API's, caught by ``pipeline/validate.py``). Port code imports
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Literal, Protocol, get_args
 
@@ -128,7 +128,7 @@ class DocFile:
 
     kind: FileKind
     filename: str
-    content: bytes
+    content: bytes = field(repr=False)
     sha256: str
 
 
@@ -193,8 +193,12 @@ class SunatPort(Protocol):
         """
         ...
 
-    async def lookup_ruc(self, ruc: str) -> Taxpayer:
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
         """Look a taxpayer up by RUC.
+
+        ``conn`` is the caller's open database connection, opaque here so the port stays free of
+        any driver; an implementation that reads the database uses it instead of borrowing another
+        from the pool, and one that does not ignores it.
 
         Raises:
             SunatInvalid: ``ruc`` is not 11 digits (an implementation may also check

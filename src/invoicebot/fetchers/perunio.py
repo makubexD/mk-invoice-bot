@@ -1,7 +1,8 @@
 """The ``perunio`` fetcher: get an invoice's files through the SUNAT port (R-S5).
 
 The port wraps the Perunio provider. A provider block is final for this fetcher and the chain
-moves on. Once the port returns the download is paid, so no later failure may be one the chain or
+moves on; paid files that came with an error that cannot be retried are still delivered.
+Once the port returns the download is paid, so no later failure may be one the chain or
 the job queue retries. A port error is retryable (``TIMEOUT``) only when it says nothing may have
 been billed: an ``SunatUnavailable`` that may have billed is ``MISSING_DOCS``, since a retry would pay
 again. Of the ``invoicebot.sunat`` package this module imports only ``invoicebot.sunat.port``,
@@ -12,10 +13,12 @@ from __future__ import annotations
 
 import asyncio
 import contextlib
+import errno
 import hashlib
 import logging
 import os
 import re
+import stat
 import uuid
 from pathlib import Path
 from typing import Final
@@ -50,6 +53,8 @@ _NUMERO = re.compile(r"[0-9]{1,8}")
 
 #: The folder, inside the invoice's own folder, where paid files wait for a later run (R-S5, E-D055).
 PAID_DIRECTORY: Final = "perunio-paid"
+#: The most a kept file may hold when it is read back: the size no Perunio file exceeds.
+MAX_KEPT_BYTES: Final = 10 * 1024 * 1024
 #: The order the files are stored and returned in.
 _KIND_ORDER: tuple[FileKind, ...] = ("pdf", "xml", "cdr")
 
@@ -82,9 +87,16 @@ class PerunioFetcher:
             except SunatPortError as err:
                 kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
                 # paid files that could not be kept would be paid again by a retry (R-S5)
-                return _failure(_reason_for(err) if kept else FetchReason.MISSING_DOCS)
-            await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
-            files.extend(fetched.files)
+                if not kept:
+                    return _failure(FetchReason.MISSING_DOCS)
+                reason = _reason_for(err)
+                files.extend(err.paid_files)
+                # a retry asks only for the kinds not kept; any other failure delivers what was paid
+                if reason is FetchReason.TIMEOUT or not files:
+                    return _failure(reason)
+            else:
+                await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
+                files.extend(fetched.files)
         files.sort(key=_kind_position)
         return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
 
@@ -121,13 +133,26 @@ def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[Do
 
 
 def _read_regular(path: Path) -> bytes:
-    """Return the bytes of a regular file, or ``b""`` when there is none (a missing folder or file)."""
+    """Return the bytes of a regular file, or ``b""`` when there is none (missing, a symlink or not a file).
+
+    The open never follows a symlink and never blocks on a pipe. A file over ``MAX_KEPT_BYTES`` raises
+    ``OSError``, which the caller skips like any unreadable file.
+    """
     try:
-        if not path.is_file() or path.is_symlink():
-            return b""
-    except OSError:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except (FileNotFoundError, NotADirectoryError):
         return b""
-    return path.read_bytes()
+    except OSError as err:
+        if err.errno == errno.ELOOP:  # a symlink in place of the kept file
+            return b""
+        raise
+    with os.fdopen(fd, "rb") as handle:
+        if not stat.S_ISREG(os.fstat(handle.fileno()).st_mode):
+            return b""
+        content = handle.read(MAX_KEPT_BYTES + 1)
+    if len(content) > MAX_KEPT_BYTES:
+        raise OSError(errno.EFBIG, "kept paid file is over the size cap")
+    return content
 
 
 def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> bool:
@@ -142,7 +167,11 @@ def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> boo
     if not keepable:
         return True
     try:
-        paid_dir.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        paid_dir.parent.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        paid_dir.parent.chmod(
+            DIRECTORY_MODE
+        )  # mkdir's mode is cut by the umask, and an old folder keeps its own
+        paid_dir.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
         for file in keepable:
             _write_atomically(paid_dir, file)
     except OSError as err:
@@ -160,10 +189,20 @@ def _write_atomically(paid_dir: Path, file: DocFile) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         part.replace(paid_dir / file.kind)
+        _fsync_directory(paid_dir)
     except OSError:
         with contextlib.suppress(OSError):
             part.unlink(missing_ok=True)
         raise
+
+
+def _fsync_directory(directory: Path) -> None:
+    """Flush ``directory``'s entries, so a kept file survives a power loss and is not paid for again."""
+    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
 
 def _reason_for(err: SunatPortError) -> FetchReason:

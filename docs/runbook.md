@@ -201,6 +201,9 @@ The import keeps the RUC file's address columns and records its load time; `--do
 first deploy with the SUNAT adapter, run `--download` once: until a RUC file is loaded with its load time, every RUC
 lookup answers "SUNAT no responde" and new suppliers are saved unverified.
 
+Do not deploy during a padrón refresh: an old image's swap after the migration leaves `padron` without its address
+columns until the next refresh.
+
 **Before the first refresh with address columns, check the host's free disk** (`df -h` on the Postgres volume). The
 RUC file is 1.6 GB unzipped, the table grows by its address columns, and the refresh builds a full staging copy
 before the swap, so leave at least twice the current `padron` table size free:

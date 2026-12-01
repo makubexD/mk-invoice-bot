@@ -291,7 +291,7 @@ async def _typed_on_services(ctx: CatalogContext, msg: InboundMessage, _text: st
 async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     """Ask which of the company's own establishments the branch is (R-C9)."""
     try:
-        company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc)
+        company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc, ctx.conn)
     except SunatPortError:
         # An edit keeps its anexo: not reading the list says nothing about it.
         kept = draft.get("anexo")
