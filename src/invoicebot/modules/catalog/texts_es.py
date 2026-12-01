@@ -35,6 +35,8 @@ DONE = "Listo"
 ADD_CONTACT = "Agregar contacto"
 EDIT_OR_REMOVE = "Editar o quitar"
 REMOVE = "Quitar"
+PRODUCT_NAMES = "Otros nombres"
+SEPARATE = "Separar"
 SEE_CARD = "Ver ficha"
 MARKED = "✓ {name}"
 NO_ADDRESS = "dirección pendiente"
@@ -58,6 +60,7 @@ CARD_HIDE = "Ocultar proveedor"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
     "category_in_group": "{name} ({group})",
+    "merged_product": "{name} (unido)",
     "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
     # What the Menú says beside the command.
     "menu_title": "Catálogo de proveedores, clientes y productos",
@@ -359,5 +362,12 @@ CATALOG = Catalog(
         "CA-222": "Ocultas: {count}. Toca una para mostrarla.\n{lines}",
         "CA-223": "No hay categorías ocultas.",
         "CA-224": "{name} visible de nuevo en {group}.",
+        "CA-230": "No hay productos unidos a este.",
+        "CA-231": "Toca uno para separarlo.\n{lines}",
+        "CA-232": (
+            "¿Separo «{member}»?\nVuelve como producto aparte, con sus nombres y sus precios.\n"
+            "Los precios agregados y las dudas movidas desde la unión se quedan en «{kept}»."
+        ),
+        "CA-233": "Separé «{member}». Vuelve a salir en Productos.",
     },
 )

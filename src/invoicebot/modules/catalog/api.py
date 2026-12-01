@@ -41,6 +41,7 @@ from invoicebot.modules.catalog import (
     screens_hidden as _screens_hidden,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
+from invoicebot.modules.catalog import screens_names as _screens_names  # noqa: F401  registers its screens
 from invoicebot.modules.catalog import (
     screens_prices as _screens_prices,  # noqa: F401  registers its screens
 )

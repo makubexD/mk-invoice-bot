@@ -152,6 +152,7 @@ async def test_card_shows_aliases_and_each_suppliers_latest_price(chat: CatalogC
         "Unidades",
         "Categoría",
         "Unir con otro",
+        "Otros nombres",
         "Ocultar",
         "Volver",
     ]
@@ -308,3 +309,82 @@ async def test_an_old_unit_button_changes_no_units(chat: CatalogChat, db_pool: P
         before.factor,
     )
     assert await _audit_actions(db_pool, "product_edited") == 0
+
+
+async def _merged(pool: Pool, seeded: Seeded) -> None:
+    async with pool.connection() as conn:
+        await products.merge_products(conn, seeded.kept, seeded.other, actor=OWNER, now=NOW)
+
+
+async def _listed_names(chat: CatalogChat, seeded: Seeded) -> Replies:
+    await chat.press(f"cat_product_{seeded.kept}")
+    return await chat.press(f"cat_prodnames_{seeded.kept}")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_merge_is_undone_from_otros_nombres(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C16: "Separar" brings the merged product back to the product list."""
+    await _merged(db_pool, seeded)
+    [listed] = await _listed_names(chat, seeded)
+    [asked] = await chat.press(f"cat_prodpart_{seeded.other}")
+
+    separated = await chat.press(f"cat_prodsep_{seeded.other}")
+
+    assert listed.rule_id == "CA-231"
+    assert f"{OTHER} (unido)" in listed.text
+    assert asked.rule_id == "CA-232"
+    assert [b.title for b in asked.buttons] == ["Separar", "Cancelar"]
+    assert _rules(separated) == ["CA-233", "CA-170"]
+    assert (await _product(db_pool, seeded.other)).merged_into is None
+    assert await _audit_actions(db_pool, "product_unmerged") == 1
+    async with db_pool.connection() as conn:
+        assert {p.id for p in await products.list_products(conn)} == {seeded.kept, seeded.other}
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_cancelling_keeps_the_merge(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C16: "Cancelar" shows the card and separates nothing."""
+    await _merged(db_pool, seeded)
+    await _listed_names(chat, seeded)
+    await chat.press(f"cat_prodpart_{seeded.other}")
+
+    [card] = await chat.press(f"cat_product_{seeded.kept}")
+
+    assert card.rule_id == "CA-170"
+    assert (await _product(db_pool, seeded.other)).merged_into == seeded.kept
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_separar_asks_again(chat: CatalogChat, db_pool: Pool, seeded: Seeded) -> None:
+    """R-C16: "Separar" kept from an earlier question separates nothing."""
+    await _merged(db_pool, seeded)
+    await _listed_names(chat, seeded)
+    await chat.press(f"cat_prodpart_{seeded.other}")
+    await chat.press(f"cat_product_{seeded.kept}")
+
+    again = await chat.press(f"cat_prodsep_{seeded.other}")
+
+    assert _rules(again) == ["CA-232"]
+    assert (await _product(db_pool, seeded.other)).merged_into == seeded.kept
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_product_no_longer_merged_shows_the_card(
+    chat: CatalogChat, db_pool: Pool, seeded: Seeded
+) -> None:
+    """R-C16: a button for a product already separated shows the card, with no error."""
+    await _listed_names(chat, seeded)
+
+    pressed = await chat.press(f"cat_prodsep_{seeded.other}")
+
+    assert _rules(pressed) == ["CA-170"]
+    assert KEPT in pressed[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_otros_nombres_with_nothing_merged_says_so(chat: CatalogChat, seeded: Seeded) -> None:
+    """R-C16: a product nothing was merged into has nothing to separate."""
+    [empty] = await _listed_names(chat, seeded)
+
+    assert empty.rule_id == "CA-230"
+    assert [b.title for b in empty.buttons] == ["Volver"]

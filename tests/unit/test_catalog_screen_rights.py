@@ -80,6 +80,8 @@ EXPECTED = [
         screen="newproduct create prodsearched prodcat prodbuy prodexport",
         step="prod_name prod_category prod_buy prod_export prod_export_typed prod_factor",
     ),
+    # screens_names
+    *_each("merge", screen="prodnames prodpart prodsep", step="prod_separate"),
     # screens_prices
     *_each("view_prices", screen="prices", step="price_list"),
     *_each(
