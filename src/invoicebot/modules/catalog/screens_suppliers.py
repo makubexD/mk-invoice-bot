@@ -616,26 +616,7 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     if not 1 <= len(text) <= _BANK_NAME_MAX:
         await ask(ctx, "sup_bank_name", "CA-126", party)
         return
-    await ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
-
-
-@step("sup_bank_account", "edit_bank")
-async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
-    asked = await question_at(ctx, msg, "sup_bank_account")
-    if asked is None:
-        return
-    party, draft = asked
-    if not 1 <= len(text) <= _ACCOUNT_MAX:
-        await ask(ctx, "sup_bank_account", "CA-127", party, draft)
-        return
-    await ask(
-        ctx,
-        "sup_bank_currency",
-        "CA-128",
-        party,
-        {**draft, "account": text},
-        _currency_rows("supbankcur"),
-    )
+    await ask(ctx, "sup_bank_currency", "CA-128", party, {"bank": text}, _currency_rows("supbankcur"))
 
 
 @screen("supbankcur", "edit_bank")
@@ -648,13 +629,25 @@ async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if code is None:
         await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
         return
-    bank = parties.Bank(draft["bank"], draft["account"], code)
-    await _save_fields(ctx, party.id, {"bank": bank})
+    await ask(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
 
 
 @step("sup_bank_currency", "edit_bank")
 async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _bank_currency(ctx, msg, "")
+
+
+@step("sup_bank_account", "edit_bank")
+async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
+    asked = await question_at(ctx, msg, "sup_bank_account")
+    if asked is None:
+        return
+    party, draft = asked
+    if not 1 <= len(text) <= _ACCOUNT_MAX:
+        await ask(ctx, "sup_bank_account", "CA-127", party, draft)
+        return
+    bank = parties.Bank(draft["bank"], text, draft["currency"])
+    await _save_fields(ctx, party.id, {"bank": bank})
 
 
 @screen("supcats", "edit_supplier")

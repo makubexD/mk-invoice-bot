@@ -194,19 +194,61 @@ async def test_currency_and_terms_are_saved_together(chat: CatalogChat, db_pool:
     assert "Moneda: soles · Condiciones: —" in cleared[1].text
 
 
+async def _focus_text(pool: Pool) -> str:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT coalesce(string_agg(state::text, ' '), '') FROM k_focus")
+        row = await cur.fetchone()
+    assert row is not None
+    return str(row[0])
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_bank_account_shows_its_last_digits(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C8: the card names the bank and only the account's last four digits."""
+async def test_bank_account_is_asked_last_and_shows_its_last_digits(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C19: the bank, the currency, then the number; the card shows only the last four digits."""
     party_id, _ = await _supplier(db_pool)
 
-    await chat.press(f"cat_supbank_{party_id}")
-    await chat.send("Banco A")
-    await chat.send("0011001234")
-    saved = await chat.press("cat_supbankcur_pen")
+    [bank_q] = await chat.press(f"cat_supbank_{party_id}")
+    [currency_q] = await chat.send("Banco A")
+    [account_q] = await chat.press("cat_supbankcur_pen")
+    assert "0011001234" not in await _focus_text(db_pool)
+    saved = await chat.send("0011001234")
 
+    assert [bank_q.rule_id, currency_q.rule_id, account_q.rule_id] == ["CA-126", "CA-128", "CA-127"]
     assert "Cuenta bancaria: Banco A ···1234" in saved[1].text
     assert "0011001234" not in saved[1].text
     assert len(await _edits(db_pool)) == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_bank_typed_currency_is_asked_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C19: typed text where the currency buttons are asks the currency again."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supbank_{party_id}")
+    await chat.send("Banco A")
+
+    [again] = await chat.send("soles")
+
+    assert again.rule_id == "CA-128"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_bank_account_too_long_is_asked_again_and_never_kept_in_focus(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C19: a number over 34 characters asks it again; no focus state holds a number."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supbank_{party_id}")
+    await chat.send("Banco A")
+    await chat.press("cat_supbankcur_usd")
+    too_long = "1" * 35
+
+    [again] = await chat.send(too_long)
+    saved = await chat.send("0011001234")
+
+    assert again.rule_id == "CA-127"
+    assert too_long not in await _focus_text(db_pool)
+    assert "Banco A ···1234" in saved[1].text
+    assert "0011001234" not in await _focus_text(db_pool)
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
