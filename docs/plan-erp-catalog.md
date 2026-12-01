@@ -512,10 +512,10 @@ Files: `src/invoicebot/modules/catalog/prices.py` (new), `src/invoicebot/modules
 
 `prices.py` (R-C17; inserts only):
 
-- `add_price(conn, *, product_id, party_id, amount: Decimal, currency, unit, priced_on, includes_igv=False, source,
-  source_ref, corrects_id=None, actor, now) -> Price` [`price_added` or `price_corrected`, subject `product:<id>`]: a
-  correction must name a price of the same product family and supplier that no other row corrects, else
-  `ValueError`.
+- `add_price(conn, price: NewPrice, *, actor, now) -> Price` [`price_added` or `price_corrected`, subject
+  `product:<id>`], with `NewPrice(product_id, party_id, amount: Decimal, currency, unit, priced_on, source,
+  source_ref, includes_igv=False, corrects_id=None)`: a correction must name a price of the same product family and
+  supplier that no other row corrects, else `ValueError`.
 - `prices_for(conn, product_id) -> list[Price]`: the family's rows, by supplier short name, newest `priced_on` then
   `id` first, each with `corrected_by` (the id of the row correcting it, or None).
 - `latest_prices(conn, product_id) -> list[Price]`: per supplier, the newest row not corrected.
@@ -524,7 +524,7 @@ Files: `src/invoicebot/modules/catalog/prices.py` (new), `src/invoicebot/modules
 
 `doubts.py` (R-C14, R-C15):
 
-- `add_doubts(conn, product_id, found: Sequence[DoubtCandidate], *, now) -> int`: one row per candidate, the pair
+- `add_doubts(conn, product_id, found: Sequence[DoubtCandidate]) -> int` (the table stores no time): one row per candidate, the pair
   ordered `(min, max)`, `ON CONFLICT (product_a, product_b) DO NOTHING`, so a pair answered `distinct` is never asked
   again; returns the rows added. No audit: the matcher's doubt is not a person's change.
 - `next_doubt(conn, *, skip: Collection[int]) -> Doubt | None`: the open doubt with the highest score, then lowest
