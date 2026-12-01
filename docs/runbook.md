@@ -506,3 +506,19 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman exec "$PG" psql -U invoicebot invoicebot \
        -c "SELECT at, actor_profile_id, module, action, subject, detail FROM k_audit ORDER BY at DESC LIMIT 20"
    ```
+
+## 20. What CI runs on a pull request
+
+CI (`.github/workflows/ci.yml`) runs once per pull request and again on every push to `main`. The `Changed paths` job
+decides which heavy jobs a pull request needs; a skipped job counts as passing.
+
+| Job | Runs on a pull request when it changes |
+|---|---|
+| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard |
+| Lint, type-check and test | anything but Markdown, `docs/` and `specs/` |
+| Schema compatibility | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock` |
+| Pester (laptop agent) | `tests/laptop/`, `scripts/laptop_agent.ps1` |
+| Helper sandbox (Podman) | what `deploy/Dockerfile` copies (`src/`, `scripts/`, `migrations/`, `config/`, …), `tests/deploy/`, `tests/golden/` |
+
+A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each worker on its own database
+`<name>_gw<N>_test`; run it the same way locally with `uv run pytest -n auto`.
