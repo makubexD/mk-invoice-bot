@@ -2,6 +2,36 @@
 
 from invoicebot.kernel.texts import Catalog
 
+#: The heading's record on the catalog's screens, and the title of the button that opens it.
+TITLE = "Catálogo"
+
+SUPPLIERS = "Proveedores"
+CUSTOMERS = "Clientes"
+PRODUCTS = "Productos"
+CATEGORIES = "Categorías"
+BACK = "Volver"
+MORE = "Más"
+HIDDEN = "Ocultos"
+NEW_SUPPLIER = "Nuevo proveedor"
+NEW_CUSTOMER = "Nuevo cliente"
+NEW_PRODUCT = "Nuevo producto"
+CREATE_PRODUCT = "Crear producto"
+SEARCH_SIMILAR = "Buscar parecido"
+
+#: How a search result line is named, by the kind of record.
+HIT_LINES = {
+    "supplier": "Proveedor · {title}",
+    "customer": "Cliente · {title}",
+    "product": "Producto · {title}",
+    "category": "Categoría · {title} ({detail})",
+}
+
+
+def review_doubts(count: int) -> str:
+    """Return the home's row for the doubts still open."""
+    return f"Revisar dudas ({count})"
+
+
 CATALOG = Catalog(
     "CA-",
     {
@@ -41,5 +71,11 @@ CATALOG = Catalog(
             "Respondiste {done} de {total}. Las otras {left} siguen como productos aparte "
             "y están en Catálogo → Revisar dudas."
         ),
+        # CA-1xx come from the mock-up or are derived from it (plan-erp-catalog-2).
+        "CA-101": "Encontré:\n{lines}",
+        "CA-102": 'Parecidos a "{text}":\n{lines}',
+        "CA-103": "No encontré nada parecido.",
+        "CA-104": "Escribe parte del nombre de un proveedor o producto.",
+        "CA-105": "{title}: {count}. Escribe parte de un nombre para buscar.{lines}",
     },
 )

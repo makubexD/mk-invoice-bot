@@ -34,6 +34,14 @@ def button_id(screen: str, action: str | None = None, record: int | None = None)
     return built
 
 
+#: How other modules open the catalog (admin's "Catálogo" row).
+OPEN: Final = button_id("open")
+HOME_BUTTON: Final = button_id(HOME)
+#: The two choices under "No tengo …" (CA-013); both read the typed text from the focus draft.
+CREATE_PRODUCT: Final = button_id("create")
+SEARCH_SIMILAR: Final = button_id("similar")
+
+
 def parse(pressed: str) -> tuple[str, str]:
     """Split a pressed id into its screen and the rest (``<action>_<id>``, either part or empty)."""
     screen, _, arg = pressed.removeprefix(PREFIX).partition("_")

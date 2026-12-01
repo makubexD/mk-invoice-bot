@@ -1,0 +1,276 @@
+"""The catalog's home, its search and the supplier, customer and product lists (R-C3, R-C4)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from dataclasses import dataclass
+from typing import Final, get_args
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.modules.catalog import doubts, ids, parties, products, texts_es
+from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.format import numbered, row_title
+from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.match import similarity
+from invoicebot.modules.catalog.normalize import normalize
+from invoicebot.modules.catalog.suppliers import flagged
+
+# A list holds at most 10 rows (R-C22); these are what each screen's own rows leave for records.
+_HIT_ROWS: Final = 7
+_LIST_ROWS: Final = 6
+_SIMILAR_ROWS: Final = 7
+_SIMILAR_MIN: Final = 0.5
+_MIN_TEXT: Final = 2
+#: A name inside a message is cut here, so a page of them stays under 1024 characters (R-C22).
+_LINE_MAX_CHARS: Final = 100
+_FLAG: Final = "⚠ "
+_FOUND: Final = "found"
+
+
+@dataclass(frozen=True)
+class _List:
+    """One of the three record lists."""
+
+    title: str
+    kind: catalog_search.HitKind
+    card: str
+    new_screen: str
+    new_title: str
+
+
+_LISTS: Final = {
+    "suppliers": _List(texts_es.SUPPLIERS, "supplier", "supplier", "newsupplier", texts_es.NEW_SUPPLIER),
+    "customers": _List(texts_es.CUSTOMERS, "customer", "customer", "newcustomer", texts_es.NEW_CUSTOMER),
+    "products": _List(texts_es.PRODUCTS, "product", "product", "newproduct", texts_es.NEW_PRODUCT),
+}
+
+
+@screen(ids.HOME)
+async def _home(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    """Show the home; the "Más" of a search typed on it lands here too."""
+    if arg.startswith(_FOUND):
+        await _next_page(ctx, ids.HOME, arg)
+        return
+    await _show_home(ctx)
+
+
+async def _show_home(ctx: CatalogContext) -> None:
+    """Show the counts and the catalog's sections."""
+    open_doubts = await doubts.count_open(ctx.conn)
+    sections = (
+        ("suppliers", texts_es.SUPPLIERS),
+        ("customers", texts_es.CUSTOMERS),
+        ("products", texts_es.PRODUCTS),
+        ("categories", texts_es.CATEGORIES),
+        ("doubts", texts_es.review_doubts(open_doubts)),
+    )
+    await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
+    await _show(
+        ctx,
+        "CA-001",
+        [*(_button(ids.button_id(name), title) for name, title in sections), _back(ids.ADMIN_MENU)],
+        suppliers=await parties.count_parties(ctx.conn, "supplier"),
+        customers=await parties.count_parties(ctx.conn, "customer"),
+        products=await products.count_products(ctx.conn),
+        doubts=open_doubts,
+    )
+
+
+@screen("suppliers")
+async def _suppliers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    await _list_screen(ctx, "suppliers", arg)
+
+
+@screen("customers")
+async def _customers(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    await _list_screen(ctx, "customers", arg)
+
+
+@screen("products")
+async def _products(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
+    await _list_screen(ctx, "products", arg)
+
+
+@step(ids.HOME)
+async def _typed_on_home(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
+    await _search(ctx, ids.HOME, text, page=0)
+
+
+@step("suppliers")
+async def _typed_on_suppliers(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
+    await _search(ctx, "suppliers", text, page=0)
+
+
+@step("customers")
+async def _typed_on_customers(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
+    await _search(ctx, "customers", text, page=0)
+
+
+@step("products")
+async def _typed_on_products(ctx: CatalogContext, _msg: InboundMessage, text: str) -> None:
+    await _search(ctx, "products", text, page=0)
+
+
+@screen("similar")
+async def _similar(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    """List the products whose names are close to the typed text, best first (A5)."""
+    text = _draft_text(ctx)
+    if text is None:
+        await _show_home(ctx)
+        return
+    found = await _similar_products(ctx, text)
+    back = _back(ids.HOME_BUTTON)
+    if not found:
+        create = _button(ids.CREATE_PRODUCT, texts_es.CREATE_PRODUCT)
+        await _show(ctx, "CA-103", [create, back])
+        return
+    rows = [_button(ids.button_id("product", record=item_id), name) for item_id, name in found]
+    lines = numbered([_clip(name) for _, name in found])
+    await _show(ctx, "CA-102", [*rows, back], text=_clip(text), lines=lines)
+
+
+async def _list_screen(ctx: CatalogContext, name: str, arg: str) -> None:
+    """Show one page of a record list, or the next page of a search typed on it."""
+    if arg.startswith(_FOUND):
+        await _next_page(ctx, name, arg)
+        return
+    listed = _LISTS[name]
+    page = _page_of(arg)
+    records = await _records(ctx, listed, offset=page * _LIST_ROWS)
+    if listed.kind == "product":
+        count = await products.count_products(ctx.conn)
+    else:
+        count = await parties.count_parties(ctx.conn, listed.kind)
+    shown = records[:_LIST_ROWS]
+    rows = [_button(ids.button_id(listed.card, record=item_id), title) for item_id, title, _ in shown]
+    if len(records) > _LIST_ROWS:
+        rows.append(_button(ids.button_id(name, "page", page + 1), texts_es.MORE))
+    rows += [
+        _button(ids.button_id(listed.new_screen), listed.new_title),
+        _button(ids.button_id("hidden", name), texts_es.HIDDEN),
+        _back(ids.HOME_BUTTON),
+    ]
+    # A name a row had to cut is written out in the message.
+    cut = [_clip(full) for _, title, full in shown if row_title(title) != title]
+    lines = "".join(f"\n{line}" for line in cut)
+    await ctx.set_focus(name, focus_state(name, page=page))
+    await _show(ctx, "CA-105", rows, title=listed.title, count=count, lines=lines)
+
+
+async def _records(ctx: CatalogContext, listed: _List, *, offset: int) -> list[tuple[int, str, str]]:
+    """Return one row more than a page of ``(id, row title, full name)``, to tell if more follow."""
+    if listed.kind == "product":
+        found = await products.list_products(ctx.conn, offset=offset, limit=_LIST_ROWS + 1)
+        return [(product.id, product.name, product.name) for product in found]
+    listed_parties = await parties.list_parties(ctx.conn, listed.kind, offset=offset, limit=_LIST_ROWS + 1)
+    rows = []
+    for party in listed_parties:
+        warned = (
+            party.sunat_estado is not None
+            and party.sunat_condicion is not None
+            and flagged(party.sunat_estado, party.sunat_condicion) is not None
+        )
+        mark = _FLAG if warned else ""
+        rows.append((party.id, mark + party.short_name, party.short_name))
+    return rows
+
+
+async def _next_page(ctx: CatalogContext, name: str, arg: str) -> None:
+    """Show another page of the last search, if the person is still on it."""
+    text = _draft_text(ctx)
+    if text is None or ctx.focus is None or ctx.focus.step != name:
+        await _show_home(ctx)
+        return
+    await _search(ctx, name, text, page=_page_of(arg))
+
+
+async def _search(ctx: CatalogContext, name: str, text: str, *, page: int) -> None:
+    """Answer text typed on the home (every kind) or on a list (its kind only) (R-C4)."""
+    if len(text) < _MIN_TEXT:
+        await ctx.reply("CA-104", record=texts_es.TITLE)
+        return
+    listed = _LISTS.get(name)
+    kinds = get_args(catalog_search.HitKind) if listed is None else (listed.kind,)
+    hits = await catalog_search.search(
+        ctx.conn, text, kinds=kinds, offset=page * _HIT_ROWS, limit=_HIT_ROWS + 1
+    )
+    await ctx.set_focus(name, focus_state(name, page=page, draft={"text": text}))
+    if hits:
+        await _show_hits(ctx, name, hits, page=page)
+    else:
+        await _show_nothing(ctx, listed, text)
+
+
+async def _show_hits(
+    ctx: CatalogContext, name: str, hits: Sequence[catalog_search.Hit], *, page: int
+) -> None:
+    shown = hits[:_HIT_ROWS]
+    rows = [_button(ids.button_id(hit.kind, record=hit.id), hit.title) for hit in shown]
+    if len(hits) > _HIT_ROWS:
+        rows.append(_button(ids.button_id(name, _FOUND, page + 1), texts_es.MORE))
+    listed = _LISTS.get(name, _LISTS["suppliers"])
+    rows += [_button(ids.button_id(listed.new_screen), listed.new_title), _back(ids.HOME_BUTTON)]
+    lines = numbered(
+        [texts_es.HIT_LINES[hit.kind].format(title=_clip(hit.title), detail=hit.detail) for hit in shown]
+    )
+    await _show(ctx, "CA-101", rows, lines=lines)
+
+
+async def _show_nothing(ctx: CatalogContext, listed: _List | None, text: str) -> None:
+    """Offer to create the product; on a party list, to add one."""
+    if listed is None or listed.kind == "product":
+        choices = [
+            _button(ids.CREATE_PRODUCT, texts_es.CREATE_PRODUCT),
+            _button(ids.SEARCH_SIMILAR, texts_es.SEARCH_SIMILAR),
+        ]
+        await _show(ctx, "CA-013", choices, text=_clip(text))
+        return
+    choices = [_button(ids.button_id(listed.new_screen), listed.new_title), _back(ids.HOME_BUTTON)]
+    await _show(ctx, "CA-103", choices)
+
+
+async def _similar_products(ctx: CatalogContext, text: str) -> list[tuple[int, str]]:
+    """Return up to a page of ``(id, name)`` scoring at least the similarity floor, best first."""
+    key = normalize(text, ctx.catalog.dictionary)
+    best: dict[int, float] = {}
+    for candidate in await products.candidates(ctx.conn, ctx.catalog.dictionary):
+        score = similarity(key, candidate.key)
+        if score >= _SIMILAR_MIN and score > best.get(candidate.product_id, 0.0):
+            best[candidate.product_id] = score
+    ranked = sorted(best, key=lambda product_id: (-best[product_id], product_id))
+    found = []
+    for product_id in ranked[:_SIMILAR_ROWS]:
+        product = await products.get_product(ctx.conn, product_id)
+        if product is not None:
+            found.append((product.id, product.name))
+    return found
+
+
+async def _show(ctx: CatalogContext, text_id: str, rows: Sequence[Button], **values: object) -> None:
+    await ctx.reply(text_id, buttons=tuple(rows), record=texts_es.TITLE, **values)
+
+
+def _button(button_id: str, title: str) -> Button:
+    return Button(id=button_id, title=row_title(title))
+
+
+def _back(target: str) -> Button:
+    return _button(target, texts_es.BACK)
+
+
+def _clip(text: str) -> str:
+    return text if len(text) <= _LINE_MAX_CHARS else text[: _LINE_MAX_CHARS - 1] + "…"
+
+
+def _draft_text(ctx: CatalogContext) -> str | None:
+    """Return the text the person last searched for, if their focus still holds one."""
+    if ctx.focus is None:
+        return None
+    draft = ctx.focus.state.get("draft")
+    return draft.get("text") if isinstance(draft, dict) else None
+
+
+def _page_of(arg: str) -> int:
+    """Read the page number at the end of ``page_<n>`` or ``found_<n>``; the first page otherwise."""
+    number = arg.rpartition("_")[2]
+    return int(number) if number.isdecimal() else 0

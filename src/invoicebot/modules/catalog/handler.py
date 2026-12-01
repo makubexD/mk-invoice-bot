@@ -48,6 +48,13 @@ def step(name: str) -> Callable[[ScreenFn], ScreenFn]:
     return _register(STEPS, "step", name)
 
 
+def focus_state(
+    screen: str, *, page: int = 0, record: int | None = None, draft: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Return the state the catalog keeps in a person's focus: where they are and what they typed."""
+    return {"screen": screen, "page": page, "record": record, "draft": draft or {}}
+
+
 @dataclass(frozen=True)
 class CatalogHandler:
     """The catalog's entry point (R-C22), holding what its screens need beyond the kernel."""

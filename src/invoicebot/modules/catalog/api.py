@@ -13,16 +13,24 @@ from typing import Any, Final
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.catalog import doubts, parties, prices, products
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import AREA_TITLES, Module
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.catalog import doubts, ids, parties, prices, products
+from invoicebot.modules.catalog import screens_home as _screens_home  # noqa: F401  registers its screens
 from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.handler import CatalogHandler
 from invoicebot.modules.catalog.match import Match, match
-from invoicebot.modules.catalog.normalize import Dictionary, normalize
+from invoicebot.modules.catalog.normalize import Dictionary, load_dictionary, normalize
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.modules.catalog.suppliers import recheck_task
+from invoicebot.modules.catalog.texts_es import CATALOG, TITLE
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -33,6 +41,7 @@ __all__ = [
     "PriceRequest",
     "ProductRequest",
     "add_price",
+    "build",
     "create_product",
     "get_customer",
     "get_product",
@@ -43,8 +52,10 @@ __all__ = [
     "suppliers_for_product",
 ]
 
-OPEN_BUTTON_ID: Final = "cat_open"
-_OPEN_BUTTON_TITLE: Final = "Catálogo"
+NAME: Final = "catalog"
+#: The catalog has no command of its own: it is a screen of the admin area (R-C3).
+_AREA: Final = "admin"
+OPEN_BUTTON_ID: Final = ids.OPEN
 
 # The right it takes to find each kind of record.
 _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
@@ -53,6 +64,32 @@ _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
     ("product", "view_products"),
     ("category", "view_products"),
 )
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """Return the catalog module (R-C1).
+
+    Raises:
+        ValueError: no deps, a bad ``modules.catalog`` section, or a dictionary that cannot be read.
+    """
+    if deps is None:
+        raise ValueError("catalog needs the SUNAT port")
+    settings = CatalogSettings.from_erp(erp)
+    try:
+        dictionary = load_dictionary(settings.dictionary)
+    except OSError as err:
+        # The ERP wiring turns the modules off on a ValueError; anything else would stop the app.
+        raise ValueError(f"catalog dictionary: {err}") from err
+    return Module(
+        name=NAME,
+        area=_AREA,
+        title=AREA_TITLES[_AREA],
+        commands=(),
+        button_prefix=ids.PREFIX,
+        handle=CatalogHandler(deps, settings, dictionary, roles),
+        catalog=CATALOG,
+        daily=(recheck_task(deps.sunat, settings),),
+    )
 
 
 @dataclass(frozen=True)
@@ -285,7 +322,7 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     """Return the button that opens the catalog screens, which are the admin's (E-D023)."""
     if "admin" not in areas:
         return None
-    return Button(id=OPEN_BUTTON_ID, title=_OPEN_BUTTON_TITLE)
+    return Button(id=OPEN_BUTTON_ID, title=TITLE)
 
 
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:
