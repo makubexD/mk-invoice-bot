@@ -2,10 +2,14 @@
 
 Profiles live in config: each one links at most one WhatsApp number and one
 Telegram user id. Lookups are kept per channel so the same digits on another
-channel never match.
+channel never match. People added in the bot are found through an optional
+fallback, asked only when no config profile matches (R-K19).
 """
 
 from __future__ import annotations
+
+import re
+from collections.abc import Callable
 
 from invoicebot.channels.base import ChannelName, SenderRole
 from invoicebot.config.models import Config, Profile
@@ -20,11 +24,27 @@ def sender_role(profile_id: str, owner_profile: str, admin_profiles: frozenset[s
     return "sender"
 
 
-class ProfileIndex:
-    """Map a WhatsApp number or Telegram user id to its config profile id."""
+#: Looks up a sender among database people: ``(channel, sender_id) -> profile_id``.
+SenderFallback = Callable[[str, str], str | None]
 
-    def __init__(self, profiles: dict[str, Profile]) -> None:
+
+class ProfileIndex:
+    """Map a WhatsApp number or Telegram user id to its profile id (P6).
+
+    ``invite_pattern`` is the one text an unknown Telegram sender may send: a
+    ``/start inv-<code>`` that is checked against open invites (E-D011).
+    """
+
+    def __init__(
+        self,
+        profiles: dict[str, Profile],
+        *,
+        fallback: SenderFallback | None = None,
+        invite_pattern: re.Pattern[str] | None = None,
+    ) -> None:
         self._profiles = profiles
+        self._fallback = fallback
+        self.invite_pattern = invite_pattern
         self._ids: dict[ChannelName, dict[str, str]] = {"whatsapp": {}, "telegram": {}}
         for profile_id, profile in profiles.items():
             for channel in self._ids:
@@ -33,16 +53,27 @@ class ProfileIndex:
                     self._ids[channel][sender_id] = profile_id
 
     @classmethod
-    def from_config(cls, cfg: Config) -> ProfileIndex:
+    def from_config(
+        cls,
+        cfg: Config,
+        *,
+        fallback: SenderFallback | None = None,
+        invite_pattern: re.Pattern[str] | None = None,
+    ) -> ProfileIndex:
         """Build the index from the loaded runtime config."""
-        return cls(cfg.profiles)
+        return cls(cfg.profiles, fallback=fallback, invite_pattern=invite_pattern)
 
     def resolve(self, channel: ChannelName, sender_id: str | int) -> str | None:
         """Return the profile id for a sender, or ``None`` when not allowlisted.
 
-        Ids are compared as strings, but only within the sender's own channel.
+        Ids are compared as strings, but only within the sender's own channel. A
+        config profile always wins; the fallback is asked only on a miss (R-K19).
         """
-        return self._ids[channel].get(str(sender_id))
+        key = str(sender_id)
+        profile_id = self._ids[channel].get(key)
+        if profile_id is None and self._fallback is not None:
+            return self._fallback(channel, key)
+        return profile_id
 
     def reply_channel(self, invoice_origin_channel: ChannelName) -> ChannelName:
         """Replies about an invoice always go back to its origin channel."""

@@ -886,6 +886,8 @@ class Limits(BaseModel):
 
 #: D93: a profile id is the natural key, so it cannot carry the ``|`` the key encodes.
 PROFILE_ID_PATTERN = r"^[a-z0-9_-]+$"
+#: R-K19: ``p-<n>`` ids belong to people the admin adds in the bot, so config cannot use them.
+DB_PERSON_ID_PATTERN = re.compile(r"^p-[0-9]+$")
 
 
 def _lists_mail_mode(flow: Flow, mode: MailMode) -> bool:
@@ -1039,6 +1041,14 @@ class Config(BaseModel):
         for channel in _console_channels(self.channels):
             if channel.profile not in self.profiles:
                 raise ValueError(f"console channel profile '{channel.profile}' is not in profiles")
+        return self
+
+    @model_validator(mode="after")
+    def _profile_ids_are_not_reserved(self) -> Self:
+        """R-K19: a config profile id never looks like a database person's ``p-<n>``."""
+        for profile_id in self.profiles:
+            if DB_PERSON_ID_PATTERN.fullmatch(profile_id):
+                raise ValueError(f"profile id '{profile_id}' is reserved for people added in the bot (R-K19)")
         return self
 
     @model_validator(mode="after")

@@ -1418,6 +1418,12 @@ def test_config_with_invalid_profile_id_fails(tmp_path: Path, profile_id: str) -
         load_config(_config_with_profile(tmp_path, profile_id))
 
 
+def test_config_with_a_database_person_id_fails(tmp_path: Path) -> None:
+    """R-K19: a config profile id shaped like ``p-<n>`` is reserved for database people."""
+    with pytest.raises(ValidationError, match="reserved"):
+        load_config(_config_with_profile(tmp_path, "p-3"))
+
+
 def test_example_config_declares_each_flows_manual_uploads() -> None:
     """R-1.5: each flow declares the file kinds a sender may upload, in preference order."""
     cfg = load_config(EXAMPLE)
