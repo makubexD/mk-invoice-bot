@@ -37,6 +37,7 @@ def test_settings_defaults(erp: ErpConfig) -> None:
 
     assert settings.alias_threshold == 0.9
     assert settings.doubt_threshold == 0.7
+    assert settings.word_threshold == 0.9
     assert settings.dictionary is None
     assert settings.recheck_at == time(7, 0)
 
@@ -46,6 +47,19 @@ def test_settings_thresholds_come_from_erp_yaml() -> None:
     settings = _settings({"alias_threshold": 0.95, "doubt_threshold": 0.6})
 
     assert (settings.alias_threshold, settings.doubt_threshold) == (0.95, 0.6)
+
+
+@pytest.mark.parametrize(("value", "expected"), [(0.85, 0.85), (1, 1)])
+def test_settings_word_threshold_is_read_from_erp_yaml(value: float, expected: float) -> None:
+    """E-D058 word_threshold is read from the catalog's section; 1 is accepted."""
+    assert _settings({"word_threshold": value}).word_threshold == expected
+
+
+@pytest.mark.parametrize("value", [0, -0.1, 1.1])
+def test_settings_reject_a_word_threshold_out_of_range(value: float) -> None:
+    """E-D058 word_threshold must be above 0 and at most 1."""
+    with pytest.raises(ValidationError, match="word_threshold"):
+        _settings({"word_threshold": value})
 
 
 @pytest.mark.parametrize(
