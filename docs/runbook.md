@@ -533,7 +533,8 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
-Suppliers, customers, categories, products and prices, under **Admin → Catálogo**.
+Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command
+`/catalogo`. Both need the area **Catálogo** (R-C1).
 
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
@@ -564,7 +565,66 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
           WHERE c.oid = 'catalog_prices'::regclass ORDER BY 1, 2"
   ```
 
-- **First load.** Importing the existing catalog from the company Drive is a later phase (E3b).
+- **First load.** Importing the existing catalog from the company Drive and mailbox is a later phase (E3b).
+
+#### Give or take away "Catálogo" (R-C1, R-C18)
+
+As the owner or an admin: `/admin`, **Permisos**, **Ver permisos**, the person, then **Dar Catálogo** or **Quitar
+Catálogo** (step 3). An invite never offers it, because the link works for whoever opens it; give it after the
+person exists. A cover ("Dejar a cargo") passes it on like any other business area, a cover of the owner's work
+included.
+
+- It allows every catalog action except editing a supplier's bank account, which stays with `admin`.
+- It does not open `/admin`. Their catalog home ends in **Salir**.
+- The owner and every profile with `admin: true` hold it already. An admin granted from **Permisos** needs
+  **Catálogo** granted too.
+- Someone who also sends invoices stays a config profile **without** `admin: true`, which would give them every
+  area.
+- After **Quitar Catálogo**, a catalog button still on their screen answers that they have no access (K-002).
+
+#### Cleanup tools
+
+- **Contacts and branches.** On a supplier's **Contactos** or **Sedes**, **Editar o quitar** picks one. Editing
+  asks its questions again and keeps the same row; a branch keeps its anexo when SUNAT's list can't be read.
+  Removing asks first and only hides the row: the chat has no way back, so add it again if it was a mistake. The
+  new audit rows name the changed fields, never a contact's email or phone.
+- **Ocultas.** Hiding a category asks first and says how many products and suppliers use it; they keep it. The
+  name stays taken in its group. **Categorías → Ocultas** lists the hidden ones; tapping one shows it again.
+- **Separar** (a product's **Otros nombres**, on a product marked "unido"). The other product comes back with its
+  own names and its own price rows, the name copies the merge added are removed, and the pair is never asked about
+  again. Prices added and doubts moved after the merge stay with the product you separated it from. A merge made
+  inside another is undone from the outside first.
+- **Hacer producto** (a name in **Otros nombres**). The name becomes its own product with the same category, units
+  and factor, marked as distinct from the one it came from, so the matcher doesn't join it again. Prices already
+  recorded under that name stay with the first product: price rows are never moved.
+- **Quitar** (the same screen). The name goes; the matcher can still join a similar text to the product later. Use
+  **Hacer producto** to prevent that.
+
+#### What one person changed (R-C19)
+
+Replace `p-1` with the person's profile id (`PG` as in step 4). The transaction is read-only:
+
+```sh
+podman exec "$PG" psql -U invoicebot invoicebot \
+    -c "BEGIN READ ONLY" \
+    -c "SELECT at, action, subject, detail FROM k_audit WHERE actor_profile_id = 'p-1' ORDER BY at, id" \
+    -c "COMMIT"
+```
+
+#### Before real data (pre-prod gate)
+
+All must hold before the first load (E3b) or any real information:
+
+1. The catalog's cleanup tools (E3a part 3) and part 4 are merged, and the SUNAT adapter is in place; without it no
+   supplier is saved.
+2. A separate test bot, database and `erp.yaml`; the live bot is not touched. Real data is handled inline only and
+   never sent to the `mk-exec` worker. That database is deleted, or protected like the live one.
+3. The clerk's profile has no `admin: true`; the owner gives "Catálogo" from **Permisos**.
+4. On the clerk's own phone, by hand: `/catalogo` opens the home ending in **Salir** and `/admin` stays closed; a
+   supplier card offers no bank account; merge, separate, make a name a product, hide and show a product and a
+   category, answer a doubt, edit and remove a contact. Then a `--dry-run` of the load, the load, and one real merge
+   undone.
+5. The owner reads that person's `k_audit` rows with the query above.
 
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
