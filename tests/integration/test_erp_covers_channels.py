@@ -491,6 +491,9 @@ async def test_a_cover_confirmed_after_its_end_date_is_refused(world: _World) ->
         focus = await store.get_focus(conn, OWNER)
     assert focus is not None
     assert focus.step == DATE_STEP
+    # The kept state still carries the flow: a new date reaches the confirmation again.
+    world.admin_at = CONFIRMED_NEXT_DAY
+    assert (await world.send(text="22/12")).rule_id == "AD-023"
 
 
 async def test_a_cover_confirmed_before_its_end_date_is_created(world: _World) -> None:

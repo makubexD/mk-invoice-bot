@@ -48,6 +48,7 @@ from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.handler import INVITE_NUMBER_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
@@ -400,7 +401,9 @@ async def test_a_number_taken_after_the_check_answers_ad015(
             " (SELECT count(*) FROM k_audit WHERE action = 'person_added')"
         )
         assert await cur.fetchone() == (1, 0, 0)
-        assert await store.get_focus(conn, OWNER) is not None
+        focus = await store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert focus.step == INVITE_NUMBER_STEP
 
 
 @pytest.mark.parametrize("bot_username", [None], indirect=True)

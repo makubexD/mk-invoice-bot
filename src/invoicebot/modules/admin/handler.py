@@ -25,7 +25,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
-from invoicebot.kernel.registry import AREA_TITLES, AREAS, ModuleContext, area_list
+from invoicebot.kernel.registry import AREA_TITLES, AREAS, BUSINESS_AREAS, ModuleContext, area_list
 from invoicebot.modules.admin import texts_es as texts
 
 #: Button ids; each starts with the module's prefix.
@@ -69,8 +69,6 @@ HOLDER_STEP = "cov_holder"
 DATE_STEP = "cov_date"
 CONFIRM_STEP = "cov_confirm"
 
-#: The areas an invite or a cover can give: every area but admin, which only config admins hold (R-K11).
-BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: How long an invite link works (E-D012).
 INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.

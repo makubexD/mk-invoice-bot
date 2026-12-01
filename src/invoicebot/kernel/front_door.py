@@ -20,7 +20,15 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.context import KernelContext, KernelServices
 from invoicebot.kernel.menu import module_entries
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, Registry, area_list, command_word
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    BUSINESS_AREAS,
+    Focus,
+    Module,
+    Registry,
+    area_list,
+    command_word,
+)
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -40,8 +48,6 @@ _MODULE_FAILED = "K-001"
 _DB_PERSON_COMMANDS = "K-005"
 _DB_PERSON_NO_AREAS = "K-006"
 _DB_PERSON_NO_COMMANDS = "K-009"
-#: Not a business area: K-009 names only the areas a person works in.
-_ADMIN_AREA = "admin"
 
 
 @dataclass(frozen=True)
@@ -194,7 +200,7 @@ class FrontDoor:
         if entries:
             commands = ", ".join("/" + name for name, _ in entries)
             return _DB_PERSON_COMMANDS, self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
-        business = granted - {_ADMIN_AREA}
+        business = granted.intersection(BUSINESS_AREAS)
         if business:
             text = self.texts[_DB_PERSON_NO_COMMANDS].format(areas=area_list(business))
             return _DB_PERSON_NO_COMMANDS, text

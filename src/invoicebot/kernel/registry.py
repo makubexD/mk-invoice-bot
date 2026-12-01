@@ -18,6 +18,8 @@ if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
 AREAS = ("admin", "ventas", "compras", "embarques")
+#: The areas of the business, without ``admin``: what an invite grants (R-K22) and K-009 names.
+BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 AREA_TITLES = {"admin": "Admin", "ventas": "Ventas", "compras": "Compras", "embarques": "Embarques"}
 
 
