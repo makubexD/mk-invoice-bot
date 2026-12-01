@@ -127,5 +127,10 @@ class Fetcher(Protocol):
         A fetcher never raises for an expected outcome: a missing invoice, a
         timeout or a blocked request comes back as a reason code. It returns
         reason codes, never page text.
+
+        ``out_dir`` is a fresh run folder whose parent is the invoice's own folder.
+        Housekeeping and ``forget`` remove the parent with the invoice, and the
+        pipeline's cleanup removes only ``out_dir``, so a fetcher may keep files in
+        the parent that a later run of the same invoice reads.
         """
         ...

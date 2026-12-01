@@ -258,6 +258,8 @@ class Sunat(BaseModel):
     fake_data: Path | None = None
     # Per-call timeout for the SUNAT port, in seconds.
     timeout_seconds: int = Field(20, gt=0, le=120)
+    # R-S1: the deadline of a RUC lookup, which a chat message's transaction waits for.
+    lookup_timeout_seconds: float = Field(5, gt=0, le=30)
 
 
 class Ocr(BaseModel):

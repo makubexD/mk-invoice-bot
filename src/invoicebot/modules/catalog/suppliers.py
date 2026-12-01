@@ -1,6 +1,6 @@
 """Find a new supplier by RUC, and recheck the unverified ones each day (R-C5 to R-C7, R-C21).
 
-The SUNAT port is authoritative; the bot's padrón answers only while the port cannot (E-D022).
+The SUNAT port is the only source; it reads the padrón itself, so there is no local fallback (E-D022).
 """
 
 from __future__ import annotations
@@ -18,7 +18,6 @@ from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.ruc import ruc_problem
 from invoicebot.modules.catalog.settings import CatalogSettings
-from invoicebot.store import padron
 from invoicebot.sunat.port import (
     SunatBlocked,
     SunatInvalid,
@@ -40,14 +39,14 @@ Verification = Literal["verified", "unverified"]
 
 @dataclass(frozen=True)
 class SupplierFacts:
-    """What is known of a supplier's RUC; ``address`` is None when only the padrón answered."""
+    """What the port knows of a supplier's RUC; ``address`` is None when SUNAT gives none."""
 
     ruc: str
     legal_name: str
     estado: str
     condicion: str
     address: str | None
-    source: Literal["port", "padron"]
+    source: Literal["port"]
 
 
 @dataclass(frozen=True)
@@ -66,22 +65,27 @@ class Existing:
 
 @dataclass(frozen=True)
 class Unknown:
-    """SUNAT has no such RUC."""
+    """The port refused the RUC as invalid (CA-005)."""
 
 
 @dataclass(frozen=True)
 class Found:
-    """The port or the padrón knows the RUC."""
+    """The port knows the RUC."""
 
     facts: SupplierFacts
 
 
 @dataclass(frozen=True)
+class NotInPadron:
+    """The padrón copy has no such RUC yet; it may be new (E-D060)."""
+
+
+@dataclass(frozen=True)
 class NoAnswer:
-    """The port cannot answer and the padrón has no such RUC."""
+    """The port cannot answer."""
 
 
-LookupOutcome = Invalid | Existing | Unknown | Found | NoAnswer
+LookupOutcome = Invalid | Existing | Unknown | Found | NotInPadron | NoAnswer
 
 
 async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str) -> LookupOutcome:
@@ -101,34 +105,20 @@ async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str
         return Existing(party)
     try:
         taxpayer = await port.lookup_ruc(ruc)
-    except (SunatNotFound, SunatInvalid):
+    except SunatNotFound:
+        return NotInPadron()
+    except SunatInvalid:
         return Unknown()
     except (SunatUnavailable, SunatBlocked):
-        return await _from_padron(conn, ruc)
+        return NoAnswer()
     return Found(
         SupplierFacts(
             ruc=ruc,
             legal_name=taxpayer.razon_social,
             estado=taxpayer.estado,
             condicion=taxpayer.condicion,
-            address=taxpayer.direccion_fiscal,
+            address=taxpayer.direccion_fiscal or None,
             source="port",
-        )
-    )
-
-
-async def _from_padron(conn: AsyncConnection[Any], ruc: str) -> Found | NoAnswer:
-    row = await padron.lookup(conn, ruc)
-    if row is None:
-        return NoAnswer()
-    return Found(
-        SupplierFacts(
-            ruc=ruc,
-            legal_name=row.razon_social,
-            estado=row.estado,
-            condicion=row.condicion,
-            address=None,
-            source="padron",
         )
     )
 
@@ -159,41 +149,39 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
     """
     async with ctx.transaction() as conn:
         suppliers = await parties.unverified_suppliers(conn)
-    unknown_ids: list[int] = []
+    not_in_padron = 0
     for supplier in suppliers:
         if supplier.ruc is None:
             continue
         try:
             taxpayer = await port.lookup_ruc(supplier.ruc)
-        except (SunatNotFound, SunatInvalid):
-            unknown_ids.append(supplier.id)
+        except SunatNotFound:
+            not_in_padron += 1  # left as it is until a padrón refresh holds it (E-D060)
+        except SunatInvalid:
+            logger.warning("supplier recheck: the port refused a stored RUC as invalid")
         except (SunatUnavailable, SunatBlocked) as err:
             logger.warning("supplier recheck stopped, retrying tomorrow: %s", err)
             break
         else:
             await _verify(ctx, supplier, taxpayer)
-    if unknown_ids:
-        logger.warning("supplier recheck: SUNAT does not know party ids %s", unknown_ids)
+    if not_in_padron:
+        logger.info("supplier recheck: not in the padrón yet", extra={"count": not_in_padron})
 
 
 async def _verify(ctx: TaskContext, supplier: Party, taxpayer: Taxpayer) -> None:
     """Save SUNAT's facts on the supplier and tell the owner, in one transaction (CA-009)."""
     async with ctx.transaction() as conn:
         now = await db_now(conn)
-        await parties.update_party(
-            conn,
-            supplier.id,
-            {
-                "legal_name": taxpayer.razon_social,
-                "sunat_estado": taxpayer.estado,
-                "sunat_condicion": taxpayer.condicion,
-                "address": taxpayer.direccion_fiscal,
-                "sunat_checked_at": now,
-                "verification": "verified",
-            },
-            actor=_BOT_ACTOR,
-            now=now,
-        )
+        changes: dict[str, Any] = {
+            "legal_name": taxpayer.razon_social,
+            "sunat_estado": taxpayer.estado,
+            "sunat_condicion": taxpayer.condicion,
+            "sunat_checked_at": now,
+            "verification": "verified",
+        }
+        if taxpayer.direccion_fiscal:  # an empty address never replaces a stored one (R-C21)
+            changes["address"] = taxpayer.direccion_fiscal
+        await parties.update_party(conn, supplier.id, changes, actor=_BOT_ACTOR, now=now)
         await ctx.notify(
             conn,
             ctx.owner,

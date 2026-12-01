@@ -29,6 +29,7 @@ dependencies = [
     "pypdfium2==5.14.0",
     "publicsuffixlist==1.1.2.20261128",
     "rapidfuzz==3.14.6",
+    "mk-sunat-api",
 ]
 
 [project.scripts]
@@ -116,3 +117,6 @@ branch = true
 fail_under = 90
 show_missing = true
 skip_covered = true
+
+[tool.uv.sources]
+mk-sunat-api = { git = "https://github.com/makubexD/mk-sunat-api", rev = "v0.2.0" }

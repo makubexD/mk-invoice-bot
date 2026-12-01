@@ -5,10 +5,10 @@ from pathlib import Path
 
 import pytest
 
-from invoicebot.padron import Skipped, open_member, rows
+from invoicebot.padron import Skipped, open_member, parse_line, rows
 
 _VALID_ROW = "20123456789|ACME S.A.C.|ACTIVO|HABIDO"
-_VALID_PARSED = ("20123456789", "ACME S.A.C.", "ACTIVO", "HABIDO")
+_VALID_PARSED = ("20123456789", "ACME S.A.C.", "ACTIVO", "HABIDO", *[""] * 11)
 
 
 def _write_zip(path: Path, members: dict[str, bytes]) -> Path:
@@ -58,3 +58,41 @@ def test_open_member_rejects_two_text_members(tmp_path: Path) -> None:
 
     with pytest.raises(ValueError, match=r"one \.txt member"), open_member(path):
         pass
+
+
+_FULL_LINE = "20000000001|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"
+_FULL_PARSED = (
+    "20000000001",
+    "EMPRESA",
+    "ACTIVO",
+    "HABIDO",
+    "150101",
+    "AV.",
+    "EJEMPLO",
+    "",
+    "",
+    "120",
+    "",
+    "",
+    "",
+    "",
+    "",
+)
+_FOUR_PARSED = ("20000000001", "EMPRESA", "ACTIVO", "HABIDO", *[""] * 11)
+
+
+@pytest.mark.parametrize("ending", ["", "\n", "\r\n"])
+def test_parse_line_keeps_the_address_values(ending: str) -> None:
+    """R-S16: a 15-field line gives its eleven address values, `-` read as empty, whatever the line ending."""
+    assert parse_line(_FULL_LINE + ending) == _FULL_PARSED
+
+
+def test_parse_line_four_columns_leaves_the_address_empty() -> None:
+    """R-S16: a 4-column line gives the four values and eleven empty ones."""
+    assert parse_line("20000000001|EMPRESA|ACTIVO|HABIDO|") == _FOUR_PARSED
+
+
+def test_parse_line_extra_field_leaves_the_address_empty() -> None:
+    """R-S16: a 16-field line (a value holding a pipe) gives the four values and eleven empty ones."""
+    line = "20000000001|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJ\\|EMPLO|-|-|120|-|-|-|-|-|"
+    assert parse_line(line) == _FOUR_PARSED

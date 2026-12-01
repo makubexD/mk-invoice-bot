@@ -18,6 +18,7 @@ from invoicebot.sunat.port import (
     Fetched,
     SunatBlocked,
     SunatInvalid,
+    SunatNotDownloadable,
     SunatNotFound,
     SunatPortError,
     SunatUnavailable,
@@ -66,10 +67,48 @@ def test_blocked_keeps_kind() -> None:
     assert SunatBlocked("quota").kind == "quota"
 
 
-@pytest.mark.parametrize("cls", [SunatInvalid, SunatNotFound, SunatUnavailable, SunatBlocked])
+@pytest.mark.parametrize(
+    "cls", [SunatInvalid, SunatNotFound, SunatNotDownloadable, SunatUnavailable, SunatBlocked]
+)
 def test_errors_share_a_base(cls: type[Exception]) -> None:
     """R-S1: every port error is a SunatPortError."""
     assert issubclass(cls, SunatPortError)
+
+
+def test_error_defaults_carry_no_billing() -> None:
+    """R-S1: a plain error says it did not bill and paid for no files."""
+    err = SunatInvalid("x")
+    assert err.may_have_billed is False
+    assert err.paid_files == ()
+
+
+def test_unavailable_keeps_billing_facts() -> None:
+    """R-S1: SunatUnavailable keeps its message, retry_after and billing facts."""
+    paid = DocFile("xml", "a.xml", b"x", "00")
+    err = SunatUnavailable(30, may_have_billed=True, paid_files=(paid,))
+    assert str(err) == "SUNAT unavailable (retry after 30s)"
+    assert err.retry_after == 30
+    assert err.may_have_billed is True
+    assert err.paid_files == (paid,)
+
+
+def test_unavailable_none_still_builds() -> None:
+    """R-S1: SunatUnavailable(None) keeps the clean message."""
+    assert str(SunatUnavailable(None)) == "SUNAT unavailable"
+
+
+def test_blocked_keeps_billing_fact() -> None:
+    """R-S1: SunatBlocked keeps kind and may_have_billed."""
+    err = SunatBlocked("quota", may_have_billed=True)
+    assert err.kind == "quota"
+    assert err.may_have_billed is True
+
+
+def test_not_downloadable_is_not_invalid() -> None:
+    """E-D057: SunatNotDownloadable is a port error but never a SunatInvalid."""
+    err = SunatNotDownloadable("guía")
+    assert isinstance(err, SunatPortError)
+    assert not isinstance(err, SunatInvalid)
 
 
 def _instances() -> list[tuple[Any, str]]:
