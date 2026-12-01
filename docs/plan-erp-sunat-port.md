@@ -260,7 +260,8 @@ Files: `src/invoicebot/sunat/mk_adapter.py` (new), `src/invoicebot/sunat/factory
    dataclasses field by field and its errors: `InvalidKey`, `InvalidRuc` → `SunatInvalid`; `NotFound` →
    `SunatNotFound`; `ProviderUnavailable` → `SunatUnavailable(retry_after)`; `QuotaExhausted` → `SunatBlocked("quota")`;
    `AuthFailed` → `SunatBlocked("auth")`; `SourceChanged` → `SunatBlocked("changed")`. Any other exception propagates.
-   `kinds` becomes `frozenset(FileKind(k) for k in kinds)`.
+   `kinds` becomes `frozenset(FileKind(k) for k in kinds)`, after a kind outside the port's `FILE_KINDS` raises
+   `SunatInvalid` (the `SunatPort` docstring's contract).
 2. `factory.py`: `port: mk_sunat` → `RecordingPort(MkSunatPort(store.scoped(ADAPTER, set(SECRETS)),
    cfg.sunat.timeout_seconds), pool, now)`; `SunatConfigError` goes away. `.importlinter`: drop
    `unmatched_ignore_imports_alerting = none` from `mk-sunat-one-door`.
