@@ -77,7 +77,8 @@ LINK_PATTERN = re.compile(
     rf"https://t\.me/{BOT_USERNAME}\?start=inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})$"
 )
 #: What a database person with the areas of these tests is told about a message that is no command (R-K21).
-DB_PERSON_ANSWERS = {"K-005", "K-006"}
+#: Only ``admin`` is enabled, so a person's business areas have no commands yet (R-K21).
+DB_PERSON_ANSWER = "K-009"
 
 
 def _config() -> Config:
@@ -298,23 +299,23 @@ async def test_invite_by_telegram_gives_one_link_with_a_code(world: _World) -> N
 
 
 async def test_invite_link_redeemed_by_an_unknown_user_makes_p1(world: _World) -> None:
-    """R-K19, E-D011: the link gives K-007 to p-1 and AD-017 to the admin; p-1 then reaches the front door."""
+    """R-K19, E-D011: the link gives K-008 to p-1 and AD-017 to the admin; p-1 then reaches the front door."""
     code = await world.invite_link_code()
     user_id = _unknown_user_id()
 
     response = await world.start_as(user_id, code)
 
     assert response.status_code == 200
-    assert await world.outbox("K-007") == [FIRST_PERSON]
+    assert await world.outbox("K-008") == [FIRST_PERSON]
     assert await world.outbox("AD-017") == [OWNER]
 
     person = _Identity(profile_id=FIRST_PERSON, whatsapp="", telegram=user_id)
     await world.message_as_person(person, "telegram")
 
     answers = await world.rule_ids_to(FIRST_PERSON)
-    assert answers[0] == "K-007"
+    assert answers[0] == "K-008"
     assert len(answers) == 2
-    assert answers[1] in DB_PERSON_ANSWERS
+    assert answers[1] == DB_PERSON_ANSWER
 
 
 async def test_same_link_from_another_unknown_user_is_refused_once(world: _World) -> None:
@@ -328,7 +329,7 @@ async def test_same_link_from_another_unknown_user_is_refused_once(world: _World
 
     assert first.status_code == second.status_code == 200
     assert [call["chat_id"] for call in world.refusals()] == [other]
-    assert await world.outbox("K-007") == [FIRST_PERSON]
+    assert await world.outbox("K-008") == [FIRST_PERSON]
 
 
 async def test_done_without_an_area_asks_again(world: _World) -> None:
@@ -357,7 +358,7 @@ async def test_invite_by_whatsapp_number_adds_the_person_at_once(world: _World) 
     await world.message_as_person(person, "whatsapp")
     answers = await world.rule_ids_to(FIRST_PERSON)
     assert len(answers) == 1
-    assert answers[0] in DB_PERSON_ANSWERS
+    assert answers[0] == DB_PERSON_ANSWER
 
 
 async def test_invite_by_whatsapp_refuses_an_inactive_persons_number(world: _World) -> None:
