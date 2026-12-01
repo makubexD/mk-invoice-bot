@@ -34,8 +34,8 @@ Lane setup:
   `src/invoicebot/modules/catalog/api.py` (E3a part 1) or `src/invoicebot/modules/catalog/handler.py` (E3a part 2),
   stop and tell the coordinator.
 - Migrations: this plan owns revision `0028` (`0028_expenses`, down revision `0027`). `0026_catalog_area` (E3a part 3)
-  is on `main`; `0027_padron_anexo` is the E2a adapter plan's Step 1, merged on its own first. Alembic's chain is
-  linear, so if `main` lacks `migrations/versions/0027_padron_anexo.py` when Step 1 starts, stop and tell the
+  is on `main`; `0027_padron_address` is the E2a adapter plan's Step 1, merged on its own first. Alembic's chain is
+  linear, so if `main` lacks `migrations/versions/0027_padron_address.py` when Step 1 starts, stop and tell the
   coordinator.
 - Worktree `~/WorkspaceMaku/Development/invoice-bot-wt/expenses`, branch `erp/expenses` from the updated `main`.
 - In that shell: `export TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_expenses_test`. Under
