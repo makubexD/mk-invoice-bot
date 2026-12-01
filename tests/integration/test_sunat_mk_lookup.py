@@ -1,0 +1,98 @@
+"""Integration tests for the mk_sunat adapter's RUC lookup over the padrón tables (R-S1, R-S16)."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from invoicebot.secrets import SecretStore
+from invoicebot.store import kv
+from invoicebot.store.padron import RUC_LOADED_KEY
+from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort
+from invoicebot.sunat.port import SunatInvalid, SunatNotFound, SunatUnavailable, Taxpayer
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+RUC = "20000000001"
+#: A RUC with a valid check digit that the padrón does not carry.
+ABSENT_RUC = "20000000010"
+#: Eleven digits with a wrong check digit.
+BAD_DIGIT_RUC = "20000000002"
+LOADED_AT = "2026-11-30T04:00:00+00:00"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def empty_padron(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Start each test from an empty padrón and no load time."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM padron")
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+    yield
+
+
+def _port(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> MkSunatPort:
+    secrets = SecretStore({"perunio_api_key": "test-key"}).scoped(ADAPTER, set(SECRETS))
+    return MkSunatPort(secrets, 20, 5, db_pool)
+
+
+async def _seed_row(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion, tipo_via, nombre_via, numero, ubigeo) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s)",
+            (int(RUC), "CAJAS EJEMPLO S.A.C.", "ACTIVO", "HABIDO", "AV.", "EJEMPLO", "120", "150101"),
+        )
+
+
+async def _seed_loaded_at(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    async with db_pool.connection() as conn:
+        await kv.put(conn, RUC_LOADED_KEY, LOADED_AT, ttl=None)
+
+
+async def test_lookup_returns_the_taxpayer(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S16: a RUC in the padrón comes back as a Taxpayer dated by the load time."""
+    await _seed_row(db_pool)
+    await _seed_loaded_at(db_pool)
+
+    found = await _port(db_pool).lookup_ruc(RUC)
+
+    assert found == Taxpayer(
+        RUC,
+        "CAJAS EJEMPLO S.A.C.",
+        "ACTIVO",
+        "HABIDO",
+        "AV. EJEMPLO NRO. 120",
+        (),
+        "padron",
+        datetime(2026, 11, 30, 4, tzinfo=UTC),
+    )
+
+
+async def test_lookup_absent_ruc_is_not_found(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S16: a valid RUC the padrón lacks is SunatNotFound."""
+    await _seed_loaded_at(db_pool)
+
+    with pytest.raises(SunatNotFound):
+        await _port(db_pool).lookup_ruc(ABSENT_RUC)
+
+
+async def test_lookup_bad_check_digit_is_invalid(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S1: a RUC with a wrong check digit is SunatInvalid."""
+    with pytest.raises(SunatInvalid):
+        await _port(db_pool).lookup_ruc(BAD_DIGIT_RUC)
+
+
+async def test_lookup_without_load_time_is_unavailable(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a padrón never loaded cannot answer, so the lookup is SunatUnavailable and not billed."""
+    await _seed_row(db_pool)
+
+    with pytest.raises(SunatUnavailable) as raised:
+        await _port(db_pool).lookup_ruc(RUC)
+
+    assert raised.value.may_have_billed is False

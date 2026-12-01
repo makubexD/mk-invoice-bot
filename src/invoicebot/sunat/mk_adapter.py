@@ -5,6 +5,7 @@ The library's ``timeout_seconds`` bounds the whole call, so no timeout is added
 around it: a cancelled call would lose ``paid_files``.
 """
 
+import dataclasses
 from collections.abc import Callable
 from typing import Literal, TypedDict
 
@@ -13,6 +14,8 @@ import mk_sunat
 from pydantic import SecretStr
 
 from invoicebot.secrets import Secrets
+from invoicebot.store import padron
+from invoicebot.store.db import Pool
 from invoicebot.sunat.port import (
     FILE_KINDS,
     DocFile,
@@ -24,6 +27,7 @@ from invoicebot.sunat.port import (
     SunatNotFound,
     SunatPortError,
     SunatUnavailable,
+    Taxpayer,
 )
 
 
@@ -85,11 +89,53 @@ def _port_error(err: mk_sunat.SunatError) -> SunatPortError | None:
     return None
 
 
+class _PadronNotLoaded(Exception):
+    """The RUC file was never loaded, so the padrón cannot answer."""
+
+
+class PadronTables:
+    """The padrón tables as a ``mk_sunat.PadronSource`` (R-S16).
+
+    Each lookup takes its own pool connection, never the caller's transaction.
+    ``locales`` is always empty: the anexo file is not loaded, since nothing reads it (E-D059).
+    """
+
+    def __init__(self, pool: Pool) -> None:
+        """Keep the pool the lookups borrow from."""
+        self._pool = pool
+
+    async def buscar(self, ruc: str) -> mk_sunat.PadronMatch | None:
+        """Return the padrón row of ``ruc`` with its load time, or None when it has none."""
+        async with self._pool.connection() as conn:
+            loaded = await padron.loaded_at(conn)
+            if loaded is None:
+                raise _PadronNotLoaded
+            found = await padron.entry(conn, ruc)
+        if found is None:
+            return None
+        return mk_sunat.PadronMatch(
+            contribuyente=mk_sunat.Contribuyente(
+                ruc=found.row.ruc,
+                razon_social=found.row.razon_social,
+                estado=found.row.estado,
+                condicion=found.row.condicion,
+                **dataclasses.asdict(found.address),
+            ),
+            locales=(),
+            descargado_at=loaded,
+        )
+
+
 class MkSunatPort:
     """A ``SunatPort`` that downloads through Perunio with ``mk_sunat``."""
 
     def __init__(
-        self, secrets: Secrets, timeout_seconds: float, client: httpx.AsyncClient | None = None
+        self,
+        secrets: Secrets,
+        timeout_seconds: float,
+        lookup_timeout_seconds: float,
+        pool: Pool,
+        client: httpx.AsyncClient | None = None,
     ) -> None:
         """Read the Perunio key at once, so a missing one fails at startup."""
         key = secrets.get("perunio_api_key")
@@ -99,6 +145,8 @@ class MkSunatPort:
             perunio_api_key=SecretStr(key),
             timeout_seconds=timeout_seconds,
         )
+        self._lookup_cfg = self._fetch_cfg.model_copy(update={"timeout_seconds": lookup_timeout_seconds})
+        self._source = PadronTables(pool)
         self._client = client
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
@@ -126,4 +174,26 @@ class MkSunatPort:
             provider=fetched.provider,
             fetched_at=fetched.fetched_at,
             credits_left=fetched.credits_left,
+        )
+
+    async def lookup_ruc(self, ruc: str) -> Taxpayer:
+        """Look a taxpayer up in the padrón tables, within the lookup deadline (R-S1, R-S2)."""
+        try:
+            found = await mk_sunat.lookup_ruc(self._lookup_cfg, ruc, source=self._source)
+        except _PadronNotLoaded:
+            raise SunatUnavailable(None) from None
+        except mk_sunat.SunatError as err:
+            mapped = _port_error(err)
+            if mapped is None:
+                raise
+            raise mapped from None
+        return Taxpayer(
+            ruc=found.ruc,
+            razon_social=found.razon_social,
+            estado=found.estado,
+            condicion=found.condicion,
+            direccion_fiscal=found.direccion_fiscal,
+            establishments=(),
+            source=found.source,
+            fetched_at=found.fetched_at,
         )

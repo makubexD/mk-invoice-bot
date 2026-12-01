@@ -1,14 +1,17 @@
 """R-S2: the mk_sunat adapter maps types and errors and wraps nothing else."""
 
+import asyncio
+import time
 from datetime import UTC, datetime
-from typing import Any
+from typing import Any, cast
 
 import httpx
 import mk_sunat
 import pytest
 
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
-from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort
+from invoicebot.store.db import Pool
+from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort, PadronTables
 from invoicebot.sunat.port import (
     DocFile,
     DocKey,
@@ -21,6 +24,9 @@ from invoicebot.sunat.port import (
 
 NOW = datetime(2026, 12, 1, tzinfo=UTC)
 TIMEOUT = 7.5
+LOOKUP_TIMEOUT = 0.05
+#: The fetch cases never touch the padrón, so no pool is needed.
+NO_POOL = cast("Pool", None)
 KEY = DocKey("20000000001", "01", "F001", 1, "recibido")
 LIB_KEY = mk_sunat.DocKey(ruc_emisor="20000000001", tipo="01", serie="F001", numero=1, modo="recibido")
 LIB_PDF = mk_sunat.DocFile(kind=mk_sunat.FileKind.pdf, filename="a.pdf", content=b"%PDF-1.4 x", sha256="ab")
@@ -32,7 +38,7 @@ def _secrets(values: dict[str, str]) -> Secrets:
 
 
 def _port(client: httpx.AsyncClient | None = None) -> MkSunatPort:
-    return MkSunatPort(_secrets({"perunio_api_key": "test-key"}), TIMEOUT, client)
+    return MkSunatPort(_secrets({"perunio_api_key": "test-key"}), TIMEOUT, LOOKUP_TIMEOUT, NO_POOL, client)
 
 
 def _fail_if_called(request: httpx.Request) -> httpx.Response:
@@ -202,7 +208,7 @@ async def test_real_library_downloads_through_a_mock_transport() -> None:
 def test_missing_key_fails_at_startup() -> None:
     """R-S2: a store without perunio_api_key raises SecretMissing when the port is built."""
     with pytest.raises(SecretMissing):
-        MkSunatPort(_secrets({}), TIMEOUT)
+        MkSunatPort(_secrets({}), TIMEOUT, LOOKUP_TIMEOUT, NO_POOL)
 
 
 def test_fetch_config_is_perunio_only() -> None:
@@ -211,3 +217,18 @@ def test_fetch_config_is_perunio_only() -> None:
     assert cfg.providers == ("perunio",)
     assert cfg.sol_enabled is False
     assert cfg.timeout_seconds == TIMEOUT
+
+
+async def test_lookup_has_its_own_deadline(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-S1: a slow padrón read is SunatUnavailable at the lookup deadline, not the fetch one."""
+
+    async def slow(self: PadronTables, ruc: str) -> None:
+        await asyncio.sleep(1)
+
+    monkeypatch.setattr(PadronTables, "buscar", slow)
+    started = time.monotonic()
+
+    with pytest.raises(SunatUnavailable):
+        await _port().lookup_ruc("20000000001")
+
+    assert time.monotonic() - started < 0.5
