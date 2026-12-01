@@ -526,10 +526,11 @@ audits (R-G25) and raises `ValueError` before any write when the expense is canc
      expense's current one;
    - `expect_document(conn, expense_id, kind, label, *, actor, now)` [`document_expected`]: kind `guia` or `other`
      (another kind → `ValueError`), `expected` true, no file;
-   - `file_document(conn, expense_id, *, kind, label, file_id, file_name, actor, now) -> Document`
+   - `file_document(conn, new: NewDocument, *, actor, now) -> Document` (`new.expected` ignored)
      [`document_filed`]: fills the oldest expected, unfiled document of that kind (and that label for `other`), else
      adds a filed document with `expected` false; kind `invoice` → `ValueError` (use `file_invoice`);
-   - `file_invoice(conn, expense_id, *, kind, doc, total, currency, file_id, file_name, actor, now)`
+   - `file_invoice(conn, expense_id, invoice: InvoiceFile, *, actor, now)` (`InvoiceFile(kind, doc, total, currency,
+file_id, file_name)` in `records.py`; lint caps arguments at 6)
      [`invoice_filed`]: the invoice fields, `invoice_state filed`, the invoice document filled, and the concept of the
      expense's book rows that are `pending` with `sheet_row IS NULL` set to the new concept. A row whose append already
      chose a sheet row keeps its stored concept (the sheet may hold it), and a `present` row is the book's: Steps 15
