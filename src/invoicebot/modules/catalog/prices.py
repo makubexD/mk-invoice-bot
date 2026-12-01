@@ -4,7 +4,8 @@ Every function takes the caller's connection and never commits. A price is never
 correction is a new row pointing at the one it corrects, written with its audit row (R-C19).
 A product's prices are those of its whole family, so a merge keeps them readable (R-C16).
 No row of ``catalog_prices`` is ever locked: a row lock needs the UPDATE privilege, which
-migration 0025 revokes.
+migration 0025 revokes. A foreign key check locks the row it points at, so ``corrects_id`` has
+none; a trigger and a unique index of that migration stand in.
 """
 
 from collections.abc import Sequence

@@ -310,13 +310,26 @@ async def test_next_doubt_closes_a_pair_merged_through_other_products(conn: Conn
     waiting = await _doubt(conn, d, e, 0.8)
     await _merge(conn, a, b)
     await _merge(conn, c, a)
-    assert await _doubt_rows(conn) == [(b, c, "open"), (d, e, "open")]
+    # The first merge moved the doubt to (a, c), which the second one then merged.
+    assert await _doubt_rows(conn) == [(a, c, "merged"), (d, e, "open")]
 
     doubt = await doubts.next_doubt(conn, skip=())
 
     assert doubt is not None
     assert doubt.id == waiting
-    assert await _doubt_rows(conn) == [(b, c, "merged"), (d, e, "open")]
+
+
+async def test_next_doubt_closes_a_pair_stored_after_its_merges(conn: Conn, category_id: int) -> None:
+    """R-C15: an open doubt no merge saw, whose products are now one, is closed and not asked."""
+    a = await _product(conn, category_id, "Uno 1 L")
+    b = await _product(conn, category_id, "Dos 1 L")
+    c = await _product(conn, category_id, "Tres 1 L")
+    await _merge(conn, a, b)
+    await _merge(conn, c, a)
+    await _doubt(conn, b, c, 0.95)
+
+    assert await doubts.next_doubt(conn, skip=()) is None
+    assert await _doubt_rows(conn) == [(b, c, "merged")]
 
 
 async def test_count_open_counts_only_open_doubts(conn: Conn, category_id: int) -> None:
@@ -332,3 +345,65 @@ async def test_count_open_counts_only_open_doubts(conn: Conn, category_id: int) 
     await doubts.answer(conn, distinct, "distinct", actor="ana", now=NOW)
 
     assert await doubts.count_open(conn) == 1
+
+
+@pytest.mark.parametrize("keep", [0, 1], ids=["keeps_first", "keeps_second"])
+async def test_merge_moves_the_other_products_open_doubts_to_the_kept_one(
+    conn: Conn, category_id: int, keep: int
+) -> None:
+    """R-C15: after a merge the other's open doubts are asked about the kept product."""
+    first = await _product(conn, category_id, "Uno 1 L")
+    second = await _product(conn, category_id, "Dos 1 L")
+    new = await _product(conn, category_id, "Tres 1 L")
+    kept, third = (first, second) if keep == 0 else (second, first)
+    direct = await _doubt(conn, kept, new, 0.95)
+    moved = await _doubt(conn, third, new, 0.8)
+
+    assert await doubts.answer(conn, direct, "merged", actor="ana", now=NOW)
+    await _merge(conn, kept, new)
+
+    doubt = await doubts.next_doubt(conn, skip=())
+    assert doubt is not None
+    assert (doubt.product_a, doubt.product_b) == (first, second)
+    # The same doubt, so one skipped in a review stays skipped and keeps its age.
+    assert doubt.id == moved
+    assert doubt.score == pytest.approx(0.8)
+    assert await _doubt_rows(conn) == [(kept, new, "merged"), (first, second, "open")]
+    assert await doubts.count_open(conn) == 1
+
+    await products.hide_product(conn, third, True, actor="ana", now=NOW)
+
+    assert await doubts.count_open(conn) == 0
+    assert await doubts.next_doubt(conn, skip=()) is None
+
+
+@pytest.mark.parametrize("state", ["distinct", "open"])
+async def test_merge_does_not_store_a_moved_pair_twice(conn: Conn, category_id: int, state: str) -> None:
+    """R-C14: a pair already stored stays as it is, and no open doubt about the other is left."""
+    first = await _product(conn, category_id, "Uno 1 L")
+    second = await _product(conn, category_id, "Dos 1 L")
+    new = await _product(conn, category_id, "Tres 1 L")
+    stored = await _doubt(conn, first, second, 0.75)
+    if state == "distinct":
+        await doubts.answer(conn, stored, "distinct", actor="ana", now=NOW)
+    await _doubt(conn, second, new, 0.9)
+
+    await _merge(conn, first, new)
+
+    assert await _doubt_rows(conn) == [(first, second, state)]
+
+
+async def test_answer_to_a_closed_doubt_changes_nothing(conn: Conn, category_id: int) -> None:
+    """R-C19: only an open doubt is answered; a later answer is neither stored nor audited."""
+    a = await _product(conn, category_id, "Uno 1 L")
+    b = await _product(conn, category_id, "Dos 1 L")
+    doubt_id = await _doubt(conn, a, b, 0.9)
+    first = await doubts.answer(conn, doubt_id, "distinct", actor="ana", now=NOW)
+
+    second = await doubts.answer(conn, doubt_id, "merged", actor="bea", now=NOW)
+
+    assert await _doubt_rows(conn) == [(a, b, "distinct")]
+    assert await _audit_rows(conn, f"doubt:{doubt_id}") == [
+        ("doubt_answered", {"fields": {"state": "distinct"}})
+    ]
+    assert (first, second) == (True, False)

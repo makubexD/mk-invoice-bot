@@ -158,11 +158,15 @@ async def suppliers_for_product(
 ) -> list[Party]:
     """Return the suppliers with a live price for the product, newest price first (R-C17).
 
+    A merged product stands for the one it was merged into (R-C16).
+
     Raises:
         CatalogDenied: the areas may not view prices.
+        LookupError: there is no such product.
     """
     require(areas, "view_prices")
-    party_ids = await prices.suppliers_for(conn, product_id)
+    product = await _live_product(conn, product_id)
+    party_ids = await prices.suppliers_for(conn, product.id)
     return [await _priced_supplier(conn, party_id) for party_id in party_ids]
 
 
@@ -171,12 +175,16 @@ async def latest_prices(
 ) -> list[PriceLine]:
     """Return each supplier's latest price of the product, by supplier name (R-C17).
 
+    A merged product stands for the one it was merged into (R-C16).
+
     Raises:
         CatalogDenied: the areas may not view prices.
+        LookupError: there is no such product.
     """
     require(areas, "view_prices")
+    product = await _live_product(conn, product_id)
     lines = []
-    for price in await prices.latest_prices(conn, product_id):
+    for price in await prices.latest_prices(conn, product.id):
         supplier = await _priced_supplier(conn, price.party_id)
         lines.append(
             PriceLine(
@@ -210,8 +218,11 @@ async def create_product(
 
     Raises:
         CatalogDenied: the areas may not add products.
+        ValueError: ``request.party_id`` is not a supplier.
     """
     require(areas, "add_product")
+    if request.party_id is not None:
+        await _require_supplier(conn, request.party_id)
     key = normalize(request.name, matching.dictionary)
     found = match(key, await products.candidates(conn, matching.dictionary), matching.settings)
     if found.product_id is None:
@@ -244,15 +255,19 @@ async def add_price(
 ) -> Price:
     """Add a price, or a correction of one, in the product's purchase unit (R-C17).
 
+    A price of a merged product goes to the one it was merged into (R-C16).
+
     Raises:
         CatalogDenied: the areas may not add prices.
         LookupError: there is no such product.
-        ValueError: ``corrects_id`` is not a price that this one can correct.
+        ValueError: ``party_id`` is not a supplier, or ``corrects_id`` is not a price that this
+            one can correct.
     """
     require(areas, "add_price")
-    product = await _stored_product(conn, request.product_id)
+    product = await _live_product(conn, request.product_id)
+    await _require_supplier(conn, request.party_id)
     price = NewPrice(
-        product_id=request.product_id,
+        product_id=product.id,
         party_id=request.party_id,
         amount=request.amount,
         currency=request.currency,
@@ -276,6 +291,18 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:
     party = await parties.get_party(conn, party_id)
     return party if party is not None and party.kind == kind else None
+
+
+async def _require_supplier(conn: AsyncConnection[Any], party_id: int) -> None:
+    if await _party_of_kind(conn, party_id, "supplier") is None:
+        raise ValueError(f"party {party_id} is not a supplier")
+
+
+async def _live_product(conn: AsyncConnection[Any], product_id: int) -> Product:
+    product = await products.live_product(conn, product_id)
+    if product is None:
+        raise LookupError(f"no product {product_id}")
+    return product
 
 
 async def _priced_supplier(conn: AsyncConnection[Any], party_id: int) -> Party:

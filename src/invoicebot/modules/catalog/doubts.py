@@ -7,16 +7,22 @@ id first, so one answered ``distinct`` is never asked again.
 from collections.abc import Collection, Sequence
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Literal
+from typing import Any, Final, Literal
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, sql
 from psycopg.rows import class_row
 
 from invoicebot.modules.catalog.audit import audit_change, subject_of
 from invoicebot.modules.catalog.match import DoubtCandidate
-from invoicebot.modules.catalog.products import Product, live_product
+from invoicebot.modules.catalog.products import live_product
 
 _SUBJECT_KIND = "doubt"
+
+# The one test of a doubt that can be asked: open, and its own two products visible and unmerged.
+_ASKABLE: Final = sql.SQL(
+    "state = 'open' AND NOT EXISTS (SELECT 1 FROM catalog_products p "
+    "WHERE p.id IN (product_a, product_b) AND (p.merged_into IS NOT NULL OR p.hidden_at IS NOT NULL))"
+)
 
 
 @dataclass(frozen=True)
@@ -62,30 +68,21 @@ async def add_doubts(conn: AsyncConnection[Any], product_id: int, found: Sequenc
 async def next_doubt(conn: AsyncConnection[Any], *, skip: Collection[int]) -> Doubt | None:
     """Return the surest open doubt that can be asked, then the oldest (R-C15).
 
-    It can be asked when its own two products are visible and unmerged. On the way, an open
-    doubt whose two products now stand for the same product is closed as ``merged``.
+    It can be asked when its own two products are visible and unmerged. First, an open doubt
+    whose two products now stand for the same product is closed as ``merged``.
 
     Args:
         conn: The caller's connection.
         skip: Ids of doubts to pass over; they stay as they are.
     """
+    await _close_settled(conn)
+    query = sql.SQL(
+        "SELECT id, product_a, product_b, score, reason, state FROM catalog_doubts "
+        "WHERE {} AND NOT (id = ANY(%s)) ORDER BY score DESC, id LIMIT 1"
+    ).format(_ASKABLE)
     async with conn.cursor(row_factory=class_row(Doubt)) as cur:
-        await cur.execute(
-            "SELECT id, product_a, product_b, score, reason, state FROM catalog_doubts "
-            "WHERE state = 'open' AND NOT (id = ANY(%s)) ORDER BY score DESC, id",
-            (list(skip),),
-        )
-        open_doubts = await cur.fetchall()
-    for doubt in open_doubts:
-        first = await live_product(conn, doubt.product_a)
-        second = await live_product(conn, doubt.product_b)
-        if first is None or second is None:
-            continue
-        if first.id == second.id:
-            await _close_as_merged(conn, doubt.id)
-        elif _is_askable(first, doubt.product_a) and _is_askable(second, doubt.product_b):
-            return doubt
-    return None
+        await cur.execute(query, (list(skip),))
+        return await cur.fetchone()
 
 
 async def answer(
@@ -95,25 +92,34 @@ async def answer(
     *,
     actor: str,
     now: datetime,
-) -> None:
-    """Record the answer to a doubt (R-C15). It does not merge the products.
+) -> bool:
+    """Record the answer to an open doubt (R-C15). It does not merge the products.
+
+    Returns:
+        False when the doubt was already closed, by an answer or a merge; nothing is written or
+        audited then.
 
     Raises:
         LookupError: there is no such doubt.
     """
     cur = await conn.execute(
-        "UPDATE catalog_doubts SET state = %s, answered_by = %s, answered_at = %s WHERE id = %s",
+        "UPDATE catalog_doubts SET state = %s, answered_by = %s, answered_at = %s "
+        "WHERE id = %s AND state = 'open'",
         (state, actor, now, doubt_id),
     )
     if cur.rowcount == 0:
-        raise LookupError(f"no doubt {doubt_id}")
+        cur = await conn.execute("SELECT 1 FROM catalog_doubts WHERE id = %s", (doubt_id,))
+        if await cur.fetchone() is None:
+            raise LookupError(f"no doubt {doubt_id}")
+        return False
     subject = subject_of(_SUBJECT_KIND, doubt_id)
     await audit_change(conn, now, actor, "doubt_answered", subject, {"fields": {"state": state}})
+    return True
 
 
 async def count_open(conn: AsyncConnection[Any]) -> int:
-    """Return how many doubts are open (R-C15)."""
-    cur = await conn.execute("SELECT count(*) FROM catalog_doubts WHERE state = 'open'")
+    """Return how many doubts ``next_doubt`` can ask (R-C15)."""
+    cur = await conn.execute(sql.SQL("SELECT count(*) FROM catalog_doubts WHERE {}").format(_ASKABLE))
     row = await cur.fetchone()
     if row is None:
         raise RuntimeError("SELECT count(*) returned no row")
@@ -121,9 +127,18 @@ async def count_open(conn: AsyncConnection[Any]) -> int:
     return count
 
 
-def _is_askable(live: Product, product_id: int) -> bool:
-    """Tell whether ``product_id`` is its own live product and visible."""
-    return live.id == product_id and live.hidden_at is None
+async def _close_settled(conn: AsyncConnection[Any]) -> None:
+    """Close the open doubts whose two products now stand for the same one."""
+    cur = await conn.execute(
+        "SELECT d.id, d.product_a, d.product_b FROM catalog_doubts d "
+        "WHERE d.state = 'open' AND EXISTS (SELECT 1 FROM catalog_products p "
+        "WHERE p.id IN (d.product_a, d.product_b) AND p.merged_into IS NOT NULL)"
+    )
+    for doubt_id, product_a, product_b in await cur.fetchall():
+        first = await live_product(conn, product_a)
+        second = await live_product(conn, product_b)
+        if first is not None and second is not None and first.id == second.id:
+            await _close_as_merged(conn, doubt_id)
 
 
 async def _close_as_merged(conn: AsyncConnection[Any], doubt_id: int) -> None:

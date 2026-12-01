@@ -1,5 +1,6 @@
 """Find catalog records by part of a name, a legal name, a RUC or a product alias (R-C4)."""
 
+import unicodedata
 from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any, Final, Literal
@@ -7,17 +8,24 @@ from typing import Any, Final, Literal
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
-from invoicebot.modules.catalog.normalize import fold
-
 HitKind = Literal["supplier", "customer", "product", "category"]
 
 _MIN_LENGTH: Final = 2
+_MAX_WORDS: Final = 8
 PAGE_SIZE: Final = 9
 
+# catalog_fold folds both sides, so a query is never folded differently from the stored text; it
+# leaves LIKE's wildcards and escapes alone. Words that fold alike count once.
 # A record matches when no word is missing from all of its columns. A NULL column is read as '':
 # with NULL, "NOT (... OR NULL)" would let any word through.
 _SEARCH: Final = """
-WITH words AS (SELECT unnest(%(patterns)s::text[]) AS pattern),
+WITH words AS (
+    SELECT catalog_fold(typed.pattern) AS pattern
+    FROM unnest(%(patterns)s::text[]) WITH ORDINALITY AS typed(pattern, position)
+    GROUP BY 1
+    ORDER BY min(typed.position)
+    LIMIT %(max_words)s
+),
 hits AS (
     SELECT CASE s.kind WHEN 'supplier' THEN 1 ELSE 2 END AS rank, s.kind, s.id,
            s.short_name AS title, coalesce(s.legal_name, '') AS detail
@@ -84,15 +92,18 @@ async def search(
 ) -> list[Hit]:
     """Return one page of the records of ``kinds`` that hold every word of ``text`` (R-C4).
 
-    Accents and case do not count, and the words may be in any order and in different columns of
-    a record. Hidden and merged records never match. Ordered by kind (supplier, customer,
-    product, category), then title. A text under 2 characters finds nothing.
+    Case and the accents ``catalog_fold`` knows do not count, and the words may be in any order
+    and in different columns of a record. Only the first 8 different words are looked for. Hidden
+    and merged records never match. Ordered by kind (supplier, customer, product, category), then
+    title. A text under 2 characters finds nothing.
     """
-    folded = fold(text).strip()
-    if len(folded) < _MIN_LENGTH:
+    # NFC is not a fold: an accent typed as a separate combining mark becomes the one stored.
+    typed = unicodedata.normalize("NFC", text).strip()
+    if len(typed) < _MIN_LENGTH:
         return []
     params = {
-        "patterns": [_contains(word) for word in folded.split()],
+        "patterns": [_contains(word) for word in typed.split()],
+        "max_words": _MAX_WORDS,
         "kinds": list(kinds),
         "offset": offset,
         "limit": limit,

@@ -187,7 +187,7 @@ def upgrade() -> None:
             includes_igv boolean NOT NULL DEFAULT false,
             source text NOT NULL CHECK (source IN ('quotation', 'invoice', 'typed', 'first_load')),
             source_ref text,
-            corrects_id bigint REFERENCES catalog_prices (id),
+            corrects_id bigint,
             created_by text,
             created_at timestamptz NOT NULL DEFAULT now()
         )
@@ -196,6 +196,11 @@ def upgrade() -> None:
     op.execute(
         "CREATE INDEX IF NOT EXISTS catalog_prices_history "
         "ON catalog_prices (product_id, party_id, priced_on)"
+    )
+    # One correction per price at most.
+    op.execute(
+        "CREATE UNIQUE INDEX IF NOT EXISTS catalog_prices_corrects "
+        "ON catalog_prices (corrects_id) WHERE corrects_id IS NOT NULL"
     )
     op.execute(
         """
@@ -214,6 +219,35 @@ def upgrade() -> None:
         """
     )
     _guard_prices()
+    _check_corrections()
+
+
+def _check_corrections() -> None:
+    """Require a correction to point at a stored price, without a foreign key.
+
+    A foreign key check locks the row it points at, as the table's owner, and that lock needs the
+    UPDATE privilege _guard_prices revokes: an owner that is no superuser could correct nothing.
+    This check takes no lock, and a price it has seen stays, because no price is ever deleted.
+    """
+    op.execute(
+        """
+        CREATE OR REPLACE FUNCTION catalog_prices_corrected_exists() RETURNS trigger
+        LANGUAGE plpgsql AS
+        $$
+        BEGIN
+            IF NOT EXISTS (SELECT 1 FROM catalog_prices WHERE id = NEW.corrects_id) THEN
+                RAISE EXCEPTION 'there is no price to correct' USING ERRCODE = 'foreign_key_violation';
+            END IF;
+            RETURN NEW;
+        END
+        $$
+        """
+    )
+    op.execute(
+        "CREATE TRIGGER catalog_prices_corrects_stored BEFORE INSERT ON catalog_prices "
+        "FOR EACH ROW WHEN (NEW.corrects_id IS NOT NULL) "
+        "EXECUTE FUNCTION catalog_prices_corrected_exists()"
+    )
 
 
 def _guard_prices() -> None:
@@ -241,7 +275,9 @@ def _guard_prices() -> None:
 
 
 def downgrade() -> None:
-    """Drop the price guards, then every catalog table (children first) and catalog_fold."""
+    """Drop the price triggers, then every catalog table (children first) and catalog_fold."""
+    op.execute("DROP TRIGGER IF EXISTS catalog_prices_corrects_stored ON catalog_prices")
+    op.execute("DROP FUNCTION IF EXISTS catalog_prices_corrected_exists()")
     op.execute("DROP TRIGGER IF EXISTS catalog_prices_no_truncate ON catalog_prices")
     op.execute("DROP TRIGGER IF EXISTS catalog_prices_no_update_delete ON catalog_prices")
     op.execute("DROP FUNCTION IF EXISTS catalog_prices_append_only()")

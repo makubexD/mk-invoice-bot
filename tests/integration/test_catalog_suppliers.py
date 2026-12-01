@@ -18,6 +18,7 @@ from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.store import db_now
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.modules.catalog import parties, suppliers
 from invoicebot.modules.catalog.parties import NewSupplier, Party
@@ -129,6 +130,11 @@ async def _run_recheck(pool: Pool, port: FakeSunat) -> None:
     await task.run(context)
 
 
+async def _database_now(pool: Pool) -> datetime:
+    async with pool.connection() as conn:
+        return await db_now(conn)
+
+
 async def _lookup(pool: Pool, port: FakeSunat, text: str) -> suppliers.LookupOutcome:
     async with pool.connection() as conn:
         return await suppliers.lookup_supplier(conn, port, text)
@@ -232,14 +238,19 @@ async def test_recheck_verifies_the_supplier_sunat_now_answers_for(db_pool: Pool
     port = catalog_fake_sunat()
     port.clear(PADRON_RUC)
 
+    before = await _database_now(db_pool)
+
     await _run_recheck(db_pool, port)
 
+    after = await _database_now(db_pool)
     verified = await _stored(db_pool, pallets)
     assert verified.verification == "verified"
     assert verified.legal_name == "PALLETS EJEMPLO E.I.R.L."
     assert (verified.sunat_estado, verified.sunat_condicion) == ("ACTIVO", "HABIDO")
     assert verified.address is not None
-    assert verified.sunat_checked_at == NOW
+    # The task context's clock is fixed at NOW: the stored time is the database's.
+    assert verified.sunat_checked_at is not None
+    assert before <= verified.sunat_checked_at <= after
     assert await _stored(db_pool, other) == other
     async with db_pool.connection() as conn:
         cur = await conn.execute(

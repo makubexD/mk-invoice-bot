@@ -190,7 +190,7 @@ async def test_merge_products_same_or_merged_product_is_refused(conn: Conn, cate
 
 
 async def test_merge_products_closes_the_open_doubt_between_the_two(conn: Conn, category_id: int) -> None:
-    """R-C16: the open doubt between the merged pair is answered as merged; others stay open."""
+    """R-C16: the merged pair's doubt is answered as merged; another stays open, now of the kept one."""
     a = await _add(conn, category_id, "Uno")
     b = await _add(conn, category_id, "Dos")
     c = await _add(conn, category_id, "Tres")
@@ -208,7 +208,7 @@ async def test_merge_products_closes_the_open_doubt_between_the_two(conn: Conn, 
     )
     assert await cur.fetchall() == [
         (a.id, b.id, "merged", "ana", NOW),
-        (a.id, c.id, "open", None, None),
+        (b.id, c.id, "open", None, None),
     ]
 
 

@@ -75,7 +75,10 @@ def _words(value: object, name: str, source: str) -> list[str]:
 
 
 def fold(text: str) -> str:
-    """Return ``text`` without accents and case, for searching."""
+    """Return ``text`` without accents and case.
+
+    Search does not use it: it folds both sides in SQL, with ``catalog_fold``.
+    """
     return _strip_marks(text).casefold()
 
 

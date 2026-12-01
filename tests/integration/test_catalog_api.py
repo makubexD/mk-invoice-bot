@@ -1,6 +1,8 @@
 """Integration tests for the catalog's search and ``catalog.api``."""
 
-from collections.abc import AsyncIterator
+import unicodedata
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import count, islice
@@ -13,7 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import SEEDED_GROUPS, clear_catalog
 from invoicebot.channels.base import Button
-from invoicebot.modules.catalog import api, parties, products
+from invoicebot.modules.catalog import api, parties, prices, products
 from invoicebot.modules.catalog.api import CatalogDenied, Matching, PriceRequest, ProductRequest
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary, normalize
@@ -400,3 +402,88 @@ async def test_open_catalog_only_for_the_admin() -> None:
     """R-C20: only the admin gets the button that opens the catalog."""
     assert api.open_catalog({"admin"}) == Button(id="cat_open", title="Catálogo")
     assert api.open_catalog({"compras"}) is None
+
+
+async def test_price_calls_on_a_merged_product_use_the_live_one(conn: Conn, category_id: int) -> None:
+    """R-C16: a merged id reads and adds the kept product's prices, in its purchase unit."""
+    supplier_id = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")
+    kept = await _product(conn, category_id, "Galleta Menta", "caja")
+    merged = await _product(conn, category_id, "Galleta Fresa", "bolsa")
+    await products.merge_products(conn, kept, merged, actor="ana", now=NOW)
+    await api.add_price(conn, ADMIN, _price(kept, supplier_id, "10.00", 20), actor="ana", now=NOW)
+
+    lines = await api.latest_prices(conn, ADMIN, merged)
+    suppliers = await api.suppliers_for_product(conn, ADMIN, merged)
+    added = await api.add_price(conn, ADMIN, _price(merged, supplier_id, "11.00", 21), actor="ana", now=LATER)
+
+    assert [line.amount for line in lines] == [Decimal("10.00")]
+    assert [party.id for party in suppliers] == [supplier_id]
+    assert (added.product_id, added.unit) == (kept, "caja")
+
+
+@pytest.mark.parametrize("call", [api.latest_prices, api.suppliers_for_product])
+async def test_price_reads_of_a_missing_product_raise(
+    conn: Conn, call: Callable[[Conn, set[str], int], Awaitable[object]]
+) -> None:
+    """R-C16: there is no live product behind an unknown id."""
+    with pytest.raises(LookupError, match="no product 0"):
+        await call(conn, ADMIN, 0)
+
+
+@pytest.mark.parametrize("party", ["customer", "missing"])
+async def test_add_price_of_a_party_that_is_no_supplier_is_rejected(
+    conn: Conn, category_id: int, party: str
+) -> None:
+    """R-C18: only a supplier has prices, so a customer right never reaches the price history."""
+    product_id = await _product(conn, category_id, "Galleta Menta")
+    party_id = await _customer(conn, "Cliente Ejemplo") if party == "customer" else 0
+    before = await _row_counts(conn)
+
+    with pytest.raises(ValueError, match="is not a supplier"):
+        await api.add_price(conn, ADMIN, _price(product_id, party_id, "10.00", 20), actor="ana", now=LATER)
+
+    assert await prices.count_prices(conn, product_id) == 0
+    assert await _row_counts(conn) == before
+
+
+@pytest.mark.parametrize("name", ["Galleta Menta", "Aceite de oliva 1 L"])
+async def test_create_product_for_a_party_that_is_no_supplier_is_rejected(
+    conn: Conn, category_id: int, name: str
+) -> None:
+    """R-C18: an alias names only a supplier, for a known description and for a new one."""
+    await _product(conn, category_id, "Galleta Menta")
+    request = replace(_request(name, category_id), party_id=await _customer(conn, "Cliente Ejemplo"))
+    before = await _row_counts(conn)
+
+    with pytest.raises(ValueError, match="is not a supplier"):
+        await api.create_product(conn, ADMIN, request, matching=MATCHING, actor="ana", now=LATER)
+
+    assert await _row_counts(conn) == before
+
+
+@pytest.mark.parametrize("text", ["São", "SÃO paulo"])
+async def test_search_folds_the_query_as_it_folds_the_stored_text(
+    conn: Conn, category_id: int, text: str
+) -> None:
+    """R-C4: an accent the fold keeps is found when it is typed."""
+    supplier_id = await _supplier(conn, category_id, "20000000010", "São Paulo Foods")
+
+    assert await _found(conn, text) == [("supplier", supplier_id)]
+
+
+async def test_search_decomposed_accents_are_found(conn: Conn, category_id: int) -> None:
+    """R-C4: an accent typed as a separate combining mark finds the stored word."""
+    product_id = await _product(conn, category_id, "Panetón")
+
+    assert await _found(conn, unicodedata.normalize("NFD", "panetón")) == [("product", product_id)]
+
+
+async def test_search_uses_the_first_eight_different_words(conn: Conn, category_id: int) -> None:
+    """R-C4: repeated words take one place, and words after the eighth different one are ignored."""
+    words = ["alfa", "bravo", "charlie", "delta", "eco", "foxtrot", "golf", "hotel"]
+    all_eight = await _product(conn, category_id, " ".join(words))
+    await _product(conn, category_id, " ".join(words[:7]))
+
+    found = await _found(conn, " ".join(["alfa", "ALFA", *words, "zulu"]))
+
+    assert found == [("product", all_eight)]

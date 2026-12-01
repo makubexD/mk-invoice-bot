@@ -276,9 +276,10 @@ async def merge_products(
 ) -> None:
     """Merge ``other`` into ``kept`` (R-C16).
 
-    ``kept`` takes copies of ``other``'s aliases and the open doubt between the two is closed.
-    Prices stay on their rows (append-only, R-C17) and are read through ``family_ids``. The
-    writes rely on the caller's transaction.
+    ``kept`` takes copies of ``other``'s aliases, the open doubt between the two is closed and
+    ``other``'s remaining open doubts become doubts about ``kept`` (R-C15). Prices stay on their
+    rows (append-only, R-C17) and are read through ``family_ids``. The writes rely on the
+    caller's transaction.
 
     Raises:
         ValueError: both are the same product, or one is already merged into another.
@@ -300,6 +301,7 @@ async def merge_products(
         "WHERE state = 'open' AND product_a = %s AND product_b = %s",
         (actor, now, min(kept, other), max(kept, other)),
     )
+    await _move_open_doubts(conn, kept, other)
     # No product field changed on ``kept``, so the detail is the plan's {"other": id}.
     subject = subject_of(_SUBJECT_KIND, kept)
     await audit_change(conn, now, actor, "product_merged", subject, {"other": other})
@@ -365,6 +367,32 @@ async def _lock_unmerged(conn: AsyncConnection[Any], product_ids: Sequence[int])
             raise LookupError(f"no product {product_id}")
         if merged_into[product_id] is not None:
             raise ValueError(f"product {product_id} is already merged")
+
+
+async def _move_open_doubts(conn: AsyncConnection[Any], kept: int, other: int) -> None:
+    """Turn ``other``'s open doubts into doubts about ``kept``; the one between them is closed first.
+
+    A moved doubt keeps its id, so it keeps its age and stays skipped in a review that skipped
+    it. One whose new pair is already stored, whatever its state, is dropped: the stored one
+    stays. Not audited: the merge is.
+    """
+    params = {"kept": kept, "other": other}
+    # No new pair holds ``other``, so a row moved here never collides with another one moved here.
+    await conn.execute(
+        "WITH moved AS ("
+        "SELECT id, CASE WHEN product_a = %(other)s THEN product_b ELSE product_a END AS third "
+        "FROM catalog_doubts WHERE state = 'open' AND %(other)s IN (product_a, product_b)"
+        ") "
+        "UPDATE catalog_doubts d "
+        "SET product_a = LEAST(%(kept)s, m.third), product_b = GREATEST(%(kept)s, m.third) "
+        "FROM moved m WHERE d.id = m.id AND NOT EXISTS ("
+        "SELECT 1 FROM catalog_doubts s "
+        "WHERE s.product_a = LEAST(%(kept)s, m.third) AND s.product_b = GREATEST(%(kept)s, m.third))",
+        params,
+    )
+    await conn.execute(
+        "DELETE FROM catalog_doubts WHERE state = 'open' AND %(other)s IN (product_a, product_b)", params
+    )
 
 
 async def _insert_alias(conn: AsyncConnection[Any], product_id: int, alias: NewAlias, now: datetime) -> bool:

@@ -20,6 +20,10 @@ INSERT_PRICE = (
     "INSERT INTO catalog_prices (product_id, party_id, amount, priced_on, source) "
     "VALUES (%s, %s, 1.5, '2026-12-01', 'typed') RETURNING id"
 )
+INSERT_CORRECTION = (
+    "INSERT INTO catalog_prices (product_id, party_id, amount, priced_on, source, corrects_id) "
+    "VALUES (%s, %s, 2.5, '2026-12-01', 'typed', %s)"
+)
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -192,6 +196,39 @@ async def test_non_superuser_update_is_denied_by_grant(db_pool: Pool) -> None:
         await conn.rollback()
 
 
+async def test_non_superuser_owner_appends_a_correction_but_cannot_update(db_pool: Pool) -> None:
+    """R-C17: a non-superuser who owns the tables adds a correction and is denied an update (E-D026)."""
+    async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
+        product, party = await _product(conn), await _party(conn)
+        await conn.execute("CREATE ROLE catalog_owner_probe NOLOGIN NOSUPERUSER")
+        # Foreign key checks run as the owner of the table they read, so the probe owns them all.
+        for table in ("catalog_parties", "catalog_products", "catalog_prices"):
+            await conn.execute(f"ALTER TABLE {table} OWNER TO catalog_owner_probe")
+        await conn.execute("SET LOCAL ROLE catalog_owner_probe")
+        old = await _scalar(conn, INSERT_PRICE, (product, party))
+        await conn.execute(INSERT_CORRECTION, (product, party, old))
+        with pytest.raises(errors.InsufficientPrivilege, match="permission denied for table catalog_prices"):
+            await conn.execute("UPDATE catalog_prices SET amount = 1")
+
+
+async def test_second_correction_of_a_price_is_rejected(db_pool: Pool) -> None:
+    """R-C17: the database lets one row at most correct a price."""
+    async with db_pool.connection() as conn:
+        product, party = await _product(conn), await _party(conn)
+        old = await _scalar(conn, INSERT_PRICE, (product, party))
+        await conn.execute(INSERT_CORRECTION, (product, party, old))
+        with pytest.raises(errors.UniqueViolation):
+            await conn.execute(INSERT_CORRECTION, (product, party, old))
+
+
+async def test_correction_of_a_missing_price_is_rejected(db_pool: Pool) -> None:
+    """R-C17: a correction points at a stored price."""
+    async with db_pool.connection() as conn:
+        params = (await _product(conn), await _party(conn), 0)
+        with pytest.raises(errors.ForeignKeyViolation):
+            await conn.execute(INSERT_CORRECTION, params)
+
+
 async def test_seeded_groups_exist(db_pool: Pool) -> None:
     """R-C10: the two catalog groups of the mock-up are seeded."""
     async with db_pool.connection() as conn:
@@ -201,7 +238,7 @@ async def test_seeded_groups_exist(db_pool: Pool) -> None:
 
 
 async def test_catalog_fold_strips_accents_and_case(db_pool: Pool) -> None:
-    """R-C4: catalog_fold lowercases and drops accents like normalize.fold."""
+    """R-C4: catalog_fold lowercases and drops the Spanish accents it lists."""
     async with db_pool.connection() as conn:
         assert await _scalar(conn, "SELECT catalog_fold('Panetón ÑANDÚ')") == "paneton nandu"
 

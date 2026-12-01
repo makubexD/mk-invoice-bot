@@ -13,6 +13,7 @@ from typing import Any, Final, Literal
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.registry import ModuleTask, TaskContext
+from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.ruc import ruc_problem
@@ -177,8 +178,8 @@ async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
 
 async def _verify(ctx: TaskContext, supplier: Party, taxpayer: Taxpayer) -> None:
     """Save SUNAT's facts on the supplier and tell the owner, in one transaction (CA-009)."""
-    now = ctx.now()
     async with ctx.transaction() as conn:
+        now = await db_now(conn)
         await parties.update_party(
             conn,
             supplier.id,
