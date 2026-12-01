@@ -44,12 +44,12 @@ _CARD_ROWS: Final = (
 )
 
 
-@screen(_SCREEN)
+@screen(_SCREEN, "add_product")
 async def _new_product(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     await _ask_name(ctx, {})
 
 
-@screen("create")
+@screen("create", "add_product")
 async def _create_searched(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     """Start from "No tengo …": the searched text is offered as the name (CA-013)."""
     draft = None if ctx.focus is None else ctx.focus.state.get("draft")
@@ -65,7 +65,7 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await show(ctx, "CA-161", rows)
 
 
-@screen("prodsearched")
+@screen("prodsearched", "add_product")
 async def _take_searched(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     draft = _draft_at(ctx, "prod_name", "searched")
     if draft is None:
@@ -74,7 +74,7 @@ async def _take_searched(ctx: CatalogContext, msg: InboundMessage, _arg: str) ->
     await _match_name(ctx, msg, draft["searched"])
 
 
-@step("prod_name")
+@step("prod_name", "add_product")
 async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     name = " ".join(text.split())
     if not _NAME_MIN <= len(name) <= _NAME_MAX:
@@ -118,7 +118,7 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
     await show(ctx, "CA-163", rows, record=_heading(draft))
 
 
-@screen("prodcat")
+@screen("prodcat", "add_product")
 async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft_at(ctx, "prod_category", "name")
     if draft is None or ctx.focus is None:
@@ -138,7 +138,7 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     await _ask_purchase_unit(ctx, {**draft, "category_id": chosen.id})
 
 
-@step("prod_category")
+@step("prod_category", "add_product")
 async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _category_press(ctx, msg, "")
 
@@ -149,7 +149,7 @@ async def _ask_purchase_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None
     await show(ctx, "CA-164", rows, record=_heading(draft))
 
 
-@screen("prodbuy")
+@screen("prodbuy", "add_product")
 async def _purchase_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft_at(ctx, "prod_buy", "category_id")
     if draft is None:
@@ -161,7 +161,7 @@ async def _purchase_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     await _ask_export_unit(ctx, {**draft, "purchase_unit": arg})
 
 
-@step("prod_buy")
+@step("prod_buy", "add_product")
 async def _typed_on_purchase(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _purchase_press(ctx, msg, "")
 
@@ -176,7 +176,7 @@ async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await show(ctx, "CA-165", rows, record=_heading(draft))
 
 
-@screen("prodexport")
+@screen("prodexport", "add_product")
 async def _export_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft_at(ctx, "prod_export", "purchase_unit")
     if draft is None:
@@ -192,12 +192,12 @@ async def _export_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
         await _ask_export_unit(ctx, draft)
 
 
-@step("prod_export")
+@step("prod_export", "add_product")
 async def _typed_on_export(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _export_press(ctx, msg, "")
 
 
-@step("prod_export_typed")
+@step("prod_export_typed", "add_product")
 async def _typed_export_unit(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     draft = _draft(ctx, "purchase_unit")
     if draft is None:
@@ -227,7 +227,7 @@ async def _ask_factor(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await show(ctx, "CA-167", record=_heading(draft), how_many=how_many, export_unit=draft["export_unit"])
 
 
-@step("prod_factor")
+@step("prod_factor", "add_product")
 async def _typed_factor(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     draft = _draft(ctx, "export_unit")
     if draft is None:
@@ -290,7 +290,7 @@ async def _save(ctx: CatalogContext, msg: InboundMessage, draft: dict[str, Any],
         await show(ctx, "CA-169", home, record=product.name, other=other)
 
 
-@screen("product")
+@screen("product", "view_products")
 async def _product_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _standing_for(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -299,7 +299,7 @@ async def _product_card(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     await _show_card(ctx, product)
 
 
-@step("prod_card")
+@step("prod_card", "view_products")
 async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _product_card(ctx, msg, str(_record(ctx)))
 
@@ -363,7 +363,7 @@ async def _price_lines(ctx: CatalogContext, product_id: int) -> str:
     return "\n".join(lines)
 
 
-@screen("prodrename")
+@screen("prodrename", "edit_product")
 async def _rename(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -377,7 +377,7 @@ async def _ask_new_name(ctx: CatalogContext, product: products.Product) -> None:
     await show(ctx, "CA-171", record=product.name)
 
 
-@step("prod_rename")
+@step("prod_rename", "edit_product")
 async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     product = await _editable(ctx, _record(ctx))
     if product is None:
@@ -387,14 +387,13 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
     if not _NAME_MIN <= len(name) <= _NAME_MAX:
         await _ask_new_name(ctx, product)
         return
-    require(ctx.areas, "edit_product")
     key = normalize(name, ctx.catalog.dictionary).key
     await products.rename_product(ctx.conn, product.id, name, key, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-172", record=name, name=name)
     await ctx.open("product", msg, str(product.id))
 
 
-@screen("produnits")
+@screen("produnits", "edit_product")
 async def _edit_units(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -403,7 +402,7 @@ async def _edit_units(ctx: CatalogContext, msg: InboundMessage, arg: str) -> Non
     await _ask_purchase_unit(ctx, _edit_draft(product))
 
 
-@screen("prodcategory")
+@screen("prodcategory", "edit_product")
 async def _edit_category(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -425,7 +424,7 @@ async def _update(ctx: CatalogContext, msg: InboundMessage, product_id: int, fie
     await ctx.open("product", msg, str(product_id))
 
 
-@screen("prodmerge")
+@screen("prodmerge", "merge")
 async def _merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -435,7 +434,7 @@ async def _merge(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await show(ctx, "CA-173", record=product.name)
 
 
-@step("prod_merge_search")
+@step("prod_merge_search", "merge")
 async def _typed_merge_search(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     product = await _editable(ctx, _record(ctx))
     if product is None:
@@ -447,7 +446,7 @@ async def _typed_merge_search(ctx: CatalogContext, msg: InboundMessage, text: st
     await _show_matches(ctx, product, text, page=0)
 
 
-@screen("prodfound")
+@screen("prodfound", "merge")
 async def _more_matches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _editable(ctx, _record(ctx))
     text = _searched_for(ctx)
@@ -480,7 +479,7 @@ async def _show_matches(ctx: CatalogContext, product: products.Product, text: st
     await show(ctx, "CA-174", [*rows, to_card], record=product.name, lines=lines)
 
 
-@screen("prodother")
+@screen("prodother", "merge")
 async def _picked_other(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     kept = await _editable(ctx, _record(ctx))
     other = await _editable(ctx, int(arg) if arg.isdecimal() else None)
@@ -501,7 +500,7 @@ async def _ask_to_merge(ctx: CatalogContext, kept: products.Product, other: prod
     await show(ctx, "CA-015", rows, record=kept.name, kept=kept.name, prices=count)
 
 
-@step("prod_merge_confirm")
+@step("prod_merge_confirm", "merge")
 async def _typed_on_confirm(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     kept = await _editable(ctx, _record(ctx))
     other = await _editable(ctx, _confirming(ctx))
@@ -511,7 +510,7 @@ async def _typed_on_confirm(ctx: CatalogContext, msg: InboundMessage, _text: str
     await _ask_to_merge(ctx, kept, other)
 
 
-@screen("produnite")
+@screen("produnite", "merge")
 async def _unite(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     kept = await _editable(ctx, _record(ctx))
     other_id = _confirming(ctx)
@@ -520,7 +519,6 @@ async def _unite(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     if kept is None or other is None or arg != str(other_id):
         await ctx.open("products", msg)
         return
-    require(ctx.areas, "merge")
     await products.merge_products(ctx.conn, kept.id, other.id, actor=ctx.person, now=ctx.now)
     await show(ctx, "CA-021", record=kept.name, kept=kept.name)
     await ctx.open("product", msg, str(kept.id))

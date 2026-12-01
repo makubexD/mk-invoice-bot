@@ -59,6 +59,26 @@ EXPECTED = [
     *_each("view_suppliers", screen="suppliers", step="suppliers"),
     *_each("view_customers", screen="customers", step="customers"),
     *_each("view_products", screen="products", step="products"),
+    # screens_products
+    *_each("view_products", screen="product", step="prod_card"),
+    *_each("edit_product", screen="prodrename produnits prodcategory", step="prod_rename"),
+    *_each(
+        "merge",
+        screen="prodmerge prodfound prodother produnite",
+        step="prod_merge_search prod_merge_confirm",
+    ),
+    *_each(
+        "add_product",
+        screen="newproduct create prodsearched prodcat prodbuy prodexport",
+        step="prod_name prod_category prod_buy prod_export prod_export_typed prod_factor",
+    ),
+    # screens_prices
+    *_each("view_prices", screen="prices", step="price_list"),
+    *_each(
+        "add_price",
+        screen="pricenew pricesearch pricesup pricefix pricefixpage pricerow",
+        step="price_supplier price_supplier_search price_amount price_fix_pick price_fix_amount",
+    ),
 ]
 
 
@@ -94,3 +114,9 @@ def test_only_the_admin_edits_a_bank_account() -> None:
     assert allowed(frozenset({"compras"}), "edit_supplier")
     assert not allowed(frozenset({"compras"}), "edit_bank")
     assert allowed(frozenset({"admin"}), "edit_bank")
+
+
+def test_ventas_may_add_a_product_but_not_rename_it() -> None:
+    """R-C18: ``prodbuy`` asks for a right ``ventas`` holds, ``prodrename`` for one it does not."""
+    assert allowed(frozenset({"ventas"}), handler.NEEDS[("screen", "prodbuy")])
+    assert not allowed(frozenset({"ventas"}), handler.NEEDS[("screen", "prodrename")])

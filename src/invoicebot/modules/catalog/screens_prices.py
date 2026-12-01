@@ -57,7 +57,7 @@ def parse_amount(text: str) -> Decimal | None:
     return amount if amount > 0 else None
 
 
-@screen(_SCREEN)
+@screen(_SCREEN, "view_prices")
 async def _price_history(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _product(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -66,7 +66,7 @@ async def _price_history(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     await _show_history(ctx, product)
 
 
-@step("price_list")
+@step("price_list", "view_prices")
 async def _typed_on_history(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _price_history(ctx, msg, str(_record(ctx)))
 
@@ -133,7 +133,7 @@ def _history_line(
     return texts_es.PIECES["history_price"].format(amount=amount, month=when, source=source)
 
 
-@screen("pricenew")
+@screen("pricenew", "add_price")
 async def _new_price(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     """Offer the suppliers who have priced the product, newest price first."""
     product = await _product(ctx, int(arg) if arg.isdecimal() else None)
@@ -169,7 +169,7 @@ async def _show_suppliers(
     await show(ctx, "CA-182", [*rows, *extra, to_prices], record=_heading(product), lines=lines)
 
 
-@screen("pricesearch")
+@screen("pricesearch", "add_price")
 async def _other_supplier(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
     product = await _product(ctx, _record(ctx))
     if product is None:
@@ -183,8 +183,8 @@ async def _ask_which_supplier(ctx: CatalogContext, product: products.Product) ->
     await show(ctx, "CA-183", record=_heading(product))
 
 
-@step("price_supplier")
-@step("price_supplier_search")
+@step("price_supplier", "add_price")
+@step("price_supplier_search", "add_price")
 async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     product = await _product(ctx, _record(ctx))
     if product is None:
@@ -202,7 +202,7 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
     await _show_suppliers(ctx, product, [(hit.id, hit.title) for hit in hits], [])
 
 
-@screen("pricesup")
+@screen("pricesup", "add_price")
 async def _picked_supplier(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     asked_for, _, number = arg.partition("_")
     product = await _product(ctx, _record(ctx))
@@ -226,7 +226,7 @@ async def _ask_amount(ctx: CatalogContext, product: products.Product, supplier: 
     )
 
 
-@step("price_amount")
+@step("price_amount", "add_price")
 async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     product = await _product(ctx, _record(ctx))
     supplier = await supplier_of(ctx, _drafted(ctx, "supplier"))
@@ -255,7 +255,7 @@ async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
     await _show_history(ctx, product)
 
 
-@screen("pricefix")
+@screen("pricefix", "add_price")
 async def _fix(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _product(ctx, int(arg) if arg.isdecimal() else None)
     if product is None:
@@ -264,7 +264,7 @@ async def _fix(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     await _pick_price(ctx, product, page=0)
 
 
-@screen("pricefixpage")
+@screen("pricefixpage", "add_price")
 async def _more_to_fix(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _product(ctx, _record(ctx))
     number = arg.rpartition("_")[2]
@@ -309,12 +309,12 @@ async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: i
     await show(ctx, "CA-186", rows, record=_heading(product), lines=lines)
 
 
-@step("price_fix_pick")
+@step("price_fix_pick", "add_price")
 async def _typed_on_pick(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
     await _more_to_fix(ctx, msg, str(0 if ctx.focus is None else ctx.focus.state["page"]))
 
 
-@screen("pricerow")
+@screen("pricerow", "add_price")
 async def _picked_price(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     product = await _product(ctx, _record(ctx))
     price = None if product is None else await _correctable(ctx, product, arg)
@@ -336,7 +336,7 @@ async def _ask_correct_amount(ctx: CatalogContext, product: products.Product, pr
     )
 
 
-@step("price_fix_amount")
+@step("price_fix_amount", "add_price")
 async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     product = await _product(ctx, _record(ctx))
     if product is None:
