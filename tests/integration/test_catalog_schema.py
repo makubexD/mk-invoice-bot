@@ -254,7 +254,7 @@ async def test_clear_catalog_empties_prices(db_pool: Pool) -> None:
 
 
 async def test_clear_catalog_keeps_the_expenses_group_and_its_categories(db_pool: Pool) -> None:
-    """R-C17: clear_catalog leaves Gastos operativos and its six seeded categories in place."""
+    """R-C11: clear_catalog leaves Gastos operativos and its six seeded categories in place."""
     async with db_pool.connection() as conn:
         await clear_catalog(conn)
         cur = await conn.execute(
@@ -267,7 +267,7 @@ async def test_clear_catalog_keeps_the_expenses_group_and_its_categories(db_pool
 
 
 async def test_clear_catalog_drops_extra_categories_and_keeps_the_seeded_groups(db_pool: Pool) -> None:
-    """R-C17: an extra category in the expenses group or in a catalog group is gone after clear_catalog."""
+    """R-C11: an extra category in the expenses group or in a catalog group is gone after clear_catalog."""
     async with db_pool.connection() as conn:
         expenses_group = await _scalar(
             conn, "SELECT id FROM catalog_groups WHERE name = %s", (EXPENSES_GROUP,)

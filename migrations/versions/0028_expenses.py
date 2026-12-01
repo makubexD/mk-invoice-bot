@@ -45,7 +45,7 @@ _DELETE_VENDORS = (
     "WHERE party_id IN (SELECT id FROM catalog_parties WHERE kind = 'vendor')",
     "DELETE FROM catalog_parties WHERE kind = 'vendor'",
 )
-# A product left in a seeded category fails the first DELETE, loudly.
+# A product, or a party link, left in a seeded category fails the first DELETE, loudly.
 _DELETE_SEED = (
     "DELETE FROM catalog_categories "
     "WHERE group_id IN (SELECT id FROM catalog_groups WHERE name = 'Gastos operativos')",
@@ -111,7 +111,7 @@ def _create_tables() -> None:
             invoice_kind text CHECK (invoice_kind IN ('factura', 'boleta')),
             invoice_doc text,
             invoice_total numeric(12, 2),
-            invoice_currency text,
+            invoice_currency text CHECK (invoice_currency IN {_CURRENCIES}),
             invoice_file_id text,
             state text NOT NULL DEFAULT 'open' CHECK (state IN ('open', 'cancelled')),
             cancelled_at timestamptz,
