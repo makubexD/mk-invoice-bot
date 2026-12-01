@@ -12,6 +12,7 @@ A flow with no fetchers and no required documents goes straight to ``DELIVERING`
 from __future__ import annotations
 
 import asyncio
+import contextlib
 import logging
 import shutil
 import time
@@ -899,7 +900,9 @@ def _with_required_docs(result: FetchResult, required_docs: Sequence[str]) -> Fe
     if not set(required_docs) - {fetched.kind for fetched in result.files}:
         return result
     for fetched in result.files:
-        fetched.path.unlink(missing_ok=True)
+        # the run folder's cleanup removes it; a raise here would retry and pay again (R-S5)
+        with contextlib.suppress(OSError):
+            fetched.path.unlink(missing_ok=True)
     return FetchResult(FetchReason.MISSING_DOCS, (), result.portal_key)
 
 

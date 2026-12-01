@@ -9,6 +9,7 @@ import tracemalloc
 import zipfile
 from collections.abc import AsyncIterator, Sequence
 from contextlib import asynccontextmanager
+from datetime import datetime
 from pathlib import Path
 from typing import Any
 
@@ -19,8 +20,9 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot import padron
-from invoicebot.padron import ImportResult, import_padron
-from invoicebot.store.padron import PadronRow, lookup
+from invoicebot.padron import ImportResult, PadronShrankError, import_padron
+from invoicebot.store import kv
+from invoicebot.store.padron import RUC_LOADED_KEY, PadronRow, entry, lookup
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -83,6 +85,7 @@ async def empty_padron(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> As
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM padron")
         await conn.execute("DROP TABLE IF EXISTS padron_staging")
+        await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
     yield
 
 
@@ -174,6 +177,48 @@ async def test_import_writes_rows_and_lookup_finds_one(
         estado="ACTIVO",
         condicion="HABIDO",
     )
+
+
+async def test_import_keeps_the_address_and_stamps_the_load_time(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """R-S16: an imported line keeps its address columns and the load time is stored."""
+    zip_path = _write_zip(
+        tmp_path / "padron.zip",
+        [f"{OLD_RUC}|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"],
+    )
+
+    await _import(zip_path, db_pool)
+
+    async with db_pool.connection() as conn:
+        found = await entry(conn, OLD_RUC)
+        stamp = await kv.get(conn, RUC_LOADED_KEY)
+    assert found is not None
+    assert found.address.nombre_via == "EJEMPLO"
+    assert stamp is not None
+    assert datetime.fromisoformat(stamp).utcoffset() is not None  # the library refuses a naive time
+
+
+async def test_refused_import_leaves_the_load_time(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """R-S16: a shrunk import is refused and the stored load time stays as it was."""
+    first = _write_zip(
+        tmp_path / "first.zip", [f"{OLD_RUC}|EMPRESA|ACTIVO|HABIDO", f"{NEW_RUC}|OTRA|ACTIVO|HABIDO"]
+    )
+    empty = _write_zip(tmp_path / "empty.zip", [])
+    await _import(first, db_pool)
+    async with db_pool.connection() as conn:
+        before = await kv.get(conn, RUC_LOADED_KEY)
+
+    with pytest.raises(PadronShrankError):
+        await _import(empty, db_pool)
+
+    async with db_pool.connection() as conn:
+        assert await kv.get(conn, RUC_LOADED_KEY) == before
+    assert before is not None
 
 
 async def test_second_import_replaces_the_first(

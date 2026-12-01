@@ -2,8 +2,8 @@
 
 The padrón ZIP holds one ``|``-separated text file in ISO-8859-1 with a header
 row. Its first four columns are RUC, razón social, estado and condición; the
-address columns after them are ignored. ``import_padron`` streams those lines
-into a staging table and swaps it in without holding them in memory.
+eleven address columns after them are kept (R-S16). ``import_padron`` streams
+those lines into a staging table and swaps it in without holding them in memory.
 """
 
 from __future__ import annotations
@@ -21,9 +21,15 @@ from typing import Any, TextIO
 from psycopg import AsyncConnection
 
 from invoicebot.channels.media_limits import check_zip
+from invoicebot.store import kv
+from invoicebot.store.padron import ADDRESS_COLUMNS, RUC_LOADED_KEY
 
 _ENCODING = "iso-8859-1"
 _COLUMN_COUNT = 4
+_ADDRESS_COUNT = len(ADDRESS_COLUMNS)
+_FIELD_COUNT = _COLUMN_COUNT + _ADDRESS_COUNT
+#: SUNAT writes ``-`` for an address part it has none of.
+_NO_VALUE = "-"
 _TEXT_SUFFIX = ".txt"
 #: SUNAT ships one text member compressed at about 4:1; the caps mirror the media limits.
 _MAX_ZIP_ENTRIES = 20
@@ -34,6 +40,9 @@ _COPY_BATCH_ROWS = 10_000
 #: A new padrón smaller than this share of the current one is refused, so a truncated or
 #: header-only file never empties the RUC lookup (R-2.5).
 MIN_KEPT_SHARE = 0.5
+_COPY_SQL = (
+    f"COPY padron_staging (ruc, razon_social, estado, condicion, {', '.join(ADDRESS_COLUMNS)}) FROM STDIN"
+)
 
 
 class PadronShrankError(ValueError):
@@ -55,22 +64,30 @@ class ImportResult:
     skipped: int
 
 
-def parse_line(line: str) -> tuple[str, str, str, str] | None:
-    """Return the RUC, razón social, estado and condición of ``line`` (R-2.5).
+def parse_line(line: str) -> tuple[str, ...] | None:
+    """Return the RUC, razón social, estado, condición and eleven address values of ``line`` (R-2.5, R-S16).
 
+    The line ending is stripped, then the line is split on ``|``, each field
+    stripped and the one empty field a trailing ``|`` leaves dropped. With exactly
+    15 fields the address values are the last eleven, ``-`` read as empty; any
+    other count (a value holding a literal backslash-pipe gives one more) leaves them empty.
     Returns ``None`` when the line has fewer than four columns or its first
     column is not an 11-digit RUC.
     """
-    columns = line.split("|")
+    columns = [column.strip() for column in line.rstrip("\r\n").split("|")]
+    if columns[-1] == "":
+        columns.pop()
     if len(columns) < _COLUMN_COUNT:
         return None
-    ruc, razon_social, estado, condicion = (column.strip() for column in columns[:_COLUMN_COUNT])
-    if _RUC_PATTERN.fullmatch(ruc) is None:
+    head = tuple(columns[:_COLUMN_COUNT])
+    if _RUC_PATTERN.fullmatch(head[0]) is None:
         return None
-    return ruc, razon_social, estado, condicion
+    if len(columns) != _FIELD_COUNT:
+        return (*head, *[""] * _ADDRESS_COUNT)
+    return (*head, *("" if value == _NO_VALUE else value for value in columns[_COLUMN_COUNT:]))
 
 
-def rows(lines: Iterable[str], skipped: Skipped) -> Iterator[tuple[str, str, str, str]]:
+def rows(lines: Iterable[str], skipped: Skipped) -> Iterator[tuple[str, ...]]:
     """Yield the padrón rows of ``lines`` and count the malformed ones (R-2.5).
 
     The first line is the header. A line ``parse_line`` rejects increments
@@ -129,22 +146,23 @@ async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResu
     await conn.execute("CREATE TABLE padron_staging (LIKE padron INCLUDING ALL)")
     with open_member(zip_path) as lines:
         for batch in itertools.batched(rows(lines, skipped), _COPY_BATCH_ROWS):
-            async with conn.cursor().copy(
-                "COPY padron_staging (ruc, razon_social, estado, condicion) FROM STDIN"
-            ) as copy:
-                for ruc, razon_social, estado, condicion in batch:
-                    await copy.write_row((int(ruc), razon_social, estado, condicion))
+            async with conn.cursor().copy(_COPY_SQL) as copy:
+                for ruc, *others in batch:
+                    await copy.write_row((int(ruc), *others))
                     imported += 1
     await _refuse_if_shrunk(conn, imported)
     return ImportResult(rows=imported, skipped=skipped.count)
 
 
 async def swap_staging(conn: AsyncConnection[Any]) -> None:
-    """Replace ``padron`` with ``padron_staging`` in one transaction (R-2.5)."""
+    """Replace ``padron`` with ``padron_staging`` and stamp the load time, in one transaction (R-S16)."""
     async with conn.transaction():
         await conn.execute("DROP TABLE padron")
         await conn.execute("ALTER TABLE padron_staging RENAME TO padron")
         await conn.execute("ALTER INDEX padron_staging_pkey RENAME TO padron_pkey")
+        cur = await conn.execute("SELECT now()")
+        [(loaded,)] = await cur.fetchall()
+        await kv.put(conn, RUC_LOADED_KEY, loaded.isoformat(), ttl=None)
 
 
 async def _refuse_if_shrunk(conn: AsyncConnection[Any], imported: int) -> None:

@@ -8,9 +8,12 @@ commits: the caller owns the transaction.
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
+
+from invoicebot.store import kv
 
 #: An 11-digit RUC, ASCII digits only; valid RUCs never start with 0.
 _RUC_PATTERN = re.compile(r"[0-9]{11}")
@@ -24,6 +27,30 @@ LOOKUP_SQL = """
     FROM padron
     WHERE ruc = %s
 """
+
+#: The address columns of the SUNAT RUC file, in its order (R-S16).
+ADDRESS_COLUMNS: tuple[str, ...] = (
+    "ubigeo",
+    "tipo_via",
+    "nombre_via",
+    "codigo_zona",
+    "tipo_zona",
+    "numero",
+    "interior",
+    "lote",
+    "departamento",
+    "manzana",
+    "kilometro",
+)
+
+#: The ``kv`` key holding when the RUC file was last loaded, as ISO text (R-S16).
+RUC_LOADED_KEY = "padron.ruc_loaded_at"
+
+#: One RUC's row with its address columns (R-S16).
+ENTRY_SQL = (
+    f"SELECT ruc, razon_social, estado, condicion, {', '.join(ADDRESS_COLUMNS)} "  # noqa: S608  # nosec B608  # only module-constant column names are interpolated
+    "FROM padron WHERE ruc = %s"
+)
 
 #: The razón social of every listed RUC the padrón carries, in one query (D216).
 NAMES_SQL = """
@@ -61,6 +88,63 @@ async def lookup(conn: AsyncConnection[Any], ruc: str) -> PadronRow | None:
         estado=str(row[2]),
         condicion=str(row[3]),
     )
+
+
+@dataclass(frozen=True)
+class PadronAddress:
+    """The address columns of one padrón row, empty text when SUNAT gave none (R-S16)."""
+
+    ubigeo: str
+    tipo_via: str
+    nombre_via: str
+    codigo_zona: str
+    tipo_zona: str
+    numero: str
+    interior: str
+    lote: str
+    departamento: str
+    manzana: str
+    kilometro: str
+
+
+@dataclass(frozen=True)
+class PadronEntry:
+    """One RUC's padrón row with its address (R-S16)."""
+
+    row: PadronRow
+    address: PadronAddress
+
+
+async def entry(conn: AsyncConnection[Any], ruc: str) -> PadronEntry | None:
+    """Return the padrón row and address for ``ruc``, or None when the padrón has no such RUC (R-S16).
+
+    A value that is not 11 ASCII digits is not a RUC, so it returns None without a
+    query. Does not commit.
+    """
+    if _RUC_PATTERN.fullmatch(ruc) is None:
+        return None
+    cur = await conn.execute(ENTRY_SQL, (int(ruc),))
+    found = await cur.fetchone()
+    if found is None:
+        return None
+    return PadronEntry(
+        row=PadronRow(
+            ruc=str(found[0]),
+            razon_social=str(found[1]),
+            estado=str(found[2]),
+            condicion=str(found[3]),
+        ),
+        address=PadronAddress(*(str(value) for value in found[4:])),
+    )
+
+
+async def loaded_at(conn: AsyncConnection[Any]) -> datetime | None:
+    """Return when the RUC file was last loaded, or None when it never was (R-S16).
+
+    Does not commit.
+    """
+    text = await kv.get(conn, RUC_LOADED_KEY)
+    return None if text is None else datetime.fromisoformat(text)
 
 
 async def names(conn: AsyncConnection[Any], rucs: Sequence[str]) -> dict[str, str]:

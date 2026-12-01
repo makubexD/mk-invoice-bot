@@ -7,10 +7,11 @@ import pytest
 
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
-from invoicebot.secrets import SecretStore
+from invoicebot.secrets import SecretMissing, SecretStore
 from invoicebot.store.db import Pool
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.factory import SunatConfigError, build_port
+from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.mk_adapter import MkSunatPort
 from invoicebot.sunat.port import SunatNotFound
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -26,9 +27,9 @@ def _config(port: str, fake_data: Path | None) -> Config:
     return cfg.model_copy(update={"sunat": sunat})
 
 
-def _build(cfg: Config) -> Any:
+def _build(cfg: Config, secrets: dict[str, str] | None = None) -> Any:
     """Build the port with a dummy pool: these tests never reach a credit write."""
-    return build_port(cfg, SecretStore({}), cast(Pool, object()))
+    return build_port(cfg, SecretStore(secrets or {}), cast(Pool, object()))
 
 
 async def test_fake_port_answers_from_its_data_file() -> None:
@@ -47,7 +48,15 @@ async def test_fake_port_without_data_knows_no_taxpayer() -> None:
         await port.lookup_ruc(RUC)
 
 
-def test_mk_sunat_port_is_refused_until_the_adapter_exists() -> None:
-    """R-S4: ``port: mk_sunat`` raises SunatConfigError in this build."""
-    with pytest.raises(SunatConfigError, match="mk_sunat"):
+def test_mk_sunat_port_builds_the_adapter() -> None:
+    """R-S4: ``port: mk_sunat`` with its secret builds a recording port over MkSunatPort."""
+    port = _build(_config("mk_sunat", None), {"perunio_api_key": "test-key"})
+
+    assert isinstance(port, RecordingPort)
+    assert isinstance(port._inner, MkSunatPort)
+
+
+def test_mk_sunat_port_without_its_secret_fails_at_startup() -> None:
+    """R-S4: ``port: mk_sunat`` without perunio_api_key raises SecretMissing."""
+    with pytest.raises(SecretMissing):
         _build(_config("mk_sunat", None))

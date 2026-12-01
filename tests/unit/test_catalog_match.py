@@ -203,7 +203,10 @@ def test_size_and_pack_come_from_the_best_scoring_alias() -> None:
             ("Aceite Primor 1 L x13", "Aceite Primor 2 L x12"),
             _doubt_only(DoubtCandidate(4, 0.9524, "pack")),
         ),
-        (("Aceite Primor 1 L x13", "Aceite Primer 1 L x12"), Match("alias", 4, 0.9524, ())),
+        (
+            ("Aceite Primor 1 L x13", "Aceite Primer 1 L x12"),
+            _doubt_only(DoubtCandidate(4, 0.9524, "similar")),
+        ),
     ],
 )
 def test_equally_scored_aliases_give_one_answer_in_any_order(
@@ -214,3 +217,58 @@ def test_equally_scored_aliases_give_one_answer_in_any_order(
 
     assert _match("Aceite Primor 1 L x12", candidates) == expected
     assert _match("Aceite Primor 1 L x12", candidates[::-1]) == expected
+
+
+def test_oil_and_water_are_never_an_alias() -> None:
+    """R-C14 E-D058: each key has a word the other lacks (Aceite, Agua), so a high score is only a doubt."""
+    candidates = (_candidate(1, "Atún Florida Filete Grande en Aceite 170 g x48"),)
+
+    assert _match("Atún Florida Filete Grande en Agua 170 g x48", candidates) == _doubt_only(
+        DoubtCandidate(1, 0.9111, "similar")
+    )
+    assert _match("Agua Primor 1 L x12") == _doubt_only(DoubtCandidate(4, 0.8, "similar"))
+
+
+def test_another_flavor_is_never_an_alias() -> None:
+    """R-C14 E-D058: a different flavor word on each side is a doubt, not an alias."""
+    assert _match("Galleta Casino Maní 43 g x6") == _doubt_only(DoubtCandidate(3, 0.9091, "similar"))
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        ("Kola Inglés 2.25 L x6", Match("alias", 2, 0.9767, ())),
+        ("Galleta Casino Mentas 43 g x6", Match("alias", 3, 0.9825, ())),
+    ],
+)
+def test_a_misspelt_or_plural_word_is_still_an_alias(raw: str, expected: Match) -> None:
+    """R-C14 E-D058: a close word on the other side (>= word_threshold) does not block an alias."""
+    assert _match(raw) == expected
+
+
+def test_a_misspelt_brand_below_the_word_threshold_is_a_doubt() -> None:
+    """R-C14 E-D058: PRIMER is 0.83 from PRIMOR: it blocks the alias until word_threshold is lower."""
+    assert _match("Aceite Primer 1 L x12") == _doubt_only(DoubtCandidate(4, 0.9524, "similar"))
+    assert _match("Aceite Primer 1 L x12", settings=CatalogSettings(word_threshold=0.8)) == Match(
+        "alias", 4, 0.9524, ()
+    )
+
+
+def test_own_words_below_a_raised_doubt_band_give_no_doubt() -> None:
+    """R-C14 E-D058: a blocked alias below doubt_threshold is no doubt either."""
+    settings = CatalogSettings(alias_threshold=0.97, doubt_threshold=0.95)
+
+    assert _match("Galleta Casino Maní 43 g x6", settings=settings) == Match("new", None, 0.9091, ())
+
+
+def test_one_alias_with_own_words_blocks_the_product() -> None:
+    """R-C14 E-D058: a far alias blocks the product even when another alias is a close match (fails safe)."""
+    candidates = (
+        _candidate(2, "Kola Inglesa 2.25 L · caja x6"),
+        _candidate(2, "Kola Rubia 2.25 L · caja x6"),
+    )
+
+    result = _match("Kola Inglés 2.25 L x6", candidates)
+
+    assert result.kind == "new"
+    assert [doubt.product_id for doubt in result.doubts] == [2]

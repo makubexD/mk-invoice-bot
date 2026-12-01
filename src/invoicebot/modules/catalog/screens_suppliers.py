@@ -23,6 +23,7 @@ from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
     Invalid,
+    NotInPadron,
     SupplierFacts,
     Unknown,
     flagged,
@@ -126,10 +127,18 @@ async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
             await _ask_name(ctx, draft)
         else:
             await _warn(ctx, draft)
+    elif isinstance(outcome, NotInPadron):
+        await _await_unverified_name(ctx, text)
+        await show(ctx, "CA-241", ruc=_digits(text))
     else:
-        draft = {"ruc": _digits(text), "source": None}
-        await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
+        await _await_unverified_name(ctx, text)
         await show(ctx, "CA-007")
+
+
+async def _await_unverified_name(ctx: CatalogContext, text: str) -> None:
+    """Wait for the short name of a supplier SUNAT could not confirm; it is saved unverified (R-C6)."""
+    draft = {"ruc": _digits(text), "source": None}
+    await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
 
 
 async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: parties.Party) -> None:
