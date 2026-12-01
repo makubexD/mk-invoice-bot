@@ -463,15 +463,18 @@ Files: `src/invoicebot/modules/catalog/products.py` (new), `tests/integration/te
 
 Functions (subject `product:<id>`):
 
-- `add_product(conn, *, name, category_id, purchase_unit, export_unit, factor, merge_key, source, party_id, actor,
-  now) -> Product` [`product_added`]: also adds the alias `(raw=name, merge_key, source)`.
-- `add_alias(conn, product_id, *, raw, merge_key, source, party_id, actor, now) -> bool` [`alias_added`]: `ON
-  CONFLICT (merge_key, product_id) DO NOTHING`; False when it existed (no audit then).
+- `add_product(conn, product: NewProduct, *, actor, now) -> Product` [`product_added`], with `NewProduct(name,
+  category_id, purchase_unit, export_unit, factor, merge_key, source, party_id)`: also adds the alias `(raw=name,
+  merge_key, source)`.
+- `add_alias(conn, product_id, alias: NewAlias, *, actor, now) -> bool` [`alias_added`], with `NewAlias(raw,
+  merge_key, source, party_id=None)`: `ON CONFLICT (merge_key, product_id) DO NOTHING`; False when it existed (no
+  audit then).
 - `get_product(conn, product_id) -> Product | None`; `live_product(conn, product_id) -> Product | None`: follows
   `merged_into` to the end.
 - `candidates(conn) -> list[Candidate]`: one per alias of a visible, unmerged product, its `MergeKey` rebuilt with
   `normalize(alias.raw, dictionary)` (the dictionary is a parameter), so a dictionary change applies to old aliases.
-- `aliases(conn, product_id) -> list[Alias]`: of the whole family, oldest first.
+- `aliases(conn, product_id) -> list[Alias]`: of the whole family, oldest first. A merge copies texts, so a screen
+  that lists them (CA-170) drops repeats by `raw`.
 - `rename_product(conn, product_id, name, merge_key, *, actor, now)` [`product_renamed`, detail old and new]: the old
   name stays an alias (`source "rename"`), the new name is added as an alias (R-C16).
 - `update_product(conn, product_id, fields, *, actor, now)` [`product_edited`]: only `category_id`, `purchase_unit`,
