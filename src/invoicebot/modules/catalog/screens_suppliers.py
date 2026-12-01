@@ -15,6 +15,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import Action, allowed
@@ -146,10 +147,11 @@ async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: partie
 
 
 async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     await ctx.set_focus("sup_flagged", focus_state("newsupplier", draft=draft))
     rows = [
-        button(ids.button_id("supkeep"), texts_es.KEEP_ANYWAY),
-        button(ids.button_id("supdrop"), texts_es.DROP),
+        button(choice_id("supkeep", None, draft), texts_es.KEEP_ANYWAY),
+        button(choice_id("supdrop", None, draft), texts_es.DROP),
     ]
     await show(
         ctx,
@@ -170,19 +172,30 @@ async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str
     await _warn(ctx, draft)
 
 
-@screen("supkeep", "add_supplier")
-async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+async def _warning_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) -> dict[str, Any] | None:
+    """Return the warning's draft when ``arg`` is a button of this warning; otherwise show it again."""
     draft = _draft(ctx, "legal_name")
+    if draft is not None and choice_of(arg, draft) == "":
+        return draft
     if draft is None:
         await ctx.open("suppliers", msg)
-        return
-    await _ask_name(ctx, draft)
+    else:
+        await _warn(ctx, draft)
+    return None
+
+
+@screen("supkeep", "add_supplier")
+async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = await _warning_answered(ctx, msg, arg)
+    if draft is not None:
+        await _ask_name(ctx, draft)
 
 
 @screen("supdrop", "add_supplier")
-async def _drop(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
-    await show(ctx, "CA-111")
-    await ctx.open("suppliers", msg)
+async def _drop(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    if await _warning_answered(ctx, msg, arg) is not None:
+        await show(ctx, "CA-111")
+        await ctx.open("suppliers", msg)
 
 
 async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
@@ -253,17 +266,18 @@ async def _show_categories(
 ) -> None:
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
+    draft = stamped(draft)
     await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
     rows = []
     for category in available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]:
         marked = category.id in draft["categories"]
         title = texts_es.MARKED.format(name=category.name) if marked else category.name
-        rows.append(button(ids.button_id("supcat", "toggle", category.id), title))
+        rows.append(button(choice_id("supcat", f"toggle{category.id}", draft), title))
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _CATEGORY_ROWS >= len(available) else page + 1
-        rows.append(button(ids.button_id("supcat", "page", following), texts_es.MORE))
-    rows.append(button(ids.button_id("supcat", "done"), texts_es.DONE))
+        rows.append(button(choice_id("supcat", f"page{following}", draft), texts_es.MORE))
+    rows.append(button(choice_id("supcat", "done", draft), texts_es.DONE))
     await show(ctx, text_id, rows, record=draft["short_name"])
 
 
@@ -273,16 +287,16 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     if draft is None or ctx.focus is None:
         await ctx.open("suppliers", msg)
         return
-    action, _, number = arg.partition("_")
+    choice = choice_of(arg, draft) or ""
     available = await parties.categories(ctx.conn)
     page = ctx.focus.state["page"]
-    if action == "done":
+    if choice == "done":
         await _finish(ctx, msg, draft, available, page=page)
         return
-    if action == "page" and number.isdecimal():
-        page = int(number)
-    elif action == "toggle" and number.isdecimal():
-        draft = {**draft, "categories": sorted(set(draft["categories"]) ^ {int(number)})}
+    if choice.startswith("page") and choice[4:].isdecimal():
+        page = int(choice[4:])
+    elif choice.startswith("toggle") and choice[6:].isdecimal():
+        draft = {**draft, "categories": sorted(set(draft["categories"]) ^ {int(choice[6:])})}
     await _show_categories(ctx, "CA-113", draft, available, page=page)
 
 

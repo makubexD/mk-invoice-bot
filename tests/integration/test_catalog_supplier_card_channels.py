@@ -276,8 +276,8 @@ async def test_categories_edit_keeps_a_hidden_one(chat: CatalogChat, db_pool: Po
         await parties.hide_category(conn, old, True, actor=OWNER, now=NOW)
 
     [toggles] = await chat.press(f"cat_supcats_{party_id}")
-    await chat.press(f"cat_supcat_toggle_{added}")
-    saved = await chat.press("cat_supcat_done")
+    await chat.choose(f"cat_supcat_toggle{added}")
+    saved = await chat.choose("cat_supcat_done")
 
     assert "✓ Bebidas" in [b.title for b in toggles.buttons]
     assert [sent.rule_id for sent in saved] == ["CA-121", "CA-120"]
