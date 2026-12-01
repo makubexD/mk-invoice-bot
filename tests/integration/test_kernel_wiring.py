@@ -24,6 +24,9 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 #: A synthetic Telegram user id no example profile uses.
 DB_TELEGRAM_ID = 900_000_001
+#: A synthetic WhatsApp number a test gives to both a config profile and a database person.
+SHARED_NUMBER = "51944444444"
+SHADOWED_MESSAGE = "erp database person shadowed by config"
 
 
 async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -115,3 +118,33 @@ async def test_enabled_module_loads_database_people_into_the_senders(
 
     assert erp is not None
     assert erp.services.db_senders.resolve("telegram", str(DB_TELEGRAM_ID)) == person.profile_id
+
+
+@pytest.mark.parametrize("shared", [True, False])
+async def test_a_database_address_a_config_profile_holds_is_logged(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    caplog: pytest.LogCaptureFixture,
+    shared: bool,
+) -> None:
+    """R-K19 a shared address is one error naming both ids and the channel, never the number."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    cfg = load_config(EXAMPLE_CONFIG)
+    owner_id = cfg.owner.profile
+    if shared:
+        owner = cfg.profiles[owner_id].model_copy(update={"whatsapp": SHARED_NUMBER})
+        cfg = cfg.model_copy(update={"profiles": {**cfg.profiles, owner_id: owner}})
+    async with db_pool.connection() as conn:
+        now = await db_now(conn)
+        person = await add_db_person(conn, "Ana Demo", whatsapp=SHARED_NUMBER, now=now)
+
+    with caplog.at_level(logging.DEBUG):
+        assert await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE) is not None
+
+    errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
+    expected = [(SHADOWED_MESSAGE, person.profile_id, owner_id, "whatsapp")] if shared else []
+    assert [
+        (r.getMessage(), r.__dict__["profile_id"], r.__dict__["config_profile_id"], r.__dict__["channel"])
+        for r in errors
+    ] == expected
+    assert all(SHARED_NUMBER not in str(r.__dict__) for r in caplog.records)
