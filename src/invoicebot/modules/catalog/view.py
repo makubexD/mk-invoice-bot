@@ -13,6 +13,8 @@ from invoicebot.modules.catalog.handler import CatalogContext
 
 #: A name inside a message is cut here, so a page of them stays under 1024 characters.
 _LINE_MAX_CHARS: Final = 100
+#: A page number has at most this many digits; a longer one in a button id is forged.
+_PAGE_DIGITS_MAX: Final = 4
 
 
 async def show(
@@ -25,6 +27,13 @@ async def show(
 ) -> None:
     """Reply with a catalog text under ``Catálogo``, or ``Catálogo · {record}``."""
     await ctx.reply(text_id, buttons=tuple(rows), record=record, **values)
+
+
+def page_number(text: str) -> int:
+    """Read a page number from a button id; the first page (0) unless it is 1 to 4 ASCII digits."""
+    if text.isascii() and text.isdecimal() and len(text) <= _PAGE_DIGITS_MAX:
+        return int(text)
+    return 0
 
 
 def button(button_id: str, title: str) -> Button:

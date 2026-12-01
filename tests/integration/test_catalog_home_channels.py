@@ -293,3 +293,45 @@ async def test_bad_settings_leave_erp_off(
     wiring = await erp_wiring(db_pool, tmp_path, load_config(_EXAMPLE_CONFIG), FACTORIES, deps=_deps())
 
     assert wiring is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_forged_page_number_opens_the_first_page(
+    chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-C4: a page number of 20 digits in a button id answers the first page, never an error."""
+    async with db_pool.connection() as conn:
+        category = await _add_category(conn, "Varios")
+        await _add_product(conn, "Galleta Uno", category)
+        await parties.add_supplier(
+            conn, _supplier("20000000001", "Galleta SAC", category), actor=OWNER, now=NOW
+        )
+    await chat.press("cat_open")
+    forged = "9" * 20
+
+    suppliers = _only(await chat.press("cat_suppliers"))
+    assert _only(await chat.press(f"cat_suppliers_page_{forged}")) == suppliers
+    products = _only(await chat.press("cat_products"))
+    assert _only(await chat.press(f"cat_products_page_{forged}")) == products
+    await chat.press("cat_home")
+    found = _only(await chat.send("galleta"))
+    assert _only(await chat.press(f"cat_home_found_{forged}")) == found
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_second_page_of_seven_suppliers_shows_the_seventh(
+    chat: CatalogChat, db_pool: AsyncConnectionPool[AsyncConnection[Any]]
+) -> None:
+    """R-C4: a real page number still pages: page 1 of 7 suppliers shows the seventh."""
+    async with db_pool.connection() as conn:
+        category = await _add_category(conn, "Varios")
+        for number in range(7):
+            await parties.add_supplier(
+                conn,
+                _supplier(f"2000000{number:04d}", f"Proveedor {number:02d}", category),
+                actor=OWNER,
+                now=NOW,
+            )
+    await chat.press("cat_open")
+
+    assert _only(await chat.press("cat_suppliers_page_1"))[2][0] == "Proveedor 06"
