@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import AsyncIterator
+from datetime import time
 from pathlib import Path
 from typing import Any
 
@@ -18,6 +19,7 @@ from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, ModuleFactory, erp_wiring
+from invoicebot.modules import AVAILABLE as SHIPPED_MODULES
 from invoicebot.sunat.fake import FakeSunat
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -196,3 +198,34 @@ async def test_a_database_address_a_config_profile_holds_is_logged(
         for r in errors
     ] == expected
     assert all(str(address) not in str(r.__dict__) for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("section", "at"),
+    [("", time(7, 0)), ('modules: {catalog: {recheck_at: "06:30"}}\n', time(6, 30))],
+    ids=["default", "configured"],
+)
+async def test_enabled_catalog_gives_its_recheck_as_a_daily_task(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, section: str, at: time
+) -> None:
+    """R-C21 the shipped catalog gives one recheck task, at 07:00 or the time erp.yaml sets."""
+    (tmp_path / "erp.yaml").write_text(f"enabled: [catalog]\n{section}", encoding="utf-8")
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+
+    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+
+    assert erp is not None
+    assert [(task.key, task.at) for task in erp.daily_tasks] == [("erp_catalog_recheck", at)]
+
+
+async def test_enabled_catalog_without_deps_turns_erp_off(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-K17 the shipped catalog refuses to build without deps, and every module stays off."""
+    (tmp_path / "erp.yaml").write_text("enabled: [catalog]\n", encoding="utf-8")
+
+    with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
+        erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES)
+
+    assert erp is None
+    assert any("catalog needs the SUNAT port" in r.getMessage() for r in caplog.records)

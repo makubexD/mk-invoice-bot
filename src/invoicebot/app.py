@@ -72,7 +72,7 @@ from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.people import INVITE_PATTERN
-from invoicebot.kernel.wiring import ErpWiring, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.net.graph_timing import TimingTransport
@@ -363,7 +363,14 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     ):
         drive = personal_drive(settings, cfg, graph_http)
         reset = BackgroundReset(pool, settings.data_dir, drive, queue_message)
-        erp = await erp_wiring(pool, settings.config_path.parent, cfg, AVAILABLE_MODULES)
+        sunat_port = build_port(cfg, store, pool)
+        erp = await erp_wiring(
+            pool,
+            settings.config_path.parent,
+            cfg,
+            AVAILABLE_MODULES,
+            deps=ModuleDeps(sunat_port, cfg.owner.ruc),
+        )
         intake_deps = _intake_deps(pool, cfg, reset, None if erp is None else erp.front_door)
         wirings, channel_problem = _build_channels(
             cfg,
@@ -437,7 +444,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                         _sol_fetcher(cfg, directory, store, prefixes),
                         prefixes,
                         PoolLearnedPortals(pool),
-                        build_port(cfg, store, pool),
+                        sunat_port,
                     ),
                 ),
                 settings.data_dir,
@@ -460,11 +467,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             **_github_transports(cfg, github_app, http, pool),
         }
         sender = OutboxSender(pool, transports)
-        # Fail fast: a query key the dump cannot pass on would fail every nightly backup,
-        # so the URL is checked when the job is wired, not at backup time (D148, R-9.11).
-        database_url = settings.database_url
-        if database_url is not None:
-            pg_environment(database_url)
+        _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(
             cfg,
             DailyRuns(
@@ -483,7 +486,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             "outbox": partial(_send_forever, sender),
             "park": partial(_park_forever, pool, cfg.limits.question_timeout_h),
             "reevaluate": partial(_reevaluate_at_start, pool, cfg, directory),
-            "daily": partial(daily_forever, pool, cfg.owner.timezone, daily_tasks),
+            "daily": partial(daily_forever, pool, cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)),
             "selfcheck": partial(
                 selfcheck_forever, pool, cfg.profiles, cfg.ops.self_alerts, settings.data_dir, disk_used_pct
             ),
@@ -1074,6 +1077,15 @@ class DailyRuns:
     github_health: Callable[[], Awaitable[None]] | None
 
 
+def _check_dump_url(database_url: str | None) -> None:
+    """Fail at startup on a database URL the backup dump cannot pass on (D148, R-9.11).
+
+    A query key it cannot pass on would otherwise fail every nightly backup.
+    """
+    if database_url is not None:
+        pg_environment(database_url)
+
+
 def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     """Build the daily tasks, failing on an unknown target (R-9.11, BR-D05).
 
@@ -1101,6 +1113,13 @@ def _daily_tasks(cfg: Config, runs: DailyRuns) -> list[DailyTask]:
     if runs.github_health is not None:
         tasks.append(DailyTask(key="github_health", at=cfg.gaps.digest_at, run=runs.github_health))
     return tasks
+
+
+def _with_erp_tasks(tasks: list[DailyTask], erp: ErpWiring | None) -> list[DailyTask]:
+    """Return ``tasks`` plus the ERP modules' daily tasks, or ``tasks`` when ERP is off (R-C21)."""
+    if erp is None:
+        return tasks
+    return [*tasks, *erp.daily_tasks]
 
 
 def _backup_job(settings: Settings, cfg: Config) -> BackupJob:
