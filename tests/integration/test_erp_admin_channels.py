@@ -170,9 +170,11 @@ class _Chats:
         return await self.send(sender, button_id=button.id)
 
     async def open_person(self, who: str) -> OutboundMessage:
-        """As the owner, open the admin menu, Permisos and the screen of ``who``; return AD-004."""
+        """As the owner, open Permisos, then Ver permisos and the screen of ``who``; return AD-004."""
         menu = await self.send(OWNER, text="/admin")
-        people = await self.press(OWNER, menu, "Permisos")
+        permissions = await self.press(OWNER, menu, "Permisos")
+        assert permissions.rule_id == "AD-018"
+        people = await self.press(OWNER, permissions, "Ver permisos")
         assert people.rule_id == "AD-003"
         person = await self.press(OWNER, people, who)
         assert person.rule_id == "AD-004"
@@ -203,12 +205,12 @@ async def chats(
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
-    door = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE)
-    assert door is not None
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE)
+    assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
     )
-    yield _Chats(channel, cfg, db_pool, IntakeDeps(pool=db_pool, intake=settings, front_door=door))
+    yield _Chats(channel, cfg, db_pool, IntakeDeps(pool=db_pool, intake=settings, front_door=erp.front_door))
     async with db_pool.connection() as conn:
         # The replies stamp real times on these windows; leave none for tests that read "yo"'s.
         await conn.execute("DELETE FROM channel_windows WHERE recipient = ANY(%s)", ([OWNER, SENDER],))

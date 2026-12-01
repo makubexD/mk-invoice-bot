@@ -8,6 +8,7 @@ secret views are complete (R-1.7, R-9.10, D174).
 from __future__ import annotations
 
 import logging
+from collections.abc import Mapping
 from functools import partial
 from pathlib import Path
 
@@ -16,7 +17,7 @@ import httpx
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.webhook import WebhookDeps, make_router
 from invoicebot.channels.base import ChannelName
-from invoicebot.channels.profiles import ProfileIndex
+from invoicebot.channels.profiles import ProfileIndex, SenderFallback
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.transport import make_transport
@@ -27,6 +28,7 @@ from invoicebot.store.db import Pool
 from invoicebot.wiring.channels import (
     SENDER_HASH_KEY,
     ChannelWiring,
+    ConfigFirst,
     alert_channel_token,
     channel_secrets,
 )
@@ -42,10 +44,20 @@ class WhatsAppBuilder:
     """Builds the WhatsApp channel, or ``None`` while its config or secrets are missing.
 
     It is bound to the process's data directory, where the transport reads documents (D194).
+    ``sender_fallback`` extends the sender index, and ``extra_addresses`` is the live
+    ``{profile id: WhatsApp number}`` map added to the config's (R-K19).
     """
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        sender_fallback: SenderFallback | None = None,
+        extra_addresses: Mapping[str, str] | None = None,
+    ) -> None:
         self._data_dir = data_dir
+        self._sender_fallback = sender_fallback
+        self._extra_addresses = extra_addresses
 
     def configured(self, cfg: Config) -> bool:
         """Return whether ``cfg`` enables this channel, whatever its secrets (D183)."""
@@ -72,9 +84,19 @@ class WhatsAppBuilder:
         )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
-            transport=_transport(cfg, channel, client, intake_deps.pool, self._data_dir),
+            transport=_transport(
+                cfg, channel, client, intake_deps.pool, self._data_dir, self._extra_addresses
+            ),
             media_source=WhatsAppMediaSource(client),
-            router=make_router(_webhook_deps(cfg, secrets, shared, intake_deps)),
+            router=make_router(
+                _webhook_deps(
+                    ProfileIndex.from_config(cfg, fallback=self._sender_fallback),
+                    cfg,
+                    secrets,
+                    shared,
+                    intake_deps,
+                )
+            ),
         )
 
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:
@@ -89,10 +111,19 @@ class WhatsAppBuilder:
 
 
 def _transport(
-    cfg: Config, channel: WhatsAppChannel, client: WhatsAppClient, pool: Pool, data_dir: Path
+    cfg: Config,
+    channel: WhatsAppChannel,
+    client: WhatsAppClient,
+    pool: Pool,
+    data_dir: Path,
+    extra_addresses: Mapping[str, str] | None,
 ) -> Transport:
     """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-    numbers = {name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp}
+    numbers: Mapping[str, str] = {
+        name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp
+    }
+    if extra_addresses is not None:
+        numbers = ConfigFirst(numbers, extra_addresses)
     return make_transport(
         client,
         pool,
@@ -103,11 +134,13 @@ def _transport(
     )
 
 
-def _webhook_deps(cfg: Config, secrets: Secrets, shared: Secrets, intake_deps: IntakeDeps) -> WebhookDeps:
+def _webhook_deps(
+    index: ProfileIndex, cfg: Config, secrets: Secrets, shared: Secrets, intake_deps: IntakeDeps
+) -> WebhookDeps:
     """Collect what the webhook routes need from the config and the channel's secrets."""
     return WebhookDeps(
         intake_deps=intake_deps,
-        index=ProfileIndex.from_config(cfg),
+        index=index,
         owner_profile=cfg.owner.profile,
         app_secret=secrets.get("whatsapp_app_secret"),
         verify_token=secrets.get("whatsapp_verify_token"),

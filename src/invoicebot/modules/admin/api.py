@@ -9,14 +9,14 @@ from invoicebot.modules.admin.handler import PREFIX, AdminHandler
 NAME = "admin"
 
 
-def build(_erp: ErpConfig, roles: Roles) -> Module:
-    """Return the admin module; it has no settings of its own in ``erp.yaml``."""
+def build(erp: ErpConfig, roles: Roles) -> Module:
+    """Return the admin module; it reads only ``telegram_bot_username`` from ``erp.yaml``."""
     return Module(
         name=NAME,
         area=NAME,
         title=AREA_TITLES[NAME],
         commands=(MenuEntry(NAME, texts.MENU_TITLE),),
         button_prefix=PREFIX,
-        handle=AdminHandler(roles),
+        handle=AdminHandler(roles, erp.telegram_bot_username),
         catalog=texts.ADMIN_CATALOG,
     )

@@ -65,6 +65,7 @@ from invoicebot.auth.providers import (
     scopes_for,
     smtp_scopes_for,
 )
+from invoicebot.channels.base import SenderRole
 from invoicebot.channels.telegram.client import (
     TelegramClient,
     TelegramError,
@@ -96,7 +97,7 @@ from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.menu import menu_extras
-from invoicebot.kernel.store import db_now
+from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
@@ -631,20 +632,23 @@ async def _telegram_commands(
     show: Callable[[str], None],
 ) -> None:
     """Publish the default menu and each person's own, naming profiles never ids (D187, R-K11)."""
-    extras = await _module_menu_extras(settings, cfg)
-    names = await publish_menus(client, cfg.profiles, menu_entries(False), menu_entries(True), extras)
+    extras, people = await _module_menu_extras(settings, cfg)
+    names = await publish_menus(client, cfg.profiles, menu_entries(False), menu_entries(True), extras, people)
     for name in names:
         show(f"menu set: {name}")
 
 
-async def _module_menu_extras(settings: Settings, cfg: Config) -> dict[str, list[tuple[str, str]]]:
-    """Return each profile's ERP module entries; empty without a database or enabled modules (R-K11).
+async def _module_menu_extras(
+    settings: Settings, cfg: Config
+) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
+    """Return each profile's ERP module entries and the database people's Telegram ids (R-K11, R-K15).
 
+    Database people count as senders. Both are empty without a database or enabled modules.
     Only reads: the registry is built as at startup, without the people sync.
     """
     built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES)
     if settings.database_url is None or built is None:
-        return {}
+        return {}, {}
     registry, _erp = built
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     pool = create_pool(settings.database_url)
@@ -652,7 +656,14 @@ async def _module_menu_extras(settings: Settings, cfg: Config) -> dict[str, list
     try:
         async with pool.connection() as conn:
             now = await db_now(conn)
-            return await menu_extras(conn, registry, {pid: roles.of(pid) for pid in cfg.profiles}, now)
+            people = await db_people(conn)
+            by_role: dict[str, SenderRole] = {pid: roles.of(pid) for pid in cfg.profiles}
+            by_role.update({person.profile_id: "sender" for person in people})
+            extras = await menu_extras(conn, registry, by_role, now)
+            telegram_ids = {
+                p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
+            }
+            return extras, telegram_ids
     finally:
         await pool.close()
 

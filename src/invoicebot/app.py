@@ -69,7 +69,8 @@ from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolF
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.front_door import FrontDoor
-from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.kernel.people import INVITE_PATTERN
+from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.net.graph_timing import TimingTransport
@@ -202,9 +203,27 @@ def _build_channels(
     return wirings, None
 
 
-def _channel_builders(data_dir: Path) -> tuple[ChannelBuilder, ...]:
-    """Return this process's channel builders, each bound to ``data_dir`` (D165, D174, D194)."""
-    return (WhatsAppBuilder(data_dir), TelegramBuilder(data_dir), ConsoleBuilder(data_dir))
+def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[ChannelBuilder, ...]:
+    """Return this process's channel builders, each bound to ``data_dir`` (D165, D174, D194).
+
+    With ERP on, ``erp`` lets the chat channels know the database people (R-K19) and Telegram
+    redeem invite links (E-D011); with ERP off (None, and in the reload check) they see only
+    the config's.
+    """
+    if erp is None:
+        return (WhatsAppBuilder(data_dir), TelegramBuilder(data_dir), ConsoleBuilder(data_dir))
+    senders = erp.services.db_senders
+    return (
+        WhatsAppBuilder(data_dir, sender_fallback=senders.resolve, extra_addresses=senders.whatsapp_numbers),
+        TelegramBuilder(
+            data_dir,
+            sender_fallback=senders.resolve,
+            extra_addresses=senders.telegram_ids,
+            invite_pattern=INVITE_PATTERN,
+            erp=erp,
+        ),
+        ConsoleBuilder(data_dir),
+    )
 
 
 #: Per-request timeout for the shared HTTP clients and the GitHub App (R-1.4, R-11.10).
@@ -340,10 +359,12 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     ):
         drive = personal_drive(settings, cfg, graph_http)
         reset = BackgroundReset(pool, settings.data_dir, drive, queue_message)
-        front_door = await erp_wiring(pool, settings.config_path.parent, cfg, AVAILABLE_MODULES)
-        intake_deps = _intake_deps(pool, cfg, reset, front_door)
+        erp = await erp_wiring(pool, settings.config_path.parent, cfg, AVAILABLE_MODULES)
+        intake_deps = _intake_deps(pool, cfg, reset, None if erp is None else erp.front_door)
         wirings, channel_problem = _build_channels(
-            cfg, _channel_builders(settings.data_dir), lambda b: b(cfg, store, http, intake_deps)
+            cfg,
+            _channel_builders(settings.data_dir, erp),
+            lambda b: b(cfg, store, http, intake_deps),
         )
         if channel_problem is not None:
             # Fail closed (D174): no router is mounted and nothing is started.

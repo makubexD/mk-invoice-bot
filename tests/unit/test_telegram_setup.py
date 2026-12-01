@@ -342,7 +342,9 @@ async def test_publish_menus_skips_an_admin_without_a_telegram_id() -> None:
 
 
 async def _chat_menus(
-    profiles: dict[str, Profile], extra: dict[str, list[tuple[str, str]]] | None
+    profiles: dict[str, Profile],
+    extra: dict[str, list[tuple[str, str]]] | None,
+    extra_people: dict[str, int] | None = None,
 ) -> tuple[list[str], list[dict[str, object]]]:
     """Publish with fixed entries; return the names and every setMyCommands body."""
     requests: list[httpx.Request] = []
@@ -352,7 +354,9 @@ async def _chat_menus(
         return httpx.Response(200, json={"ok": True, "result": True})
 
     async with _make_client(handler) as client:
-        names = await publish_menus(client, profiles, [("factura", "Upload")], [("gaps", "Gaps")], extra)
+        names = await publish_menus(
+            client, profiles, [("factura", "Upload")], [("gaps", "Gaps")], extra, extra_people
+        )
     return names, [json.loads(request.content) for request in requests]
 
 
@@ -392,6 +396,28 @@ async def test_publish_menus_skips_a_non_admin_with_extra_but_no_telegram_id() -
     names, bodies = await _chat_menus(
         {"p": _profile(admin=False, telegram_user_id=None)}, {"p": [("personas", "People")]}
     )
+    assert names == ["default"]
+    assert len(bodies) == 1
+
+
+async def test_publish_menus_without_extra_people_matches_the_plain_call() -> None:
+    """R-K15: no extra_people publishes only the default menu for a non-admin."""
+    names, bodies = await _chat_menus({}, {"p-1": [("ventas", "Sales")]}, None)
+    assert names == ["default"]
+    assert len(bodies) == 1
+
+
+async def test_publish_menus_gives_a_database_person_a_menu_of_only_its_extra() -> None:
+    """R-K15, R-K21: a database person with extra entries gets a chat menu of exactly those entries."""
+    names, bodies = await _chat_menus({}, {"p-1": [("ventas", "Sales")]}, {"p-1": 7})
+    assert names == ["default", "p-1"]
+    assert bodies[1]["scope"] == {"type": "chat", "chat_id": 7}
+    assert bodies[1]["commands"] == [{"command": "ventas", "description": "Sales"}]
+
+
+async def test_publish_menus_skips_a_database_person_without_extra() -> None:
+    """R-K15: a database person with no extra entries gets no chat menu."""
+    names, bodies = await _chat_menus({}, {}, {"p-1": 7})
     assert names == ["default"]
     assert len(bodies) == 1
 

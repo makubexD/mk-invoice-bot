@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
 from datetime import UTC, datetime
 from pathlib import Path
 
@@ -9,7 +10,7 @@ import pytest
 from pydantic import ValidationError
 
 from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Document, InboundMessage, Link, OutboundMessage
-from invoicebot.channels.profiles import ProfileIndex
+from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.pipeline.outgoing import safe_links
@@ -55,6 +56,37 @@ def test_ids_do_not_cross_channels(index: ProfileIndex) -> None:
     assert index.resolve("whatsapp", "100000001") is None
     assert index.resolve("telegram", "51999999999") is None
     assert index.resolve("telegram", "100000001") == "yo"
+
+
+def _fallback_to(profile_id: str) -> Callable[[str, str], str | None]:
+    """Return a fallback that claims every sender as ``profile_id``."""
+    return lambda _channel, _sender_id: profile_id
+
+
+def test_config_profile_wins_over_the_fallback(cfg: Config) -> None:
+    """R-K19: a config profile and a database person on one Telegram id resolve to the config profile."""
+    index = ProfileIndex.from_config(cfg, fallback=_fallback_to("p-1"))
+
+    assert index.resolve("telegram", 100000001) == "yo"
+
+
+def test_fallback_resolves_a_sender_config_does_not_know(cfg: Config) -> None:
+    """R-K19: a database person is resolved through the fallback, with the sender role."""
+    index = ProfileIndex.from_config(cfg, fallback=_fallback_to("p-1"))
+
+    profile_id = index.resolve("telegram", 999999999)
+
+    assert profile_id == "p-1"
+    assert sender_role(profile_id, cfg.owner.profile, frozenset({"yo"})) == "sender"
+
+
+def test_fallback_gets_the_channel_and_the_sender_id_as_text(cfg: Config) -> None:
+    """R-K19: the fallback is asked with the channel and the id compared as a string."""
+    calls: list[tuple[str, str]] = []
+    index = ProfileIndex.from_config(cfg, fallback=lambda channel, sender: calls.append((channel, sender)))
+
+    assert index.resolve("telegram", 999999999) is None
+    assert calls == [("telegram", "999999999")]
 
 
 def test_link_accepts_an_https_url() -> None:

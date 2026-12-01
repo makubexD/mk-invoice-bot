@@ -17,9 +17,11 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
-from invoicebot.kernel.context import KernelContext
+from invoicebot.kernel.context import KernelContext, KernelServices
+from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, Registry, command_word
 from invoicebot.pipeline.intake import LOCK_PREFIX
+from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
 
@@ -34,6 +36,8 @@ FOCUS_START = "start"
 
 _NO_ACCESS = "K-002"
 _MODULE_FAILED = "K-001"
+_DB_PERSON_COMMANDS = "K-005"
+_DB_PERSON_NO_AREAS = "K-006"
 
 
 @dataclass(frozen=True)
@@ -97,33 +101,101 @@ def decide(
 class FrontDoor:
     """Claims module messages before capture sees them (E-D001).
 
-    ``texts`` is the merged catalog (``merge(registry.catalogs())``).
+    ``texts`` is the merged catalog (``merge(registry.catalogs())``). ``services.db_senders`` names
+    the database people, whom the door never lets reach capture (R-K21); ``services`` also carries
+    the Menú refresher the door calls after the message commits (R-K24).
     """
 
     registry: Registry
     focus_timeout: timedelta
     texts: Mapping[str, str]
+    services: KernelServices
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
-        if isinstance(decision, Pass):
-            return False
-        if isinstance(decision, PassAndCloseFocus):
+        if isinstance(decision, Pass | PassAndCloseFocus):
+            return await self._capture_or_db_person(
+                conn, msg, close_focus=isinstance(decision, PassAndCloseFocus)
+            )
+        ctx: KernelContext | None = None
+        try:
             async with conn.transaction():
-                await store.close_focus(conn, msg.profile_id)
-            return False
-        async with conn.transaction():
-            await self._run(conn, msg, decision)
+                ctx = await self._open(conn, msg, decision)
+                if ctx is not None:
+                    await self._run(ctx, msg, decision)
+        except BaseException:
+            # Nothing committed: people added in memory must not outlive their rolled-back rows.
+            if ctx is not None:
+                _undo_after_commit_work(ctx)
+            raise
+        if ctx is not None:
+            await self._refresh_menus(ctx)
         return True
 
-    async def _run(self, conn: AsyncConnection[Any], msg: InboundMessage, claim: Claim) -> None:
-        """Lock, deduplicate, refresh the window, check the area, then run the handler (R-K7, R-K12)."""
+    async def _refresh_menus(self, ctx: KernelContext) -> None:
+        """After the commit, republish the Menú of the people the handler named (R-K24)."""
+        refresher = self.services.menu_slot.refresher
+        if refresher is None or not ctx.refresh_ids:
+            return
+        try:
+            await refresher(ctx.refresh_ids)
+        # R-K24: the message is already committed, so the injected refresher is a boundary and any
+        # failure of it ends here.
+        except Exception as exc:
+            logger.error(
+                "ERP module %s Menú refresh failed at step %s",
+                ctx.module.name,
+                ctx.focus.step if ctx.focus is not None else None,
+                extra={
+                    "erp_module": ctx.module.name,
+                    "profile_ids": list(ctx.refresh_ids),
+                    "error_type": type(exc).__name__,
+                },
+            )
+
+    async def _capture_or_db_person(
+        self, conn: AsyncConnection[Any], msg: InboundMessage, *, close_focus: bool
+    ) -> bool:
+        """Answer a database person here (True); for anyone else end a stale focus and return False."""
+        is_db_person = self.services.db_senders.is_db(msg.profile_id)
+        if close_focus:
+            async with conn.transaction():
+                await store.close_focus(conn, msg.profile_id)
+        if not is_db_person:
+            return False
+        async with conn.transaction():
+            await self._answer_db_person(conn, msg)
+        return True
+
+    async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
+        """Reply K-005 with the person's commands, or K-006 when they have none (R-K21)."""
         await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
         if not await store_inbound(conn, msg):
             return
+        await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
+        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+        entries = module_entries(self.registry, areas_for("sender", granted))
+        to = Addressee(msg.channel, msg.profile_id)
+        if not entries:
+            await queue_message(conn, to, self.texts[_DB_PERSON_NO_AREAS], rule_id=_DB_PERSON_NO_AREAS)
+            return
+        commands = ", ".join("/" + name for name, _ in entries)
+        text = self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
+        await queue_message(conn, to, text, rule_id=_DB_PERSON_COMMANDS)
+
+    async def _open(
+        self, conn: AsyncConnection[Any], msg: InboundMessage, claim: Claim
+    ) -> KernelContext | None:
+        """Lock, deduplicate, refresh the window and check the area (R-K7, R-K12).
+
+        Return the context the handler runs in, or None when the message stops here.
+        """
+        await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+        if not await store_inbound(conn, msg):
+            return None
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         ctx = await self._context(conn, msg, claim.module)
         if claim.module.area not in ctx.areas:
@@ -131,7 +203,11 @@ class FrontDoor:
             if claim.reason == "focus":
                 # The area was taken during the focus; end it so the next text is capture's (R-K8).
                 await ctx.close_focus()
-            return
+            return None
+        return ctx
+
+    async def _run(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
+        """Run the handler and keep its focus alive (R-K8, R-K14)."""
         if claim.reason == "command" and ctx.focus is not None and ctx.focus.module != claim.module.name:
             await ctx.set_focus(FOCUS_START, {})
         if await _handle_safely(ctx, msg) and ctx.focus is not None:
@@ -152,6 +228,7 @@ class FrontDoor:
             module=module,
             channel=msg.channel,
             texts=self.texts,
+            services=self.services,
         )
 
     async def _live_focus(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Focus | None:
@@ -176,6 +253,15 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
             step,
             extra={"erp_module": ctx.module.name, "step": step, "error_type": type(exc).__name__},
         )
+        _undo_after_commit_work(ctx)
         await ctx.reply(_MODULE_FAILED)
         return False
     return True
+
+
+def _undo_after_commit_work(ctx: KernelContext) -> None:
+    """Forget the people the failed handler added and drop its Menú refreshes (R-K14, R-K24)."""
+    for person in ctx.added_people:
+        ctx.services.db_senders.remove(person.profile_id)
+    ctx.added_people.clear()
+    ctx.refresh_ids.clear()

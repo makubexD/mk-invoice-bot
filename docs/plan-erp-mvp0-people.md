@@ -33,8 +33,8 @@ Shapes several steps share. They are defined in the step named, and later steps 
     `add(person: DbPerson)`, `remove(profile_id)`;
   - `resolve(channel: str, sender_id: str) -> str | None`;
   - `is_db(profile_id) -> bool`, `get(profile_id) -> DbPerson | None`;
-  - `addresses(channel) -> Mapping[str, int | str]`: a live read-only view, profile id to Telegram user id or
-    WhatsApp number.
+  - `telegram_ids: Mapping[str, int]` and `whatsapp_numbers: Mapping[str, str]`: live read-only views, profile id
+    to Telegram user id or WhatsApp number.
 - `InviteStart(external_id, telegram_user_id: int, code: str, received_at)`: frozen dataclass in
   `channels/telegram/parse.py`, Step 5. `ParsedUpdate` gains a last field
   `invite_starts: list[InviteStart] = field(default_factory=list)`.
@@ -99,7 +99,7 @@ Functions (async, take `conn`, never commit):
 - `db_people(conn) -> list[DbPerson]`: active `source='db'` rows, ordered by `profile_id`.
 - `person_by_telegram(conn, telegram_user_id) -> str | None`: any row, active or not.
 - `whatsapp_taken(conn, number) -> bool`: any row, active or not (the UNIQUE constraint covers both).
-- `create_invite(conn, code_hash, display_name, areas, by, now, expires_at)`.
+- `create_invite(conn, code_hash, invite: Invite, now, expires_at)` (`invite.created_by` is the admin).
 - `take_invite(conn, code_hash, now) -> Invite | None`: `UPDATE k_invites SET used_at = %(now)s WHERE code_hash = …
   AND used_at IS NULL AND expires_at > %(now)s RETURNING display_name, areas, created_by`.
 - `invite_used_by(conn, code_hash) -> str | None`: the invite's `used_by`.
@@ -107,7 +107,7 @@ Functions (async, take `conn`, never commit):
 - `refuse_invite_once(conn, code_hash, now) -> bool`: `UPDATE … SET refused_at = now WHERE code_hash = … AND
   refused_at IS NULL AND (used_at IS NOT NULL OR expires_at <= now) RETURNING 1`; true when a row was updated.
 - `own_areas(conn, profile_id) -> frozenset[str]`: rows with `covers_profile_id = ''`.
-- `add_cover(conn, holder, covered, areas, ends_at, by, now)`: one row per area with `covers_profile_id = covered`; an
+- `add_cover(conn, cover: Cover, by, now)`: one row per area with `covers_profile_id = covered`; an
   existing row for the same key gets the new `ends_at`.
 - `covers_of(conn, holder, now) -> list[Cover]`: active covers held (`ends_at > now`), one per covered person,
   ordered by covered id.
@@ -144,21 +144,22 @@ Files: `src/invoicebot/kernel/people.py` (new), `tests/unit/test_kernel_people.p
    digits when they match `^[1-9][0-9]{7,14}$`, else None.
 3. `INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"`, `new_invite_code() -> str` (8 chars, `secrets.choice`),
    `hash_code(code) -> str` (SHA-256 hex of the UTF-8 code),
-   `INVITE_PATTERN = re.compile(r"/start inv-([A-HJ-NP-Z2-9]{8})")` (E-D012), used with `fullmatch`.
+   `INVITE_PATTERN = re.compile(rf"/start inv-([{INVITE_ALPHABET}]{{8}})")` (E-D012, built from the alphabet so `L`
+   stays out), used with `fullmatch`.
 
 Test cases:
 
 - after `load([DbPerson("p-1", "Luis", 123, None)])`, `resolve("telegram", "123")` → `"p-1"`, `resolve("whatsapp",
   "123")` → None;
 - `add` of `p-2` with WhatsApp `51987654321` → `resolve("whatsapp", "51987654321")` → `"p-2"`, and
-  `addresses("whatsapp")["p-2"]` → `"51987654321"` on a view taken before the `add`;
+  `whatsapp_numbers["p-2"]` → `"51987654321"` on a view taken before the `add`;
 - `load([])` after that → the earlier view is empty (same dict, refilled);
 - `remove("p-2")` → `resolve("whatsapp", "51987654321")` → None;
 - `is_db("p-1")` → True, `is_db("ana")` → False;
 - `normalize_whatsapp("+51 987-654-321")` → `"51987654321"`; `"0987654321"` → None; `"1234567"` → None;
   `"51 98a"` → None;
 - `new_invite_code()` → 8 characters, all in the alphabet; `INVITE_PATTERN.fullmatch("/start inv-" + code)` matches;
-  `"/start inv-abcdefgh"`, `"/start inv-ABCDEFG"` and `"/start inv-ABCDEFGHJ"` do not;
+  `"/start inv-abcdefgh"`, `"/start inv-ABCDEFG"`, `"/start inv-ABCDEFGHJ"` and `"/start inv-ABCDEFGL"` do not;
 - `hash_code("ABCDEFGH")` → the SHA-256 hex of that string.
 
 Test: `uv run pytest -q tests/unit/test_kernel_people.py`
@@ -171,8 +172,9 @@ Files: `src/invoicebot/channels/profiles.py`, `src/invoicebot/channels/telegram/
 1. `ProfileIndex` takes an optional `fallback: Callable[[str, str], str | None] | None = None`, also through
    `from_config(cfg, fallback=None)`. `resolve` returns the config match first and asks the fallback only on a miss.
    A fallback id gets `sender_role` `sender`.
-2. `parse_update` and `_parse_message` take a keyword `invite_pattern: re.Pattern[str] | None = None`. `channels`
-   cannot import `kernel` (kernel already imports channels), so the caller passes `INVITE_PATTERN`. For an unknown
+2. `ProfileIndex` also takes an optional keyword `invite_pattern: re.Pattern[str] | None = None` (and through
+   `from_config`), read by `_parse_message`; `parse_update` is already at the six-argument cap. `channels` cannot
+   import `kernel` (kernel already imports channels), so the builder passes `INVITE_PATTERN`. For an unknown
    sender whose whole text, `@bot` stripped as today, fullmatches it, append an `InviteStart` to `invite_starts`
    instead of the digest. Every other unknown message keeps today's path. With no pattern, nothing changes.
 3. Config validation refuses a profile id matching `^p-[0-9]+$` (reserved for database people); its test goes in the
@@ -203,16 +205,16 @@ Files: `src/invoicebot/wiring/telegram.py`, `src/invoicebot/wiring/whatsapp.py`,
 1. `TelegramBuilder` and `WhatsAppBuilder` take two optional constructor arguments (default None: today's behavior):
    - `sender_fallback: Callable[[str, str], str | None]`: `_webhook_deps` builds
      `ProfileIndex.from_config(cfg, fallback=sender_fallback)`;
-   - `extra_addresses: Callable[[str], Mapping[str, int | str]]`: `_transport` passes `make_transport` the map
-     `ChainMap(config_map, extra_addresses("telegram"))` (or `"whatsapp"`), so a config profile wins and a person
-     added later is seen without a rebuild.
-2. `TelegramBuilder` also takes optional `invite_pattern` and sets it on `TelegramWebhookDeps` (Step 13 adds that
-   field; until then, store it on the builder only).
+   - `extra_addresses: Mapping[str, int]` (Telegram) or `Mapping[str, str]` (WhatsApp), a live view: `_transport`
+     passes `make_transport` `ConfigFirst(config_map, extra_addresses)` (`wiring/channels.py`, read-only), so a
+     config profile wins and a person added later is seen without a rebuild.
+2. `TelegramBuilder` also takes optional `invite_pattern` and passes it to `ProfileIndex.from_config` in
+   `_webhook_deps` (Step 5 put it on the index).
 
 Test cases:
 
 - no new arguments → the same index and maps as today;
-- `extra_addresses` returning `{"p-1": 123}` → the transport resolves `p-1` to 123;
+- `extra_addresses` `{"p-1": 123}` → the transport resolves `p-1` to 123;
 - a key in both → the config value;
 - an entry added to the returned mapping after the transport was built → resolved;
 - `sender_fallback` returning `"p-1"` for Telegram id 7 → the webhook index resolves 7 to `p-1`.
@@ -297,9 +299,10 @@ Files: `src/invoicebot/kernel/wiring.py`, `src/invoicebot/app.py`, `tests/integr
 `tests/integration/test_erp_admin_channels.py`, `tests/integration/test_erp_front_door_webhook.py`).
 
 1. `erp_wiring` returns `ErpWiring(front_door, services) | None`. It loads `db_people` into one `DbSenders`, builds
-   `recipient_channel` and `address_taken` from `cfg` and the `DbSenders`, and an empty `MenuSlot`.
-2. `app.py` passes `services.db_senders.resolve` as `sender_fallback`, `services.db_senders.addresses` as
-   `extra_addresses` and `INVITE_PATTERN` as `invite_pattern` to the channel builders, and the front door to
+   `recipient_channel` and `address_taken` with `recipient_channel_for` / `address_taken_for` (`kernel/context.py`,
+   Step 8) from `cfg` and the `DbSenders`, and an empty `MenuSlot`.
+2. `app.py` passes `services.db_senders.resolve` as `sender_fallback`, `services.db_senders.telegram_ids` /
+   `whatsapp_numbers` as `extra_addresses` and `INVITE_PATTERN` as `invite_pattern` to the channel builders, and the front door to
    `_intake_deps` as today. With ERP off, the builders get None and nothing changes.
 3. A test in `test_deploy_files.py` pins `--workers 1` in `deploy/Dockerfile`, naming E-D009 in its message.
 4. Update the callers that expected a bare `FrontDoor`.
@@ -381,8 +384,8 @@ Test: `uv run pytest -q tests/integration/test_kernel_invites.py`
 Files: `src/invoicebot/api/telegram_webhook.py`, `src/invoicebot/wiring/telegram.py`, `src/invoicebot/app.py`,
 `tests/integration/test_telegram_webhook.py`.
 
-1. `TelegramWebhookDeps` gains optional `invite_pattern` and `on_invite_start: Callable[[InviteStart],
-   Awaitable[Redeemed | Refused | None]]`. The route parses with the pattern, persists the messages as today, and
+1. `TelegramWebhookDeps` gains optional `on_invite_start: Callable[[InviteStart],
+   Awaitable[Redeemed | Refused | None]]`. The route parses (the index carries the pattern), persists the messages as today, and
    only when intake succeeded runs `on_invite_start` for each start. A database error maps to 503, as intake does.
 2. On `Refused`, it sends `K-003` with the client straight to that Telegram id (E-D011), under the same deadline
    pattern as `_answer_callback_query`, logging and swallowing `TelegramError` and `TimeoutError`.

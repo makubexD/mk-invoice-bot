@@ -22,6 +22,7 @@ EXPECTED_TABLES = {
     "k_audit",
     "k_focus",
     "k_grants",
+    "k_invites",
     "k_people",
     "api_tokens",
     "batches",

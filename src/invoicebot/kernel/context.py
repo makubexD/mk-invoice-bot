@@ -2,17 +2,64 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
-from dataclasses import dataclass
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ChannelName, SenderRole
+from invoicebot.config.models import Config
 from invoicebot.kernel import store
+from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, Focus, Module
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+
+DEFAULT_CHANNEL: ChannelName = "telegram"
+
+
+@dataclass(frozen=True)
+class KernelServices:
+    """What the kernel shares across messages: database people, addresses, time zone and the Menú hook."""
+
+    db_senders: DbSenders
+    recipient_channel: Callable[[str], ChannelName]
+    address_taken: Callable[[str, str], bool]
+    timezone: str
+    menu_slot: MenuSlot
+
+
+def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
+    """Build ``recipient_channel``: a database person's only channel, else the profile's preferred one."""
+
+    def channel_of(profile_id: str) -> ChannelName:
+        if db_senders.is_db(profile_id):
+            return "telegram" if profile_id in db_senders.telegram_ids else "whatsapp"
+        profile = cfg.profiles.get(profile_id)
+        if profile is None:
+            return DEFAULT_CHANNEL
+        if profile.preferred_channel is not None:
+            return profile.preferred_channel
+        has_ids: list[ChannelName] = [c for c in ("telegram", "whatsapp") if profile.sender_id(c) is not None]
+        return has_ids[0] if len(has_ids) == 1 else DEFAULT_CHANNEL
+
+    return channel_of
+
+
+def address_taken_for(cfg: Config, db_senders: DbSenders) -> Callable[[str, str], bool]:
+    """Build ``address_taken`` over config profiles and the people in ``db_senders``.
+
+    Inactive database people are not in ``db_senders``; the admin's number check asks the database too.
+    """
+
+    def taken(channel: str, sender_id: str) -> bool:
+        if any(p.sender_id(channel) == sender_id for p in cfg.profiles.values()):
+            return True
+        return db_senders.resolve(channel, sender_id) is not None
+
+    return taken
 
 
 @dataclass(eq=False)
@@ -32,13 +79,41 @@ class KernelContext:
     module: Module
     channel: ChannelName
     texts: Mapping[str, str]
+    services: KernelServices
+    refresh_ids: list[str] = field(default_factory=list)
+    added_people: list[store.DbPerson] = field(default_factory=list)
+
+    @property
+    def timezone(self) -> str:
+        """The owner's time zone."""
+        return self.services.timezone
+
+    def address_taken(self, channel: str, sender_id: str) -> bool:
+        """True when a config profile or a database person already uses this address (R-K19)."""
+        return self.services.address_taken(channel, sender_id)
+
+    async def notify(self, profile_id: str, text_id: str, **values: object) -> None:
+        """Queue the catalog text, under the area heading, to ``profile_id`` on their channel (R-K10)."""
+        to = Addressee(self.services.recipient_channel(profile_id), profile_id)
+        await queue_message(self.conn, to, self._headed(text_id, values), rule_id=text_id)
+
+    def refresh_menu(self, profile_id: str) -> None:
+        """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
+        self.refresh_ids.append(profile_id)
+
+    def person_added(self, person: store.DbPerson) -> None:
+        """Let the sender check know ``person`` now, so a queued message to them can be delivered."""
+        self.services.db_senders.add(person)
+        self.added_people.append(person)
+
+    def _headed(self, text_id: str, values: Mapping[str, object]) -> str:
+        heading = AREA_TITLES[self.module.area]
+        return f"{heading}\n{self.texts[text_id].format(**values)}"
 
     async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
         """Queue the catalog text under the module's area heading, with ``rule_id=text_id`` (R-K10)."""
-        heading = AREA_TITLES[self.module.area]
-        text = f"{heading}\n{self.texts[text_id].format(**values)}"
         to = Addressee(self.channel, self.person)
-        await queue_message(self.conn, to, text, rule_id=text_id, buttons=buttons)
+        await queue_message(self.conn, to, self._headed(text_id, values), rule_id=text_id, buttons=buttons)
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""

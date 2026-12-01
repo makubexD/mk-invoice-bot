@@ -12,12 +12,17 @@ ERP_CONFIG_FILE = "erp.yaml"
 
 
 class ErpConfig(BaseModel):
-    """Enabled modules, the focus timeout and per-module sections."""
+    """Enabled modules, the focus timeout, the bot's Telegram username and per-module sections.
+
+    ``telegram_bot_username`` builds invite links (E-D012); without it the admin cannot invite
+    by Telegram.
+    """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     enabled: tuple[str, ...] = ()
     focus_timeout_minutes: int = Field(default=120, ge=1, le=1440)
+    telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
     modules: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 

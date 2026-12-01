@@ -8,14 +8,17 @@ views are complete (R-1.7, R-9.10, D174).
 from __future__ import annotations
 
 import logging
+import re
+from collections.abc import Mapping, Sequence
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
 import httpx
 
 from invoicebot.api.intake_route import IntakeDeps
-from invoicebot.api.telegram_webhook import TelegramWebhookDeps, make_router
-from invoicebot.channels.profiles import ProfileIndex
+from invoicebot.api.telegram_webhook import InviteHandler, TelegramWebhookDeps, make_router
+from invoicebot.channels.profiles import ProfileIndex, SenderFallback
 from invoicebot.channels.telegram.client import (
     TELEGRAM_ADAPTER,
     TelegramClient,
@@ -23,14 +26,23 @@ from invoicebot.channels.telegram.client import (
     webhook_secret_is_strong,
 )
 from invoicebot.channels.telegram.media import TelegramMediaSource
+from invoicebot.channels.telegram.parse import InviteStart
+from invoicebot.channels.telegram.setup import set_commands
 from invoicebot.channels.telegram.transport import make_transport
 from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.invites import Redeemed, Refused, redeem
+from invoicebot.kernel.menu import MenuPorts, TelegramMenuRefresher
+from invoicebot.kernel.wiring import ErpWiring
+from invoicebot.pipeline.commands import menu_entries
+from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
 from invoicebot.wiring.channels import (
     SENDER_HASH_KEY,
     ChannelWiring,
+    ConfigFirst,
     alert_channel_token,
     channel_secrets,
 )
@@ -42,10 +54,25 @@ class TelegramBuilder:
     """Builds the Telegram channel, or ``None`` while its config or secrets are missing.
 
     It is bound to the process's data directory, where the transport reads documents (D194).
+    ``sender_fallback`` and ``invite_pattern`` extend the sender index, and ``extra_addresses``
+    is the live ``{profile id: Telegram user id}`` map added to the config's (R-K19). With
+    ``erp``, the built channel also republishes Menús and redeems invite links (R-K15, E-D011).
     """
 
-    def __init__(self, data_dir: Path) -> None:
+    def __init__(
+        self,
+        data_dir: Path,
+        *,
+        sender_fallback: SenderFallback | None = None,
+        extra_addresses: Mapping[str, int] | None = None,
+        invite_pattern: re.Pattern[str] | None = None,
+        erp: ErpWiring | None = None,
+    ) -> None:
         self._data_dir = data_dir
+        self._sender_fallback = sender_fallback
+        self._extra_addresses = extra_addresses
+        self._invite_pattern = invite_pattern
+        self._erp = erp
 
     def configured(self, cfg: Config) -> bool:
         """Return whether ``cfg`` enables this channel, whatever its secrets (D183)."""
@@ -69,11 +96,19 @@ class TelegramBuilder:
             logger.error("telegram channel disabled: %s", "secrets:telegram_webhook_weak")
             return None
         client = TelegramClient(http, token=secrets.get("telegram_bot_token"))
+        deps = _webhook_deps(self._index(cfg), cfg, secrets, shared, intake_deps, client)
+        if self._erp is not None:
+            deps = replace(deps, on_invite_start=_erp_invites(cfg, self._erp, intake_deps.pool, client))
         return ChannelWiring(
             name=TELEGRAM_ADAPTER,
-            transport=_transport(cfg, client, intake_deps.pool, self._data_dir),
+            transport=_transport(cfg, client, intake_deps.pool, self._data_dir, self._extra_addresses),
             media_source=TelegramMediaSource(client),
-            router=make_router(_webhook_deps(cfg, secrets, shared, intake_deps, client)),
+            router=make_router(deps),
+        )
+
+    def _index(self, cfg: Config) -> ProfileIndex:
+        return ProfileIndex.from_config(
+            cfg, fallback=self._sender_fallback, invite_pattern=self._invite_pattern
         )
 
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:
@@ -90,13 +125,17 @@ class TelegramBuilder:
         return None
 
 
-def _transport(cfg: Config, client: TelegramClient, pool: Pool, data_dir: Path) -> Transport:
+def _transport(
+    cfg: Config,
+    client: TelegramClient,
+    pool: Pool,
+    data_dir: Path,
+    extra_addresses: Mapping[str, int] | None,
+) -> Transport:
     """Return the outbox transport that delivers one Telegram message per row (D180, R-1.10)."""
-    user_ids = {
-        name: user_id
-        for name, profile in cfg.profiles.items()
-        if (user_id := profile.telegram_user_id) is not None
-    }
+    user_ids: Mapping[str, int] = _config_telegram_ids(cfg)
+    if extra_addresses is not None:
+        user_ids = ConfigFirst(user_ids, extra_addresses)
     return make_transport(
         client,
         user_ids=user_ids,
@@ -105,13 +144,84 @@ def _transport(cfg: Config, client: TelegramClient, pool: Pool, data_dir: Path) 
     )
 
 
+def _config_telegram_ids(cfg: Config) -> dict[str, int]:
+    """Return ``{profile id: Telegram user id}`` of the config profiles that have one."""
+    return {
+        name: user_id
+        for name, profile in cfg.profiles.items()
+        if (user_id := profile.telegram_user_id) is not None
+    }
+
+
+def _erp_invites(cfg: Config, erp: ErpWiring, pool: Pool, client: TelegramClient) -> InviteHandler:
+    """Set the Telegram Menú refresher on the ERP services and return the invite handler (R-K15, E-D011)."""
+    refresher = TelegramMenuRefresher(
+        pool,
+        erp.front_door.registry,
+        Roles(cfg.owner.profile, admin_profiles(cfg)),
+        erp.services.db_senders,
+        _config_telegram_ids(cfg),
+        MenuPorts(partial(_base_entries, cfg), partial(_publish_commands, client)),
+    )
+    erp.services.menu_slot.refresher = refresher
+    return partial(_redeem_start, pool, erp, refresher)
+
+
+def _base_entries(cfg: Config, profile_id: str) -> list[tuple[str, str]]:
+    """Capture's Menú entries of a config profile; a database person has none (R-K21)."""
+    profile = cfg.profiles.get(profile_id)
+    return [] if profile is None else menu_entries(profile.admin)
+
+
+async def _publish_commands(client: TelegramClient, chat_id: int, entries: Sequence[tuple[str, str]]) -> None:
+    """Publish one chat's Menú."""
+    await set_commands(client, entries, chat_id=chat_id)
+
+
+async def _redeem_start(
+    pool: Pool, erp: ErpWiring, refresher: TelegramMenuRefresher, start: InviteStart
+) -> Redeemed | Refused | None:
+    """Redeem ``start`` in its own transaction, then publish the new person's Menú (E-D011, R-K15).
+
+    ``redeem`` adds the new person to the in-memory senders as its last step, so a failed commit
+    takes out that person only, never one a concurrent start committed: the senders must never
+    name someone the database does not hold.
+    """
+    outcome: Redeemed | Refused | None = None
+    try:
+        async with pool.connection() as conn, conn.transaction():
+            outcome = await redeem(conn, start, services=erp.services, registry=erp.front_door.registry)
+    except BaseException:
+        if isinstance(outcome, Redeemed):
+            erp.services.db_senders.remove(outcome.person.profile_id)
+        raise
+    if isinstance(outcome, Redeemed):
+        await _refresh_after_commit(refresher, outcome.person.profile_id)
+    return outcome
+
+
+async def _refresh_after_commit(refresher: TelegramMenuRefresher, profile_id: str) -> None:
+    """Publish the new person's Menú; a failure is logged and never undoes the redeem (R-K24)."""
+    try:
+        await refresher([profile_id])
+    # R-K24: the person is already committed, so the refresher is a boundary and any failure of it
+    # ends here; a 503 would only make Telegram redeliver a start that is now ignored.
+    except Exception as exc:
+        logger.error("invite Menú refresh failed", extra={"error_type": type(exc).__name__})
+
+
 def _webhook_deps(
-    cfg: Config, secrets: Secrets, shared: Secrets, intake_deps: IntakeDeps, client: TelegramClient
+    index: ProfileIndex,
+    cfg: Config,
+    secrets: Secrets,
+    shared: Secrets,
+    intake_deps: IntakeDeps,
+    client: TelegramClient,
 ) -> TelegramWebhookDeps:
     """Collect what the Telegram webhook route needs from the config and the channel's secrets."""
     return TelegramWebhookDeps(
         intake_deps=intake_deps,
-        index=ProfileIndex.from_config(cfg),
+        index=index,
         owner_profile=cfg.owner.profile,
         webhook_secret=secrets.get("telegram_webhook_secret"),
         sender_hash_key=shared.get(SENDER_HASH_KEY),

@@ -12,9 +12,10 @@ from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, Inbound
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES
-from invoicebot.channels.telegram.parse import ParsedUpdate, SettledKeyboard, parse_update
+from invoicebot.channels.telegram.parse import InviteStart, ParsedUpdate, SettledKeyboard, parse_update
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.kernel.people import INVITE_PATTERN
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 OWNER_USER_ID = 100000001
@@ -389,3 +390,55 @@ def test_photo_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
     parsed = _parse(_update(_message(photo=photo, caption="a" * (INBOUND_TEXT_MAX_CHARS + 1))), index)
 
     assert parsed.messages == []
+
+
+INVITE_TEXT = "/start inv-ABCDEFGH"
+
+
+@pytest.fixture(scope="module")
+def invite_index(cfg: Config) -> ProfileIndex:
+    return ProfileIndex.from_config(cfg, invite_pattern=INVITE_PATTERN)
+
+
+def _unknown_text(text: str) -> dict[str, Any]:
+    return _update(_message(sender=UNKNOWN_USER_ID, chat_id=UNKNOWN_USER_ID, message_id=7, text=text))
+
+
+@pytest.mark.parametrize("text", [INVITE_TEXT, "/start@invoice_bot inv-ABCDEFGH"])
+def test_unknown_sender_invite_start_is_reported_alone(invite_index: ProfileIndex, text: str) -> None:
+    """E-D011: an unknown sender's ``/start inv-<code>`` yields one InviteStart and no digest or message."""
+    parsed = _parse(_unknown_text(text), invite_index)
+
+    assert parsed.invite_starts == [
+        InviteStart(f"{UNKNOWN_USER_ID}:7", UNKNOWN_USER_ID, "ABCDEFGH", RECEIVED_AT)
+    ]
+    assert parsed.messages == []
+    assert parsed.unknown_senders == []
+    assert "ABCDEFGH" not in repr(parsed)
+    assert str(UNKNOWN_USER_ID) not in repr(parsed)
+
+
+def test_unknown_sender_invite_start_without_a_pattern_is_an_unknown_sender(index: ProfileIndex) -> None:
+    """E-D011: with no invite pattern the start is dropped like any unknown sender."""
+    parsed = _parse(_unknown_text(INVITE_TEXT), index)
+
+    assert parsed.invite_starts == []
+    assert parsed.unknown_senders == [sender_hash(HASH_KEY, str(UNKNOWN_USER_ID))]
+
+
+@pytest.mark.parametrize("text", ["/start inv-abc", "/start", "hola", INVITE_TEXT + " extra"])
+def test_unknown_sender_other_text_is_an_unknown_sender(invite_index: ProfileIndex, text: str) -> None:
+    """E-D011: only the exact invite start passes; anything else from an unknown sender is a digest."""
+    parsed = _parse(_unknown_text(text), invite_index)
+
+    assert parsed.invite_starts == []
+    assert parsed.messages == []
+    assert parsed.unknown_senders == [sender_hash(HASH_KEY, str(UNKNOWN_USER_ID))]
+
+
+def test_known_sender_invite_start_is_a_normal_message(invite_index: ProfileIndex) -> None:
+    """E-D011: a known sender's ``/start inv-<code>`` is an ordinary message."""
+    parsed = _parse(_update(_message(text=INVITE_TEXT)), invite_index)
+
+    assert _only(parsed).text == INVITE_TEXT
+    assert parsed.invite_starts == []

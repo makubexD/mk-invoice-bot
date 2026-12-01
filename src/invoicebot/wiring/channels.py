@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+from collections.abc import Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
@@ -30,6 +31,28 @@ CHANNEL_SECRETS = frozenset({SENDER_HASH_KEY})
 def channel_secrets(store: SecretStore) -> Secrets:
     """Return the age-store view every chat channel reads the shared secrets through (R-9.10)."""
     return store.scoped(CHANNEL_ADAPTER, set(CHANNEL_SECRETS))
+
+
+class ConfigFirst[V](Mapping[str, V]):
+    """A read-only map of channel addresses: config profiles first, then a live extra map (R-K19).
+
+    The extra map is read on every lookup, so a person added in the bot is reached without a rebuild.
+    """
+
+    def __init__(self, config: Mapping[str, V], extra: Mapping[str, V]) -> None:
+        self._config = config
+        self._extra = extra
+
+    def __getitem__(self, profile_id: str) -> V:
+        if profile_id in self._config:
+            return self._config[profile_id]
+        return self._extra[profile_id]
+
+    def __iter__(self) -> Iterator[str]:
+        return iter(dict.fromkeys([*self._config, *self._extra]))
+
+    def __len__(self) -> int:
+        return len(self._config.keys() | self._extra.keys())
 
 
 @dataclass(frozen=True)

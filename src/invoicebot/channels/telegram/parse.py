@@ -2,7 +2,8 @@
 
 The update body is untrusted: every field is checked and a malformed update
 yields an empty result rather than raising. Senders outside the profile index
-are reported only through their keyed :func:`sender_hash` digest, and a button
+are reported only through their keyed :func:`sender_hash` digest, except an
+exact ``/start inv-<code>``, reported as an :class:`InviteStart` (E-D011). A button
 press is reported so the ingress can acknowledge it (D177). An accepted press
 also reports the message it pressed and that message's URL buttons, so the
 ingress can settle the keyboard (D195); a rejected or malformed one reports none.
@@ -42,13 +43,31 @@ class SettledKeyboard:
 
 
 @dataclass(frozen=True)
+class InviteStart:
+    """An unknown sender's ``/start inv-<code>``; nothing else of the message is kept (E-D011).
+
+    The code and the sender id (also inside ``external_id``) stay out of ``repr`` so a stray
+    log line never holds them.
+    """
+
+    external_id: str = field(repr=False)
+    telegram_user_id: int = field(repr=False)
+    code: str = field(repr=False)
+    received_at: datetime
+
+
+@dataclass(frozen=True)
 class ParsedUpdate:
-    """Messages accepted from one update, rejected senders' digests, presses to ack and to settle (D195)."""
+    """Messages accepted from one update, rejected senders' digests, presses to ack and to settle (D195).
+
+    ``invite_starts`` holds the invite links unknown senders opened (E-D011).
+    """
 
     messages: list[InboundMessage]
     unknown_senders: list[str]
     callback_query_ids: list[str]
     settled: list[SettledKeyboard]
+    invite_starts: list[InviteStart] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -116,6 +135,11 @@ def _parse_message(
         return _empty()
     profile_id = index.resolve("telegram", sender_id)
     if profile_id is None:
+        invite = _invite_start(message, index, f"{chat_id}:{message_id}", sender_id, received_at)
+        if invite is not None:
+            return ParsedUpdate(
+                messages=[], unknown_senders=[], callback_query_ids=[], settled=[], invite_starts=[invite]
+            )
         return _unknown_sender(sender_hash_key, sender_id)
     content = _content(message)
     if content is None:
@@ -329,6 +353,18 @@ def _received_at(value: object) -> datetime | None:
     if seconds is None or not 0 <= seconds <= _MAX_EPOCH_SECONDS:
         return None
     return datetime.fromtimestamp(seconds, tz=UTC)
+
+
+def _invite_start(
+    message: dict[str, Any], index: ProfileIndex, external_id: str, sender_id: int, received_at: datetime
+) -> InviteStart | None:
+    """Return the invite start an unknown sender's whole text is, or ``None`` (E-D011, E-D012)."""
+    if index.invite_pattern is None:
+        return None
+    match = index.invite_pattern.fullmatch(_command_text(_str_field(message, "text") or ""))
+    if match is None:
+        return None
+    return InviteStart(external_id, sender_id, match.group(1), received_at)
 
 
 def _unknown_sender(sender_hash_key: str, sender_id: int) -> ParsedUpdate:

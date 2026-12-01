@@ -11,9 +11,12 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
+import secrets
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from datetime import UTC, datetime, timedelta
+from pathlib import Path
 from typing import Any
 from uuid import uuid4
 
@@ -21,17 +24,27 @@ import httpx
 import pytest
 from fastapi import FastAPI
 from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import TelegramWebhookDeps, make_router
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
-from invoicebot.channels.telegram.client import TelegramClient
-from invoicebot.config.models import MediaMaxBytes, Profile
+from invoicebot.channels.telegram.client import TELEGRAM_SECRETS, TelegramClient
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config, MediaMaxBytes, Profile, TelegramChannel
+from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE_PATTERN, hash_code
+from invoicebot.kernel.store import Invite, create_invite, person_by_telegram
+from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
+from invoicebot.secrets import SecretStore
 from invoicebot.states import StateMoved
 from invoicebot.store.db import Pool
+from invoicebot.wiring.channels import CHANNEL_SECRETS
+from invoicebot.wiring.telegram import TelegramBuilder
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -45,6 +58,7 @@ MAX_QUEUED = 10
 MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGABYTE, zip=10 * MEGABYTE)
 #: The owner's timezone, for the dates a command prints (S11.4).
 TIMEZONE = "America/Lima"
+EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 #: The largest body the route accepts, doubled for the over-cap test.
 OVERSIZED_BYTES = 2 * MEGABYTE
 
@@ -463,3 +477,176 @@ async def test_unknown_sender_is_ignored_without_storing_or_answering(
     assert bot.calls == []
     assert f"ignored sender {sender_hash(HASH_KEY, str(unknown_id))}" in caplog.text
     assert str(unknown_id) not in caplog.text
+
+
+# --- Invite links with ERP on (E-D011, R-K15, R-K19) ---------------------------------------
+
+#: The Telegram update date the invite tests send, as the datetime ``parse_update`` reads.
+UPDATE_AT = datetime.fromtimestamp(EPOCH, tz=UTC)
+#: A webhook secret of the strength D184 requires; the builder refuses a weaker one.
+STRONG_WEBHOOK_KEY = "synthetic_webhook_secret_0123456789abcdefgh"
+INVITE_HOLDER = "Invitada Demo"
+
+
+def _invite_code() -> str:
+    """Return a fresh invite code in the alphabet ``INVITE_PATTERN`` accepts."""
+    return "".join(secrets.choice(INVITE_ALPHABET) for _ in range(INVITE_CODE_LENGTH))
+
+
+def _start_update(user_id: int, code: str) -> dict[str, Any]:
+    """Return an unknown sender's ``/start inv-<code>`` update."""
+    update = _text_update(user_id, message_id=uuid4().int % 1_000_000)
+    update["message"]["text"] = f"/start inv-{code}"
+    return update
+
+
+def _erp_config() -> Config:
+    """Return the example config with Telegram switched on (D174)."""
+    cfg = load_config(EXAMPLE_CONFIG)
+    channels = [
+        channel.model_copy(update={"enabled": True}) if isinstance(channel, TelegramChannel) else channel
+        for channel in cfg.channels
+    ]
+    return cfg.model_copy(update={"channels": channels})
+
+
+async def _open_invite(pool: Pool, cfg: Config, code: str, expires_at: datetime) -> None:
+    """Store an open ``ventas`` invite created by the owner."""
+    invite = Invite(INVITE_HOLDER, frozenset({"ventas"}), cfg.owner.profile)
+    async with pool.connection() as conn:
+        await create_invite(conn, hash_code(code), invite, UPDATE_AT - timedelta(hours=1), expires_at)
+
+
+@asynccontextmanager
+async def _erp_client(
+    pool: Pool, bot: _Bot, tmp_path: Path, *, erp_on: bool = True, intake_pool: Pool | None = None
+) -> AsyncIterator[httpx.AsyncClient]:
+    """Yield a webhook client built by ``TelegramBuilder`` as ``app.py`` does, with ERP on or off."""
+    cfg = _erp_config()
+    erp = None
+    if erp_on:
+        (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
+        erp = await erp_wiring(pool, tmp_path, cfg, AVAILABLE)
+        assert erp is not None
+    senders = None if erp is None else erp.services.db_senders
+    builder = TelegramBuilder(
+        tmp_path,
+        sender_fallback=None if senders is None else senders.resolve,
+        extra_addresses=None if senders is None else senders.telegram_ids,
+        invite_pattern=None if erp is None else INVITE_PATTERN,
+        erp=erp,
+    )
+    settings = IntakeSettings(
+        max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
+    )
+    intake_deps = IntakeDeps(
+        pool=intake_pool or pool, intake=settings, front_door=None if erp is None else erp.front_door
+    )
+    store = SecretStore(
+        {
+            **dict.fromkeys(TELEGRAM_SECRETS | CHANNEL_SECRETS, HASH_KEY),
+            "telegram_webhook_secret": STRONG_WEBHOOK_KEY,
+        }
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(bot.handler)) as bot_http:
+        wiring = builder(cfg, store, bot_http, intake_deps)
+        assert wiring is not None
+        assert wiring.router is not None
+        app = FastAPI()
+        app.include_router(wiring.router)
+        async with httpx.AsyncClient(
+            transport=httpx.ASGITransport(app=app), base_url="http://test"
+        ) as client:
+            yield client
+
+
+async def _post_start(client: httpx.AsyncClient, user_id: int, code: str) -> httpx.Response:
+    return await _post(client, _body(_start_update(user_id, code)), secret=STRONG_WEBHOOK_KEY)
+
+
+async def _person_by_telegram(pool: Pool, user_id: int) -> str | None:
+    async with pool.connection() as conn:
+        return await person_by_telegram(conn, user_id)
+
+
+async def _outbox_rule_ids(pool: Pool, profile_id: str) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            """SELECT payload_json->>'rule_id' FROM outbox WHERE "to" = %s""", (profile_id,)
+        )
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def test_valid_invite_start_creates_the_person_and_publishes_their_menu(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D011 R-K15 a valid start → 200, the person, one K-007 row and their Menú; no log holds the code."""
+    cfg, bot, user_id, code = _erp_config(), _bot(), _unknown_user_id(), _invite_code()
+    await _open_invite(db_pool, cfg, code, UPDATE_AT + timedelta(hours=1))
+
+    with caplog.at_level(logging.DEBUG):
+        async with _erp_client(db_pool, bot, tmp_path) as client:
+            response = await _post_start(client, user_id, code)
+
+    assert response.status_code == 200
+    person = await _person_by_telegram(db_pool, user_id)
+    assert person is not None
+    assert await _outbox_rule_ids(db_pool, person) == ["K-007"]
+    menus = [payload for method, payload in bot.calls if method == "setMyCommands"]
+    assert [m["scope"] for m in menus] == [{"type": "chat", "chat_id": user_id}]
+    assert code not in caplog.text
+
+
+async def test_refused_invite_start_is_answered_with_k003(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D011 an expired code → 200 and one sendMessage with K-003 straight to that Telegram id."""
+    cfg, bot, user_id, code = _erp_config(), _bot(), _unknown_user_id(), _invite_code()
+    await _open_invite(db_pool, cfg, code, UPDATE_AT - timedelta(minutes=1))
+
+    async with _erp_client(db_pool, bot, tmp_path) as client:
+        response = await _post_start(client, user_id, code)
+
+    assert response.status_code == 200
+    assert bot.calls == [("sendMessage", {"chat_id": user_id, "text": KERNEL.text("K-003")})]
+    assert await _person_by_telegram(db_pool, user_id) is None
+
+
+async def test_failed_refusal_send_still_returns_200(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D011 a sendMessage the Bot API rejects (TelegramError) is logged and the update still gets 200."""
+    cfg, bot, user_id, code = _erp_config(), _bot(status=400), _unknown_user_id(), _invite_code()
+    await _open_invite(db_pool, cfg, code, UPDATE_AT - timedelta(minutes=1))
+
+    async with _erp_client(db_pool, bot, tmp_path) as client:
+        response = await _post_start(client, user_id, code)
+
+    assert response.status_code == 200
+    assert [method for method, _ in bot.calls] == ["sendMessage"]
+
+
+async def test_invite_start_with_the_database_down_returns_503(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D011 a redeem that cannot reach the database asks Telegram to redeliver: 503."""
+    cfg, bot, user_id, code = _erp_config(), _bot(), _unknown_user_id(), _invite_code()
+    await _open_invite(db_pool, cfg, code, UPDATE_AT + timedelta(hours=1))
+    closed: Pool = AsyncConnectionPool(db_pool.conninfo, open=False)
+
+    async with _erp_client(db_pool, bot, tmp_path, intake_pool=closed) as client:
+        response = await _post_start(client, user_id, code)
+
+    assert response.status_code == 503
+    assert await _person_by_telegram(db_pool, user_id) is None
+
+
+async def test_invite_start_with_erp_off_is_dropped_like_an_unknown_sender(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D011 with ERP off the start is an unknown sender: 200, nothing stored, logged by digest only."""
+    cfg, bot, user_id, code = _erp_config(), _bot(), _unknown_user_id(), _invite_code()
+    await _open_invite(db_pool, cfg, code, UPDATE_AT + timedelta(hours=1))
+
+    with caplog.at_level(logging.INFO, logger="invoicebot.api.telegram_webhook"):
+        async with _erp_client(db_pool, bot, tmp_path, erp_on=False) as client:
+            response = await _post_start(client, user_id, code)
+
+    assert response.status_code == 200
+    assert bot.calls == []
+    assert await _person_by_telegram(db_pool, user_id) is None
+    assert f"ignored sender {sender_hash(HASH_KEY, str(user_id))}" in caplog.text

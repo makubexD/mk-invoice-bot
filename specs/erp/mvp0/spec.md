@@ -89,7 +89,7 @@ R-K9 (the question for a file during focus) is reserved for the first module tha
 | AD-001 | ¿Qué quieres ver? |
 | AD-002 | Personas: {lines} |
 | AD-003 | ¿De quién son los permisos? |
-| AD-004 | {name} tiene: {areas}. |
+| AD-004 | {name} tiene: {areas}.{covers} |
 | AD-005 | Listo: {name} ahora tiene {area}. |
 | AD-006 | Listo: {name} ya no tiene {area}. |
 | AD-007 | El administrador siempre tiene todas las áreas. |

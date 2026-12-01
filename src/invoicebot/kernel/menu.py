@@ -1,15 +1,40 @@
 """The Menú's module entries: which ERP commands each person may see (R-K11)."""
 
-from collections.abc import Mapping
+import logging
+from collections.abc import Awaitable, Callable, Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import SenderRole
-from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.access import Roles, areas_for
+from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.store import granted_areas
+from invoicebot.kernel.store import db_now, granted_areas
+
+logger = logging.getLogger(__name__)
+
+#: Capture's Menú entries of a config profile, ``[]`` for a database person.
+BaseEntries = Callable[[str], list[tuple[str, str]]]
+#: Sets the Telegram command list of one chat: ``(chat_id, entries)``.
+PublishCommands = Callable[[int, list[tuple[str, str]]], Awaitable[None]]
+
+
+class MenuRefresher(Protocol):
+    """Republishes the Telegram Menú of the given people, after the message's transaction commits (R-K15)."""
+
+    async def __call__(self, profile_ids: Iterable[str]) -> None:
+        """Refresh the Menú of each profile id."""
+
+
+@dataclass(eq=False)
+class MenuSlot:
+    """Holds the ``MenuRefresher``, set late because the front door is built before the Telegram client."""
+
+    refresher: MenuRefresher | None = None
 
 
 def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str, str]]:
@@ -27,3 +52,56 @@ async def menu_extras(
         if entries := module_entries(registry, areas):
             extras[profile_id] = entries
     return extras
+
+
+@dataclass(frozen=True)
+class MenuPorts:
+    """The two calls the refresher is given: capture's entries and the Telegram publish."""
+
+    base_entries: BaseEntries
+    publish: PublishCommands
+
+
+class TelegramMenuRefresher:
+    """Republishes the Telegram Menú: capture's entries plus the module entries a person may see (R-K15)."""
+
+    def __init__(
+        self,
+        pool: AsyncConnectionPool[AsyncConnection[Any]],
+        registry: Registry,
+        roles: Roles,
+        db_senders: DbSenders,
+        telegram_ids: Mapping[str, int],
+        ports: MenuPorts,
+    ) -> None:
+        self._pool = pool
+        self._registry = registry
+        self._roles = roles
+        self._db_senders = db_senders
+        self._telegram_ids = telegram_ids
+        self._ports = ports
+
+    async def __call__(self, profile_ids: Iterable[str]) -> None:
+        """Publish each person's Menú; skip people without a Telegram id; log a failed publish."""
+        chat_ids = self._db_senders.telegram_ids
+        targets = [(p, chat_ids[p] if p in chat_ids else self._telegram_ids.get(p)) for p in profile_ids]
+        async with self._pool.connection() as conn, conn.transaction():
+            await conn.execute("SET TRANSACTION READ ONLY")
+            now = await db_now(conn)
+            menus = [
+                (chat_id, await self._entries(conn, profile_id, now))
+                for profile_id, chat_id in targets
+                if chat_id is not None
+            ]
+        for chat_id, entries in menus:
+            try:
+                await self._ports.publish(chat_id, entries)
+            except Exception as err:  # top-level boundary: one failed chat must not stop the others
+                logger.warning("Menú publish failed (%s)", type(err).__name__)
+
+    async def _entries(
+        self, conn: AsyncConnection[Any], profile_id: str, now: datetime
+    ) -> list[tuple[str, str]]:
+        """Return capture's entries for ``profile_id`` followed by the module entries it may see."""
+        areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
+        return [*self._ports.base_entries(profile_id), *module_entries(self._registry, areas)]

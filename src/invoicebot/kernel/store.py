@@ -80,6 +80,74 @@ CLOSE_FOCUS_SQL = """
     WHERE profile_id = %s
 """
 
+ADD_DB_PERSON_SQL = """
+    INSERT INTO k_people (profile_id, display_name, source, active, created_at, telegram_user_id, whatsapp)
+    VALUES ('p-' || nextval('k_person_seq'), %s, 'db', true, %s, %s, %s)
+    RETURNING profile_id
+"""
+
+DB_PEOPLE_SQL = """
+    SELECT profile_id, display_name, telegram_user_id, whatsapp
+    FROM k_people
+    WHERE source = 'db' AND active
+    ORDER BY profile_id
+"""
+
+PERSON_BY_TELEGRAM_SQL = "SELECT profile_id FROM k_people WHERE telegram_user_id = %s"
+
+WHATSAPP_TAKEN_SQL = "SELECT 1 FROM k_people WHERE whatsapp = %s"
+
+CREATE_INVITE_SQL = """
+    INSERT INTO k_invites (code_hash, display_name, areas, created_by, created_at, expires_at)
+    VALUES (%s, %s, %s, %s, %s, %s)
+"""
+
+TAKE_INVITE_SQL = """
+    UPDATE k_invites
+    SET used_at = %(now)s
+    WHERE code_hash = %(code_hash)s AND used_at IS NULL AND expires_at > %(now)s
+    RETURNING display_name, areas, created_by
+"""
+
+INVITE_USED_BY_SQL = "SELECT used_by FROM k_invites WHERE code_hash = %s"
+
+SET_INVITE_USER_SQL = "UPDATE k_invites SET used_by = %s WHERE code_hash = %s"
+
+REFUSE_INVITE_SQL = """
+    UPDATE k_invites
+    SET refused_at = %(now)s
+    WHERE code_hash = %(code_hash)s AND refused_at IS NULL
+        AND (used_at IS NOT NULL OR expires_at <= %(now)s)
+    RETURNING 1
+"""
+
+OWN_AREAS_SQL = """
+    SELECT area
+    FROM k_grants
+    WHERE profile_id = %s AND covers_profile_id = %s
+"""
+
+ADD_COVER_SQL = """
+    INSERT INTO k_grants (profile_id, area, granted_by, granted_at, ends_at, covers_profile_id)
+    VALUES (%s, %s, %s, %s, %s, %s)
+    ON CONFLICT (profile_id, area, covers_profile_id) DO UPDATE
+    SET granted_by = EXCLUDED.granted_by, granted_at = EXCLUDED.granted_at, ends_at = EXCLUDED.ends_at
+"""
+
+COVERS_OF_SQL = """
+    SELECT covers_profile_id, area, ends_at
+    FROM k_grants
+    WHERE profile_id = %s AND covers_profile_id <> %s AND ends_at > %s
+    ORDER BY covers_profile_id, area
+"""
+
+END_COVER_SQL = """
+    UPDATE k_grants
+    SET ends_at = %(now)s
+    WHERE profile_id = %(holder)s AND covers_profile_id = %(covered)s
+        AND (ends_at IS NULL OR ends_at > %(now)s)
+"""
+
 
 async def db_now(conn: AsyncConnection[Any]) -> datetime:
     """Return the database clock, for work that has no message time (startup, the CLI)."""
@@ -97,6 +165,35 @@ class Person:
 
     profile_id: str
     display_name: str
+
+
+@dataclass(frozen=True)
+class DbPerson:
+    """A person the admin added in the bot, with the one channel address they use (R-K19)."""
+
+    profile_id: str
+    display_name: str
+    telegram_user_id: int | None
+    whatsapp: str | None
+
+
+@dataclass(frozen=True)
+class Invite:
+    """An invite: the name and areas the new person gets, and who created it (R-K19)."""
+
+    display_name: str
+    areas: frozenset[str]
+    created_by: str
+
+
+@dataclass(frozen=True)
+class Cover:
+    """Areas ``holder`` holds on behalf of ``covered`` until ``ends_at`` (R-K20)."""
+
+    holder: str
+    covered: str
+    areas: frozenset[str]
+    ends_at: datetime
 
 
 @dataclass(frozen=True)
@@ -151,6 +248,119 @@ async def granted_areas(conn: AsyncConnection[Any], profile_id: str, now: dateti
     """
     cur = await conn.execute(GRANTED_AREAS_SQL, (profile_id, now))
     return frozenset(row[0] for row in await cur.fetchall())
+
+
+async def add_db_person(
+    conn: AsyncConnection[Any],
+    display_name: str,
+    *,
+    telegram_user_id: int | None = None,
+    whatsapp: str | None = None,
+    now: datetime,
+) -> DbPerson:
+    """Add an active database person with the next ``p-<n>`` id (R-K19). Does not commit."""
+    cur = await conn.execute(ADD_DB_PERSON_SQL, (display_name, now, telegram_user_id, whatsapp))
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("INSERT INTO k_people returned no row")
+    return DbPerson(row[0], display_name, telegram_user_id, whatsapp)
+
+
+async def db_people(conn: AsyncConnection[Any]) -> list[DbPerson]:
+    """Return the active database people ordered by profile id (R-K19). Does not commit."""
+    cur = await conn.execute(DB_PEOPLE_SQL)
+    return [DbPerson(*row) for row in await cur.fetchall()]
+
+
+async def person_by_telegram(conn: AsyncConnection[Any], telegram_user_id: int) -> str | None:
+    """Return the profile id stored for a Telegram user id, active or not (R-K19). Does not commit."""
+    cur = await conn.execute(PERSON_BY_TELEGRAM_SQL, (telegram_user_id,))
+    row = await cur.fetchone()
+    return None if row is None else str(row[0])
+
+
+async def whatsapp_taken(conn: AsyncConnection[Any], number: str) -> bool:
+    """Return whether a person, active or not, already has this WhatsApp number (R-K19).
+
+    Does not commit.
+    """
+    cur = await conn.execute(WHATSAPP_TAKEN_SQL, (number,))
+    return await cur.fetchone() is not None
+
+
+async def create_invite(
+    conn: AsyncConnection[Any], code_hash: str, invite: Invite, now: datetime, expires_at: datetime
+) -> None:
+    """Store an open invite under the hash of its code (R-K19). Does not commit."""
+    row = (code_hash, invite.display_name, sorted(invite.areas), invite.created_by, now, expires_at)
+    await conn.execute(CREATE_INVITE_SQL, row)
+
+
+async def take_invite(conn: AsyncConnection[Any], code_hash: str, now: datetime) -> Invite | None:
+    """Mark an unused, unexpired invite used and return it; None when it cannot be taken (R-K19).
+
+    Does not commit.
+    """
+    cur = await conn.execute(TAKE_INVITE_SQL, {"now": now, "code_hash": code_hash})
+    row = await cur.fetchone()
+    return None if row is None else Invite(row[0], frozenset(row[1]), row[2])
+
+
+async def invite_used_by(conn: AsyncConnection[Any], code_hash: str) -> str | None:
+    """Return the profile id that used the invite, or None (R-K19). Does not commit."""
+    cur = await conn.execute(INVITE_USED_BY_SQL, (code_hash,))
+    row = await cur.fetchone()
+    return None if row is None or row[0] is None else str(row[0])
+
+
+async def set_invite_user(conn: AsyncConnection[Any], code_hash: str, profile_id: str) -> None:
+    """Record which person the invite created (R-K19). Does not commit."""
+    await conn.execute(SET_INVITE_USER_SQL, (profile_id, code_hash))
+
+
+async def refuse_invite_once(conn: AsyncConnection[Any], code_hash: str, now: datetime) -> bool:
+    """Stamp a used or expired invite as refused; True only the first time (R-K19).
+
+    Does not commit.
+    """
+    cur = await conn.execute(REFUSE_INVITE_SQL, {"now": now, "code_hash": code_hash})
+    return await cur.fetchone() is not None
+
+
+async def own_areas(conn: AsyncConnection[Any], profile_id: str) -> frozenset[str]:
+    """Return the person's own grants, without covers (R-K20). Does not commit."""
+    cur = await conn.execute(OWN_AREAS_SQL, (profile_id, OWN_GRANT))
+    return frozenset(row[0] for row in await cur.fetchall())
+
+
+async def add_cover(conn: AsyncConnection[Any], cover: Cover, by: str, now: datetime) -> None:
+    """Give ``cover.holder`` the areas of ``cover.covered`` until ``cover.ends_at`` (R-K20).
+
+    An existing row for the same area gets the new end. Does not commit.
+    """
+    for area in sorted(cover.areas):
+        await conn.execute(ADD_COVER_SQL, (cover.holder, area, by, now, cover.ends_at, cover.covered))
+
+
+async def covers_of(conn: AsyncConnection[Any], holder: str, now: datetime) -> list[Cover]:
+    """Return the active covers ``holder`` has, one per covered person, by covered id (R-K20).
+
+    Does not commit.
+    """
+    cur = await conn.execute(COVERS_OF_SQL, (holder, OWN_GRANT, now))
+    by_covered: dict[str, tuple[set[str], datetime]] = {}
+    for covered, area, ends_at in await cur.fetchall():
+        areas, latest = by_covered.setdefault(covered, (set(), ends_at))
+        areas.add(area)
+        by_covered[covered] = (areas, max(latest, ends_at))
+    return [
+        Cover(holder, covered, frozenset(areas), ends_at) for covered, (areas, ends_at) in by_covered.items()
+    ]
+
+
+async def end_cover(conn: AsyncConnection[Any], holder: str, covered: str, now: datetime) -> None:
+    """End the pair's active cover rows at ``now``; the rows stay (R-K20). Does not commit."""
+    await conn.execute(END_COVER_SQL, {"now": now, "holder": holder, "covered": covered})
 
 
 async def audit(conn: AsyncConnection[Any], now: datetime, entry: AuditEntry) -> None:

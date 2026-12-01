@@ -146,3 +146,92 @@ def test_secret_problem_without_whatsapp_config_is_none() -> None:
 def test_secret_problem_with_every_secret_is_none() -> None:
     """R-1.7: a configured WhatsApp channel with both secret views complete raises no problem."""
     assert whatsapp_wiring.secret_problem(_config(), SecretStore(_secrets())) is None
+
+
+def _captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
+    """Replace the transport and router factories with recorders of what they were given."""
+    seen: dict[str, Any] = {}
+
+    def fake_transport(client: object, pool: object, **kwargs: Any) -> Any:
+        seen["numbers"] = kwargs["numbers"]
+        return cast(Any, None)
+
+    def fake_router(deps: Any) -> APIRouter:
+        seen["deps"] = deps
+        return APIRouter()
+
+    monkeypatch.setattr("invoicebot.wiring.whatsapp.make_transport", fake_transport)
+    monkeypatch.setattr("invoicebot.wiring.whatsapp.make_router", fake_router)
+    return seen
+
+
+async def _build(http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch, **kwargs: Any) -> dict[str, Any]:
+    """Build the WhatsApp channel with ``kwargs`` and return what its factories received."""
+    seen = _captured(monkeypatch)
+    cfg = _config()
+    builder = WhatsAppBuilder(Path("/nonexistent-data-dir"), **kwargs)
+    assert builder(cfg, SecretStore(_secrets()), http, _intake_deps(cfg)) is not None
+    return seen
+
+
+async def test_builder_without_new_arguments_keeps_config_maps_and_index(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: no new arguments give the plain config map and an index with no fallback."""
+    seen = await _build(http, monkeypatch)
+
+    assert seen["numbers"] == {"yo": "51999999999", "asistente": "51988888888"}
+    assert type(seen["numbers"]) is dict
+    assert seen["deps"].index.resolve("whatsapp", "51999999999") == "yo"
+    assert seen["deps"].index.resolve("whatsapp", "51977777777") is None
+
+
+async def test_extra_addresses_resolve_a_database_person(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: an extra address map resolves a profile id the config does not have."""
+    seen = await _build(http, monkeypatch, extra_addresses={"p-1": "51955555555"})
+
+    assert seen["numbers"]["p-1"] == "51955555555"
+    assert seen["numbers"]["yo"] == "51999999999"
+
+
+async def test_config_address_wins_over_the_extra_one(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: a key in both maps resolves to the config value."""
+    seen = await _build(http, monkeypatch, extra_addresses={"yo": "51900000000"})
+
+    assert seen["numbers"]["yo"] == "51999999999"
+
+
+async def test_extra_address_added_after_the_build_is_seen(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: a person added to the extra map after the transport was built resolves."""
+    extra: dict[str, str] = {}
+
+    seen = await _build(http, monkeypatch, extra_addresses=extra)
+    assert "p-2" not in seen["numbers"]
+
+    extra["p-2"] = "51944444444"
+
+    assert seen["numbers"]["p-2"] == "51944444444"
+
+
+async def test_sender_fallback_resolves_a_database_sender_in_the_webhook_index(
+    http: httpx.AsyncClient, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K19: the webhook index asks the fallback for a sender the config does not list."""
+    seen = await _build(
+        http,
+        monkeypatch,
+        sender_fallback=lambda channel, sender: (
+            "p-1" if (channel, sender) == ("whatsapp", "51955555555") else None
+        ),
+    )
+
+    index = seen["deps"].index
+    assert index.resolve("whatsapp", "51955555555") == "p-1"
+    assert index.resolve("whatsapp", "51966666666") is None
+    assert index.resolve("whatsapp", "51999999999") == "yo"

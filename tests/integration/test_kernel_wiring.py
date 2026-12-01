@@ -1,4 +1,4 @@
-"""Integration tests for building the ERP front door at startup (R-K17)."""
+"""Integration tests for building the ERP front door and kernel services at startup (R-K17, R-K19)."""
 
 import logging
 from collections.abc import AsyncIterator
@@ -14,14 +14,16 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
+from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.texts import Catalog
-from invoicebot.kernel.wiring import ModuleFactory, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+#: A synthetic Telegram user id no example profile uses.
+DB_TELEGRAM_ID = 900_000_001
 
 
 async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -49,7 +51,7 @@ async def _people(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> dict[str, 
         return {row[0]: row[1] for row in await cur.fetchall()}
 
 
-async def _wire(pool: AsyncConnectionPool[AsyncConnection[Any]], config_dir: Path) -> FrontDoor | None:
+async def _wire(pool: AsyncConnectionPool[AsyncConnection[Any]], config_dir: Path) -> ErpWiring | None:
     return await erp_wiring(pool, config_dir, load_config(EXAMPLE_CONFIG), AVAILABLE)
 
 
@@ -93,8 +95,23 @@ async def test_enabled_module_builds_the_front_door_and_mirrors_profiles(
     (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
     cfg = load_config(EXAMPLE_CONFIG)
 
-    front_door = await _wire(db_pool, tmp_path)
+    erp = await _wire(db_pool, tmp_path)
 
-    assert front_door is not None
-    assert front_door.registry.by_name("demo").area == "ventas"
+    assert erp is not None
+    assert erp.front_door.registry.by_name("demo").area == "ventas"
     assert await _people(db_pool) == {pid: profile.name for pid, profile in cfg.profiles.items()}
+
+
+async def test_enabled_module_loads_database_people_into_the_senders(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-K19 a stored database person resolves by Telegram id through the wired services."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    async with db_pool.connection() as conn:
+        now = await db_now(conn)
+        person = await add_db_person(conn, "Ana Demo", telegram_user_id=DB_TELEGRAM_ID, now=now)
+
+    erp = await _wire(db_pool, tmp_path)
+
+    assert erp is not None
+    assert erp.services.db_senders.resolve("telegram", str(DB_TELEGRAM_ID)) == person.profile_id

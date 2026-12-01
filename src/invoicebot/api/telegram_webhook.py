@@ -11,7 +11,10 @@ acknowledgement, not a message, so it bypasses the outbox and a failure is
 logged and ignored. Once the press is stored and acknowledged, the pressed
 message's keyboard is edited so its callback buttons go and its URL buttons
 stay (D195); like the acknowledgement, that edit is not a message, so it
-bypasses the outbox and a failure is logged and ignored.
+bypasses the outbox and a failure is logged and ignored. With ERP on, an unknown
+sender's invite link is redeemed once the update is stored; a refused code is answered
+straight to that Telegram id, since the sender has no profile the outbox could address
+(E-D011). Those logs name only the sender digest and the outcome, never the code.
 """
 
 from __future__ import annotations
@@ -19,15 +22,21 @@ from __future__ import annotations
 import asyncio
 import hmac
 import logging
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import UTC, datetime
 
+import psycopg
+import psycopg_pool
 from fastapi import APIRouter, Request, Response
 
 from invoicebot.api.intake_route import IntakeDeps, intake, parse_json, read_body
 from invoicebot.channels.profiles import ProfileIndex
+from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import TelegramClient, TelegramError
-from invoicebot.channels.telegram.parse import SettledKeyboard, parse_update
+from invoicebot.channels.telegram.parse import InviteStart, SettledKeyboard, parse_update
+from invoicebot.kernel.invites import Redeemed, Refused
+from invoicebot.kernel.texts_es import KERNEL
 
 logger = logging.getLogger(__name__)
 
@@ -37,6 +46,11 @@ WEBHOOK_HEADER = "X-Telegram-Bot-Api-Secret-Token"
 ANSWER_TIMEOUT_SECONDS = 5.0
 #: Telegram's description of an edit that would leave the keyboard as it is (D228).
 NOT_MODIFIED = "message is not modified"
+#: The answer to a used or expired invite code (E-D011).
+INVITE_REFUSED = "K-003"
+
+#: Redeems one invite start in its own transaction (E-D011); set only with ERP on.
+type InviteHandler = Callable[[InviteStart], Awaitable[Redeemed | Refused | None]]
 
 
 @dataclass(frozen=True)
@@ -49,6 +63,7 @@ class TelegramWebhookDeps:
     webhook_secret: str
     sender_hash_key: str
     client: TelegramClient
+    on_invite_start: InviteHandler | None = None
 
 
 def _secret_matches(header: str | None, secret: str) -> bool:
@@ -84,6 +99,8 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
         for digest in dict.fromkeys(parsed.unknown_senders):
             logger.info("ignored sender %s", digest)
         response = await intake(deps.intake_deps, parsed.messages)
+        if response.status_code == 200 and deps.on_invite_start is not None and parsed.invite_starts:
+            response = await _invite_starts(deps, deps.on_invite_start, parsed.invite_starts, response)
         if response.status_code == 200:
             deadline = asyncio.get_running_loop().time() + ANSWER_TIMEOUT_SECONDS
             for query_id in parsed.callback_query_ids:
@@ -93,6 +110,34 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
         return response
 
     return router
+
+
+async def _invite_starts(
+    deps: TelegramWebhookDeps, handler: InviteHandler, starts: list[InviteStart], stored: Response
+) -> Response:
+    """Redeem each start and answer a refusal; a database error asks Telegram to redeliver (E-D011)."""
+    deadline = asyncio.get_running_loop().time() + ANSWER_TIMEOUT_SECONDS
+    for start in starts:
+        try:
+            outcome = await handler(start)
+        except (psycopg.Error, psycopg_pool.PoolTimeout, psycopg_pool.PoolClosed) as exc:
+            logger.error("invite start database error", extra={"error_type": type(exc).__name__})
+            return Response(status_code=503)
+        digest = sender_hash(deps.sender_hash_key, str(start.telegram_user_id))
+        word = "ignored" if outcome is None else type(outcome).__name__.lower()
+        logger.info("invite start %s from %s", word, digest)
+        if isinstance(outcome, Refused):
+            await _refuse(deps.client, start.telegram_user_id, deadline)
+    return stored
+
+
+async def _refuse(client: TelegramClient, chat_id: int, deadline: float) -> None:
+    """Send ``K-003`` straight to the refused sender by the request's ``deadline``, logging a failure."""
+    try:
+        async with asyncio.timeout_at(deadline):
+            await client.send_message({"chat_id": chat_id, "text": KERNEL.text(INVITE_REFUSED)})
+    except (TelegramError, TimeoutError) as exc:
+        logger.warning("invite refusal not sent", extra={"error_type": type(exc).__name__})
 
 
 async def _answer_callback_query(client: TelegramClient, query_id: str, deadline: float) -> None:
