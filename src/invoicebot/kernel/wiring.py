@@ -1,9 +1,10 @@
-"""Build the ERP front door from ``erp.yaml`` at startup, or nothing when ERP is off (R-K17)."""
+"""Build the ERP front door and kernel services from ``erp.yaml``, or nothing when ERP is off (R-K17)."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 
@@ -18,7 +19,7 @@ from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
-from invoicebot.kernel.store import db_now, sync_config_people
+from invoicebot.kernel.store import db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake_config import admin_profiles
@@ -32,12 +33,21 @@ type ModuleFactory = Callable[[ErpConfig, Roles], Module]
 _MODULES_OFF = "every ERP module stays off"
 
 
+@dataclass(frozen=True, slots=True)
+class ErpWiring:
+    """The front door and the kernel services it shares with the channel builders (R-K19)."""
+
+    front_door: FrontDoor
+    services: KernelServices
+
+
 async def erp_wiring(
     pool: Pool, config_dir: Path, cfg: Config, available: Mapping[str, ModuleFactory]
-) -> FrontDoor | None:
-    """Return the front door for the enabled modules, or None so capture runs alone.
+) -> ErpWiring | None:
+    """Return the front door and services for the enabled modules, or None so capture runs alone.
 
-    Only an enabled setup touches the database, to mirror the config profiles into ``k_people``.
+    Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
+    and loads the database people into the one ``DbSenders`` the channels share (R-K19).
     """
     built = erp_registry(config_dir, cfg, available)
     if built is None:
@@ -51,7 +61,9 @@ async def erp_wiring(
     async with pool.connection() as conn:
         now = await db_now(conn)
         await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
+        people = await db_people(conn)
     senders = DbSenders()
+    senders.load(people)
     services = KernelServices(
         senders,
         recipient_channel_for(cfg, senders),
@@ -59,7 +71,8 @@ async def erp_wiring(
         cfg.owner.timezone,
         MenuSlot(),
     )
-    return FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
+    front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
+    return ErpWiring(front_door, services)
 
 
 def erp_registry(

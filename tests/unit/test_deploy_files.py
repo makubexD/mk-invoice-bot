@@ -48,3 +48,8 @@ def test_builder_disables_python_downloads() -> None:
 
     assert builder_stages, "no builder stage found"
     assert "UV_PYTHON_DOWNLOADS=never" in builder_stages[0]
+
+
+def test_dockerfile_runs_one_worker() -> None:
+    """E-D009 the image runs one uvicorn worker, so the in-memory database senders stay the only copy."""
+    assert '"--workers", "1"' in _dockerfile(), "E-D009: database people live in memory; run one worker"

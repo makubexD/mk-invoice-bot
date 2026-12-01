@@ -188,14 +188,14 @@ async def _door(pool: Pool, tmp_path: Path, factories: Mapping[str, ModuleFactor
     (tmp_path / "erp.yaml").write_text(
         f"enabled: [admin]\nfocus_timeout_minutes: {FOCUS_TIMEOUT_MINUTES}\n", encoding="utf-8"
     )
-    front_door = await erp_wiring(pool, tmp_path, cfg, factories)
-    assert front_door is not None
+    erp = await erp_wiring(pool, tmp_path, cfg, factories)
+    assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
     )
     async with httpx.AsyncClient(transport=httpx.MockTransport(_bot_api)) as bot_http:
         deps = TelegramWebhookDeps(
-            intake_deps=IntakeDeps(pool=pool, intake=settings, front_door=front_door),
+            intake_deps=IntakeDeps(pool=pool, intake=settings, front_door=erp.front_door),
             index=ProfileIndex.from_config(cfg),
             owner_profile=person.profile_id,
             webhook_secret=WEBHOOK_KEY,
