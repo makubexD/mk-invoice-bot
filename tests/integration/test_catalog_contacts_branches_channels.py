@@ -485,3 +485,80 @@ async def test_no_anexo_of_another_branch_does_not_save_the_branch(chat: Catalog
 
     assert again.rule_id == "CA-141"
     assert await _branches(db_pool, party_id) == []
+
+
+async def _contact_edit_at_role(chat: CatalogChat, party_id: int, contact_id: int) -> None:
+    await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    await chat.send("Jorge Ruiz")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_editing_a_contact_shows_its_email_and_phone_before_asking(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: the edit says what the contact has now, and says it again after a bad answer."""
+    party_id, contact_id = await _with_contact(db_pool)
+    await _contact_edit_at_role(chat, party_id, contact_id)
+
+    asked = await chat.choose("cat_conrole_sales")
+    refused = await chat.send("hola")
+
+    assert _rules(asked) == ["CA-242", "CA-134"]
+    assert "Ahora: jorge@bebidas-ejemplo.example · 999000002" in asked[0].text
+    assert "Catálogo · Bebidas Ejemplo" in asked[0].text
+    assert _rules(refused) == ["CA-242", "CA-135"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_contact_or_one_without_reach_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: nothing is shown while adding a contact, or when the edited one has no email or phone."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Eva")
+    adding = await chat.choose("cat_conrole_sales")
+    async with db_pool.connection() as conn:
+        bare = await parties.add_contact(
+            conn, party_id, parties.NewContact("Luis", "Ventas", None, None), actor=OWNER, now=NOW
+        )
+
+    await _contact_edit_at_role(chat, party_id, bare.id)
+    editing = await chat.choose("cat_conrole_sales")
+
+    assert _rules(adding) == ["CA-134"]
+    assert _rules(editing) == ["CA-134"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_editing_a_branch_shows_its_address_before_asking(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9, D3: the edit says what the branch has now, and says it again after a bad answer."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await chat.press(f"cat_bredit_{party_id}_{branch_id}")
+
+    asked = await chat.send("Sur")
+    refused = await chat.send("x" * 201)
+
+    assert _rules(asked) == ["CA-242", "CA-139"]
+    assert "Ahora: AV. EJEMPLO 1" in asked[0].text
+    assert _rules(refused) == ["CA-242", "CA-139"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_branch_or_one_without_address_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: nothing is shown while adding a branch, or when the edited one has no address."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newbranch_{party_id}")
+    adding = await chat.send("Norte")
+    async with db_pool.connection() as conn:
+        bare = await parties.add_branch(
+            conn, party_id, parties.NewBranch("Este", None, [], None), actor=OWNER, now=NOW
+        )
+
+    await chat.press(f"cat_bredit_{party_id}_{bare.id}")
+    editing = await chat.send("Oeste")
+
+    assert _rules(adding) == ["CA-139"]
+    assert _rules(editing) == ["CA-139"]

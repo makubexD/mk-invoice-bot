@@ -380,3 +380,34 @@ async def test_bank_currency_at_the_number_question_opens_the_list(chat: Catalog
 
     assert listed.rule_id == "CA-105"
     assert await _edits(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_terms_question_shows_the_stored_terms_first(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C8, D3: the edit says what the terms are now, and says it again after a bad answer."""
+    party_id, _ = await _supplier(db_pool)
+    async with db_pool.connection() as conn:
+        fields = {"terms": "50 % adelanto"}
+        await parties.update_party(conn, party_id, fields, actor=OWNER, now=NOW)
+    await chat.press(f"cat_supterms_{party_id}")
+
+    asked = await chat.choose("cat_supcur_usd")
+    refused = await chat.send("x" * 201)
+
+    assert [sent.rule_id for sent in asked] == ["CA-242", "CA-125"]
+    assert "Ahora: 50 % adelanto" in asked[0].text
+    assert "Catálogo · Bebidas Ejemplo" in asked[0].text
+    assert [sent.rule_id for sent in refused] == ["CA-242", "CA-125"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_terms_question_without_stored_terms_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C8, D3: nothing is shown when the supplier has no terms."""
+    party_id, _ = await _supplier(db_pool)
+    await chat.press(f"cat_supterms_{party_id}")
+
+    asked = await chat.choose("cat_supcur_usd")
+
+    assert [sent.rule_id for sent in asked] == ["CA-125"]

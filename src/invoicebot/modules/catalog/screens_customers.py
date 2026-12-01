@@ -79,6 +79,11 @@ async def _ask(
 async def _ask_field(ctx: CatalogContext, name: str, party_id: int | None, draft: dict[str, Any]) -> None:
     field = _FIELDS[name]
     draft = stamped(draft)
+    if name == "tax" and party_id is not None:
+        # An edit shows the stored number, so "no" is seen to clear it.
+        customer = await _customer(ctx, party_id)
+        if customer is not None and customer.tax_id:
+            await show(ctx, "CA-242", record=customer.short_name, value=clip(customer.tax_id))
     await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(name, draft))
 
 

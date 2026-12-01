@@ -382,6 +382,7 @@ CATALOG = Catalog(
         ),
         "CA-235": "Quité el nombre «{name}».",
         "CA-236": "«{name}» ahora es un producto aparte.",
+        "CA-242": "Ahora: {value}",
         "CA-241": (
             "No encuentro el RUC {ruc} en el padrón de SUNAT de esta semana; puede ser nuevo. "
             '¿Cómo se llama? Lo guardo como "sin verificar" y lo reviso cuando llegue el padrón nuevo.'

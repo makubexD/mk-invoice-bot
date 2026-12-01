@@ -505,6 +505,12 @@ async def ask(
     await show(ctx, text_id, rows, record=party.short_name)
 
 
+async def tell_current(ctx: CatalogContext, party: parties.Party, current: str | None) -> None:
+    """Show what an edit holds now (CA-242), so a "no" is seen to clear it; nothing when it holds nothing."""
+    if current:
+        await show(ctx, "CA-242", record=party.short_name, value=clip(current))
+
+
 async def question_at(
     ctx: CatalogContext, msg: InboundMessage, focus_step: str
 ) -> tuple[parties.Party, dict[str, Any]] | None:
@@ -615,6 +621,7 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if code is None:
         await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", draft))
         return
+    await tell_current(ctx, party, party.terms)
     await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
 
 
@@ -630,6 +637,7 @@ async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
         return
     party, draft = asked
     if not 1 <= len(text) <= _TERMS_MAX:
+        await tell_current(ctx, party, party.terms)
         await ask(ctx, "sup_terms", "CA-125", party, draft)
         return
     terms = None if text.lower() == texts_es.NO_ANSWER else text

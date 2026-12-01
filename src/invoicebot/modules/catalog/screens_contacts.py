@@ -21,6 +21,7 @@ from invoicebot.modules.catalog.screens_suppliers import (
     email_of,
     question_at,
     supplier_of,
+    tell_current,
 )
 from invoicebot.modules.catalog.view import back, button, clip, show
 from invoicebot.sunat.port import SunatPortError
@@ -151,7 +152,7 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
     choice = choice_of(arg, draft)
     role = _ROLES.get(choice) if choice is not None else None
     if role is not None:
-        await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": role})
+        await _ask_reach(ctx, party, {**draft, "role": role}, "CA-134")
     elif choice == _OTHER_ROLE:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
     else:
@@ -172,7 +173,13 @@ async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
     if not 1 <= len(text) <= _NAME_MAX:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
         return
-    await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": text})
+    await _ask_reach(ctx, party, {**draft, "role": text}, "CA-134")
+
+
+async def _ask_reach(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any], text_id: str) -> None:
+    """Ask for the email and phone, after what an edited contact has now."""
+    await tell_current(ctx, party, draft.get("current"))
+    await ask(ctx, "con_reach", text_id, party, draft)
 
 
 @step("con_reach", "add_contact")
@@ -183,7 +190,7 @@ async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     party, draft = asked
     reach = parse_reach(text)
     if reach is None:
-        await ask(ctx, "con_reach", "CA-135", party, draft)
+        await _ask_reach(ctx, party, draft, "CA-135")
         return
     contact = parties.NewContact(draft["name"], draft["role"], *reach)
     if "contact_id" in draft:
@@ -246,7 +253,13 @@ async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     if not 1 <= len(text) <= _NAME_MAX:
         await ask(ctx, "br_name", "CA-138", party, draft)
         return
-    await ask(ctx, "br_address", "CA-139", party, {**draft, "name": text})
+    await _ask_address(ctx, party, {**draft, "name": text})
+
+
+async def _ask_address(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
+    """Ask for the address, after what an edited branch has now."""
+    await tell_current(ctx, party, draft.get("current"))
+    await ask(ctx, "br_address", "CA-139", party, draft)
 
 
 @step("br_address", "add_branch")
@@ -256,7 +269,7 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
         return
     party, draft = asked
     if not 1 <= len(text) <= _ADDRESS_MAX:
-        await ask(ctx, "br_address", "CA-139", party, draft)
+        await _ask_address(ctx, party, draft)
         return
     address = None if text.lower() == texts_es.NO_ANSWER else text
     # An edit starts with the branch's services marked; a new one with none.

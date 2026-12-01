@@ -256,3 +256,38 @@ async def test_country_button_at_the_currency_question_opens_the_list(
 
     assert listed.rule_id != "CA-155"
     assert await _customers(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_editing_the_tax_number_shows_the_stored_one_first(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C10, D3: the edit says what the tax number is now, and says it again after a bad answer."""
+    await _add_spanish(chat)
+    customer = await _only_customer(db_pool)
+
+    asked = await chat.press(f"cat_cusfield_tax_{customer.id}")
+    refused = await chat.send("x" * 21)
+
+    assert _rules(asked) == ["CA-242", "CA-153"]
+    assert f"Catálogo · {NAME}" in asked[0].text
+    assert "Ahora: B00000000" in asked[0].text
+    assert _rules(refused) == ["CA-242", "CA-153"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_customer_or_one_without_a_tax_number_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C10, D3: nothing is shown while adding a customer, or when the edited one has no tax number."""
+    await chat.press("cat_newcustomer")
+    await chat.send("Importadora Ejemplo")
+    await chat.choose("cat_cuscountry_other")
+    adding = await chat.send("Chile")
+    await chat.send("no")
+    await chat.send("Av. Ejemplo 1, Santiago")
+    await chat.choose("cat_cuscur_eur")
+    customer = await _only_customer(db_pool)
+
+    editing = await chat.press(f"cat_cusfield_tax_{customer.id}")
+
+    assert _rules(adding) == ["CA-153"]
+    assert _rules(editing) == ["CA-153"]
