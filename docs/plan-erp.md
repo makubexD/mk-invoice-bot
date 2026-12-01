@@ -27,9 +27,9 @@ Rules every lane follows:
 | Dev Postgres on 5432 | Each lane sets `TEST_DATABASE_URL` to its own database, `erp_<lane>_test`. |
 | Migrations | One linear chain. The later lane re-points its migration to the current head before merge; CI fails on two heads. |
 | Core files (`app.py`, `api/intake_route.py`, `config/models.py`, `pipeline/`, `rules/messages_es.py`) | Changed only by the MVP 0 seam: E1a, and E1b's two named edits (`app.py` hands `ErpWiring` to the channel builders, `config/models.py` reserves `p-<n>` ids). After it, a lane adds its own package under `kernel/` or `modules/<name>/` and does not edit core. New dependencies go in a separate small PR from the coordinator. |
-| Plans and specs | The coordinator owns this roadmap, the platform plan and the contracts. A lane edits only its own `docs/plan-erp-<phase>.md` and `specs/erp/<mvp>/`. |
+| Plans and specs | The coordinator owns this roadmap, the platform plan and the contracts. A lane edits only its own `docs/plan-erp-<phase>.md` and `specs/erp/<mvp>/`, and runs the coordinator's `-fixes` plan for its phase. |
 | Real data (Drive, Gmail, SUNAT) | Never sent to the `mk-exec` worker (DeepSeek keeps data). The worker gets specs and synthetic data only; the initial bulk load runs inline in a Claude session. |
-| Merges | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. A lane merges its own pull request at its plan's finish, after its reviewer agents, when `pr-ready` exits 0. |
+| Merges | Small pull requests to `main`, one at a time, each behind a config switch that keeps the module off until its MVP goes live. A lane merges its own pull request at its plan's finish, after its reviewer agents, when `pr-ready` exits 0; the "Waits for" column below sets the order. |
 
 ## Phases
 
