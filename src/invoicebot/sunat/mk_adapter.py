@@ -8,11 +8,12 @@ around it: a cancelled call would lose ``paid_files``.
 import dataclasses
 import logging
 from collections.abc import Callable
-from typing import Literal, TypedDict
+from typing import Any, Literal, TypedDict
 
 import httpx
 import mk_sunat
 import psycopg
+from psycopg import AsyncConnection
 from pydantic import SecretStr
 
 from invoicebot.secrets import Secrets
@@ -105,21 +106,28 @@ class _PadronNotLoaded(Exception):
 class PadronTables:
     """The padrón tables as a ``mk_sunat.PadronSource`` (R-S16).
 
-    Each lookup takes its own pool connection, never the caller's transaction.
+    Reads on ``conn`` when given, else each lookup borrows its own pool connection.
     ``locales`` is always empty: the anexo file is not loaded, since nothing reads it (E-D059).
     """
 
-    def __init__(self, pool: Pool) -> None:
-        """Keep the pool the lookups borrow from."""
+    def __init__(self, pool: Pool, conn: AsyncConnection[Any] | None = None) -> None:
+        """Keep the pool the lookups borrow from, and the caller's connection to read on instead."""
         self._pool = pool
+        self._conn = conn
 
     async def buscar(self, ruc: str) -> mk_sunat.PadronMatch | None:
         """Return the padrón row of ``ruc`` with its load time, or None when it has none."""
+        if self._conn is not None:
+            return await self._match(self._conn, ruc)
         async with self._pool.connection() as conn:
-            loaded = await padron.loaded_at(conn)
-            if loaded is None:
-                raise _PadronNotLoaded
-            found = await padron.entry(conn, ruc)
+            return await self._match(conn, ruc)
+
+    async def _match(self, conn: AsyncConnection[Any], ruc: str) -> mk_sunat.PadronMatch | None:
+        """Read the padrón row of ``ruc`` on ``conn``."""
+        loaded = await padron.loaded_at(conn)
+        if loaded is None:
+            raise _PadronNotLoaded
+        found = await padron.entry(conn, ruc)
         if found is None:
             return None
         return mk_sunat.PadronMatch(
@@ -155,7 +163,7 @@ class MkSunatPort:
             timeout_seconds=timeout_seconds,
         )
         self._lookup_cfg = self._fetch_cfg.model_copy(update={"timeout_seconds": lookup_timeout_seconds})
-        self._source = PadronTables(pool)
+        self._pool = pool
         self._client = client
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
@@ -185,10 +193,18 @@ class MkSunatPort:
             credits_left=fetched.credits_left,
         )
 
-    async def lookup_ruc(self, ruc: str) -> Taxpayer:
-        """Look a taxpayer up in the padrón tables, within the lookup deadline (R-S1, R-S2)."""
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
+        """Look a taxpayer up in the padrón tables, within the lookup deadline (R-S1, R-S2).
+
+        With ``conn`` the read runs on the caller's connection, so a chat lookup holds one connection.
+
+        Raises:
+            TypeError: ``conn`` is given but is not a psycopg async connection.
+        """
+        if conn is not None and not isinstance(conn, AsyncConnection):
+            raise TypeError("conn must be a psycopg AsyncConnection")
         try:
-            found = await mk_sunat.lookup_ruc(self._lookup_cfg, ruc, source=self._source)
+            found = await mk_sunat.lookup_ruc(self._lookup_cfg, ruc, source=PadronTables(self._pool, conn))
         except _PadronNotLoaded:
             raise SunatUnavailable(None) from None
         except mk_sunat.SunatError as err:

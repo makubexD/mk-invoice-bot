@@ -108,3 +108,34 @@ async def test_lookup_with_a_malformed_load_time_is_unavailable(
 
     with pytest.raises(SunatUnavailable):
         await _port(db_pool).lookup_ruc(RUC)
+
+
+async def test_lookup_on_the_callers_connection_borrows_no_pool_connection(test_database_url: str) -> None:
+    """R-S16: a lookup given a connection reads on it; a pool of one held by the caller does not time out."""
+    async with AsyncConnectionPool[AsyncConnection[Any]](
+        test_database_url, min_size=1, max_size=1, timeout=1, open=False
+    ) as tiny_pool:
+        async with tiny_pool.connection() as conn:
+            await conn.execute("DELETE FROM padron")
+            await conn.execute("DELETE FROM kv WHERE key = %s", (RUC_LOADED_KEY,))
+            await conn.execute(
+                "INSERT INTO padron (ruc, razon_social, estado, condicion) VALUES (%s, %s, %s, %s)",
+                (int(RUC), "CAJAS EJEMPLO S.A.C.", "ACTIVO", "HABIDO"),
+            )
+            await kv.put(conn, RUC_LOADED_KEY, LOADED_AT, ttl=None)
+
+            found = await _port(tiny_pool).lookup_ruc(RUC, conn)
+
+        assert found.razon_social == "CAJAS EJEMPLO S.A.C."
+
+
+async def test_lookup_without_a_connection_borrows_from_the_pool(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a lookup without a connection still reads through the pool."""
+    await _seed_row(db_pool)
+    await _seed_loaded_at(db_pool)
+
+    found = await _port(db_pool).lookup_ruc(RUC, None)
+
+    assert found.ruc == RUC

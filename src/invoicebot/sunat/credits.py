@@ -79,6 +79,6 @@ class RecordingPort:
             # out of order. Raising would retry the job and spend another credit for the same document.
             logger.warning("perunio credits not recorded: %s", type(err).__name__)
 
-    async def lookup_ruc(self, ruc: str) -> Taxpayer:
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
         """Pass the lookup straight through to the inner port."""
-        return await self._inner.lookup_ruc(ruc)
+        return await self._inner.lookup_ruc(ruc, conn)

@@ -104,7 +104,7 @@ async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str
     if party is not None:
         return Existing(party)
     try:
-        taxpayer = await port.lookup_ruc(ruc)
+        taxpayer = await port.lookup_ruc(ruc, conn)
     except SunatNotFound:
         return NotInPadron()
     except SunatInvalid:

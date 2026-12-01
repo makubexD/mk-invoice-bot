@@ -225,8 +225,8 @@ class FakeSunat:
             credits_left=self._credits,
         )
 
-    async def lookup_ruc(self, ruc: str) -> Taxpayer:
-        """Return a known taxpayer, stamped with the time of the call."""
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:  # noqa: ARG002  # port signature; the fake has no database
+        """Return a known taxpayer, stamped with the time of the call; ``conn`` is unused."""
         self.calls.append(("lookup", ruc))
         if ruc in self._failures:
             raise self._failures[ruc].with_traceback(None)
