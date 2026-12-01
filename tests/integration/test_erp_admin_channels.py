@@ -170,9 +170,11 @@ class _Chats:
         return await self.send(sender, button_id=button.id)
 
     async def open_person(self, who: str) -> OutboundMessage:
-        """As the owner, open the admin menu, Permisos and the screen of ``who``; return AD-004."""
+        """As the owner, open Permisos, then Ver permisos and the screen of ``who``; return AD-004."""
         menu = await self.send(OWNER, text="/admin")
-        people = await self.press(OWNER, menu, "Permisos")
+        permissions = await self.press(OWNER, menu, "Permisos")
+        assert permissions.rule_id == "AD-018"
+        people = await self.press(OWNER, permissions, "Ver permisos")
         assert people.rule_id == "AD-003"
         person = await self.press(OWNER, people, who)
         assert person.rule_id == "AD-004"

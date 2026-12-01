@@ -1,16 +1,23 @@
-"""The admin screens: the menu, the people list and invites, permissions and leaving the area (R-K18).
+"""The admin screens: the menu, people and invites, permissions and covers, leaving the area (R-K18).
 
 An invite asks the person's name, their areas and their channel. By Telegram it answers a
 one-use link (E-D011, E-D012); by WhatsApp it asks the number and adds the person at once
 (E-D010). The code is only ever in the link the admin is sent: never logged or audited.
+
+A cover leaves one person's own business areas in another's charge until a date (R-K20,
+E-D013). "Dar" and "Quitar" act on own grants only, and a cover can be ended early (R-K23).
 """
 
 from __future__ import annotations
 
 import hashlib
-from collections.abc import Awaitable, Callable
-from datetime import timedelta
+import re
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from functools import partial
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
@@ -36,6 +43,17 @@ CHOOSE_PREFIX = f"{PREFIX}choose_"
 DONE_BUTTON = f"{PREFIX}done"
 TELEGRAM_BUTTON = f"{PREFIX}tg"
 WHATSAPP_BUTTON = f"{PREFIX}wa"
+VIEW_BUTTON = f"{PREFIX}view"
+COVER_BUTTON = f"{PREFIX}cover"
+COVERED_PREFIX = f"{PREFIX}cw_"
+COVERED_MORE_BUTTON = f"{PREFIX}cwmore"
+HOLDER_PREFIX = f"{PREFIX}ch_"
+HOLDER_MORE_BUTTON = f"{PREFIX}chmore"
+CONFIRM_BUTTON = f"{PREFIX}cok"
+CHANGE_BUTTON = f"{PREFIX}cchange"
+#: "Terminar encargo" carries the holder's tag; the pick among several covers adds the covered one's.
+END_PREFIX = f"{PREFIX}end_"
+END_PAIR_PREFIX = f"{PREFIX}endc_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -44,13 +62,23 @@ INVITE_NAME_STEP = "inv_name"
 INVITE_AREAS_STEP = "inv_areas"
 INVITE_CHANNEL_STEP = "inv_channel"
 INVITE_NUMBER_STEP = "inv_number"
+COVERED_STEP = "cov_whose"
+HOLDER_STEP = "cov_holder"
+DATE_STEP = "cov_date"
+CONFIRM_STEP = "cov_confirm"
 
-#: The areas an invite can give: every area but admin, which only config admins hold (R-K11).
+#: The areas an invite or a cover can give: every area but admin, which only config admins hold (R-K11).
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: How long an invite link works (E-D012).
 INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.
 NAME_MAX_CHARS = 40
+#: The furthest a cover may end: about six months (AD-022).
+COVER_MAX_DAYS = 183
+#: A typed cover date: ``dd/mm`` or ``dd/mm/aaaa``.
+COVER_DATE = re.compile(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?")
+#: How a date is shown: ``dd/mm``.
+SHOWN_DATE = "%d/%m"
 
 #: People rows per page: a list holds at most 10 rows, and the tenth is "Más" (R-K16, R-K18).
 PAGE_ROWS = 9
@@ -67,8 +95,33 @@ _MENU_BUTTONS = (
     Button(id=EXIT_BUTTON, title=texts.EXIT),
 )
 _PEOPLE_BUTTONS = (Button(id=INVITE_BUTTON, title=texts.INVITE), Button(id=EXIT_BUTTON, title=texts.EXIT))
+_PERMISSIONS_BUTTONS = (
+    Button(id=VIEW_BUTTON, title=texts.VIEW_PERMISSIONS),
+    Button(id=COVER_BUTTON, title=texts.LEAVE_IN_CHARGE),
+    Button(id=EXIT_BUTTON, title=texts.EXIT),
+)
+_CONFIRM_BUTTONS = (
+    Button(id=CONFIRM_BUTTON, title=texts.CONFIRM),
+    Button(id=CHANGE_BUTTON, title=texts.CHANGE),
+)
 
 type _Screen = Callable[[ModuleContext], Awaitable[None]]
+type _Picked = Callable[[ModuleContext, str], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class _PeopleList:
+    """One paged list of people: its focus step, its question, its row prefix and its "Más" button."""
+
+    step: str
+    text_id: str
+    pick_prefix: str
+    more_id: str
+
+
+_PERMISSION_LIST = _PeopleList(PERMISSIONS_STEP, "AD-003", PICK_PREFIX, MORE_BUTTON)
+_COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE_BUTTON)
+_HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
 class AdminHandler:
@@ -83,44 +136,61 @@ class AdminHandler:
         self._bot_username = bot_username
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
-            PERMISSIONS_BUTTON: lambda ctx: _people_page(ctx, 0),
+            PERMISSIONS_BUTTON: _permissions,
+            VIEW_BUTTON: lambda ctx: _people_page(ctx, 0),
             MORE_BUTTON: lambda ctx: _people_page(ctx, _state(ctx).get("page", 0) + 1),
             EXIT_BUTTON: _exit,
             INVITE_BUTTON: _ask_name,
             DONE_BUTTON: self._areas_done,
             TELEGRAM_BUTTON: self._invite_by_telegram,
             WHATSAPP_BUTTON: _ask_number,
+            COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
+            CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
+            COVERED_MORE_BUTTON: self._next_covered_page,
+            HOLDER_MORE_BUTTON: self._next_holder_page,
+            CONFIRM_BUTTON: _start_cover,
         }
+        self._picks: tuple[tuple[str, _Picked], ...] = (
+            (PICK_PREFIX, self._pick),
+            (GIVE_PREFIX, partial(self._change, giving=True)),
+            (TAKE_PREFIX, partial(self._change, giving=False)),
+            (CHOOSE_PREFIX, _choose_area),
+            (COVERED_PREFIX, self._pick_covered),
+            (HOLDER_PREFIX, self._pick_holder),
+            (END_PREFIX, self._end),
+            (END_PAIR_PREFIX, self._end_pair),
+        )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Route a press or an answer to its screen; ``/admin`` and stale presses show the menu."""
         button = msg.button_id
         if button is None:
             await self._typed(ctx, msg.text)
-        elif (screen := self._screens.get(button)) is not None:
+            return
+        if (screen := self._screens.get(button)) is not None:
             await screen(ctx)
-        elif button.startswith(PICK_PREFIX):
-            await self._pick(ctx, button.removeprefix(PICK_PREFIX))
-        elif button.startswith((GIVE_PREFIX, TAKE_PREFIX)):
-            await self._change(ctx, button)
-        elif button.startswith(CHOOSE_PREFIX):
-            await _choose_area(ctx, button.removeprefix(CHOOSE_PREFIX))
-        else:
-            await _menu(ctx)
+            return
+        for prefix, picked in self._picks:
+            if button.startswith(prefix):
+                await picked(ctx, button.removeprefix(prefix))
+                return
+        await _menu(ctx)
 
     async def _typed(self, ctx: ModuleContext, text: str) -> None:
-        """Take typed text as the answer the open invite step asked for; a command shows the menu."""
+        """Take typed text as the answer the open step asked for; a command shows the menu."""
         step = None if ctx.focus is None or text.startswith("/") else ctx.focus.step
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step == INVITE_NUMBER_STEP:
             await _take_number(ctx, text)
+        elif step == DATE_STEP:
+            await _take_date(ctx, text)
         else:
             await _menu(ctx)
 
     async def _areas_done(self, ctx: ModuleContext) -> None:
         """Ask the channel once at least one area is chosen (AD-010, AD-011)."""
-        state = _invite_state(ctx, INVITE_AREAS_STEP)
+        state = _step_state(ctx, INVITE_AREAS_STEP)
         if state is None:
             await _menu(ctx)
             return
@@ -135,14 +205,13 @@ class AdminHandler:
 
     async def _invite_by_telegram(self, ctx: ModuleContext) -> None:
         """Store a one-use invite and send the admin its link; only the hash is kept (AD-012, E-D012)."""
-        state = _invite_state(ctx, INVITE_CHANNEL_STEP)
+        state = _step_state(ctx, INVITE_CHANNEL_STEP)
         if state is None or self._bot_username is None:
             await _menu(ctx)
             return
         code = new_invite_code()
-        code_hash = hash_code(code)
         invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
-        await store.create_invite(ctx.conn, code_hash, invite, ctx.now, ctx.now + INVITE_TTL)
+        await store.create_invite(ctx.conn, hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
         # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
         await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": "telegram"})
         await ctx.close_focus()
@@ -171,10 +240,9 @@ class AdminHandler:
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         await self._show_person(ctx, "AD-004", person)
 
-    async def _change(self, ctx: ModuleContext, button: str) -> None:
-        """Give or take one area from the button's person, audited (AD-005, AD-006, AD-007, R-K13)."""
-        giving = button.startswith(GIVE_PREFIX)
-        area, _sep, tag = button.removeprefix(GIVE_PREFIX if giving else TAKE_PREFIX).rpartition("_")
+    async def _change(self, ctx: ModuleContext, rest: str, *, giving: bool) -> None:
+        """Give or take one own area from the button's person, audited (AD-005, AD-006, AD-007, R-K13)."""
+        area, _sep, tag = rest.rpartition("_")
         person = await _person_by_tag(ctx, tag)
         if person is None or area not in AREAS:
             await _menu(ctx)
@@ -190,30 +258,173 @@ class AdminHandler:
             changed = await store.revoke(ctx.conn, person.profile_id, area)
         if changed:
             await ctx.audit("grant" if giving else "revoke", person.profile_id, {"area": area})
+            ctx.refresh_menu(person.profile_id)
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
     async def _show_person(
         self, ctx: ModuleContext, text_id: str, person: store.Person, **values: str
     ) -> None:
-        """Reply ``text_id`` with a "Dar" row for each area the person lacks and "Quitar" for each held."""
+        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo"."""
         held = await self._held(ctx, person.profile_id)
-        rows = tuple(_area_row(area, tag_of(person.profile_id), held=area in held) for area in AREAS)
-        await ctx.reply(text_id, buttons=rows, name=person.display_name, areas=area_list(held), **values)
+        tag = tag_of(person.profile_id)
+        rows = [_area_row(area, tag, held=area in held) for area in AREAS]
+        covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
+        if covers:
+            rows.append(Button(id=f"{END_PREFIX}{tag}", title=texts.END_COVER))
+        names = await _names(ctx) if covers else {}
+        lines = "".join(
+            texts.COVER_LINE.format(
+                name=names.get(c.covered, c.covered), date=_shown(c.ends_at, ctx.timezone)
+            )
+            for c in covers
+        )
+        await ctx.reply(
+            text_id,
+            buttons=tuple(rows),
+            name=person.display_name,
+            areas=area_list(held),
+            covers=lines,
+            **values,
+        )
 
     async def _held(self, ctx: ModuleContext, profile_id: str) -> frozenset[str]:
-        granted = await store.granted_areas(ctx.conn, profile_id, ctx.now)
-        return areas_for(self._roles.of(profile_id), granted)
+        """The person's own areas: their role's and their own grants, never a cover's (R-K23)."""
+        return areas_for(self._roles.of(profile_id), await store.own_areas(ctx.conn, profile_id))
+
+    async def _next_covered_page(self, ctx: ModuleContext) -> None:
+        state = _step_state(ctx, COVERED_STEP)
+        await _covered_page(ctx, 0 if state is None else state["page"] + 1)
+
+    async def _pick_covered(self, ctx: ModuleContext, tag: str) -> None:
+        """Take the person whose work is left in charge and ask who holds it (AD-020, AD-024)."""
+        if _step_state(ctx, COVERED_STEP) is None:
+            await _menu(ctx)
+            return
+        person = await _person_by_tag(ctx, tag)
+        if person is None:
+            await _covered_page(ctx, 0)
+            return
+        # Own areas only, so covers never chain; admin is never left in charge.
+        areas = await self._held(ctx, person.profile_id) - {"admin"}
+        if not areas:
+            await ctx.reply("AD-024", name=person.display_name)
+            return
+        state = {
+            "covered": person.profile_id,
+            "name": person.display_name,
+            "areas": [area for area in BUSINESS_AREAS if area in areas],
+        }
+        await self._holder_page(ctx, state, 0)
+
+    async def _next_holder_page(self, ctx: ModuleContext) -> None:
+        state = _step_state(ctx, HOLDER_STEP)
+        if state is None:
+            await _menu(ctx)
+            return
+        await self._holder_page(ctx, state, state["page"] + 1)
+
+    async def _holder_page(self, ctx: ModuleContext, state: dict[str, Any], page: int) -> None:
+        """List who may hold the cover: everyone active but the covered person, the owner and admins."""
+        await _list_page(ctx, _HOLDER_LIST, await self._holders(ctx, state["covered"]), page, state)
+
+    async def _holders(self, ctx: ModuleContext, covered: str) -> list[store.Person]:
+        people = await store.list_people(ctx.conn)
+        return [p for p in people if p.profile_id != covered and self._roles.of(p.profile_id) == "sender"]
+
+    async def _pick_holder(self, ctx: ModuleContext, tag: str) -> None:
+        """Take the person who holds the cover and ask until when (AD-021)."""
+        state = _step_state(ctx, HOLDER_STEP)
+        if state is None:
+            await _menu(ctx)
+            return
+        holder = next(
+            (p for p in await self._holders(ctx, state["covered"]) if tag_of(p.profile_id) == tag), None
+        )
+        if holder is None:
+            await self._holder_page(ctx, state, 0)
+            return
+        await ctx.set_focus(
+            DATE_STEP, {**state, "holder": holder.profile_id, "holder_name": holder.display_name}
+        )
+        await ctx.reply("AD-021")
+
+    async def _end(self, ctx: ModuleContext, tag: str) -> None:
+        """End the holder's one cover, or ask which when they hold several (AD-019)."""
+        holder = await _person_by_tag(ctx, tag)
+        if holder is None:
+            await _menu(ctx)
+            return
+        covers = await store.covers_of(ctx.conn, holder.profile_id, ctx.now)
+        if len(covers) == 1:
+            await _end_cover(ctx, holder, covers[0].covered)
+            return
+        if not covers:
+            await self._show_person(ctx, "AD-004", holder)
+            return
+        names = await _names(ctx)
+        rows = tuple(
+            Button(
+                id=f"{END_PAIR_PREFIX}{tag}_{tag_of(c.covered)}",
+                title=names.get(c.covered, c.covered)[:TITLE_MAX_CHARS],
+            )
+            for c in covers
+        )
+        await ctx.reply("AD-019", buttons=rows)
+
+    async def _end_pair(self, ctx: ModuleContext, rest: str) -> None:
+        """End the cover the second list picked."""
+        holder_tag, _sep, covered_tag = rest.partition("_")
+        holder = await _person_by_tag(ctx, holder_tag)
+        covers = [] if holder is None else await store.covers_of(ctx.conn, holder.profile_id, ctx.now)
+        cover = next((c for c in covers if tag_of(c.covered) == covered_tag), None)
+        if holder is None or cover is None:
+            await _menu(ctx)
+            return
+        await _end_cover(ctx, holder, cover.covered)
 
 
-def area_list(areas: frozenset[str]) -> str:
-    """The area titles in their fixed order, or "sin áreas"."""
+def area_list(areas: frozenset[str] | Sequence[str]) -> str:
+    """The area titles in their fixed order joined "Ventas, Compras y Embarques", or "sin áreas"."""
     titles = [AREA_TITLES[area] for area in AREAS if area in areas]
-    return ", ".join(titles) if titles else texts.NO_AREAS
+    if not titles:
+        return texts.NO_AREAS
+    if len(titles) == 1:
+        return titles[0]
+    return f"{', '.join(titles[:-1])}{texts.AND}{titles[-1]}"
 
 
 def tag_of(profile_id: str) -> str:
     """The short hash a button carries to name a person without their profile id."""
     return hashlib.sha256(profile_id.encode()).hexdigest()[:TAG_CHARS]
+
+
+def cover_date(text: str, today: date) -> date | None:
+    """The typed ``dd/mm`` or ``dd/mm/aaaa`` date, from today up to 183 days ahead, or None (AD-022).
+
+    Without a year it is the next such date on or after today.
+    """
+    match = COVER_DATE.fullmatch(text.strip())
+    if match is None:
+        return None
+    day, month, year = int(match[1]), int(match[2]), match[3]
+    for candidate_year in [int(year)] if year else [today.year, today.year + 1]:
+        try:
+            chosen = date(candidate_year, month, day)
+        except ValueError:
+            continue
+        if chosen >= today:
+            return chosen if chosen <= today + timedelta(days=COVER_MAX_DAYS) else None
+    return None
+
+
+def cover_end(chosen: date, timezone: str) -> datetime:
+    """00:00 local time the day after ``chosen``: the cover lasts the whole chosen day (E-D013)."""
+    return datetime.combine(chosen + timedelta(days=1), time(0), ZoneInfo(timezone))
+
+
+def _shown(ends_at: datetime, timezone: str) -> str:
+    """The last day a cover ending at ``ends_at`` lasts, as ``dd/mm``."""
+    return (ends_at.astimezone(ZoneInfo(timezone)) - timedelta(microseconds=1)).strftime(SHOWN_DATE)
 
 
 def _area_row(area: str, tag: str, *, held: bool) -> Button:
@@ -229,24 +440,48 @@ def _state(ctx: ModuleContext) -> dict[str, Any]:
     return ctx.focus.state
 
 
-async def _people_page(ctx: ModuleContext, page: int) -> None:
-    """List one page of people as rows, with "Más" when more follow (AD-003, R-K16).
+def _step_state(ctx: ModuleContext, step: str) -> dict[str, Any] | None:
+    """The focus state of ``step``, or None when the open focus is on another step."""
+    if ctx.focus is None or ctx.focus.step != step:
+        return None
+    return ctx.focus.state
 
-    A page past the end starts over at the first one.
+
+async def _names(ctx: ModuleContext) -> dict[str, str]:
+    """The active people's names by profile id."""
+    return {person.profile_id: person.display_name for person in await store.list_people(ctx.conn)}
+
+
+async def _list_page(
+    ctx: ModuleContext, kind: _PeopleList, people: list[store.Person], page: int, state: dict[str, Any]
+) -> None:
+    """Show one page of ``people`` as rows, with "Más" when more follow (R-K16).
+
+    A page past the end starts over at the first one. ``state`` is kept in the focus with the page.
     """
-    people = await store.list_people(ctx.conn)
     start = page * PAGE_ROWS
     if start >= len(people):
         page, start = 0, 0
-    shown = people[start : start + PAGE_ROWS]
     rows = [
-        Button(id=f"{PICK_PREFIX}{tag_of(person.profile_id)}", title=person.display_name[:TITLE_MAX_CHARS])
-        for person in shown
+        Button(
+            id=f"{kind.pick_prefix}{tag_of(person.profile_id)}", title=person.display_name[:TITLE_MAX_CHARS]
+        )
+        for person in people[start : start + PAGE_ROWS]
     ]
     if start + PAGE_ROWS < len(people):
-        rows.append(Button(id=MORE_BUTTON, title=texts.MORE))
-    await ctx.set_focus(PERMISSIONS_STEP, {"page": page})
-    await ctx.reply("AD-003", buttons=tuple(rows))
+        rows.append(Button(id=kind.more_id, title=texts.MORE))
+    await ctx.set_focus(kind.step, {**state, "page": page})
+    await ctx.reply(kind.text_id, buttons=tuple(rows), name=state.get("name", ""))
+
+
+async def _people_page(ctx: ModuleContext, page: int) -> None:
+    """List one page of people whose permissions to see (AD-003)."""
+    await _list_page(ctx, _PERMISSION_LIST, await store.list_people(ctx.conn), page, {})
+
+
+async def _covered_page(ctx: ModuleContext, page: int) -> None:
+    """List one page of people whose work to leave in charge (AD-019)."""
+    await _list_page(ctx, _COVERED_LIST, await store.list_people(ctx.conn), page, {})
 
 
 async def _person_by_tag(ctx: ModuleContext, tag: str) -> store.Person | None:
@@ -255,11 +490,62 @@ async def _person_by_tag(ctx: ModuleContext, tag: str) -> store.Person | None:
     return next((person for person in people if tag_of(person.profile_id) == tag), None)
 
 
-def _invite_state(ctx: ModuleContext, step: str) -> dict[str, Any] | None:
-    """The invite's name and areas so far, or None when the open focus is not on ``step``."""
-    if ctx.focus is None or ctx.focus.step != step:
-        return None
-    return ctx.focus.state
+async def _permissions(ctx: ModuleContext) -> None:
+    """Ask what to do with permissions (AD-018)."""
+    await ctx.set_focus(MENU_STEP, {})
+    await ctx.reply("AD-018", buttons=_PERMISSIONS_BUTTONS)
+
+
+async def _take_date(ctx: ModuleContext, text: str) -> None:
+    """Take the cover's last day and ask to confirm (AD-023); a bad date is asked again (AD-022)."""
+    state = _step_state(ctx, DATE_STEP)
+    if state is None:
+        await _menu(ctx)
+        return
+    chosen = cover_date(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
+    if chosen is None:
+        await ctx.reply("AD-022")
+        return
+    await ctx.set_focus(CONFIRM_STEP, {**state, "date": chosen.isoformat()})
+    await ctx.reply(
+        "AD-023",
+        buttons=_CONFIRM_BUTTONS,
+        holder=state["holder_name"],
+        areas=area_list(state["areas"]),
+        name=state["name"],
+        date=chosen.strftime(SHOWN_DATE),
+    )
+
+
+async def _start_cover(ctx: ModuleContext) -> None:
+    """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013)."""
+    state = _step_state(ctx, CONFIRM_STEP)
+    if state is None:
+        await _menu(ctx)
+        return
+    chosen = date.fromisoformat(state["date"])
+    holder, covered = state["holder"], state["covered"]
+    cover = store.Cover(holder, covered, frozenset(state["areas"]), cover_end(chosen, ctx.timezone))
+    await store.add_cover(ctx.conn, cover, ctx.person, ctx.now)
+    detail = {"covered": covered, "areas": state["areas"], "date": state["date"]}
+    await ctx.audit("cover_started", holder, detail)
+    shown = chosen.strftime(SHOWN_DATE)
+    await ctx.close_focus()
+    await ctx.reply("AD-025", holder=state["holder_name"], date=shown)
+    await ctx.notify(holder, "AD-026", areas=area_list(state["areas"]), name=state["name"], date=shown)
+    if covered != ctx.person:
+        await ctx.notify(covered, "AD-027", holder=state["holder_name"], date=shown)
+    ctx.refresh_menu(holder)
+
+
+async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> None:
+    """End one cover now and tell the admin and the holder (AD-028, AD-029, R-K23)."""
+    await store.end_cover(ctx.conn, holder.profile_id, covered, ctx.now)
+    await ctx.audit("cover_ended", holder.profile_id, {"covered": covered})
+    names = await _names(ctx)
+    await ctx.reply("AD-028", holder=holder.display_name)
+    await ctx.notify(holder.profile_id, "AD-029", name=names.get(covered, covered))
+    ctx.refresh_menu(holder.profile_id)
 
 
 def _area_choices(chosen: list[str]) -> tuple[Button, ...]:
@@ -293,7 +579,7 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
 
 async def _choose_area(ctx: ModuleContext, area: str) -> None:
     """Toggle one business area of the invite and show the choices again (AD-009)."""
-    state = _invite_state(ctx, INVITE_AREAS_STEP)
+    state = _step_state(ctx, INVITE_AREAS_STEP)
     if state is None or area not in BUSINESS_AREAS:
         await _menu(ctx)
         return
@@ -305,7 +591,7 @@ async def _choose_area(ctx: ModuleContext, area: str) -> None:
 
 async def _ask_number(ctx: ModuleContext) -> None:
     """Ask the WhatsApp number of the person being invited (AD-013)."""
-    state = _invite_state(ctx, INVITE_CHANNEL_STEP)
+    state = _step_state(ctx, INVITE_CHANNEL_STEP)
     if state is None:
         await _menu(ctx)
         return
@@ -315,7 +601,7 @@ async def _ask_number(ctx: ModuleContext) -> None:
 
 async def _take_number(ctx: ModuleContext, text: str) -> None:
     """Add the person with a free, valid number at once (AD-016, E-D010); else say why (AD-014, AD-015)."""
-    state = _invite_state(ctx, INVITE_NUMBER_STEP)
+    state = _step_state(ctx, INVITE_NUMBER_STEP)
     if state is None:
         await _menu(ctx)
         return

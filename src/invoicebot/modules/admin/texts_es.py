@@ -8,7 +8,7 @@ ADMIN_CATALOG = Catalog(
         "AD-001": "¿Qué quieres ver?",
         "AD-002": "Personas: {lines}",
         "AD-003": "¿De quién son los permisos?",
-        "AD-004": "{name} tiene: {areas}.",
+        "AD-004": "{name} tiene: {areas}.{covers}",
         "AD-005": "Listo: {name} ahora tiene {area}.",
         "AD-006": "Listo: {name} ya no tiene {area}.",
         "AD-007": "El administrador siempre tiene todas las áreas.",
@@ -53,4 +53,11 @@ TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
 CHOSEN = "✓ {area}"
 DONE = "Listo"
+VIEW_PERMISSIONS = "Ver permisos"
+LEAVE_IN_CHARGE = "Dejar a cargo"
+CONFIRM = "Confirmar"
+CHANGE = "Cambiar"
+END_COVER = "Terminar encargo"
+COVER_LINE = "\nA cargo de {name} hasta el {date}."
+AND = " y "
 MORE_PEOPLE = "\n…y {count} más."
