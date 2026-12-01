@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +30,7 @@ type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 FACTORIES = {**AVAILABLE, "catalog": api.build}
 NAME = "Hostelería Ejemplo SL"
+NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -58,10 +60,10 @@ async def _add_spanish(chat: CatalogChat) -> Replies:
     await chat.press("cat_customers")
     await chat.press("cat_newcustomer")
     await chat.send(NAME)
-    await chat.press("cat_cuscountry_es")
+    await chat.choose("cat_cuscountry_es")
     await chat.send("B00000000")
     await chat.send("Calle Ejemplo 10, Madrid")
-    return await chat.press("cat_cuscur_usd")
+    return await chat.choose("cat_cuscur_usd")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -100,8 +102,8 @@ async def test_email_and_representative_show_on_the_card(chat: CatalogChat, db_p
     [people] = await chat.press(f"cat_cusreps_{customer.id}")
     place = [b.title for b in people.buttons].index(DB_PERSON_NAME)
 
-    [marked] = await chat.press(f"cat_cusrep_toggle0_{place}")
-    saved = await chat.press("cat_cusrep_done")
+    [marked] = await chat.choose(f"cat_cusrep_toggle0x{place}")
+    saved = await chat.choose("cat_cusrep_done")
 
     assert _rules(refused) == ["CA-123"]
     assert "Correos: compras@hosteleria-ejemplo.example" in with_email[1].text
@@ -115,11 +117,11 @@ async def test_other_country_without_tax_number(chat: CatalogChat, db_pool: Pool
     """R-C10: a typed country is taken, and without a tax number the card has no tax clause."""
     await chat.press("cat_newcustomer")
     await chat.send("Importadora Ejemplo")
-    await chat.press("cat_cuscountry_other")
+    await chat.choose("cat_cuscountry_other")
     await chat.send("Chile")
     await chat.send("no")
     await chat.send("Av. Ejemplo 1, Santiago")
-    await chat.press("cat_cuscur_eur")
+    await chat.choose("cat_cuscur_eur")
     customer = await _only_customer(db_pool)
 
     [card] = await chat.press(f"cat_customer_{customer.id}")
@@ -135,7 +137,7 @@ async def test_editing_one_field_writes_one_audit_row(chat: CatalogChat, db_pool
     [menu] = await chat.press(f"cat_cusedit_{customer.id}")
     await chat.press(f"cat_cusfield_currency_{customer.id}")
 
-    saved = await chat.press("cat_cuscur_eur")
+    saved = await chat.choose("cat_cuscur_eur")
 
     assert [b.title for b in menu.buttons] == [
         "Nombre",
@@ -147,3 +149,110 @@ async def test_editing_one_field_writes_one_audit_row(chat: CatalogChat, db_pool
     ]
     assert "Moneda: EUR" in saved[1].text
     assert await _edit_rows(db_pool) == [{"fields": {"currency": "EUR"}}]
+
+
+async def _new_customer_at_country(chat: CatalogChat, name: str) -> Replies:
+    """Start a new customer, give its name and return the country question."""
+    await chat.press("cat_newcustomer")
+    return await chat.send(name)
+
+
+async def _to_currency(chat: CatalogChat) -> Replies:
+    """Answer the country, tax number and address of the customer asked; return the currency question."""
+    await chat.choose("cat_cuscountry_es")
+    await chat.send("B00000000")
+    return await chat.send("Calle 1")
+
+
+def _button_id(replies: Replies, base: str) -> str:
+    return next(b.id for sent in replies for b in sent.buttons if b.id.startswith(f"{base}_"))
+
+
+async def _second_customer(pool: Pool) -> int:
+    new = parties.NewCustomer(
+        short_name="Segundo", country="Chile", tax_id=None, address="Av. 2", currency="EUR"
+    )
+    async with pool.connection() as conn:
+        return (await parties.add_customer(conn, new, actor=OWNER, now=NOW)).id
+
+
+async def _customers(pool: Pool) -> list[parties.Party]:
+    async with pool.connection() as conn:
+        return await parties.list_parties(conn, "customer")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_buttons_of_an_earlier_new_customer_ask_the_second_one_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C10: a country and a currency button of one new customer save nothing on the next one."""
+    old_country = _button_id(await _new_customer_at_country(chat, "Uno"), "cat_cuscountry_es")
+    old_currency = _button_id(await _to_currency(chat), "cat_cuscur_usd")
+    await _new_customer_at_country(chat, "Dos")
+
+    [country_again] = await chat.press(old_country)
+    await _to_currency(chat)
+    [currency_again] = await chat.press(old_currency)
+
+    assert (country_again.rule_id, currency_again.rule_id) == ("CA-151", "CA-155")
+    assert await _customers(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_field_buttons_of_another_customer_leave_this_one_unchanged(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C10: a country and a currency button of customer A pressed while editing B change nothing."""
+    await _add_spanish(chat)
+    first = await _only_customer(db_pool)
+    second_id = await _second_customer(db_pool)
+    await chat.press(f"cat_cusedit_{first.id}")
+    old_country = _button_id(await chat.press(f"cat_cusfield_country_{first.id}"), "cat_cuscountry_es")
+    await chat.press(f"cat_cusedit_{first.id}")
+    old_currency = _button_id(await chat.press(f"cat_cusfield_currency_{first.id}"), "cat_cuscur_usd")
+    await chat.press(f"cat_cusedit_{second_id}")
+    await chat.press(f"cat_cusfield_country_{second_id}")
+
+    [country_again] = await chat.press(old_country)
+    await chat.press(f"cat_cusedit_{second_id}")
+    await chat.press(f"cat_cusfield_currency_{second_id}")
+    [currency_again] = await chat.press(old_currency)
+
+    assert (country_again.rule_id, currency_again.rule_id) == ("CA-151", "CA-155")
+    second = next(c for c in await _customers(db_pool) if c.id == second_id)
+    assert (second.country, second.currency) == ("Chile", "EUR")
+    assert await _edit_rows(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_done_of_another_customers_representatives_saves_nothing(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C10: "Listo" of customer A's list pressed on B's leaves B's representatives as they are."""
+    await _add_spanish(chat)
+    first = await _only_customer(db_pool)
+    second_id = await _second_customer(db_pool)
+    old_done = _button_id(await chat.press(f"cat_cusreps_{first.id}"), "cat_cusrep_done")
+    [second_people] = await chat.press(f"cat_cusreps_{second_id}")
+    place = [b.title for b in second_people.buttons].index(DB_PERSON_NAME)
+    await chat.choose(f"cat_cusrep_toggle0x{place}")
+
+    [again] = await chat.press(old_done)
+
+    assert again.rule_id == "CA-160"
+    async with db_pool.connection() as conn:
+        assert await parties.reps(conn, second_id) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_country_button_at_the_currency_question_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22, R-C10: a country button pressed at the currency question opens the list; nothing is saved."""
+    old_country = _button_id(await _new_customer_at_country(chat, "Uno"), "cat_cuscountry_es")
+    await _to_currency(chat)
+
+    [listed] = await chat.press(old_country)
+
+    assert listed.rule_id != "CA-155"
+    assert await _customers(db_pool) == []
