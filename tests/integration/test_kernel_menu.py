@@ -155,7 +155,7 @@ async def test_refresher_database_person_without_commands_gets_only_ayuda(
     published: Published = []
     await _refresher(db_pool, {}, senders, published)([person.profile_id])
 
-    assert published == [(55, [("ayuda", "esta lista")])]
+    assert published == [(55, [("ayuda", "Ver qué puedes hacer")])]
 
 
 async def test_refresher_skips_a_person_without_a_telegram_id(

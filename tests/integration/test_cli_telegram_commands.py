@@ -84,7 +84,7 @@ async def test_commands_gives_a_database_person_without_commands_only_ayuda(
     assert code == 0
     chat = {"type": "chat", "chat_id": DB_PERSON_TELEGRAM_ID}
     assert [b["commands"] for b in bodies if b["scope"] == chat] == [
-        [{"command": "ayuda", "description": "esta lista"}]
+        [{"command": "ayuda", "description": "Ver qué puedes hacer"}]
     ]
     default, admin, _ = bodies
     assert default == {"commands": _commands(menu_entries(False)), "scope": {"type": "default"}}
