@@ -12,18 +12,20 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import partial
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from psycopg.errors import UniqueViolation
+
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
-from invoicebot.kernel.registry import AREA_TITLES, AREAS, ModuleContext
+from invoicebot.kernel.registry import AREA_TITLES, AREAS, BUSINESS_AREAS, ModuleContext, area_list
 from invoicebot.modules.admin import texts_es as texts
 
 #: Button ids; each starts with the module's prefix.
@@ -67,8 +69,6 @@ HOLDER_STEP = "cov_holder"
 DATE_STEP = "cov_date"
 CONFIRM_STEP = "cov_confirm"
 
-#: The areas an invite or a cover can give: every area but admin, which only config admins hold (R-K11).
-BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: How long an invite link works (E-D012).
 INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.
@@ -383,16 +383,6 @@ class AdminHandler:
         await _end_cover(ctx, holder, cover.covered)
 
 
-def area_list(areas: frozenset[str] | Sequence[str]) -> str:
-    """The area titles in their fixed order joined "Ventas, Compras y Embarques", or "sin áreas"."""
-    titles = [AREA_TITLES[area] for area in AREAS if area in areas]
-    if not titles:
-        return texts.NO_AREAS
-    if len(titles) == 1:
-        return titles[0]
-    return f"{', '.join(titles[:-1])}{texts.AND}{titles[-1]}"
-
-
 def tag_of(profile_id: str) -> str:
     """The short hash a button carries to name a person without their profile id."""
     return hashlib.sha256(profile_id.encode()).hexdigest()[:TAG_CHARS]
@@ -524,8 +514,14 @@ async def _start_cover(ctx: ModuleContext) -> None:
         await _menu(ctx)
         return
     chosen = date.fromisoformat(state["date"])
+    ends_at = cover_end(chosen, ctx.timezone)
+    if ends_at <= ctx.now:
+        # The date was checked when typed; its last day can pass before "Confirmar" (AD-022).
+        await ctx.set_focus(DATE_STEP, {key: value for key, value in state.items() if key != "date"})
+        await ctx.reply("AD-022")
+        return
     holder, covered = state["holder"], state["covered"]
-    cover = store.Cover(holder, covered, frozenset(state["areas"]), cover_end(chosen, ctx.timezone))
+    cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)
     await store.add_cover(ctx.conn, cover, ctx.person, ctx.now)
@@ -614,9 +610,15 @@ async def _take_number(ctx: ModuleContext, text: str) -> None:
     if ctx.address_taken("whatsapp", number) or await store.whatsapp_taken(ctx.conn, number):
         await ctx.reply("AD-015")
         return
-    person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
-    for area in state["areas"]:
-        await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
+    try:
+        # A savepoint: another admin can add the number after the check above (AD-015).
+        async with ctx.conn.transaction():
+            person = await store.add_db_person(ctx.conn, state["name"], whatsapp=number, now=ctx.now)
+            for area in state["areas"]:
+                await store.grant(ctx.conn, person.profile_id, area, ctx.person, ctx.now)
+    except UniqueViolation:
+        await ctx.reply("AD-015")
+        return
     ctx.person_added(person)
     await ctx.audit("person_added", person.profile_id, {"areas": state["areas"], "channel": "whatsapp"})
     await ctx.close_focus()

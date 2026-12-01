@@ -14,12 +14,16 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, merge
+from invoicebot.modules import AVAILABLE
+from invoicebot.pipeline.commands import COMMANDS
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -242,11 +246,21 @@ async def test_a_button_after_the_timeout_sees_no_focus(
 
 
 def _db_door(*modules: Module) -> FrontDoor:
-    registry = Registry.build(modules, frozenset({"pendientes", "ayuda", "start"}))
+    return _db_door_for(Registry.build(modules, frozenset({"pendientes", "ayuda", "start"})))
+
+
+def _db_door_for(registry: Registry) -> FrontDoor:
+    """A door that knows ``PERSON`` as a database person."""
     texts = merge(registry.catalogs())
     senders = DbSenders()
     senders.add(store.DbPerson(PERSON, "Ana", 1, None))
     return FrontDoor(registry, timedelta(minutes=120), texts, _services(senders))
+
+
+def _production_registry() -> Registry:
+    """The modules the bot ships today, as ``modules.AVAILABLE`` builds them."""
+    erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles("owner", frozenset())
+    return Registry.build((build(erp, roles) for build in AVAILABLE.values()), frozenset(COMMANDS))
 
 
 def _ventas() -> Module:
@@ -273,16 +287,37 @@ async def test_database_person_with_an_area_gets_k005(
     assert payloads[0]["text"] == "Aquí puedes usar: /ventas."
 
 
-async def test_database_person_without_grants_gets_k006(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+@pytest.mark.parametrize("areas", [(), ("admin",)])
+async def test_database_person_without_business_areas_gets_k006(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], areas: tuple[str, ...]
 ) -> None:
-    """R-K21 a database person with no areas gets K-006."""
+    """R-K21 a database person with no areas, or only an admin area without commands, gets K-006."""
     door = _db_door(_ventas())
     async with db_pool.connection() as conn:
+        for area in areas:
+            await store.grant(conn, PERSON, area, "owner", NOW)
+        await conn.commit()
         assert await door(conn, _msg("hola", "sender"))
         payloads = await _outbox(conn)
 
     assert [p["rule_id"] for p in payloads] == ["K-006"]
+
+
+async def test_database_person_whose_areas_have_no_commands_gets_k009(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K21 with today's modules a person granted Ventas and Compras gets K-009 naming them, not K-006."""
+    door = _db_door_for(_production_registry())
+    async with db_pool.connection() as conn:
+        for area in ("ventas", "compras"):
+            await store.grant(conn, PERSON, area, "owner", NOW)
+        await conn.commit()
+        assert await door(conn, _msg("hola", "sender"))
+        payloads = await _outbox(conn)
+
+    assert [(p["rule_id"], p["text"]) for p in payloads] == [
+        ("K-009", "Aún no hay comandos para Ventas y Compras.")
+    ]
 
 
 async def test_database_person_pressing_an_admin_button_gets_k002(

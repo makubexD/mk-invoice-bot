@@ -7,6 +7,7 @@ here logs or stores one; the webhook logs the outcome.
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,7 +20,7 @@ from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.people import hash_code
-from invoicebot.kernel.registry import AREA_TITLES, Registry
+from invoicebot.kernel.registry import AREA_TITLES, Registry, area_list
 from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -29,6 +30,7 @@ _TELEGRAM: ChannelName = "telegram"
 _ADMIN_MODULE = "admin"
 _INVITE_USED = "invite_used"
 _WELCOME = "K-007"
+_WELCOME_NO_COMMANDS = "K-008"
 _CREATOR_NOTICE = "AD-017"
 #: The only text the stored inbound row keeps of the ``/start``: never the code.
 _STORED_START_TEXT = "/start"
@@ -123,14 +125,23 @@ async def _queue_notices(
     services: KernelServices,
     registry: Registry,
 ) -> None:
-    """Queue the welcome (``K-007``) to the person and the news (``AD-017``) to the invite's creator."""
+    """Queue the welcome (``K-007`` or ``K-008``) to the person and ``AD-017`` to the invite's creator."""
     texts = merge(registry.catalogs())
-    entries = module_entries(registry, areas_for("sender", invite.areas))
-    commands = ", ".join("/" + name for name, _ in entries)
-    welcome = texts[_WELCOME].format(name=person.display_name, commands=commands)
-    await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), welcome, rule_id=_WELCOME)
+    welcome_id, welcome = _welcome(texts, person.display_name, invite.areas, registry)
+    await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), welcome, rule_id=welcome_id)
     creator = invite.created_by
     heading = AREA_TITLES[_ADMIN_MODULE]
     news = f"{heading}\n{texts[_CREATOR_NOTICE].format(name=person.display_name)}"
     to = Addressee(services.recipient_channel(creator), creator)
     await queue_message(conn, to, news, rule_id=_CREATOR_NOTICE)
+
+
+def _welcome(
+    texts: Mapping[str, str], name: str, areas: frozenset[str], registry: Registry
+) -> tuple[str, str]:
+    """The welcome's id and text: ``K-007`` with the commands, or ``K-008`` when the areas have none."""
+    entries = module_entries(registry, areas_for("sender", areas))
+    if not entries:
+        return _WELCOME_NO_COMMANDS, texts[_WELCOME_NO_COMMANDS].format(name=name, areas=area_list(areas))
+    commands = ", ".join("/" + command for command, _ in entries)
+    return _WELCOME, texts[_WELCOME].format(name=name, commands=commands)

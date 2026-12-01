@@ -43,10 +43,12 @@ from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
+from invoicebot.kernel import store
 from invoicebot.kernel.people import INVITE_ALPHABET, INVITE_CODE_LENGTH, INVITE_PATTERN
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.handler import INVITE_NUMBER_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
@@ -77,7 +79,8 @@ LINK_PATTERN = re.compile(
     rf"https://t\.me/{BOT_USERNAME}\?start=inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})$"
 )
 #: What a database person with the areas of these tests is told about a message that is no command (R-K21).
-DB_PERSON_ANSWERS = {"K-005", "K-006"}
+#: Only ``admin`` is enabled, so a person's business areas have no commands yet (R-K21).
+DB_PERSON_ANSWER = "K-009"
 
 
 def _config() -> Config:
@@ -298,23 +301,23 @@ async def test_invite_by_telegram_gives_one_link_with_a_code(world: _World) -> N
 
 
 async def test_invite_link_redeemed_by_an_unknown_user_makes_p1(world: _World) -> None:
-    """R-K19, E-D011: the link gives K-007 to p-1 and AD-017 to the admin; p-1 then reaches the front door."""
+    """R-K19, E-D011: the link gives K-008 to p-1 and AD-017 to the admin; p-1 then reaches the front door."""
     code = await world.invite_link_code()
     user_id = _unknown_user_id()
 
     response = await world.start_as(user_id, code)
 
     assert response.status_code == 200
-    assert await world.outbox("K-007") == [FIRST_PERSON]
+    assert await world.outbox("K-008") == [FIRST_PERSON]
     assert await world.outbox("AD-017") == [OWNER]
 
     person = _Identity(profile_id=FIRST_PERSON, whatsapp="", telegram=user_id)
     await world.message_as_person(person, "telegram")
 
     answers = await world.rule_ids_to(FIRST_PERSON)
-    assert answers[0] == "K-007"
+    assert answers[0] == "K-008"
     assert len(answers) == 2
-    assert answers[1] in DB_PERSON_ANSWERS
+    assert answers[1] == DB_PERSON_ANSWER
 
 
 async def test_same_link_from_another_unknown_user_is_refused_once(world: _World) -> None:
@@ -328,7 +331,7 @@ async def test_same_link_from_another_unknown_user_is_refused_once(world: _World
 
     assert first.status_code == second.status_code == 200
     assert [call["chat_id"] for call in world.refusals()] == [other]
-    assert await world.outbox("K-007") == [FIRST_PERSON]
+    assert await world.outbox("K-008") == [FIRST_PERSON]
 
 
 async def test_done_without_an_area_asks_again(world: _World) -> None:
@@ -357,7 +360,7 @@ async def test_invite_by_whatsapp_number_adds_the_person_at_once(world: _World) 
     await world.message_as_person(person, "whatsapp")
     answers = await world.rule_ids_to(FIRST_PERSON)
     assert len(answers) == 1
-    assert answers[0] in DB_PERSON_ANSWERS
+    assert answers[0] == DB_PERSON_ANSWER
 
 
 async def test_invite_by_whatsapp_refuses_an_inactive_persons_number(world: _World) -> None:
@@ -371,6 +374,36 @@ async def test_invite_by_whatsapp_refuses_an_inactive_persons_number(world: _Wor
     await world.press(await world.to_channel_question(), "WhatsApp")
 
     assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-015"
+
+
+async def test_a_number_taken_after_the_check_answers_ad015(
+    world: _World, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K22: another admin's insert wins the race: AD-015, nothing added, and the focus is kept."""
+
+    async def _not_taken_yet(conn: AsyncConnection[Any], number: str) -> bool:
+        return False
+
+    async with world.pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active, created_at, whatsapp)"
+            " VALUES ('p-90', 'Otra Ejemplo', 'db', true, now(), %s)",
+            (NORMAL_NUMBER,),
+        )
+    monkeypatch.setattr(store, "whatsapp_taken", _not_taken_yet)
+    await world.press(await world.to_channel_question(), "WhatsApp")
+
+    assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-015"
+
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT (SELECT count(*) FROM k_people WHERE source = 'db'), (SELECT count(*) FROM k_grants),"
+            " (SELECT count(*) FROM k_audit WHERE action = 'person_added')"
+        )
+        assert await cur.fetchone() == (1, 0, 0)
+        focus = await store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert focus.step == INVITE_NUMBER_STEP
 
 
 @pytest.mark.parametrize("bot_username", [None], indirect=True)

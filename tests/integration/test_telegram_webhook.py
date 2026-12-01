@@ -580,7 +580,7 @@ async def _outbox_rule_ids(pool: Pool, profile_id: str) -> list[str]:
 async def test_valid_invite_start_creates_the_person_and_publishes_their_menu(
     db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D011 R-K15 a valid start → 200, the person, one K-007 row and their Menú; no log holds the code."""
+    """E-D011 R-K15 a valid start → 200, the person, one K-008 row and their Menú; no log holds the code."""
     cfg, bot, user_id, code = _erp_config(), _bot(), _unknown_user_id(), _invite_code()
     await _open_invite(db_pool, cfg, code, UPDATE_AT + timedelta(hours=1))
 
@@ -591,7 +591,7 @@ async def test_valid_invite_start_creates_the_person_and_publishes_their_menu(
     assert response.status_code == 200
     person = await _person_by_telegram(db_pool, user_id)
     assert person is not None
-    assert await _outbox_rule_ids(db_pool, person) == ["K-007"]
+    assert await _outbox_rule_ids(db_pool, person) == ["K-008"]
     menus = [payload for method, payload in bot.calls if method == "setMyCommands"]
     assert [m["scope"] for m in menus] == [{"type": "chat", "chat_id": user_id}]
     assert code not in caplog.text
