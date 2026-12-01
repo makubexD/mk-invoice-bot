@@ -299,7 +299,8 @@ Files: `src/invoicebot/kernel/wiring.py`, `src/invoicebot/app.py`, `tests/integr
 `tests/integration/test_erp_admin_channels.py`, `tests/integration/test_erp_front_door_webhook.py`).
 
 1. `erp_wiring` returns `ErpWiring(front_door, services) | None`. It loads `db_people` into one `DbSenders`, builds
-   `recipient_channel` and `address_taken` from `cfg` and the `DbSenders`, and an empty `MenuSlot`.
+   `recipient_channel` and `address_taken` with `recipient_channel_for` / `address_taken_for` (`kernel/context.py`,
+   Step 8) from `cfg` and the `DbSenders`, and an empty `MenuSlot`.
 2. `app.py` passes `services.db_senders.resolve` as `sender_fallback`, `services.db_senders.telegram_ids` /
    `whatsapp_numbers` as `extra_addresses` and `INVITE_PATTERN` as `invite_pattern` to the channel builders, and the front door to
    `_intake_deps` as today. With ERP off, the builders get None and nothing changes.
