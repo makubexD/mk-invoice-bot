@@ -109,6 +109,8 @@ OPEN_BUTTON_ID: Final = ids.OPEN
 # The right it takes to find each kind of record.
 _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
     ("supplier", "view_suppliers"),
+    ("supplier", "view_payees"),
+    ("vendor", "view_payees"),
     ("customer", "view_customers"),
     ("product", "view_products"),
     ("category", "view_products"),
@@ -184,21 +186,29 @@ async def search(
     """Return one page of the records the areas may view that match ``text`` (R-C4).
 
     Raises:
-        CatalogDenied: the areas may view nothing; every area of the catalog views products.
+        CatalogDenied: the areas may view no kind of record.
     """
-    require(areas, "view_products")
-    kinds = [kind for kind, action in _SEARCH_RIGHTS if allowed(areas, action)]
+    kinds = {kind for kind, action in _SEARCH_RIGHTS if allowed(areas, action)}
+    if not kinds:
+        raise CatalogDenied("view_products")
     return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
 
 
 async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
-    """Return the supplier, hidden or not, or None when ``party_id`` is not one.
+    """Return the supplier, or a vendor for a payee viewer, hidden or not; None for any other party.
 
     Raises:
-        CatalogDenied: the areas may not view suppliers.
+        CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor
+            without ``view_payees``.
     """
-    require(areas, "view_suppliers")
-    return await _party_of_kind(conn, party_id, "supplier")
+    if not (allowed(areas, "view_suppliers") or allowed(areas, "view_payees")):
+        raise CatalogDenied("view_suppliers")
+    party = await parties.get_party(conn, party_id)
+    if party is None or party.kind not in {"supplier", "vendor"}:
+        return None
+    if party.kind == "vendor":
+        require(areas, "view_payees")
+    return party
 
 
 async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
