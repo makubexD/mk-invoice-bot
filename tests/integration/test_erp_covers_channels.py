@@ -41,6 +41,7 @@ from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ErpWiring, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.handler import DATE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxRow, OutboxSender, Transport
@@ -72,6 +73,10 @@ AFTER_FLOW = datetime(2026, 12, 1, 15, 1, tzinfo=UTC)
 LAST_MINUTE = datetime(2026, 12, 16, 4, 59, tzinfo=UTC)
 COVER_ENDED = datetime(2026, 12, 16, 5, 0, tzinfo=UTC)
 COVER_DATE_TEXT = "15/12"
+#: 23:50 and 23:55 on 15/12 in Lima, then 00:05 on 16/12.
+TYPED_LATE = datetime(2026, 12, 16, 4, 50, tzinfo=UTC)
+CONFIRMED_SAME_DAY = datetime(2026, 12, 16, 4, 55, tzinfo=UTC)
+CONFIRMED_NEXT_DAY = datetime(2026, 12, 16, 5, 5, tzinfo=UTC)
 ALL_OWNER_AREAS = "Ventas, Compras y Embarques"
 OWNER_NAME = "Yo"
 VENTAS_COMMAND = "/ventas"
@@ -121,6 +126,8 @@ class _World:
     deps: IntakeDeps
     recorder: _Recorder
     fake: FakeChannel = field(default_factory=FakeChannel)
+    #: When the admin's ``send`` and ``press`` messages arrive.
+    admin_at: datetime = FLOW_AT
 
     def inbound(self, identity: _Identity, text: str, button_id: str | None, at: datetime) -> InboundMessage:
         """Return the canonical message this channel parses from one text or press at ``at``."""
@@ -165,8 +172,8 @@ class _World:
         return self.fake.sent[before:]
 
     async def send(self, *, text: str = "", button_id: str | None = None) -> OutboundMessage:
-        """Deliver one admin message at the flow time and return the single reply it produced."""
-        [reply] = await self.deliver(ADMIN, text=text, button_id=button_id)
+        """Deliver one admin message at ``admin_at`` and return the single reply it produced."""
+        [reply] = await self.deliver(ADMIN, text=text, button_id=button_id, at=self.admin_at)
         return reply
 
     async def press(self, reply: OutboundMessage, title: str) -> OutboundMessage:
@@ -459,3 +466,37 @@ async def test_a_new_cover_of_the_same_pair_replaces_the_old_one(world: _World) 
     [cover] = await world.covers_of(LUIS.profile_id, AFTER_FLOW)
     assert cover.areas == frozenset({"ventas"})
     assert cover.ends_at == datetime(2026, 12, 11, 5, 0, tzinfo=UTC)
+
+
+async def _confirm_late_cover(world: _World, at: datetime) -> list[OutboundMessage]:
+    """With a cover to 20/12 in place, type 15/12 at 23:50 that day and press Confirmar at ``at``."""
+    first = await world.to_confirmation(ANA_NAME, LUIS_NAME, "20/12")
+    [confirm] = [b for b in first.buttons if b.title == "Confirmar"]
+    await world.deliver(ADMIN, button_id=confirm.id)
+    world.admin_at = TYPED_LATE
+    question = await world.to_confirmation(ANA_NAME, LUIS_NAME, COVER_DATE_TEXT)
+    [confirm] = [b for b in question.buttons if b.title == "Confirmar"]
+    return await world.deliver(ADMIN, button_id=confirm.id, at=at)
+
+
+async def test_a_cover_confirmed_after_its_end_date_is_refused(world: _World) -> None:
+    """R-K20, E-D013: Confirmar at 00:05 for the day before gets AD-022 and changes no cover."""
+    replies = await _confirm_late_cover(world, CONFIRMED_NEXT_DAY)
+
+    assert [r.rule_id for r in replies] == ["AD-022"]
+    [cover] = await world.covers_of(LUIS.profile_id, CONFIRMED_NEXT_DAY)
+    assert cover.ends_at == datetime(2026, 12, 21, 5, 0, tzinfo=UTC)
+    assert await world.audit_count("cover_started") == 1
+    async with world.pool.connection() as conn:
+        focus = await store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert focus.step == DATE_STEP
+
+
+async def test_a_cover_confirmed_before_its_end_date_is_created(world: _World) -> None:
+    """R-K20, E-D013: Confirmar at 23:55 for that same day still creates the cover."""
+    replies = await _confirm_late_cover(world, CONFIRMED_SAME_DAY)
+
+    assert {r.rule_id for r in replies} == {"AD-025", "AD-026", "AD-027"}
+    [cover] = await world.covers_of(LUIS.profile_id, CONFIRMED_SAME_DAY)
+    assert cover.ends_at == COVER_ENDED

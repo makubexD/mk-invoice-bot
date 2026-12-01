@@ -514,8 +514,14 @@ async def _start_cover(ctx: ModuleContext) -> None:
         await _menu(ctx)
         return
     chosen = date.fromisoformat(state["date"])
+    ends_at = cover_end(chosen, ctx.timezone)
+    if ends_at <= ctx.now:
+        # The date was checked when typed; its last day can pass before "Confirmar" (AD-022).
+        await ctx.set_focus(DATE_STEP, {key: value for key, value in state.items() if key != "date"})
+        await ctx.reply("AD-022")
+        return
     holder, covered = state["holder"], state["covered"]
-    cover = store.Cover(holder, covered, frozenset(state["areas"]), cover_end(chosen, ctx.timezone))
+    cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)
     await store.add_cover(ctx.conn, cover, ctx.person, ctx.now)
