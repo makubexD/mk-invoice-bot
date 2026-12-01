@@ -1,8 +1,9 @@
 """The Menú's module entries: which ERP commands each person may see (R-K11)."""
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
+from dataclasses import dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Protocol
 
 from psycopg import AsyncConnection
 
@@ -10,6 +11,20 @@ from invoicebot.channels.base import SenderRole
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import granted_areas
+
+
+class MenuRefresher(Protocol):
+    """Republishes the Telegram Menú of the given people, after the message's transaction commits (R-K15)."""
+
+    async def __call__(self, profile_ids: Iterable[str]) -> None:
+        """Refresh the Menú of each profile id."""
+
+
+@dataclass(eq=False)
+class MenuSlot:
+    """Holds the ``MenuRefresher``, set late because the front door is built before the Telegram client."""
+
+    refresher: MenuRefresher | None = None
 
 
 def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str, str]]:

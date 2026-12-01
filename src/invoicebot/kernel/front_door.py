@@ -17,8 +17,8 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
-from invoicebot.kernel.context import KernelContext
-from invoicebot.kernel.menu import module_entries
+from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelContext, KernelServices
+from invoicebot.kernel.menu import MenuSlot, module_entries
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, Registry, command_word
 from invoicebot.pipeline.intake import LOCK_PREFIX
@@ -187,7 +187,14 @@ class FrontDoor:
             module=module,
             channel=msg.channel,
             texts=self.texts,
+            services=self._services(),
         )
+
+    def _services(self) -> KernelServices:
+        """Placeholder services until Step 9 gives the door the real ones (no config here yet)."""
+        # shortcut: Step 9 replaces db_senders with real services; until then no module calls notify.
+        senders = self.db_senders if self.db_senders is not None else DbSenders()
+        return KernelServices(senders, lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", MenuSlot())
 
     async def _live_focus(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Focus | None:
         """The person's focus, or None once timed out, so a late button press can't revive it (R-K8)."""

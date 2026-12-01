@@ -6,13 +6,16 @@ import re
 from collections.abc import Iterable
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import KERNEL
+
+if TYPE_CHECKING:
+    from invoicebot.kernel.store import DbPerson
 
 AREAS = ("admin", "ventas", "compras", "embarques")
 AREA_TITLES = {"admin": "Admin", "ventas": "Ventas", "compras": "Compras", "embarques": "Embarques"}
@@ -52,6 +55,22 @@ class ModuleContext(Protocol):
     areas: frozenset[str]
     now: datetime
     focus: Focus | None
+
+    @property
+    def timezone(self) -> str:
+        """The owner's time zone, for dates a module shows or reads."""
+
+    def address_taken(self, channel: str, sender_id: str) -> bool:
+        """True when a config profile or a database person already uses this address on ``channel``."""
+
+    async def notify(self, profile_id: str, text_id: str, **values: object) -> None:
+        """Queue the catalog text with the area heading to ``profile_id`` on their channel."""
+
+    def refresh_menu(self, profile_id: str) -> None:
+        """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
+
+    def person_added(self, person: DbPerson) -> None:
+        """Make a just-added database person known to the sender check at once."""
 
     async def reply(self, text_id: str, *, buttons: tuple[Button, ...] = (), **values: object) -> None:
         """Queue the catalog text with its area heading and ``rule_id=text_id``."""

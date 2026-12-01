@@ -1,0 +1,161 @@
+"""KernelContext services: notify, recipient channel, address checks, person_added (R-K10, R-K15, R-K19)."""
+
+from __future__ import annotations
+
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config, Profile
+from invoicebot.kernel import context as context_module
+from invoicebot.kernel.context import (
+    KernelContext,
+    KernelServices,
+    address_taken_for,
+    recipient_channel_for,
+)
+from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.people import DbSenders
+from invoicebot.kernel.registry import MenuEntry, Module
+from invoicebot.kernel.store import DbPerson
+from invoicebot.kernel.texts import Catalog
+
+_EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+_HEADING = "Admin"
+
+
+def _profile(**kwargs: Any) -> Profile:
+    return Profile(name="x", legal_name="X SAC", flows=[], **kwargs)
+
+
+def _config() -> Config:
+    profiles = {
+        "ana": _profile(whatsapp="+51900000001", telegram_user_id=111, preferred_channel="whatsapp"),
+        "beto": _profile(telegram_user_id=222),
+        "carla": _profile(whatsapp="+51900000003"),
+    }
+    return load_config(_EXAMPLE).model_copy(update={"profiles": profiles})
+
+
+async def _handle(ctx: Any, msg: Any) -> None:
+    return None
+
+
+def _module() -> Module:
+    return Module(
+        name="admin",
+        area="admin",
+        title="Admin",
+        commands=(MenuEntry("admin", "d"),),
+        button_prefix="ad_",
+        handle=_handle,
+        catalog=Catalog(prefix="AD-", entries={}),
+    )
+
+
+class _Recorder:
+    def __init__(self) -> None:
+        self.calls: list[tuple[str, str, str, str]] = []
+
+    async def __call__(self, conn: object, to: Any, text: str, *, rule_id: str, **_: object) -> None:
+        self.calls.append((to.channel, to.profile_id, text, rule_id))
+
+
+@pytest.fixture
+def recorder(monkeypatch: pytest.MonkeyPatch) -> _Recorder:
+    rec = _Recorder()
+    monkeypatch.setattr(context_module, "queue_message", rec)
+    return rec
+
+
+def _ctx(cfg: Config, senders: DbSenders | None = None) -> KernelContext:
+    senders = senders or DbSenders()
+    services = KernelServices(
+        db_senders=senders,
+        recipient_channel=recipient_channel_for(cfg, senders),
+        address_taken=address_taken_for(cfg, senders),
+        timezone=cfg.owner.timezone,
+        menu_slot=MenuSlot(),
+    )
+    return KernelContext(
+        conn=None,  # type: ignore[arg-type]  # queue_message is faked; no database in unit tests
+        person="beto",
+        role="owner",
+        areas=frozenset({"admin"}),
+        now=datetime(2026, 1, 1, tzinfo=UTC),
+        focus=None,
+        module=_module(),
+        channel="telegram",
+        texts={"AD-001": "Hola {name}"},
+        services=services,
+    )
+
+
+async def test_notify_uses_preferred_channel_and_heading(recorder: _Recorder) -> None:
+    """R-K10: a notify to a profile that prefers WhatsApp goes out there, under the area heading."""
+    await _ctx(_config()).notify("ana", "AD-001", name="Ana")
+    assert recorder.calls == [("whatsapp", "ana", f"{_HEADING}\nHola Ana", "AD-001")]
+
+
+async def test_notify_profile_with_only_telegram_goes_to_telegram(recorder: _Recorder) -> None:
+    """R-K10: with no preferred channel, the profile's only address decides."""
+    await _ctx(_config()).notify("beto", "AD-001", name="B")
+    assert recorder.calls[0][0] == "telegram"
+
+
+async def test_notify_database_person_with_only_whatsapp(recorder: _Recorder) -> None:
+    """R-K19: a database person's only channel is the one they have."""
+    senders = DbSenders()
+    senders.add(DbPerson("p-1", "Pia", None, "+51911111111"))
+    await _ctx(_config(), senders).notify("p-1", "AD-001", name="Pia")
+    assert recorder.calls[0][:2] == ("whatsapp", "p-1")
+
+
+def test_person_added_is_resolvable_at_once() -> None:
+    """R-K19: a person added during the message is known to the sender check immediately."""
+    senders = DbSenders()
+    person = DbPerson("p-2", "Quique", 333, None)
+    ctx = _ctx(_config(), senders)
+    ctx.person_added(person)
+    assert senders.resolve("telegram", "333") == "p-2"
+    assert ctx.added_people == [person]
+
+
+def test_address_taken_true_for_a_config_number_false_for_a_free_one() -> None:
+    """R-K19: an address already in config is taken; an unused one is free."""
+    ctx = _ctx(_config())
+    assert ctx.address_taken("whatsapp", "+51900000001")
+    assert not ctx.address_taken("whatsapp", "+51999999999")
+
+
+def test_address_taken_sees_database_people_and_telegram_ids() -> None:
+    """R-K19: Telegram ids compare as text, and database people count."""
+    senders = DbSenders()
+    senders.add(DbPerson("p-3", "Rosa", 444, None))
+    ctx = _ctx(_config(), senders)
+    assert ctx.address_taken("telegram", "222")
+    assert ctx.address_taken("telegram", "444")
+    assert not ctx.address_taken("telegram", "555")
+
+
+def test_refresh_menu_collects_ids_and_timezone_delegates() -> None:
+    """R-K15: ids to refresh are remembered for after the commit; timezone comes from the services."""
+    ctx = _ctx(_config())
+    ctx.refresh_menu("ana")
+    ctx.refresh_menu("beto")
+    assert ctx.refresh_ids == ["ana", "beto"]
+    assert ctx.timezone == _config().owner.timezone
+
+
+def test_recipient_channel_falls_back_to_telegram() -> None:
+    """R-K19: a profile with two addresses and no preference, or an unknown id, gets Telegram."""
+    cfg = _config()
+    both = _profile(whatsapp="+51900000009", telegram_user_id=9)
+    cfg = cfg.model_copy(update={"profiles": {**cfg.profiles, "dora": both}})
+    channel = recipient_channel_for(cfg, DbSenders())
+    assert channel("dora") == "telegram"
+    assert channel("nadie") == "telegram"
+    assert channel("carla") == "whatsapp"
