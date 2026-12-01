@@ -99,7 +99,7 @@ Functions (async, take `conn`, never commit):
 - `db_people(conn) -> list[DbPerson]`: active `source='db'` rows, ordered by `profile_id`.
 - `person_by_telegram(conn, telegram_user_id) -> str | None`: any row, active or not.
 - `whatsapp_taken(conn, number) -> bool`: any row, active or not (the UNIQUE constraint covers both).
-- `create_invite(conn, code_hash, display_name, areas, by, now, expires_at)`.
+- `create_invite(conn, code_hash, invite: Invite, now, expires_at)` (`invite.created_by` is the admin).
 - `take_invite(conn, code_hash, now) -> Invite | None`: `UPDATE k_invites SET used_at = %(now)s WHERE code_hash = …
   AND used_at IS NULL AND expires_at > %(now)s RETURNING display_name, areas, created_by`.
 - `invite_used_by(conn, code_hash) -> str | None`: the invite's `used_by`.
@@ -107,7 +107,7 @@ Functions (async, take `conn`, never commit):
 - `refuse_invite_once(conn, code_hash, now) -> bool`: `UPDATE … SET refused_at = now WHERE code_hash = … AND
   refused_at IS NULL AND (used_at IS NOT NULL OR expires_at <= now) RETURNING 1`; true when a row was updated.
 - `own_areas(conn, profile_id) -> frozenset[str]`: rows with `covers_profile_id = ''`.
-- `add_cover(conn, holder, covered, areas, ends_at, by, now)`: one row per area with `covers_profile_id = covered`; an
+- `add_cover(conn, cover: Cover, by, now)`: one row per area with `covers_profile_id = covered`; an
   existing row for the same key gets the new `ends_at`.
 - `covers_of(conn, holder, now) -> list[Cover]`: active covers held (`ends_at > now`), one per covered person,
   ordered by covered id.
