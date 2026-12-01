@@ -179,13 +179,16 @@ async def publish_menus(
     user_entries: Sequence[tuple[str, str]],
     admin_entries: Sequence[tuple[str, str]],
     extra: Mapping[str, Sequence[tuple[str, str]]] | None = None,
+    extra_people: Mapping[str, int] | None = None,
 ) -> list[str]:
     """Set the default menu, then each chat-scoped one; return what was set (D187).
 
     A profile with a ``telegram_user_id`` gets a chat menu when it is an admin or has
     ``extra`` entries (its module commands, by profile id). The menu is the base entries
-    (the admin's or the user's) followed by the extras. The returned names are
-    ``"default"`` first, then the profile ids that got a chat menu.
+    (the admin's or the user's) followed by the extras. ``extra_people`` maps a database
+    person's profile id to a Telegram id; each one with ``extra`` entries gets the user
+    entries followed by its own, as the Menú refresher publishes them (R-K15). The returned
+    names are ``"default"`` first, then the profile ids that got a chat menu.
     """
     extras = extra or {}
     await set_commands(client, user_entries)
@@ -197,4 +200,8 @@ async def publish_menus(
         base = admin_entries if profile.admin else user_entries
         await set_commands(client, [*base, *own], chat_id=profile.telegram_user_id)
         names.append(profile_id)
+    for profile_id, telegram_id in (extra_people or {}).items():
+        if person_entries := extras.get(profile_id):
+            await set_commands(client, [*user_entries, *person_entries], chat_id=telegram_id)
+            names.append(profile_id)
     return names
