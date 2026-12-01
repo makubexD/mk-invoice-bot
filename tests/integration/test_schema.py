@@ -331,6 +331,11 @@ async def test_payment_with_zero_amount_is_rejected(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
     """R-7.12: a payment with amount 0 is refused and nothing is stored."""
+    # Other tests on this session database may store payments first, so compare counts.
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM payments")
+        before = await cur.fetchone()
+    assert before is not None
     with pytest.raises(CheckViolation):
         async with db_pool.connection() as conn:
             await conn.execute(
@@ -341,7 +346,7 @@ async def test_payment_with_zero_amount_is_rejected(
         cur = await conn.execute("SELECT count(*) FROM payments")
         row = await cur.fetchone()
     assert row is not None
-    assert row[0] == 0
+    assert row[0] == before[0]
 
 
 async def test_job_without_created_at_gets_now(

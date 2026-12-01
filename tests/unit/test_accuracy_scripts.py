@@ -57,6 +57,8 @@ def _set_file_names(set_dir: Path) -> set[str]:
     }
 
 
+# OCR over the whole golden set: CPU-bound, slower when xdist workers share the runner.
+@pytest.mark.timeout(180)
 def test_report_on_golden_prints_rates_and_passes(capsys: pytest.CaptureFixture[str]) -> None:
     """R-2.9: the report over the committed set prints both rates, per-field rates and passes."""
     exit_code = accuracy_report.main(["--set", str(GOLDEN)])
@@ -69,6 +71,8 @@ def test_report_on_golden_prints_rates_and_passes(capsys: pytest.CaptureFixture[
     assert "pass: yes" in output
 
 
+# OCR over the whole golden set: CPU-bound, slower when xdist workers share the runner.
+@pytest.mark.timeout(180)
 def test_report_hides_rucs_and_file_names(capsys: pytest.CaptureFixture[str], tmp_path: Path) -> None:
     """R-9.16: the report and the markdown it writes name no RUC from the set and no file."""
     report_path = tmp_path / "accuracy.md"

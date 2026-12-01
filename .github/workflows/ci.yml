@@ -1,7 +1,9 @@
 name: CI
 
 on:
+  # A branch with a pull request runs once (pull_request); main runs everything after a merge.
   push:
+    branches: [main]
   pull_request:
 
 permissions:
@@ -12,8 +14,102 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  # Which heavy jobs a pull request needs. A skipped job counts as passing (pr-ready).
+  # On push to main, or when this workflow changes, every job runs.
+  changes:
+    name: Changed paths
+    runs-on: ubuntu-24.04
+    outputs:
+      code: ${{ steps.paths.outputs.code }}
+      migrations: ${{ steps.paths.outputs.migrations }}
+      laptop: ${{ steps.paths.outputs.laptop }}
+      helper: ${{ steps.paths.outputs.helper }}
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Classify changed paths
+        id: paths
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE_REF: ${{ github.base_ref }}
+        run: |
+          set -euo pipefail
+          outputs=(code migrations laptop helper)
+          if [[ "$EVENT" != "pull_request" ]]; then
+            for name in "${outputs[@]}"; do echo "$name=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          # --no-renames lists a moved file's old path too, so moving it out of a gated folder counts.
+          git diff --name-only --no-renames "origin/${BASE_REF}...HEAD" > "$RUNNER_TEMP/changed.txt"
+          cat "$RUNNER_TEMP/changed.txt"
+          match() {
+            if grep -qE "$1" "$RUNNER_TEMP/changed.txt"; then echo true; else echo false; fi
+          }
+          if grep -qx '.github/workflows/ci.yml' "$RUNNER_TEMP/changed.txt"; then
+            for name in "${outputs[@]}"; do echo "$name=true" >> "$GITHUB_OUTPUT"; done
+            exit 0
+          fi
+          # code: anything but Markdown, docs/ and specs/ (the docs job tests those).
+          if grep -qvE '(\.md$|^docs/|^specs/)' "$RUNNER_TEMP/changed.txt"; then
+            echo "code=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "code=false" >> "$GITHUB_OUTPUT"
+          fi
+          {
+            echo "migrations=$(match '^(migrations/|alembic\.ini$|pyproject\.toml$|uv\.lock$)')"
+            echo "laptop=$(match '^(tests/laptop/|scripts/laptop_agent\.ps1$)')"
+            # Everything deploy/Dockerfile copies into the image, plus the checks it runs there.
+            echo "helper=$(match '^(src/|scripts/|migrations/|config/|deploy/|tests/deploy/|tests/golden/|alembic\.ini$|README\.md$|pyproject\.toml$|uv\.lock$)')"
+          } >> "$GITHUB_OUTPUT"
+
+  # Always runs, in about a minute: what a docs-only change can break.
+  docs:
+    name: Docs, fixtures and secrets
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Check out
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@68559e99cc807c1eb7e9238fd43a15bba460eec2 # v10.3.3
+
+      - name: Sync dependencies
+        run: uv sync --frozen
+
+      - name: Check fixtures
+        run: uv run python scripts/check_fixtures.py
+
+      # Doc links and the spec tables the code must match.
+      - name: Docs and spec parity tests
+        run: >-
+          uv run pytest -q tests/unit/test_docs.py tests/unit/test_gap_kinds.py
+          tests/unit/test_rules_parity.py tests/unit/test_kernel_texts.py
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Guard workflow triggers and runners
+        run: |
+          trigger="pull_request""_target"
+          runner="self-""hosted"
+          if grep -RInE "${trigger}|${runner}" .github/workflows; then
+            echo "::error::workflows must not use the forbidden trigger or runner"
+            exit 1
+          fi
+
   ci:
     name: Lint, type-check and test
+    needs: changes
+    if: needs.changes.outputs.code == 'true'
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -56,24 +152,63 @@ jobs:
       - name: Lint imports
         run: uv run lint-imports
 
+      # The .deb files are cached per runner image, so a hit skips apt-get update (about 30 s).
+      - name: Runner image
+        id: image
+        run: echo "id=${ImageOS}-${ImageVersion}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache apt packages
+        id: apt-cache
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/apt-debs
+          key: apt-${{ steps.image.outputs.id }}-tesseract-spa-pgclient-v1
+
       - name: Install Tesseract
+        env:
+          CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
         run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa postgresql-client
+          set -euo pipefail
+          pkgs=(tesseract-ocr tesseract-ocr-spa postgresql-client)
+          from_apt() {
+            sudo apt-get update
+            sudo apt-get install -f -y  # repairs a half-applied dpkg -i of stale cached debs
+            sudo apt-get install -y --no-install-recommends --download-only "${pkgs[@]}"
+            mkdir -p ~/apt-debs
+            cp /var/cache/apt/archives/*.deb ~/apt-debs/ 2>/dev/null || true
+            sudo apt-get install -y --no-install-recommends "${pkgs[@]}"
+          }
+          if [[ "$CACHE_HIT" == "true" ]] && compgen -G ~/apt-debs/'*.deb' > /dev/null; then
+            sudo dpkg -i ~/apt-debs/*.deb || from_apt
+          else
+            from_apt
+          fi
           tesseract --version
           tesseract --list-langs | grep -qx spa
 
-      - name: Install Chromium headless shell
-        run: uv run playwright install --only-shell --with-deps chromium
+      - name: Cache Chromium headless shell
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ~/.cache/ms-playwright
+          key: playwright-${{ steps.image.outputs.id }}-${{ hashFiles('uv.lock') }}
 
+      # The runner image already has Chrome's shared libraries, so no --with-deps apt run.
+      - name: Install Chromium headless shell
+        run: uv run playwright install --only-shell chromium
+
+      # One database per xdist worker (tests/integration/conftest.py).
       - name: Pytest
-        run: uv run pytest -q --cov --cov-fail-under=90
+        run: uv run pytest -q -n auto --cov --cov-fail-under=90
 
       # D160: an in-process ten-invoice load run reports peak memory and latency (R-9.1, R-9.2).
+      # Under xdist pytest only creates invoicebot_gw<N>_test, so migrate the service database here.
       - name: Memory and latency report
         env:
-          DATABASE_URL: ${{ env.TEST_DATABASE_URL }}
-        run: uv run python scripts/memprofile.py
+          DATABASE_URL: postgresql://invoicebot:invoicebot@localhost:5432/invoicebot
+        run: |
+          set -euo pipefail
+          uv run alembic upgrade head
+          uv run python scripts/memprofile.py
 
       # R-11.6: a todo/broken portal fails only the pull request that adds or changes its file.
       - name: Check config (pull request)
@@ -88,31 +223,16 @@ jobs:
         if: github.event_name != 'pull_request'
         run: uv run python scripts/check_config.py
 
-      - name: Gitleaks
-        uses: gitleaks/gitleaks-action@e0c47f4f8be36e29cdc102c57e68cb5cbf0e8d1e # v3.0.0
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-
       - name: Audit dependencies
         run: uv run pip-audit
 
       - name: Bandit
         run: uv run bandit -r src -q
 
-      - name: Guard workflow triggers and runners
-        run: |
-          trigger="pull_request""_target"
-          runner="self-""hosted"
-          if grep -RInE "${trigger}|${runner}" .github/workflows; then
-            echo "::error::workflows must not use the forbidden trigger or runner"
-            exit 1
-          fi
-
-      - name: Check fixtures
-        run: uv run python scripts/check_fixtures.py
-
   laptop-agent:
     name: Pester (laptop agent)
+    needs: changes
+    if: needs.changes.outputs.laptop == 'true'
     runs-on: ubuntu-24.04
     steps:
       - name: Check out
@@ -126,6 +246,8 @@ jobs:
 
   schema-compat:
     name: Schema compatibility (expand/contract)
+    needs: changes
+    if: needs.changes.outputs.migrations == 'true'
     runs-on: ubuntu-24.04
     services:
       postgres:
@@ -223,6 +345,8 @@ jobs:
 
   helper-sandbox:
     name: Helper sandbox (Podman)
+    needs: changes
+    if: needs.changes.outputs.helper == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:

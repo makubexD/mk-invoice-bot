@@ -520,9 +520,9 @@ The ERP modules sit in front of capture; capture works the same with every modul
    tap **Listo**, then pick the channel:
    - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
      they open it the bot greets them, tells you, and publishes their Menú.
-   - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person exists at once, but the bot
-     does not write to them first: outside WhatsApp's 24-hour window it would need an approved template (E-D010).
-     Tell them to send the bot any message; from then on it answers them.
+   - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person
+     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it would need an
+     approved template (E-D010). Tell them to send the bot any message; from then on it answers them.
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
@@ -530,3 +530,19 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **End it early:** **Permisos**, **Ver permisos**, the holder, then **Terminar encargo**.
    - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
      that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
+
+## 20. What CI runs on a pull request
+
+CI (`.github/workflows/ci.yml`) runs once per pull request and again on every push to `main`. The `Changed paths` job
+decides which heavy jobs a pull request needs; a skipped job counts as passing.
+
+| Job | Runs on a pull request when it changes |
+|---|---|
+| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard |
+| Lint, type-check and test | anything but Markdown, `docs/` and `specs/` |
+| Schema compatibility | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock` |
+| Pester (laptop agent) | `tests/laptop/`, `scripts/laptop_agent.ps1` |
+| Helper sandbox (Podman) | what `deploy/Dockerfile` copies (`src/`, `scripts/`, `migrations/`, `config/`, …), `tests/deploy/`, `tests/golden/` |
+
+A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each worker on its own database
+`<name>_gw<N>_test`; run it the same way locally with `uv run pytest -n auto`.
