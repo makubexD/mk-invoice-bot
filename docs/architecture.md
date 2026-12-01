@@ -145,6 +145,9 @@ Two rules shape the arrows:
 transaction: a redelivery is a duplicate (R-1.8), the channel window is
 refreshed, and the message is stored. A text beginning with `/` runs a command
 (R-10.1); a button press changes no invoice when its prefix already answers it.
+Before that, the ERP front door (`api/intake_route.py`) sees every message: a
+person the admin added in the bot (a database person) is answered there, and
+their messages never reach capture (R-K21).
 
 Presses are dispatched by the id's prefix, in this order: `/` is a command
 button, parsed and run through `handle_command` like a typed command; `p` is a
