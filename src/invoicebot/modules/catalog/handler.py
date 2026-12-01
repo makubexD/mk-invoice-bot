@@ -10,7 +10,7 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import datetime
 from functools import wraps
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection
 
@@ -30,6 +30,9 @@ SCREENS: dict[str, ScreenFn] = {}
 STEPS: dict[str, ScreenFn] = {}
 #: The right each registration asks for, by ``("screen" | "step", name)`` (R-C18).
 NEEDS: dict[tuple[str, str], Action] = {}
+#: For a registration with no right of its own: the home and the similar list check inside, because
+#: ``api.search`` filters what they show by the caller's rights.
+INSIDE: Final = None
 
 
 def _checked(function: ScreenFn, needs: Action) -> ScreenFn:
@@ -56,18 +59,20 @@ def _register(
     return add
 
 
-def screen(name: str, needs: Action | None = None) -> Callable[[ScreenFn], ScreenFn]:
+def screen(name: str, needs: Action | None) -> Callable[[ScreenFn], ScreenFn]:
     """Register the function that answers a press of ``cat_<name>``.
 
-    With ``needs``, the registered and the returned function check that right before anything else.
+    With ``needs``, the registered and the returned function check that right before anything else;
+    ``INSIDE`` is for a screen with none.
     """
     return _register(SCREENS, "screen", name, needs)
 
 
-def step(name: str, needs: Action | None = None) -> Callable[[ScreenFn], ScreenFn]:
+def step(name: str, needs: Action | None) -> Callable[[ScreenFn], ScreenFn]:
     """Register the function that takes text typed while the focus is at step ``name``.
 
-    With ``needs``, the registered and the returned function check that right before anything else.
+    With ``needs``, the registered and the returned function check that right before anything else;
+    ``INSIDE`` is for a screen with none.
     """
     return _register(STEPS, "step", name, needs)
 

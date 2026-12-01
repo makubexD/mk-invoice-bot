@@ -104,11 +104,20 @@ async def test_screen_declares_its_right(kind: str, name: str, action: Action) -
     assert denied.value.action == action
 
 
-@pytest.mark.parametrize(("kind", "name"), [("screen", ids.HOME), ("step", ids.HOME), ("screen", "similar")])
-def test_the_search_screens_ask_for_no_right(kind: str, name: str) -> None:
-    """R-C18: ``api.search`` filters by right, so the home and the similar list declare none."""
-    assert name in _TABLES[kind]
-    assert (kind, name) not in handler.NEEDS
+def test_only_the_search_screens_ask_for_no_right() -> None:
+    """R-C18: every registration has a right, except those ``api.search`` already filters."""
+    registered = {(kind, name) for kind, table in _TABLES.items() for name in table}
+    assert registered - set(handler.NEEDS) == {
+        ("screen", ids.HOME),
+        ("step", ids.HOME),
+        ("screen", "similar"),
+    }
+
+
+def test_a_registration_cannot_leave_the_right_out() -> None:
+    """R-C18: forgetting the right is an error when the module is imported."""
+    with pytest.raises(TypeError):
+        handler.screen("x")  # type: ignore[call-arg]  # the missing argument is what is tested
 
 
 async def test_ventas_cannot_add_a_contact() -> None:

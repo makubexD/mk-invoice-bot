@@ -10,7 +10,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import doubts, ids, parties, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.format import numbered, row_title
-from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
+from invoicebot.modules.catalog.handler import INSIDE, CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.ruc import is_valid_ruc
@@ -45,7 +45,7 @@ _LISTS: Final = {
 }
 
 
-@screen(ids.HOME)
+@screen(ids.HOME, INSIDE)
 async def _home(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     """Show the home; the "Más" of a search typed on it lands here too."""
     if arg.startswith(_FOUND):
@@ -91,7 +91,7 @@ async def _products(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None
     await _list_screen(ctx, "products", arg)
 
 
-@step(ids.HOME)
+@step(ids.HOME, INSIDE)
 async def _typed_on_home(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     await _search(ctx, ids.HOME, text, page=0, msg=msg)
 
@@ -111,7 +111,7 @@ async def _typed_on_products(ctx: CatalogContext, _msg: InboundMessage, text: st
     await _search(ctx, "products", text, page=0)
 
 
-@screen("similar")
+@screen("similar", INSIDE)
 async def _similar(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
     """List the products whose names are close to the typed text, best first (A5)."""
     text = _draft_text(ctx)
