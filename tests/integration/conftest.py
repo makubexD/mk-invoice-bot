@@ -8,6 +8,7 @@ from collections.abc import AsyncIterator, Awaitable, Callable, Sequence
 from datetime import UTC, date, datetime
 from pathlib import Path
 from typing import Any
+from urllib.parse import urlsplit, urlunsplit
 from uuid import uuid4
 from zoneinfo import ZoneInfo
 
@@ -45,7 +46,20 @@ MAINTENANCE_DB = "postgres"
 
 
 def _test_database_url() -> str:
-    return os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    """Return the test URL, with its own database per pytest-xdist worker.
+
+    Each worker resets and migrates its database once per session, so ``invoicebot_test``
+    becomes ``invoicebot_gw0_test`` on worker ``gw0``; the name still ends with ``_test``.
+    """
+    url = os.environ.get("TEST_DATABASE_URL", DEFAULT_TEST_DATABASE_URL)
+    worker = os.environ.get("PYTEST_XDIST_WORKER")
+    if not worker:
+        return url
+    parts = urlsplit(url)  # stays a URL: Alembic reads it as a SQLAlchemy URL
+    dbname = parts.path.removeprefix("/")
+    if not dbname.endswith("_test"):
+        return url  # _maintenance_dsn refuses it with the usual message
+    return urlunsplit(parts._replace(path=f"/{dbname.removesuffix('_test')}_{worker}_test"))
 
 
 @pytest.fixture

@@ -13,7 +13,7 @@ from invoicebot.sunat_origins import SUNAT_ORIGINS
 SUNAT_URL = "https://api-seguridad.sunat.gob.pe/login"
 LOOKALIKE_URL = "https://api-seguridad.sunat.gob.pe.evil.test/login"
 AWAY_URL = "https://evil.test/login"
-SUNAT_ORIGIN = next(iter(SUNAT_ORIGINS))
+SUNAT_ORIGIN = min(SUNAT_ORIGINS)  # sorted, so every pytest-xdist worker collects the same id
 ROUTE_GLOB = "**/*"
 
 RUC_FIELD = "#ruc"

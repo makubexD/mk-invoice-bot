@@ -44,7 +44,7 @@ from invoicebot.extract.fields import UNCHECKED_BUYER_RUC, Reading, reading_from
 from invoicebot.extract.merge import same_value
 from invoicebot.extract.padron import with_padron
 from invoicebot.extract.parties import with_own_buyer
-from invoicebot.pipeline.extract import helper_argv
+from invoicebot.pipeline.extract import extract_helper_env, helper_argv
 from invoicebot.pipeline.summary import review_fields
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
@@ -130,6 +130,7 @@ def _read_media(pair: _Pair, cfg: Config) -> Reading | None:
         capture_output=True,
         check=True,
         timeout=cfg.extraction.helper_timeout_s,
+        env=extract_helper_env(cfg.limits.media),  # the pipeline's env: one Tesseract thread
     )
     payload = json.loads(completed.stdout)
     return None if payload["reading"] is None else reading_from_json(payload["reading"])
