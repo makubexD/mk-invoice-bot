@@ -11,15 +11,17 @@ from collections.abc import Mapping
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import yaml
 
 from invoicebot.sunat.port import (
+    FILE_KINDS,
     DocFile,
     DocKey,
     Establishment,
     Fetched,
+    FileKind,
     SunatInvalid,
     SunatNotFound,
     SunatPortError,
@@ -28,7 +30,6 @@ from invoicebot.sunat.port import (
     is_ruc,
 )
 
-_KINDS = ("pdf", "xml", "cdr")
 _DEFAULT_CREDITS = 100
 _SOURCE = "fake"
 
@@ -70,8 +71,11 @@ def _taxpayer(raw: object) -> Taxpayer:
     raw_establishments = entry.get("establishments", [])
     if not isinstance(raw_establishments, list):
         raise ValueError("field 'establishments' must be a list")
+    ruc = _text(entry, "ruc")
+    if not is_ruc(ruc):
+        raise ValueError(f"taxpayer ruc {ruc!r} is not 11 digits")
     return Taxpayer(
-        ruc=_text(entry, "ruc"),
+        ruc=ruc,
         razon_social=_text(entry, "razon_social"),
         estado=_text(entry, "estado"),
         condicion=_text(entry, "condicion"),
@@ -85,12 +89,24 @@ def _taxpayer(raw: object) -> Taxpayer:
 def _document(raw: object) -> tuple[str, dict[str, bytes]]:
     """Build one ``(key text, files by kind)`` pair from its YAML entry."""
     entry = _entry(raw, "document")
-    key = _text(entry, "key")
-    unknown = set(entry) - {"key", *_KINDS}
+    key = _canonical_key(_text(entry, "key"))
+    unknown = set(entry) - {"key", *FILE_KINDS}
     if unknown:
         raise ValueError(f"unknown document kind {sorted(unknown)[0]!r}")
-    files = {kind: _text(entry, kind).encode() for kind in _KINDS if kind in entry}
+    files = {kind: _text(entry, kind).encode() for kind in FILE_KINDS if kind in entry}
     return key, files
+
+
+def _canonical_key(key: str) -> str:
+    """Return ``key`` if it is exactly what ``doc_key_text`` builds, so a fetch can reach it."""
+    try:
+        ruc, tipo, serie, numero = key.split("-")
+        built = DocKey(ruc, tipo, serie, int(numero), "recibido")
+    except (ValueError, SunatInvalid) as err:
+        raise ValueError(f"document key {key!r} is not <ruc>-<tipo>-<serie>-<numero>") from err
+    if doc_key_text(built) != key:
+        raise ValueError(f"document key {key!r} is not canonical (numero without zeros)")
+    return key
 
 
 def _section(data: Mapping[str, Any], name: str) -> list[object]:
@@ -154,6 +170,8 @@ class FakeSunat:
         self.calls.append(("fetch", text))
         if text in self._failures:
             raise self._failures[text]
+        if not kinds <= FILE_KINDS:
+            raise SunatInvalid(f"unknown kind {sorted(kinds - FILE_KINDS)[0]!r}")
         files = self._documents.get(text)
         if files is None:
             raise SunatNotFound(f"unknown document {text}")
@@ -186,7 +204,7 @@ class FakeSunat:
 def _doc_file(key_text: str, kind: str, content: bytes) -> DocFile:
     """Build the DocFile of one kind."""
     return DocFile(
-        kind=cast("Literal['pdf', 'xml', 'cdr']", kind),
+        kind=cast("FileKind", kind),
         filename=f"{key_text}.{kind}",
         content=content,
         sha256=hashlib.sha256(content).hexdigest(),

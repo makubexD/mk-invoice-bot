@@ -52,6 +52,11 @@ def test_unavailable_keeps_retry_after() -> None:
     assert SunatUnavailable(retry_after=30).retry_after == 30
 
 
+def test_unavailable_without_delay_message() -> None:
+    """R-S1: SunatUnavailable without retry_after has a clean message."""
+    assert str(SunatUnavailable()) == "SUNAT unavailable"
+
+
 def test_blocked_keeps_kind() -> None:
     """R-S1: SunatBlocked carries its kind."""
     assert SunatBlocked("quota").kind == "quota"

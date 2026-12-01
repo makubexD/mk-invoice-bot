@@ -101,11 +101,36 @@ async def test_calls_recorded(fake: FakeSunat) -> None:
     assert fake.calls == [("lookup", RUC), ("fetch", KEY_TEXT)]
 
 
-def test_document_without_key(tmp_path: Path) -> None:
-    """R-S3: a malformed YAML document raises ValueError naming the file."""
+async def test_fetch_unknown_kind_is_invalid(fake: FakeSunat) -> None:
+    """R-S3: a kind outside FILE_KINDS raises SunatInvalid and spends nothing."""
+    with pytest.raises(SunatInvalid, match="txt"):
+        await fake.fetch_document(KEY, frozenset({"pdf", "txt"}))
+    assert (await fake.fetch_document(KEY, frozenset({"pdf"}))).credits_left == 99
+
+
+async def test_fetch_unmetered_keeps_credits_none() -> None:
+    """R-S3: a fake built with credits None answers with credits_left None."""
+    fake = FakeSunat({}, {KEY_TEXT: {"pdf": b"x"}}, None)
+    assert (await fake.fetch_document(KEY, frozenset({"pdf"}))).credits_left is None
+
+
+@pytest.mark.parametrize(
+    ("text", "reason"),
+    [
+        ("documents:\n  - pdf: x\n", "'key'"),
+        ("documents:\n  - {key: 20000000001-01-E001-040, pdf: x}\n", "not canonical"),
+        ("documents:\n  - {key: 20000000001-01-E001, pdf: x}\n", "is not <ruc>"),
+        (
+            "taxpayers:\n  - {ruc: '123', razon_social: A, estado: B, condicion: C, direccion_fiscal: D}\n",
+            "ruc '123'",
+        ),
+    ],
+)
+def test_malformed_yaml_entry(tmp_path: Path, text: str, reason: str) -> None:
+    """R-S3: a malformed YAML document or taxpayer raises ValueError naming the file and the problem."""
     path = tmp_path / "bad.yaml"
-    path.write_text("documents:\n  - pdf: x\n", encoding="utf-8")
-    with pytest.raises(ValueError, match=re.escape(str(path))):
+    path.write_text(text, encoding="utf-8")
+    with pytest.raises(ValueError, match=rf"{re.escape(str(path))}.*{re.escape(reason)}"):
         FakeSunat.from_yaml(path)
 
 

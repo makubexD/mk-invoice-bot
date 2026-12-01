@@ -11,7 +11,10 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import datetime
-from typing import Literal, Protocol
+from typing import Literal, Protocol, get_args
+
+FileKind = Literal["pdf", "xml", "cdr"]
+FILE_KINDS: frozenset[str] = frozenset(get_args(FileKind))
 
 _TIPOS = frozenset({"01", "03", "07", "08", "09"})
 _RUC_LEN = 11
@@ -35,7 +38,8 @@ class SunatUnavailable(SunatPortError):
 
     def __init__(self, retry_after: int | None = None) -> None:
         """Keep the optional retry delay in seconds."""
-        super().__init__(f"SUNAT unavailable (retry after {retry_after}s)")
+        detail = "" if retry_after is None else f" (retry after {retry_after}s)"
+        super().__init__(f"SUNAT unavailable{detail}")
         self.retry_after = retry_after
 
 
@@ -87,7 +91,7 @@ class DocKey:
 class DocFile:
     """One file of a fetched document."""
 
-    kind: Literal["pdf", "xml", "cdr"]
+    kind: FileKind
     filename: str
     content: bytes
     sha256: str
@@ -129,17 +133,46 @@ class Taxpayer:
 
 
 class SunatPort(Protocol):
-    """What the ERP needs from SUNAT."""
+    """What the ERP needs from SUNAT.
+
+    Every expected failure is one of the errors above: ``SunatUnavailable`` means try
+    again later (after ``retry_after`` seconds when known), ``SunatBlocked`` means this
+    provider will not answer until someone acts. Any other exception is a bug and
+    propagates.
+    """
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
-        """Fetch the wanted file kinds of one document."""
+        """Fetch the asked file kinds of one document.
+
+        Returns:
+            A ``Fetched`` with one ``DocFile`` per kind asked; ``credits_left`` is None
+            when the provider is not metered.
+
+        Raises:
+            SunatInvalid: a kind outside ``FILE_KINDS``.
+            SunatNotFound: the document, or one of the kinds asked, does not exist.
+            SunatUnavailable: the provider is down; retry later.
+            SunatBlocked: the provider refuses (quota, auth or a changed page).
+        """
         ...
 
     async def lookup_ruc(self, ruc: str) -> Taxpayer:
-        """Look a taxpayer up by RUC."""
+        """Look a taxpayer up by RUC.
+
+        Raises:
+            SunatInvalid: ``ruc`` is not 11 digits (an implementation may also check
+                the check digit).
+            SunatNotFound: SUNAT has no such RUC.
+            SunatUnavailable: the provider is down; retry later.
+            SunatBlocked: the provider refuses (quota, auth or a changed page).
+        """
         ...
 
 
 def doc_key_text(key: DocKey) -> str:
-    """Return ``<ruc>-<tipo>-<serie>-<numero>`` with a plain integer number."""
+    """Return ``<ruc>-<tipo>-<serie>-<numero>`` with a plain integer number.
+
+    ``modo`` is not part of it: a ``recibido`` and an ``emitido`` key for the same
+    document share one text.
+    """
     return f"{key.ruc_emisor}-{key.tipo}-{key.serie}-{key.numero}"
