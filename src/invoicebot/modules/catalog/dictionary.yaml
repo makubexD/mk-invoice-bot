@@ -1,0 +1,4 @@
+# The normaliser's default words (R-C13). `modules.catalog.dictionary` replaces this file.
+units: {L: [L, LT, LTS, LITRO, LITROS], ML: [ML], G: [G, GR, GRS, GRAMO, GRAMOS], KG: [KG, KGS, KILO, KILOS]}
+pack_words: [CJ, CAJA, CAJAS, PQ, PAQ, PAQUETE, FARDO, PACK, DISPLAY, BOLSA]
+filler: [GASEOSA, UN, UND, UNID, UNIDAD, UNIDADES, DE, X]
