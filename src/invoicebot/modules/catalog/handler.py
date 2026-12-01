@@ -114,6 +114,17 @@ class CatalogContext:
         """The person's focus, as the screen has left it so far."""
         return self.kernel.focus
 
+    async def open(self, screen: str, msg: InboundMessage, arg: str = "") -> None:
+        """Show another screen, whichever module holds it; the home if none is registered."""
+        function = SCREENS.get(screen)
+        if function is None:
+            function, arg = SCREENS[ids.HOME], ""
+        await function(self, msg, arg)
+
+    async def take(self, step: str, msg: InboundMessage, text: str) -> None:
+        """Give ``text`` to a focus step as if it had been typed there."""
+        await STEPS[step](self, msg, text)
+
     async def reply(
         self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
     ) -> None:

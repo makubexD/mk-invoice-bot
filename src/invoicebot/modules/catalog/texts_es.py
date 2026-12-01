@@ -27,6 +27,22 @@ HIT_LINES = {
 }
 
 
+KEEP_ANYWAY = "Guardar igual"
+DROP = "No guardar"
+TYPE_ANOTHER = "Escribir otro"
+DONE = "Listo"
+ADD_CONTACT = "Agregar contacto"
+SEE_CARD = "Ver ficha"
+MARKED = "✓ {name}"
+NO_ADDRESS = "dirección pendiente"
+#: What a just-saved supplier can still lack (CA-011), in the order shown.
+MISSING = {
+    "verification": "verificación en SUNAT",
+    "quote_email": "correo de cotizaciones",
+    "contacts": "contactos",
+}
+
+
 def review_doubts(count: int) -> str:
     """Return the home's row for the doubts still open."""
     return f"Revisar dudas ({count})"
@@ -77,5 +93,12 @@ CATALOG = Catalog(
         "CA-103": "No encontré nada parecido.",
         "CA-104": "Escribe parte del nombre de un proveedor o producto.",
         "CA-105": "{title}: {count}. Escribe parte de un nombre para buscar.{lines}",
+        "CA-110": "Encontré varios RUC. ¿Cuál es el del proveedor?",
+        "CA-111": "No lo guardé.",
+        "CA-112": "¿Con qué nombre corto lo llamamos?",
+        "CA-113": "Categorías:",
+        "CA-114": "Marca al menos una categoría.",
+        "CA-115": "Aún no hay categorías. Créalas en Catálogo → Categorías.",
+        "CA-116": "Guardado con la marca ⚠ {condicion}. Se verá al pedirle cotización.",
     },
 )
