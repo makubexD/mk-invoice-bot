@@ -45,7 +45,7 @@ plan of at most 20 steps. Each ends live with the capture regression suite green
 | E2b `erp-sunat-key` | `sunat` | MVP 1: fetch by key in capture, its retries, Perunio admin notices | E2a and the capture branch `feat/t3-fixes` merged (shared capture files) |
 | E3a `erp-catalog` | `catalog` | MVP 2a (spec `specs/erp/mvp2a/spec.md`): suppliers with branches and contacts, customers, categories, products and units, matcher and doubts, append-only prices, Admin → Catálogo, `catalog.api`, daily recheck | E1b and E2a's first step (port and fake) merged |
 | E3b `erp-catalog-load` | `catalog` | MVP 2a: first load from the company Drive (CLI, dry-run, repeatable), doubts to the chat | E3a, a Drive-sources spike |
-| E4 `erp-expenses` | `finance` | MVP 4a: expenses `G-YYYY-MM-NN` and Facturas folders, Gastos sheet rows, accountants' copy, bank statements | E1b |
+| E4 `erp-expenses` | `finance` | MVP 4a (spec `specs/erp/mvp4a/spec.md`): expenses `G-YYYY-MM-NN` and Facturas folders, Gastos sheet rows, accountants' copy, bank statements | E1b |
 | E5 `erp-quotations` | `quotations` | MVP 2b: sale and purchase quotations, request emails, payments both ways, merma check | E3 |
 | E6 `erp-exports` | `exports` | MVP 3: operation per container, booking thread, load-day notice, guía, packing list, export invoice and credit notes through `mk-sunat-api` | E5, S1 issuing |
 | E7 `erp-inbox` | `inbox` | MVP 5: mail that belongs to no tracked thread | E5, E4 |
