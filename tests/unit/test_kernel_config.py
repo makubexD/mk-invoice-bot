@@ -80,3 +80,26 @@ def test_script_rejects_a_bad_file(tmp_path: Path) -> None:
     bad = tmp_path / "erp.yaml"
     bad.write_text("focus_timeout_minutes: -5\n")
     assert check_erp_config.main([str(bad)]) == 1
+
+
+@pytest.mark.parametrize(
+    "section",
+    ["doubt_threshold: 0.95", "dictionary: /nonexistent/dictionary.yaml"],
+)
+def test_script_rejects_a_bad_catalog_section(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], section: str
+) -> None:
+    """E-D025: an enabled catalog with a bad setting or a missing dictionary exits 1 on one line."""
+    bad = tmp_path / "erp.yaml"
+    bad.write_text(f"enabled: [catalog]\nmodules:\n  catalog:\n    {section}\n")
+    assert check_erp_config.main([str(bad)]) == 1
+    lines = capsys.readouterr().out.splitlines()
+    assert len(lines) == 1
+    assert lines[0].startswith("modules.catalog:")
+
+
+def test_script_skips_the_section_of_an_off_catalog(tmp_path: Path) -> None:
+    """E-D025: the section of a module that is not enabled is not checked."""
+    off = tmp_path / "erp.yaml"
+    off.write_text("enabled: [admin]\nmodules:\n  catalog:\n    doubt_threshold: 0.95\n")
+    assert check_erp_config.main([str(off)]) == 0

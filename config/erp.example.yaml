@@ -4,9 +4,20 @@
 
 enabled:
   - admin
+  # - catalog
 
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
 
 # Per-module sections, keyed by module name.
+# To set one, delete the `{}` and uncomment its block.
 modules: {}
+  # catalog:
+  #   # E-D025: score from which a description is taken as a known alias.
+  #   alias_threshold: 0.9
+  #   # E-D025: score from which a match is raised as a doubt; below alias_threshold.
+  #   doubt_threshold: 0.7
+  #   # E-D025: the normaliser's words.
+  #   dictionary: null  # a YAML file like src/invoicebot/modules/catalog/dictionary.yaml; null = the built-in one
+  #   # R-C21: time of day of the daily recheck of unverified suppliers.
+  #   recheck_at: "07:00"
