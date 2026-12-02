@@ -22,7 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot import padron
 from invoicebot.padron import ImportResult, PadronShrankError, import_padron
 from invoicebot.store import kv
-from invoicebot.store.padron import RUC_LOADED_KEY, PadronRow, entry, lookup
+from invoicebot.store.padron import ADDRESS_COLUMNS, RUC_LOADED_KEY, PadronRow, entry, lookup
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -342,3 +342,31 @@ async def test_import_keeps_child_rss_flat(
     assert child.returncode == 0, stderr.decode()
     peak_kb = int(stdout)
     assert peak_kb < _MAX_CHILD_RSS_KB, f"child peak RSS {peak_kb} KB >= {_MAX_CHILD_RSS_KB} KB"
+
+
+async def test_import_repairs_a_padron_without_the_address_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """R-S16: a padrón an older image swapped in without address columns is rebuilt by the next import."""
+    async with db_pool.connection() as conn:
+        drops = ", ".join(f"DROP COLUMN {column}" for column in ADDRESS_COLUMNS)
+        await conn.execute(f"ALTER TABLE padron {drops}")
+    zip_path = _write_zip(
+        tmp_path / "padron.zip",
+        [f"{OLD_RUC}|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"],
+    )
+    try:
+        await _import(zip_path, db_pool)
+        async with db_pool.connection() as conn:
+            found = await entry(conn, OLD_RUC)
+    finally:
+        # later tests share the table: put the columns back whatever happened
+        adds = ", ".join(
+            f"ADD COLUMN IF NOT EXISTS {column} text NOT NULL DEFAULT ''" for column in ADDRESS_COLUMNS
+        )
+        async with db_pool.connection() as conn:
+            await conn.execute(f"ALTER TABLE padron {adds}")
+
+    assert found is not None
+    assert found.address.ubigeo == "150101"

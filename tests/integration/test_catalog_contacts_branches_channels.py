@@ -36,7 +36,7 @@ NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 class _NoSunat(FakeSunat):
     """A port that fails the test when the picker calls it: the anexos come from the setting (R-C9)."""
 
-    async def lookup_ruc(self, ruc: str) -> Taxpayer:
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:  # port signature
         raise AssertionError(f"the anexo picker called SUNAT for {ruc}")
 
 
