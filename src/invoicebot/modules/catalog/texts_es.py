@@ -172,6 +172,9 @@ SAME_PRODUCT = "Sí, unir"
 DISTINCT_PRODUCTS = "Son distintos"
 SKIP = "Saltar"
 LATER = "Más tarde"
+#: The buttons under the load report (CA-030, R-C24).
+LOAD_REVIEW = "Revisar dudas"
+LOAD_SUMMARY = "Ver resumen"
 #: Where a product's first name came from (CA-020), by alias source.
 ALIAS_SOURCES = {
     "typed": "escrito",
@@ -240,6 +243,21 @@ CATALOG = Catalog(
         "CA-022": (
             "Respondiste {done} de {total}. Las otras {left} siguen como productos aparte "
             "y están en Catálogo → Revisar dudas."
+        ),
+        "CA-030": (
+            "Terminé de leer tu Drive ({period}):\n"
+            "· {suppliers} proveedores, {verified} verificados en SUNAT\n"
+            "· {descriptions} descripciones → {products} productos\n"
+            "· {prices} precios con su origen\n"
+            "· {doubts} dudas: ¿son el mismo producto?\n"
+            "· {skipped} archivos que no pude leer"
+        ),
+        "CA-031": (
+            "Carga inicial de tu Drive:\n"
+            "· {suppliers} proveedores, {unverified} sin verificar en SUNAT\n"
+            "· {products} productos con {names} nombres\n"
+            "· {prices} precios de la carga\n"
+            "· {doubts} dudas abiertas"
         ),
         # CA-1xx come from the mock-up or are derived from it (plan-erp-catalog-2).
         "CA-101": "Encontré:\n{lines}",
