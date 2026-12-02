@@ -28,7 +28,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.route import make_route_handler
-from invoicebot.pipeline.steps import ATTACH_STEP
+from invoicebot.pipeline.steps import ATTACH_STEP, DOWNLOAD_STEP
 from invoicebot.pipeline.teach import TeachSetup
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job, claim
@@ -1280,6 +1280,84 @@ async def test_xml_upload_links_the_newest_manual_required_invoice(
     assert result.status == "stored"
     assert result.invoice_id == invoice_id
     assert linked == (invoice_id,)
+    assert jobs == [ATTACH_STEP]
+
+
+async def _key_invoice_waiting(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
+    """Return a key invoice parked in MANUAL_REQUIRED, as BR-K03 leaves it (R-S12)."""
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-K03")
+    async with db_pool.connection() as conn:
+        await merge_flow_data(
+            conn,
+            invoice_id,
+            {"clave": {"ruc": "20000000001", "tipo": "01", "serie": "E001", "numero": "40", "fixing": True}},
+        )
+    return invoice_id
+
+
+async def test_pdf_for_a_waiting_key_invoice_continues_it_as_a_download(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12, BR-S09: a PDF for a BR-K03 invoice links to it, makes it RECEIVED and queues download_media."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        cur = await conn.execute(
+            "SELECT invoice_id FROM messages WHERE channel = %s AND external_id = %s",
+            (msg.channel, msg.external_id),
+        )
+        linked = await cur.fetchone()
+        jobs = await _jobs(conn, invoice_id)
+        cur = await conn.execute(
+            "SELECT state, flow_data_json->'clave'->>'fixing' FROM invoices WHERE id = %s", (invoice_id,)
+        )
+        state = await cur.fetchone()
+        replies = await _replies(conn, profile_id)
+
+    assert result.invoice_id == invoice_id
+    assert linked == (invoice_id,)
+    assert jobs == [DOWNLOAD_STEP]
+    assert state == ("RECEIVED", "false")
+    assert [rule_id for _text, rule_id in replies] == ["BR-S09"]
+
+
+async def test_xml_for_a_waiting_key_invoice_starts_no_download(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12: only a PDF continues a key invoice; an XML takes today's attach_upload path."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        jobs = await _jobs(conn, invoice_id)
+
+    assert DOWNLOAD_STEP not in jobs
+    assert jobs == [ATTACH_STEP]
+
+
+async def test_pdf_for_an_ordinary_manual_required_invoice_still_attaches(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-1.5: an invoice with no key keeps the attach_upload path for a PDF."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07")
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        jobs = await _jobs(conn, invoice_id)
+
     assert jobs == [ATTACH_STEP]
 
 

@@ -70,6 +70,7 @@ async def clean_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> As
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM messages")
         await conn.execute("DELETE FROM files")
+        await conn.execute("DELETE FROM invoice_gaps")
         await conn.execute("DELETE FROM invoices")
     yield
 

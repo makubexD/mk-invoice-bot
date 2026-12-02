@@ -33,6 +33,7 @@ from invoicebot.pipeline.fetch_key import (
     is_key_button,
     key_invoice_fixing,
     start_key_fetch,
+    take_key_pdf,
 )
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -456,6 +457,8 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
     if invoice_id is None:
         await _ask_which_invoice(conn, msg)
         return None
+    if await take_key_pdf(conn, msg, invoice_id):
+        return invoice_id
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
     await enqueue(conn, invoice_id, ATTACH_STEP)
     return invoice_id

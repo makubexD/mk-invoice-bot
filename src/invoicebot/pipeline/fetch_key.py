@@ -39,7 +39,7 @@ from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STATUS_ACTION
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
-from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
+from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
@@ -113,6 +113,10 @@ KEY_ACTION_PDF: Final = "pdf"
 KEY_ACTION_RETRY: Final = "retry"
 _KEY_ACTIONS: Final = frozenset({KEY_ACTION_FIX, KEY_ACTION_PDF, KEY_ACTION_RETRY})
 SECONDS_PER_MINUTE: Final = 60
+#: BR-S09: the sender's PDF was taken and is being read.
+RULE_PDF_TAKEN: Final = "BR-S09"
+#: The attachment kind of the PDF a sender sends in place of the fetch.
+_PDF_ATTACHMENT: Final = "pdf"
 #: BR-K06: the sender is asked for the corrected key.
 RULE_KEY_FIX: Final = "BR-K06"
 _KEY_PRESS: Final = re.compile(rf"{KEY_BUTTON_PREFIX}([0-9]{{1,9}}):([a-z]+)")
@@ -633,3 +637,29 @@ async def _update_key_data(conn: AsyncConnection[Any], invoice_id: int, **change
     await merge_flow_data(
         conn, invoice_id, {KEY_DATA: {**(entry if isinstance(entry, dict) else {}), **changes}}
     )
+
+
+async def take_key_pdf(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> bool:
+    """Continue a waiting key invoice as a PDF the owner sent: download it, then extract (R-S12).
+
+    Returns False, changing nothing, unless the message carries a pdf and the invoice is a
+    ``MANUAL_REQUIRED`` one that holds a key; the caller then treats the upload as an ordinary one.
+    The caller owns the transaction.
+    """
+    if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
+        return False
+    head = await load_invoice_head(conn, invoice_id)
+    if head is None or head.state != MANUAL_REQUIRED or await key_of(conn, invoice_id) is None:
+        return False
+    await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
+    await set_state(conn, invoice_id, RECEIVED, rule_id=RULE_PDF_TAKEN, expected=MANUAL_REQUIRED)
+    await _update_key_data(conn, invoice_id, fixing=False)
+    await enqueue(conn, invoice_id, DOWNLOAD_STEP)
+    await queue_message(
+        conn,
+        Addressee(msg.channel, msg.profile_id),
+        MESSAGES[RULE_PDF_TAKEN].format(id=invoice_id),
+        invoice_id=invoice_id,
+        rule_id=RULE_PDF_TAKEN,
+    )
+    return True
