@@ -434,7 +434,10 @@ async def test_an_old_warning_button_at_a_later_question_opens_the_list(
 async def test_a_category_button_after_the_supplier_was_saved_opens_the_list(
     chat: CatalogChat, db_pool: Pool
 ) -> None:
-    """R-C22: a category toggle kept from the picker, pressed after the supplier was saved, does nothing."""
+    """R-C22: a category toggle kept from the picker, pressed after the supplier was saved, does nothing.
+
+    A regression guard: the focus has left the flow, so the list opens whatever the step check does.
+    """
     category = await _category(db_pool)
     await _start(chat, "20000000001")
     [picker] = await chat.press("cat_supname_20000000001")
@@ -446,3 +449,22 @@ async def test_a_category_button_after_the_supplier_was_saved_opens_the_list(
 
     assert _rules(after) == ["CA-105"]
     assert await _stored(db_pool, "20000000001") == stored
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_name_button_at_the_category_question_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: the name question's suggestion and "Escribir otro", pressed at the categories, open the list."""
+    await _category(db_pool)
+    [named] = await _start(chat, "20000000001")
+    suggestion, other = named.buttons[0].id, named.buttons[-1].id
+    await chat.send("Mi nombre")
+
+    after_suggestion = await chat.press(suggestion)
+    await chat.send("Mi nombre")
+    after_other = await chat.press(other)
+
+    assert _rules(after_suggestion) == ["CA-105"]
+    assert _rules(after_other) == ["CA-105"]
+    assert await _stored(db_pool, "20000000001") is None
