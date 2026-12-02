@@ -49,7 +49,8 @@ MESSAGES: dict[str, str] = {
     "BR-R02": "➡️ {flow.label}",
     "BR-R03": ("Este comprobante está a nombre {buyer_desc}. ¿En qué flujo lo registro?"),
     "BR-R04": (
-        "No pude leer bien el RUC del cliente ({num_doc_adq}?). Lo registro en {flow.label}. ¿Correcto?"
+        "No pude leer bien el {doc_label} del cliente ({num_doc_adq}?). "
+        "Lo registro en {flow.label}. ¿Correcto?"
     ),
     "BR-R05": (
         "No tienes permiso para registrar comprobantes de {flow.label}. "

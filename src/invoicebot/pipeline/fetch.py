@@ -65,6 +65,7 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
+from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -713,9 +714,15 @@ def _portal_links(
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
-    """Return True when BR-F13 offers [🔗]: teaching is on and the issuer has no portal or link (D189)."""
+    """Return True when BR-F13 offers [🔗] (D189, D232).
+
+    Teaching is on, the issuer has no portal or link, and the invoice was not asked about its
+    portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button.
+    """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
+        return False
+    if await asked_portal(conn, inputs.job.invoice_id):
         return False
     if portal_for(ruc_emisor, inputs.directory) is not None:
         return False

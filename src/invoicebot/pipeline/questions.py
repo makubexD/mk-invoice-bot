@@ -34,6 +34,8 @@ from invoicebot.rules.messages_es import (
     BUTTON_VOID,
     BUTTON_WRITE_PORTAL,
     BUTTON_YES,
+    BUYER_DOC_LABEL,
+    DEFAULT_BUYER_DOC_LABEL,
     MESSAGES,
     buyer_desc,
 )
@@ -124,7 +126,10 @@ def buyer_question(invoice_id: int, reading: Reading, flow: Flow, menu: int) -> 
     [Sí] and [Cambiar] carry menu number ``menu``, so a press on an older ask is told apart
     and never confirms a buyer number this question did not show (D220, D226).
     """
-    text = MESSAGES[RULE_BUYER].format(num_doc_adq=reading.value("num_doc_adq") or "", flow=flow)
+    doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
+    text = MESSAGES[RULE_BUYER].format(
+        doc_label=doc_label, num_doc_adq=reading.value("num_doc_adq") or "", flow=flow
+    )
     buttons = [
         Button(id=button_id(invoice_id, YES_ACTION, 0, menu), title=BUTTON_YES),
         Button(id=button_id(invoice_id, CHANGE_ACTION, 0, menu), title=BUTTON_CHANGE),

@@ -1444,6 +1444,29 @@ async def test_a_round_after_reprocesar_sends_br_f13_again(
     assert docs_needed[1] != EARLIER_BR_F13
 
 
+async def test_a_round_after_reprocesar_drops_the_portal_button_once_the_portal_was_asked(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """D232, BR-F13: the resent BR-F13 has no [🔗] when BR-F02 was already asked, since its press is stale."""
+    profile_id = f"fetch-{uuid4().hex}"
+    invoice_id = await _fetching_invoice(db_pool, profile_id, reading=_reading_for(UNKNOWN_RUC))
+    to = Addressee("whatsapp", profile_id)
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(conn, to, EARLIER_BR_F13, invoice_id=invoice_id, rule_id=RULE_DOCS_NEEDED)
+        await queue_message(conn, to, "¿Portal?", invoice_id=invoice_id, rule_id="BR-F02")
+        await queue_message(conn, to, "Vuelvo a intentar", invoice_id=invoice_id, rule_id=RULE_REPROCESS)
+
+    await _run_portal_then_inbox(db_pool, invoice_id, tmp_path)
+
+    async with db_pool.connection() as conn:
+        outbox = await _outbox(conn, profile_id)
+        buttons = await _outbox_buttons(conn, profile_id)
+    resent = [
+        row for row, (_text, rule_id) in zip(buttons, outbox, strict=True) if rule_id == RULE_DOCS_NEEDED
+    ][-1]
+    assert resent == [f"{invoice_id}:{SEND_PDF_ACTION}"]
+
+
 async def test_inbox_first_wait_names_the_last_look_after_the_whole_schedule(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

@@ -15,6 +15,7 @@ outbox row commit together.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Mapping, Sequence
@@ -489,14 +490,15 @@ def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> G
     The subject names the document type, ``DNI`` or ``RUC`` (D232).
     """
     doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
+    part = _marker_part(num_doc_adq)
     return GapSighting(
         kind=UNROUTED_BUYER,
-        parts=(num_doc_adq,),
+        parts=(part,),
         subject=KIND_SUBJECT[UNROUTED_BUYER].format(doc_label=doc_label, num_doc_adq=num_doc_adq),
         invoice_id=invoice_id,
         fields=IssueFields(
             kind=UNROUTED_BUYER,
-            fingerprint=fingerprint(UNROUTED_BUYER, num_doc_adq),
+            fingerprint=fingerprint(UNROUTED_BUYER, part),
             ruc_emisor=_ruc_int(reading.value("ruc_emisor")),
             razon_social=reading.value("razon_social"),
             tipo=reading.value("tipo"),
@@ -507,9 +509,19 @@ def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> G
     )
 
 
+def _marker_part(num_doc_adq: str) -> str:
+    """Return the buyer number as it may appear in an issue marker: a RUC as is, a DNI hashed (D120, D232).
+
+    A buyer DNI is personal data, so it never reaches a GitHub issue body (R-11.12).
+    """
+    if len(num_doc_adq) == _RUC_LENGTH:
+        return num_doc_adq
+    return "h" + hashlib.sha256(num_doc_adq.encode()).hexdigest()[:12]
+
+
 def _ruc_int(value: str | None) -> int | None:
     """Return ``value`` as an int when it is 11 digits, else None (R-11.12)."""
-    if value is None or len(value) != 11 or not value.isdecimal():
+    if value is None or len(value) != _RUC_LENGTH or not value.isdecimal():
         return None
     return int(value)
 
@@ -561,6 +573,8 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
 
 #: The readers whose buyer D212 repairs or D213 matches from text: an OCR read or a PDF text layer, or a QR
 #: from a URL host not in ``qr_url_hosts`` (D217).
+#: Digits in a RUC; any other buyer number is a DNI (R-11.12).
+_RUC_LENGTH = 11
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 

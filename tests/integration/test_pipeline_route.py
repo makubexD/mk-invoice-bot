@@ -482,12 +482,13 @@ async def test_unrouted_buyer_gap_subject_names_the_document_type(
         await _run(db_pool, cfg, await _routing_invoice(db_pool, profile_id, reading))
 
     async with db_pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT subject FROM gaps WHERE fingerprint = %s", (fingerprint("UNROUTED_BUYER", buyer),)
-        )
+        cur = await conn.execute("SELECT subject, fingerprint FROM gaps WHERE subject = %s", (subject,))
         row = await cur.fetchone()
 
-    assert row == (subject,)
+    assert row is not None
+    assert row[0] == subject
+    # D232: a buyer DNI is personal data, so only a RUC stays readable in the fingerprint.
+    assert (buyer in row[1]) == (buyer_type == "6")
 
 
 async def test_two_unrouted_invoices_do_not_raise_the_gap(
