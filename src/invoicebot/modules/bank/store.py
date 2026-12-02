@@ -1,0 +1,106 @@
+"""SQL for ``bank_statements``: one row per filed statement, unique per account and month (R-G33).
+
+Every function takes the caller's connection and never commits; the caller owns the transaction.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass, fields
+from datetime import datetime
+from decimal import Decimal
+from typing import Any
+
+from psycopg import AsyncConnection
+
+Conn = AsyncConnection[Any]
+
+
+@dataclass(frozen=True)
+class StatementRow:
+    """One ``bank_statements`` row; a total is ``None`` when the statement's totals were unreadable."""
+
+    id: int
+    account_code: str
+    year: int
+    month: int
+    file_id: str
+    file_name: str
+    total_in: Decimal | None
+    total_out: Decimal | None
+    closing_balance: Decimal | None
+    filed_by: str
+    filed_at: datetime
+
+
+_COLUMNS = ", ".join(field.name for field in fields(StatementRow))
+
+
+def _row(values: tuple[Any, ...]) -> StatementRow:
+    return StatementRow(*values)
+
+
+async def filed_months(conn: Conn, codes: list[str]) -> dict[str, set[tuple[int, int]]]:
+    """The ``(year, month)`` pairs filed for each of ``codes``; a code with none maps to an empty set."""
+    filed: dict[str, set[tuple[int, int]]] = {code: set() for code in codes}
+    cur = await conn.execute(
+        "SELECT account_code, year, month FROM bank_statements WHERE account_code = ANY(%s)", (codes,)
+    )
+    for code, year, month in await cur.fetchall():
+        filed[code].add((year, month))
+    return filed
+
+
+async def get_statement(conn: Conn, code: str, year: int, month: int) -> StatementRow | None:
+    """The statement filed for ``code`` in that month, or ``None``."""
+    cur = await conn.execute(
+        f"SELECT {_COLUMNS} FROM bank_statements WHERE account_code = %s AND year = %s AND month = %s",  # noqa: S608 - fixed column list
+        (code, year, month),
+    )
+    found = await cur.fetchone()
+    return None if found is None else _row(found)
+
+
+async def statements_of_month(conn: Conn, year: int, month: int) -> dict[str, StatementRow]:
+    """Every statement filed for one month, by account code."""
+    cur = await conn.execute(
+        f"SELECT {_COLUMNS} FROM bank_statements WHERE year = %s AND month = %s",  # noqa: S608 - fixed column list
+        (year, month),
+    )
+    return {row.account_code: row for row in map(_row, await cur.fetchall())}
+
+
+async def record_statement(  # noqa: PLR0913 - one argument per column of the row
+    conn: Conn,
+    *,
+    account_code: str,
+    year: int,
+    month: int,
+    file_id: str,
+    file_name: str,
+    total_in: Decimal | None,
+    total_out: Decimal | None,
+    closing_balance: Decimal | None,
+    filed_by: str,
+) -> StatementRow:
+    """File a statement; when the month already has one, return that row and change nothing.
+
+    ``filed_at`` is the database clock.
+    """
+    cur = await conn.execute(
+        f"""
+        INSERT INTO bank_statements
+            (account_code, year, month, file_id, file_name,
+             total_in, total_out, closing_balance, filed_by, filed_at)
+        VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
+        ON CONFLICT (account_code, year, month) DO NOTHING
+        RETURNING {_COLUMNS}
+        """,  # noqa: S608 - fixed column list
+        (account_code, year, month, file_id, file_name, total_in, total_out, closing_balance, filed_by),
+    )
+    inserted = await cur.fetchone()
+    if inserted is not None:
+        return _row(inserted)
+    existing = await get_statement(conn, account_code, year, month)
+    if existing is None:
+        raise RuntimeError("the conflicting statement row vanished inside the transaction")
+    return existing
