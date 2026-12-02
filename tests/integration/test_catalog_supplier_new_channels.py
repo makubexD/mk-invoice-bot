@@ -409,3 +409,40 @@ async def test_an_old_category_picker_changes_and_saves_nothing(chat: CatalogCha
     assert await _stored(db_pool, "20000000044") is None
     saved = await _mark_and_finish(chat, [after_done], category)
     assert _rules(saved)[0] == "CA-011"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_warning_button_at_a_later_question_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: "No guardar" or "Guardar igual" of the warning, pressed at a later question, open the list."""
+    await _category(db_pool)
+    [warned] = await _start(chat, "20000000044")
+    old_keep, old_drop = warned.buttons[0].id, warned.buttons[1].id
+    await chat.choose("cat_supkeep")
+
+    [at_name] = await chat.press(old_keep)
+    await chat.press("cat_supname_20000000044")
+    at_categories = await chat.press(old_drop)
+
+    assert at_name.rule_id == "CA-105"
+    assert _rules(at_categories) == ["CA-105"]
+    assert await _stored(db_pool, "20000000044") is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_button_after_the_supplier_was_saved_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: a category toggle kept from the picker, pressed after the supplier was saved, does nothing."""
+    category = await _category(db_pool)
+    await _start(chat, "20000000001")
+    [picker] = await chat.press("cat_supname_20000000001")
+    old_toggle = picker.buttons[0].id
+    await _mark_and_finish(chat, [picker], category)
+    stored = await _stored(db_pool, "20000000001")
+
+    after = await chat.press(old_toggle)
+
+    assert _rules(after) == ["CA-105"]
+    assert await _stored(db_pool, "20000000001") == stored

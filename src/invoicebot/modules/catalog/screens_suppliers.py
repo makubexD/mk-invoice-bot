@@ -173,12 +173,17 @@ async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str
     await _warn(ctx, draft)
 
 
+def _at_step(ctx: CatalogContext, step_name: str) -> bool:
+    """Whether the person's focus is on ``step_name``: a button of an earlier question is then stale."""
+    return ctx.focus is not None and ctx.focus.step == step_name
+
+
 async def _warning_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) -> dict[str, Any] | None:
     """Return the warning's draft when ``arg`` is a button of this warning; otherwise show it again."""
     draft = _draft(ctx, "legal_name")
-    if draft is not None and choice_of(arg, draft) == "":
+    if draft is not None and choice_of(arg, draft) == "" and _at_step(ctx, "sup_flagged"):
         return draft
-    if draft is None:
+    if draft is None or not _at_step(ctx, "sup_flagged"):
         await ctx.open("suppliers", msg)
     else:
         await _warn(ctx, draft)
@@ -285,7 +290,7 @@ async def _show_categories(
 @screen("supcat", "add_supplier")
 async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "categories")
-    if draft is None or ctx.focus is None:
+    if draft is None or ctx.focus is None or not _at_step(ctx, "sup_categories"):
         await ctx.open("suppliers", msg)
         return
     choice = choice_of(arg, draft) or ""
