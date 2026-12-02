@@ -18,7 +18,16 @@ from psycopg import AsyncConnection
 
 from invoicebot.store import kv
 from invoicebot.store.db import Pool
-from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices, skip, skipped, unskip
+from invoicebot.sunat.perunio_state import (
+    PerunioEvent,
+    PerunioNotices,
+    clear_low_notice,
+    low_notice,
+    set_low_notice,
+    skip,
+    skipped,
+    unskip,
+)
 from invoicebot.sunat.port import (
     BlockKind,
     DocKey,
@@ -32,18 +41,34 @@ from invoicebot.sunat.port import (
 #: The ``kv`` key that holds the latest Perunio credit count (R-S7).
 CREDITS_KEY = "perunio.credits_left"
 
+#: The advisory-lock name that serialises credit records across processes (R-S7).
+CREDITS_LOCK = "perunio.credits"
+
 #: How long recording credits waits for a pool connection before giving up (seconds).
 RECORD_TIMEOUT_SECONDS = 5
 
 logger = logging.getLogger(__name__)
 
 
-async def record_credits(conn: AsyncConnection[Any], remaining: int) -> None:
-    """Store the remaining Perunio credits, stamped by the database clock (R-S7). Does not commit."""
+async def record_credits(conn: AsyncConnection[Any], remaining: int, fetched_at: datetime) -> bool:
+    """Store the remaining Perunio credits unless a newer reading is stored; True when it wrote (R-S7).
+
+    Under a transaction lock, the reading replaces the stored one only when the stored ``fetched_at``
+    is older or missing (a value from E2a has none), so two records landing out of order across
+    processes keep the later reading. Stamped by the database clock. Does not commit.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (CREDITS_LOCK,))
+    raw = await kv.get(conn, CREDITS_KEY)
+    stored_at = None if raw is None else json.loads(raw).get("fetched_at")
+    if stored_at is not None and datetime.fromisoformat(stored_at) >= fetched_at:
+        return False
     cursor = await conn.execute("SELECT now()")
     [(read_at,)] = await cursor.fetchall()
-    value = json.dumps({"credits": remaining, "at": read_at.isoformat()})
+    value = json.dumps(
+        {"credits": remaining, "fetched_at": fetched_at.isoformat(), "at": read_at.isoformat()}
+    )
     await kv.put(conn, CREDITS_KEY, value, ttl=None)
+    return True
 
 
 async def credits_left(conn: AsyncConnection[Any]) -> tuple[int, datetime] | None:
@@ -81,7 +106,7 @@ class RecordingPort:
         except SunatBlocked as err:
             self._spawn(self._record_block(err.kind))
             raise
-        self._spawn(self._record_success(fetched.credits_left))
+        self._spawn(self._record_success(fetched.credits_left, fetched.fetched_at))
         return fetched
 
     async def settle(self) -> None:
@@ -112,7 +137,7 @@ class RecordingPort:
         self._pending.add(task)
         task.add_done_callback(self._pending.discard)
 
-    async def _record_success(self, remaining: int | None) -> None:
+    async def _record_success(self, remaining: int | None, fetched_at: datetime) -> None:
         """Record the credits and lift the skip flag, in start order (R-S7, R-S13).
 
         Never loses a download that is already paid for: any ``Exception`` is logged by type only,
@@ -122,8 +147,8 @@ class RecordingPort:
         async with self._write_lock:
             try:
                 async with self._pool.connection(timeout=RECORD_TIMEOUT_SECONDS) as conn, conn.transaction():
-                    if remaining is not None:
-                        await record_credits(conn, remaining)
+                    if remaining is not None and await record_credits(conn, remaining, fetched_at):
+                        await self._settle_low_notice(conn, remaining)
                     await unskip(conn)
             except Exception as err:
                 # shortcut: the reading is lost until the next download's replaces it
@@ -141,3 +166,18 @@ class RecordingPort:
                         await self._notices.notify(conn, PerunioEvent(kind))
             except Exception as err:
                 logger.warning("perunio block not recorded: %s", type(err).__name__)
+
+    async def _settle_low_notice(self, conn: AsyncConnection[Any], remaining: int) -> None:
+        """Send the low-credit notice once per dip and clear it after a recharge (R-S13, BR-F24).
+
+        Decided on the reading just stored, in the transaction that stored it.
+        """
+        if self._notices is None:
+            return
+        threshold = self._notices.low_credits
+        marker = await low_notice(conn)
+        if remaining <= threshold and marker is None:
+            await set_low_notice(conn, remaining)
+            await self._notices.notify(conn, PerunioEvent("low_credits", remaining, threshold))
+        elif marker is not None and remaining > threshold and remaining > marker:
+            await clear_low_notice(conn)

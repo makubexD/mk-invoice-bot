@@ -1,7 +1,8 @@
 """Integration tests for the Perunio credit bookkeeping (R-S7)."""
 
+import json
 from collections.abc import AsyncIterator
-from datetime import datetime, timedelta
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -11,10 +12,11 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.sunat.credits import RecordingPort, credits_left
+from invoicebot.store import kv
+from invoicebot.sunat.credits import CREDITS_KEY, RecordingPort, credits_left
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices, skip, skipped, unskip
-from invoicebot.sunat.port import DocKey, SunatBlocked, SunatNotFound
+from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices, low_notice, skip, skipped, unskip
+from invoicebot.sunat.port import DocKey, Fetched, SunatBlocked, SunatNotFound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -182,3 +184,91 @@ async def test_a_quota_block_sets_the_flag_notifies_once_and_refuses_the_next_ca
     assert (kind, second.value.kind) == ("quota", "quota")
     assert len(fake.calls) == calls_after_first
     assert events == [PerunioEvent("quota")]
+
+
+T0 = datetime(2026, 12, 1, 12, 0, tzinfo=UTC)
+
+
+class _Scripted:
+    """An inner port that answers each fetch with the next (credits, minutes after T0) reading."""
+
+    def __init__(self, readings: list[tuple[int, int]]) -> None:
+        self._readings = iter(readings)
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        left, minute = next(self._readings)
+        return Fetched(key, (), "perunio", T0 + timedelta(minutes=minute), left)
+
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Any:
+        raise AssertionError("not used")
+
+
+async def _record_all(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    readings: list[tuple[int, int]],
+    notices: PerunioNotices | None,
+) -> list[int]:
+    """Record each reading in turn; return the stored count after each."""
+    port = RecordingPort(_Scripted(readings), db_pool, notices)
+    counts: list[int] = []
+    for _ in readings:
+        await port.fetch_document(KEY, PDF)
+        await port.settle()
+        stored = await _stored(db_pool)
+        assert stored is not None
+        counts.append(stored[0])
+    return counts
+
+
+async def test_low_credit_notice_once_per_dip_and_again_after_recharge(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13, BR-F24: one notice at the threshold, none while it stays low, a new one after a recharge."""
+    sent: list[PerunioEvent] = []
+
+    async def notify(conn: object, event: PerunioEvent) -> None:
+        sent.append(event)
+
+    notices = PerunioNotices(notify, low_credits=20)
+    readings = [(30, 1), (21, 2), (20, 3), (19, 4), (18, 5), (21, 3), (150, 6), (20, 7)]
+
+    counts = await _record_all(db_pool, readings, notices)
+
+    assert counts == [30, 21, 20, 19, 18, 18, 150, 20]
+    assert sent == [PerunioEvent("low_credits", 20, 20), PerunioEvent("low_credits", 20, 20)]
+
+
+async def test_out_of_order_reading_keeps_the_marker(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13: an older reading above the threshold is not stored and does not clear the marker."""
+    sent: list[PerunioEvent] = []
+
+    async def notify(conn: object, event: PerunioEvent) -> None:
+        sent.append(event)
+
+    await _record_all(db_pool, [(20, 3), (21, 2)], PerunioNotices(notify, low_credits=20))
+
+    async with db_pool.connection() as conn:
+        assert await low_notice(conn) == 20
+    assert len(sent) == 1
+
+
+async def test_stored_e2a_value_without_fetched_at_is_replaced(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S7: a stored count with no fetched_at counts as older."""
+    async with db_pool.connection() as conn:
+        await kv.put(conn, CREDITS_KEY, json.dumps({"credits": 7, "at": T0.isoformat()}), ttl=None)
+
+    assert await _record_all(db_pool, [(50, 1)], None) == [50]
+
+
+async def test_without_notices_nothing_is_sent_and_the_count_is_kept(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13: no notices configured; the low reading is still stored and no marker is set."""
+    assert await _record_all(db_pool, [(5, 1)], None) == [5]
+
+    async with db_pool.connection() as conn:
+        assert await low_notice(conn) is None

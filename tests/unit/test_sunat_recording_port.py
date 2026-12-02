@@ -159,11 +159,12 @@ async def test_records_started_together_are_written_in_start_order(monkeypatch: 
     written: list[int] = []
     started: list[int] = []
 
-    async def slow_first(conn: object, remaining: int) -> None:
+    async def slow_first(conn: object, remaining: int, fetched_at: object) -> bool:
         started.append(remaining)
         if len(started) == 1:
             await asyncio.sleep(0.05)
         written.append(remaining)
+        return True
 
     monkeypatch.setattr(credits_module, "record_credits", slow_first)
     port = RecordingPort(FakeSunat.from_yaml(FIXTURE), cast("Pool", _OpenPool()))
@@ -183,7 +184,7 @@ async def test_record_failing_with_any_exception_is_logged_by_type_and_never_rai
 ) -> None:
     """R-S5: a non-psycopg error in a record does not escape settle, and its message is not logged."""
 
-    async def broken(conn: object, remaining: int) -> None:
+    async def broken(conn: object, remaining: int, fetched_at: object) -> bool:
         raise RuntimeError("boom 20000000001")
 
     monkeypatch.setattr(credits_module, "record_credits", broken)
