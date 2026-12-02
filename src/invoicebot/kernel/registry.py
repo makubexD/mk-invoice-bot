@@ -160,6 +160,20 @@ class ModuleTask:
 
 
 @dataclass(frozen=True)
+class FileSteps:
+    """The focus steps of a module that take a file (R-G26).
+
+    ``record`` names the record a file at another step would join ("el gasto G-2026-11-14"), or None when
+    the focus has none; ``attach_step`` is the step that attaches such a file. Focus state keys starting
+    with ``k_`` belong to the kernel.
+    """
+
+    steps: frozenset[str]
+    record: Callable[[Focus], str | None]
+    attach_step: str
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -171,6 +185,7 @@ class Module:
     handle: Handler
     catalog: Catalog
     daily: tuple[ModuleTask, ...] = ()
+    files: FileSteps | None = None
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:
@@ -195,6 +210,12 @@ def _check_identity(modules: Iterable[Module]) -> None:
         names.add(module.name)
         if module.area not in AREAS:
             raise ValueError(f"module {module.name} has unknown area {module.area!r}")
+
+
+def _check_file_steps(modules: Iterable[Module]) -> None:
+    for module in modules:
+        if module.files is not None and module.files.attach_step not in module.files.steps:
+            raise ValueError(f"attach step {module.files.attach_step!r} of {module.name} is not a file step")
 
 
 def _check_commands(modules: Iterable[Module], bot_commands: frozenset[str]) -> None:
@@ -244,6 +265,7 @@ class Registry:
         _check_prefixes(built)
         _check_commands(built, bot_commands)
         _check_tasks(built)
+        _check_file_steps(built)
         return cls(built, bot_commands)
 
     def by_name(self, name: str) -> Module:

@@ -9,7 +9,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -66,17 +66,29 @@ class Claim:
     """A module takes the message, for the given reason."""
 
     module: Module
-    reason: Literal["command", "button", "focus"]
+    reason: Literal["command", "button", "focus", "file_question"]
 
 
 type Decision = Pass | PassAndCloseFocus | Claim
+
+
+def _file_decision(
+    registry: Registry, focus: Focus | None, received_at: datetime, timeout: timedelta
+) -> Decision:
+    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26)."""
+    if focus is None or received_at - focus.last_activity_at > timeout:
+        return Pass()
+    module = next((m for m in registry.modules if m.name == focus.module), None)
+    if module is None or module.files is None:
+        return PassAndCloseFocus()
+    return Claim(module, "focus" if focus.step in module.files.steps else "file_question")
 
 
 def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeout: timedelta) -> Decision:
     if msg.received_at - focus.last_activity_at > timeout:
         return Pass()
     stale = focus.module not in {module.name for module in registry.modules}
-    if msg.attachments or stale:
+    if stale:
         return PassAndCloseFocus()
     return Claim(registry.by_name(focus.module), "focus")
 
@@ -96,8 +108,9 @@ def decide(
         module = registry.by_button(msg.button_id)
         return Pass() if module is None else Claim(module, "button")
     if msg.attachments:
-        # R-K6, R-K8: in E1a every file is capture's, even when its caption starts with a module command.
-        return Pass() if focus is None else PassAndCloseFocus()
+        # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
+        # live focus of a module with file steps takes it.
+        return _file_decision(registry, focus, msg.received_at, timeout)
     module = registry.by_command(msg.text)
     if module is not None:
         return Claim(module, "command")
