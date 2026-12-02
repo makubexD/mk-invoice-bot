@@ -34,7 +34,14 @@ from functools import lru_cache
 from pathlib import Path
 
 from invoicebot.rules.catalog import RULES
-from invoicebot.rules.messages_es import GAP_DIGEST_LINE, KIND_DESC, KIND_SUBJECT, MESSAGES
+from invoicebot.rules.messages_es import (
+    GAP_DIGEST_LINE,
+    KIND_DESC,
+    KIND_SUBJECT,
+    MESSAGES,
+    TIPO_NAME,
+)
+from invoicebot.sunat.key_text import parse_key_text
 
 SPEC_PATH = Path(__file__).resolve().parents[2] / "specs" / "06-business-rules.md"
 
@@ -302,3 +309,21 @@ def test_gap_alert_texts_match_the_spec() -> None:
             f"      spec:    {spec_digest_line!r}"
         )
     assert not offenders, _failure("gap alert text parity", offenders)
+
+
+def test_tipo_names_are_the_tipos_the_key_parser_gives() -> None:
+    """R-S9: TIPO_NAME has an entry for each tipo a key text can spell, and no other."""
+    parsed = {
+        key.tipo
+        for text in (
+            "{r} F001-1",
+            "{r} B001-1",
+            "{r} F001-1 NC",
+            "{r} F001-1 ND",
+            "{r} 07 F001-1",
+            "{r} 08 F001-1",
+        )
+        if (key := parse_key_text(text.format(r="20000000001"))) is not None and hasattr(key, "tipo")
+    }
+
+    assert parsed == set(TIPO_NAME)
