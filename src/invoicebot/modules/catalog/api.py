@@ -54,6 +54,7 @@ from invoicebot.modules.catalog import (
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.adding import Matching, ProductRequest
 from invoicebot.modules.catalog.handler import CatalogHandler
+from invoicebot.modules.catalog.load import LoadFile, LoadReport, LoadRow
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.parties import Party
@@ -69,6 +70,9 @@ __all__ = [
     "OPEN_BUTTON_ID",
     "CatalogDenied",
     "Hit",
+    "LoadFile",
+    "LoadReport",
+    "LoadRow",
     "Matching",
     "PriceLine",
     "PriceRequest",
