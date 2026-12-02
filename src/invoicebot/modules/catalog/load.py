@@ -6,21 +6,33 @@ suppliers, products, aliases and prices through the catalog's own functions. It 
 
 from __future__ import annotations
 
+import copy
+import logging
+from collections.abc import AsyncIterable
 from dataclasses import dataclass, field
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Final
 
+import psycopg
 from psycopg import AsyncConnection
+from psycopg.pq import TransactionStatus
 
 from invoicebot.modules.catalog import adding, parties, prices, suppliers
 from invoicebot.modules.catalog.adding import CandidatePool, Matching, ProductRequest
+from invoicebot.modules.catalog.normalize import Dictionary
 from invoicebot.modules.catalog.parties import NewSupplier
 from invoicebot.modules.catalog.prices import NewPrice
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.sunat.port import SunatPort
 
+logger = logging.getLogger(__name__)
+
 SHORT_NAME_MAX: Final = 40
+#: The advisory lock one load run holds, so two runs never interleave (E-D069).
+_RUN_LOCK_KEY: Final = 0x636174_6C6F6164
+#: What a file's rows can raise that costs only that file (E-D069).
+_FILE_ERRORS: Final = (ValueError, LookupError, psycopg.DataError, psycopg.IntegrityError)
 PRODUCT_NAME_MAX: Final = 80
 SOURCE: Final = "first_load"
 SERVICE_UNIT: Final = "ZZ"
@@ -250,6 +262,7 @@ class Loader:
             self.conn, request, self.matching, actor=self.actor, now=self.now, pool=pool
         )
         self.report.products_new += found.kind == "new"
+        self.report.doubts_new += len(found.doubts)
         await self._add_price(row, product.id, supplier_id)
 
     async def _add_price(self, row: LoadRow, product_id: int, supplier_id: int | None) -> None:
@@ -280,3 +293,98 @@ class Loader:
         self.report.prices_new += 1
         self.report.first_date = min(filter(None, (self.report.first_date, row.priced_on)))
         self.report.last_date = max(filter(None, (self.report.last_date, row.priced_on)))
+
+
+@dataclass(frozen=True)
+class LoadContext:
+    """What a load run is given besides its connection, port and files."""
+
+    settings: CatalogSettings
+    dictionary: Dictionary
+    actor: str
+    now: datetime
+    own_ruc: str
+
+
+async def first_load(
+    conn: AsyncConnection[Any],
+    port: SunatPort,
+    files: AsyncIterable[LoadFile],
+    context: LoadContext,
+    *,
+    dry_run: bool,
+) -> LoadReport:
+    """Load the files into the catalog and return what was done (R-C23, E-D069).
+
+    ``conn`` has no open transaction. A real run commits the categories, then one transaction per file;
+    a dry run does the same inside one transaction that is rolled back, so its counts are the real
+    run's. The whole run holds an advisory lock: a second run waits for it. A file that raises a data
+    error is rolled back, counted and named; the next file goes on.
+
+    Raises:
+        LoadError: a transaction is already open, or a category cannot be used.
+    """
+    if conn.info.transaction_status != TransactionStatus.IDLE:
+        raise LoadError("la carga necesita una conexión sin transacción abierta")
+    async with conn.transaction():
+        await conn.execute("SELECT pg_advisory_lock(%s)", (_RUN_LOCK_KEY,))
+    try:
+        async with conn.transaction(force_rollback=dry_run):
+            return await _run(conn, port, files, context)
+    finally:
+        async with conn.transaction():
+            await conn.execute("SELECT pg_advisory_unlock(%s)", (_RUN_LOCK_KEY,))
+
+
+async def _run(
+    conn: AsyncConnection[Any], port: SunatPort, files: AsyncIterable[LoadFile], context: LoadContext
+) -> LoadReport:
+    settings, dictionary = context.settings, context.dictionary
+    matching = Matching(settings, dictionary, first_load=True)
+    loader = Loader(conn, port, settings, matching, context.actor, context.now, context.own_ruc)
+    async with conn.transaction():
+        for name in {settings.load.category, *(s.category for s in settings.load.sources if s.category)}:
+            await loader.load_category(name)
+        pool = await CandidatePool.load(conn, dictionary)
+    async for file in files:
+        pool = await _load_file(loader, file, pool)
+    report = loader.report
+    logger.info(
+        "catalog load finished",
+        extra={
+            "files_read": report.files_read,
+            "files_skipped": len(report.files_skipped),
+            "files_ignored": report.files_ignored,
+            "rows": report.rows,
+            "suppliers_new": report.suppliers_new,
+            "products_new": report.products_new,
+            "prices_new": report.prices_new,
+            "doubts_new": report.doubts_new,
+        },
+    )
+    return report
+
+
+async def _load_file(loader: Loader, file: LoadFile, pool: CandidatePool) -> CandidatePool:
+    """Load one file in its own transaction; return the pool to use next (reloaded after a failure)."""
+    report = loader.report
+    if file.problem is not None:
+        report.files_skipped.append((file.file_name, file.problem))
+        return pool
+    if file.ignored is not None:
+        report.files_ignored += 1
+        return pool
+    saved_report = copy.deepcopy(report)
+    saved_suppliers = dict(loader.suppliers_by_ruc)
+    try:
+        async with loader.conn.transaction():
+            for row in file.rows:
+                await loader.load_row(row, pool)
+    except _FILE_ERRORS as err:
+        loader.report = saved_report
+        loader.report.files_skipped.append((file.file_name, type(err).__name__))
+        loader.suppliers_by_ruc = saved_suppliers
+        async with loader.conn.transaction():
+            return await CandidatePool.load(loader.conn, loader.matching.dictionary)
+    report.files_read += 1
+    return pool

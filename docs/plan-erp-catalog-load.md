@@ -289,8 +289,7 @@ Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 Files: `src/invoicebot/modules/catalog/load.py`, `src/invoicebot/modules/catalog/api.py`,
 `tests/integration/test_catalog_load.py`.
 
-1. `api.first_load(conn, port, files: AsyncIterable[LoadFile], *, settings, dictionary, actor, now, own_ruc, dry_run) ->
-LoadReport`, on a connection with no open transaction (E-D069), under `pg_advisory_lock` for the whole run (a second
+1. `api.first_load(conn, port, files: AsyncIterable[LoadFile], context: LoadContext, *, dry_run) -> LoadReport`, with `LoadContext(settings, dictionary, actor, now, own_ruc)` (lint caps arguments at 6), on a connection with no open transaction (E-D069), under `pg_advisory_lock` for the whole run (a second
    run waits or refuses; released at the end, also on error). The port's lookups use their own pooled connection. Dry run: everything inside
    `conn.transaction(force_rollback=True)`; real run: the category and the pool in a first transaction, then one
    transaction per file. Inside the dry run each file is a savepoint.

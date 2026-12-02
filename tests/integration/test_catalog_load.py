@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, date, datetime
@@ -16,7 +17,15 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat, clear_catalog
 from invoicebot.modules.catalog import parties, prices, products
 from invoicebot.modules.catalog.adding import CandidatePool, Matching
-from invoicebot.modules.catalog.load import Loader, LoadError, LoadRow, cut_at_word
+from invoicebot.modules.catalog.load import (
+    LoadContext,
+    Loader,
+    LoadError,
+    LoadFile,
+    LoadRow,
+    cut_at_word,
+    first_load,
+)
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.sunat.fake import FakeSunat
@@ -417,3 +426,196 @@ async def test_loading_a_row_after_a_person_merges_the_product_adds_no_price(con
 
     assert await _price_count(conn) == 2
     assert len(await prices.prices_for(conn, first)) == 2
+
+
+# --- first_load: dry run, one transaction per file, a second run adds nothing -----------------
+
+COUNTED_TABLES = (
+    "catalog_parties",
+    "catalog_products",
+    "catalog_aliases",
+    "catalog_prices",
+    "catalog_doubts",
+    "catalog_categories",
+    "k_audit",
+)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def live_conn(db_pool: Pool) -> AsyncIterator[Conn]:
+    """Yield a connection with no open transaction on an empty catalog, which is emptied again after."""
+    async with db_pool.connection() as connection:
+        await clear_catalog(connection)
+        yield connection
+        await clear_catalog(connection)
+
+
+def _context(settings: CatalogSettings | None = None) -> LoadContext:
+    settings = settings or CatalogSettings()
+    return LoadContext(settings, load_dictionary(None), "catalog-load", NOW, COMPANY_RUC)
+
+
+async def _files(*files: LoadFile) -> AsyncIterator[LoadFile]:
+    for file in files:
+        yield file
+
+
+def _file(name: str, *rows: LoadRow, problem: str | None = None) -> LoadFile:
+    return LoadFile("facturas", f"ref-{name}", name, rows, problem)
+
+
+async def _counts(conn: Conn) -> dict[str, int]:
+    counts = {}
+    async with conn.transaction():  # the load wants a connection with no implicit transaction open
+        for table in COUNTED_TABLES:
+            cur = await conn.execute(f"SELECT count(*) FROM {table}")  # noqa: S608  fixed table names above
+            row = await cur.fetchone()
+            assert row is not None
+            counts[table] = int(row[0])
+    return counts
+
+
+def _two_files() -> tuple[LoadFile, LoadFile]:
+    return (
+        _file("a.xml", _line("Arroz Demo"), _line("Fideos Demo 500 g", INACTIVE_RUC)),
+        _file("b.xml", _line("Aceite Demo 1 L"), _line("Arroz Demo", INACTIVE_RUC)),
+    )
+
+
+async def test_dry_run_changes_nothing_and_reports_what_the_real_run_does(live_conn: Conn) -> None:
+    """E-D069: the dry run's report equals the real run's and leaves every table as it was."""
+    before = await _counts(live_conn)
+
+    dry = await first_load(live_conn, catalog_fake_sunat(), _files(*_two_files()), _context(), dry_run=True)
+
+    assert await _counts(live_conn) == before
+    real = await first_load(live_conn, catalog_fake_sunat(), _files(*_two_files()), _context(), dry_run=False)
+    assert real == dry
+    assert (real.products_new, real.prices_new, real.suppliers_new, real.files_read) == (3, 4, 2, 2)
+
+
+async def test_second_real_run_adds_nothing(live_conn: Conn) -> None:
+    """R-C23, E-D065: running twice adds nothing, and no table changes."""
+    await first_load(live_conn, catalog_fake_sunat(), _files(*_two_files()), _context(), dry_run=False)
+    after_first = await _counts(live_conn)
+
+    second = await first_load(
+        live_conn, catalog_fake_sunat(), _files(*_two_files()), _context(), dry_run=False
+    )
+
+    assert (second.suppliers_new, second.products_new, second.prices_new, second.doubts_new) == (0, 0, 0, 0)
+    assert await _counts(live_conn) == after_first
+
+
+async def test_failed_file_is_rolled_back_named_and_the_next_file_loads(
+    live_conn: Conn, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D069: a file's error drops its rows, names it, reloads the pool and goes on."""
+    real_load_row = Loader.load_row
+
+    async def failing(self: Loader, row: LoadRow, pool: CandidatePool) -> None:
+        if row.description == "Falla Demo":
+            raise ValueError("synthetic failure")
+        await real_load_row(self, row, pool)
+
+    monkeypatch.setattr(Loader, "load_row", failing)
+    bad = _file("bad.xml", _line("Arroz Demo"), _line("Falla Demo"))
+    good = _file("good.xml", _line("Arroz Demo"))
+
+    report = await first_load(live_conn, catalog_fake_sunat(), _files(bad, good), _context(), dry_run=False)
+
+    assert report.files_skipped == [("bad.xml", "ValueError")]
+    assert (report.files_read, report.products_new, report.suppliers_new) == (1, 1, 1)
+    cur = await live_conn.execute("SELECT name FROM catalog_products")
+    assert await cur.fetchall() == [("Arroz Demo",)]
+
+
+async def test_file_with_a_problem_is_counted_not_fatal_and_ignored_files_are_apart(
+    live_conn: Conn,
+) -> None:
+    """E-D073: an unreadable file is skipped by name; an ignored one is counted apart."""
+    unreadable = _file("broken.pdf", problem="formato no leído")
+    note = LoadFile("facturas", "ref-n", "nota.xml", (), None, "NotAnInvoice")
+
+    report = await first_load(
+        live_conn, catalog_fake_sunat(), _files(unreadable, note, _file("ok.xml", _line("Arroz Demo"))),
+        _context(), dry_run=False,
+    )  # fmt: skip
+
+    assert report.files_skipped == [("broken.pdf", "formato no leído")]
+    assert (report.files_ignored, report.files_read, report.products_new) == (1, 1, 1)
+
+
+async def test_log_line_holds_counts_only(live_conn: Conn, caplog: pytest.LogCaptureFixture) -> None:
+    """R-9.x: no name, RUC, file name or amount reaches a log line."""
+    caplog.set_level("DEBUG", logger="invoicebot")
+
+    await first_load(
+        live_conn, catalog_fake_sunat(), _files(_file("secreto.xml", _line("Arroz Demo"))), _context(),
+        dry_run=False,
+    )  # fmt: skip
+
+    text = " ".join(f"{r.getMessage()} {r.__dict__}" for r in caplog.records)
+    assert "catalog load finished" in text
+    for private in ("Arroz", KNOWN_RUC, "secreto", "Proveedor Demo", "10.5"):
+        assert private not in text
+
+
+class _SpyPort:
+    """A port that records the connection each lookup was given."""
+
+    def __init__(self, inner: FakeSunat) -> None:
+        self._inner = inner
+        self.conns: list[object | None] = []
+
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
+        self.conns.append(conn)
+        return await self._inner.lookup_ruc(ruc, conn)
+
+
+async def test_port_lookups_use_their_own_connection(live_conn: Conn) -> None:
+    """E-D069: the load's transaction is never handed to the port."""
+    spy = _SpyPort(catalog_fake_sunat())
+
+    await first_load(live_conn, spy, _files(_file("a.xml", _line("Arroz Demo"))), _context(), dry_run=True)  # type: ignore[arg-type]  # a spy for the port
+
+    assert spy.conns == [None]
+
+
+async def test_load_refuses_a_connection_with_an_open_transaction(conn: Conn) -> None:
+    """E-D069: the load owns its transactions."""
+    with pytest.raises(LoadError, match="transacción"):
+        await first_load(conn, catalog_fake_sunat(), _files(), _context(), dry_run=True)
+
+
+async def test_two_runs_never_interleave(db_pool: Pool, live_conn: Conn) -> None:
+    """E-D069: the second run waits for the first one's advisory lock."""
+    release = asyncio.Event()
+    paused = asyncio.Event()
+    second_started = False
+
+    async def first_files() -> AsyncIterator[LoadFile]:
+        yield _file("a.xml", _line("Arroz Demo"))
+        paused.set()
+        await release.wait()
+
+    async def second_files() -> AsyncIterator[LoadFile]:
+        nonlocal second_started
+        second_started = True
+        yield _file("b.xml", _line("Arroz Demo"))
+
+    async with db_pool.connection() as other:
+        first = asyncio.create_task(
+            first_load(live_conn, catalog_fake_sunat(), first_files(), _context(), dry_run=False)
+        )
+        await paused.wait()
+        second = asyncio.create_task(
+            first_load(other, catalog_fake_sunat(), second_files(), _context(), dry_run=False)
+        )
+        await asyncio.sleep(0.3)
+        assert not second_started
+        release.set()
+        first_report, second_report = await asyncio.gather(first, second)
+
+    assert first_report.products_new == 1
+    assert (second_report.products_new, second_report.prices_new) == (0, 0)
