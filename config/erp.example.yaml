@@ -23,3 +23,10 @@ modules: {}
   #   dictionary: null  # a YAML file like src/invoicebot/modules/catalog/dictionary.yaml; null = the built-in one
   #   # R-C21: time of day of the daily recheck of unverified suppliers.
   #   recheck_at: "07:00"
+  #   # R-C9: the company's own anexos (branches). Put the real codes and addresses in the live
+  #   # erp.yaml only, never in the repo. Empty or missing: branches are saved without an anexo.
+  #   company_anexos:
+  #     - code: "0001"
+  #       address: "AV. EJEMPLO 100, LIMA"
+  #     - code: "0002"
+  #       address: "JR. EJEMPLO 200, CALLAO"

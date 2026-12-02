@@ -183,8 +183,8 @@ async def test_the_bank_account_is_not_offered_or_changed(chat: CatalogChat, db_
 
     [refused, home] = await chat.press(f"cat_supbank_{ids['supplier']}")
     await chat.send("Otro Banco")
-    await chat.send("000-1111111-1-11")
     await chat.press("cat_supbankcur_usd")
+    await chat.send("000-1111111-1-11")
 
     assert "Cuenta bancaria" not in [b.title for b in card.buttons]
     assert (refused.rule_id, home.rule_id) == ("CA-219", "CA-001")
@@ -220,7 +220,7 @@ async def test_every_cleanup_action_works_and_is_audited_as_them(
     # Edit and remove a contact.
     await press(f"cat_conedit_{supplier}_{contact}")
     await chat.send("Jorge Ruiz")
-    await press("cat_conrole_ventas")
+    await chat.choose("cat_conrole_sales")
     await chat.send("no")
     await press(f"cat_condel_{supplier}_{contact}", f"cat_conyes_{supplier}_{contact}")
 

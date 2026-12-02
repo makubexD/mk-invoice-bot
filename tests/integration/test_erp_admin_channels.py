@@ -32,7 +32,6 @@ from invoicebot.config.models import Config, MediaMaxBytes
 from invoicebot.kernel.store import sync_config_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
 from invoicebot.queue.outbox import OutboxSender
@@ -209,13 +208,12 @@ async def chats(
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
-    enabled, factories = "admin", AVAILABLE
+    enabled = "admin"
     if catalog_enabled:
-        # The catalog joins AVAILABLE in a later step of its plan.
-        enabled, factories = "admin, catalog", {**AVAILABLE, "catalog": catalog_api.build}
+        enabled = "admin, catalog"
     (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
     erp = await erp_wiring(
-        db_pool, tmp_path, cfg, factories, deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC)
+        db_pool, tmp_path, cfg, AVAILABLE, deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC)
     )
     assert erp is not None
     settings = IntakeSettings(

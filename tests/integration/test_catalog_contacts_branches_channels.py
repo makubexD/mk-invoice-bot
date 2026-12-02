@@ -18,12 +18,12 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     Replies,
     clean_catalog_chat,
 )
-from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_sunat
+from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api, parties
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import Establishment, SunatUnavailable, Taxpayer
+from invoicebot.sunat.port import Taxpayer
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -33,15 +33,26 @@ FACTORIES = {**AVAILABLE, "catalog": api.build}
 NOW = datetime(2026, 12, 1, 15, 0, tzinfo=UTC)
 
 
-@pytest.fixture
-def sunat() -> FakeSunat:
-    return catalog_fake_sunat()
+class _NoSunat(FakeSunat):
+    """A port that fails the test when the picker calls it: the anexos come from the setting (R-C9)."""
+
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:  # port signature
+        raise AssertionError(f"the anexo picker called SUNAT for {ruc}")
+
+
+def _chat(
+    db_pool: Pool, tmp_path: Path, channel: Channel, anexos: tuple[tuple[str, str], ...] | None = None
+) -> CatalogChat:
+    deps = ModuleDeps(sunat=_NoSunat({}, {}), company_ruc=COMPANY_RUC)
+    chat = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+    if anexos is not None:
+        chat.company_anexos = anexos
+    return chat
 
 
 @pytest.fixture
-def chat(db_pool: Pool, tmp_path: Path, channel: Channel, sunat: FakeSunat) -> CatalogChat:
-    deps = ModuleDeps(sunat=sunat, company_ruc=COMPANY_RUC)
-    return CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
+def chat(db_pool: Pool, tmp_path: Path, channel: Channel) -> CatalogChat:
+    return _chat(db_pool, tmp_path, channel)
 
 
 async def _supplier(pool: Pool) -> int:
@@ -86,6 +97,11 @@ def _rules(replies: Replies) -> list[str | None]:
     return [sent.rule_id for sent in replies]
 
 
+def _base(button_id: str) -> str:
+    """Return a choice button's id without its question token."""
+    return button_id.rpartition("_")[0]
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_contact_with_email_and_phone_is_saved(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C9: a contact is saved with the email and the phone sent one per line."""
@@ -93,7 +109,7 @@ async def test_contact_with_email_and_phone_is_saved(chat: CatalogChat, db_pool:
     [listed] = await chat.press(f"cat_contacts_{party_id}")
     await chat.press(f"cat_newcontact_{party_id}")
     await chat.send("Jorge")
-    await chat.press("cat_conrole_despacho")
+    await chat.choose("cat_conrole_dispatch")
 
     refused = await chat.send("hola")
     saved = await chat.send("jorge@bebidas-ejemplo.example\n999 000 002")
@@ -116,7 +132,7 @@ async def test_contact_with_typed_role_and_no_reach(chat: CatalogChat, db_pool: 
     party_id = await _supplier(db_pool)
     await chat.press(f"cat_newcontact_{party_id}")
     await chat.send("Eva")
-    await chat.press("cat_conrole_otro")
+    await chat.choose("cat_conrole_otro")
     await chat.send("Gerente")
 
     await chat.send("no")
@@ -132,29 +148,33 @@ async def _to_services(chat: CatalogChat, party_id: int) -> Replies:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_branch_takes_one_of_the_company_anexos(chat: CatalogChat, db_pool: Pool) -> None:
-    """R-C9: the branch's anexo is picked from the company's own establishments."""
+    """R-C9: the branch's anexo is picked from the setting's list, with no SUNAT call (CA-141)."""
     party_id = await _supplier(db_pool)
     [services] = await _to_services(chat, party_id)
-    [marked] = await chat.press("cat_brsvc_toggle_1")
+    [marked] = await chat.choose("cat_brsvc_toggle1")
 
-    [asked] = await chat.press("cat_brsvc_done")
-    saved = await chat.press("cat_branexo_0003")
+    [asked] = await chat.choose("cat_brsvc_done")
+    saved = await chat.choose("cat_branexo_0002")
     [card] = await chat.press(f"cat_supplier_{party_id}")
 
     assert len(services.buttons) == 4
     assert marked.buttons[1].title == "✓ Paletizado"
     assert asked.rule_id == "CA-141"
-    assert "0001 · AV. EMPRESA 1, LIMA\n0003 · AV. NORTE 300, LIMA" in asked.text
-    assert [b.id for b in asked.buttons] == ["cat_branexo_0001", "cat_branexo_0003", "cat_branexo_none"]
+    assert "0001 · AV. EJEMPLO 100, LIMA\n0002 · JR. EJEMPLO 200, CALLAO" in asked.text
+    assert [_base(b.id) for b in asked.buttons] == [
+        "cat_branexo_0001",
+        "cat_branexo_0002",
+        "cat_branexo_none",
+    ]
     assert _rules(saved) == ["CA-143", "CA-137"]
-    assert "Norte (anexo 0003) · Paletizado" in saved[1].text
+    assert "Norte (anexo 0002) · Paletizado" in saved[1].text
     [branch] = await _branches(db_pool, party_id)
     assert (branch.anexo_code, branch.address, branch.services) == (
-        "0003",
+        "0002",
         "Av. Norte 1, Lima",
         ("Paletizado",),
     )
-    assert "Sedes: Norte (anexo 0003)" in card.text
+    assert "Sedes: Norte (anexo 0002)" in card.text
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -162,43 +182,41 @@ async def test_branch_can_be_saved_without_an_anexo(chat: CatalogChat, db_pool: 
     """R-C9: "Sin anexo aún" saves the branch without one, and no service is allowed."""
     party_id = await _supplier(db_pool)
     await _to_services(chat, party_id)
-    await chat.press("cat_brsvc_done")
+    await chat.choose("cat_brsvc_done")
 
-    await chat.press("cat_branexo_none")
+    await chat.choose("cat_branexo_none")
 
     [branch] = await _branches(db_pool, party_id)
     assert (branch.anexo_code, branch.services) == (None, ())
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_branch_is_saved_when_sunat_is_down(chat: CatalogChat, db_pool: Pool, sunat: FakeSunat) -> None:
-    """R-C9: when SUNAT does not answer, the branch is saved without an anexo and no question."""
+async def test_branch_is_saved_without_asking_when_no_anexos_are_configured(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C9: with an empty company_anexos the branch is saved without a question."""
+    chat = _chat(db_pool, tmp_path, channel, anexos=())
     party_id = await _supplier(db_pool)
-    sunat.fail(COMPANY_RUC, SunatUnavailable(None))
     await _to_services(chat, party_id)
 
-    saved = await chat.press("cat_brsvc_done")
+    saved = await chat.choose("cat_brsvc_done")
 
-    assert _rules(saved) == ["CA-142", "CA-143", "CA-137"]
+    assert _rules(saved) == ["CA-143", "CA-137"]
     [branch] = await _branches(db_pool, party_id)
     assert branch.anexo_code is None
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_an_anexo_code_that_is_not_digits_is_left_out(
-    db_pool: Pool, tmp_path: Path, channel: Channel
-) -> None:
-    """R-C9: an establishment whose code can't go into a button is skipped, not an error."""
-    codes = ("A-1", "0002")
-    places = tuple(Establishment(code, "sucursal", f"AV. {code}", None) for code in codes)
-    company = Taxpayer(COMPANY_RUC, "EMPRESA EJEMPLO", "ACTIVO", "HABIDO", "AV. 1", places, "fake", NOW)
-    deps = ModuleDeps(sunat=FakeSunat({COMPANY_RUC: company}, {}), company_ruc=COMPANY_RUC)
-    chat = CatalogChat(db_pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=OWNER)
-    await _to_services(chat, await _supplier(db_pool))
+async def test_typed_text_at_the_anexo_question_shows_it_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: text at the anexo question asks it again and saves nothing."""
+    party_id = await _supplier(db_pool)
+    await _to_services(chat, party_id)
+    await chat.choose("cat_brsvc_done")
 
-    [asked] = await chat.press("cat_brsvc_done")
+    again = await chat.send("0001")
 
-    assert [b.id for b in asked.buttons] == ["cat_branexo_0002", "cat_branexo_none"]
+    assert _rules(again) == ["CA-141"]
+    assert await _branches(db_pool, party_id) == []
 
 
 async def _with_contact(pool: Pool) -> tuple[int, int]:
@@ -218,7 +236,7 @@ async def test_contact_is_edited_in_place(chat: CatalogChat, db_pool: Pool) -> N
     [one] = await chat.press(f"cat_conone_{party_id}_{contact_id}")
     await chat.press(f"cat_conedit_{party_id}_{contact_id}")
     await chat.send("Jorge Ruiz")
-    await chat.press("cat_conrole_ventas")
+    await chat.choose("cat_conrole_sales")
 
     saved = await chat.send("no")
 
@@ -272,7 +290,7 @@ async def test_a_contact_removed_meanwhile_shows_the_list(chat: CatalogChat, db_
     party_id, contact_id = await _with_contact(db_pool)
     await chat.press(f"cat_conedit_{party_id}_{contact_id}")
     await chat.send("Jorge Ruiz")
-    await chat.press("cat_conrole_ventas")
+    await chat.choose("cat_conrole_sales")
     async with db_pool.connection() as conn:
         await parties.hide_contact(conn, party_id, contact_id, actor=OWNER, now=NOW)
 
@@ -300,23 +318,60 @@ async def _edit_to_services(chat: CatalogChat, party_id: int, branch_id: int) ->
 
 @pytest.mark.parametrize("channel", CHANNELS)
 @pytest.mark.parametrize(
-    ("stored", "pressed", "title"),
-    [("0003", "cat_branexo_0003", "✓ 0003"), ("0099", "cat_branexo_keep", "Mantener 0099")],
-    ids=["offered", "not offered"],
+    ("stored", "pressed", "marked", "saved_code"),
+    [
+        ("0002", "cat_branexo_0002", "✓ 0002", "0002"),
+        ("0002", "cat_branexo_0001", "✓ 0002", "0001"),
+        ("0002", "cat_branexo_none", "✓ 0002", None),
+        ("0009", "cat_branexo_keep", "Mantener 0009", "0009"),
+    ],
+    ids=["keep listed", "change", "remove", "keep unlisted"],
 )
-async def test_an_edit_can_keep_the_stored_anexo(
-    chat: CatalogChat, db_pool: Pool, stored: str, pressed: str, title: str
+async def test_an_edit_marks_the_stored_anexo(
+    chat: CatalogChat, db_pool: Pool, stored: str, pressed: str, marked: str, saved_code: str | None
 ) -> None:
-    """R-C9: the stored anexo is marked, or offered apart when SUNAT's rows do not hold it."""
+    """R-C9: the stored anexo is marked, or "Mantener" is offered when the list lacks it."""
     party_id, branch_id = await _with_branch(db_pool, stored)
     await _edit_to_services(chat, party_id, branch_id)
-    [asked] = await chat.press("cat_brsvc_done")
+    [asked] = await chat.choose("cat_brsvc_done")
 
-    await chat.press(pressed)
+    await chat.choose(pressed)
 
-    assert any(b.id == pressed and b.title.startswith(title) for b in asked.buttons)
+    assert any(b.title.startswith(marked) for b in asked.buttons)
     [branch] = await _branches(db_pool, party_id)
-    assert (branch.name, branch.anexo_code) == ("Sur", stored)
+    assert (branch.name, branch.anexo_code) == ("Sur", saved_code)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_edit_keeps_its_code_when_no_anexos_are_configured(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-C9: with an empty company_anexos an edit is saved without asking and keeps its code."""
+    chat = _chat(db_pool, tmp_path, channel, anexos=())
+    party_id, branch_id = await _with_branch(db_pool, "0009")
+    await _edit_to_services(chat, party_id, branch_id)
+
+    saved = await chat.choose("cat_brsvc_done")
+
+    assert _rules(saved) == ["CA-121", "CA-137"]
+    [branch] = await _branches(db_pool, party_id)
+    assert (branch.name, branch.anexo_code) == ("Sur", "0009")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_anexo_button_of_another_question_asks_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9: a button kept from another branch's question shows the question and saves nothing."""
+    party_id = await _supplier(db_pool)
+    await _to_services(chat, party_id)
+    [old] = await chat.choose("cat_brsvc_done")
+    old_button = next(b.id for b in old.buttons if _base(b.id) == "cat_branexo_0001")
+    await _to_services(chat, party_id)
+    await chat.choose("cat_brsvc_done")
+
+    again = await chat.press(old_button)
+
+    assert _rules(again) == ["CA-141"]
+    assert await _branches(db_pool, party_id) == []
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -327,9 +382,9 @@ async def test_branch_is_edited_in_place_and_may_lose_its_anexo(chat: CatalogCha
     [choose] = await chat.press(f"cat_brlist_{party_id}")
     [one] = await chat.press(f"cat_brone_{party_id}_{branch_id}")
     [services] = await _edit_to_services(chat, party_id, branch_id)
-    await chat.press("cat_brsvc_done")
+    await chat.choose("cat_brsvc_done")
 
-    saved = await chat.press("cat_branexo_none")
+    saved = await chat.choose("cat_branexo_none")
 
     assert [b.title for b in listed.buttons] == ["Agregar sede", "Editar o quitar", "Volver"]
     assert choose.rule_id == "CA-215"
@@ -340,22 +395,6 @@ async def test_branch_is_edited_in_place_and_may_lose_its_anexo(chat: CatalogCha
     assert (branch.id, branch.name, branch.address) == (branch_id, "Sur", None)
     assert (branch.services, branch.anexo_code) == (("Paletizado",), None)
     assert await _audit_rows(db_pool, "branch_edited") == 1
-
-
-@pytest.mark.parametrize("channel", CHANNELS)
-async def test_an_edit_keeps_the_anexo_when_the_list_cannot_be_read(
-    chat: CatalogChat, db_pool: Pool, sunat: FakeSunat
-) -> None:
-    """R-C9: with SUNAT down an edit keeps the stored anexo instead of erasing it."""
-    party_id, branch_id = await _with_branch(db_pool)
-    await _edit_to_services(chat, party_id, branch_id)
-    sunat.fail(COMPANY_RUC, SunatUnavailable(None))
-
-    saved = await chat.press("cat_brsvc_done")
-
-    assert _rules(saved) == ["CA-218", "CA-121", "CA-137"]
-    [branch] = await _branches(db_pool, party_id)
-    assert (branch.name, branch.anexo_code) == ("Sur", "0002")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -395,13 +434,161 @@ async def test_a_branch_removed_meanwhile_shows_the_list(chat: CatalogChat, db_p
     """R-C9: a button, or the last answer of an edit, for a branch already removed is no error."""
     party_id, branch_id = await _with_branch(db_pool)
     await _edit_to_services(chat, party_id, branch_id)
-    await chat.press("cat_brsvc_done")
+    await chat.choose("cat_brsvc_done")
     async with db_pool.connection() as conn:
         await parties.hide_branch(conn, party_id, branch_id, actor=OWNER, now=NOW)
 
-    edited = await chat.press("cat_branexo_none")
+    edited = await chat.choose("cat_branexo_none")
     pressed = await chat.press(f"cat_brone_{party_id}_{branch_id}")
 
     assert _rules(edited) == ["CA-225", "CA-137"]
     assert _rules(pressed) == ["CA-137"]
     assert await _branches(db_pool, party_id) == []
+
+
+async def _second_contact_at_role(chat: CatalogChat, party_id: int) -> str:
+    """Leave contact "Ana"'s role question behind, ask contact "Beto"'s, and return the old "Ventas" id."""
+    await chat.press(f"cat_newcontact_{party_id}")
+    [first_role] = await chat.send("Ana")
+    old = next(b.id for b in first_role.buttons if _base(b.id) == "cat_conrole_sales")
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Beto")
+    return old
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_role_button_of_another_contact_asks_the_role_again(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C9: a role button of contact A pressed on contact B's question saves nothing."""
+    party_id = await _supplier(db_pool)
+    old = await _second_contact_at_role(chat, party_id)
+
+    [again] = await chat.press(old)
+
+    assert again.rule_id == "CA-132"
+    assert await _contacts(db_pool, party_id) == []
+    await chat.choose("cat_conrole_sales")
+    saved = await chat.send("no")
+    assert _rules(saved) == ["CA-136", "CA-130"]
+    assert await _contacts(db_pool, party_id) == [("Beto", "Ventas", None, None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_earlier_role_button_of_the_same_contact_still_works(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: a button of an earlier message of the same flow is still taken."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    [role] = await chat.send("Ana")
+    await chat.press(next(b.id for b in role.buttons if _base(b.id) == "cat_conrole_dispatch"))
+    await chat.send("no")
+
+    assert await _contacts(db_pool, party_id) == [("Ana", "Despacho", None, None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_service_toggle_of_another_branch_changes_nothing(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C9: a toggle of branch A pressed on branch B's services leaves B's marks as they are."""
+    party_id = await _supplier(db_pool)
+    [first] = await _to_services(chat, party_id)
+    old = next(b.id for b in first.buttons if _base(b.id) == "cat_brsvc_toggle1")
+    [second] = await _to_services(chat, party_id)
+    [marked] = await chat.choose("cat_brsvc_toggle0")
+
+    [again] = await chat.press(old)
+
+    assert [b.title for b in again.buttons] == [b.title for b in marked.buttons]
+    assert [b.title for b in second.buttons] != [b.title for b in again.buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_no_anexo_of_another_branch_does_not_save_the_branch(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C9: "Sin anexo aún" of branch A pressed on branch B's anexo question saves nothing."""
+    party_id = await _supplier(db_pool)
+    await _to_services(chat, party_id)
+    [first] = await chat.choose("cat_brsvc_done")
+    old = next(b.id for b in first.buttons if _base(b.id) == "cat_branexo_none")
+    await _to_services(chat, party_id)
+    await chat.choose("cat_brsvc_done")
+
+    [again] = await chat.press(old)
+
+    assert again.rule_id == "CA-141"
+    assert await _branches(db_pool, party_id) == []
+
+
+async def _contact_edit_at_role(chat: CatalogChat, party_id: int, contact_id: int) -> None:
+    await chat.press(f"cat_conedit_{party_id}_{contact_id}")
+    await chat.send("Jorge Ruiz")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_editing_a_contact_shows_its_email_and_phone_before_asking(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: the edit says what the contact has now, and says it again after a bad answer."""
+    party_id, contact_id = await _with_contact(db_pool)
+    await _contact_edit_at_role(chat, party_id, contact_id)
+
+    asked = await chat.choose("cat_conrole_sales")
+    refused = await chat.send("hola")
+
+    assert _rules(asked) == ["CA-242", "CA-134"]
+    assert "Ahora: jorge@bebidas-ejemplo.example · 999000002" in asked[0].text
+    assert "Catálogo · Bebidas Ejemplo" in asked[0].text
+    assert _rules(refused) == ["CA-242", "CA-135"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_contact_or_one_without_reach_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: nothing is shown while adding a contact, or when the edited one has no email or phone."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newcontact_{party_id}")
+    await chat.send("Eva")
+    adding = await chat.choose("cat_conrole_sales")
+    async with db_pool.connection() as conn:
+        bare = await parties.add_contact(
+            conn, party_id, parties.NewContact("Luis", "Ventas", None, None), actor=OWNER, now=NOW
+        )
+
+    await _contact_edit_at_role(chat, party_id, bare.id)
+    editing = await chat.choose("cat_conrole_sales")
+
+    assert _rules(adding) == ["CA-134"]
+    assert _rules(editing) == ["CA-134"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_editing_a_branch_shows_its_address_before_asking(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C9, D3: the edit says what the branch has now, and says it again after a bad answer."""
+    party_id, branch_id = await _with_branch(db_pool)
+    await chat.press(f"cat_bredit_{party_id}_{branch_id}")
+
+    asked = await chat.send("Sur")
+    refused = await chat.send("x" * 201)
+
+    assert _rules(asked) == ["CA-242", "CA-139"]
+    assert "Ahora: AV. EJEMPLO 1" in asked[0].text
+    assert _rules(refused) == ["CA-242", "CA-139"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_branch_or_one_without_address_shows_no_current_line(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C9, D3: nothing is shown while adding a branch, or when the edited one has no address."""
+    party_id = await _supplier(db_pool)
+    await chat.press(f"cat_newbranch_{party_id}")
+    adding = await chat.send("Norte")
+    async with db_pool.connection() as conn:
+        bare = await parties.add_branch(
+            conn, party_id, parties.NewBranch("Este", None, [], None), actor=OWNER, now=NOW
+        )
+
+    await chat.press(f"cat_bredit_{party_id}_{bare.id}")
+    editing = await chat.send("Oeste")
+
+    assert _rules(adding) == ["CA-139"]
+    assert _rules(editing) == ["CA-139"]

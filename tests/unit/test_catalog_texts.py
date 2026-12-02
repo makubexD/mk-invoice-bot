@@ -52,3 +52,8 @@ def test_catalog_merges_with_the_other_catalogs() -> None:
     merged = merge([KERNEL, ADMIN_CATALOG, CATALOG])
 
     assert set(CATALOG.entries) <= set(merged)
+
+
+def test_the_current_value_line_is_worded_as_the_spec_says() -> None:
+    """R-K5, D3: CA-242 shows what an edit holds now."""
+    assert CATALOG.entries["CA-242"] == "Ahora: {value}"

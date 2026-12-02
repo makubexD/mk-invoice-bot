@@ -94,7 +94,7 @@ async def _up_to_export(chat: CatalogChat, name: str, unit: str) -> Replies:
     """Answer name, category and purchase unit; return the "¿Cómo lo exportas?" reply."""
     await _start(chat)
     await _choose_category(chat, await chat.send(name))
-    return await chat.press(f"cat_prodbuy_{unit}")
+    return await chat.choose(f"cat_prodbuy_{unit}")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -105,8 +105,8 @@ async def test_searched_text_becomes_a_new_product(chat: CatalogChat, db_pool: P
     [name] = await chat.press("cat_create")
     [category] = await chat.send("Turrón 450 g")
     [buy] = await _choose_category(chat, Replies([category]))
-    [export] = await chat.press("cat_prodbuy_unidad")
-    [factor] = await chat.press("cat_prodexport_master")
+    [export] = await chat.choose("cat_prodbuy_unidad")
+    [factor] = await chat.choose("cat_prodexport_master")
     [created] = await chat.send("30")
 
     [product] = await _new_ones(db_pool)
@@ -145,8 +145,8 @@ async def test_offered_searched_text_is_taken_as_the_name(chat: CatalogChat, db_
 
     [category] = await chat.press(name.buttons[0].id)
     await _choose_category(chat, Replies([category]))
-    await chat.press("cat_prodbuy_unidad")
-    await chat.press("cat_prodexport_same")
+    await chat.choose("cat_prodbuy_unidad")
+    await chat.choose("cat_prodexport_same")
 
     [product] = await _new_ones(db_pool)
     assert category.rule_id == "CA-163"
@@ -158,7 +158,7 @@ async def test_same_export_unit_asks_no_factor(chat: CatalogChat, db_pool: Pool)
     """R-C12: "Igual" stores factor 1 and asks nothing more."""
     await _up_to_export(chat, "Turrón 450 g", "unidad")
 
-    [created] = await chat.press("cat_prodexport_same")
+    [created] = await chat.choose("cat_prodexport_same")
 
     [product] = await _new_ones(db_pool)
     assert created.rule_id == "CA-014"
@@ -170,7 +170,7 @@ async def test_same_export_unit_asks_no_factor(chat: CatalogChat, db_pool: Pool)
 async def test_typed_export_unit_is_lower_cased_and_counted(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C12: "Otro" takes a typed unit; the factor is a whole number from 1 to 10000."""
     await _up_to_export(chat, "Turrón 450 g", "unidad")
-    [unit] = await chat.press("cat_prodexport_other")
+    [unit] = await chat.choose("cat_prodexport_other")
     [factor] = await chat.send("Pallet")
 
     refused = [await chat.send(text) for text in ("treinta", "0", "10001", "9" * 40)]
@@ -187,7 +187,7 @@ async def test_packages_are_counted_in_the_masculine(chat: CatalogChat) -> None:
     """R-C12: the factor question agrees with the unit bought."""
     await _up_to_export(chat, "Turrón 450 g", "paquete")
 
-    [factor] = await chat.press("cat_prodexport_master")
+    [factor] = await chat.choose("cat_prodexport_master")
 
     assert "¿Cuántos paquetes por caja master?" in factor.text
 
@@ -243,7 +243,7 @@ async def test_new_product_like_another_raises_a_doubt(
     """R-C14, R-C15: a name close to another is a new product with a doubt to review."""
     await _up_to_export(chat, name, "unidad")
 
-    replies = await chat.press("cat_prodexport_same")
+    replies = await chat.choose("cat_prodexport_same")
 
     [product] = await _new_ones(db_pool)
     assert _rules(replies) == ["CA-014", "CA-169"]
@@ -263,8 +263,8 @@ async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> Non
     await _start(chat)
 
     [first] = await chat.send("Turrón 450 g")
-    [second] = await chat.press("cat_prodcat_page_1")
-    [again] = await chat.press("cat_prodcat_page_2")
+    [second] = await chat.choose("cat_prodcat_page1")
+    [again] = await chat.choose("cat_prodcat_page2")
 
     assert [b.title for b in first.buttons][-1] == "Más"
     assert len(first.buttons) == 9
@@ -275,10 +275,56 @@ async def test_categories_page_by_eight(chat: CatalogChat, db_pool: Pool) -> Non
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_press_after_saving_adds_nothing_more(chat: CatalogChat, db_pool: Pool) -> None:
     """R-C12: a second press of the last button finds no draft and shows the product list."""
-    await _up_to_export(chat, "Turrón 450 g", "unidad")
-    await chat.press("cat_prodexport_same")
+    export = await _up_to_export(chat, "Turrón 450 g", "unidad")
+    same = export[0].buttons[0].id
+    await chat.press(same)
 
-    replies = await chat.press("cat_prodexport_same")
+    replies = await chat.press(same)
 
     assert _rules(replies) == ["CA-105"]
     assert len(await _new_ones(db_pool)) == 1
+
+
+async def _to_question(chat: CatalogChat, name: str, question: str) -> Replies:
+    """Start a new product and answer up to ``question``; return that question's reply."""
+    await _start(chat)
+    asked = await chat.send(name)
+    if question != "category":
+        asked = await _choose_category(chat, asked)
+    if question == "export":
+        asked = await chat.choose("cat_prodbuy_unidad")
+    return asked
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize(
+    ("question", "rule"), [("category", "CA-163"), ("purchase", "CA-164"), ("export", "CA-165")]
+)
+async def test_a_button_of_another_new_product_asks_again(
+    chat: CatalogChat, db_pool: Pool, question: str, rule: str
+) -> None:
+    """R-C22: the first new product's button, with a second one at the same question, asks again."""
+    first = await _to_question(chat, "Turrón 450 g", question)
+    stale = first[0].buttons[0].id
+    second = await _to_question(chat, "Chocolate 100 g", question)
+
+    replies = await chat.press(stale)
+
+    assert _rules(replies) == [rule]
+    assert replies[0].buttons == second[0].buttons
+    assert await _new_ones(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_button_at_the_purchase_question_saves_nothing(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: an older question's button of the same flow does not advance it; the list opens."""
+    asked = await _to_question(chat, "Turrón 450 g", "category")
+    category_button = next(b.id for b in asked[0].buttons if b.title.startswith("Panetones"))
+    await _choose_category(chat, asked)
+
+    replies = await chat.press(category_button)
+
+    assert _rules(replies) == ["CA-105"]
+    assert await _new_ones(db_pool) == []

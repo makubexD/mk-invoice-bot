@@ -63,7 +63,7 @@ from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, re
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.catalog.suppliers import recheck_task
-from invoicebot.modules.catalog.texts_es import CATALOG, PIECES, TITLE
+from invoicebot.modules.catalog.texts_es import CATALOG, PIECES
 
 __all__ = [
     "OPEN_BUTTON_ID",
@@ -206,8 +206,9 @@ async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], produ
 async def suppliers_for_product(
     conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int
 ) -> list[Party]:
-    """Return the suppliers with a live price for the product, newest price first (R-C17).
+    """Return the visible suppliers with a live price for the product, newest price first (R-C17).
 
+    Hidden suppliers are left out, as a quote is not asked of them; ``latest_prices`` keeps them.
     A merged product stands for the one it was merged into (R-C16).
 
     Raises:
@@ -217,7 +218,8 @@ async def suppliers_for_product(
     require(areas, "view_prices")
     product = await _live_product(conn, product_id)
     party_ids = await prices.suppliers_for(conn, product.id)
-    return [await _priced_supplier(conn, party_id) for party_id in party_ids]
+    priced = [await _priced_supplier(conn, party_id) for party_id in party_ids]
+    return [party for party in priced if party.hidden_at is None]
 
 
 async def latest_prices(
@@ -268,7 +270,8 @@ async def create_product(
 
     Raises:
         CatalogDenied: the areas may not add products.
-        ValueError: ``request.party_id`` is not a supplier.
+        ValueError: ``request.party_id`` is not a supplier, or the name is new and
+            ``request.category_id`` is not a visible catalog category.
     """
     require(areas, "add_product")
     if request.party_id is not None:
@@ -316,7 +319,7 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     """Return the button that opens the catalog screens, for a holder of ``catalogo`` (R-C3)."""
     if ids.AREA not in areas:
         return None
-    return Button(id=OPEN_BUTTON_ID, title=TITLE)
+    return Button(id=OPEN_BUTTON_ID, title=AREA_TITLES[ids.AREA])
 
 
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:

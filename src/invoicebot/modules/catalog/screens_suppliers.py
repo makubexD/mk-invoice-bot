@@ -8,13 +8,15 @@ card keeps its id in the focus ``record``, and the draft holds the answers not s
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import asdict
+from functools import partial
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import Action, allowed
@@ -49,7 +51,6 @@ _EMAIL_MAX: Final = 254
 _TERMS_MAX: Final = 200
 _BANK_NAME_MAX: Final = 40
 _ACCOUNT_MAX: Final = 34
-_ACCOUNT_SHOWN: Final = 4
 #: The card's rows and the screen each opens; "Volver" is added after them.
 _CARD_ROWS: Final = (
     ("supedit", texts_es.CARD_EDIT),
@@ -147,10 +148,11 @@ async def _already_there(ctx: CatalogContext, msg: InboundMessage, party: partie
 
 
 async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     await ctx.set_focus("sup_flagged", focus_state("newsupplier", draft=draft))
     rows = [
-        button(ids.button_id("supkeep"), texts_es.KEEP_ANYWAY),
-        button(ids.button_id("supdrop"), texts_es.DROP),
+        button(choice_id("supkeep", None, draft), texts_es.KEEP_ANYWAY),
+        button(choice_id("supdrop", None, draft), texts_es.DROP),
     ]
     await show(
         ctx,
@@ -171,19 +173,30 @@ async def _typed_on_warning(ctx: CatalogContext, msg: InboundMessage, _text: str
     await _warn(ctx, draft)
 
 
-@screen("supkeep", "add_supplier")
-async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
+async def _warning_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) -> dict[str, Any] | None:
+    """Return the warning's draft when ``arg`` is a button of this warning; otherwise show it again."""
     draft = _draft(ctx, "legal_name")
+    if draft is not None and choice_of(arg, draft) == "":
+        return draft
     if draft is None:
         await ctx.open("suppliers", msg)
-        return
-    await _ask_name(ctx, draft)
+    else:
+        await _warn(ctx, draft)
+    return None
+
+
+@screen("supkeep", "add_supplier")
+async def _keep_anyway(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = await _warning_answered(ctx, msg, arg)
+    if draft is not None:
+        await _ask_name(ctx, draft)
 
 
 @screen("supdrop", "add_supplier")
-async def _drop(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
-    await show(ctx, "CA-111")
-    await ctx.open("suppliers", msg)
+async def _drop(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    if await _warning_answered(ctx, msg, arg) is not None:
+        await show(ctx, "CA-111")
+        await ctx.open("suppliers", msg)
 
 
 async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
@@ -254,17 +267,18 @@ async def _show_categories(
 ) -> None:
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
+    draft = stamped(draft)
     await ctx.set_focus("sup_categories", focus_state("newsupplier", page=page, draft=draft))
     rows = []
     for category in available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]:
         marked = category.id in draft["categories"]
         title = texts_es.MARKED.format(name=category.name) if marked else category.name
-        rows.append(button(ids.button_id("supcat", "toggle", category.id), title))
+        rows.append(button(choice_id("supcat", f"toggle{category.id}", draft), title))
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _CATEGORY_ROWS >= len(available) else page + 1
-        rows.append(button(ids.button_id("supcat", "page", following), texts_es.MORE))
-    rows.append(button(ids.button_id("supcat", "done"), texts_es.DONE))
+        rows.append(button(choice_id("supcat", f"page{following}", draft), texts_es.MORE))
+    rows.append(button(choice_id("supcat", "done", draft), texts_es.DONE))
     await show(ctx, text_id, rows, record=draft["short_name"])
 
 
@@ -274,16 +288,16 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     if draft is None or ctx.focus is None:
         await ctx.open("suppliers", msg)
         return
-    action, _, number = arg.partition("_")
+    choice = choice_of(arg, draft) or ""
     available = await parties.categories(ctx.conn)
     page = ctx.focus.state["page"]
-    if action == "done":
+    if choice == "done":
         await _finish(ctx, msg, draft, available, page=page)
         return
-    if action == "page" and number.isdecimal():
-        page = int(number)
-    elif action == "toggle" and number.isdecimal():
-        draft = {**draft, "categories": sorted(set(draft["categories"]) ^ {int(number)})}
+    if choice.startswith("page") and choice[4:].isdecimal():
+        page = int(choice[4:])
+    elif choice.startswith("toggle") and choice[6:].isdecimal():
+        draft = {**draft, "categories": sorted(set(draft["categories"]) ^ {int(choice[6:])})}
     await _show_categories(ctx, "CA-113", draft, available, page=page)
 
 
@@ -441,7 +455,9 @@ def _listed(names: Sequence[str]) -> str:
 def _bank_line(bank: parties.Bank | None) -> str:
     if bank is None:
         return texts_es.PIECES["no_bank"]
-    return texts_es.PIECES["bank_line"].format(bank=clip(bank.bank), last=bank.account[-_ACCOUNT_SHOWN:])
+    return texts_es.PIECES["bank_line"].format(
+        bank=clip(bank.bank), last=bank.account[-parties.ACCOUNT_SHOWN :]
+    )
 
 
 async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:
@@ -489,6 +505,12 @@ async def ask(
     await show(ctx, text_id, rows, record=party.short_name)
 
 
+async def tell_current(ctx: CatalogContext, party: parties.Party, current: str | None) -> None:
+    """Show what an edit holds now (CA-242), so a "no" is seen to clear it; nothing when it holds nothing."""
+    if current:
+        await show(ctx, "CA-242", record=party.short_name, value=clip(current))
+
+
 async def question_at(
     ctx: CatalogContext, msg: InboundMessage, focus_step: str
 ) -> tuple[parties.Party, dict[str, Any]] | None:
@@ -516,9 +538,10 @@ async def _saved(ctx: CatalogContext, party_id: int) -> None:
     await _show_card(ctx, party)
 
 
-def _currency_rows(name: str) -> list[Button]:
+def _currency_rows(name: str, draft: dict[str, Any]) -> list[Button]:
     return [
-        button(ids.button_id(name, code.lower()), currency_word(code).capitalize()) for code in CURRENCY_CODES
+        button(choice_id(name, code.lower(), draft), currency_word(code).capitalize())
+        for code in CURRENCY_CODES
     ]
 
 
@@ -527,22 +550,35 @@ def _currency_of(arg: str) -> str | None:
     return code if code in CURRENCY_CODES else None
 
 
-def _asks(name: str, needs: Action, focus_step: str, text_id: str, rows: Sequence[Button] = ()) -> None:
-    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``."""
+def _asks(
+    name: str,
+    needs: Action,
+    focus_step: str,
+    text_id: str,
+    rows_for: Callable[[dict[str, Any]], Sequence[Button]] | None = None,
+) -> None:
+    """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``.
+
+    ``rows_for`` builds the question's buttons from its stamped draft (R-C22).
+    """
 
     async def open_question(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         party = await supplier_of(ctx, int(arg) if arg.isdecimal() else None)
         if party is None:
             await ctx.open("suppliers", msg)
             return
-        await ask(ctx, focus_step, text_id, party, rows=rows)
+        if rows_for is None:
+            await ask(ctx, focus_step, text_id, party)
+            return
+        draft = stamped({})
+        await ask(ctx, focus_step, text_id, party, draft, rows_for(draft))
 
     screen(name, needs)(open_question)
 
 
 _asks("supedit", "edit_supplier", "sup_edit_name", "CA-112")
 _asks("supemail", "edit_supplier", "sup_email", "CA-122")
-_asks("supterms", "edit_supplier", "sup_currency", "CA-124", _currency_rows("supcur"))
+_asks("supterms", "edit_supplier", "sup_currency", "CA-124", partial(_currency_rows, "supcur"))
 _asks("supbank", "edit_bank", "sup_bank_name", "CA-126")
 
 
@@ -580,11 +616,12 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     asked = await question_at(ctx, msg, "sup_currency")
     if asked is None:
         return
-    party, _ = asked
-    code = _currency_of(arg)
+    party, draft = asked
+    code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_currency", "CA-124", party, rows=_currency_rows("supcur"))
+        await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", draft))
         return
+    await tell_current(ctx, party, party.terms)
     await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
 
 
@@ -600,6 +637,7 @@ async def _new_terms(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
         return
     party, draft = asked
     if not 1 <= len(text) <= _TERMS_MAX:
+        await tell_current(ctx, party, party.terms)
         await ask(ctx, "sup_terms", "CA-125", party, draft)
         return
     terms = None if text.lower() == texts_es.NO_ANSWER else text
@@ -615,7 +653,26 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     if not 1 <= len(text) <= _BANK_NAME_MAX:
         await ask(ctx, "sup_bank_name", "CA-126", party)
         return
-    await ask(ctx, "sup_bank_account", "CA-127", party, {"bank": text})
+    draft = stamped({"bank": text})
+    await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
+
+
+@screen("supbankcur", "edit_bank")
+async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    asked = await question_at(ctx, msg, "sup_bank_currency")
+    if asked is None:
+        return
+    party, draft = asked
+    code = _currency_of(choice_of(arg, draft) or "")
+    if code is None:
+        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
+        return
+    await ask(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
+
+
+@step("sup_bank_currency", "edit_bank")
+async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
+    await _bank_currency(ctx, msg, "")
 
 
 @step("sup_bank_account", "edit_bank")
@@ -627,33 +684,8 @@ async def _bank_account(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
     if not 1 <= len(text) <= _ACCOUNT_MAX:
         await ask(ctx, "sup_bank_account", "CA-127", party, draft)
         return
-    await ask(
-        ctx,
-        "sup_bank_currency",
-        "CA-128",
-        party,
-        {**draft, "account": text},
-        _currency_rows("supbankcur"),
-    )
-
-
-@screen("supbankcur", "edit_bank")
-async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    asked = await question_at(ctx, msg, "sup_bank_currency")
-    if asked is None:
-        return
-    party, draft = asked
-    code = _currency_of(arg)
-    if code is None:
-        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur"))
-        return
-    bank = parties.Bank(draft["bank"], draft["account"], code)
+    bank = parties.Bank(draft["bank"], text, draft["currency"])
     await _save_fields(ctx, party.id, {"bank": bank})
-
-
-@step("sup_bank_currency", "edit_bank")
-async def _typed_on_bank_currency(ctx: CatalogContext, msg: InboundMessage, _text: str) -> None:
-    await _bank_currency(ctx, msg, "")
 
 
 @screen("supcats", "edit_supplier")

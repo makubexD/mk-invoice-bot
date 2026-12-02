@@ -26,6 +26,13 @@ async def _doubts_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     """Start a review, or take the answer to the doubt on screen (``<choice>_<doubt id>``)."""
     choice, _, number = arg.partition("_")
     review = _review(ctx)
+    if choice == "later":
+        # Stopping is right for any doubt's button; with no review on, an old one only goes home.
+        if review is None:
+            await ctx.open(ids.HOME, msg)
+        else:
+            await _stop(ctx, msg, review)
+        return
     if not choice or review is None:
         await _start(ctx, msg)
         return
@@ -33,9 +40,6 @@ async def _doubts_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     if doubt is None or str(doubt.id) != number:
         # An older doubt's button: show the one that is asked now.
         await _ask(ctx, msg, review, doubt)
-        return
-    if choice == "later":
-        await _stop(ctx, msg, review)
         return
     if choice == "merge":
         review = await _merge(ctx, review, doubt)

@@ -38,8 +38,6 @@ from invoicebot.modules.catalog import api as catalog_api
 
 #: Button ids; each starts with the module's prefix.
 PREFIX = "ad_"
-#: The menu's id: no screen or pick claims it, so a press falls through to the menu.
-MENU_BUTTON = f"{PREFIX}menu"
 PEOPLE_BUTTON = f"{PREFIX}people"
 PERMISSIONS_BUTTON = f"{PREFIX}perms"
 MORE_BUTTON = f"{PREFIX}more"

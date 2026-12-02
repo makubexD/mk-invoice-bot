@@ -11,6 +11,7 @@ from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import allowed, require
 from invoicebot.modules.catalog.screens_suppliers import (
@@ -20,9 +21,9 @@ from invoicebot.modules.catalog.screens_suppliers import (
     email_of,
     question_at,
     supplier_of,
+    tell_current,
 )
 from invoicebot.modules.catalog.view import back, button, clip, show
-from invoicebot.sunat.port import SunatPortError
 
 _NAME_MAX: Final = 40
 _ADDRESS_MAX: Final = 200
@@ -31,10 +32,11 @@ _PHONE: Final = re.compile(r"[0-9]{6,15}")
 # shortcut: only the oldest lines are listed, so the message stays under 1024 characters;
 # page the list if a supplier ever has more.
 _LISTED: Final = 8
-#: With "Sin anexo aún" the establishments leave one of the list's 10 rows, for "Mantener".
-_ANEXO_ROWS: Final = 8
 #: The last row of the role buttons; the others are ``texts_es.CONTACT_ROLES``.
 _OTHER_ROLE: Final = "otro"
+#: What a role button's id carries instead of its shown title, in the order of ``texts_es.CONTACT_ROLES``.
+_ROLE_KEYS: Final = ("sales", "dispatch")
+_ROLES: Final = dict(zip(_ROLE_KEYS, texts_es.CONTACT_ROLES, strict=True))
 
 
 def parse_reach(text: str) -> tuple[str | None, str | None] | None:
@@ -132,8 +134,9 @@ async def _contact_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
 
 
 async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
-    rows = [button(ids.button_id("conrole", role.lower()), role) for role in texts_es.CONTACT_ROLES]
-    rows.append(button(ids.button_id("conrole", _OTHER_ROLE), texts_es.OTHER))
+    draft = stamped(draft)
+    rows = [button(choice_id("conrole", key, draft), role) for key, role in _ROLES.items()]
+    rows.append(button(choice_id("conrole", _OTHER_ROLE, draft), texts_es.OTHER))
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
@@ -143,10 +146,11 @@ async def _picked_role(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
     if asked is None:
         return
     party, draft = asked
-    role = next((role for role in texts_es.CONTACT_ROLES if role.lower() == arg), None)
+    choice = choice_of(arg, draft)
+    role = _ROLES.get(choice) if choice is not None else None
     if role is not None:
-        await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": role})
-    elif arg == _OTHER_ROLE:
+        await _ask_reach(ctx, party, {**draft, "role": role}, "CA-134")
+    elif choice == _OTHER_ROLE:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
     else:
         await _ask_role(ctx, party, draft)
@@ -166,7 +170,13 @@ async def _typed_role(ctx: CatalogContext, msg: InboundMessage, text: str) -> No
     if not 1 <= len(text) <= _NAME_MAX:
         await ask(ctx, "con_role_typed", "CA-133", party, draft)
         return
-    await ask(ctx, "con_reach", "CA-134", party, {**draft, "role": text})
+    await _ask_reach(ctx, party, {**draft, "role": text}, "CA-134")
+
+
+async def _ask_reach(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any], text_id: str) -> None:
+    """Ask for the email and phone, after what an edited contact has now."""
+    await tell_current(ctx, party, draft.get("current"))
+    await ask(ctx, "con_reach", text_id, party, draft)
 
 
 @step("con_reach", "add_contact")
@@ -177,7 +187,7 @@ async def _reach(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     party, draft = asked
     reach = parse_reach(text)
     if reach is None:
-        await ask(ctx, "con_reach", "CA-135", party, draft)
+        await _ask_reach(ctx, party, draft, "CA-135")
         return
     contact = parties.NewContact(draft["name"], draft["role"], *reach)
     if "contact_id" in draft:
@@ -240,7 +250,13 @@ async def _branch_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     if not 1 <= len(text) <= _NAME_MAX:
         await ask(ctx, "br_name", "CA-138", party, draft)
         return
-    await ask(ctx, "br_address", "CA-139", party, {**draft, "name": text})
+    await _ask_address(ctx, party, {**draft, "name": text})
+
+
+async def _ask_address(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
+    """Ask for the address, after what an edited branch has now."""
+    await tell_current(ctx, party, draft.get("current"))
+    await ask(ctx, "br_address", "CA-139", party, draft)
 
 
 @step("br_address", "add_branch")
@@ -250,7 +266,7 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
         return
     party, draft = asked
     if not 1 <= len(text) <= _ADDRESS_MAX:
-        await ask(ctx, "br_address", "CA-139", party, draft)
+        await _ask_address(ctx, party, draft)
         return
     address = None if text.lower() == texts_es.NO_ANSWER else text
     # An edit starts with the branch's services marked; a new one with none.
@@ -258,12 +274,13 @@ async def _branch_address(ctx: CatalogContext, msg: InboundMessage, text: str) -
 
 
 async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     rows = []
     for number, service in enumerate(texts_es.BRANCH_SERVICES):
         marked = service in draft["services"]
         title = texts_es.MARKED.format(name=service) if marked else service
-        rows.append(button(ids.button_id("brsvc", "toggle", number), title))
-    rows.append(button(ids.button_id("brsvc", "done"), texts_es.DONE))
+        rows.append(button(choice_id("brsvc", f"toggle{number}", draft), title))
+    rows.append(button(choice_id("brsvc", "done", draft), texts_es.DONE))
     await ask(ctx, "br_services", "CA-140", party, draft, rows)
 
 
@@ -273,11 +290,12 @@ async def _service_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     if asked is None:
         return
     party, draft = asked
-    if arg == "done":
+    choice = choice_of(arg, draft)
+    if choice == "done":
         await _ask_anexo(ctx, party, draft)
         return
-    action, _, number = arg.partition("_")
-    if action == "toggle" and number.isdecimal() and int(number) < len(texts_es.BRANCH_SERVICES):
+    number = (choice or "").removeprefix("toggle")
+    if number.isdecimal() and int(number) < len(texts_es.BRANCH_SERVICES):
         marked = set(draft["services"]) ^ {texts_es.BRANCH_SERVICES[int(number)]}
         draft = {**draft, "services": [s for s in texts_es.BRANCH_SERVICES if s in marked]}
     await _ask_services(ctx, party, draft)
@@ -290,37 +308,27 @@ async def _typed_on_services(ctx: CatalogContext, msg: InboundMessage, _text: st
 
 async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     """Ask which of the company's own establishments the branch is (R-C9)."""
-    try:
-        company = await ctx.catalog.deps.sunat.lookup_ruc(ctx.catalog.deps.company_ruc, ctx.conn)
-    except SunatPortError:
-        # An edit keeps its anexo: not reading the list says nothing about it.
-        kept = draft.get("anexo")
-        await show(ctx, "CA-142" if kept is None else "CA-218", record=party.short_name)
-        await _save_branch(ctx, party, draft, anexo=kept)
-        return
-    # The code goes into a button id, so one that isn't digits (SUNAT's data) is left out.
-    usable = [e for e in company.establishments if e.codigo.isascii() and e.codigo.isdigit()]
-    offered = usable[:_ANEXO_ROWS]
+    offered = ctx.catalog.settings.company_anexos
     if not offered:
         await _save_branch(ctx, party, draft, anexo=draft.get("anexo"))
         return
-    await _show_anexos(ctx, party, {**draft, "anexos": [[e.codigo, e.direccion] for e in offered]})
+    await _show_anexos(ctx, party, {**draft, "anexos": [[anexo.code, anexo.address] for anexo in offered]})
 
 
 async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
-    # The draft keeps what SUNAT answered, so asking again does not call it again.
+    # The draft keeps the setting's list the buttons were built from.
     lines = [
         texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
-    # An edit marks the branch's anexo, or offers to keep it when SUNAT's rows do not hold it.
+    # An edit marks the branch's anexo, or offers to keep it when the list does not hold it.
     kept = draft.get("anexo")
     rows = [
-        button(ids.button_id("branexo", code), texts_es.MARKED.format(name=line) if code == kept else line)
+        button(choice_id("branexo", code, draft), texts_es.MARKED.format(name=line) if code == kept else line)
         for (code, _), line in zip(draft["anexos"], lines, strict=True)
     ]
     if kept is not None and all(code != kept for code, _ in draft["anexos"]):
-        rows.append(button(ids.button_id("branexo", "keep"), texts_es.KEEP_ANEXO.format(code=kept)))
-    rows.append(button(ids.button_id("branexo", "none"), texts_es.NO_BRANCH_ANEXO))
+        rows.append(button(choice_id("branexo", "keep", draft), texts_es.KEEP_ANEXO.format(code=kept)))
+    rows.append(button(choice_id("branexo", "none", draft), texts_es.NO_BRANCH_ANEXO))
     await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 
@@ -331,12 +339,13 @@ async def _picked_anexo(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     if asked is None:
         return
     party, draft = asked
-    if arg == "none":
+    choice = choice_of(arg, draft)
+    if choice == "none":
         await _save_branch(ctx, party, draft, anexo=None)
-    elif arg == "keep" and draft.get("anexo") is not None:
+    elif choice == "keep" and draft.get("anexo") is not None:
         await _save_branch(ctx, party, draft, anexo=draft["anexo"])
-    elif arg in {code for code, _ in draft["anexos"]}:
-        await _save_branch(ctx, party, draft, anexo=arg)
+    elif choice in {code for code, _ in draft["anexos"]}:
+        await _save_branch(ctx, party, draft, anexo=choice)
     else:
         await _show_anexos(ctx, party, draft)
 

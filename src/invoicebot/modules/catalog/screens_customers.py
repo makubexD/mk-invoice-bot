@@ -6,6 +6,7 @@ customer in the draft; with one, the answer is saved on that customer straight a
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from typing import Any, Final
@@ -13,6 +14,7 @@ from typing import Any, Final
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.store import list_people
 from invoicebot.modules.catalog import ids, parties, texts_es
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.screens_suppliers import email_of
 from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
@@ -23,6 +25,8 @@ _LISTED: Final = 8
 _PEOPLE_ROWS: Final = 8
 _OTHER_COUNTRY: Final = "other"
 _COUNTRY_ARGS: Final = dict(zip(("es", "us"), texts_es.COUNTRIES, strict=True))
+_TOGGLE: Final = re.compile(r"toggle(\d+)x(\d+)")
+_PAGE: Final = re.compile(r"page(\d+)")
 
 
 @dataclass(frozen=True)
@@ -45,13 +49,15 @@ _FIELDS: Final = {
 }
 
 
-def _field_rows(name: str) -> list[Button]:
-    """Return the choices under a question; a typed field has none."""
+def _field_rows(name: str, draft: dict[str, Any]) -> list[Button]:
+    """Return the choices under a question, tied to its draft; a typed field has none."""
     if name == "country":
-        rows = [button(ids.button_id("cuscountry", arg), title) for arg, title in _COUNTRY_ARGS.items()]
-        return [*rows, button(ids.button_id("cuscountry", _OTHER_COUNTRY), texts_es.OTHER)]
+        rows = [button(choice_id("cuscountry", arg, draft), title) for arg, title in _COUNTRY_ARGS.items()]
+        return [*rows, button(choice_id("cuscountry", _OTHER_COUNTRY, draft), texts_es.OTHER)]
     if name == "currency":
-        return [button(ids.button_id("cuscur", code.lower()), code) for code in texts_es.CUSTOMER_CURRENCIES]
+        return [
+            button(choice_id("cuscur", code.lower(), draft), code) for code in texts_es.CUSTOMER_CURRENCIES
+        ]
     return []
 
 
@@ -72,7 +78,13 @@ async def _ask(
 
 async def _ask_field(ctx: CatalogContext, name: str, party_id: int | None, draft: dict[str, Any]) -> None:
     field = _FIELDS[name]
-    await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(name))
+    draft = stamped(draft)
+    if name == "tax" and party_id is not None:
+        # An edit shows the stored number, so "no" is seen to clear it.
+        customer = await _customer(ctx, party_id)
+        if customer is not None and customer.tax_id:
+            await show(ctx, "CA-242", record=customer.short_name, value=clip(customer.tax_id))
+    await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(name, draft))
 
 
 async def _question_at(
@@ -141,9 +153,10 @@ async def _picked_country(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     asked = await _question_at(ctx, msg, "cus_country")
     if asked is None:
         return
-    if arg in _COUNTRY_ARGS:
-        await _answer(ctx, "country", _COUNTRY_ARGS[arg], *asked)
-    elif arg == _OTHER_COUNTRY:
+    choice = choice_of(arg, asked[1])
+    if choice in _COUNTRY_ARGS:
+        await _answer(ctx, "country", _COUNTRY_ARGS[choice], *asked)
+    elif choice == _OTHER_COUNTRY:
         await _ask(ctx, "cus_country_typed", "CA-152", *asked)
     else:
         await _ask_field(ctx, "country", *asked)
@@ -170,8 +183,9 @@ async def _picked_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -
     asked = await _question_at(ctx, msg, "cus_currency")
     if asked is None:
         return
-    if arg.upper() in texts_es.CUSTOMER_CURRENCIES:
-        await _answer(ctx, "currency", arg.upper(), *asked)
+    code = (choice_of(arg, asked[1]) or "").upper()
+    if code in texts_es.CUSTOMER_CURRENCIES:
+        await _answer(ctx, "currency", code, *asked)
     else:
         await _ask_field(ctx, "currency", *asked)
 
@@ -366,17 +380,17 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
         page = 0
     shown = people[page * _PEOPLE_ROWS : (page + 1) * _PEOPLE_ROWS]
     # A press names a row by its place, so the draft keeps who was on it.
-    draft = {**draft, "shown": [person.profile_id for person in shown], "page": page}
+    draft = stamped({**draft, "shown": [person.profile_id for person in shown], "page": page})
     rows = []
     for place, person in enumerate(shown):
         marked = person.profile_id in draft["marked"]
         title = texts_es.MARKED.format(name=person.display_name) if marked else person.display_name
-        rows.append(button(ids.button_id("cusrep", f"toggle{page}", place), title))
+        rows.append(button(choice_id("cusrep", f"toggle{page}x{place}", draft), title))
     if len(people) > _PEOPLE_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _PEOPLE_ROWS >= len(people) else page + 1
-        rows.append(button(ids.button_id("cusrep", "page", following), texts_es.MORE))
-    rows.append(button(ids.button_id("cusrep", "done"), texts_es.DONE))
+        rows.append(button(choice_id("cusrep", f"page{following}", draft), texts_es.MORE))
+    rows.append(button(choice_id("cusrep", "done", draft), texts_es.DONE))
     await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
 
 
@@ -389,16 +403,18 @@ async def _person_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     if party_id is None:
         await ctx.open("customers", msg)
         return
-    if arg == "done":
+    choice = choice_of(arg, draft)
+    if choice == "done":
         await parties.set_reps(ctx.conn, party_id, draft["marked"], actor=ctx.person, now=ctx.now)
         await _saved(ctx, party_id)
         return
-    action, _, number = arg.partition("_")
     page = draft["page"]
-    if action == "page" and number.isdecimal():
-        page = int(number)
-    elif action == f"toggle{page}" and number.isdecimal() and int(number) < len(draft["shown"]):
-        draft = {**draft, "marked": sorted(set(draft["marked"]) ^ {draft["shown"][int(number)]})}
+    paged = _PAGE.fullmatch(choice or "")
+    toggled = _TOGGLE.fullmatch(choice or "")
+    if paged:
+        page = int(paged[1])
+    elif toggled and int(toggled[1]) == page and int(toggled[2]) < len(draft["shown"]):
+        draft = {**draft, "marked": sorted(set(draft["marked"]) ^ {draft["shown"][int(toggled[2])]})}
     await _show_people(ctx, party_id, draft, page=page)
 
 

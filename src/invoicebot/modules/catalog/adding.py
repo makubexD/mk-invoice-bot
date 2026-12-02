@@ -12,7 +12,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.modules.catalog import doubts, products
+from invoicebot.modules.catalog import doubts, parties, products
 from invoicebot.modules.catalog.match import Match, match
 from invoicebot.modules.catalog.normalize import Dictionary, MergeKey, normalize
 from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
@@ -73,6 +73,12 @@ async def create(
 
     A new product takes the matcher's doubts about it. For a name already known the
     request's category, units and factor are not used.
+
+    Raises:
+        ValueError: the name is new and the request's category is not a visible ``catalog``
+            category of a visible group; nothing is written.
+
+    The product screen's ``_save`` checks the category by the same rule before calling this.
     """
     named = NamedAs(request.name, request.source, request.party_id)
     key, found = await find(conn, named, matching, actor=actor, now=now)
@@ -81,6 +87,8 @@ async def create(
         if stored is None:
             raise RuntimeError(f"matched product {found.product_id} is gone")
         return stored, found
+    if request.category_id not in {category.id for category in await parties.categories(conn)}:
+        raise ValueError(f"category {request.category_id} takes no new product")
     new_product = NewProduct(
         name=request.name,
         category_id=request.category_id,

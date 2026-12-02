@@ -12,11 +12,12 @@ from typing import Any, Final
 from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import adding, ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
+from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import money, month, numbered
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.rights import allowed, require
-from invoicebot.modules.catalog.view import back, button, clip, hide_row, show
+from invoicebot.modules.catalog.view import back, button, clip, hide_row, page_number, show
 
 _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
@@ -110,12 +111,13 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
         return
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
+    draft = stamped(draft)
     await ctx.set_focus("prod_category", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
-    rows = [button(ids.button_id("prodcat", record=category.id), category.name) for category in shown]
+    rows = [button(choice_id("prodcat", f"pick{category.id}", draft), category.name) for category in shown]
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(ids.button_id("prodcat", "page", page + 1), texts_es.MORE))
+        rows.append(button(choice_id("prodcat", f"page{page + 1}", draft), texts_es.MORE))
     await show(ctx, "CA-163", rows, record=_heading(draft))
 
 
@@ -125,11 +127,12 @@ async def _category_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     if draft is None or ctx.focus is None:
         await ctx.open("products", msg)
         return
-    action, _, number = arg.rpartition("_")
-    if action == "page" and number.isdecimal():
-        await _ask_category(ctx, draft, page=int(number))
+    choice = choice_of(arg, draft) or ""
+    if choice.startswith("page"):
+        await _ask_category(ctx, draft, page=page_number(choice.removeprefix("page")))
         return
-    chosen = await _category(ctx, int(number) if number.isdecimal() else None)
+    number = choice.removeprefix("pick")
+    chosen = await _category(ctx, int(number) if choice.startswith("pick") and number.isdecimal() else None)
     if chosen is None:
         await _ask_category(ctx, draft, page=ctx.focus.state["page"])
         return
@@ -145,8 +148,9 @@ async def _typed_on_categories(ctx: CatalogContext, msg: InboundMessage, _text: 
 
 
 async def _ask_purchase_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     await ctx.set_focus("prod_buy", focus_state(_SCREEN, draft=draft))
-    rows = [button(ids.button_id("prodbuy", unit.lower()), unit) for unit in texts_es.PURCHASE_UNITS]
+    rows = [button(choice_id("prodbuy", unit.lower(), draft), unit) for unit in texts_es.PURCHASE_UNITS]
     await show(ctx, "CA-164", rows, record=_heading(draft))
 
 
@@ -156,10 +160,11 @@ async def _purchase_press(ctx: CatalogContext, msg: InboundMessage, arg: str) ->
     if draft is None:
         await ctx.open("products", msg)
         return
-    if arg not in texts_es.HOW_MANY:
+    choice = choice_of(arg, draft)
+    if choice is None or choice not in texts_es.HOW_MANY:
         await _ask_purchase_unit(ctx, draft)
         return
-    await _ask_export_unit(ctx, {**draft, "purchase_unit": arg})
+    await _ask_export_unit(ctx, {**draft, "purchase_unit": choice})
 
 
 @step("prod_buy", "add_product")
@@ -168,11 +173,12 @@ async def _typed_on_purchase(ctx: CatalogContext, msg: InboundMessage, _text: st
 
 
 async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     await ctx.set_focus("prod_export", focus_state(_SCREEN, draft=draft))
     rows = [
-        button(ids.button_id("prodexport", "same"), texts_es.SAME_UNIT),
-        button(ids.button_id("prodexport", "master"), texts_es.MASTER_CARTON),
-        button(ids.button_id("prodexport", "other"), texts_es.OTHER),
+        button(choice_id("prodexport", "same", draft), texts_es.SAME_UNIT),
+        button(choice_id("prodexport", "master", draft), texts_es.MASTER_CARTON),
+        button(choice_id("prodexport", "other", draft), texts_es.OTHER),
     ]
     await show(ctx, "CA-165", rows, record=_heading(draft))
 
@@ -180,13 +186,14 @@ async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
 @screen("prodexport", "add_product")
 async def _export_press(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft_at(ctx, "prod_export", "purchase_unit")
+    choice = None if draft is None else choice_of(arg, draft)
     if draft is None:
         await ctx.open("products", msg)
-    elif arg == "same":
+    elif choice == "same":
         await _take_export_unit(ctx, msg, draft, draft["purchase_unit"])
-    elif arg == "master":
+    elif choice == "master":
         await _take_export_unit(ctx, msg, draft, texts_es.MASTER_CARTON.lower())
-    elif arg == "other":
+    elif choice == "other":
         await ctx.set_focus("prod_export_typed", focus_state(_SCREEN, draft=draft))
         await show(ctx, "CA-166", record=_heading(draft))
     else:
@@ -457,10 +464,10 @@ async def _more_matches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     product = await _editable(ctx, _record(ctx))
     text = _searched_for(ctx)
     number = arg.rpartition("_")[2]
-    if product is None or text is None or not number.isdecimal():
+    if product is None or text is None:
         await ctx.open("products", msg)
         return
-    await _show_matches(ctx, product, text, page=int(number))
+    await _show_matches(ctx, product, text, page=page_number(number))
 
 
 async def _show_matches(ctx: CatalogContext, product: products.Product, text: str, *, page: int) -> None:

@@ -8,7 +8,7 @@ from __future__ import annotations
 from typing import Final
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.modules.catalog import parties, row_edit
+from invoicebot.modules.catalog import parties, row_edit, texts_es
 from invoicebot.modules.catalog.handler import CatalogContext, screen, step
 from invoicebot.modules.catalog.screens_contacts import contact_line, show_contacts
 from invoicebot.modules.catalog.screens_suppliers import ask, contact_title
@@ -47,7 +47,10 @@ async def _edit(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     pressed = await row_edit.pressed_row(ctx, msg, _CONTACTS, arg)
     if pressed is not None:
         party, contact = pressed
-        await ask(ctx, "con_name", "CA-131", party, {"contact_id": contact.id})
+        reach = texts_es.PIECES["detail_separator"].join(
+            part for part in (contact.email, contact.phone) if part
+        )
+        await ask(ctx, "con_name", "CA-131", party, {"contact_id": contact.id, "current": reach or None})
 
 
 @screen(_CONTACTS.remove, "hide")
