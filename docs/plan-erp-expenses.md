@@ -852,3 +852,9 @@ Findings of the part 1 review that were left for part 2 (coordinator, 2026-12-01
   folder cannot stop every expense of a month.
 - The book lock is held across every Sheets call: the part 3 adapters must bound each call with a deadline and
   raise `StorageUnavailable` (document it on the `SheetValues` and `Folders` ports).
+- A write Google applied whose reply was lost can be appended twice (`book._mark_landed`, marked `shortcut:`); the
+  part 3 adapters bound each call to keep it rare.
+- Build the reduced supplier view from an allow-list of fields, not by blanking some.
+- Allow-list file extensions and derive `mime` from them; repeat the extension check in `drive.stage_path`.
+- `api._require_change` should answer `ExpensesDenied` for a missing expense too, so ids do not leak.
+- Judge covers by the database clock, not the caller's `now`.
