@@ -9,12 +9,13 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, SenderRole
+from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import AREA_TITLES, K_FILE, Focus, Module, TaskContext
+from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -35,6 +36,8 @@ class KernelServices:
     address_taken: Callable[[str, str], bool]
     timezone: str
     menu_slot: MenuSlot
+    #: D4: capture's ``handle_inbound``, so "Es una factura" hands a file to it; None when not wired.
+    capture: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]] | None = None
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -105,6 +108,14 @@ class KernelContext:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         await queue_message(self.conn, to, self._headed(text_id, record, values), rule_id=text_id)
+
+    async def capture_button(self, msg: InboundMessage) -> Button | None:
+        """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
+        if not msg.attachments or self.focus is None or self.services.db_senders.is_db(self.person):
+            return None
+        pending = {"channel": msg.channel, "external_id": msg.external_id}
+        await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
+        return Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE)
 
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""

@@ -64,7 +64,7 @@ Out of scope:
 | R-G23 | Rights: whoever holds `gastos` creates expenses, payments, documents and vendors (`catalog.api.create_vendor` grants this right for kind `vendor` only, E-D046). The admin sees and changes every expense; anyone else sees the expenses they created and those of a person they cover for `gastos` (R-K20: a cover grants only the areas it names, so a cover of another area shows none). "Anular" and "Cambiar categoría" are for the creator and the admin. |
 | R-G24 | `expenses.api`, only what 4a's own screens also use: `create_expense`, `add_payment`, `file_document`, `get_expense`, `open_expenses`. Each takes the caller's areas for R-G23. E8 calls `create_expense` and `add_payment` when Compras registers a supplier payment (round 13). |
 | R-G25 | Every change writes an audit row (R-K13): the expense number, the action and the fields changed. Book row rewrites carry the old and new concept. |
-| R-G26 | The file question (R-K9, reserved by MVP 0): during a module focus, a file sent at a step that asked for one is taken without a question. A file at any other step: a capture person gets K-008 with "Adjuntar aquí" and "Es una factura" (the file then goes to capture exactly as an unclaimed message and the focus stays open); a database person gets K-009 with "Adjuntar" and "Descartar". At a step with no record (GA-001, the search step) there is nothing to attach to: the question is K-008 with only "Es una factura" and "Descartar". This replaces R-K8's E1a rule (a file ends the focus) for modules that declare file steps. |
+| R-G26 | The file question (R-K9, reserved by MVP 0): during a module focus, a file sent at a step that asked for one is taken without a question. A file at any other step: a capture person gets K-010 with "Adjuntar aquí" and "Es una factura" (the file then goes to capture exactly as an unclaimed message and the focus stays open); a database person gets K-011 with "Adjuntar" and "Descartar". At a step with no record (GA-001, the search step) there is nothing to attach to: the question is K-010 with only "Es una factura" and "Descartar". This replaces R-K8's E1a rule (a file ends the focus) for modules that declare file steps. |
 | R-G27 | Config in `config/erp.yaml`, section `expenses`: `facturas_folder_id`, `book` (spreadsheet id, tab, first data row 7), `accountants_copy` (spreadsheet id, tab), `mailbox_account`, `account` (the Google account whose Drive and Sheets the bot uses, E-D049), `daily_at`, `month_check_day`, `copy_delay_minutes`; E4c adds `generated_book` (spreadsheet id of "Libro de bancos", R-G37). `scripts/check_erp_config.py` validates it. |
 | R-G28 | Channel parity (R-K16): every flow above runs in tests on Telegram and WhatsApp payloads; titles at most 20 characters, lists at most 10 rows. A daily message to a WhatsApp person outside the 24-hour window fails like any message without a template (R-K25); the expense is unchanged. |
 
@@ -116,8 +116,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 
 | Id | Text |
 | --- | --- |
-| K-008 | Estás en {area}. ¿Qué hago con {file}? |
-| K-009 | ¿Adjunto {file} a {record}? |
+| K-010 | Estás en {area}. ¿Qué hago con {file}? |
+| K-011 | ¿Adjunto {file} a {record}? |
 | GA-001 | ¿Qué hacemos? |
 | GA-002 | Envíame la constancia de pago (foto o PDF). Si aún no pagas, escribe el nombre del proveedor. |
 | GA-003 | Transferencia de {amount} a {payee}. ¿Qué es? |
@@ -228,3 +228,4 @@ cut to 20 characters.
 | E-D048 | Finding and naming a vendor (R-G3, R-G5) widens the existing `catalog.api.search` and `catalog.api.get_supplier` to parties of kind `vendor`, instead of a third new function; with E-D046 that is the whole 4a change to R-C20. A holder of only `gastos` gets the reduced view of a supplier: no bank account, e-mails, quote e-mail, terms, address or tax id (least privilege, coordinator decision 2026-12-01). |
 | E-D049 | R-G8 and R-G19 read and file into month and expense folders the owner made by hand, which the `drive.file` scope cannot see, so the bot's Google account (R-G27 `account`) needs the full `drive` scope. The owner grants it once, by hand, when E4a's last part ships; until then the bot reports such folders instead of filing into them. |
 | E-D050 | Retries of book writes (R-G9) and the delayed accountants' copy (R-G18) need a job that runs every few minutes; the kernel has only daily tasks (R-C21), so E4a adds a periodic module task to the kernel, its first caller. |
+| E-D062 | The file question (R-G26) uses K-010 and K-011, since K-008 and K-009 are MVP 0's. A database person at a step with no record gets K-010 with only "Descartar", because capture is not theirs (R-K21). "Descartar", and a press with nothing pending, send nothing. "Es una factura" hands capture a copy of the stored original whose `external_id` is the original's plus `#k`, so a second press is a duplicate and does nothing. |

@@ -8,7 +8,14 @@ from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.context import KernelContext, heading
-from invoicebot.kernel.registry import K_FILE, FileSteps, Focus
+from invoicebot.kernel.registry import (
+    K_FILE,
+    PRESS_ATTACH,
+    PRESS_CAPTURE,
+    PRESS_DROP,
+    FileSteps,
+    Focus,
+)
 from invoicebot.kernel.texts_es import (
     BUTTON_ATTACH,
     BUTTON_ATTACH_HERE,
@@ -19,12 +26,7 @@ from invoicebot.kernel.texts_es import (
 )
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
-PRESS_PREFIX = "k_fq_"
-PRESS_ATTACH = "k_fq_att"
-PRESS_CAPTURE = "k_fq_cap"
-PRESS_DROP = "k_fq_drop"
-#: The presses the kernel answers itself; "Es una factura" still goes to capture.
-KERNEL_PRESSES = frozenset({PRESS_ATTACH, PRESS_DROP})
+KERNEL_PRESSES = frozenset({PRESS_ATTACH, PRESS_CAPTURE, PRESS_DROP})
 
 _QUESTION = "K-010"
 _QUESTION_WITH_RECORD = "K-011"

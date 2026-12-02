@@ -20,11 +20,15 @@ from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices
-from invoicebot.kernel.file_question import KERNEL_PRESSES, PRESS_PREFIX
+from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     BUSINESS_AREAS,
+    PRESS_ATTACH,
+    PRESS_CAPTURE,
+    PRESS_PREFIX,
+    FileSteps,
     Focus,
     Module,
     Registry,
@@ -311,11 +315,25 @@ class FrontDoor:
         if claim.reason == "file_question":
             await file_question.ask(ctx, msg, files)
             return
+        await self._answer_file_question(ctx, msg, files)
+
+    async def _answer_file_question(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None:
+        """Attach the pending file at the module's attach step, hand it to capture, or forget it (D3, D4)."""
+        press = msg.button_id
+        if press == PRESS_CAPTURE and ctx.services.db_senders.is_db(ctx.person):
+            return  # a database person is never offered "Es una factura"
         pending = await file_question.take_pending(ctx)
-        if pending is not None and msg.button_id == file_question.PRESS_ATTACH and ctx.focus is not None:
+        if pending is None:
+            return
+        if press == PRESS_ATTACH and ctx.focus is not None:
             await ctx.set_focus(files.attach_step, ctx.focus.state)
             if await _handle_safely(ctx, pending) and ctx.focus is not None:
                 await ctx.set_focus(ctx.focus.step, ctx.focus.state)
+        elif press == PRESS_CAPTURE and ctx.services.capture is not None:
+            # D4: the copy is a new message for capture, so a redelivery of the press adds nothing.
+            await ctx.services.capture(
+                ctx.conn, pending.model_copy(update={"external_id": f"{pending.external_id}#k"})
+            )
 
     async def _context(
         self, conn: AsyncConnection[Any], msg: InboundMessage, module: Module

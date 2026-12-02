@@ -47,6 +47,11 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
+#: R-G26: the ids of the file question's answer buttons.
+PRESS_PREFIX = "k_fq_"
+PRESS_ATTACH = "k_fq_att"
+PRESS_CAPTURE = "k_fq_cap"
+PRESS_DROP = "k_fq_drop"
 _TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 
@@ -93,6 +98,9 @@ class ModuleContext(Protocol):
         self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
     ) -> None:
         """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+
+    async def capture_button(self, msg: InboundMessage) -> Button | None:
+        """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
 
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""

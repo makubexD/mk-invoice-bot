@@ -813,3 +813,34 @@ async def test_a_module_cannot_drop_the_pending_file_with_set_focus(
 
     assert focus is not None
     assert focus.state == {"k_file": pending}
+
+
+async def test_a_database_person_gets_no_capture_button(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D4 capture_button is None for a database person, whose file never goes to capture."""
+    buttons: list[Button | None] = []
+
+    async def handler(ctx: ModuleContext, msg: InboundMessage) -> None:
+        buttons.append(await ctx.capture_button(msg))
+
+    module = Module(
+        "toy",
+        "gastos",
+        "Toy",
+        (MenuEntry("toy", "Toy"),),
+        "tx_",
+        handler,
+        Catalog("TX-", {}),
+        files=FileSteps(frozenset({"archivo"}), _file_record, "archivo"),
+    )
+    registry = Registry.build([module], frozenset({"pendientes"}))
+    senders = DbSenders()
+    senders.add(store.DbPerson(PERSON, "Ana", 1, None))
+    door = FrontDoor(registry, timedelta(minutes=120), merge(registry.catalogs()), _services(senders))
+    async with db_pool.connection() as conn:
+        await _grant_gastos(conn)
+        await _open_focus(conn, "archivo")
+        assert await door(conn, _file_msg("photo"))
+
+    assert buttons == [None]
