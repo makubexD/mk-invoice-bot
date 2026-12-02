@@ -12,10 +12,17 @@ import re
 from dataclasses import dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Literal, NamedTuple, Protocol
+from typing import Any, Literal, NamedTuple, Protocol
 from urllib.parse import urlparse
 
-from pydantic import BaseModel, ConfigDict, Field, field_validator
+from pydantic import (
+    BaseModel,
+    ConfigDict,
+    Field,
+    SerializerFunctionWrapHandler,
+    field_validator,
+    model_serializer,
+)
 
 from invoicebot.config.models import MediaLimits
 
@@ -29,6 +36,8 @@ INBOUND_TEXT_MAX_CHARS = 4096
 #: The longest URL, the longest button title and the https port a link may carry (D194).
 LINK_URL_MAX = 2048
 LINK_TITLE_MAX = 64
+#: R-G3: the longest list row description WhatsApp accepts.
+BUTTON_DESCRIPTION_MAX = 72
 HTTPS_PORT = 443
 #: A document's MIME type: a type and a subtype of plain token characters (D194).
 _MIME = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)
@@ -68,12 +77,21 @@ class InboundMessage(BaseModel):
 
 
 class Button(BaseModel):
-    """A reply button or list row: the id the channel echoes back and its label."""
+    """A reply button or list row: the id the channel echoes back, its label and a description (R-G3)."""
 
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     id: str
     title: str
+    description: str | None = Field(default=None, max_length=BUTTON_DESCRIPTION_MAX)
+
+    @model_serializer(mode="wrap")
+    def _drop_empty_description(self, handler: SerializerFunctionWrapHandler) -> dict[str, Any]:
+        """Leave out a ``None`` description so stored payloads and golden files stay unchanged (R-K16)."""
+        data: dict[str, Any] = handler(self)
+        if data.get("description") is None:
+            data.pop("description", None)
+        return data
 
 
 class ButtonPress(NamedTuple):
