@@ -53,7 +53,7 @@ async def filed_months(conn: Conn, codes: list[str]) -> dict[str, set[tuple[int,
 async def get_statement(conn: Conn, code: str, year: int, month: int) -> StatementRow | None:
     """The statement filed for ``code`` in that month, or ``None``."""
     cur = await conn.execute(
-        f"SELECT {_COLUMNS} FROM bank_statements WHERE account_code = %s AND year = %s AND month = %s",  # noqa: S608 - fixed column list
+        f"SELECT {_COLUMNS} FROM bank_statements WHERE account_code = %s AND year = %s AND month = %s",  # noqa: S608  # nosec B608  # fixed column list
         (code, year, month),
     )
     found = await cur.fetchone()
@@ -63,7 +63,7 @@ async def get_statement(conn: Conn, code: str, year: int, month: int) -> Stateme
 async def statements_of_month(conn: Conn, year: int, month: int) -> dict[str, StatementRow]:
     """Every statement filed for one month, by account code."""
     cur = await conn.execute(
-        f"SELECT {_COLUMNS} FROM bank_statements WHERE year = %s AND month = %s",  # noqa: S608 - fixed column list
+        f"SELECT {_COLUMNS} FROM bank_statements WHERE year = %s AND month = %s",  # noqa: S608  # nosec B608  # fixed column list
         (year, month),
     )
     return {row.account_code: row for row in map(_row, await cur.fetchall())}
@@ -94,7 +94,7 @@ async def record_statement(  # noqa: PLR0913 - one argument per column of the ro
         VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, now())
         ON CONFLICT (account_code, year, month) DO NOTHING
         RETURNING {_COLUMNS}
-        """,  # noqa: S608 - fixed column list
+        """,  # noqa: S608  # nosec B608  # fixed column list
         (account_code, year, month, file_id, file_name, total_in, total_out, closing_balance, filed_by),
     )
     inserted = await cur.fetchone()

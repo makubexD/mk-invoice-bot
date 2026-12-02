@@ -24,7 +24,7 @@ DEFAULT_MAX_PAGES = 50
 TEXT_ALLOWANCE_BYTES = 1024 * 1024
 #: The helper's answer carries base64, which is 4 characters for every 3 bytes.
 BASE64_RATIO = (4, 3)
-SECRET_ADAPTER = "bank"  # noqa: S105 - an adapter name, not a secret
+SECRET_ADAPTER = "bank"  # noqa: S105  # nosec B105  # an adapter name, not a secret
 HELPER_MODULE = "invoicebot.pdfunlock"
 
 
