@@ -1,0 +1,191 @@
+"""The invoice XMLs of a Gmail search for the catalog's first load (R-C23, E-D067)."""
+
+from __future__ import annotations
+
+import base64
+import io
+import json
+import zipfile
+from collections.abc import Callable
+
+import httpx
+import pytest
+
+from invoicebot.catalog_load.mailbox import mail_files
+from invoicebot.modules.catalog.load import LoadFile
+from invoicebot.sinks.google_api import GoogleError
+
+NAMESPACES = (
+    'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
+    'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
+    'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"'
+)
+INVOICE = (
+    f'<?xml version="1.0" encoding="UTF-8"?>\n<Invoice {NAMESPACES}>'
+    "<cbc:IssueDate>2026-01-05</cbc:IssueDate><cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>"
+    "<cac:AccountingSupplierParty><cac:Party>"
+    '<cac:PartyIdentification><cbc:ID schemeID="6">20000000001</cbc:ID></cac:PartyIdentification>'
+    "<cac:PartyLegalEntity>"
+    "<cbc:RegistrationName>Proveedor Demo SAC</cbc:RegistrationName>"
+    "</cac:PartyLegalEntity>"
+    "</cac:Party></cac:AccountingSupplierParty>"
+    '<cac:InvoiceLine><cbc:InvoicedQuantity unitCode="NIU">3</cbc:InvoicedQuantity>'
+    "<cac:Item><cbc:Description>Aceite Demo</cbc:Description></cac:Item>"
+    '<cac:Price><cbc:PriceAmount currencyID="PEN">10.50</cbc:PriceAmount></cac:Price></cac:InvoiceLine>'
+    "</Invoice>"
+).encode()
+CREDIT_NOTE = INVOICE.replace(b"Invoice", b"CreditNote")
+PRIVATE_SEARCH = "from:secreto@example.com"
+ACCOUNT = "cuenta-demo"
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "tok-demo"
+
+
+def _zip(**members: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _attachment_id(name: str) -> str:
+    return "att" + "".join(ch for ch in name if ch.isalnum())
+
+
+def _b64(data: bytes) -> str:
+    return base64.urlsafe_b64encode(data).decode().rstrip("=")
+
+
+class _Gmail:
+    """A scripted Gmail: pages of message ids, each message with named attachments."""
+
+    def __init__(self, pages: list[list[str]], files: dict[str, dict[str, bytes]]) -> None:
+        self.pages = pages
+        self.files = files
+        self.requests: list[httpx.Request] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = request.url.path.removeprefix("/gmail/v1/users/me/messages")
+        if path == "":
+            token = request.url.params.get("pageToken")
+            index = 0 if token is None else int(token)
+            body: dict[str, object] = {"messages": [{"id": m} for m in self.pages[index]]}
+            if index + 1 < len(self.pages):
+                body["nextPageToken"] = str(index + 1)
+            return httpx.Response(200, json=body)
+        parts = path.strip("/").split("/")
+        if len(parts) == 1:
+            attachments = self.files[parts[0]]
+            payload = {
+                "parts": [
+                    {"filename": name, "body": {"attachmentId": _attachment_id(name), "size": len(data)}}
+                    for name, data in attachments.items()
+                ]
+            }
+            return httpx.Response(200, json={"payload": payload})
+        message, attachment_id = parts[0], parts[2]
+        data = next(d for n, d in self.files[message].items() if _attachment_id(n) == attachment_id)
+        return httpx.Response(200, json={"data": _b64(data)})
+
+
+async def _collect(
+    handler: Callable[[httpx.Request], httpx.Response], limit: int = 10, query: str = PRIVATE_SEARCH
+) -> list[LoadFile]:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handler)) as http:
+        return [f async for f in mail_files(http, _Tokens(), 5.0, ACCOUNT, query, limit)]
+
+
+@pytest.mark.asyncio
+async def test_two_pages_cut_at_limit_read_that_many_messages() -> None:
+    """R-C23: two pages cut at limit 3 read three messages and no more."""
+    gmail = _Gmail(
+        [["m1", "m2"], ["m3", "m4"]],
+        {m: {"f.xml": INVOICE} for m in ("m1", "m2", "m3", "m4")},
+    )
+
+    files = await _collect(gmail.handle, limit=3)
+
+    assert [f.file_ref for f in files] == ["m1/f.xml", "m2/f.xml", "m3/f.xml"]
+    assert not any("m4" in request.url.path for request in gmail.requests)
+
+
+@pytest.mark.asyncio
+async def test_xml_attachment_gives_rows_from_the_mail_source() -> None:
+    """R-C23, E-D067: an XML attachment is read as an invoice from source correo."""
+    gmail = _Gmail([["m1"]], {"m1": {"factura.xml": INVOICE}})
+
+    (loaded,) = await _collect(gmail.handle)
+
+    assert (loaded.source, loaded.file_ref, loaded.file_name) == ("correo", "m1/factura.xml", "factura.xml")
+    assert loaded.problem is None
+    assert [row.description for row in loaded.rows] == ["Aceite Demo"]
+
+
+@pytest.mark.asyncio
+async def test_zip_holding_an_xml_gives_rows() -> None:
+    """R-C23: the .xml member of a zip attachment is read as an invoice."""
+    gmail = _Gmail([["m1"]], {"m1": {"lote.zip": _zip(**{"a.xml": INVOICE, "leeme.txt": b"x"})}})
+
+    (loaded,) = await _collect(gmail.handle)
+
+    assert (loaded.file_ref, loaded.file_name) == ("m1/lote.zip/a.xml", "lote.zip")
+    assert len(loaded.rows) == 1
+
+
+@pytest.mark.asyncio
+async def test_pdf_only_message_gives_no_file() -> None:
+    """R-C23: a message with only a PDF yields nothing."""
+    gmail = _Gmail([["m1"]], {"m1": {"factura.pdf": b"%PDF-1.4"}})
+
+    assert await _collect(gmail.handle) == []
+
+
+@pytest.mark.asyncio
+async def test_bad_xml_gives_one_file_with_a_problem() -> None:
+    """E-D073: an unreadable XML is one LoadFile whose problem is the error's class name."""
+    gmail = _Gmail([["m1"]], {"m1": {"roto.xml": b"<Invoice"}})
+
+    (loaded,) = await _collect(gmail.handle)
+
+    assert loaded.rows == ()
+    assert loaded.problem == "XmlRejected"
+
+
+@pytest.mark.asyncio
+async def test_credit_note_is_ignored_not_a_problem() -> None:
+    """E-D073: an XML that is not an Invoice is ignored, not reported as unreadable."""
+    gmail = _Gmail([["m1"]], {"m1": {"nota.xml": CREDIT_NOTE}})
+
+    (loaded,) = await _collect(gmail.handle)
+
+    assert loaded.problem is None
+    assert loaded.ignored is not None
+
+
+@pytest.mark.asyncio
+async def test_bad_zip_gives_one_file_with_a_problem() -> None:
+    """E-D073: a zip attachment that is not a zip is one LoadFile with a problem."""
+    gmail = _Gmail([["m1"]], {"m1": {"roto.zip": b"not a zip"}})
+
+    (loaded,) = await _collect(gmail.handle)
+
+    assert loaded.rows == ()
+    assert loaded.problem is not None
+
+
+@pytest.mark.asyncio
+async def test_forbidden_list_raises_with_the_status_only() -> None:
+    """R-9.16: a 403 raises GoogleError whose message holds the status, not the query."""
+
+    def forbidden(_request: httpx.Request) -> httpx.Response:
+        return httpx.Response(403, content=json.dumps({"error": {"message": PRIVATE_SEARCH}}))
+
+    with pytest.raises(GoogleError, match="status 403") as caught:
+        await _collect(forbidden)
+
+    assert PRIVATE_SEARCH not in str(caught.value)
