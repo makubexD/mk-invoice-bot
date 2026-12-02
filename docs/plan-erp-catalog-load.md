@@ -161,7 +161,7 @@ Files: `specs/erp/mvp2a/spec.md`, `docs/plan-erp-catalog-load.md`.
    - E-D073: credit and debit notes, CDRs and other non-invoice XMLs, and free-text notes are ignored and counted
      apart; `{skipped}` in CA-030 counts only files that could not be read.
    - One row per source Step 1 found unusable, with the reason.
-2. R-C23 gains "(decisions E-D062–E-D073)" at its end.
+2. R-C23 gains "(decisions E-D062–E-D074)" at its end.
 3. Cases: every new id is unique across `specs/`; R-C23 links them; no real data in the rows.
 
 Test: `uv run pytest -q tests/unit/test_docs.py tests/unit/test_catalog_texts.py`
