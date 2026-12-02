@@ -16,10 +16,12 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import module_daily_tasks
+from invoicebot.kernel.files import FileReader, Media
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.ops.daily import DailyTask
@@ -33,10 +35,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
-    """What a module needs from outside the ERP config to be built: the SUNAT port and company RUC."""
+    """What a module needs from outside the ERP config to be built: the SUNAT port, RUC and file seams."""
 
     sunat: SunatPort
     company_ruc: str
+    folders: Folders | None = None
+    sheets: SheetValues | None = None
+    reader: FileReader | None = None
+    media: Media | None = None
+    data_dir: Path | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires

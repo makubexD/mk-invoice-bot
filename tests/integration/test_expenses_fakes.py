@@ -5,8 +5,10 @@ from __future__ import annotations
 from decimal import Decimal
 
 import pytest
-from expenses_fakes import FakeFolders, FakeSheet
+from expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
 
+from invoicebot.channels.base import Attachment
+from invoicebot.kernel.files import FileText, MediaFile, MediaUnavailable
 from invoicebot.kernel.storage import StorageUnavailable
 
 SHEET = "ss1"
@@ -88,3 +90,21 @@ async def test_after_write_runs_once_per_write_after_the_grid_changed() -> None:
     await sheet.write(SHEET, TAB, 3, "A", ["second"])
 
     assert seen == ["first", "second"]
+
+
+async def test_fake_media_fails_then_recovers_and_fake_reader_maps_text() -> None:
+    """R-G2: FakeMedia.fail() makes one read fail, the next succeeds; FakeReader returns the mapped text."""
+    media = FakeMedia()
+    media.put("m1", b"abc", "application/pdf", "f.pdf")
+    media.fail()
+    attachment = Attachment(kind="pdf", media_ref="m1", mime="application/pdf", size=3)
+
+    with pytest.raises(MediaUnavailable):
+        await media.read("telegram", attachment)
+    file = await media.read("telegram", attachment)
+    reader = FakeReader({b"abc": FileText("hola")})
+
+    assert (await reader.read(file)).text == "hola"
+    assert (await reader.read(MediaFile(b"zzz", "x/y", "z"))).text == ""
+    assert media.reads == ["m1", "m1"]
+    assert reader.calls == 2
