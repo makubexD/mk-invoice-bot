@@ -22,7 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot import padron
 from invoicebot.padron import ImportResult, PadronShrankError, import_padron
 from invoicebot.store import kv
-from invoicebot.store.padron import RUC_LOADED_KEY, PadronRow, entry, lookup
+from invoicebot.store.padron import ADDRESS_COLUMNS, RUC_LOADED_KEY, PadronRow, entry, lookup
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -342,3 +342,84 @@ async def test_import_keeps_child_rss_flat(
     assert child.returncode == 0, stderr.decode()
     peak_kb = int(stdout)
     assert peak_kb < _MAX_CHILD_RSS_KB, f"child peak RSS {peak_kb} KB >= {_MAX_CHILD_RSS_KB} KB"
+
+
+async def test_import_repairs_a_padron_without_the_address_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+) -> None:
+    """R-S16: a padrón an older image swapped in without address columns is rebuilt by the next import."""
+    async with db_pool.connection() as conn:
+        drops = ", ".join(f"DROP COLUMN {column}" for column in ADDRESS_COLUMNS)
+        await conn.execute(f"ALTER TABLE padron {drops}")
+    zip_path = _write_zip(
+        tmp_path / "padron.zip",
+        [f"{OLD_RUC}|EMPRESA|ACTIVO|HABIDO|150101|AV.|EJEMPLO|-|-|120|-|-|-|-|-|"],
+    )
+    try:
+        await _import(zip_path, db_pool)
+        async with db_pool.connection() as conn:
+            found = await entry(conn, OLD_RUC)
+    finally:
+        # later tests share the table: put the columns back whatever happened
+        adds = ", ".join(
+            f"ADD COLUMN IF NOT EXISTS {column} text NOT NULL DEFAULT ''" for column in ADDRESS_COLUMNS
+        )
+        async with db_pool.connection() as conn:
+            await conn.execute(f"ALTER TABLE padron {adds}")
+
+    assert found is not None
+    assert found.address.ubigeo == "150101"
+
+
+@pytest.fixture
+def quick_swap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten the swap's lock wait and pause, so a locked table fails in a fraction of a second."""
+    monkeypatch.setattr(padron, "SWAP_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(padron, "SWAP_PAUSE_S", 0.01)
+
+
+async def test_swap_gives_up_while_a_reader_holds_padron_and_keeps_the_old_table(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, quick_swap: None
+) -> None:
+    """R-S16: a transaction holding a read of padron makes the swap give up; the old rows stay."""
+    await _import(_write_zip(tmp_path / "old.zip", [f"{OLD_RUC}|EMPRESA VIEJA|ACTIVO|HABIDO"]), db_pool)
+    new_zip = _write_zip(tmp_path / "new.zip", [f"{NEW_RUC}|EMPRESA NUEVA|ACTIVO|HABIDO"])
+    async with _autocommit(db_pool) as writer:
+        await padron.load_staging(writer, new_zip)
+        async with db_pool.connection() as reader:
+            await reader.execute("SELECT count(*) FROM padron")  # ACCESS SHARE until the transaction ends
+
+            with pytest.raises(padron.PadronSwapBusy):
+                await padron.swap_staging(writer)
+
+            assert await lookup(reader, OLD_RUC) is not None
+            await reader.rollback()
+        # the give-up dropped the staging table; once the reader has let go, a fresh load swaps in
+        await padron.load_staging(writer, new_zip)
+        await padron.swap_staging(writer)
+    async with db_pool.connection() as conn:
+        assert await lookup(conn, NEW_RUC) is not None
+        assert await lookup(conn, OLD_RUC) is None
+
+
+async def test_swap_succeeds_when_the_reader_commits_during_the_retries(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S16: a reader that lets go between two tries does not fail the swap."""
+    monkeypatch.setattr(padron, "SWAP_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(padron, "SWAP_PAUSE_S", 0.3)
+    new_zip = _write_zip(tmp_path / "new.zip", [f"{NEW_RUC}|EMPRESA NUEVA|ACTIVO|HABIDO"])
+    async with _autocommit(db_pool) as writer, db_pool.connection() as reader:
+        await padron.load_staging(writer, new_zip)
+        await reader.execute("SELECT count(*) FROM padron")
+
+        async def release() -> None:
+            await asyncio.sleep(0.15)
+            await reader.rollback()
+
+        release_task = asyncio.create_task(release())
+        await padron.swap_staging(writer)
+        await release_task
+    async with db_pool.connection() as conn:
+        assert await lookup(conn, NEW_RUC) is not None

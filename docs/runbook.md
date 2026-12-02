@@ -201,6 +201,9 @@ The import keeps the RUC file's address columns and records its load time; `--do
 first deploy with the SUNAT adapter, run `--download` once: until a RUC file is loaded with its load time, every RUC
 lookup answers "SUNAT no responde" and new suppliers are saved unverified.
 
+Do not deploy during a padrón refresh: an old image's swap after the migration leaves `padron` without its address
+columns until the next refresh.
+
 **Before the first refresh with address columns, check the host's free disk** (`df -h` on the Postgres volume). The
 RUC file is 1.6 GB unzipped, the table grows by its address columns, and the refresh builds a full staging copy
 before the swap, so leave at least twice the current `padron` table size free:
@@ -565,12 +568,17 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   retries the next day. For a RUC that SUNAT doesn't know, the log says `SUNAT does not know party ids`.
 - **Matcher settings (E-D025)** are under `modules.catalog` in `erp.yaml`: `alias_threshold` (0.9),
   `doubt_threshold` (0.7), `word_threshold` (0.9: two words at least this close, as a character ratio from 0 to 1,
-  count as the same word) and `dictionary`. `dictionary: null` uses the built-in
+  count as the same word), `dictionary` and `company_anexos`. `dictionary: null` uses the built-in
   `src/invoicebot/modules/catalog/dictionary.yaml`. For your own copy, put it beside `erp.yaml` and give the path
   the app sees, `/app/runtime-config/<file>`. That path exists only in the container, so check with
   `podman exec "$APP" python scripts/check_erp_config.py /app/runtime-config/erp.yaml`. Restart after a change: the
   file is read at startup. The next match applies it to old aliases too, because it rebuilds each key from the
   stored text.
+- **`company_anexos` (R-C9)** lists the company's own anexos: each entry has a 4-digit `code` and an `address` of 1 to
+  120 characters, at most 8 entries and no repeated code. Take the real values from the company's Ficha RUC (SUNAT
+  SOL) and put them only in the live `erp.yaml`. An empty or missing list means branches are saved without an anexo.
+  `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then restart. A
+  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns the catalog off.
 - **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
   because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
   runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in

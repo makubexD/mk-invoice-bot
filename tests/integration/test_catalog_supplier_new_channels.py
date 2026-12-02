@@ -76,9 +76,9 @@ async def _start(chat: CatalogChat, text: str) -> Replies:
 
 async def _mark_and_finish(chat: CatalogChat, categories: Replies, category_id: int) -> Replies:
     assert [sent.rule_id for sent in categories] == ["CA-113"]
-    toggled = await chat.press(f"cat_supcat_toggle_{category_id}")
+    toggled = await chat.choose(f"cat_supcat_toggle{category_id}")
     assert toggled[0].buttons[0].title == "✓ Embalaje"
-    return await chat.press("cat_supcat_done")
+    return await chat.choose("cat_supcat_done")
 
 
 def _rules(replies: Replies) -> list[str | None]:
@@ -101,9 +101,9 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
     # Close to the real clock: the focus times out on the gap between two messages.
     when = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
     await chat.press("cat_supname_20000000001")
-    await chat.press(f"cat_supcat_toggle_{category}")
+    await chat.choose(f"cat_supcat_toggle{category}")
     chat.at(when)
-    saved = await chat.press("cat_supcat_done")
+    saved = await chat.choose("cat_supcat_done")
 
     assert _rules(saved) == ["CA-011"]
     assert saved[0].text == (
@@ -255,7 +255,7 @@ async def test_flagged_supplier_kept_is_marked(chat: CatalogChat, db_pool: Pool)
 
     assert _rules(warned) == ["CA-008"]
     assert [b.title for b in warned[0].buttons] == ["Guardar igual", "No guardar"]
-    facts = await chat.press("cat_supkeep")
+    facts = await chat.choose("cat_supkeep")
     assert _rules(facts) == ["CA-010"]
     saved = await _mark_and_finish(chat, await chat.press("cat_supname_20000000044"), category)
     assert _rules(saved) == ["CA-011", "CA-116"]
@@ -267,7 +267,7 @@ async def test_flagged_supplier_dropped_is_not_saved(chat: CatalogChat, db_pool:
     """R-C7: "No guardar" saves nothing and goes back to the suppliers."""
     await _start(chat, "20000000044")
 
-    replies = await chat.press("cat_supdrop")
+    replies = await chat.choose("cat_supdrop")
 
     assert _rules(replies) == ["CA-111", "CA-105"]
     assert await _stored(db_pool, "20000000044") is None
@@ -315,7 +315,7 @@ async def test_finishing_without_a_category_asks_for_one(chat: CatalogChat, db_p
     await _start(chat, "20000000001")
     await chat.press("cat_supname_20000000001")
 
-    replies = await chat.press("cat_supcat_done")
+    replies = await chat.choose("cat_supcat_done")
 
     assert _rules(replies) == ["CA-114"]
     assert [b.title for b in replies[0].buttons] == ["Embalaje", "Listo"]
@@ -369,3 +369,102 @@ async def test_an_old_suggestion_names_no_other_company(
     replies = await chat.press("cat_supname_20000000001")
 
     assert "CA-113" not in _rules(replies)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_warning_answer_shows_the_current_warning(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C7: "Guardar igual" and "No guardar" of an earlier warning save and drop nothing."""
+    await _category(db_pool)
+    [first] = await _start(chat, "20000000044")
+    old_keep, old_drop = first.buttons[0].id, first.buttons[1].id
+    [second] = await _start(chat, "20000000044")
+
+    [after_keep] = await chat.press(old_keep)
+    [after_drop] = await chat.press(old_drop)
+
+    assert (after_keep.rule_id, after_drop.rule_id) == ("CA-008", "CA-008")
+    assert after_keep.text == second.text
+    assert await _stored(db_pool, "20000000044") is None
+    assert _rules(await chat.choose("cat_supkeep")) == ["CA-010"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_category_picker_changes_and_saves_nothing(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-C22, R-C8: a toggle and "Listo" of an earlier supplier's picker leave the current picker as it is."""
+    category = await _category(db_pool)
+    await _start(chat, "20000000001")
+    [first] = await chat.press("cat_supname_20000000001")
+    old_toggle = first.buttons[0].id
+    old_done = first.buttons[-1].id
+    await _start(chat, "20000000044")
+    await chat.choose("cat_supkeep")
+    [second] = await chat.press("cat_supname_20000000044")
+
+    [after_toggle] = await chat.press(old_toggle)
+    [after_done] = await chat.press(old_done)
+
+    assert [b.title for b in after_toggle.buttons] == [b.title for b in second.buttons]
+    assert after_done.rule_id == "CA-113"
+    assert await _stored(db_pool, "20000000001") is None
+    assert await _stored(db_pool, "20000000044") is None
+    saved = await _mark_and_finish(chat, [after_done], category)
+    assert _rules(saved)[0] == "CA-011"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_warning_button_at_a_later_question_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: "No guardar" or "Guardar igual" of the warning, pressed at a later question, open the list."""
+    await _category(db_pool)
+    [warned] = await _start(chat, "20000000044")
+    old_keep, old_drop = warned.buttons[0].id, warned.buttons[1].id
+    await chat.choose("cat_supkeep")
+
+    [at_name] = await chat.press(old_keep)
+    await chat.press("cat_supname_20000000044")
+    at_categories = await chat.press(old_drop)
+
+    assert at_name.rule_id == "CA-105"
+    assert _rules(at_categories) == ["CA-105"]
+    assert await _stored(db_pool, "20000000044") is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_category_button_after_the_supplier_was_saved_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: a category toggle kept from the picker, pressed after the supplier was saved, does nothing.
+
+    A regression guard: the focus has left the flow, so the list opens whatever the step check does.
+    """
+    category = await _category(db_pool)
+    await _start(chat, "20000000001")
+    [picker] = await chat.press("cat_supname_20000000001")
+    old_toggle = picker.buttons[0].id
+    await _mark_and_finish(chat, [picker], category)
+    stored = await _stored(db_pool, "20000000001")
+
+    after = await chat.press(old_toggle)
+
+    assert _rules(after) == ["CA-105"]
+    assert await _stored(db_pool, "20000000001") == stored
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_name_button_at_the_category_question_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: the name question's suggestion and "Escribir otro", pressed at the categories, open the list."""
+    await _category(db_pool)
+    [named] = await _start(chat, "20000000001")
+    suggestion, other = named.buttons[0].id, named.buttons[-1].id
+    await chat.send("Mi nombre")
+
+    after_suggestion = await chat.press(suggestion)
+    await chat.send("Mi nombre")
+    after_other = await chat.press(other)
+
+    assert _rules(after_suggestion) == ["CA-105"]
+    assert _rules(after_other) == ["CA-105"]
+    assert await _stored(db_pool, "20000000001") is None

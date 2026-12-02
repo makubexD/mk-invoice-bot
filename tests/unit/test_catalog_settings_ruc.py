@@ -30,6 +30,49 @@ def _settings(section: dict[str, Any]) -> CatalogSettings:
     return CatalogSettings.from_erp(ErpConfig(modules={"catalog": section}))
 
 
+def _anexo(code: str, address: str = "AV. EJEMPLO 100, LIMA") -> dict[str, str]:
+    return {"code": code, "address": address}
+
+
+def test_company_anexos_default_to_empty() -> None:
+    """R-C9 without a setting the company has no anexos."""
+    assert _settings({}).company_anexos == ()
+
+
+def test_company_anexos_load_in_order() -> None:
+    """R-C9 two valid entries load in the order given."""
+    settings = _settings({"company_anexos": [_anexo("0002"), _anexo("0001", "  JR. EJEMPLO 200  ")]})
+
+    assert [(a.code, a.address) for a in settings.company_anexos] == [
+        ("0002", "AV. EJEMPLO 100, LIMA"),
+        ("0001", "JR. EJEMPLO 200"),
+    ]
+
+
+def test_company_anexos_accept_an_empty_list() -> None:
+    """R-C9 an empty list is the same as none."""
+    assert _settings({"company_anexos": []}).company_anexos == ()
+
+
+@pytest.mark.parametrize(
+    "entries",
+    [
+        [_anexo("001")],
+        [_anexo("00001")],
+        [_anexo("00a1")],
+        [_anexo("٠٠٠١")],
+        [_anexo("0001", "   ")],
+        [_anexo("0001", "x" * 121)],
+        [_anexo(f"{n:04d}") for n in range(9)],
+        [_anexo("0001"), _anexo("0001", "OTRA")],
+    ],
+)
+def test_company_anexos_reject_bad_entries(entries: list[dict[str, str]]) -> None:
+    """R-C9 a bad code, a blank or long address, nine entries or a repeated code are refused."""
+    with pytest.raises(ValidationError, match="company_anexos"):
+        _settings({"company_anexos": entries})
+
+
 @pytest.mark.parametrize("erp", [ErpConfig(), ErpConfig(modules={"catalog": {}})])
 def test_settings_defaults(erp: ErpConfig) -> None:
     """R-C14 without settings the thresholds are 0.9 and 0.7, with no dictionary, at 07:00."""

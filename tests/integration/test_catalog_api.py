@@ -359,6 +359,67 @@ async def test_create_product_doubtful_match_adds_a_product_and_a_doubt(
     assert await _doubts(conn) == [(old, product.id, reason, "open")]
 
 
+async def _group_category(conn: Conn, purpose: str, *, hidden: bool = False) -> int:
+    """Add a group of ``purpose`` (hidden or not) with one category; return the category's id."""
+    cur = await conn.execute(
+        "INSERT INTO catalog_groups (name, purpose, hidden_at) "
+        "VALUES (%s, %s, CASE WHEN %s THEN %s END) RETURNING id",
+        (f"{purpose} {hidden}", purpose, hidden, NOW),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return (await parties.add_category(conn, row[0], "Útiles", actor="ana", now=NOW)).id
+
+
+async def _hidden_category(conn: Conn, category_id: int) -> int:
+    await parties.hide_category(conn, category_id, True, actor="ana", now=NOW)
+    return category_id
+
+
+@pytest.mark.parametrize("kind", ["hidden category", "hidden group", "expenses group", "unknown id"])
+async def test_create_product_in_a_category_that_takes_none_is_refused(
+    conn: Conn, category_id: int, kind: str
+) -> None:
+    """R-C20, R-C11: a new product needs a visible catalog category; nothing is written otherwise."""
+    chosen = {
+        "hidden category": lambda: _hidden_category(conn, category_id),
+        "hidden group": lambda: _group_category(conn, "catalog", hidden=True),
+        "expenses group": lambda: _group_category(conn, "expenses"),
+        "unknown id": lambda: _unknown(),
+    }[kind]
+    target = await chosen()
+    before = await _row_counts(conn)
+
+    with pytest.raises(ValueError, match=f"category {target} takes no new product"):
+        await _create(conn, P1, target)
+
+    assert await _row_counts(conn) == before
+    assert await _doubts(conn) == []
+
+
+async def _unknown() -> int:
+    return 2_000_000_000
+
+
+async def test_create_product_in_a_visible_catalog_category_is_added(conn: Conn, category_id: int) -> None:
+    """R-C20: a visible catalog category takes the new product."""
+    product, found = await _create(conn, P1, category_id)
+
+    assert (found.kind, product.category_id) == ("new", category_id)
+
+
+async def test_create_product_known_name_in_a_hidden_category_returns_that_product(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C20: a name that matches exactly is the existing product; the category is not looked at."""
+    old = await _product(conn, category_id, P1)
+    hidden = await _group_category(conn, "catalog", hidden=True)
+
+    product, found = await _create(conn, P1, hidden)
+
+    assert (product.id, found.kind) == (old, "exact")
+
+
 async def test_ventas_creates_a_product_but_adds_no_price(conn: Conn, category_id: int) -> None:
     """R-C18: Ventas may add products, not prices."""
     supplier_id = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")
@@ -396,6 +457,27 @@ async def test_add_price_takes_the_products_purchase_unit(conn: Conn, category_i
     )
 
     assert price.unit == "paquete"
+
+
+async def test_a_hidden_supplier_is_not_offered_to_quote_but_keeps_its_price(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C20, D5: ``suppliers_for_product`` skips a hidden supplier; ``latest_prices`` keeps it."""
+    first = await _supplier(conn, category_id, "20000000001", "Ábarrotes Ejemplo")
+    second = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")
+    product_id = await _product(conn, category_id, P1)
+    for supplier, amount, day in ((first, "10.00", 1), (second, "12.00", 2)):
+        await api.add_price(conn, ADMIN, _price(product_id, supplier, amount, day), actor="ana", now=NOW)
+    await parties.hide_party(conn, first, True, actor="ana", now=NOW)
+
+    hidden = await api.suppliers_for_product(conn, ADMIN, product_id)
+    lines = await api.latest_prices(conn, ADMIN, product_id)
+    await parties.hide_party(conn, first, False, actor="ana", now=NOW)
+    shown = await api.suppliers_for_product(conn, ADMIN, product_id)
+
+    assert [party.id for party in hidden] == [second]
+    assert [line.party_id for line in lines] == [first, second]
+    assert [party.id for party in shown] == [second, first]
 
 
 async def test_open_catalog_only_for_a_catalogo_holder() -> None:
@@ -477,6 +559,51 @@ async def test_search_decomposed_accents_are_found(conn: Conn, category_id: int)
     product_id = await _product(conn, category_id, "Panetón")
 
     assert await _found(conn, unicodedata.normalize("NFD", "panetón")) == [("product", product_id)]
+
+
+@pytest.mark.parametrize(
+    ("stored", "text"),
+    [
+        ("Aceite 2,25 L", "2.25"),
+        ("Aceite 2,25 L", "2,25"),
+        ("Leche 1.5 L", "1,5"),
+        ("Leche 1.5 L", "1.5"),
+    ],
+)
+async def test_search_reads_a_decimal_point_and_comma_alike(
+    conn: Conn, category_id: int, stored: str, text: str
+) -> None:
+    """R-C4: "2.25" finds "2,25" and the other way round, in a name and in an alias."""
+    named = await _product(conn, category_id, stored)
+    aliased = await _product(conn, category_id, "Gaseosa amarilla")
+    await _alias(conn, aliased, stored.replace("Aceite", "Kola").replace("Leche", "Kola"))
+
+    found = await _found(conn, text)
+
+    assert sorted(found) == sorted([("product", named), ("product", aliased)])
+
+
+async def test_search_finds_a_category_by_the_other_decimal_sign(conn: Conn, category_id: int) -> None:
+    """R-C4: a category written with a comma is found by the dotted form."""
+    cur = await conn.execute("SELECT group_id FROM catalog_categories WHERE id = %s", (category_id,))
+    row = await cur.fetchone()
+    assert row is not None
+    other = await parties.add_category(conn, row[0], "Envases 1,5 L", actor="ana", now=NOW)
+
+    assert await _found(conn, "envases 1.5") == [("category", other.id)]
+
+
+@pytest.mark.parametrize(
+    ("stored", "text"),
+    [("São Pedro", "sao"), ("São Pedro", "São"), ("Sao Joao", "são"), ("Mamões Ltda", "mamoes")],
+)
+async def test_search_reads_a_tilde_vowel_as_the_plain_one(
+    conn: Conn, category_id: int, stored: str, text: str
+) -> None:
+    """R-C4: "sao" finds "São", "são" finds "Sao", and the same for "õ"."""
+    supplier_id = await _supplier(conn, category_id, "20000000010", stored)
+
+    assert await _found(conn, text) == [("supplier", supplier_id)]
 
 
 async def test_search_uses_the_first_eight_different_words(conn: Conn, category_id: int) -> None:

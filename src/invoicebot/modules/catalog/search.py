@@ -15,12 +15,14 @@ _MAX_WORDS: Final = 8
 PAGE_SIZE: Final = 9
 
 # catalog_fold folds both sides, so a query is never folded differently from the stored text; it
-# leaves LIKE's wildcards and escapes alone. Words that fold alike count once.
+# leaves LIKE's wildcards and escapes alone. The translate on top reads "ã" and "õ" as "a" and "o"
+# (catalog_fold keeps them) and a decimal comma as a point, so "2.25" finds "2,25" and "Sao" finds "São".
+# Words that fold alike count once.
 # A record matches when no word is missing from all of its columns. A NULL column is read as '':
 # with NULL, "NOT (... OR NULL)" would let any word through.
 _SEARCH: Final = """
 WITH words AS (
-    SELECT catalog_fold(typed.pattern) AS pattern
+    SELECT translate(catalog_fold(typed.pattern), 'ãõ,', 'ao.') AS pattern
     FROM unnest(%(patterns)s::text[]) WITH ORDINALITY AS typed(pattern, position)
     GROUP BY 1
     ORDER BY min(typed.position)
@@ -32,8 +34,8 @@ hits AS (
     FROM catalog_parties s
     WHERE s.hidden_at IS NULL AND NOT EXISTS (
         SELECT 1 FROM words w WHERE NOT (
-            catalog_fold(s.short_name) LIKE w.pattern
-            OR catalog_fold(coalesce(s.legal_name, '')) LIKE w.pattern
+            translate(catalog_fold(s.short_name), 'ãõ,', 'ao.') LIKE w.pattern
+            OR translate(catalog_fold(coalesce(s.legal_name, '')), 'ãõ,', 'ao.') LIKE w.pattern
             OR coalesce(s.ruc, '') LIKE w.pattern
         )
     )
@@ -43,10 +45,10 @@ hits AS (
     JOIN catalog_categories c ON c.id = p.category_id
     WHERE p.hidden_at IS NULL AND p.merged_into IS NULL AND NOT EXISTS (
         SELECT 1 FROM words w WHERE NOT (
-            catalog_fold(p.name) LIKE w.pattern
+            translate(catalog_fold(p.name), 'ãõ,', 'ao.') LIKE w.pattern
             OR EXISTS (
                 SELECT 1 FROM catalog_aliases a
-                WHERE a.product_id = p.id AND catalog_fold(a.raw) LIKE w.pattern
+                WHERE a.product_id = p.id AND translate(catalog_fold(a.raw), 'ãõ,', 'ao.') LIKE w.pattern
             )
         )
     )
@@ -58,7 +60,7 @@ hits AS (
     FROM catalog_categories c
     JOIN catalog_groups g ON g.id = c.group_id
     WHERE c.hidden_at IS NULL AND g.hidden_at IS NULL AND g.purpose = 'catalog' AND NOT EXISTS (
-        SELECT 1 FROM words w WHERE NOT (catalog_fold(c.name) LIKE w.pattern)
+        SELECT 1 FROM words w WHERE NOT (translate(catalog_fold(c.name), 'ãõ,', 'ao.') LIKE w.pattern)
     )
 )
 SELECT kind, id, title, detail FROM hits

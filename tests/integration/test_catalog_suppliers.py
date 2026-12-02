@@ -31,10 +31,11 @@ from invoicebot.modules.catalog.suppliers import (
     NoAnswer,
     NotInPadron,
     SupplierFacts,
+    Unknown,
 )
 from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import SunatUnavailable, Taxpayer
+from invoicebot.sunat.port import SunatInvalid, SunatUnavailable, Taxpayer
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -49,6 +50,7 @@ PADRON_RUC = "20000000028"
 NO_ANSWER_RUC = "20000000036"
 OVERRIDDEN_RUC = "20000000079"
 NO_ADDRESS_RUC = "20000000044"
+CAJAS_RUC = "20000000001"
 STORED_ADDRESS = "JR. ESTE 45, LIMA"
 
 
@@ -191,6 +193,14 @@ async def test_lookup_ruc_the_padron_copy_lacks_is_not_in_padron(db_pool: Pool) 
     assert await _lookup(db_pool, catalog_fake_sunat(), OVERRIDDEN_RUC) == NotInPadron()
 
 
+async def test_lookup_ruc_the_port_refuses_as_invalid_is_unknown(db_pool: Pool) -> None:
+    """R-C6: a RUC the port itself calls invalid is Unknown, not an answer from SUNAT."""
+    port = catalog_fake_sunat()
+    port.fail("20000000001", SunatInvalid("bad check digit"))
+
+    assert await _lookup(db_pool, port, "20000000001") == Unknown()
+
+
 @pytest.mark.parametrize(
     ("estado", "condicion", "mark"),
     [
@@ -276,6 +286,39 @@ async def test_recheck_port_unavailable_stops_at_the_first_supplier(db_pool: Poo
     assert await _stored(db_pool, first) == first
     assert await _stored(db_pool, second) == second
     assert await _notices(db_pool) == []
+
+
+async def test_recheck_ruc_the_port_refuses_as_invalid_is_warned_and_the_next_is_asked(
+    db_pool: Pool, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-C21: a stored RUC the port calls invalid stays as it is, logs a warning and does not stop the run."""
+    refused = await _add_supplier(db_pool, PADRON_RUC, "Pallets Ejemplo")
+    next_one = await _add_supplier(db_pool, NO_ANSWER_RUC, "Otro Ejemplo")
+    port = catalog_fake_sunat()
+    port.fail(PADRON_RUC, SunatInvalid("bad check digit"))
+
+    with caplog.at_level(logging.WARNING, logger=suppliers.logger.name):
+        await _run_recheck(db_pool, port)
+
+    assert port.calls == [("lookup", PADRON_RUC), ("lookup", NO_ANSWER_RUC)]
+    assert await _stored(db_pool, refused) == refused
+    assert "refused a stored RUC as invalid" in caplog.text
+    assert PADRON_RUC not in caplog.text
+    assert await _stored(db_pool, next_one) == next_one
+
+
+async def test_recheck_with_one_bad_row_still_rechecks_the_other_two(db_pool: Pool) -> None:
+    """R-C21: the port calling one stored RUC invalid does not stop the other two suppliers' recheck."""
+    await _add_supplier(db_pool, PADRON_RUC, "Pallets Ejemplo")
+    await _add_supplier(db_pool, NO_ADDRESS_RUC, "Otro Ejemplo")
+    await _add_supplier(db_pool, CAJAS_RUC, "Cajas Ejemplo")
+    port = catalog_fake_sunat()
+    port.fail(PADRON_RUC, SunatInvalid("unusable padrón row"))
+
+    await _run_recheck(db_pool, port)
+
+    assert sorted(ruc for _, ruc in port.calls) == sorted([PADRON_RUC, NO_ADDRESS_RUC, CAJAS_RUC])
+    assert len(await _notices(db_pool)) == 2
 
 
 async def test_recheck_ruc_sunat_lacks_is_left_and_only_counted(

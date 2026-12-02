@@ -7,7 +7,7 @@ and ``now`` and writes its audit row in the same transaction (R-C19).
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
-from typing import Any
+from typing import Any, Final
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import class_row, dict_row
@@ -34,6 +34,9 @@ _EDITABLE_FIELDS = frozenset(
         "verification",
     }
 )
+ACCOUNT_SHOWN: Final = 4
+_PRIVATE_FIELDS: Final = frozenset({"email", "phone", "quote_email", "emails"})
+_NOT_RECORDED: Final = "(not recorded)"
 _SUPPLIER_CURRENCY = "PEN"
 _PAGE_SIZE = 9
 
@@ -823,10 +826,21 @@ def _column_value(value: object) -> object:
 def _json_value(value: object) -> object:
     """Return ``value`` as the audit row's JSON detail can hold it."""
     if isinstance(value, Bank):
-        return asdict(value)
+        return {
+            "bank": value.bank,
+            "currency": value.currency,
+            "account_last4": value.account[-ACCOUNT_SHOWN:],
+        }
     if isinstance(value, datetime):
         return value.isoformat()
     return value
+
+
+def _audit_value(name: str, value: object) -> object:
+    """Return a field's audit value: an email or a phone is never kept, only that it was given."""
+    if name in _PRIVATE_FIELDS and value:
+        return _NOT_RECORDED
+    return _json_value(value)
 
 
 async def _audit(
@@ -837,5 +851,5 @@ async def _audit(
     subject: str,
     fields: Mapping[str, object],
 ) -> None:
-    detail = {"fields": {name: _json_value(value) for name, value in fields.items()}}
+    detail = {"fields": {name: _audit_value(name, value) for name, value in fields.items()}}
     await audit_change(conn, now, actor, action, subject, detail)

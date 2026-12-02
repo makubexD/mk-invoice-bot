@@ -47,7 +47,12 @@ async def _edit(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     pressed = await row_edit.pressed_row(ctx, msg, _BRANCHES, arg)
     if pressed is not None:
         party, branch = pressed
-        draft = {"branch_id": branch.id, "services": list(branch.services), "anexo": branch.anexo_code}
+        draft = {
+            "branch_id": branch.id,
+            "services": list(branch.services),
+            "anexo": branch.anexo_code,
+            "current": branch.address,
+        }
         await ask(ctx, "br_name", "CA-138", party, draft)
 
 

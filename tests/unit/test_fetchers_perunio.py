@@ -4,18 +4,22 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import os
+import stat
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
+import mk_sunat
+import mk_sunat.perunio
 import pytest
 
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchInvoice, FetchReason
 from invoicebot.fetchers.chain import Attempt, Exhausted, decide
-from invoicebot.fetchers.perunio import PAID_DIRECTORY, PerunioFetcher
+from invoicebot.fetchers.perunio import MAX_KEPT_BYTES, PAID_DIRECTORY, PerunioFetcher
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import (
     DocFile,
@@ -25,6 +29,7 @@ from invoicebot.sunat.port import (
     SunatBlocked,
     SunatInvalid,
     SunatNotDownloadable,
+    SunatNotFound,
     SunatPortError,
     SunatUnavailable,
     Taxpayer,
@@ -444,15 +449,58 @@ async def test_fetch_unkeepable_paid_folder_still_returns_the_files(
     assert record.__dict__["invoice_id"] == "7"
 
 
-async def test_fetch_partial_failure_that_cannot_keep_its_paid_file_is_not_retried(out_dir: Path) -> None:
+async def test_fetch_final_error_with_unkeepable_paid_file_delivers_it_when_enough(out_dir: Path) -> None:
+    """R-S5: a paid pdf that cannot be kept is delivered when the pdf is all that is required."""
+    (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_final_error_with_unkept_paid_file_is_delivered_not_retried(out_dir: Path) -> None:
+    """R-S5: the paid pdf is delivered although the xml is missing; the port is called once.
+
+    The pipeline's required-docs check turns the missing xml into MISSING_DOCS.
+    """
+    (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert len(port.asked) == 1
+
+
+async def test_fetch_timeout_that_cannot_keep_its_paid_file_is_not_retried(out_dir: Path) -> None:
     """R-S5: a paid file that cannot be kept must not come back as a retryable timeout."""
     (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
     paid_pdf = DocFile("pdf", "pdf", PDF, "x")
     port = _RecordingPort(_pdf_xml(), SunatUnavailable(None, paid_files=(paid_pdf,)))
 
-    failed = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
 
-    assert failed.reason is FetchReason.MISSING_DOCS
+    assert result.reason is not FetchReason.TIMEOUT
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_blocked_with_paid_file_delivers_it_and_logs_the_kind(
+    out_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a quota block that carries a paid pdf delivers it and leaves one warning naming quota only."""
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatBlocked("quota", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    (record,) = [item for item in caplog.records if item.levelno == logging.WARNING]
+    assert record.getMessage() == "perunio: delivered paid files despite SunatBlocked (quota)"
 
 
 async def test_fetch_ignores_a_part_file_and_an_empty_file(out_dir: Path) -> None:
@@ -487,7 +535,7 @@ async def test_fetch_never_returns_files_kept_for_another_key(out_dir: Path) -> 
     assert (_paid(out_dir, "20000000001-01-F001-1") / "pdf").read_bytes() == old_bytes
 
 
-async def test_fetch_kept_cdr_is_not_asked_for_again_but_only_asked_kinds_count(out_dir: Path) -> None:
+async def test_fetch_kept_cdr_is_ignored_when_only_the_pdf_is_asked(out_dir: Path) -> None:
     """E-D055: a kept cdr is ignored when the fetcher asks for the pdf alone."""
     paid = _paid(out_dir)
     paid.mkdir(parents=True)
@@ -497,3 +545,218 @@ async def test_fetch_kept_cdr_is_not_asked_for_again_but_only_asked_kinds_count(
     await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
 
     assert port.asked == [frozenset({"pdf"})]
+
+
+def _pdf_paid() -> tuple[DocFile, ...]:
+    return (DocFile("pdf", "pdf", PDF, "x"),)
+
+
+async def test_fetch_paid_pdf_then_xml_not_found_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a paid pdf is delivered when the xml is not found and only the pdf is required."""
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+
+
+async def test_fetch_paid_pdf_then_xml_not_downloadable_is_kept_and_delivered(out_dir: Path) -> None:
+    """R-S5: the paid pdf is kept and delivered; the pipeline then reports the xml as missing."""
+    port = _RecordingPort(_pdf_xml(), SunatNotDownloadable("no xml", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+
+
+async def test_fetch_paid_pdf_then_xml_blocked_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a blocked xml request does not take the paid pdf away."""
+    port = _RecordingPort(_pdf_xml(), SunatBlocked("changed", paid_files=_pdf_paid()))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_paid_pdf_then_billed_timeout_delivers_the_pdf(out_dir: Path) -> None:
+    """R-S5: a timeout that may have billed is final, so the paid pdf is delivered, not retried."""
+    error = SunatUnavailable(None, may_have_billed=True, paid_files=_pdf_paid())
+    port = _RecordingPort(_pdf_xml(), error)
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_paid_pdf_then_retryable_timeout_keeps_it_and_asks_for_the_xml_only(
+    out_dir: Path,
+) -> None:
+    """E-D055: a retryable timeout returns TIMEOUT and the next run asks only for the xml."""
+    port = _RecordingPort(_pdf_xml(), SunatUnavailable(30, paid_files=_pdf_paid()))
+    fetcher = _fetcher(port, "pdf", "xml")
+
+    failed = await fetcher.fetch(_invoice(), out_dir)
+
+    assert failed.reason is FetchReason.TIMEOUT
+    assert failed.files == ()
+    assert (_paid(out_dir) / "pdf").read_bytes() == PDF
+    port.error = None
+    again = out_dir.parent / "2-cd"
+    again.mkdir()
+    await fetcher.fetch(_invoice(), again)
+    assert port.asked == [frozenset({"pdf", "xml"}), frozenset({"xml"})]
+
+
+async def test_fetch_nothing_paid_and_not_found_is_unchanged(out_dir: Path) -> None:
+    """R-S5: with nothing paid, a not-found stays NOT_FOUND with no files."""
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("none"))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.NOT_FOUND
+    assert result.files == ()
+
+
+async def test_fetch_kept_file_that_is_a_symlink_is_skipped(out_dir: Path, tmp_path: Path) -> None:
+    """E-D055: a symlink in place of a kept file is never followed, so the port is asked for the kind."""
+    target = tmp_path / "elsewhere"
+    target.write_bytes(b"%PDF-other")
+    paid = _paid(out_dir)
+    paid.mkdir(parents=True)
+    (paid / "pdf").symlink_to(target)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"pdf"})]
+    assert target.read_bytes() == b"%PDF-other"
+
+
+async def test_fetch_kept_file_over_the_cap_is_skipped(
+    out_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D055: a kept file over MAX_KEPT_BYTES is skipped like an unreadable one, and the port is asked."""
+    paid = _paid(out_dir)
+    paid.mkdir(parents=True)
+    (paid / "pdf").write_bytes(b"x" * (MAX_KEPT_BYTES + 1))
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"pdf"})]
+    assert any("reading a kept paid file failed" in item.getMessage() for item in caplog.records)
+
+
+@pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file, so a mode 000 file is not unreadable")
+async def test_fetch_kept_file_that_cannot_be_read_is_skipped_and_asked_again(out_dir: Path) -> None:
+    """E-D055: a read error in _load_paid skips the file, and the port is asked for that kind."""
+    paid = _paid(out_dir)
+    paid.mkdir(parents=True)
+    (paid / "pdf").write_bytes(PDF)
+    (paid / "pdf").chmod(0)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"pdf"})]
+
+
+async def test_fetch_makes_the_middle_paid_folder_private(out_dir: Path) -> None:
+    """E-D055: the perunio-paid folder is 0o700 even when it already existed with a looser mode."""
+    middle = out_dir.parent / PAID_DIRECTORY
+    middle.mkdir(mode=0o755)
+    middle.chmod(0o755)
+
+    await _fetcher(_RecordingPort({"pdf": PDF}), "pdf").fetch(_invoice(), out_dir)
+
+    assert middle.stat().st_mode & 0o777 == 0o700
+    assert _paid(out_dir).stat().st_mode & 0o777 == 0o700
+
+
+async def test_fetch_syncs_the_key_folder_after_each_rename(
+    out_dir: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D055: the key folder is fsynced once per kept file, so a power loss cannot lose the rename."""
+    real_fsync = os.fsync
+    synced_directories: list[int] = []
+
+    def spy(fd: int) -> None:
+        if stat.S_ISDIR(os.fstat(fd).st_mode):
+            synced_directories.append(fd)
+        real_fsync(fd)
+
+    monkeypatch.setattr(os, "fsync", spy)
+
+    await _fetcher(_RecordingPort(_pdf_xml()), "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert len(synced_directories) == 2
+
+
+async def test_fetch_failed_rename_removes_the_part_file_and_still_delivers(out_dir: Path) -> None:
+    """E-D055: a rename that fails leaves no .part file behind, and the paid file is still delivered."""
+    paid = _paid(out_dir)
+    (paid / "pdf").mkdir(parents=True)
+    (paid / "pdf" / "in-the-way").write_bytes(b"x")
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert _names(paid) == ["pdf"]
+
+
+async def test_fetch_symlinked_paid_root_is_not_followed_and_files_still_delivered(
+    out_dir: Path, tmp_path: Path
+) -> None:
+    """R-S5: a symlinked perunio-paid keeps nothing and changes no mode; the paid file is delivered."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o755)
+    elsewhere.chmod(0o755)
+    (out_dir.parent / PAID_DIRECTORY).symlink_to(elsewhere, target_is_directory=True)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o755
+    assert list(elsewhere.iterdir()) == []
+
+
+async def test_fetch_symlinked_key_folder_is_neither_read_nor_written(out_dir: Path, tmp_path: Path) -> None:
+    """R-S5: a symlinked key folder is not read, so the port is asked, and nothing lands there."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "pdf").write_bytes(b"%PDF-1.4 planted")
+    root = out_dir.parent / PAID_DIRECTORY
+    root.mkdir()
+    _paid(out_dir).symlink_to(elsewhere, target_is_directory=True)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"pdf"})]
+    assert result.files[0].path.read_bytes() == PDF
+    assert (elsewhere / "pdf").read_bytes() == b"%PDF-1.4 planted"
+    assert _names(elsewhere) == ["pdf"]
+
+
+async def test_fetch_kept_file_is_private_to_the_owner(out_dir: Path) -> None:
+    """R-S5: a kept paid file has mode 0o600."""
+    await _fetcher(_RecordingPort({"pdf": PDF}), "pdf").fetch(_invoice(), out_dir)
+
+    assert stat.S_IMODE((_paid(out_dir) / "pdf").stat().st_mode) == 0o600
+
+
+def test_max_kept_bytes_equals_the_library_file_cap() -> None:
+    """R-S5: the fetcher's cap on a kept file is the library's cap on a download."""
+    assert MAX_KEPT_BYTES == mk_sunat.perunio.MAX_FILE_BYTES

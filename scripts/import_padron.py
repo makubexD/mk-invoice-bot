@@ -23,7 +23,7 @@ from invoicebot.config.models import Config
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
-from invoicebot.padron import ImportResult, import_padron
+from invoicebot.padron import ImportResult, PadronSwapBusy, import_padron
 from invoicebot.settings import Settings
 from invoicebot.store.db import create_pool
 
@@ -55,7 +55,7 @@ def main(argv: list[str] | None = None) -> int:
     except PadronRefreshError as error:
         print(f"error: padron refresh failed: {error.reason}", file=sys.stderr)
         return 1
-    except (OSError, ValueError) as exc:
+    except (OSError, ValueError, PadronSwapBusy) as exc:
         print(f"error: {exc}", file=sys.stderr)
         return 1
     print(f"rows: {result.rows} skipped: {result.skipped}")

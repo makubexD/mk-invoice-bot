@@ -8,7 +8,9 @@ the autouse ``clean_catalog_chat`` fixture together with :class:`CatalogChat`.
 from __future__ import annotations
 
 import itertools
-from collections.abc import AsyncIterator, Mapping
+import json
+import re
+from collections.abc import AsyncIterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from pathlib import Path
@@ -19,7 +21,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from integration.catalog_db import COMPANY_RUC, clear_catalog
+from integration.catalog_db import COMPANY_ANEXOS, COMPANY_RUC, clear_catalog
 from invoicebot.api.intake_route import IntakeDeps, persist
 from invoicebot.channels.base import Button, InboundMessage, OutboundMessage
 from invoicebot.channels.profiles import ProfileIndex
@@ -162,9 +164,12 @@ class CatalogChat:
         self._factories = factories
         self._deps = deps
         self._sender = sender
+        #: The catalog's ``company_anexos`` as (code, address); set before the first message.
+        self.company_anexos: Sequence[tuple[str, str]] = COMPANY_ANEXOS
         self._cfg = _config()
         self._intake: IntakeDeps | None = None
         self._next_at: datetime | None = None
+        self._last = Replies()
 
     def at(self, when: datetime) -> None:
         """Set the time of the next payload only; WhatsApp and Telegram text keep whole seconds."""
@@ -177,6 +182,17 @@ class CatalogChat:
     async def press(self, button_id: str) -> Replies:
         """Deliver one button press and return the rows it queued."""
         return await self._deliver("", button_id)
+
+    def button_for(self, base: str) -> str:
+        """Return the one button id of the last replies that is ``base_<digits>``; fail if none or two."""
+        pattern = re.compile(re.escape(base) + r"_[0-9]+")
+        found = [b.id for sent in self._last for b in sent.buttons if pattern.fullmatch(b.id)]
+        assert len(found) == 1, f"{len(found)} buttons match {base}_<digits>: {found}"
+        return found[0]
+
+    async def choose(self, base: str) -> Replies:
+        """Press the one button of the last replies that is ``base_<digits>``."""
+        return await self.press(self.button_for(base))
 
     async def _deliver(self, text: str, button_id: str | None) -> Replies:
         if self._intake is None:
@@ -191,12 +207,17 @@ class CatalogChat:
         async with self._pool.connection() as conn:
             cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last_id,))
             queued = [OutboundMessage.model_validate(r[0]) for r in await cur.fetchall()]
-        return Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+        self._last = Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued)
+        return self._last
 
     async def _open(self) -> IntakeDeps:
         """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
         enabled = ", ".join(self._factories)
-        (self._tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
+        catalog = {"company_anexos": [{"code": c, "address": a} for c, a in self.company_anexos]}
+        modules = {"catalog": catalog} if "catalog" in self._factories else {}
+        # JSON is YAML, so the settings need no quoting care.
+        text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n"
+        (self._tmp_path / "erp.yaml").write_text(text, encoding="utf-8")
         erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, self._factories, deps=self._deps)
         assert erp is not None
         async with self._pool.connection() as conn:

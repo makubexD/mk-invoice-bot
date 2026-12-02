@@ -15,7 +15,7 @@ from invoicebot.modules.catalog.match import similarity
 from invoicebot.modules.catalog.normalize import normalize
 from invoicebot.modules.catalog.ruc import is_valid_ruc
 from invoicebot.modules.catalog.suppliers import flagged
-from invoicebot.modules.catalog.view import back, button, clip, show
+from invoicebot.modules.catalog.view import back, button, clip, page_number, show
 
 # A list holds at most 10 rows (R-C22); these are what each screen's own rows leave for records.
 _HIT_ROWS: Final = 7
@@ -275,5 +275,4 @@ def _draft_text(ctx: CatalogContext) -> str | None:
 
 def _page_of(arg: str) -> int:
     """Read the page number at the end of ``page_<n>`` or ``found_<n>``; the first page otherwise."""
-    number = arg.rpartition("_")[2]
-    return int(number) if number.isdecimal() else 0
+    return page_number(arg.rpartition("_")[2])

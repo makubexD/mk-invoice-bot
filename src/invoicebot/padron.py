@@ -8,6 +8,7 @@ those lines into a staging table and swaps it in without holding them in memory.
 
 from __future__ import annotations
 
+import asyncio
 import io
 import itertools
 import re
@@ -18,7 +19,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
 
-from psycopg import AsyncConnection
+from psycopg import AsyncConnection, errors, sql
 
 from invoicebot.channels.media_limits import check_zip
 from invoicebot.store import kv
@@ -40,6 +41,12 @@ _COPY_BATCH_ROWS = 10_000
 #: A new padrón smaller than this share of the current one is refused, so a truncated or
 #: header-only file never empties the RUC lookup (R-2.5).
 MIN_KEPT_SHARE = 0.5
+#: How long the swap waits for ``padron``'s lock: a chat transaction can hold a read of it open, and
+#: the swap's ``DROP TABLE`` queues every later lookup behind itself while it waits.
+SWAP_LOCK_TIMEOUT = "2s"
+#: The swap's tries before it gives up, and the pause between them.
+SWAP_ATTEMPTS = 3
+SWAP_PAUSE_S = 1.0
 _COPY_SQL = (
     f"COPY padron_staging (ruc, razon_social, estado, condicion, {', '.join(ADDRESS_COLUMNS)}) FROM STDIN"
 )
@@ -47,6 +54,10 @@ _COPY_SQL = (
 
 class PadronShrankError(ValueError):
     """The new padrón has under ``MIN_KEPT_SHARE`` of the current rows; the old one stays (R-2.5)."""
+
+
+class PadronSwapBusy(RuntimeError):
+    """``padron`` stayed locked by other transactions through every swap try; the old one stays (R-S16)."""
 
 
 @dataclass
@@ -134,7 +145,8 @@ async def import_padron(conn: AsyncConnection[Any], zip_path: Path) -> ImportRes
 async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResult:
     """Copy ``zip_path`` into a fresh ``padron_staging`` table, leaving ``padron`` untouched (R-2.5).
 
-    The staging table is dropped and recreated from ``padron``. The caller's
+    The staging table is dropped and recreated from ``padron``, with the address columns added when
+    ``padron`` lacks them. The caller's
     connection must be in autocommit: each batch of rows is its own ``COPY``,
     whose end flushes libpq's send buffer, so memory stays flat. A new padrón
     under ``MIN_KEPT_SHARE`` of the current rows drops the staging table and
@@ -144,6 +156,14 @@ async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResu
     imported = 0
     await conn.execute("DROP TABLE IF EXISTS padron_staging")
     await conn.execute("CREATE TABLE padron_staging (LIKE padron INCLUDING ALL)")
+    # An older image's refresh can swap in a padrón without the address columns after the migration ran;
+    # the staging copy gets them here, with the migration's defaults, so the swap repairs the table.
+    # keep the column type and default equal to migration 0027's, which cannot import from the app
+    adds = sql.SQL(", ").join(
+        sql.SQL("ADD COLUMN IF NOT EXISTS {} text NOT NULL DEFAULT ''").format(sql.Identifier(column))
+        for column in ADDRESS_COLUMNS
+    )
+    await conn.execute(sql.SQL("ALTER TABLE padron_staging {}").format(adds))
     with open_member(zip_path) as lines:
         for batch in itertools.batched(rows(lines, skipped), _COPY_BATCH_ROWS):
             async with conn.cursor().copy(_COPY_SQL) as copy:
@@ -155,8 +175,30 @@ async def load_staging(conn: AsyncConnection[Any], zip_path: Path) -> ImportResu
 
 
 async def swap_staging(conn: AsyncConnection[Any]) -> None:
-    """Replace ``padron`` with ``padron_staging`` and stamp the load time, in one transaction (R-S16)."""
+    """Replace ``padron`` with ``padron_staging`` and stamp the load time, in one transaction (R-S16).
+
+    Each try waits at most :data:`SWAP_LOCK_TIMEOUT` for the lock; a try that times out rolls back whole,
+    so the old padrón stays, and is repeated up to :data:`SWAP_ATTEMPTS` times with a pause.
+
+    Raises:
+        PadronSwapBusy: every try timed out on the lock; the old padrón is kept and the staging table dropped.
+    """
+    for attempt in range(1, SWAP_ATTEMPTS + 1):
+        try:
+            await _swap_once(conn)
+        except errors.LockNotAvailable as err:
+            if attempt == SWAP_ATTEMPTS:
+                await conn.execute("DROP TABLE IF EXISTS padron_staging")  # takes no lock on padron
+                raise PadronSwapBusy(f"padron stayed locked through {SWAP_ATTEMPTS} swap tries") from err
+            await asyncio.sleep(SWAP_PAUSE_S)
+        else:
+            return
+
+
+async def _swap_once(conn: AsyncConnection[Any]) -> None:
+    """Run the swap in one transaction that waits at most :data:`SWAP_LOCK_TIMEOUT` for a lock."""
     async with conn.transaction():
+        await conn.execute(sql.SQL("SET LOCAL lock_timeout = {}").format(sql.Literal(SWAP_LOCK_TIMEOUT)))
         await conn.execute("DROP TABLE padron")
         await conn.execute("ALTER TABLE padron_staging RENAME TO padron")
         await conn.execute("ALTER INDEX padron_staging_pkey RENAME TO padron_pkey")

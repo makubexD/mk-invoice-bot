@@ -55,6 +55,7 @@ async def test_one_fetch_records_credits(
     before = await _db_now(db_pool)
 
     await port.fetch_document(KEY, PDF)
+    await port.settle()
 
     stored = await _stored(db_pool)
     assert stored is not None
@@ -69,7 +70,9 @@ async def test_two_fetches_record_latest_credits(
     port = RecordingPort(FakeSunat.from_yaml(FIXTURE), db_pool)
 
     await port.fetch_document(KEY, PDF)
+    await port.settle()
     await port.fetch_document(KEY, PDF)
+    await port.settle()
 
     stored = await _stored(db_pool)
     assert stored is not None
@@ -84,6 +87,7 @@ async def test_unmetered_fetch_records_nothing(
     port = RecordingPort(fake, db_pool)
 
     await port.fetch_document(KEY, PDF)
+    await port.settle()
 
     assert await _stored(db_pool) is None
 
@@ -125,6 +129,7 @@ async def test_failed_credit_write_keeps_the_download(
     port = RecordingPort(FakeSunat.from_yaml(FIXTURE), db_pool)
 
     fetched = await port.fetch_document(KEY, PDF)
+    await port.settle()
 
     assert fetched.credits_left == 99
     assert await _stored(db_pool) is None
