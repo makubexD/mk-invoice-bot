@@ -12,6 +12,8 @@ from decimal import Decimal
 from pathlib import Path
 from typing import cast
 
+import mk_sunat
+import mk_sunat.perunio
 import pytest
 
 from invoicebot.config.models import MediaMaxBytes
@@ -710,3 +712,51 @@ async def test_fetch_failed_rename_removes_the_part_file_and_still_delivers(out_
 
     assert result.reason is FetchReason.OK
     assert _names(paid) == ["pdf"]
+
+
+async def test_fetch_symlinked_paid_root_is_not_followed_and_files_still_delivered(
+    out_dir: Path, tmp_path: Path
+) -> None:
+    """R-S5: a symlinked perunio-paid keeps nothing and changes no mode; the paid file is delivered."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir(mode=0o755)
+    elsewhere.chmod(0o755)
+    (out_dir.parent / PAID_DIRECTORY).symlink_to(elsewhere, target_is_directory=True)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert stat.S_IMODE(elsewhere.stat().st_mode) == 0o755
+    assert list(elsewhere.iterdir()) == []
+
+
+async def test_fetch_symlinked_key_folder_is_neither_read_nor_written(out_dir: Path, tmp_path: Path) -> None:
+    """R-S5: a symlinked key folder is not read, so the port is asked, and nothing lands there."""
+    elsewhere = tmp_path / "elsewhere"
+    elsewhere.mkdir()
+    (elsewhere / "pdf").write_bytes(b"%PDF-1.4 planted")
+    root = out_dir.parent / PAID_DIRECTORY
+    root.mkdir()
+    _paid(out_dir).symlink_to(elsewhere, target_is_directory=True)
+    port = _RecordingPort({"pdf": PDF})
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"pdf"})]
+    assert result.files[0].path.read_bytes() == PDF
+    assert (elsewhere / "pdf").read_bytes() == b"%PDF-1.4 planted"
+    assert _names(elsewhere) == ["pdf"]
+
+
+async def test_fetch_kept_file_is_private_to_the_owner(out_dir: Path) -> None:
+    """R-S5: a kept paid file has mode 0o600."""
+    await _fetcher(_RecordingPort({"pdf": PDF}), "pdf").fetch(_invoice(), out_dir)
+
+    assert stat.S_IMODE((_paid(out_dir) / "pdf").stat().st_mode) == 0o600
+
+
+def test_max_kept_bytes_equals_the_library_file_cap() -> None:
+    """R-S5: the fetcher's cap on a kept file is the library's cap on a download."""
+    assert MAX_KEPT_BYTES == mk_sunat.perunio.MAX_FILE_BYTES

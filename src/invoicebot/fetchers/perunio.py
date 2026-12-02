@@ -20,6 +20,7 @@ import os
 import re
 import stat
 import uuid
+from collections.abc import Iterator
 from pathlib import Path
 from typing import Final
 
@@ -55,6 +56,8 @@ _NUMERO = re.compile(r"[0-9]{1,8}")
 PAID_DIRECTORY: Final = "perunio-paid"
 #: The most a kept file may hold when it is read back: the size no Perunio file exceeds.
 MAX_KEPT_BYTES: Final = 10 * 1024 * 1024
+#: The mode of a kept file: the owner only.
+FILE_MODE: Final = 0o600
 #: The order the files are stored and returned in.
 _KIND_ORDER: tuple[FileKind, ...] = ("pdf", "xml", "cdr")
 
@@ -113,32 +116,55 @@ def _where(out_dir: Path) -> dict[str, str]:
 def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[DocFile, ...]:
     """Return the kept files of ``kinds`` in stored order, skipping one that cannot be read (E-D055).
 
-    Only whole files count: a ``.part`` leftover and an empty file are never read.
+    Only whole files count: a ``.part`` leftover and an empty file are never read. Neither
+    ``perunio-paid`` nor the key folder is followed when it is a symlink.
     """
     found: list[DocFile] = []
-    for kind in _KIND_ORDER:
-        if kind not in kinds:
-            continue
-        try:
-            content = _read_regular(paid_dir / kind)
-        except OSError as err:
-            logger.warning(
-                "perunio: reading a kept paid file failed: %s", type(err).__name__, extra=_where(out_dir)
-            )
-            continue
-        if content:
-            found.append(DocFile(kind, kind, content, hashlib.sha256(content).hexdigest()))
+    try:
+        with _open_dir(paid_dir.parent) as root_fd, _open_dir(paid_dir.name, root_fd) as folder_fd:
+            for kind in _KIND_ORDER:
+                if kind not in kinds:
+                    continue
+                try:
+                    content = _read_regular(kind, folder_fd)
+                except OSError as err:
+                    logger.warning(
+                        "perunio: reading a kept paid file failed: %s",
+                        type(err).__name__,
+                        extra=_where(out_dir),
+                    )
+                    continue
+                if content:
+                    found.append(DocFile(kind, kind, content, hashlib.sha256(content).hexdigest()))
+    except FileNotFoundError:
+        return ()  # nothing kept yet
+    except OSError as err:  # a symlink or a file in place of a kept folder
+        logger.warning(
+            "perunio: opening the kept folder failed: %s", type(err).__name__, extra=_where(out_dir)
+        )
+        return ()
     return tuple(found)
 
 
-def _read_regular(path: Path) -> bytes:
-    """Return the bytes of a regular file, or ``b""`` when there is none (missing, a symlink or not a file).
+@contextlib.contextmanager
+def _open_dir(path: str | Path, dir_fd: int | None = None) -> Iterator[int]:
+    """Yield a descriptor of the folder ``path`` (relative to ``dir_fd`` when given); a symlink is refused."""
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW, dir_fd=dir_fd)
+    try:
+        yield fd
+    finally:
+        os.close(fd)
 
-    The open never follows a symlink and never blocks on a pipe. A file over ``MAX_KEPT_BYTES`` raises
-    ``OSError``, which the caller skips like any unreadable file.
+
+def _read_regular(name: str, dir_fd: int) -> bytes:
+    """Return the bytes of the regular file ``name`` in ``dir_fd``, or ``b""`` when there is none.
+
+    A missing file, a symlink or a non-regular file gives ``b""``. The open never follows a symlink and
+    never blocks on a pipe. A file over ``MAX_KEPT_BYTES`` raises ``OSError``, which the caller skips
+    like any unreadable file.
     """
     try:
-        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+        fd = os.open(name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK, dir_fd=dir_fd)
     except (FileNotFoundError, NotADirectoryError):
         return b""
     except OSError as err:
@@ -167,41 +193,35 @@ def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> boo
         return True
     try:
         paid_dir.parent.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
-        paid_dir.parent.chmod(
-            DIRECTORY_MODE
-        )  # mkdir's mode is cut by the umask, and an old folder keeps its own
-        paid_dir.mkdir(mode=DIRECTORY_MODE, exist_ok=True)
-        for file in keepable:
-            _write_atomically(paid_dir, file)
+        with _open_dir(paid_dir.parent) as root_fd:
+            # mkdir's mode is cut by the umask, and an old folder keeps its own
+            os.fchmod(root_fd, DIRECTORY_MODE)
+            with contextlib.suppress(FileExistsError):
+                os.mkdir(paid_dir.name, DIRECTORY_MODE, dir_fd=root_fd)
+            with _open_dir(paid_dir.name, root_fd) as folder_fd:
+                for file in keepable:
+                    _write_atomically(folder_fd, file)
     except OSError as err:
         logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=_where(out_dir))
         return False
     return True
 
 
-def _write_atomically(paid_dir: Path, file: DocFile) -> None:
-    """Write ``file`` to ``paid_dir/<kind>`` through a unique ``.part`` file."""
-    part = paid_dir / f"{file.kind}.{uuid.uuid4().hex}.part"
+def _write_atomically(folder_fd: int, file: DocFile) -> None:
+    """Write ``file`` to the folder ``folder_fd`` as ``<kind>``, through a unique private ``.part`` file."""
+    part = f"{file.kind}.{uuid.uuid4().hex}.part"
     try:
-        with part.open("wb") as handle:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE, dir_fd=folder_fd)
+        with os.fdopen(fd, "wb") as handle:
             handle.write(file.content)
             handle.flush()
             os.fsync(handle.fileno())
-        part.replace(paid_dir / file.kind)
-        _fsync_directory(paid_dir)
+        os.replace(part, file.kind, src_dir_fd=folder_fd, dst_dir_fd=folder_fd)
+        os.fsync(folder_fd)  # so a kept file survives a power loss and is not paid for again
     except OSError:
         with contextlib.suppress(OSError):
-            part.unlink(missing_ok=True)
+            os.unlink(part, dir_fd=folder_fd)
         raise
-
-
-def _fsync_directory(directory: Path) -> None:
-    """Flush ``directory``'s entries, so a kept file survives a power loss and is not paid for again."""
-    fd = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
-    try:
-        os.fsync(fd)
-    finally:
-        os.close(fd)
 
 
 def _log_delivered_despite(err: SunatPortError, out_dir: Path) -> None:
