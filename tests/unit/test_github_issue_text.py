@@ -134,7 +134,7 @@ def test_unrouted_buyer_issue_text() -> None:
     )
 
     assert title == "gap: UNROUTED_BUYER RUC 20500000002"
-    assert body == ("**RUC comprador sin flujo**\n\n- Tipo: 01\n\n<!-- gap:unrouted:20500000002 -->")
+    assert body == ("**comprador sin flujo**\n\n- Tipo: 01\n\n<!-- gap:unrouted:20500000002 -->")
 
 
 def test_unrouted_buyer_title_drops_a_document_that_is_not_a_ruc() -> None:

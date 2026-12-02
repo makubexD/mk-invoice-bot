@@ -10,6 +10,9 @@ import pytest
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Flow, Routing, RoutingRule
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.extract.ocr import OcrText, OcrWord
+from invoicebot.extract.ocr_parse import parse_ocr
+from invoicebot.extract.parsing_rules import ParsingRules, load_rules
 from invoicebot.routing.router import CompiledRule, RouteResult, compile_rules, route
 from invoicebot.rules import MESSAGES
 
@@ -22,7 +25,12 @@ FLOW_A = "flow_a"
 FLOW_B = "flow_b"
 FLOW_C = "flow_c"
 
-EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+ROOT = Path(__file__).resolve().parents[2]
+EXAMPLE = ROOT / "config" / "example.yaml"
+RULES_PATH = ROOT / "config" / "parsing_rules.yaml"
+OWNER_DNI = "40000000"
+OTHER_DNI = "40000001"
+OCR_CONFIDENCE = 0.95
 
 
 @pytest.fixture(autouse=True)
@@ -237,6 +245,38 @@ def test_route_example_config_another_dni_is_unmatched() -> None:
     result = _route_from_example(reading)
 
     assert result == RouteResult(flow=None, rule="BR-R03")
+
+
+@pytest.fixture(scope="module")
+def parsing_rules() -> ParsingRules:
+    """Return the checked-in parsing rules."""
+    return load_rules(RULES_PATH)
+
+
+def _ocr_reading(rules: ParsingRules, *lines: str) -> Reading:
+    """Return the reading ``parse_ocr`` takes from OCR ``lines``."""
+    text = OcrText(
+        lines=tuple(
+            tuple(OcrWord(text=word, confidence=OCR_CONFIDENCE) for word in line.split()) for line in lines
+        )
+    )
+    return parse_ocr(text, rules).reading
+
+
+@pytest.mark.parametrize(
+    ("dni", "expected"),
+    [
+        (OWNER_DNI, RouteResult(flow="personal_dni", rule="BR-R10")),
+        (OTHER_DNI, RouteResult(flow=None, rule="BR-R03")),
+    ],
+)
+def test_route_example_config_ocr_dni_boleta_routes_by_buyer_dni(
+    parsing_rules: ParsingRules, dni: str, expected: RouteResult
+) -> None:
+    """D232: BR-R10 routes an OCR boleta by the DNI read after the keyword; another DNI is unmatched."""
+    reading = _ocr_reading(parsing_rules, f"RUC: {OWNER_RUC}", "BOLETA ELECTRONICA", f"DNI: {dni}")
+
+    assert _route_from_example(reading) == expected
 
 
 def test_route_example_config_owner_ruc_still_uses_br_r01() -> None:

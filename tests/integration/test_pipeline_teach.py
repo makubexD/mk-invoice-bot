@@ -28,7 +28,7 @@ from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.portal_offer import answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
-from invoicebot.pipeline.questions import yes_press_suffix
+from invoicebot.pipeline.questions import RULE_REPROCESS, yes_press_suffix
 from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
 from invoicebot.pipeline.teach import NOT_QUESTIONS, TeachContext, TeachSetup, handle_press, teach
 from invoicebot.queue import outbox
@@ -492,6 +492,25 @@ async def test_answer_non_url_on_br_f15_repeats_the_question(
     assert link is None
     assert candidate is None
     assert sender_rows[-1] == (MESSAGES["BR-F15_retry"], "BR-F15", _dont_know_button(invoice_id))
+    assert question == ("BR-F15", invoice_id)
+
+
+async def test_a_reprocesar_reply_is_not_the_question_a_typed_answer_waits_on(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D232, BR-F02: /reprocesar's reply never hides the pending BR-F15 question from the sender's answer."""
+    async with db_pool.connection() as conn:
+        invoice_id = await _invoice_with_reading(conn, SENDER, _reading())
+        await _ask_to_write(conn, SENDER, invoice_id)
+        await queue_message(
+            conn,
+            Addressee("whatsapp", SENDER),
+            "Vuelvo a intentar",
+            invoice_id=invoice_id,
+            rule_id=RULE_REPROCESS,
+        )
+        question = await outbox.last_question(conn, SENDER, NOT_QUESTIONS)
+
     assert question == ("BR-F15", invoice_id)
 
 

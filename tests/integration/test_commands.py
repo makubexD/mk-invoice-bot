@@ -37,6 +37,7 @@ from invoicebot.pipeline.commands import (
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.questions import RULE_REPROCESS
 from invoicebot.pipeline.resume import resume_delivery
 from invoicebot.pipeline.teach import TeachSetup
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
@@ -1000,7 +1001,7 @@ async def test_reprocesar_without_an_id_lists_requeueable_invoices_as_buttons(
     assert head is not None
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
-    assert replies[-1] == (REPROCESS_STARTED.format(id=invoice_id), None)
+    assert replies[-1] == (REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)
 
 
 async def test_gap_command_button_outside_the_allowlist_runs_nothing(
@@ -1079,7 +1080,7 @@ async def test_reprocesar_on_failed_with_a_flow_refetches(
     assert head is not None
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_manual_required_refetches(
@@ -1102,7 +1103,7 @@ async def test_reprocesar_on_manual_required_refetches(
     assert head is not None
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_fetching_docs_starts_a_new_round_and_one_fetch_job(
@@ -1134,7 +1135,7 @@ async def test_reprocesar_on_fetching_docs_starts_a_new_round_and_one_fetch_job(
     assert after > before
     assert jobs == ["fetch"]
     assert runnable == (1,)
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_fetching_docs_again_within_the_interval_is_too_soon(
@@ -1155,7 +1156,7 @@ async def test_reprocesar_on_fetching_docs_again_within_the_interval_is_too_soon
 
     assert jobs == ["fetch"]
     assert replies == [
-        (REPROCESS_STARTED.format(id=invoice_id), None),
+        (REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS),
         (REPROCESS_TOO_SOON.format(id=invoice_id), None),
     ]
 
@@ -1310,7 +1311,7 @@ async def test_reprocesar_after_the_interval_starts_a_new_round(
     assert head is not None
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_with_the_default_interval_does_not_block(
@@ -1332,7 +1333,7 @@ async def test_reprocesar_with_the_default_interval_does_not_block(
     assert head is not None
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_a_failed_batch_ignores_the_interval(
@@ -1354,7 +1355,7 @@ async def test_reprocesar_on_a_failed_batch_ignores_the_interval(
     assert head is not None
     assert head.state == "DELIVERING"
     assert jobs == ["deliver"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_after_used_up_fetchers_runs_the_chain_again(
@@ -1385,10 +1386,30 @@ async def test_reprocesar_after_used_up_fetchers_runs_the_chain_again(
     assert head.state == "FETCHING_DOCS"
     assert jobs == ["fetch"]
     assert attempts == []
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
     assert decide(
         flow.fetchers, flow.fetchers, [], lambda _fetcher: (), no_retry=frozenset(), captcha_tries=2
     ) == Run(flow.fetchers[0])
+
+
+async def test_reprocesar_reply_is_kept_on_the_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D232: /reprocesar's reply carries its rule id and the invoice, so the next round repeats BR-F13."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", rule_id="BR-D02", flow=True)
+    msg = _message(profile_id, f"/reprocesar {invoice_id}")
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        cur = await conn.execute(
+            "SELECT invoice_id, payload_json->>'rule_id' FROM outbox WHERE \"to\" = %s", (profile_id,)
+        )
+        rows = await cur.fetchall()
+
+    assert rows == [(invoice_id, RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_a_failed_batch_redelivers(
@@ -1413,7 +1434,7 @@ async def test_reprocesar_on_a_failed_batch_redelivers(
     assert head.state == "DELIVERING"
     assert batch_state == "failed"
     assert jobs == ["deliver"]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_reprocesar_on_done_is_not_allowed(
@@ -1464,7 +1485,7 @@ async def test_reprocesar_on_failed_without_a_flow_reads_it_again(
     assert head is not None
     assert head.state == "RECEIVED"
     assert jobs == [step]
-    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), None)]
+    assert replies == [(REPROCESS_STARTED.format(id=invoice_id), RULE_REPROCESS)]
 
 
 async def test_resume_delivery_sends_a_manual_invoice_back_to_deliver(
