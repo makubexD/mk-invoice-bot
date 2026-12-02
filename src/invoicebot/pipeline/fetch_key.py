@@ -41,7 +41,7 @@ from invoicebot.sunat.key_text import KeyText
 #: The flow-data entry that holds the key an invoice without a file is waiting on (R-S10).
 KEY_DATA: Final = "clave"
 #: BR-S01: the sender already has ``max_queued`` active jobs.
-RULE_BACK_PRESSURE: Final = "BR-S01"  # shortcut: intake.py names it too; one home once both import it
+RULE_BACK_PRESSURE: Final = "BR-S01"
 #: BR-K01: the key was taken and the document is being looked up.
 RULE_KEY_RECEIVED: Final = "BR-K01"
 #: The reading's confidence for a field the owner typed.

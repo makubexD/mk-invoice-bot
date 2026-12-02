@@ -2216,3 +2216,112 @@ async def test_text_is_not_a_pinned_answer_once_the_invoice_left_editable(
     assert result.invoice_id is None
     assert total == ("49.90", "qr")
     assert [rule_id for _, rule_id in replies] == ["BR-E09"]
+
+
+async def _inbound(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, text: str) -> Any:
+    """Handle one text message from ``profile_id`` and return its result."""
+    msg = _message(profile_id, external_id=_external_id(), text=text)
+    async with db_pool.connection() as conn:
+        return await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+
+
+async def _invoice_count(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
+    """Return how many invoices ``profile_id`` has."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM invoices WHERE profile_id = %s", (profile_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_a_typed_key_queues_a_fetch_by_key(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S8, R-S9: a text that is wholly a key starts an invoice and a fetch_key job."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert result.status == "queued"
+    async with db_pool.connection() as conn:
+        assert await _jobs(conn, result.invoice_id) == ["fetch_key"]
+        assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K01"]
+
+
+async def test_a_key_with_a_short_ruc_is_refused_with_br_k02(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S8: a RUC of ten digits answers BR-K02 with the length reason and creates nothing."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "2000000002 E001-40")
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 0
+    async with db_pool.connection() as conn:
+        [(text, rule)] = await _replies(conn, profile_id)
+    assert rule == "BR-K02"
+    assert "tiene 10 dígitos; debe tener 11" in text
+
+
+async def test_a_key_followed_by_other_words_is_not_a_key(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """E-D019: a key with trailing words is stored as before, with no invoice and no BR-K02."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40 gracias")
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 0
+    async with db_pool.connection() as conn:
+        assert await _replies(conn, profile_id) == []
+
+
+async def test_a_captcha_ask_takes_a_key_text_before_the_key_does(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D209, R-S8: while a captcha ask is open its answer handler takes the text; no invoice is made."""
+    profile_id = _profile()
+    waiting = await _invoice_in(db_pool, profile_id, "WAITING_CAPTCHA", None, rule_id="BR-F18")
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=waiting, rule_id="BR-F18"
+        )
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert result.status == "stored"
+    assert await _invoice_count(db_pool, profile_id) == 1
+    async with db_pool.connection() as conn:
+        assert "BR-K01" not in [rule for _, rule in await _replies(conn, profile_id)]
+
+
+async def test_a_pinned_field_takes_a_key_text_before_the_key_does(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, R-S8: a text typed while a field is pinned is that field's answer, not a key."""
+    profile_id = _profile()
+    pinned = await _pinned_invoice(db_pool, profile_id, "total")
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert (result.status, result.invoice_id) == ("stored", pinned)
+    assert await _invoice_count(db_pool, profile_id) == 1
+
+
+async def test_a_command_and_an_edit_are_still_what_they_were(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-10.1, R-3.5: /estado stays a command and serie=E001 stays an edit, neither a key."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "CONFIRMING", _reading(await _today(db_pool)), rule_id="BR-R03"
+    )
+
+    command = await _inbound(db_pool, profile_id, "/estado")
+    edit = await _inbound(db_pool, profile_id, "serie=E001")
+
+    assert command.invoice_id is None
+    assert edit.invoice_id == invoice_id
+    assert await _invoice_count(db_pool, profile_id) == 1
