@@ -39,6 +39,7 @@ from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
+from invoicebot.pipeline.perunio_admin import handle_perunio_press, is_perunio_button
 from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, RULE_WRITE_PORTAL, answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
 from invoicebot.pipeline.steps import ATTACH_STEP
@@ -217,11 +218,7 @@ async def _handle_press(
             else:
                 logger.info("ignored command button", extra={"profile_id": msg.profile_id})
         return None
-    if button_id.startswith(PAYMENT_BUTTON_PREFIX):
-        await handle_payment_press(conn, msg)
-        return None
-    if is_key_button(button_id):
-        await handle_key_press(conn, msg, button_id)
+    if await _handle_own_flow_press(conn, msg, button_id, roles):
         return None
     if button_id.startswith(TEACH_BUTTON_PREFIX) and roles.teach is not None:
         await handle_teach_press(conn, msg, roles.teach)
@@ -230,6 +227,21 @@ async def _handle_press(
         await handle_offer_press(conn, msg, roles.teach)
         return None
     return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask, answer_field)
+
+
+async def _handle_own_flow_press(
+    conn: AsyncConnection[Any], msg: InboundMessage, button_id: str, roles: IntakeRoles
+) -> bool:
+    """Run a payment, Perunio admin or key flow press; return False for any other button."""
+    if button_id.startswith(PAYMENT_BUTTON_PREFIX):
+        await handle_payment_press(conn, msg)
+    elif is_perunio_button(button_id):
+        await handle_perunio_press(conn, msg, button_id, roles.admins)
+    elif is_key_button(button_id):
+        await handle_key_press(conn, msg, button_id)
+    else:
+        return False
+    return True
 
 
 async def _handle_non_press(
