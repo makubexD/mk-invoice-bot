@@ -48,6 +48,11 @@ class KernelTaskContext:
         async with self.pool.connection() as conn, conn.transaction():
             yield conn
 
+    @property
+    def timezone(self) -> str:
+        """The owner's time zone."""
+        return self.services.timezone
+
     def now(self) -> datetime:
         """The injected clock's time."""
         return self.clock()

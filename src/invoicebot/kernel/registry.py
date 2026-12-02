@@ -128,6 +128,10 @@ class TaskContext(Protocol):
 
     owner: str
 
+    @property
+    def timezone(self) -> str:
+        """The owner's time zone, for the dates a task reads."""
+
     def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
         """Open a connection in a transaction that commits when the ``with`` body ends without error."""
 
