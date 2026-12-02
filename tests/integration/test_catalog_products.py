@@ -546,3 +546,25 @@ async def test_splitting_a_name_makes_a_distinct_product_the_matcher_knows(
     named = adding.NamedAs("Surtida Dulce", "typed")
     _, found = await adding.find(conn, named, matching, actor="ana", now=NOW)
     assert (found.kind, found.product_id) == ("exact", added.id)
+
+
+async def test_create_with_first_load_keeps_alias_grade_names_apart_with_a_doubt(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C14, E-D051: two alias-grade loaded names are two products and one first_load doubt."""
+    matching = adding.Matching(CatalogSettings(), DICTIONARY, first_load=True)
+
+    def request(name: str) -> adding.ProductRequest:
+        return adding.ProductRequest(name, category_id, "unidad", None, 1, "first_load", None)
+
+    first, _ = await adding.create(
+        conn, request("Kola Inglesa 2.25 L caja x6"), matching, actor="load", now=NOW
+    )
+    second, found = await adding.create(
+        conn, request("Kola Inglés 2.25 L x6"), matching, actor="load", now=NOW
+    )
+
+    assert second.id != first.id
+    assert found.kind == "new"
+    cur = await conn.execute("SELECT product_a, product_b, reason, state FROM catalog_doubts")
+    assert await cur.fetchall() == [(first.id, second.id, "first_load", "open")]

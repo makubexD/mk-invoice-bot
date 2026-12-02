@@ -38,6 +38,7 @@ class Matching:
 
     settings: CatalogSettings
     dictionary: Dictionary
+    first_load: bool = False
 
 
 @dataclass(frozen=True)
@@ -54,7 +55,12 @@ async def find(
 ) -> tuple[MergeKey, Match]:
     """Match a name against the catalog; an ``alias`` match adds it to the matched product."""
     key = normalize(named.name, matching.dictionary)
-    found = match(key, await products.candidates(conn, matching.dictionary), matching.settings)
+    found = match(
+        key,
+        await products.candidates(conn, matching.dictionary),
+        matching.settings,
+        first_load=matching.first_load,
+    )
     if found.kind == "alias" and found.product_id is not None:
         alias = NewAlias(named.name, key.key, named.source, named.party_id)
         await products.add_alias(conn, found.product_id, alias, actor=actor, now=now)
