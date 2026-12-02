@@ -16,6 +16,7 @@ import contextlib
 import hashlib
 import logging
 import os
+import re
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -35,8 +36,8 @@ from invoicebot.fetchers.base import is_pdf
 from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, load_paid, paid_dir
 from invoicebot.pipeline.edits import parse_field
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
-from invoicebot.pipeline.outgoing import Addressee, queue_message
-from invoicebot.pipeline.questions import STATUS_ACTION
+from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
+from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STATUS_ACTION
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
 from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
@@ -54,11 +55,12 @@ from invoicebot.rules.messages_es import (
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
     MESSAGES,
+    REPROCESS_STARTED,
     TIPO_NAME,
     UNTIL_TODAY,
     UNTIL_TOMORROW,
 )
-from invoicebot.states import MANUAL_REQUIRED, RECEIVED, StateMoved
+from invoicebot.states import CANCELLED, FAILED, MANUAL_REQUIRED, RECEIVED, StateMoved
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
@@ -109,7 +111,11 @@ KEY_BUTTON_PREFIX: Final = "k"
 KEY_ACTION_FIX: Final = "fix"
 KEY_ACTION_PDF: Final = "pdf"
 KEY_ACTION_RETRY: Final = "retry"
+_KEY_ACTIONS: Final = frozenset({KEY_ACTION_FIX, KEY_ACTION_PDF, KEY_ACTION_RETRY})
 SECONDS_PER_MINUTE: Final = 60
+#: BR-K06: the sender is asked for the corrected key.
+RULE_KEY_FIX: Final = "BR-K06"
+_KEY_PRESS: Final = re.compile(rf"{KEY_BUTTON_PREFIX}([0-9]{{1,9}}):([a-z]+)")
 #: The folder, inside the invoice's tmp folder, that holds the PDF a typed key fetched.
 CLAVE_DIRECTORY: Final = "clave"
 #: The only kind a key fetch asks for.
@@ -506,3 +512,124 @@ def _write_private(path: Path, content: bytes) -> None:
         with contextlib.suppress(OSError):
             part.unlink()
         raise
+
+
+def is_key_button(button_id: str) -> bool:
+    """Return whether ``button_id`` is a key flow button: ``k<invoice id>:<action>``."""
+    return _KEY_PRESS.fullmatch(button_id) is not None
+
+
+async def retry_key_fetch(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
+    """Send a key invoice that waits for the person back to ``RECEIVED`` with a new ``fetch_key`` job (R-S12).
+
+    Only an invoice in ``MANUAL_REQUIRED``, or ``FAILED`` with no file, that still holds its key
+    goes back; anything else returns False and changes nothing. ``state`` is the invoice's current
+    state, and the move is guarded by it. The caller owns the transaction.
+    """
+    if state not in (MANUAL_REQUIRED, FAILED) or await key_of(conn, invoice_id) is None:
+        return False
+    if state == FAILED and await has_file(conn, invoice_id):
+        return False
+    await set_state(conn, invoice_id, RECEIVED, expected=state)
+    await _update_key_data(conn, invoice_id, retry_until=None, blocked=None, fixing=False)
+    await enqueue(conn, invoice_id, FETCH_KEY_STEP)
+    return True
+
+
+async def key_invoice_fixing(conn: AsyncConnection[Any], profile_id: str) -> int | None:
+    """Return the profile's newest key invoice that waits for a corrected key, or None (R-S12)."""
+    cur = await conn.execute(
+        """
+        SELECT id FROM invoices
+        WHERE profile_id = %s AND state = %s AND flow_data_json->'clave'->>'fixing' = 'true'
+        ORDER BY id DESC LIMIT 1
+        """,
+        (profile_id, MANUAL_REQUIRED),
+    )
+    row = await cur.fetchone()
+    return None if row is None else int(row[0])
+
+
+async def correct_key(
+    conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int, key: KeyText, timezone: str
+) -> None:
+    """Replace the key of a ``MANUAL_REQUIRED`` invoice and fetch it again (R-S12, BR-E04).
+
+    The reading's four fields change and the natural key is claimed again. A live holder of the
+    new key cancels this invoice with BR-E04. The caller owns the transaction.
+    """
+    reading = _reading(key)
+    claimed = natural_key(msg.profile_id, reading)
+    holder = None if claimed is None else await claim_natural_key(conn, invoice_id, claimed)
+    if holder is not None:
+        await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_DUPLICATE, expected=MANUAL_REQUIRED)
+        await _answer_duplicate(
+            conn,
+            Addressee(msg.channel, msg.profile_id),
+            holder.invoice_id,
+            holder.created_at,
+            reading,
+            timezone,
+        )
+        return
+    await save_reading(conn, invoice_id, reading)
+    await _update_key_data(
+        conn, invoice_id, ruc=key.ruc, tipo=key.tipo, serie=key.serie, numero=key.numero, fixing=False
+    )
+    await retry_key_fetch(conn, invoice_id, MANUAL_REQUIRED)
+
+
+async def handle_key_press(conn: AsyncConnection[Any], msg: InboundMessage, button_id: str) -> bool:
+    """Run a ``k<id>:<action>`` button from the invoice's own sender; return False when it is ignored (R-S12).
+
+    Only in ``MANUAL_REQUIRED``: any other state is a stale press answered with BR-S02. ``retry`` fetches
+    again, ``fix`` asks for the corrected key (BR-K06) and ``pdf`` asks for the PDF. A press for another
+    profile's invoice, or an unknown action, is logged and changes nothing.
+    """
+    match = _KEY_PRESS.fullmatch(button_id)
+    head = None if match is None else await load_invoice_head(conn, int(match.group(1)))
+    if (
+        match is None
+        or head is None
+        or head.profile_id != msg.profile_id
+        or match.group(2) not in _KEY_ACTIONS
+    ):
+        logger.info("ignored key button", extra={"profile_id": msg.profile_id})
+        return False
+    invoice_id = int(match.group(1))
+    addressee = Addressee(msg.channel, msg.profile_id)
+    if head.state != MANUAL_REQUIRED or await key_of(conn, invoice_id) is None:
+        await queue_stale(conn, addressee, invoice_id, head.state)
+        return True
+    action = match.group(2)
+    if action == KEY_ACTION_RETRY:
+        await retry_key_fetch(conn, invoice_id, head.state)
+        await queue_message(
+            conn,
+            addressee,
+            REPROCESS_STARTED.format(id=invoice_id),
+            invoice_id=invoice_id,
+            rule_id=RULE_REPROCESS,
+        )
+    elif action == KEY_ACTION_FIX:
+        await _update_key_data(conn, invoice_id, fixing=True)
+        await queue_message(
+            conn,
+            addressee,
+            MESSAGES[RULE_KEY_FIX].format(id=invoice_id),
+            invoice_id=invoice_id,
+            rule_id=RULE_KEY_FIX,
+        )
+    else:
+        await queue_message(
+            conn, addressee, MESSAGES["BR-F13_upload"], invoice_id=invoice_id, rule_id=RULE_DOCS_NEEDED
+        )
+    return True
+
+
+async def _update_key_data(conn: AsyncConnection[Any], invoice_id: int, **changes: Any) -> None:
+    """Set ``changes`` in the invoice's key flow data, keeping the rest of it."""
+    entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)
+    await merge_flow_data(
+        conn, invoice_id, {KEY_DATA: {**(entry if isinstance(entry, dict) else {}), **changes}}
+    )

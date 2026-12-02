@@ -27,7 +27,13 @@ from invoicebot.pipeline.commands import (
 )
 from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
 from invoicebot.pipeline.fetch_key import RULE_BACK_PRESSURE as RULE_BACK_PRESSURE
-from invoicebot.pipeline.fetch_key import start_key_fetch
+from invoicebot.pipeline.fetch_key import (
+    correct_key,
+    handle_key_press,
+    is_key_button,
+    key_invoice_fixing,
+    start_key_fetch,
+)
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
@@ -213,6 +219,9 @@ async def _handle_press(
     if button_id.startswith(PAYMENT_BUTTON_PREFIX):
         await handle_payment_press(conn, msg)
         return None
+    if is_key_button(button_id):
+        await handle_key_press(conn, msg, button_id)
+        return None
     if button_id.startswith(TEACH_BUTTON_PREFIX) and roles.teach is not None:
         await handle_teach_press(conn, msg, roles.teach)
         return None
@@ -386,6 +395,10 @@ async def _answer_key_text(
         reason = KEY_RUC_CHECK if key.check_digit else KEY_RUC_LENGTH.format(n=key.digits)
         await _add_outbox(conn, msg, RULE_BAD_KEY_RUC, MESSAGES[RULE_BAD_KEY_RUC].format(reason=reason))
         return IntakeResult(status="stored", invoice_id=None)
+    fixing = await key_invoice_fixing(conn, msg.profile_id)
+    if fixing is not None:
+        await correct_key(conn, msg, fixing, key, timezone)
+        return IntakeResult(status="stored", invoice_id=fixing)
     started = await start_key_fetch(conn, msg, key, max_queued_per_sender, timezone)
     return IntakeResult(status=started.status, invoice_id=started.invoice_id)
 

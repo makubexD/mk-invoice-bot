@@ -27,6 +27,7 @@ from invoicebot.pipeline.fetch_key import (
     make_fetch_key_handler,
     start_key_fetch,
 )
+from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -36,6 +37,7 @@ from invoicebot.rules.messages_es import (
     KEY_GAVE_UP_LINE,
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
+    MESSAGES,
 )
 from invoicebot.store.invoices import CANCELLED, create_invoice, load_reading, save_reading, set_state
 from invoicebot.store.messages import store_inbound
@@ -788,3 +790,153 @@ async def test_fetch_key_the_delayed_job_of_a_cancelled_invoice_does_nothing(
     await handler(again)
 
     assert len(port.calls) == calls
+
+
+async def _inbound(
+    pool: AsyncConnectionPool[AsyncConnection[Any]],
+    external_id: str,
+    *,
+    text: str = "",
+    button: str | None = None,
+    profile_id: str = PROFILE,
+) -> None:
+    """Hand one message or button press to intake, as the channel adapter does."""
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id=external_id,
+        profile_id=profile_id,
+        sender_role="owner",
+        text=text,
+        button_id=button,
+        received_at=datetime.now(UTC),
+    )
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MediaMaxBytes(image=1, pdf=PDF_CAP, xml=1, zip=1),
+            timezone=TIMEZONE,
+        )
+
+
+async def _park(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, error: Exception, external_id: str = "k1"
+) -> int:
+    """Start a key invoice and run its fetch against a port that fails with ``error``; return its id."""
+    async with pool.connection() as conn:
+        started = await _start(conn, external_id)
+        assert started.invoice_id is not None
+        job = await _job_of(conn, started.invoice_id)
+    port = _port()
+    port.fail(KEY_TEXT, error)  # type: ignore[arg-type]  # every failure here is a SunatPortError
+    await make_fetch_key_handler(pool, _setup(port, tmp_path))(job)
+    return started.invoice_id
+
+
+async def _fetch_jobs(conn: AsyncConnection[Any]) -> int:
+    cur = await conn.execute("SELECT count(*) FROM jobs WHERE step = %s", (FETCH_KEY_STEP,))
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_a_corrected_key_replaces_the_key_of_the_same_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K06: Corregir asks for the key; the next key text corrects the same invoice."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotFound("unknown"))
+
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:fix")
+    async with db_pool.connection() as conn:
+        assert (await _last_reply(conn))[0] == "BR-K06"
+    await _inbound(db_pool, "t1", text="20000000001 E001-41")
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "RECEIVED"
+        assert await key_of(conn, invoice_id) == KeyText("20000000001", "01", "E001", "41")
+        assert await _count(conn, "invoices") == 1
+        assert await _fetch_jobs(conn) == 2
+        reading = await load_reading(conn, invoice_id)
+        assert reading is not None
+        assert reading.value("numero") == "41"
+        cur = await conn.execute("SELECT flow_data_json->'clave'->>'fixing' FROM invoices")
+        assert await cur.fetchone() == ("false",)
+
+
+async def test_a_corrected_key_held_by_another_live_invoice_cancels_this_one(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-E04: the corrected key is a duplicate of a live invoice: this one is cancelled."""
+    async with db_pool.connection() as conn:
+        holder = await _start(conn, "k0", KeyText("20000000001", "01", "E001", "41"))
+    invoice_id = await _park(db_pool, tmp_path, SunatNotFound("unknown"))
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:fix")
+
+    await _inbound(db_pool, "t1", text="20000000001 E001-41")
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "CANCELLED"
+        rule, text = (await _replies(conn))[-1]
+        assert await _fetch_jobs(conn) == 2  # the holder's and this invoice's first; no new one
+    assert rule == "BR-E04"
+    assert f"(#{holder.invoice_id})" in text
+
+
+async def test_retry_after_a_final_failure_fetches_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: Reintentar on BR-K05 puts the invoice back to RECEIVED with a new job."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotDownloadable("guia"))
+
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:retry")
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "RECEIVED"
+        assert await _fetch_jobs(conn) == 2
+        assert (await _replies(conn))[-1][1] == f"Vuelvo a intentar el comprobante #{invoice_id}."
+
+
+async def test_retry_on_an_invoice_that_is_not_waiting_is_stale(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12, BR-S02: a press on a RECEIVED invoice answers that the button no longer applies."""
+    async with db_pool.connection() as conn:
+        started = await _start(conn, "k1")
+    assert started.invoice_id is not None
+
+    await _inbound(db_pool, "p1", button=f"k{started.invoice_id}:retry")
+
+    async with db_pool.connection() as conn:
+        assert (await _replies(conn))[-1][0] == "BR-S02"
+        assert await _fetch_jobs(conn) == 1
+
+
+async def test_a_key_button_from_another_profile_is_ignored(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S12: a press for someone else's invoice changes nothing, says nothing and is logged."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotDownloadable("guia"))
+    async with db_pool.connection() as conn:
+        before = await _count(conn, "outbox")
+
+    with caplog.at_level(logging.INFO, logger="invoicebot.pipeline.fetch_key"):
+        await _inbound(db_pool, "p1", button=f"k{invoice_id}:retry", profile_id="someone-else")
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+        assert await _count(conn, "outbox") == before
+    assert any("ignored key button" in record.getMessage() for record in caplog.records)
+
+
+async def test_the_pdf_button_asks_for_the_pdf_and_keeps_the_state(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-F13: Te envío el PDF answers with the upload text and moves nothing."""
+    invoice_id = await _park(db_pool, tmp_path, SunatNotDownloadable("guia"))
+
+    await _inbound(db_pool, "p1", button=f"k{invoice_id}:pdf")
+
+    async with db_pool.connection() as conn:
+        assert (await _replies(conn))[-1][1] == MESSAGES["BR-F13_upload"]
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
