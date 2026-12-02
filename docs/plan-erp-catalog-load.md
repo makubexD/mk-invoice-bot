@@ -86,7 +86,9 @@ thread ids only.
 
 ## Timing
 
-Filled by Step 19.
+Step 19, 2026-12-01 (`scripts/catalog_match_timing.py`, 5,000 synthetic products, 20 typed `create` calls, no pool,
+local Postgres): median 144 ms, 95th percentile 171 ms. Under the 200 ms line, so `find` stays on the loop and
+nothing moved to a thread.
 
 ## Rehearsal
 

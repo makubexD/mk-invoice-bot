@@ -1,9 +1,11 @@
 """Integration tests for the catalog's products, aliases, rename, hide and merge store."""
 
+import importlib.util
 from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -25,6 +27,7 @@ Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 12, 1, 13, 10, tzinfo=UTC)
 DICTIONARY = load_dictionary(None)
+TIMING_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "catalog_match_timing.py"
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -635,3 +638,17 @@ async def test_name_created_through_the_pool_is_found_exact_by_the_next_one(
     second, found = await adding.create(conn, request, matching, actor="load", now=NOW, pool=pool)
 
     assert (found.kind, second.id) == ("exact", first.id)
+
+
+async def test_match_timing_script_on_a_small_catalog_times_every_create(conn: Conn) -> None:
+    """R-C14: the timing script builds a synthetic catalog and times each typed create."""
+    spec = importlib.util.spec_from_file_location("catalog_match_timing", TIMING_SCRIPT)
+    assert spec is not None
+    assert spec.loader is not None
+    script = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(script)
+
+    durations = await script.measure(conn, 200, 3)
+
+    assert len(durations) == 3
+    assert all(duration > 0 for duration in durations)
