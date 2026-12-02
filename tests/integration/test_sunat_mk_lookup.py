@@ -165,3 +165,23 @@ async def test_lookup_with_a_connection_of_another_type_is_refused(
     """R-S16: a connection that is not a psycopg AsyncConnection raises TypeError before any read."""
     with pytest.raises(TypeError, match="AsyncConnection"):
         await _port(db_pool).lookup_ruc(RUC, object())
+
+
+async def test_lookup_that_times_out_on_a_locked_table_leaves_the_callers_connection_usable(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S16: a locked padron makes the lookup SunatUnavailable; the caller's connection goes on."""
+    await _seed_row(db_pool)
+    await _seed_loaded_at(db_pool)
+    secrets = SecretStore({"perunio_api_key": "test-key"}).scoped(ADAPTER, set(SECRETS))
+    port = MkSunatPort(secrets, 20, 0.3, db_pool)
+    async with db_pool.connection() as locker, db_pool.connection() as conn:
+        await locker.execute("LOCK TABLE padron IN ACCESS EXCLUSIVE MODE")
+        try:
+            async with conn.transaction():
+                with pytest.raises(SunatUnavailable):
+                    await port.lookup_ruc(RUC, conn)
+                cur = await conn.execute("SELECT 1")
+                assert await cur.fetchone() == (1,)
+        finally:
+            await locker.rollback()

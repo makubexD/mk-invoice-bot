@@ -15,6 +15,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot import padron
 from invoicebot.config.models import Padron
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
 from invoicebot.padron import ImportResult
@@ -258,3 +259,30 @@ async def test_refresh_refuses_a_header_only_padron_and_keeps_the_old_rows(
         staging = (await cur.fetchone())[0]
     assert kept is not None
     assert staging is None
+
+
+async def test_refresh_reports_a_padron_that_stayed_locked_and_keeps_the_old_rows(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S16: a padrón locked through every swap try fails the refresh as swap_busy; the old rows stay."""
+    monkeypatch.setattr(padron, "SWAP_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(padron, "SWAP_PAUSE_S", 0.01)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO padron (ruc, razon_social, estado, condicion) "
+            "VALUES (%s, 'VIEJA', 'ACTIVO', 'HABIDO')",
+            (int(SECOND_RUC),),
+        )
+    body = _padron_zip([f"{FIRST_RUC}|EMPRESA UNO|ACTIVO|HABIDO", f"{SECOND_RUC}|EMPRESA DOS|ACTIVO|HABIDO"])
+
+    async with db_pool.connection() as reader, httpx.AsyncClient(transport=_ok(body)) as http:
+        await reader.execute("SELECT count(*) FROM padron")
+        with pytest.raises(PadronRefreshError) as raised:
+            await refresh_padron(db_pool, http, _cfg(), tmp_path)
+        await reader.rollback()
+
+    assert raised.value.reason == "swap_busy"
+    async with db_pool.connection() as conn:
+        found = await lookup(conn, SECOND_RUC)
+    assert found is not None
+    assert found.razon_social == "VIEJA"

@@ -19,7 +19,7 @@ from typing import Literal
 import httpx
 
 from invoicebot.config.models import Padron
-from invoicebot.padron import ImportResult, PadronShrankError, load_staging, swap_staging
+from invoicebot.padron import ImportResult, PadronShrankError, PadronSwapBusy, load_staging, swap_staging
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
@@ -31,7 +31,7 @@ PADRON_DIRECTORY = "padron"
 ZIP_NAME = "padron_reducido_ruc.zip"
 
 #: The stage that failed; the daily loop logs it as the warning's reason.
-PadronReason = Literal["status", "size", "timeout", "import_timeout", "rows"]
+PadronReason = Literal["status", "size", "timeout", "import_timeout", "rows", "swap_busy"]
 
 
 class PadronRefreshError(Exception):
@@ -110,6 +110,8 @@ async def _import(pool: Pool, zip_path: Path, timeout_s: float) -> ImportResult:
             return result
         except PadronShrankError as err:
             raise PadronRefreshError("rows") from err
+        except PadronSwapBusy as err:
+            raise PadronRefreshError("swap_busy") from err
         finally:
             if not conn.broken:
                 await conn.set_autocommit(False)
