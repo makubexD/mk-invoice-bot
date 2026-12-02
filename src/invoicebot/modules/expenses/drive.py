@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import asyncio
-import mimetypes
+import logging
 import os
 from pathlib import Path
 
@@ -17,9 +17,26 @@ MONTH_FOLDER = "Compras - Pagos"
 #: The subfolder each document kind goes into; ``invoice`` and ``other`` sit in the expense folder itself.
 SUBFOLDERS = {"payment_proof": "Comprobantes", "quote": "Cotizaciones", "guia": "Guias"}
 
+logger = logging.getLogger(__name__)
+
+#: The file kinds an expense takes, with the mime each is saved under.
+EXTENSIONS = {
+    "pdf": "application/pdf",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "xml": "application/xml",
+}
+
 _STAGED_FILE_MODE = 0o600
 _STAGING_DIR_MODE = 0o700
-_FALLBACK_MIME = "application/octet-stream"
+
+
+def mime_of(ext: str) -> str:
+    """Return the mime of an allowed extension; any other raises ``ValueError``."""
+    try:
+        return EXTENSIONS[ext]
+    except KeyError:
+        raise ValueError(f"extension {ext!r} is not one of {sorted(EXTENSIONS)}") from None
 
 
 def _month_path(year: int, month: int) -> tuple[str, str, str]:
@@ -34,7 +51,10 @@ async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> se
         if found is None:
             return set()
         parent_id = found.id
-    numbers = (names.nn_prefix(item.name) for item in await folders.children(parent_id))
+    children = await folders.children(parent_id)
+    if any(names.has_oversized_prefix(item.name) for item in children):
+        logger.warning("folders of %d-%02d have a number above 999; they are ignored", year, month)
+    numbers = (names.nn_prefix(item.name) for item in children)
     return {number for number in numbers if number is not None}
 
 
@@ -83,6 +103,7 @@ async def save_file(
 
     A file of that name already there is the one an earlier, unrecorded attempt saved, so it is reused.
     """
+    mime_of(Path(name).suffix.removeprefix("."))
     subfolder = SUBFOLDERS.get(kind)
     folder_id = (
         expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
@@ -93,9 +114,14 @@ async def save_file(
     return await folders.put_file(folder_id, name, data, mime)
 
 
+def _staging_dir(data_dir: Path) -> Path:
+    return data_dir / "expenses" / "staging"
+
+
 def stage_path(data_dir: Path, document_id: int, ext: str) -> Path:
-    """Return where a document's file waits until it can go to Drive."""
-    return data_dir / "expenses" / "staging" / f"{document_id}.{ext}"
+    """Return where a document's file waits until it can go to Drive; only allowed extensions have one."""
+    mime_of(ext)
+    return _staging_dir(data_dir) / f"{document_id}.{ext}"
 
 
 def _write_staged(path: Path, data: bytes) -> None:
@@ -118,7 +144,7 @@ def _read_staged(path: Path) -> bytes | None:
 
 def _staged_ids(data_dir: Path) -> dict[int, Path]:
     """Return the staged files by document id; names that are not ``<id>.<ext>`` are ignored."""
-    directory = stage_path(data_dir, 0, "x").parent
+    directory = _staging_dir(data_dir)
     if not directory.is_dir():
         return {}
     return {int(path.stem): path for path in directory.iterdir() if path.stem.isdecimal()}
@@ -168,7 +194,7 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
         data = await asyncio.to_thread(_read_staged, staged)
         if data is None:
             continue
-        mime = mimetypes.guess_type(document.file_name)[0] or _FALLBACK_MIME
+        mime = mime_of(ext)
         file_id = await save_file(env.folders, folder_id, document.kind, document.file_name, data, mime)
         async with tx() as conn:
             await changes.set_document_file(conn, document.id, file_id)

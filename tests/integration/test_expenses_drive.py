@@ -87,6 +87,39 @@ async def test_month_nns_reads_numbered_folders_only() -> None:
     assert await drive.month_nns(folders, ROOT, 2026, 11) == {3, 12}
 
 
+async def test_month_nns_ignores_numbers_above_999_and_warns_once(caplog: pytest.LogCaptureFixture) -> None:
+    """R-G8: ``1000_B`` is not a payee number; one warning names the month only."""
+    folders = FakeFolders(ROOT)
+    for name in ("01_A", "1000_B", "2000_C"):
+        folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/{name}")
+    with caplog.at_level("WARNING"):
+        assert await drive.month_nns(folders, ROOT, 2026, 11) == {1}
+    assert [r.getMessage() for r in caplog.records] == [
+        "folders of 2026-11 have a number above 999; they are ignored"
+    ]
+
+
+async def test_mime_of_derives_the_mime_and_refuses_other_extensions() -> None:
+    """R-G10: only pdf, jpg, png and xml are filed."""
+    assert drive.mime_of("jpg") == "image/jpeg"
+    with pytest.raises(ValueError, match="exe"):
+        drive.mime_of("exe")
+
+
+async def test_stage_path_refuses_an_extension_outside_the_list(tmp_path: Path) -> None:
+    """R-G10: a staged file has an allowed extension."""
+    with pytest.raises(ValueError, match="exe"):
+        drive.stage_path(tmp_path, 1, "exe")
+
+
+async def test_save_file_refuses_an_extension_outside_the_list() -> None:
+    """R-G10: nothing is created for a name with another extension."""
+    folders = FakeFolders(ROOT)
+    with pytest.raises(ValueError, match="exe"):
+        await drive.save_file(folders, ROOT, "other", "x.exe", b"x", "application/octet-stream")
+    assert not folders.calls
+
+
 async def test_month_nns_without_the_year_folder_creates_nothing() -> None:
     """R-G8: a missing level means no numbers, and the read never creates a folder."""
     folders = FakeFolders(ROOT)
