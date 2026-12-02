@@ -13,13 +13,30 @@ from typing import Any, Final
 
 from psycopg import AsyncConnection
 
-from invoicebot.modules.catalog import parties, suppliers
-from invoicebot.modules.catalog.adding import Matching
+from invoicebot.modules.catalog import adding, parties, prices, suppliers
+from invoicebot.modules.catalog.adding import CandidatePool, Matching, ProductRequest
 from invoicebot.modules.catalog.parties import NewSupplier
+from invoicebot.modules.catalog.prices import NewPrice
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.sunat.port import SunatPort
 
 SHORT_NAME_MAX: Final = 40
+PRODUCT_NAME_MAX: Final = 80
+SOURCE: Final = "first_load"
+SERVICE_UNIT: Final = "ZZ"
+PRICE_CURRENCIES: Final = frozenset({"PEN", "USD", "EUR"})
+_PRICE_PLACES: Final = Decimal("0.0001")
+#: UBL unit codes as purchase units (E-D063); ``KGM`` and ``LTR`` are price units only.
+PURCHASE_UNIT_BY_CODE: Final = {
+    "NIU": "unidad",
+    "C62": "unidad",
+    "UND": "unidad",
+    "BX": "caja",
+    "CJ": "caja",
+    "PK": "paquete",
+    "PQ": "paquete",
+}
+PRICE_UNIT_BY_CODE: Final = PURCHASE_UNIT_BY_CODE | {"KGM": "kg", "LTR": "l"}
 
 
 class LoadError(RuntimeError):
@@ -202,3 +219,64 @@ class Loader:
         party = await parties.add_supplier(self.conn, new, actor=self.actor, now=self.now)
         self.report.suppliers_new += 1
         return party.id
+
+    async def load_row(self, row: LoadRow, pool: CandidatePool) -> None:
+        """Add the row's supplier, product and price; a row adds nothing a second time (E-D065).
+
+        A blank description is dropped; a service line (``ZZ``) is counted as ignored (E-D063).
+        """
+        description = row.description.strip()
+        if not description:
+            return
+        if row.unit_code == SERVICE_UNIT:
+            self.report.lines_ignored += 1
+            return
+        self.report.rows += 1
+        supplier_id = await self.supplier_for(row)
+        name = cut_at_word(description, PRODUCT_NAME_MAX)
+        self.report.names_cut += name != description
+        category_id = await self.load_category(self.category_name_for(row))
+        request = ProductRequest(
+            name=name,
+            category_id=category_id,
+            purchase_unit=PURCHASE_UNIT_BY_CODE.get(row.unit_code or ""),
+            export_unit=None,
+            factor=1,
+            source=SOURCE,
+            party_id=supplier_id,
+            full_text=description,
+        )
+        product, found = await adding.create(
+            self.conn, request, self.matching, actor=self.actor, now=self.now, pool=pool
+        )
+        self.report.products_new += found.kind == "new"
+        await self._add_price(row, product.id, supplier_id)
+
+    async def _add_price(self, row: LoadRow, product_id: int, supplier_id: int | None) -> None:
+        amount = row.amount.quantize(_PRICE_PLACES) if row.amount is not None else None
+        if (
+            supplier_id is None
+            or amount is None
+            or amount <= 0
+            or row.currency not in PRICE_CURRENCIES
+            or row.priced_on is None
+        ):
+            self.report.prices_skipped += 1
+            return
+        price = NewPrice(
+            product_id=product_id,
+            party_id=supplier_id,
+            amount=amount,
+            currency=row.currency,
+            unit=PRICE_UNIT_BY_CODE.get(row.unit_code or ""),
+            priced_on=row.priced_on,
+            source=SOURCE,
+            source_ref=f"{row.file_ref}#{row.line}",
+            includes_igv=row.includes_igv,
+        )
+        if await prices.has_price(self.conn, price):
+            return
+        await prices.add_price(self.conn, price, actor=self.actor, now=self.now)
+        self.report.prices_new += 1
+        self.report.first_date = min(filter(None, (self.report.first_date, row.priced_on)))
+        self.report.last_date = max(filter(None, (self.report.last_date, row.priced_on)))

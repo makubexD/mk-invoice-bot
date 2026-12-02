@@ -155,6 +155,31 @@ async def add_price(conn: AsyncConnection[Any], price: NewPrice, *, actor: str, 
     return await _stored_price(conn, price.product_id, price_id)
 
 
+async def has_price(conn: AsyncConnection[Any], price: NewPrice) -> bool:
+    """Tell whether the product's family already has this price from this supplier (E-D065).
+
+    The same supplier, amount, currency, unit, date, ``includes_igv`` and source count as the same
+    price, whichever product of the family it was stored on; a correction is not looked at.
+    """
+    family = await family_ids(conn, price.product_id)
+    cur = await conn.execute(
+        "SELECT 1 FROM catalog_prices WHERE product_id = ANY(%s) AND party_id = %s AND amount = %s "
+        "AND currency = %s AND unit IS NOT DISTINCT FROM %s AND priced_on = %s AND includes_igv = %s "
+        "AND source = %s LIMIT 1",
+        (
+            family,
+            price.party_id,
+            price.amount,
+            price.currency,
+            price.unit,
+            price.priced_on,
+            price.includes_igv,
+            price.source,
+        ),
+    )
+    return await cur.fetchone() is not None
+
+
 async def prices_for(conn: AsyncConnection[Any], product_id: int) -> list[Price]:
     """Return the family's prices, corrected ones too (R-C17).
 

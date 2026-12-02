@@ -31,6 +31,7 @@ class ProductRequest:
     factor: int
     source: str
     party_id: int | None
+    full_text: str | None = None
 
 
 @dataclass(frozen=True)
@@ -74,6 +75,12 @@ class NamedAs:
     name: str
     source: str
     party_id: int | None = None
+    full_text: str | None = None
+
+    @property
+    def text(self) -> str:
+        """The text the merge key is built from: the full description when ``name`` is its cut form."""
+        return self.full_text or self.name
 
 
 async def find(
@@ -90,11 +97,11 @@ async def find(
     With a ``pool`` the match runs against it and a new alias's key is added to it; without one the
     candidates are read from the database.
     """
-    key = normalize(named.name, matching.dictionary)
+    key = normalize(named.text, matching.dictionary)
     candidates = pool.candidates if pool is not None else await products.candidates(conn, matching.dictionary)
     found = match(key, candidates, matching.settings, first_load=matching.first_load)
     if found.kind == "alias" and found.product_id is not None:
-        alias = NewAlias(named.name, key.key, named.source, named.party_id)
+        alias = NewAlias(named.text, key.key, named.source, named.party_id)
         await products.add_alias(conn, found.product_id, alias, actor=actor, now=now)
         if pool is not None:
             pool.add(found.product_id, key)
@@ -121,7 +128,7 @@ async def create(
 
     The product screen's ``_save`` checks the category by the same rule before calling this.
     """
-    named = NamedAs(request.name, request.source, request.party_id)
+    named = NamedAs(request.name, request.source, request.party_id, request.full_text)
     key, found = await find(conn, named, matching, actor=actor, now=now, pool=pool)
     if found.product_id is not None:
         stored = await products.get_product(conn, found.product_id)
@@ -139,6 +146,7 @@ async def create(
         merge_key=key.key,
         source=request.source,
         party_id=request.party_id,
+        alias_raw=request.full_text,
     )
     product = await products.add_product(conn, new_product, actor=actor, now=now)
     await doubts.add_doubts(conn, product.id, found.doubts)

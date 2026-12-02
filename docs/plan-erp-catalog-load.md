@@ -257,11 +257,11 @@ Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 ## Step 7: Loaded products and prices `[worker]`
 
 Files: `src/invoicebot/modules/catalog/load.py`, `src/invoicebot/modules/catalog/prices.py`,
-`src/invoicebot/modules/catalog/adding.py`, `tests/integration/test_catalog_load.py`.
+`src/invoicebot/modules/catalog/adding.py`, `src/invoicebot/modules/catalog/products.py`,
+`tests/integration/test_catalog_load.py`.
 
 1. `take(row)`: strip the description; empty → the row is dropped; unit `ZZ` → dropped, `lines_ignored += 1`
-   (E-D063). The merge key is built from the full description: `ProductRequest` gains `key_text: str | None = None`
-   and `adding.create` normalises `key_text or name`. Over 80 characters → the display name is cut at the last space at
+   (E-D063). The merge key is built from the full description: `ProductRequest` gains `full_text: str | None = None`: `adding.create` normalises `full_text or name`, and the product's first alias keeps that full text (`NewProduct.alias_raw`), because candidates are rebuilt from alias text. Over 80 characters → the display name is cut at the last space at
    or before 80, else at 80, and `names_cut += 1` (E-D064). The category is the source's own or the load's.
 2. The product: `adding.create` with `ProductRequest(name, load category, purchase unit by the E-D063 map, export unit
 None, factor 1, source "first_load", party_id = the supplier or None)`, `Matching(first_load=True)` and the run's
