@@ -2,7 +2,7 @@
 
 import logging
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
@@ -131,7 +131,9 @@ async def _run_recheck(pool: Pool, port: FakeSunat) -> None:
         CFG.owner.timezone,
         MenuSlot(),
     )
-    context = KernelTaskContext(pool, module, services, merge([CATALOG]), OWNER, lambda: NOW)
+    context = KernelTaskContext(
+        pool, module, services, merge([CATALOG]), OWNER, lambda: NOW, timedelta(minutes=30)
+    )
     await task.run(context)
 
 

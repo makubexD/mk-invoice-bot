@@ -86,6 +86,10 @@ class BankSettings(BaseModel):
         for (last4, currency), count in pairs.items():
             if count > 1:
                 raise ValueError(f"two active accounts share {last4} {currency}")
+        sheets = Counter((account.sheet_code, account.currency) for account in self.active_accounts)
+        for (sheet_code, currency), count in sheets.items():
+            if count > 1:
+                raise ValueError(f"two active accounts share sheet code {sheet_code} {currency}")
         return self
 
     @property

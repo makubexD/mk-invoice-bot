@@ -91,7 +91,7 @@ async def test_passwords_travel_on_stdin_only(monkeypatch: pytest.MonkeyPatch) -
     await HelperUnlocker(passwords=(PASSWORD,), max_bytes=123, max_pages=4).unlock(PDF)
     assert json.loads(fake.stdin)["passwords"] == [PASSWORD]
     assert all(PASSWORD not in item for item in fake.argv)
-    assert list(fake.argv) == [sys.executable, "-m", "invoicebot.pdfunlock", "123", "4"]
+    assert list(fake.argv) == [sys.executable, "-P", "-m", "invoicebot.pdfunlock", "123", "4"]
 
 
 async def test_repr_holds_no_password_and_no_bytes(monkeypatch: pytest.MonkeyPatch) -> None:
@@ -132,3 +132,13 @@ def test_build_unlocker_skips_an_inactive_account() -> None:
     store = SecretStore({"bank_ba_pen": PASSWORD, "bank_bb_usd": "other"})
     assert build_unlocker(store, _section(active=False)).passwords == (PASSWORD,)
     assert build_unlocker(store, _section()).passwords == (PASSWORD, "other")
+
+
+async def test_a_pdf_over_the_limit_is_unreadable_without_starting_the_helper(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """E-D037: data larger than ``max_bytes`` fails before any process starts."""
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
+    with pytest.raises(PdfUnreadable):
+        await HelperUnlocker(passwords=(), max_bytes=3).unlock(PDF)
+    assert not fake.argv

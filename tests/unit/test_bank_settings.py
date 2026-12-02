@@ -121,3 +121,10 @@ def test_same_pair_with_one_inactive_is_valid() -> None:
 def test_sol_prefix_matches_the_secrets_module() -> None:
     """R-9.10: the module's copy of the SOL prefix is the one ``secrets`` enforces."""
     assert bank_settings.SOL_KEY_PREFIX == secrets.SOL_KEY_PREFIX
+
+
+def test_two_active_accounts_with_same_sheet_code_and_currency_are_rejected() -> None:
+    """R-G34: the book is looked up by sheet code and currency, so two active accounts cannot share them."""
+    twin = {**BA, "code": "BA-2", "last4": "9999"}
+    with pytest.raises(ValueError, match="share sheet code BA PEN"):
+        BankSettings.from_erp(_erp(BA, twin))

@@ -46,7 +46,9 @@ class HelperUnlocker:
             TimeoutError: the helper outlived ``timeout_s``.
             RuntimeError: the helper crashed or printed something unexpected.
         """
-        argv = [sys.executable, "-m", HELPER_MODULE, str(self.max_bytes), str(self.max_pages)]
+        if len(data) > self.max_bytes:
+            raise PdfUnreadable("the PDF is larger than the limit")
+        argv = [sys.executable, "-P", "-m", HELPER_MODULE, str(self.max_bytes), str(self.max_pages)]
         request = json.dumps(
             {"pdf": base64.b64encode(data).decode("ascii"), "passwords": list(self.passwords)}
         )

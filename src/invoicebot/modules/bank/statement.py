@@ -24,7 +24,8 @@ _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
 _YEAR = re.compile(r"\b(\d{4})\b")
 _WORD = re.compile(r"[a-z]+")
-_AMOUNT = re.compile(r"[\d,]+\.\d{2}")
+_AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
+_PERIOD_TEXT_MAX = 60
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
@@ -128,7 +129,7 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         year = _YEAR.search(line)
         if not months or year is None:
             continue
-        words = " ".join(word for word in line.split(":", 1)[-1].split() if word)
+        words = " ".join(line.split(":", 1)[-1].split())[:_PERIOD_TEXT_MAX]
         if len(months) != 1:
             return None, None, words
         return int(year.group(1)), months.pop(), words
