@@ -568,3 +568,70 @@ async def test_create_with_first_load_keeps_alias_grade_names_apart_with_a_doubt
     assert found.kind == "new"
     cur = await conn.execute("SELECT product_a, product_b, reason, state FROM catalog_doubts")
     assert await cur.fetchall() == [(first.id, second.id, "first_load", "open")]
+
+
+def _bulk_names() -> list[str]:
+    """Fifty synthetic names: distinct brands, a few repeats and size variants."""
+    brands = [f"Marca{chr(97 + n % 26)}{n} Galleta" for n in range(40)]
+    return [*brands, *brands[:5], "Marcaa0 Galleta 200 g", "Marcab1 Galleta x6", *brands[10:13]]
+
+
+async def _create_all(
+    conn: Conn, category_id: int, pool: adding.CandidatePool | None
+) -> list[tuple[str, str, float]]:
+    matching = adding.Matching(CatalogSettings(), DICTIONARY, first_load=True)
+    answers = []
+    for name in _bulk_names():
+        request = adding.ProductRequest(name, category_id, "unidad", None, 1, "first_load", None)
+        product, found = await adding.create(conn, request, matching, actor="load", now=NOW, pool=pool)
+        answers.append((product.name, found.kind, found.score))
+    return answers
+
+
+async def _table_counts(conn: Conn) -> tuple[int, int, int]:
+    cur = await conn.execute(
+        "SELECT (SELECT count(*) FROM catalog_products), (SELECT count(*) FROM catalog_aliases), "
+        "(SELECT count(*) FROM catalog_doubts)"
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return row
+
+
+async def test_create_with_a_pool_gives_the_same_answers_and_reads_candidates_once(
+    conn: Conn, category_id: int, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-C14: a pool changes how often candidates are read, never what is found or added."""
+    async with conn.transaction(force_rollback=True):
+        without = await _create_all(conn, category_id, None)
+        expected_counts = await _table_counts(conn)
+    calls = 0
+    real = products.candidates
+
+    async def counting(*args: Any, **kwargs: Any) -> Any:
+        nonlocal calls
+        calls += 1
+        return await real(*args, **kwargs)
+
+    monkeypatch.setattr(products, "candidates", counting)
+    pool = await adding.CandidatePool.load(conn, DICTIONARY)
+
+    with_pool = await _create_all(conn, category_id, pool)
+
+    assert with_pool == without
+    assert calls == 1
+    assert await _table_counts(conn) == expected_counts
+
+
+async def test_name_created_through_the_pool_is_found_exact_by_the_next_one(
+    conn: Conn, category_id: int
+) -> None:
+    """R-C14: the pool learns each new product, so a repeat of its name is exact."""
+    matching = adding.Matching(CatalogSettings(), DICTIONARY, first_load=True)
+    pool = await adding.CandidatePool.load(conn, DICTIONARY)
+    request = adding.ProductRequest("Arroz Demo 1 kg", category_id, "unidad", None, 1, "first_load", None)
+
+    first, _ = await adding.create(conn, request, matching, actor="load", now=NOW, pool=pool)
+    second, found = await adding.create(conn, request, matching, actor="load", now=NOW, pool=pool)
+
+    assert (found.kind, second.id) == ("exact", first.id)
