@@ -18,6 +18,7 @@ from invoicebot.modules.expenses.records import Document, Expense
 Conn = AsyncConnection[Any]
 
 _ADMIN = "admin"
+_AREA = "gastos"
 _PAGE = 9
 _IN_SCOPE = "(%s OR e.created_by = ANY(%s))"
 
@@ -43,10 +44,13 @@ class PendingRow:
 
 
 async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) -> Scope:
-    """Return what ``person`` sees: all with ``admin``, else their own and their covered people's now."""
+    """Return what ``person`` sees: all with ``admin``, else their own and those they cover for ``gastos`` now.
+
+    A cover grants only the areas it names: one that names only ``ventas`` shows no expense (R-G23).
+    """
     if _ADMIN in areas:
         return Scope(True, frozenset())
-    covered = {cover.covered for cover in await store.covers_of(conn, person, now)}
+    covered = {cover.covered for cover in await store.covers_of(conn, person, now) if _AREA in cover.areas}
     return Scope(False, frozenset({person, *covered}))
 
 

@@ -577,7 +577,8 @@ R-G23 and the lists of R-G3, R-G21 and R-G22.
    `change_category` → `created_by == person`. `require(...)` raises `ExpensesDenied(action)`.
 2. `queries.py`:
    - `scope(conn, person, areas, now) -> Scope`: `all` with `admin`; else `creators` = the person and every person
-     they cover now (`kernel.store.covers_of`, E1b), whatever areas the cover names;
+     they cover for `gastos` now (`kernel.store.covers_of`, E1b); a cover grants only the areas it names, so a
+     `ventas`-only cover shows nothing (coordinator decision, 2026-12-01);
    - `pending(conn, scope, *, offset=0, limit=9) -> list[PendingRow]`: open expenses with something missing, oldest
      first (`created_at`, then `id`); `count_pending(conn, scope) -> int`;
    - `visible(conn, scope, expense_id) -> Expense | None`;

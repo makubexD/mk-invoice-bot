@@ -126,6 +126,15 @@ async def test_scope_after_the_cover_ends_is_only_the_holders_own(conn: Conn) ->
     assert await queries.pending(conn, marta) == []
 
 
+async def test_a_cover_of_another_area_shows_no_expense(conn: Conn) -> None:
+    """R-G23: a cover grants only the areas it names; a ventas-only cover gives no view of ana's expenses."""
+    await _open(conn, "ana", 0)
+    await store.add_cover(conn, store.Cover("marta", "ana", frozenset({"ventas"}), TOMORROW), OWNER, NOW)
+    marta = await queries.scope(conn, "marta", {"gastos"}, NOW)
+    assert marta.creators == frozenset({"marta"})
+    assert await queries.pending(conn, marta) == []
+
+
 async def test_pending_pages_of_nine(conn: Conn) -> None:
     """R-G3: eleven pending expenses make a page of nine and a page of two."""
     for index in range(11):
