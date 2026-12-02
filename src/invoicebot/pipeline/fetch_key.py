@@ -4,39 +4,67 @@ The sender typed RUC, series and number, so there is no photo to read. The key b
 whose fields all come from ``clave``, and the natural key is claimed at once, so a document the
 profile already holds is a duplicate before anything is fetched (BR-E04). This module depends on
 ``store``, ``queue`` and the pipeline's reply helpers, never on ``api`` or ``events``.
+
+The ``fetch_key`` handler gets the PDF through the SUNAT port and never pays for it twice (R-S11, E-D055):
+what the port returns is kept on disk before anything else can fail, and a rerun reads it back.
 """
 
 from __future__ import annotations
 
+import asyncio
+import contextlib
+import hashlib
+import logging
+import os
+import uuid
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, time
+from pathlib import Path
 from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo
 
+import psycopg
 from psycopg import AsyncConnection, Rollback
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.channels.buttons import button_id
+from invoicebot.channels.media_limits import DIRECTORY_MODE
+from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
+from invoicebot.fetchers.base import is_pdf
+from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, load_paid, paid_dir
 from invoicebot.pipeline.edits import parse_field
+from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import STATUS_ACTION
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
-from invoicebot.pipeline.steps import FETCH_KEY_STEP
+from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
-from invoicebot.queue.jobs import enqueue
-from invoicebot.rules.messages_es import BUTTON_STATUS, MESSAGES, TIPO_NAME
+from invoicebot.queue.jobs import Job, enqueue, is_superseded
+from invoicebot.queue.worker import Handler
+from invoicebot.rules.messages_es import BUTTON_STATUS, KEY_BAD_PDF_LINE, MESSAGES, TIPO_NAME
+from invoicebot.states import MANUAL_REQUIRED, RECEIVED, StateMoved
+from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     Duplicate,
+    FileRecord,
+    add_file,
     claim_natural_key,
     count_active_jobs,
     create_invoice,
+    has_file,
+    load_invoice_head,
     load_reading,
+    lock_invoice,
     save_reading,
+    set_state,
 )
 from invoicebot.store.messages import link_message_to_invoice
 from invoicebot.sunat.key_text import KeyText
+from invoicebot.sunat.port import DocFile, DocKey, SunatPort, SunatPortError, doc_key_text
+
+logger = logging.getLogger(__name__)
 
 #: The flow-data entry that holds the key an invoice without a file is waiting on (R-S10).
 KEY_DATA: Final = "clave"
@@ -44,6 +72,14 @@ KEY_DATA: Final = "clave"
 RULE_BACK_PRESSURE: Final = "BR-S01"
 #: BR-K01: the key was taken and the document is being looked up.
 RULE_KEY_RECEIVED: Final = "BR-K01"
+#: BR-K05: the key's document could not be had, and the person decides what next.
+RULE_KEY_FAILED: Final = "BR-K05"
+#: The folder, inside the invoice's tmp folder, that holds the PDF a typed key fetched.
+CLAVE_DIRECTORY: Final = "clave"
+#: The only kind a key fetch asks for.
+_PDF_KINDS: Final = frozenset({"pdf"})
+#: ``remote_ref`` of a file the SUNAT port fetched: provider and document key text.
+_REMOTE_REF_PREFIX: Final = "perunio:"
 #: The reading's confidence for a field the owner typed.
 TYPED_CONFIDENCE: Final = 1.0
 
@@ -150,3 +186,171 @@ async def _answer_duplicate(
     )
     status = Button(id=button_id(holder_id, STATUS_ACTION), title=BUTTON_STATUS.format(id=holder_id))
     await queue_message(conn, addressee, text, rule_id=RULE_DUPLICATE, buttons=[status])
+
+
+@dataclass(frozen=True)
+class KeyRetry:
+    """When a key fetch that Perunio does not answer is asked again, and the time it gives up (R-S12)."""
+
+    minutes: int = 30
+    until: time = time(18, 0)
+
+
+@dataclass(frozen=True)
+class KeyFetchSetup:
+    """What the ``fetch_key`` handler needs: the port, where files go, the PDF cap and the retry policy."""
+
+    port: SunatPort
+    data_dir: Path
+    max_bytes: MediaMaxBytes
+    retry: KeyRetry
+    timezone: str
+
+
+def make_fetch_key_handler(pool: Pool, setup: KeyFetchSetup) -> Handler:
+    """Build the handler of the ``fetch_key`` step: the PDF of the key's document, paid for once (R-S11).
+
+    A job that is superseded, or whose invoice is no longer ``RECEIVED`` or already has a file,
+    does nothing. A paid PDF is kept before anything else can fail, so a job the queue retries
+    reads it back instead of calling the port again. A failure that leaves no kept PDF ends
+    with BR-K05 rather than a retry that would pay twice.
+    """
+
+    async def handle(job: Job) -> None:
+        try:
+            await _fetch(pool, setup, job)
+        except StateMoved:
+            return  # the invoice moved on while the PDF was fetched: the job is done (D95)
+
+    return handle
+
+
+async def final_failure(conn: AsyncConnection[Any], invoice_id: int, line: str) -> None:
+    """Park the invoice in ``MANUAL_REQUIRED`` and tell the sender BR-K05 with the one ``line`` tried.
+
+    Raises ``StateMoved`` when the invoice is no longer ``RECEIVED``. The caller owns the transaction.
+    """
+    await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_KEY_FAILED, expected=RECEIVED)
+    key = await key_of(conn, invoice_id)
+    head = await load_invoice_head(conn, invoice_id)
+    if key is None or head is None:
+        raise RuntimeError(f"invoice {invoice_id} has no key to report on")
+    text = MESSAGES[RULE_KEY_FAILED].format(
+        id=invoice_id, serie=key.serie, numero=key.numero, ruc=key.ruc, tried=line
+    )
+    await queue_message(
+        conn,
+        Addressee(head.origin_channel, head.profile_id),
+        text,
+        invoice_id=invoice_id,
+        rule_id=RULE_KEY_FAILED,
+    )
+
+
+async def _fetch(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
+    """Run one ``fetch_key`` job: find the key, get the PDF once, store it."""
+    async with pool.connection() as conn, conn.transaction():
+        key = await _waiting_key(conn, job)
+    if key is None:
+        return
+    doc = key.doc_key()
+    where = {"invoice_id": str(job.invoice_id), "job": str(job.id)}
+    invoice_dir = setup.data_dir / TMP_DIRECTORY / str(job.invoice_id)
+    kept_dir = paid_dir(invoice_dir, doc)
+    files = await asyncio.to_thread(load_paid, kept_dir, _PDF_KINDS, where)
+    kept = bool(files)
+    if not kept:
+        files, kept = await _buy(setup.port, doc, kept_dir, where)
+    pdf = next((file for file in files if file.kind == "pdf"), None)
+    if pdf is None or not is_pdf(pdf.content) or len(pdf.content) > setup.max_bytes.pdf:
+        await _give_up(pool, job.invoice_id)
+        return
+    try:
+        await _store_pdf(pool, job.invoice_id, invoice_dir, doc, pdf)
+    except (OSError, psycopg.Error) as err:
+        if kept:
+            raise  # the queue's retry reads the kept PDF back: no second charge
+        logger.error(
+            "fetch_key: storing a paid PDF that was not kept failed: %s (invoice %s, job %s)",
+            type(err).__name__,
+            job.invoice_id,
+            job.id,
+        )
+        await _give_up(pool, job.invoice_id)
+
+
+async def _waiting_key(conn: AsyncConnection[Any], job: Job) -> KeyText | None:
+    """Return the key ``job`` fetches, or None when it has nothing to do (superseded, moved on, filed)."""
+    if await is_superseded(conn, job):
+        return None
+    head = await load_invoice_head(conn, job.invoice_id)
+    if head is None or head.state != RECEIVED or await has_file(conn, job.invoice_id):
+        return None
+    return await key_of(conn, job.invoice_id)
+
+
+async def _buy(
+    port: SunatPort, doc: DocKey, kept_dir: Path, where: dict[str, str]
+) -> tuple[tuple[DocFile, ...], bool]:
+    """Ask the port for the PDF and keep what it paid for at once; return the files and if they were kept.
+
+    A port error that carries a paid PDF counts as found: the PDF is used and the error type is logged.
+    Any other port error propagates; Steps 12 and 13 of the plan give each its own outcome.
+    """
+    # shortcut: a port error without a paid file is not handled yet (R-S12, plan steps 12 and 13).
+    try:
+        files = (await port.fetch_document(doc, _PDF_KINDS)).files
+    except SunatPortError as err:
+        if not any(file.kind == "pdf" for file in err.paid_files):
+            raise
+        logger.warning(
+            "fetch_key: the port failed after the PDF was paid: %s", type(err).__name__, extra=where
+        )
+        files = err.paid_files
+    kept = await asyncio.to_thread(keep_paid, kept_dir, files, where)
+    return files, kept
+
+
+async def _give_up(pool: Pool, invoice_id: int) -> None:
+    """End with BR-K05 and the bad-PDF line: the PDF the provider returned cannot be used."""
+    async with pool.connection() as conn, conn.transaction():
+        await lock_invoice(conn, invoice_id)
+        await final_failure(conn, invoice_id, KEY_BAD_PDF_LINE)
+
+
+async def _store_pdf(pool: Pool, invoice_id: int, invoice_dir: Path, doc: DocKey, pdf: DocFile) -> None:
+    """Write the PDF under the invoice's tmp folder, then file it and queue ``extract`` in one transaction."""
+    path = invoice_dir / CLAVE_DIRECTORY / f"{doc_key_text(doc)}.pdf"
+    await asyncio.to_thread(_write_private, path, pdf.content)
+    record = FileRecord(
+        kind="pdf",
+        local_path=str(path),
+        remote_ref=f"{_REMOTE_REF_PREFIX}{doc_key_text(doc)}",
+        sha256=hashlib.sha256(pdf.content).hexdigest(),
+        size=len(pdf.content),
+    )
+    async with pool.connection() as conn, conn.transaction():
+        await lock_invoice(conn, invoice_id)
+        head = await load_invoice_head(conn, invoice_id)
+        if head is None or head.state != RECEIVED or await has_file(conn, invoice_id):
+            return
+        await add_file(conn, invoice_id, record)
+        await enqueue(conn, invoice_id, EXTRACT_STEP)
+
+
+def _write_private(path: Path, content: bytes) -> None:
+    """Write ``content`` to ``path`` (owner only) through a ``.part`` file, so a half file is never read."""
+    path.parent.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+    path.parent.chmod(DIRECTORY_MODE)  # mkdir's mode is cut by the umask, and an old folder keeps its own
+    part = path.with_name(f"{path.name}.{uuid.uuid4().hex}.part")
+    try:
+        fd = os.open(part, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, FILE_MODE)
+        with os.fdopen(fd, "wb") as handle:
+            handle.write(content)
+            handle.flush()
+            os.fsync(handle.fileno())
+        part.replace(path)
+    except OSError:
+        with contextlib.suppress(OSError):
+            part.unlink()
+        raise
