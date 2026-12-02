@@ -20,8 +20,7 @@ from invoicebot.catalog_load.sheet_rows import MissingColumns, sheet_rows
 from invoicebot.catalog_load.xlsx import MAX_ROWS, TooBig, first_sheet
 from invoicebot.catalog_load.xml_files import XML_SUFFIX, ZIP_SUFFIX, xml_files
 from invoicebot.extract.ubl import MAX_XML_BYTES
-from invoicebot.modules.catalog.load import LoadFile
-from invoicebot.modules.catalog.settings import LoadSource
+from invoicebot.modules.catalog.api import LoadFile, LoadSource
 from invoicebot.sinks.google_api import GoogleError
 from invoicebot.sinks.xlsx_patch import TemplateError
 

@@ -15,7 +15,7 @@ import httpx
 
 from invoicebot.catalog_load.xml_files import XML_SUFFIX, ZIP_SUFFIX, xml_files
 from invoicebot.fetchers.gmail import GMAIL_URL, GmailMailbox
-from invoicebot.modules.catalog.load import LoadFile
+from invoicebot.modules.catalog.api import LoadFile
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, raise_google_error
 

@@ -17,7 +17,7 @@ from typing import Final
 from invoicebot.catalog_load.invoice_xml import NotAnInvoice, invoice_rows
 from invoicebot.channels.media_limits import MediaRejected, check_zip
 from invoicebot.extract.ubl import MAX_XML_BYTES, XmlRejected
-from invoicebot.modules.catalog.load import LoadFile
+from invoicebot.modules.catalog.api import LoadFile
 
 XML_SUFFIX: Final = ".xml"
 ZIP_SUFFIX: Final = ".zip"

@@ -28,6 +28,7 @@ import sys
 import tempfile
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass
+from functools import partial
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
@@ -65,6 +66,7 @@ from invoicebot.auth.providers import (
     scopes_for,
     smtp_scopes_for,
 )
+from invoicebot.catalog_load.command import LoadRun, google_files, run_load
 from invoicebot.channels.base import SenderRole
 from invoicebot.channels.telegram.client import (
     TelegramClient,
@@ -96,10 +98,12 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import load_erp_config
 from invoicebot.kernel.menu import db_person_menu, menu_extras
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
+from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
@@ -194,8 +198,8 @@ def main(
         return _auth_microsoft(parser, resolved, cfg, args.account, token_provider_factory)
     if args.command == "auth-google":
         return _auth_google(parser, resolved, cfg, args, show, http_transport)
-    if args.command == "google-setup":
-        return _google_setup(parser, resolved, cfg, args, http_transport)
+    if args.command in {"google-setup", "catalog-load"}:
+        return _google_command(parser, resolved, cfg, args, show, http_transport)
     if args.command == "telegram":
         return _telegram(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"rehearse", "invoice", "reset"}:
@@ -230,6 +234,14 @@ def _parser() -> argparse.ArgumentParser:
         "--catalog-load",
         action="store_true",
         help="also ask for read-only Drive and Gmail access, for the catalog's first load",
+    )
+    load = subparsers.add_parser(
+        "catalog-load",
+        help="load the catalog from the configured Drive folders and mailbox (first load)",
+    )
+    load.add_argument("--drive", required=True, help="id of the Drive folder the sources' paths start from")
+    load.add_argument(
+        "--dry-run", action="store_true", help="read and count everything, but save nothing and tell no one"
     )
     setup = subparsers.add_parser(
         "google-setup",
@@ -452,6 +464,49 @@ async def _run_forget(
             return await forget(pool, settings.data_dir, drive, request)
     finally:
         await pool.close()
+
+
+def _google_command(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Dispatch the commands that use a signed-in Google account without signing one in."""
+    if args.command == "catalog-load":
+        return _catalog_load(parser, settings, cfg, args, show, transport)
+    return _google_setup(parser, settings, cfg, args, transport)
+
+
+def _catalog_load(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the catalog's first load (R-C23); exit 2 when the load is not configured, 1 when it fails.
+
+    Refuses before reading anything when ``modules.catalog.load`` has no account or no sources.
+    """
+    try:
+        catalog = CatalogSettings.from_erp(load_erp_config(settings.config_path.parent))
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
+    if catalog.load.account is None:
+        parser.error("modules.catalog.load.account is not set in erp.yaml")
+    if not catalog.load.sources:
+        parser.error("modules.catalog.load.sources is empty in erp.yaml")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to load the catalog")
+    if settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to load the catalog")
+    files = partial(google_files, transport=transport)
+    run = LoadRun(args.drive, args.dry_run)
+    return asyncio.run(run_load(settings, cfg, catalog, run, files=files, show=show))
 
 
 def _auth_google(

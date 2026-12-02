@@ -12,8 +12,7 @@ from datetime import date, timedelta
 from decimal import Decimal, InvalidOperation
 from typing import Final
 
-from invoicebot.modules.catalog.load import LoadRow
-from invoicebot.modules.catalog.settings import LoadSource
+from invoicebot.modules.catalog.api import LoadRow, LoadSource
 
 #: How far down a sheet its header row may be.
 HEADER_SEARCH_ROWS: Final = 10

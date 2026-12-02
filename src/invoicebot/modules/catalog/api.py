@@ -56,7 +56,15 @@ from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.adding import Matching, ProductRequest
 from invoicebot.modules.catalog.format import month
 from invoicebot.modules.catalog.handler import CatalogHandler
-from invoicebot.modules.catalog.load import LoadContext, LoadFile, LoadReport, LoadRow, first_load
+from invoicebot.modules.catalog.load import (
+    LOAD_ACTOR,
+    LoadContext,
+    LoadError,
+    LoadFile,
+    LoadReport,
+    LoadRow,
+    first_load,
+)
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.parties import Party
@@ -64,7 +72,7 @@ from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
-from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
 from invoicebot.modules.catalog.suppliers import recheck_task
 from invoicebot.modules.catalog.texts_es import (
     CATALOG,
@@ -75,13 +83,17 @@ from invoicebot.modules.catalog.texts_es import (
 )
 
 __all__ = [
+    "LOAD_ACTOR",
     "OPEN_BUTTON_ID",
     "CatalogDenied",
+    "CatalogSettings",
     "Hit",
     "LoadContext",
+    "LoadError",
     "LoadFile",
     "LoadReport",
     "LoadRow",
+    "LoadSource",
     "Matching",
     "PriceLine",
     "PriceRequest",
@@ -94,6 +106,7 @@ __all__ = [
     "get_product",
     "get_supplier",
     "latest_prices",
+    "load_dictionary",
     "open_catalog",
     "report_message",
     "search",

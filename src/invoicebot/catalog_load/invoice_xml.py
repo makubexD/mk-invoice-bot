@@ -15,7 +15,7 @@ from lxml import etree  # the tree comes from the hardened parser in extract.ubl
 
 from invoicebot.extract.fields import finite_decimal
 from invoicebot.extract.ubl import INVOICE_ROOT, parse_root
-from invoicebot.modules.catalog.load import LoadRow
+from invoicebot.modules.catalog.api import LoadRow
 
 #: The ``schemeID`` of a RUC in a UBL party identification (catalog SUNAT 06).
 RUC_SCHEME: Final = "6"
