@@ -11,6 +11,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.context import KernelServices, heading
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.ops.daily import DailyTask
@@ -45,13 +46,14 @@ class KernelTaskContext:
         profile_id: str,
         text_id: str,
         *,
+        buttons: tuple[Button, ...] = (),
         record: str | None = None,
         **values: object,
     ) -> None:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
-        await queue_message(conn, to, body, rule_id=text_id)
+        await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)
 
 
 def module_daily_tasks(

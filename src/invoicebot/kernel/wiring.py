@@ -13,6 +13,7 @@ from pydantic import ValidationError
 
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import module_daily_tasks
@@ -99,11 +100,16 @@ async def erp_wiring(
         cfg.owner.timezone,
         MenuSlot(),
     )
-    front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
-    daily_tasks = module_daily_tasks(
-        registry, pool, services, texts, cfg.owner.profile, lambda: datetime.now(UTC)
-    )
+    clock = _utc_now
+    after = AfterCommit(pool, services, texts, cfg.owner.profile, clock)
+    front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services, after)
+    daily_tasks = module_daily_tasks(registry, pool, services, texts, cfg.owner.profile, clock)
     return ErpWiring(front_door, services, daily_tasks)
+
+
+def _utc_now() -> datetime:
+    """The clock the daily and after-commit contexts share."""
+    return datetime.now(UTC)
 
 
 def _log_shadowed_people(cfg: Config, people: Iterable[DbPerson]) -> None:

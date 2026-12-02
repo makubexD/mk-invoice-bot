@@ -103,6 +103,9 @@ class ModuleContext(Protocol):
     ) -> None:
         """Queue the catalog text with its area (and ``record``) heading and ``rule_id=text_id``."""
 
+    def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
+        """Run ``job`` after this message commits; a failed handler drops it (D5)."""
+
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus on this module."""
 
@@ -140,6 +143,7 @@ class TaskContext(Protocol):
         profile_id: str,
         text_id: str,
         *,
+        buttons: tuple[Button, ...] = (),
         record: str | None = None,
         **values: object,
     ) -> None:

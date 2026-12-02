@@ -18,6 +18,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
@@ -120,6 +121,12 @@ class FrontDoor:
     focus_timeout: timedelta
     texts: Mapping[str, str]
     services: KernelServices
+    after: AfterCommit | None = None
+
+    async def settle(self) -> None:
+        """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
+        if self.after is not None:
+            await self.after.settle()
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
@@ -143,7 +150,21 @@ class FrontDoor:
             raise
         if ctx is not None:
             await self._refresh_menus(ctx)
+            self._start_after_commit(ctx)
         return True
+
+    def _start_after_commit(self, ctx: KernelContext) -> None:
+        """Start the handler's after-commit jobs, or log and drop them when nothing can run them (D5)."""
+        if not ctx.after_jobs:
+            return
+        if self.after is None:
+            logger.error(
+                "ERP module %s queued after-commit jobs but none can run",
+                ctx.module.name,
+                extra={"erp_module": ctx.module.name},
+            )
+            return
+        self.after.start(ctx.module, list(ctx.after_jobs))
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:
         """After the commit, republish the Menú of the people the handler named (R-K24)."""
@@ -280,8 +301,9 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
 
 
 def _undo_after_commit_work(ctx: KernelContext) -> None:
-    """Forget the people the failed handler added and drop its Menú refreshes (R-K14, R-K24)."""
+    """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
     ctx.refresh_ids.clear()
+    ctx.after_jobs.clear()

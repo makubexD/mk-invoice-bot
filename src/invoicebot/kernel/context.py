@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
@@ -14,7 +14,7 @@ from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module
+from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, TaskContext
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -88,6 +88,7 @@ class KernelContext:
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
+    after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
 
     @property
     def timezone(self) -> str:
@@ -108,6 +109,10 @@ class KernelContext:
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
         self.refresh_ids.append(profile_id)
+
+    def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
+        """Remember ``job`` to run after the message commits (D5)."""
+        self.after_jobs.append(job)
 
     def person_added(self, person: store.DbPerson) -> None:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""

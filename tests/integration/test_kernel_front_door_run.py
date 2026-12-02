@@ -1,7 +1,7 @@
 """Integration tests for running a claimed message (R-K7, R-K8, R-K10, R-K12, R-K14)."""
 
 import logging
-from collections.abc import AsyncIterator, Iterable
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any
@@ -12,15 +12,16 @@ from psycopg import AsyncConnection, errors
 from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import InboundMessage, SenderRole
+from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry, TaskContext
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -500,3 +501,132 @@ async def test_failed_commit_undoes_added_people_and_refreshes_nothing(
 
     assert refresher.calls == []
     assert not senders.is_db("ana")
+
+
+JOB_TEXT = "TX-001"
+_HANDLED_AUDITS = "SELECT count(*) FROM k_audit WHERE actor_profile_id = %s AND action = 'handled'"
+
+
+class JobHandler:
+    """A module handler that audits, queues the given after-commit jobs and can then raise."""
+
+    def __init__(self, *jobs: Callable[[TaskContext], Awaitable[None]], fail: bool = False) -> None:
+        self.calls = 0
+        self._jobs = jobs
+        self._fail = fail
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        self.calls += 1
+        await ctx.audit("handled", ctx.person, {})
+        for job in self._jobs:
+            ctx.after_commit(job)
+        if self._fail:
+            raise RuntimeError("module bug")
+
+
+async def _write_and_notify(ctx: TaskContext) -> None:
+    async with ctx.transaction() as conn:
+        await store.audit(conn, NOW, store.AuditEntry(PERSON, "toy", "job-ran", PERSON, {}))
+        await ctx.notify(conn, PERSON, JOB_TEXT, buttons=(Button(id="x", title="Ver"),))
+
+
+async def _count_audits(ctx: TaskContext) -> None:
+    async with ctx.transaction() as conn:
+        seen = await _count(
+            conn, "SELECT count(*) FROM k_audit WHERE actor_profile_id = %s AND action = 'handled'"
+        )
+        await store.audit(conn, NOW, store.AuditEntry(PERSON, "toy", f"saw-{seen}", PERSON, {}))
+
+
+async def _boom(_ctx: TaskContext) -> None:
+    raise RuntimeError("job bug with secret row values")
+
+
+def _job_door(pool: AsyncConnectionPool[AsyncConnection[Any]], handler: JobHandler) -> FrontDoor:
+    catalog = Catalog("TX-", {JOB_TEXT: "Listo."})
+    module = Module("toy", "admin", "Toy", (MenuEntry("toy", "Toy"),), "tx_", handler, catalog)
+    registry = Registry.build([module], frozenset({"pendientes"}))
+    texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
+    services = _services()
+    after = AfterCommit(pool, services, texts, PERSON, lambda: NOW)
+    return FrontDoor(registry, timedelta(minutes=120), texts, services, after)
+
+
+async def _actions(conn: AsyncConnection[Any]) -> list[str]:
+    cur = await conn.execute("SELECT action FROM k_audit WHERE actor_profile_id = %s ORDER BY id", (PERSON,))
+    return [row[0] for row in await cur.fetchall()]
+
+
+async def test_a_job_writes_a_row_and_notifies_with_buttons_after_settle(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5 a queued job runs after the commit: its row exists and its text keeps heading and buttons."""
+    door = _job_door(db_pool, JobHandler(_write_and_notify))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy"))
+        await door.settle()
+        actions = await _actions(conn)
+        payloads = await _outbox(conn)
+
+    assert "job-ran" in actions
+    assert payloads[0]["text"] == "Admin\nListo."
+    assert payloads[0]["buttons"] == [{"id": "x", "title": "Ver"}]
+
+
+async def test_a_failing_job_does_not_stop_the_next_and_is_logged_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], caplog: pytest.LogCaptureFixture
+) -> None:
+    """D5 a raising job is logged with module and error type only and the next job still runs."""
+    door = _job_door(db_pool, JobHandler(_boom, _write_and_notify))
+    async with db_pool.connection() as conn:
+        with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.after"):
+            assert await door(conn, _msg("/toy"))
+            await door.settle()
+        actions = await _actions(conn)
+
+    assert "job-ran" in actions
+    [record] = [r for r in caplog.records if r.name == "invoicebot.kernel.after"]
+    assert (record.erp_module, record.error_type) == ("toy", "RuntimeError")
+    assert "secret" not in caplog.text
+
+
+async def test_a_handler_that_queues_a_job_and_raises_never_runs_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5, R-K14 a failed handler answers K-001 and its queued job is dropped."""
+    door = _job_door(db_pool, JobHandler(_write_and_notify, fail=True))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy"))
+        await door.settle()
+        actions = await _actions(conn)
+        payloads = await _outbox(conn)
+
+    assert "job-ran" not in actions
+    assert [p["rule_id"] for p in payloads] == ["K-001"]
+
+
+async def test_a_redelivered_message_does_not_run_its_jobs_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5, R-K7 the second delivery of the same message starts no job."""
+    door = _job_door(db_pool, JobHandler(_write_and_notify))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy", external_id="fd-job-dup"))
+        assert await door(conn, _msg("/toy", external_id="fd-job-dup"))
+        await door.settle()
+        actions = await _actions(conn)
+
+    assert actions.count("job-ran") == 1
+
+
+async def test_a_job_sees_the_rows_the_message_committed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D5 the job opens its own connection after the commit, so it sees the handler's audit row."""
+    door = _job_door(db_pool, JobHandler(_count_audits))
+    async with db_pool.connection() as conn:
+        assert await door(conn, _msg("/toy"))
+        await door.settle()
+        actions = await _actions(conn)
+
+    assert "saw-1" in actions
