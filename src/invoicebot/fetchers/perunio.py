@@ -86,14 +86,13 @@ class PerunioFetcher:
                 fetched = await self._port.fetch_document(key, frozenset(missing))
             except SunatPortError as err:
                 kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
-                # paid files that could not be kept would be paid again by a retry (R-S5)
-                if not kept:
-                    return _failure(FetchReason.MISSING_DOCS)
                 reason = _reason_for(err)
                 files.extend(err.paid_files)
-                # a retry asks only for the kinds not kept; any other failure delivers what was paid
-                if reason is FetchReason.TIMEOUT or not files:
+                # a retry asks only for the kinds not kept, so only a kept timeout may be retried; paid
+                # files that could not be kept would be paid again, so that error is final: deliver them
+                if not files or (kept and reason is FetchReason.TIMEOUT):
                     return _failure(reason)
+                _log_delivered_despite(err, out_dir)
             else:
                 await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
                 files.extend(fetched.files)
@@ -203,6 +202,14 @@ def _fsync_directory(directory: Path) -> None:
         os.fsync(fd)
     finally:
         os.close(fd)
+
+
+def _log_delivered_despite(err: SunatPortError, out_dir: Path) -> None:
+    """Warn that paid files go out despite ``err``: its type, and the kind of a block; nothing else."""
+    detail = f" ({err.kind})" if isinstance(err, SunatBlocked) else ""
+    logger.warning(
+        "perunio: delivered paid files despite %s%s", type(err).__name__, detail, extra=_where(out_dir)
+    )
 
 
 def _reason_for(err: SunatPortError) -> FetchReason:

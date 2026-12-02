@@ -447,15 +447,58 @@ async def test_fetch_unkeepable_paid_folder_still_returns_the_files(
     assert record.__dict__["invoice_id"] == "7"
 
 
-async def test_fetch_partial_failure_that_cannot_keep_its_paid_file_is_not_retried(out_dir: Path) -> None:
+async def test_fetch_final_error_with_unkeepable_paid_file_delivers_it_when_enough(out_dir: Path) -> None:
+    """R-S5: a paid pdf that cannot be kept is delivered when the pdf is all that is required."""
+    (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_final_error_with_unkept_paid_file_is_delivered_not_retried(out_dir: Path) -> None:
+    """R-S5: the paid pdf is delivered although the xml is missing; the port is called once.
+
+    The pipeline's required-docs check turns the missing xml into MISSING_DOCS.
+    """
+    (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatNotFound("no xml", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    assert [file.kind for file in result.files] == ["pdf"]
+    assert len(port.asked) == 1
+
+
+async def test_fetch_timeout_that_cannot_keep_its_paid_file_is_not_retried(out_dir: Path) -> None:
     """R-S5: a paid file that cannot be kept must not come back as a retryable timeout."""
     (out_dir.parent / PAID_DIRECTORY).write_bytes(b"in the way")
     paid_pdf = DocFile("pdf", "pdf", PDF, "x")
     port = _RecordingPort(_pdf_xml(), SunatUnavailable(None, paid_files=(paid_pdf,)))
 
-    failed = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
 
-    assert failed.reason is FetchReason.MISSING_DOCS
+    assert result.reason is not FetchReason.TIMEOUT
+    assert [file.kind for file in result.files] == ["pdf"]
+
+
+async def test_fetch_blocked_with_paid_file_delivers_it_and_logs_the_kind(
+    out_dir: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a quota block that carries a paid pdf delivers it and leaves one warning naming quota only."""
+    paid_pdf = DocFile("pdf", "pdf", PDF, "x")
+    port = _RecordingPort(_pdf_xml(), SunatBlocked("quota", paid_files=(paid_pdf,)))
+
+    result = await _fetcher(port, "pdf").fetch(_invoice(), out_dir)
+
+    assert result.reason is FetchReason.OK
+    (record,) = [item for item in caplog.records if item.levelno == logging.WARNING]
+    assert record.getMessage() == "perunio: delivered paid files despite SunatBlocked (quota)"
 
 
 async def test_fetch_ignores_a_part_file_and_an_empty_file(out_dir: Path) -> None:
