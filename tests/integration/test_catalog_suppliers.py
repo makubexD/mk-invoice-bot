@@ -50,6 +50,7 @@ PADRON_RUC = "20000000028"
 NO_ANSWER_RUC = "20000000036"
 OVERRIDDEN_RUC = "20000000079"
 NO_ADDRESS_RUC = "20000000044"
+CAJAS_RUC = "20000000001"
 STORED_ADDRESS = "JR. ESTE 45, LIMA"
 
 
@@ -304,6 +305,20 @@ async def test_recheck_ruc_the_port_refuses_as_invalid_is_warned_and_the_next_is
     assert "refused a stored RUC as invalid" in caplog.text
     assert PADRON_RUC not in caplog.text
     assert await _stored(db_pool, next_one) == next_one
+
+
+async def test_recheck_with_one_bad_row_still_rechecks_the_other_two(db_pool: Pool) -> None:
+    """R-C21: the port calling one stored RUC invalid does not stop the other two suppliers' recheck."""
+    await _add_supplier(db_pool, PADRON_RUC, "Pallets Ejemplo")
+    await _add_supplier(db_pool, NO_ADDRESS_RUC, "Otro Ejemplo")
+    await _add_supplier(db_pool, CAJAS_RUC, "Cajas Ejemplo")
+    port = catalog_fake_sunat()
+    port.fail(PADRON_RUC, SunatInvalid("unusable padrón row"))
+
+    await _run_recheck(db_pool, port)
+
+    assert sorted(ruc for _, ruc in port.calls) == sorted([PADRON_RUC, NO_ADDRESS_RUC, CAJAS_RUC])
+    assert len(await _notices(db_pool)) == 2
 
 
 async def test_recheck_ruc_sunat_lacks_is_left_and_only_counted(

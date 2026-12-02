@@ -370,3 +370,56 @@ async def test_import_repairs_a_padron_without_the_address_columns(
 
     assert found is not None
     assert found.address.ubigeo == "150101"
+
+
+@pytest.fixture
+def quick_swap(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Shorten the swap's lock wait and pause, so a locked table fails in a fraction of a second."""
+    monkeypatch.setattr(padron, "SWAP_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(padron, "SWAP_PAUSE_S", 0.01)
+
+
+async def test_swap_gives_up_while_a_reader_holds_padron_and_keeps_the_old_table(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, quick_swap: None
+) -> None:
+    """R-S16: a transaction holding a read of padron makes the swap give up; the old rows stay."""
+    await _import(_write_zip(tmp_path / "old.zip", [f"{OLD_RUC}|EMPRESA VIEJA|ACTIVO|HABIDO"]), db_pool)
+    new_zip = _write_zip(tmp_path / "new.zip", [f"{NEW_RUC}|EMPRESA NUEVA|ACTIVO|HABIDO"])
+    async with _autocommit(db_pool) as writer:
+        await padron.load_staging(writer, new_zip)
+        async with db_pool.connection() as reader:
+            await reader.execute("SELECT count(*) FROM padron")  # ACCESS SHARE until the transaction ends
+
+            with pytest.raises(padron.PadronSwapBusy):
+                await padron.swap_staging(writer)
+
+            assert await lookup(reader, OLD_RUC) is not None
+            await reader.rollback()
+        # the give-up dropped the staging table; once the reader has let go, a fresh load swaps in
+        await padron.load_staging(writer, new_zip)
+        await padron.swap_staging(writer)
+    async with db_pool.connection() as conn:
+        assert await lookup(conn, NEW_RUC) is not None
+        assert await lookup(conn, OLD_RUC) is None
+
+
+async def test_swap_succeeds_when_the_reader_commits_during_the_retries(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S16: a reader that lets go between two tries does not fail the swap."""
+    monkeypatch.setattr(padron, "SWAP_LOCK_TIMEOUT", "100ms")
+    monkeypatch.setattr(padron, "SWAP_PAUSE_S", 0.3)
+    new_zip = _write_zip(tmp_path / "new.zip", [f"{NEW_RUC}|EMPRESA NUEVA|ACTIVO|HABIDO"])
+    async with _autocommit(db_pool) as writer, db_pool.connection() as reader:
+        await padron.load_staging(writer, new_zip)
+        await reader.execute("SELECT count(*) FROM padron")
+
+        async def release() -> None:
+            await asyncio.sleep(0.15)
+            await reader.rollback()
+
+        release_task = asyncio.create_task(release())
+        await padron.swap_staging(writer)
+        await release_task
+    async with db_pool.connection() as conn:
+        assert await lookup(conn, NEW_RUC) is not None
