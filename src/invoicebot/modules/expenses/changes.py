@@ -48,7 +48,7 @@ async def _open(conn: Conn, expense_id: int) -> Expense:
 
 async def _rewrite_pending_concepts(conn: Conn, expense: Expense, concept: str) -> None:
     await conn.execute(
-        f"UPDATE expenses_book_rows SET concept = %s WHERE {_REWRITABLE_ROWS}",  # noqa: S608  fixed text above
+        f"UPDATE expenses_book_rows SET concept = %s WHERE {_REWRITABLE_ROWS}",  # noqa: S608  # nosec B608  # fixed text above
         (concept, expense.id),
     )
 

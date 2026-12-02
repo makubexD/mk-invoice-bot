@@ -58,7 +58,7 @@ async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) 
 async def _expenses(conn: Conn, where: str, params: Sequence[Any], order: str) -> list[Expense]:
     async with conn.cursor(row_factory=class_row(Expense)) as cur:
         await cur.execute(
-            f"SELECT e.* FROM expenses_expenses e WHERE {where} ORDER BY {order}",  # noqa: S608  fixed text
+            f"SELECT e.* FROM expenses_expenses e WHERE {where} ORDER BY {order}",  # noqa: S608  # nosec B608  # fixed text built in this module
             params,
         )
         return await cur.fetchall()
