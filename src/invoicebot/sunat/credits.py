@@ -11,7 +11,6 @@ import logging
 from datetime import datetime
 from typing import Any
 
-import psycopg
 from psycopg import AsyncConnection
 
 from invoicebot.store import kv
@@ -51,6 +50,7 @@ class RecordingPort:
         self._inner = inner
         self._pool = pool
         self._pending: set[asyncio.Task[None]] = set()
+        self._write_lock = asyncio.Lock()  # fair: records are written in the order they were started
 
     async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
         """Fetch through the inner port and return at once; its credits are recorded in the background.
@@ -65,19 +65,23 @@ class RecordingPort:
         return fetched
 
     async def settle(self) -> None:
-        """Wait for the credit records started so far; they never raise."""
+        """Wait for the credit records started so far; a failed record is logged, never raised."""
         if self._pending:
             await asyncio.gather(*self._pending)
 
     async def _record(self, remaining: int) -> None:
-        """Record the credits, never losing a download that is already paid for."""
-        try:
-            async with self._pool.connection(timeout=RECORD_TIMEOUT_SECONDS) as conn, conn.transaction():
-                await record_credits(conn, remaining)
-        except psycopg.Error as err:
-            # shortcut: the reading is lost until the next download, and two records in flight may land
-            # out of order. Raising would retry the job and spend another credit for the same document.
-            logger.warning("perunio credits not recorded: %s", type(err).__name__)
+        """Record the credits in start order, never losing a download that is already paid for.
+
+        Any ``Exception`` is logged by type only: raising would retry the job and spend another credit
+        for the same document. Only the cancellation passes.
+        """
+        async with self._write_lock:
+            try:
+                async with self._pool.connection(timeout=RECORD_TIMEOUT_SECONDS) as conn, conn.transaction():
+                    await record_credits(conn, remaining)
+            except Exception as err:
+                # shortcut: the reading is lost until the next download's replaces it
+                logger.warning("perunio credits not recorded: %s", type(err).__name__)
 
     async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
         """Pass the lookup straight through to the inner port."""

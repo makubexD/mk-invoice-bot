@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -15,6 +17,7 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import FetchInvoice, FetchReason
 from invoicebot.fetchers.perunio import PAID_DIRECTORY, PerunioFetcher
 from invoicebot.store.db import Pool
+from invoicebot.sunat import credits as credits_module
 from invoicebot.sunat.credits import RecordingPort
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import DocKey
@@ -109,3 +112,65 @@ async def test_record_waiting_for_the_pool_does_not_delay_the_files() -> None:
 async def test_settle_without_a_record_returns() -> None:
     """R-S7: settle with nothing pending is a no-op."""
     await asyncio.wait_for(_port(_ExhaustedPool()).settle(), timeout=1)
+
+
+class _Conn:
+    """A connection whose transaction does nothing: the record itself is patched out."""
+
+    @asynccontextmanager
+    async def transaction(self) -> AsyncIterator[None]:
+        yield None
+
+
+@asynccontextmanager
+async def _lend() -> AsyncIterator[_Conn]:
+    yield _Conn()
+
+
+class _OpenPool:
+    """A pool that always lends a ``_Conn``."""
+
+    def connection(self, timeout: float | None = None) -> Any:
+        return _lend()
+
+
+async def test_records_started_together_are_written_in_start_order(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-S7: a slow first record cannot land after the second, so the stored count is the later reading."""
+    written: list[int] = []
+    started: list[int] = []
+
+    async def slow_first(conn: object, remaining: int) -> None:
+        started.append(remaining)
+        if len(started) == 1:
+            await asyncio.sleep(0.05)
+        written.append(remaining)
+
+    monkeypatch.setattr(credits_module, "record_credits", slow_first)
+    port = RecordingPort(FakeSunat.from_yaml(FIXTURE), cast("Pool", _OpenPool()))
+
+    first = await port.fetch_document(KEY, PDF)
+    second = await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    assert first.credits_left is not None
+    assert second.credits_left is not None
+    assert first.credits_left > second.credits_left
+    assert written == [first.credits_left, second.credits_left]
+
+
+async def test_record_failing_with_any_exception_is_logged_by_type_and_never_raised(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S5: a non-psycopg error in a record does not escape settle, and its message is not logged."""
+
+    async def broken(conn: object, remaining: int) -> None:
+        raise RuntimeError("boom 20000000001")
+
+    monkeypatch.setattr(credits_module, "record_credits", broken)
+    port = RecordingPort(FakeSunat.from_yaml(FIXTURE), cast("Pool", _OpenPool()))
+
+    await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    assert "RuntimeError" in caplog.text
+    assert "20000000001" not in caplog.text
