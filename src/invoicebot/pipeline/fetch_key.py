@@ -27,7 +27,7 @@ import psycopg
 from psycopg import AsyncConnection, Rollback
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.channels.buttons import button_id
+from invoicebot.channels.buttons import button_id, command_button_id
 from invoicebot.channels.media_limits import DIRECTORY_MODE
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
@@ -42,7 +42,19 @@ from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.pipeline.summary import issuer_desc
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
 from invoicebot.queue.worker import Handler
-from invoicebot.rules.messages_es import BUTTON_STATUS, KEY_BAD_PDF_LINE, MESSAGES, TIPO_NAME
+from invoicebot.rules.messages_es import (
+    BUTTON_FIX,
+    BUTTON_RETRY,
+    BUTTON_SEND_PDF,
+    BUTTON_STATUS,
+    BUTTON_VOID,
+    KEY_BAD_PDF_LINE,
+    KEY_BLOCKED_LINE,
+    KEY_MAY_HAVE_BILLED_LINE,
+    KEY_NOT_DOWNLOADABLE_LINE,
+    MESSAGES,
+    TIPO_NAME,
+)
 from invoicebot.states import MANUAL_REQUIRED, RECEIVED, StateMoved
 from invoicebot.store.db import Pool
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
@@ -62,7 +74,18 @@ from invoicebot.store.invoices import (
 )
 from invoicebot.store.messages import link_message_to_invoice
 from invoicebot.sunat.key_text import KeyText
-from invoicebot.sunat.port import DocFile, DocKey, SunatPort, SunatPortError, doc_key_text
+from invoicebot.sunat.port import (
+    DocFile,
+    DocKey,
+    SunatBlocked,
+    SunatInvalid,
+    SunatNotDownloadable,
+    SunatNotFound,
+    SunatPort,
+    SunatPortError,
+    SunatUnavailable,
+    doc_key_text,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -74,6 +97,13 @@ RULE_BACK_PRESSURE: Final = "BR-S01"
 RULE_KEY_RECEIVED: Final = "BR-K01"
 #: BR-K05: the key's document could not be had, and the person decides what next.
 RULE_KEY_FAILED: Final = "BR-K05"
+#: BR-K03: SUNAT has no such document, and the person is asked whether the key is right.
+RULE_KEY_NOT_FOUND: Final = "BR-K03"
+#: The prefix of this flow's button ids, ``k<invoice id>:<action>``. It never starts ``k_``, the ERP's.
+KEY_BUTTON_PREFIX: Final = "k"
+KEY_ACTION_FIX: Final = "fix"
+KEY_ACTION_PDF: Final = "pdf"
+KEY_ACTION_RETRY: Final = "retry"
 #: The folder, inside the invoice's tmp folder, that holds the PDF a typed key fetched.
 CLAVE_DIRECTORY: Final = "clave"
 #: The only kind a key fetch asks for.
@@ -238,17 +268,84 @@ async def final_failure(conn: AsyncConnection[Any], invoice_id: int, line: str) 
     text = MESSAGES[RULE_KEY_FAILED].format(
         id=invoice_id, serie=key.serie, numero=key.numero, ruc=key.ruc, tried=line
     )
+    buttons = [_key_button(invoice_id, KEY_ACTION_RETRY, BUTTON_RETRY), *_pdf_and_void(invoice_id)]
     await queue_message(
         conn,
         Addressee(head.origin_channel, head.profile_id),
         text,
         invoice_id=invoice_id,
         rule_id=RULE_KEY_FAILED,
+        buttons=buttons,
     )
 
 
+def key_button_id(invoice_id: int, action: str) -> str:
+    """Return the id of a key flow button: ``k<invoice id>:<action>``, never readable as a ``k_`` id."""
+    return f"{KEY_BUTTON_PREFIX}{invoice_id}:{action}"
+
+
+def _key_button(invoice_id: int, action: str, title: str) -> Button:
+    return Button(id=key_button_id(invoice_id, action), title=title)
+
+
+def _pdf_and_void(invoice_id: int) -> list[Button]:
+    """Return the two buttons every key failure offers: send the PDF, or cancel."""
+    return [
+        _key_button(invoice_id, KEY_ACTION_PDF, BUTTON_SEND_PDF),
+        Button(id=command_button_id("cancelar", str(invoice_id)), title=BUTTON_VOID),
+    ]
+
+
+async def _not_found(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Park the invoice and ask the sender whether the key is right (BR-K03, R-S12)."""
+    await set_state(conn, invoice_id, MANUAL_REQUIRED, rule_id=RULE_KEY_NOT_FOUND, expected=RECEIVED)
+    key = await key_of(conn, invoice_id)
+    head = await load_invoice_head(conn, invoice_id)
+    if key is None or head is None:
+        raise RuntimeError(f"invoice {invoice_id} has no key to report on")
+    text = MESSAGES[RULE_KEY_NOT_FOUND].format(
+        tipo_name=TIPO_NAME[key.tipo], serie=key.serie, numero=key.numero, ruc=key.ruc
+    )
+    await queue_message(
+        conn,
+        Addressee(head.origin_channel, head.profile_id),
+        text,
+        invoice_id=invoice_id,
+        rule_id=RULE_KEY_NOT_FOUND,
+        buttons=[_key_button(invoice_id, KEY_ACTION_FIX, BUTTON_FIX), *_pdf_and_void(invoice_id)],
+    )
+
+
+async def _end_with(pool: Pool, invoice_id: int, err: SunatPortError) -> bool:
+    """End the fetch with the outcome ``err`` calls for; return False when it calls for none yet."""
+    async with pool.connection() as conn, conn.transaction():
+        await lock_invoice(conn, invoice_id)
+        if isinstance(err, SunatNotFound | SunatInvalid):
+            await _not_found(conn, invoice_id)
+        elif isinstance(err, SunatNotDownloadable):
+            await final_failure(conn, invoice_id, KEY_NOT_DOWNLOADABLE_LINE)
+        elif isinstance(err, SunatBlocked):
+            await final_failure(conn, invoice_id, KEY_BLOCKED_LINE)
+            entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)
+            await merge_flow_data(conn, invoice_id, {KEY_DATA: {**(entry or {}), "blocked": err.kind}})
+        elif isinstance(err, SunatUnavailable) and err.may_have_billed:
+            await final_failure(conn, invoice_id, KEY_MAY_HAVE_BILLED_LINE)
+        else:
+            return False  # shortcut: an unavailable port that billed nothing waits for plan step 13
+    return True
+
+
 async def _fetch(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
-    """Run one ``fetch_key`` job: find the key, get the PDF once, store it."""
+    """Run one ``fetch_key`` job: find the key, get the PDF once, store it, or end with the port's error."""
+    try:
+        await _fetch_and_store(pool, setup, job)
+    except SunatPortError as err:
+        if not await _end_with(pool, job.invoice_id, err):
+            raise
+
+
+async def _fetch_and_store(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
+    """Get the PDF of the job's key, paying once, and file it; a port error propagates."""
     async with pool.connection() as conn, conn.transaction():
         key = await _waiting_key(conn, job)
     if key is None:
@@ -295,9 +392,8 @@ async def _buy(
     """Ask the port for the PDF and keep what it paid for at once; return the files and if they were kept.
 
     A port error that carries a paid PDF counts as found: the PDF is used and the error type is logged.
-    Any other port error propagates; Steps 12 and 13 of the plan give each its own outcome.
+    Any other port error propagates to ``_fetch``, which gives it its outcome (R-S12).
     """
-    # shortcut: a port error without a paid file is not handled yet (R-S12, plan steps 12 and 13).
     try:
         files = (await port.fetch_document(doc, _PDF_KINDS)).files
     except SunatPortError as err:

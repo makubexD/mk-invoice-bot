@@ -14,6 +14,7 @@ from psycopg import AsyncConnection, OperationalError
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.buttons import parse_button_id
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.perunio import paid_dir
@@ -29,12 +30,26 @@ from invoicebot.pipeline.fetch_key import (
 from invoicebot.pipeline.route import natural_key
 from invoicebot.pipeline.steps import EXTRACT_STEP, FETCH_KEY_STEP
 from invoicebot.queue.jobs import Job, enqueue
-from invoicebot.rules.messages_es import KEY_BAD_PDF_LINE
+from invoicebot.rules.messages_es import (
+    KEY_BAD_PDF_LINE,
+    KEY_BLOCKED_LINE,
+    KEY_MAY_HAVE_BILLED_LINE,
+    KEY_NOT_DOWNLOADABLE_LINE,
+)
 from invoicebot.store.invoices import CANCELLED, create_invoice, load_reading, save_reading, set_state
 from invoicebot.store.messages import store_inbound
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.key_text import KeyText
-from invoicebot.sunat.port import DocFile, SunatNotFound
+from invoicebot.sunat.port import (
+    DocFile,
+    DocKey,
+    Fetched,
+    SunatBlocked,
+    SunatInvalid,
+    SunatNotDownloadable,
+    SunatNotFound,
+    SunatUnavailable,
+)
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -456,3 +471,175 @@ async def test_fetch_key_an_error_that_carries_a_paid_pdf_is_used_as_found(
     warnings = [r.getMessage() for r in caplog.records if r.levelno == logging.WARNING]
     assert len(warnings) == 1
     assert "SunatNotFound" in warnings[0]
+
+
+async def _last_reply(conn: AsyncConnection[Any]) -> tuple[str, list[str]]:
+    """Return the rule and the button ids of the newest reply."""
+    cur = await conn.execute(
+        "SELECT payload_json->>'rule_id', payload_json->'buttons' FROM outbox WHERE \"to\" = %s"
+        " ORDER BY id DESC LIMIT 1",
+        (PROFILE,),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0]), [str(button["id"]) for button in row[1] or []]
+
+
+async def _state(conn: AsyncConnection[Any], invoice_id: int) -> str:
+    cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
+    row = await cur.fetchone()
+    assert row is not None
+    return str(row[0])
+
+
+async def test_fetch_key_not_found_asks_whether_the_key_is_right(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K03: SUNAT has no such document: MANUAL_REQUIRED with fix, pdf and cancel buttons."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatNotFound("unknown"))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+        assert await _last_reply(conn) == (
+            "BR-K03",
+            [f"k{invoice_id}:fix", f"k{invoice_id}:pdf", f"/cancelar {invoice_id}"],
+        )
+        assert await _files(conn) == []
+
+
+async def test_fetch_key_a_key_the_library_refuses_is_treated_as_not_found(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K03: SunatInvalid from the port gives the same question as not found."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatInvalid("bad key"))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        assert (await _last_reply(conn))[0] == "BR-K03"
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+
+
+async def test_fetch_key_not_downloadable_ends_with_br_k05_without_a_fix_button(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K05, E-D057: a document that cannot be downloaded never asks to correct the key."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatNotDownloadable("guia"))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        rule, buttons = await _last_reply(conn)
+        text = (await _replies(conn))[-1][1]
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+    assert rule == "BR-K05"
+    assert KEY_NOT_DOWNLOADABLE_LINE in text
+    assert buttons == [f"k{invoice_id}:retry", f"k{invoice_id}:pdf", f"/cancelar {invoice_id}"]
+
+
+async def test_fetch_key_blocked_records_the_kind_and_ends_with_br_k05(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K05: a blocked provider is final; the kind goes into the flow data."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatBlocked("quota"))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        rule, _ = await _last_reply(conn)
+        text = (await _replies(conn))[-1][1]
+        cur = await conn.execute(
+            "SELECT flow_data_json->'clave'->>'blocked' FROM invoices WHERE id = %s", (invoice_id,)
+        )
+        assert await cur.fetchone() == ("quota",)
+    assert rule == "BR-K05"
+    assert KEY_BLOCKED_LINE in text
+
+
+async def test_fetch_key_unavailable_after_billing_ends_at_once_with_no_new_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K05: a retry could pay again, so a billed failure is final."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable(may_have_billed=True))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        rule, _ = await _last_reply(conn)
+        text = (await _replies(conn))[-1][1]
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE step = %s", (FETCH_KEY_STEP,))
+        assert await cur.fetchone() == (1,)
+    assert rule == "BR-K05"
+    assert KEY_MAY_HAVE_BILLED_LINE in text
+
+
+async def test_fetch_key_a_blocked_error_that_carries_a_paid_pdf_is_not_a_failure(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, R-S5: the paid pdf is used as found, so there is no BR-K05."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    paid = DocFile("pdf", "x.pdf", PDF, hashlib.sha256(PDF).hexdigest())
+    port.fail(KEY_TEXT, SunatBlocked("quota", may_have_billed=True, paid_files=(paid,)))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        assert len(await _files(conn)) == 1
+        assert await _state(conn, invoice_id) == "RECEIVED"
+        assert all(rule != "BR-K05" for rule, _ in await _replies(conn))
+
+
+class _CancellingPort:
+    """A port that cancels the invoice while the document is being fetched, then finds nothing."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+        self._pool = pool
+        self._invoice_id = invoice_id
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:  # port signature
+        async with self._pool.connection() as conn:
+            await set_state(conn, self._invoice_id, CANCELLED, rule_id="BR-E04", expected="RECEIVED")
+        raise SunatNotFound("gone")
+
+
+async def test_fetch_key_an_invoice_that_moved_on_is_left_alone(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, D95: an outcome for an invoice no longer RECEIVED completes the job and says nothing."""
+    invoice_id, job = await _queued(db_pool)
+    port = _CancellingPort(db_pool, invoice_id)
+    setup = KeyFetchSetup(
+        port=port,  # type: ignore[arg-type]  # a one-method stand-in for the port, as the fake channel is
+        data_dir=tmp_path,
+        max_bytes=MediaMaxBytes(image=1, pdf=PDF_CAP, xml=1, zip=1),
+        retry=KeyRetry(),
+        timezone=TIMEZONE,
+    )
+
+    await make_fetch_key_handler(db_pool, setup)(job)
+
+    async with db_pool.connection() as conn:
+        assert await _state(conn, invoice_id) == "CANCELLED"
+        assert [rule for rule, _ in await _replies(conn)] == ["BR-K01"]
+
+
+async def test_the_key_button_ids_are_not_read_as_any_other_buttons_id() -> None:
+    """R-S12: ``k<id>:<action>`` is neither a reply button id, a command, nor an ERP ``k_`` id."""
+    button = fetch_key.key_button_id(12, "fix")
+    assert button == "k12:fix"
+    assert parse_button_id(button) is None
+    assert not button.startswith(("k_", "/"))
