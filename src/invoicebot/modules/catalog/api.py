@@ -197,8 +197,9 @@ async def search(
 async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
     """Return the supplier, or a vendor for a payee viewer, hidden or not; None for any other party.
 
-    Someone who may view only payees gets the reduced view: names and RUC, with no bank account, e-mails,
-    terms, address or tax id (least privilege, E-D048).
+    Someone who may view only payees gets the reduced view (least privilege, E-D048, coordinator decision
+    2026-12-01): names, RUC and status fields, with no bank account, e-mails, quote e-mail, terms, address
+    or tax id.
 
     Raises:
         CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor

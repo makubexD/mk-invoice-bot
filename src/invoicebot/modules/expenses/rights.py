@@ -8,7 +8,7 @@ from typing import Literal
 Action = Literal["create", "view", "change", "cancel", "change_category"]
 
 _ADMIN = "admin"
-_AREA = "gastos"
+AREA = "gastos"
 _SHARED_ACTIONS = ("view", "change")
 
 
@@ -35,7 +35,7 @@ def allowed(
     """
     if _ADMIN in areas:
         return True
-    if _AREA not in areas:
+    if AREA not in areas:
         return False
     if action == "create":
         return True

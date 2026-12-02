@@ -12,13 +12,12 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.kernel import store
-from invoicebot.modules.expenses import changes, expenses
+from invoicebot.modules.expenses import changes, expenses, rights
 from invoicebot.modules.expenses.records import Document, Expense
 
 Conn = AsyncConnection[Any]
 
 _ADMIN = "admin"
-_AREA = "gastos"
 _PAGE = 9
 _IN_SCOPE = "(%s OR e.created_by = ANY(%s))"
 
@@ -50,7 +49,9 @@ async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) 
     """
     if _ADMIN in areas:
         return Scope(True, frozenset())
-    covered = {cover.covered for cover in await store.covers_of(conn, person, now) if _AREA in cover.areas}
+    covered = {
+        cover.covered for cover in await store.covers_of(conn, person, now) if rights.AREA in cover.areas
+    }
     return Scope(False, frozenset({person, *covered}))
 
 

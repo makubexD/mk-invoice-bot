@@ -36,7 +36,7 @@ _ACTOR = "bot"
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
 _STARTED = "book_row_append_started"
-_LANDED = "book_row_append_landed"
+LANDED = "book_row_append_landed"
 _CONFIRMED = "book_row_written"
 
 
@@ -124,7 +124,7 @@ async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sh
             "UPDATE expenses_book_rows SET state = 'present', concept = %s, synced_at = %s WHERE id = %s",
             (concept, now, row.id),
         )
-        await _audit(conn, row, now, _CONFIRMED, {"sheet_row": sheet_row})
+        await _audit(conn, row, now, _CONFIRMED, {"book_row": row.id, "sheet_row": sheet_row})
 
 
 async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: dict[str, Any]) -> None:
@@ -142,7 +142,7 @@ async def _landed_unconfirmed(tx: Tx, row: BookRow) -> bool:
         cur = await conn.execute(
             "SELECT bool_or(action = %s), bool_or(action = %s) FROM k_audit "
             "WHERE module = 'expenses' AND action IN (%s, %s) AND detail->>'book_row' = %s",
-            (_LANDED, _CONFIRMED, _LANDED, _CONFIRMED, str(row.id)),
+            (LANDED, _CONFIRMED, LANDED, _CONFIRMED, str(row.id)),
         )
         landed, confirmed = (await cur.fetchone()) or (None, None)
     return bool(landed) and not confirmed
@@ -165,7 +165,7 @@ async def _settle_earlier_attempt(
         await _mark_present(tx, row, now, concept=str(cells[_CONCEPT_INDEX]), sheet_row=row.sheet_row)
         return None, False
     if await _landed_unconfirmed(tx, row):
-        logger.warning("book row %s: sheet row %s changed after its write; held", row.id, row.sheet_row)
+        logger.debug("book row %s: sheet row %s changed after its write; held", row.id, row.sheet_row)
         return None, True
     async with tx() as conn:
         await conn.execute("UPDATE expenses_book_rows SET sheet_row = NULL WHERE id = %s", (row.id,))
@@ -186,9 +186,12 @@ async def _choose_row(tx: Tx, row_id: int, sheet_row: int, now: datetime) -> Boo
         return chosen
 
 
+# shortcut: the landed marker is written after ``sheets.write`` returns, so a write applied on Google's side
+# whose reply was lost (``StorageUnavailable``) leaves no marker; if the owner then edits that row, it is
+# appended again. The two cases cannot be told apart; part 3's adapters bound each call to keep this rare.
 async def _mark_landed(tx: Tx, row: BookRow, sheet_row: int, now: datetime) -> None:
     async with tx() as conn:
-        await _audit(conn, row, now, _LANDED, {"book_row": row.id, "sheet_row": sheet_row})
+        await _audit(conn, row, now, LANDED, {"book_row": row.id, "sheet_row": sheet_row})
 
 
 async def _append_one(

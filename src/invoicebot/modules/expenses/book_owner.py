@@ -17,7 +17,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.book import BOOK_LOCK, same_values, target_concept
+from invoicebot.modules.expenses.book import BOOK_LOCK, LANDED, same_values, target_concept
 from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import BookSettings
 
@@ -77,10 +77,14 @@ async def _read_sheet(sheets: SheetValues, book: BookSettings) -> list[_SheetRow
 
 
 async def _append_unresolved(tx: Tx) -> bool:
+    """Tell whether a bot row waits on its append; a held row (written, then changed) does not block."""
     async with tx() as conn:
         cur = await conn.execute(
-            "SELECT EXISTS (SELECT 1 FROM expenses_book_rows "
-            "WHERE origin = 'bot' AND state = 'pending' AND sheet_row IS NOT NULL)"
+            "SELECT EXISTS (SELECT 1 FROM expenses_book_rows r "
+            "WHERE r.origin = 'bot' AND r.state = 'pending' AND r.sheet_row IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM k_audit a WHERE a.module = 'expenses' AND a.action = %s "
+            "AND a.detail->>'book_row' = r.id::text))",
+            (LANDED,),
         )
         found = await cur.fetchone()
         return bool(found and found[0])

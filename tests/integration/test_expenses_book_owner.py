@@ -210,3 +210,16 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     await _sync(db_pool, sheet)
     bot_after = next(r for r in await _rows(db_pool) if r.origin == "bot")
     assert (bot_after.state, bot_after.sheet_row) == ("present", 9)
+
+
+async def test_a_held_book_row_does_not_stop_the_owner_sync(db_pool: Pool) -> None:
+    """R-G15, R-G17: a row written then changed is held; owner rows are still recorded."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    sheet.after_write = lambda: sheet.seed("s", "2026", 7, ["owner", "01/12/2026", "typed over"])
+    assert (await book.append_pending(db_pool.connection, sheet, BOOK, NOW)).stopped
+    sheet.after_write = None
+    _owner(sheet, 9, "ITF")
+    result = await _sync(db_pool, sheet)
+    assert result.skipped is False
+    assert result.added == 2
