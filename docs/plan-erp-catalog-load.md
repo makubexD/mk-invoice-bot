@@ -31,6 +31,10 @@ from `main` at `f43b50d`. Run it with `/next docs/plan-erp-catalog-load.md`. Do 
 does not use the DeepSeek worker). Never touch the live bot, its database, its secrets or a deploy script. No test
 reaches the network.
 
+The new top-level package `invoicebot.catalog_load` is outside the roadmap rule (ERP code only in `kernel/` and
+`modules/<name>/`): the coordinator approved it as an exception (2026-12-01, review of this plan). Every `[worker]` step
+is done inline, no `mk-exec`.
+
 Stops (besides the usual ones): after Step 1 when a usable source does not fit `LoadRow` or the access route is not a
 read-only OAuth token; at Step 20 when no read-scoped Google token exists on this machine (the owner runs the consent).
 A spike finding that changes Steps 5 or 11–17 is written into this plan and committed as
@@ -95,6 +99,8 @@ Files: `docs/plan-erp-catalog-load.md` (§ Spike findings). Nothing else is comm
    Never create, edit, move, share, trash or label anything. Any downloaded sample goes to the scratch folder
    `~/WorkspaceMaku/Development/catalog-load-scratch/` (outside every worktree; deleted at the finish), never into a
    worktree.
+   Header rows and structure only: read the first rows of a sheet for its header names and count rows by their
+   metadata; no data row, supplier, description or amount enters the session's context.
 2. For each R-C23 source (supplier invoice XMLs under Facturas, the Gastos sheet, proforma spreadsheets under
    Exportaciones, supplier emails, the last packing lists, the company mailbox) record: the folder path from the root
    as names, the file types (UBL XML, zip, Google Sheet, xlsx, csv, PDF), the number of files and the years covered,
@@ -117,17 +123,21 @@ Test: `uv run pytest -q tests/unit/test_docs.py`
 Files: `specs/erp/mvp2a/spec.md`, `docs/plan-erp-catalog-load.md`.
 
 1. Add to §5 (renumber at rebase if another lane took these ids):
-   - E-D062: every loaded supplier and every new loaded product goes to the category `modules.catalog.load.category`
-     (default "Por clasificar") in the group `category_group` (default "Alimentos y bebidas"), created by the load
-     when missing; people move them later (R-C11, R-C12).
+   - E-D062: every loaded supplier and every new loaded product goes to the category of its source
+     (`LoadSource.category`) or else `modules.catalog.load.category` (default "Por clasificar") in the group
+     `category_group` (default "Alimentos y bebidas"), created by the load when missing; a hidden category is refused
+     with a clear error (R-C11) and never added twice; people move them later (R-C11, R-C12). A source of expense
+     vendors gets its own category or none is loaded from it (a decision row).
    - E-D063: UBL unit codes map to purchase units: `NIU`, `C62`, `ZZ`, `UND` → unidad; `BX`, `CJ` → caja; `PK`, `PQ`
      → paquete. `KGM` → `kg` and `LTR` → `l` are price units only; any other code gives no unit. Export unit none,
-     factor 1.
+     factor 1. A line with unit `ZZ` (services, freight) is not a product: it is dropped and counted as ignored.
    - E-D064: a description over 80 characters is cut at the last space at or before 80 (a hard cut when there is
-     none) for the product name and its alias; the CLI counts the cut ones.
+     none) for the product's display name and its alias only; its merge key is built from the full description, so two
+     names that differ in a trailing size stay two products (E-D051). The CLI counts the cut ones.
    - E-D065: running twice adds nothing: suppliers by RUC, products by exact key, doubts by pair, prices by product
-     family, supplier, amount, currency, unit, date and source `first_load`, so one invoice read from the Drive and from
-     the mailbox gives one price.
+     family, supplier, amount rounded to 4 places (the column is `numeric(12,4)`), currency, unit, date and source
+     `first_load`, so one invoice read from the Drive and from the mailbox gives one price; `includes_igv` is part of
+     the comparison.
    - E-D066: in the load, `SunatNotFound` and no answer save the supplier `unverified` with the source's name as its
      short name (cut to 40; the RUC when the source has no name), as E-D054 and E-D060 say; `SunatInvalid` saves
      nothing (R-C6), and that supplier's rows give products but no prices; both are counted.
@@ -137,11 +147,20 @@ Files: `specs/erp/mvp2a/spec.md`, `docs/plan-erp-catalog-load.md`.
    - E-D068: rows without a supplier (proformas, packing lists) give product descriptions only; a row without an
      amount, a date or a known currency gives no price.
    - E-D069: `--dry-run` runs the whole load in one transaction that is rolled back, so its counts are the real
-     run's; a real run commits one transaction per file, and a file that fails is rolled back, counted and named.
+     run's; a real run commits one transaction per file, and a file that fails is rolled back, counted and named. Two runs
+     (real or dry) never interleave: the load holds `pg_advisory_lock` for its whole run. SUNAT lookups use their own
+     pooled connection, not the load's transaction.
    - E-D070: "Ver resumen" (R-C24) shows CA-031, the live summary of what the load created; the names of the files it
      could not read are in the CLI's printout, not the chat.
+   - E-D071: a row whose supplier RUC is the company's own (`own_ruc`) is skipped and counted: its own issued
+     invoices are sales, not purchases (R-C17).
+   - E-D072: the load needs a working SUNAT port. Runbook rule: do not load before `sunat.port: mk_sunat` works, or
+     every supplier is saved unverified and the daily recheck sends one CA-009 each (R-C21); keep the load out of the
+     weekly padrón refresh window.
+   - E-D073: credit and debit notes, CDRs and other non-invoice XMLs, and free-text notes are ignored and counted
+     apart; `{skipped}` in CA-030 counts only files that could not be read.
    - One row per source Step 1 found unusable, with the reason.
-2. R-C23 gains "(decisions E-D062–E-D070)" at its end.
+2. R-C23 gains "(decisions E-D062–E-D073)" at its end.
 3. Cases: every new id is unique across `specs/`; R-C23 links them; no real data in the rows.
 
 Test: `uv run pytest -q tests/unit/test_docs.py tests/unit/test_catalog_texts.py`
@@ -170,7 +189,7 @@ Test: `uv run pytest -q tests/unit/test_catalog_match.py tests/integration/test_
 Files: `src/invoicebot/modules/catalog/adding.py`, `tests/integration/test_catalog_products.py`.
 
 1. `CandidatePool`: `await CandidatePool.load(conn, dictionary)` reads `products.candidates` once; `add(product_id,
-key)` appends one. Its docstring says a pool is valid only inside the transaction it was loaded in.
+key)` appends one. Its docstring says a pool is valid for one load run and must be reloaded after a failed file (Step 8).
 2. `find` and `create` take `pool: CandidatePool | None = None`. With a pool they match against it and add the new
    product's key, or the new alias's key, to it; without one they read the candidates as today.
 3. Cases: 50 synthetic names created with a pool give the same products, aliases and doubts as without one;
@@ -188,7 +207,7 @@ Files: `src/invoicebot/modules/catalog/settings.py`, `config/erp.example.yaml`,
    `/`-separated, 1–200), `kind` (`invoice_xml` or `sheet`), `columns` (a map from the fields `ruc`, `supplier`,
    `description`, `unit`, `amount`, `currency`, `date` to a header name; required for `sheet` with `description`
    present, refused for `invoice_xml`), `includes_igv: bool = False`, `currency: Literal["PEN", "USD", "EUR"] | None`
-   (used when the sheet has no currency column).
+   (used when the sheet has no currency column), `category: str | None = None` (E-D062).
 2. `LoadSettings` (frozen, `extra="forbid"`): `account: str | None = None` (the Google account with the read scopes),
    `sources: tuple[LoadSource, ...] = ()` (names unique), `mail_query: str | None = None`, `mail_limit: int = 500`
    (1–5000), `category: str = "Por clasificar"`, `category_group: str = "Alimentos y bebidas"`.
@@ -209,15 +228,17 @@ Files: `src/invoicebot/modules/catalog/load.py` (new), `src/invoicebot/modules/c
 1. `LoadRow` (frozen): `source`, `file_ref`, `file_name`, `line: int`, `supplier_ruc: str | None`,
    `supplier_name: str | None`, `description: str`, `unit_code: str | None`, `amount: Decimal | None`,
    `currency: str | None`, `priced_on: date | None`, `includes_igv: bool`. `LoadFile` (frozen): `source`, `file_ref`,
-   `file_name`, `rows: tuple[LoadRow, ...]`, `problem: str | None`. `LoadReport`: counters `files_read`,
+   `file_name`, `rows: tuple[LoadRow, ...]`, `problem: str | None`, `ignored: str | None` (a non-invoice file, E-D073). `LoadReport`: counters `files_read`,
    `files_skipped: list[tuple[str, str]]` (name, reason), `rows`, `suppliers_new`, `suppliers_verified`,
-   `suppliers_unverified`, `suppliers_refused`, `rucs_invalid`, `products_new`, `prices_new`, `prices_skipped`,
+   `suppliers_unverified`, `suppliers_refused`, `rucs_invalid`, `own_skipped`, `files_ignored`, `lines_ignored`, `products_new`, `prices_new`, `prices_skipped`,
    `doubts_new`, `names_cut`, `first_date`, `last_date`.
-2. `Loader` (conn, port, settings, matching, actor, now, report, a per-run `ruc → party id | None` cache).
-   `load_category()` finds the visible `catalog` category `settings.load.category` in the group `category_group`,
-   or adds it with `parties.add_category` (E-D062); once per run.
-3. `supplier_for(row) -> int | None`: no RUC → None; `ruc_problem` → `rucs_invalid += 1`, None, no port call;
-   cached → cached; `suppliers.lookup_supplier` once per RUC: `Existing` → its id; `Found` → `add_supplier` verified
+2. `Loader` (conn, port, settings, matching, actor, now, own_ruc, report, a per-run `ruc → party id | None` cache).
+   `load_category(name)` finds the `catalog` category `name` in the group `category_group`, hidden ones included: a
+   hidden one raises `LoadError` naming it; none → `parties.add_category` (E-D062); once per run and name.
+3. `supplier_for(row) -> int | None`: no RUC → None; the RUC equals `own_ruc` → `own_skipped += 1`, None (E-D071);
+   `ruc_problem` → `rucs_invalid += 1`, None, no port call;
+   cached → cached; `suppliers.lookup_supplier` once per RUC, on its own pooled connection (`conn=None`), never the
+   load's transaction: `Existing` → its id; `Found` → `add_supplier` verified
    (short name = the source's name or the legal name, cut to 40 at a word boundary; legal name, estado, condición,
    address, `checked_at = now`; a flagged estado or condición is saved with its mark, R-C7); `NotInPadron` or
    `NoAnswer` → `unverified` with the short name from the source, or the RUC (E-D066); `Unknown` → nothing saved,
@@ -227,22 +248,26 @@ Files: `src/invoicebot/modules/catalog/load.py` (new), `src/invoicebot/modules/c
    unverified with the source's name; the fake unavailable → unverified; the fake refusing it as invalid → nothing
    saved, refused 1; a bad check digit → `rucs_invalid` 1 and no port call; one RUC on three rows → one port call; a
    RUC already in the catalog → no new party, no port call; estado `BAJA DE OFICIO` → saved with the mark; the
-   category is added once and found by a second `Loader`.
+   category is added once and found by a second `Loader`; a hidden "Por clasificar" → `LoadError`, nothing added; a
+   row with the company's own RUC → `own_skipped` 1, no party, no port call.
 
 Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 
 ## Step 7: Loaded products and prices `[worker]`
 
 Files: `src/invoicebot/modules/catalog/load.py`, `src/invoicebot/modules/catalog/prices.py`,
-`tests/integration/test_catalog_load.py`.
+`src/invoicebot/modules/catalog/adding.py`, `tests/integration/test_catalog_load.py`.
 
-1. `take(row)`: strip the description; empty → the row is dropped. Over 80 characters → cut at the last space at or
-   before 80, else at 80, and `names_cut += 1` (E-D064).
+1. `take(row)`: strip the description; empty → the row is dropped; unit `ZZ` → dropped, `lines_ignored += 1`
+   (E-D063). The merge key is built from the full description: `ProductRequest` gains `key_text: str | None = None`
+   and `adding.create` normalises `key_text or name`. Over 80 characters → the display name is cut at the last space at
+   or before 80, else at 80, and `names_cut += 1` (E-D064). The category is the source's own or the load's.
 2. The product: `adding.create` with `ProductRequest(name, load category, purchase unit by the E-D063 map, export unit
 None, factor 1, source "first_load", party_id = the supplier or None)`, `Matching(first_load=True)` and the run's
    `CandidatePool`; a `new` answer adds `products_new += 1`.
-3. `prices.has_price(conn, price: NewPrice) -> bool`: a row with source `first_load` for the product's family
-   (`products.family_ids`), the same party, amount, currency, unit and date.
+3. `has_price(conn, price: NewPrice) -> bool`: a row with source `first_load` for the product's family
+   (`products.family_ids`), the same party, amount, currency, unit, date and `includes_igv`. The amount is rounded to
+   4 places (`quantize(Decimal("0.0001"))`) before `has_price` and `add_price` (E-D065).
 4. The price, when the row has a supplier, an amount above 0, a currency in PEN, USD, EUR and a date: unless
    `has_price`, `prices.add_price` with source `first_load`, `source_ref = f"{file_ref}#{line}"`, the row's
    `includes_igv`, unit by E-D063 (`kg`, `l` included); `prices_new += 1`. A missing piece → `prices_skipped += 1`.
@@ -252,7 +277,9 @@ None, factor 1, source "first_load", party_id = the supplier or None)`, `Matchin
    name of at most 80 ending at a word boundary, `names_cut` 1; `NIU` → purchase unit `unidad`; `KGM` → no purchase
    unit, price unit `kg`; an amount without a supplier → a product, no price; currency `GBP` → no price; the same row
    twice → one price; the same invoice line under another `file_ref` → one price; after a person merges the loaded
-   product, loading the row again → no new price.
+   product, loading the row again → no new price; a 6-decimal amount twice → one price; two 90-character descriptions
+   differing only in a trailing `1L`/`5L` beyond 80 characters → two products; a `ZZ` line → no product,
+   `lines_ignored` 1.
 
 Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 
@@ -261,22 +288,25 @@ Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 Files: `src/invoicebot/modules/catalog/load.py`, `src/invoicebot/modules/catalog/api.py`,
 `tests/integration/test_catalog_load.py`.
 
-1. `api.first_load(conn, port, files: AsyncIterable[LoadFile], *, settings, dictionary, actor, now, dry_run) ->
-LoadReport`, on a connection with no open transaction (E-D069). Dry run: everything inside
+1. `api.first_load(conn, port, files: AsyncIterable[LoadFile], *, settings, dictionary, actor, now, own_ruc, dry_run) ->
+LoadReport`, on a connection with no open transaction (E-D069), under `pg_advisory_lock` for the whole run (a second
+   run waits or refuses; released at the end, also on error). The port's lookups use their own pooled connection. Dry run: everything inside
    `conn.transaction(force_rollback=True)`; real run: the category and the pool in a first transaction, then one
    transaction per file. Inside the dry run each file is a savepoint.
 2. A `LoadFile` with a `problem` → `files_skipped` gets (name, problem). An exception while taking a file's rows
    (`ValueError`, `LookupError`, `psycopg.DataError`, `psycopg.IntegrityError`) rolls that file back, records (name,
-   the error's class name), reloads the `CandidatePool` and clears the RUC cache entries added during that file; the
+   the error's class name), reloads the `CandidatePool` (valid for the run, reloaded after a failed file) and clears the RUC cache entries added during that file; the
    next file goes on. Any other exception propagates.
-3. `doubts_new` = open doubts after minus before (inside the dry run's transaction too).
+3. `doubts_new` counts what `add_doubts` adds in this run, not a before/after difference. A `LoadFile` with
+   `ignored` → `files_ignored += 1`, not skipped.
 4. One INFO log line with the counts at the end; no name, RUC, file name or amount in any log line.
 5. Cases: a dry run leaves every `catalog_` table and `k_audit` count unchanged and returns the same report as the
    real run that follows; a second real run on the same files → `suppliers_new`, `products_new`, `prices_new`,
    `doubts_new` all 0 and no table count changes; a file whose second row raises `ValueError` (monkeypatched) → none
    of its rows stored, it is named in `files_skipped`, the next file loads, and a description added only by the failed
    file creates a new product in the next file (the pool was reloaded); a `LoadFile` with a problem is counted, not
-   fatal; the log line holds counts only.
+   fatal; the log line holds counts only; two concurrent runs never interleave (the second waits for the lock); a lookup
+   does not run in the load's transaction.
 
 Test: `uv run pytest -q tests/integration/test_catalog_load.py`
 
@@ -322,7 +352,7 @@ Files: `src/invoicebot/catalog_load/__init__.py` (new), `src/invoicebot/catalog_
    `includeItemsFromAllDrives`, following `nextPageToken`; `resolve(root_id, path) -> str | None` walks the path's
    names; `walk(folder_id)` yields files depth-first, sorted by name, at most 8 levels; `download(file_id, max_bytes)`
    (`alt=media`, streamed, 20 MiB cap → `TooLarge`); `export_xlsx(file_id, max_bytes)` for a Google Sheet.
-2. An id is checked against `^[A-Za-z0-9_-]{10,200}$` before it goes into a query or a path. Only GET requests.
+2. An id is checked against `^[A-Za-z0-9_-]{10,200}$` before it goes into a query or a path. Only GET requests. A 429 or 5xx is retried up to 3 times with backoff (`queue/retry.py`'s policy) before it raises.
    Errors through `sinks.google_api.raise_google_error`: status only, never a URL, name or body.
 3. `docs/architecture.md`: a `catalog_load` node in the component diagram, linked to `modules` (through
    `catalog.api`), `sinks` and `cli`.
@@ -337,9 +367,9 @@ Test: `uv run pytest -q tests/unit/test_catalog_load_drive.py tests/unit/test_do
 Files: `src/invoicebot/catalog_load/invoice_xml.py` (new), `src/invoicebot/extract/ubl.py`,
 `tests/unit/test_catalog_load_invoice_xml.py` (new), `tests/unit/test_extract_ubl.py`.
 
-1. `extract/ubl.py`: `_parse_root` becomes public `parse_root` (same hardening), its callers follow.
+1. `extract/ubl.py`: `parse_root` is a public alias of `_parse_root` (same hardening); no caller changes.
 2. `invoice_rows(data, *, source, file_ref, file_name) -> tuple[LoadRow, ...]`: only an `Invoice` root (a
-   `CreditNote` or `DebitNote` → `NotAnInvoice`); supplier = `AccountingSupplierParty` RUC (`schemeID` 6) and
+   `CreditNote`, `DebitNote` or a CDR `ApplicationResponse` → `NotAnInvoice`, which the walk counts as ignored, E-D073); supplier = `AccountingSupplierParty` RUC (`schemeID` 6) and
    `RegistrationName`; date = `IssueDate`; currency = `DocumentCurrencyCode`; per `InvoiceLine`: description =
    `Item/Description` texts joined by a space, `unit_code` = `InvoicedQuantity/@unitCode`, amount =
    `Price/PriceAmount` (without IGV), `includes_igv` False, `line` = its position. `XmlRejected` propagates with its
@@ -355,7 +385,7 @@ Test: `uv run pytest -q tests/unit/test_catalog_load_invoice_xml.py tests/unit/t
 Files: `src/invoicebot/catalog_load/xlsx.py` (new), `src/invoicebot/sinks/xlsx_patch.py`,
 `tests/unit/test_catalog_load_xlsx.py` (new), `tests/unit/test_sinks_xlsx_patch.py`.
 
-1. `xlsx_patch.py`: `_read_package` becomes public `read_package` (same caps), its callers follow.
+1. `xlsx_patch.py`: `read_package` is a public alias of `_read_package` (same caps); no caller changes.
 2. `first_sheet(data) -> list[list[str]]`: the workbook's first sheet through its relationship; shared strings,
    inline strings, numbers as stored, booleans; a cell reference places its value in its column (gaps are `""`);
    dates stay serial numbers (Step 14 converts them). More than 50,000 rows or 200 columns → `TooBig`.
@@ -391,7 +421,9 @@ Files: `src/invoicebot/catalog_load/mailbox.py` (new), `tests/unit/test_catalog_
    `fetchers.gmail.GmailMailbox.attachments` and `download`; an `.xml` attachment, or the `.xml` members of a `.zip`
    (checked with `channels.media_limits.check_zip`), → `invoice_rows` with source `correo`, `file_ref =
 "<message id>/<attachment name>"`, `file_name` the attachment name (E-D067). A reader error → a `LoadFile` with
-   the error's class name as its problem.
+   the error's class name as its problem; `NotAnInvoice` → a `LoadFile` with `ignored`. When the query holds more
+   messages than `limit`, the cut is reported (a final `LoadFile` problem-free marker is not needed: the printout in
+   Step 18 says "limit reached").
 2. The query and the message ids never reach a log line.
 3. Cases: two pages cut at `limit` 3 → three messages read; an XML attachment → rows; a zip holding an XML → rows; a
    PDF only → no file; a bad XML → one `LoadFile` with a problem; 403 → `GoogleError` with the status only.
@@ -405,7 +437,7 @@ Files: `src/invoicebot/catalog_load/sources.py` (new), `tests/unit/test_catalog_
 1. `drive_files(reader, root_id, sources) -> AsyncIterator[LoadFile]`: per source, `resolve` its path (missing → one
    `LoadFile` with problem `carpeta no encontrada`), then `walk`. `invoice_xml`: `.xml` files and the `.xml` members
    of `.zip` files. `sheet`: a Google Sheet (`export_xlsx`), `.xlsx`, `.csv` (`utf-8-sig`, `,` or `;` sniffed). Any
-   other file in a source → problem `formato no leído`. A reader error on a file → that file's problem is the error's
+   other file in a source → problem `formato no leído`; a `NotAnInvoice` file or a notes sheet → `ignored`. A reader error on a file → that file's problem is the error's
    class name, and the walk goes on. A 401 or 403 on the root → raised: nothing can be read.
 2. Files come in path, then name order, so two runs read the same order.
 3. Cases (a fake reader tree): an XML → rows; a zip → rows; a Google Sheet and a csv → rows; a PDF in a sheet source
@@ -443,7 +475,8 @@ Files: `src/invoicebot/cli.py`, `.importlinter`, `README.md`, `tests/integration
    `pipeline.outgoing.queue_message` to `Addressee(recipient_channel(owner), owner)`, as `kernel/daily.py` does. A
    dry run queues nothing. Exit 1 when the root cannot be read; nothing is written then.
 4. `.importlinter`: contract "The load package reaches the catalog through its api only": `invoicebot.catalog_load`
-   may not import `invoicebot.modules`, except `invoicebot.catalog_load.** -> invoicebot.modules.catalog.api`.
+   may not import `invoicebot.modules`, except `invoicebot.catalog_load.** -> invoicebot.modules.catalog.api`; and `invoicebot.catalog_load` joins the
+   forbidden list of the `modules-import-seams-only` contract (modules never import it).
    `README.md` lists `invoicebot catalog-load`.
 5. Cases (a fake reader through a factory seam, `FakeSunat`, the test database): a dry run prints the counts and
    writes nothing, no outbox row; a real run → the counts and one outbox row CA-030 with three buttons; a second real
@@ -477,12 +510,14 @@ Files: `docs/runbook.md`, `docs/plan-erp-catalog-load.md` (§ Rehearsal).
    `erp.yaml` in the scratch folder with the `load` section from Step 1; the fake SUNAT port unless a local padrón
    with addresses is loaded.
 3. Run `--dry-run`, then the load, then the load again. The dry run's counts equal the load's; the second load's new
-   counts are all 0. Time each run. Spot-check ten products and ten doubts in `psql`.
+   counts are all 0. Time each run. The owner does the spot-check of products and doubts
+   in `psql`; this session never reads real rows.
 4. Record in § Rehearsal: counts, run times, skipped files by reason kind. No file names, RUCs, names, descriptions
    or amounts. Never commit or log real data. Drop the rehearsal database and empty the scratch folder at the end.
 5. `docs/runbook.md`, section "Catálogo: primera carga": the server prerequisites (`sunat.port: mk_sunat`, the
    `perunio_api_key` secret, one padrón refresh with addresses, the `--catalog-load` consent, the live
-   `modules.catalog.load` section), the pre-prod gate of `docs/plan-erp-catalog-3.md`, then dry run, load, a second
+   `modules.catalog.load` section; never load before the port works, E-D072; keep the load out of the padrón refresh
+   window), the pre-prod gate of `docs/plan-erp-catalog-3.md`, then dry run, load, a second
    run that must add nothing, CA-030 in the chat, what to do with skipped files, and that a later `auth-google`
    without the flag drops the read scopes.
 6. Cases: the runbook links resolve; § Rehearsal holds no real value.
