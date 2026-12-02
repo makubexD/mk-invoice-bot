@@ -16,10 +16,11 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN
-from invoicebot.kernel import store
+from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices
+from invoicebot.kernel.file_question import KERNEL_PRESSES, PRESS_PREFIX
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -44,6 +45,8 @@ _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
 #: The step a focus starts at when another module's command takes it over (R-K8).
 FOCUS_START = "start"
 
+#: The claim reasons that belong to a person's open focus, which ends when the area is taken (R-K8).
+_FOCUS_REASONS = frozenset({"focus", "file_question", "file_press"})
 _NO_ACCESS = "K-002"
 _MODULE_FAILED = "K-001"
 _DB_PERSON_COMMANDS = "K-005"
@@ -66,10 +69,15 @@ class Claim:
     """A module takes the message, for the given reason."""
 
     module: Module
-    reason: Literal["command", "button", "focus", "file_question"]
+    reason: Literal["command", "button", "focus", "file_question", "file_press"]
 
 
-type Decision = Pass | PassAndCloseFocus | Claim
+@dataclass(frozen=True)
+class Swallow:
+    """The kernel stores the message and sends nothing: a file-question answer nobody waits for (D3)."""
+
+
+type Decision = Pass | PassAndCloseFocus | Claim | Swallow
 
 
 def _file_decision(
@@ -82,6 +90,23 @@ def _file_decision(
     if module is None or module.files is None:
         return PassAndCloseFocus()
     return Claim(module, "focus" if focus.step in module.files.steps else "file_question")
+
+
+def _button_decision(
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+) -> Decision:
+    """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
+    button = msg.button_id or ""
+    if not button.startswith(PRESS_PREFIX):
+        module = registry.by_button(button)
+        return Pass() if module is None else Claim(module, "button")
+    if button not in KERNEL_PRESSES:
+        return Pass()
+    module = None if focus is None else next((m for m in registry.modules if m.name == focus.module), None)
+    live = focus is not None and msg.received_at - focus.last_activity_at <= timeout
+    if not live or module is None or module.files is None:
+        return Swallow()
+    return Claim(module, "file_press")
 
 
 def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeout: timedelta) -> Decision:
@@ -105,8 +130,7 @@ def decide(
     Order: a button press, a module command, a bot command, then an open and fresh focus (R-K6, R-K8).
     """
     if msg.button_id is not None:
-        module = registry.by_button(msg.button_id)
-        return Pass() if module is None else Claim(module, "button")
+        return _button_decision(msg, registry, focus, timeout)
     if msg.attachments:
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
@@ -150,6 +174,8 @@ class FrontDoor:
             return await self._capture_or_db_person(
                 conn, msg, close_focus=isinstance(decision, PassAndCloseFocus)
             )
+        if isinstance(decision, Swallow):
+            return await self._swallow(conn, msg)
         ctx: KernelContext | None = None
         try:
             async with conn.transaction():
@@ -164,6 +190,13 @@ class FrontDoor:
         if ctx is not None:
             await self._refresh_menus(ctx)
             self._start_after_commit(ctx)
+        return True
+
+    async def _swallow(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+        """Store ``msg`` once under the person's lock and answer nothing (D3)."""
+        async with conn.transaction():
+            await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+            await store_inbound(conn, msg)
         return True
 
     def _start_after_commit(self, ctx: KernelContext) -> None:
@@ -254,7 +287,7 @@ class FrontDoor:
         ctx = await self._context(conn, msg, claim.module)
         if claim.module.area not in ctx.areas:
             await ctx.reply(_NO_ACCESS, area=AREA_TITLES[claim.module.area])
-            if claim.reason == "focus":
+            if claim.reason in _FOCUS_REASONS:
                 # The area was taken during the focus; end it so the next text is capture's (R-K8).
                 await ctx.close_focus()
             return None
@@ -264,8 +297,25 @@ class FrontDoor:
         """Run the handler and keep its focus alive (R-K8, R-K14)."""
         if claim.reason == "command" and ctx.focus is not None and ctx.focus.module != claim.module.name:
             await ctx.set_focus(FOCUS_START, {})
+        if claim.reason in ("file_question", "file_press"):
+            await self._file_question(ctx, msg, claim)
+            return
         if await _handle_safely(ctx, msg) and ctx.focus is not None:
             await ctx.set_focus(ctx.focus.step, ctx.focus.state)
+
+    async def _file_question(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
+        """Ask what to do with a file (R-G26), or act on the answer: attach it or drop it (D3)."""
+        files = claim.module.files
+        if files is None:
+            return
+        if claim.reason == "file_question":
+            await file_question.ask(ctx, msg, files)
+            return
+        pending = await file_question.take_pending(ctx)
+        if pending is not None and msg.button_id == file_question.PRESS_ATTACH and ctx.focus is not None:
+            await ctx.set_focus(files.attach_step, ctx.focus.state)
+            if await _handle_safely(ctx, pending) and ctx.focus is not None:
+                await ctx.set_focus(ctx.focus.step, ctx.focus.state)
 
     async def _context(
         self, conn: AsyncConnection[Any], msg: InboundMessage, module: Module

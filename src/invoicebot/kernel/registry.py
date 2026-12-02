@@ -45,6 +45,8 @@ def area_list(areas: frozenset[str] | Sequence[str]) -> str:
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
+#: R-G26: the focus state key holding the file a person sent at a step that takes none.
+K_FILE = "k_file"
 _TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 

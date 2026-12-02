@@ -12,7 +12,7 @@ from psycopg import AsyncConnection, errors
 from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import Button, InboundMessage, SenderRole
+from invoicebot.channels.base import Attachment, AttachmentKind, Button, InboundMessage, SenderRole
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
@@ -21,7 +21,15 @@ from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry, TaskContext
+from invoicebot.kernel.registry import (
+    FileSteps,
+    Focus,
+    MenuEntry,
+    Module,
+    ModuleContext,
+    Registry,
+    TaskContext,
+)
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -630,3 +638,178 @@ async def test_a_job_sees_the_rows_the_message_committed(
         actions = await _actions(conn)
 
     assert "saw-1" in actions
+
+
+class FileHandler:
+    """A toy module handler that records the step and attachment kinds of each message it gets."""
+
+    def __init__(self, *, reset_focus: bool = False) -> None:
+        self.seen: list[tuple[str | None, list[str]]] = []
+        self._reset_focus = reset_focus
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        step = ctx.focus.step if ctx.focus is not None else None
+        self.seen.append((step, [a.kind for a in msg.attachments]))
+        if self._reset_focus:
+            await ctx.set_focus("ficha", {})
+
+
+def _file_record(focus: Focus) -> str | None:
+    return "el gasto G-2026-11-14" if focus.step == "ficha" else None
+
+
+def _files_door(handler: FileHandler, *, db_person: bool = False) -> FrontDoor:
+    module = Module(
+        "toy",
+        "gastos",
+        "Toy",
+        (MenuEntry("toy", "Toy"),),
+        "tx_",
+        handler,
+        Catalog("TX-", {}),
+        files=FileSteps(frozenset({"archivo"}), _file_record, "archivo"),
+    )
+    registry = Registry.build([module], frozenset({"pendientes"}))
+    texts = merge(registry.catalogs())
+    senders = DbSenders()
+    if db_person:
+        senders.add(store.DbPerson(PERSON, "Ana", 1, None))
+    return FrontDoor(registry, timedelta(minutes=120), texts, _services(senders))
+
+
+def _file_msg(kind: AttachmentKind = "pdf", *, external_id: str | None = None) -> InboundMessage:
+    mime = "image/jpeg" if kind == "photo" else "application/pdf"
+    return InboundMessage(
+        channel="telegram",
+        external_id=external_id or f"fd-{next(_external_ids)}",
+        profile_id=PERSON,
+        sender_role="owner",
+        attachments=[Attachment(kind=kind, media_ref="m1", mime=mime, size=10)],
+        received_at=NOW,
+    )
+
+
+def _press(button_id: str, role: SenderRole = "owner") -> InboundMessage:
+    return InboundMessage(
+        channel="telegram",
+        external_id=f"fd-{next(_external_ids)}",
+        profile_id=PERSON,
+        sender_role=role,
+        button_id=button_id,
+        received_at=NOW,
+    )
+
+
+async def _open_focus(
+    conn: AsyncConnection[Any], step: str, *, state: dict[str, Any] | None = None, at: datetime = NOW
+) -> None:
+    await store.set_focus(conn, PERSON, "toy", step, state or {}, at)
+    await conn.commit()
+
+
+async def _grant_gastos(conn: AsyncConnection[Any]) -> None:
+    await store.grant(conn, PERSON, "gastos", "owner", NOW)
+    await conn.commit()
+
+
+def _titles(payload: dict[str, Any]) -> list[str]:
+    return [button["title"] for button in payload["buttons"]]
+
+
+async def test_a_capture_persons_file_at_another_step_asks_what_to_do(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-G26, D1 a PDF at ficha is kept as k_file and asked about; a photo is "la foto"."""
+    handler = FileHandler()
+    door = _files_door(handler)
+    async with db_pool.connection() as conn:
+        await _open_focus(conn, "ficha")
+        assert await door(conn, _file_msg("pdf", external_id="fd-q-pdf"))
+        assert await door(conn, _file_msg("photo"))
+        payloads = await _outbox(conn)
+        focus = await store.get_focus(conn, PERSON)
+
+    assert payloads[0]["text"] == "Gastos\nEstás en Gastos. ¿Qué hago con el archivo?"
+    assert _titles(payloads[0]) == ["Adjuntar aquí", "Es una factura"]
+    assert payloads[1]["text"] == "Gastos\nEstás en Gastos. ¿Qué hago con la foto?"
+    assert handler.seen == []
+    assert focus is not None
+    assert focus.step == "ficha"
+    assert focus.state["k_file"]["channel"] == "telegram"
+
+
+async def test_attach_hands_the_stored_file_to_the_module_at_its_attach_step(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-G26, D3 "Adjuntar aquí" moves the focus to the attach step and replays the stored PDF."""
+    handler = FileHandler()
+    door = _files_door(handler)
+    async with db_pool.connection() as conn:
+        await _open_focus(conn, "ficha")
+        assert await door(conn, _file_msg("pdf"))
+        assert await door(conn, _press("k_fq_att"))
+        focus = await store.get_focus(conn, PERSON)
+
+    assert handler.seen == [("archivo", ["pdf"])]
+    assert focus is not None
+    assert "k_file" not in focus.state
+
+
+async def test_a_database_person_is_asked_with_the_record_and_can_discard(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-G26, D2, D3 a database person gets K-011 at ficha, K-010 with only "Descartar" at inicio."""
+    handler = FileHandler()
+    door = _files_door(handler, db_person=True)
+    async with db_pool.connection() as conn:
+        await _grant_gastos(conn)
+        await _open_focus(conn, "ficha")
+        assert await door(conn, _file_msg("pdf"))
+        await _open_focus(conn, "inicio")
+        assert await door(conn, _file_msg("pdf"))
+        before = len(await _outbox(conn))
+        assert await door(conn, _press("k_fq_drop", "sender"))
+        payloads = await _outbox(conn)
+        focus = await store.get_focus(conn, PERSON)
+
+    assert payloads[0]["text"] == "Gastos\n¿Adjunto el archivo a el gasto G-2026-11-14?"
+    assert _titles(payloads[0]) == ["Adjuntar", "Descartar"]
+    assert payloads[1]["text"] == "Gastos\nEstás en Gastos. ¿Qué hago con el archivo?"
+    assert _titles(payloads[1]) == ["Descartar"]
+    assert len(payloads) == before
+    assert handler.seen == []
+    assert focus is not None
+    assert "k_file" not in focus.state
+
+
+async def test_a_press_after_the_focus_timed_out_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D3 a late "Adjuntar" press is stored, queues nothing and does not call the handler."""
+    handler = FileHandler()
+    door = _files_door(handler)
+    old = NOW - timedelta(hours=3)
+    async with db_pool.connection() as conn:
+        await _open_focus(
+            conn, "ficha", state={"k_file": {"channel": "telegram", "external_id": "x"}}, at=old
+        )
+        assert await door(conn, _press("k_fq_att"))
+        payloads = await _outbox(conn)
+
+    assert payloads == []
+    assert handler.seen == []
+
+
+async def test_a_module_cannot_drop_the_pending_file_with_set_focus(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-G26 set_focus keeps k_file in the state it writes."""
+    door = _files_door(FileHandler(reset_focus=True))
+    pending = {"channel": "telegram", "external_id": "x"}
+    async with db_pool.connection() as conn:
+        await _open_focus(conn, "ficha", state={"k_file": pending})
+        assert await door(conn, _msg("hola"))
+        focus = await store.get_focus(conn, PERSON)
+
+    assert focus is not None
+    assert focus.state == {"k_file": pending}

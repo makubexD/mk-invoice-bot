@@ -14,7 +14,7 @@ from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module, TaskContext
+from invoicebot.kernel.registry import AREA_TITLES, K_FILE, Focus, Module, TaskContext
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -132,6 +132,11 @@ class KernelContext:
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""
+        if self.focus is not None and K_FILE in self.focus.state and K_FILE not in state:
+            state = {
+                **state,
+                K_FILE: self.focus.state[K_FILE],
+            }  # R-G26: a module cannot drop the pending file
         await store.set_focus(self.conn, self.person, self.module.name, step, state, self.now)
         self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)
 
