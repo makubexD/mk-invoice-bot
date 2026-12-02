@@ -33,6 +33,7 @@ from invoicebot.queue.jobs import Job, enqueue
 from invoicebot.rules.messages_es import (
     KEY_BAD_PDF_LINE,
     KEY_BLOCKED_LINE,
+    KEY_GAVE_UP_LINE,
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
 )
@@ -643,3 +644,147 @@ async def test_the_key_button_ids_are_not_read_as_any_other_buttons_id() -> None
     assert button == "k12:fix"
     assert parse_button_id(button) is None
     assert not button.startswith(("k_", "/"))
+
+
+async def _minutes_ahead(conn: AsyncConnection[Any], invoice_id: int) -> float:
+    """Return how many minutes after the database clock the newest fetch_key job is due."""
+    cur = await conn.execute(
+        "SELECT extract(epoch FROM run_after - now()) / 60 FROM jobs WHERE invoice_id = %s AND step = %s"
+        " ORDER BY id DESC LIMIT 1",
+        (invoice_id, FETCH_KEY_STEP),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return float(row[0])
+
+
+async def _retry_until(conn: AsyncConnection[Any], invoice_id: int) -> str | None:
+    cur = await conn.execute(
+        "SELECT flow_data_json->'clave'->>'retry_until' FROM invoices WHERE id = %s", (invoice_id,)
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return row[0]
+
+
+async def test_fetch_key_the_first_unavailable_answers_br_k04_and_queues_a_delayed_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K04: tell the sender once, store the deadline, ask again in retry.minutes."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        rule, text = (await _replies(conn))[-1]
+        assert rule == "BR-K04"
+        assert "cada 30 min hasta mañana a las 18:00" in text
+        assert 29 < await _minutes_ahead(conn, invoice_id) < 31
+        assert await _state(conn, invoice_id) == "RECEIVED"
+        deadline = await _retry_until(conn, invoice_id)
+    assert deadline is not None
+    assert deadline.endswith("-05:00")
+    assert "T18:00:00" in deadline
+
+
+async def test_fetch_key_the_second_unavailable_is_silent_and_queues_another_job(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: BR-K04 goes out once; every later failure only queues the next try."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+    handler = make_fetch_key_handler(db_pool, _setup(port, tmp_path))
+    await handler(job)
+    async with db_pool.connection() as conn:
+        again = await _job_of(conn, invoice_id)
+
+    await handler(again)
+
+    async with db_pool.connection() as conn:
+        assert [rule for rule, _ in await _replies(conn)].count("BR-K04") == 1
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE step = %s", (FETCH_KEY_STEP,))
+        assert await cur.fetchone() == (3,)
+        assert 29 < await _minutes_ahead(conn, invoice_id) < 31
+
+
+async def test_fetch_key_retry_after_longer_than_the_wait_sets_the_delay(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: the larger of retry.minutes and the error's retry_after is the delay."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable(retry_after=3600))
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        assert 59 < await _minutes_ahead(conn, invoice_id) < 61
+
+
+async def test_fetch_key_unavailable_past_the_deadline_gives_up_with_br_k05(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, BR-K05: at or past retry_until the fetch ends and no job is queued."""
+    invoice_id, job = await _queued(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE invoices SET flow_data_json = jsonb_set(flow_data_json, '{clave,retry_until}',"
+            " '\"2020-01-01T18:00:00-05:00\"') WHERE id = %s",
+            (invoice_id,),
+        )
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    async with db_pool.connection() as conn:
+        rule, text = (await _replies(conn))[-1]
+        assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+        cur = await conn.execute("SELECT count(*) FROM jobs WHERE step = %s", (FETCH_KEY_STEP,))
+        assert await cur.fetchone() == (1,)
+    assert rule == "BR-K05"
+    assert KEY_GAVE_UP_LINE.split("{")[0] in text
+    assert "18:00" in text
+
+
+async def test_fetch_key_found_after_unavailable_stores_the_file_without_br_k05(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: the delayed job finds the document and carries on as a first-time find."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+    handler = make_fetch_key_handler(db_pool, _setup(port, tmp_path))
+    await handler(job)
+    port.clear(KEY_TEXT)
+    async with db_pool.connection() as conn:
+        again = await _job_of(conn, invoice_id)
+
+    await handler(again)
+
+    async with db_pool.connection() as conn:
+        assert len(await _files(conn)) == 1
+        assert await _extract_jobs(conn) == 1
+        assert all(rule != "BR-K05" for rule, _ in await _replies(conn))
+
+
+async def test_fetch_key_the_delayed_job_of_a_cancelled_invoice_does_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: cancelling while waiting ends the retries."""
+    invoice_id, job = await _queued(db_pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+    handler = make_fetch_key_handler(db_pool, _setup(port, tmp_path))
+    await handler(job)
+    async with db_pool.connection() as conn:
+        again = await _job_of(conn, invoice_id)
+        await set_state(conn, invoice_id, CANCELLED, rule_id="BR-E04", expected="RECEIVED")
+    calls = len(port.calls)
+
+    await handler(again)
+
+    assert len(port.calls) == calls

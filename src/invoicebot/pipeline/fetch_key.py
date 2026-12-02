@@ -18,7 +18,7 @@ import logging
 import os
 import uuid
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from pathlib import Path
 from typing import Any, Final, Literal
 from zoneinfo import ZoneInfo
@@ -50,10 +50,13 @@ from invoicebot.rules.messages_es import (
     BUTTON_VOID,
     KEY_BAD_PDF_LINE,
     KEY_BLOCKED_LINE,
+    KEY_GAVE_UP_LINE,
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
     MESSAGES,
     TIPO_NAME,
+    UNTIL_TODAY,
+    UNTIL_TOMORROW,
 )
 from invoicebot.states import MANUAL_REQUIRED, RECEIVED, StateMoved
 from invoicebot.store.db import Pool
@@ -97,6 +100,8 @@ RULE_BACK_PRESSURE: Final = "BR-S01"
 RULE_KEY_RECEIVED: Final = "BR-K01"
 #: BR-K05: the key's document could not be had, and the person decides what next.
 RULE_KEY_FAILED: Final = "BR-K05"
+#: BR-K04: Perunio does not answer, and the fetch is tried again by itself.
+RULE_KEY_WAITING: Final = "BR-K04"
 #: BR-K03: SUNAT has no such document, and the person is asked whether the key is right.
 RULE_KEY_NOT_FOUND: Final = "BR-K03"
 #: The prefix of this flow's button ids, ``k<invoice id>:<action>``. It never starts ``k_``, the ERP's.
@@ -104,6 +109,7 @@ KEY_BUTTON_PREFIX: Final = "k"
 KEY_ACTION_FIX: Final = "fix"
 KEY_ACTION_PDF: Final = "pdf"
 KEY_ACTION_RETRY: Final = "retry"
+SECONDS_PER_MINUTE: Final = 60
 #: The folder, inside the invoice's tmp folder, that holds the PDF a typed key fetched.
 CLAVE_DIRECTORY: Final = "clave"
 #: The only kind a key fetch asks for.
@@ -316,10 +322,13 @@ async def _not_found(conn: AsyncConnection[Any], invoice_id: int) -> None:
     )
 
 
-async def _end_with(pool: Pool, invoice_id: int, err: SunatPortError) -> bool:
-    """End the fetch with the outcome ``err`` calls for; return False when it calls for none yet."""
+async def _end_with(pool: Pool, setup: KeyFetchSetup, invoice_id: int, err: SunatPortError) -> bool:
+    """End the fetch with the outcome ``err`` calls for; return False when it calls for none."""
     async with pool.connection() as conn, conn.transaction():
         await lock_invoice(conn, invoice_id)
+        head = await load_invoice_head(conn, invoice_id)
+        if head is None or head.state != RECEIVED:
+            raise StateMoved(invoice_id, RECEIVED, None if head is None else head.state)
         if isinstance(err, SunatNotFound | SunatInvalid):
             await _not_found(conn, invoice_id)
         elif isinstance(err, SunatNotDownloadable):
@@ -330,9 +339,56 @@ async def _end_with(pool: Pool, invoice_id: int, err: SunatPortError) -> bool:
             await merge_flow_data(conn, invoice_id, {KEY_DATA: {**(entry or {}), "blocked": err.kind}})
         elif isinstance(err, SunatUnavailable) and err.may_have_billed:
             await final_failure(conn, invoice_id, KEY_MAY_HAVE_BILLED_LINE)
+        elif isinstance(err, SunatUnavailable):
+            await _wait_and_retry(conn, setup, invoice_id, err)
         else:
-            return False  # shortcut: an unavailable port that billed nothing waits for plan step 13
+            return False
     return True
+
+
+async def _wait_and_retry(
+    conn: AsyncConnection[Any], setup: KeyFetchSetup, invoice_id: int, err: SunatUnavailable
+) -> None:
+    """Ask again later while Perunio does not answer, and give up at the deadline (BR-K04, R-S12).
+
+    The first time stores the deadline and tells the sender. Every time, at or past the deadline the
+    fetch ends with BR-K05; before it, the next ``fetch_key`` job is queued, never later than the deadline.
+    """
+    cur = await conn.execute("SELECT now()")
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("SELECT now() yielded no row")
+    now: datetime = row[0]
+    zone = ZoneInfo(setup.timezone)
+    entry = dict((await load_flow_data(conn, invoice_id)).get(KEY_DATA) or {})
+    stored = entry.get("retry_until")
+    deadline = datetime.fromisoformat(stored) if stored else _first_deadline(now, setup.retry, zone)
+    until = (
+        UNTIL_TOMORROW if deadline.astimezone(zone).date() > now.astimezone(zone).date() else UNTIL_TODAY
+    ).format(hhmm=f"{deadline.astimezone(zone):%H:%M}")
+    if now >= deadline:
+        await final_failure(conn, invoice_id, KEY_GAVE_UP_LINE.format(until=until))
+        return
+    if stored is None:
+        await merge_flow_data(conn, invoice_id, {KEY_DATA: {**entry, "retry_until": deadline.isoformat()}})
+        head = await load_invoice_head(conn, invoice_id)
+        if head is None:
+            raise RuntimeError(f"invoice {invoice_id} vanished")
+        await queue_message(
+            conn,
+            Addressee(head.origin_channel, head.profile_id),
+            MESSAGES[RULE_KEY_WAITING].format(minutes=setup.retry.minutes, until=until),
+            invoice_id=invoice_id,
+            rule_id=RULE_KEY_WAITING,
+        )
+    wait = timedelta(seconds=max(setup.retry.minutes * SECONDS_PER_MINUTE, err.retry_after or 0))
+    await enqueue(conn, invoice_id, FETCH_KEY_STEP, run_after=min(now + wait, deadline))
+
+
+def _first_deadline(now: datetime, retry: KeyRetry, zone: ZoneInfo) -> datetime:
+    """Return tomorrow's ``retry.until`` in ``zone``, counting today by the local date of ``now``."""
+    tomorrow = now.astimezone(zone).date() + timedelta(days=1)
+    return datetime.combine(tomorrow, retry.until, tzinfo=zone)
 
 
 async def _fetch(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
@@ -340,7 +396,7 @@ async def _fetch(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
     try:
         await _fetch_and_store(pool, setup, job)
     except SunatPortError as err:
-        if not await _end_with(pool, job.invoice_id, err):
+        if not await _end_with(pool, setup, job.invoice_id, err):
             raise
 
 
