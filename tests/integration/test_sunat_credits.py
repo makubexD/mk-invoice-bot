@@ -13,7 +13,8 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.sunat.credits import RecordingPort, credits_left
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import DocKey, SunatNotFound
+from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices, skip, skipped, unskip
+from invoicebot.sunat.port import DocKey, SunatBlocked, SunatNotFound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -133,3 +134,51 @@ async def test_failed_credit_write_keeps_the_download(
 
     assert fetched.credits_left == 99
     assert await _stored(db_pool) is None
+
+
+async def test_a_success_after_a_block_clears_the_skip_flag(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13: a download that succeeds lifts the flag, also when it carries no credits."""
+    port = RecordingPort(FakeSunat.from_yaml(FIXTURE), db_pool)
+    async with db_pool.connection() as conn:
+        await skip(conn, "quota")
+    async with db_pool.connection() as conn:
+        assert await skipped(conn) == "quota"
+
+    # The flag blocks the call itself; the admin's test call lifts it first, then a success keeps it lifted.
+    async with db_pool.connection() as conn:
+        await unskip(conn)
+    await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    async with db_pool.connection() as conn:
+        assert await skipped(conn) is None
+
+
+async def test_a_quota_block_sets_the_flag_notifies_once_and_refuses_the_next_call(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S13, E-D020: the first quota block sets the flag and notifies; the next call stops at the port."""
+    fake = FakeSunat.from_yaml(FIXTURE)
+    fake.fail("20000000001-01-E001-40", SunatBlocked("quota"))
+    events: list[PerunioEvent] = []
+
+    async def notify(conn: AsyncConnection[Any], event: PerunioEvent) -> None:
+        events.append(event)
+
+    port = RecordingPort(fake, db_pool, PerunioNotices(notify))
+
+    with pytest.raises(SunatBlocked):
+        await port.fetch_document(KEY, PDF)
+    await port.settle()
+    calls_after_first = len(fake.calls)
+    with pytest.raises(SunatBlocked) as second:
+        await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    async with db_pool.connection() as conn:
+        kind = await skipped(conn)
+    assert (kind, second.value.kind) == ("quota", "quota")
+    assert len(fake.calls) == calls_after_first
+    assert events == [PerunioEvent("quota")]

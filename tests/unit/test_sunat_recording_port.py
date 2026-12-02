@@ -20,12 +20,32 @@ from invoicebot.store.db import Pool
 from invoicebot.sunat import credits as credits_module
 from invoicebot.sunat.credits import RecordingPort
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import DocKey
+from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
+from invoicebot.sunat.port import BlockKind, DocFile, DocKey, SunatBlocked, SunatUnavailable
 
 FIXTURE = Path(__file__).parent.parent / "fixtures" / "sunat_fake.yaml"
 KEY = DocKey("20000000001", "01", "E001", 40, "recibido")
 PDF = frozenset({"pdf"})
 MAX_BYTES = MediaMaxBytes(image=1024, pdf=1024 * 1024, xml=4096, zip=1024)
+
+
+_REAL_READ_SKIP = RecordingPort._read_skip
+
+
+@pytest.fixture(autouse=True)
+def no_skip_flag(monkeypatch: pytest.MonkeyPatch) -> None:
+    """Read no skip flag, so the pool doubles below only serve the background records."""
+
+    async def none(self: RecordingPort) -> None:
+        return None
+
+    monkeypatch.setattr(RecordingPort, "_read_skip", none)
+
+
+@pytest.fixture
+def real_skip_read(no_skip_flag: None, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Put the real flag read back, for the tests of that read."""
+    monkeypatch.setattr(RecordingPort, "_read_skip", _REAL_READ_SKIP)
 
 
 class _ExhaustedPool:
@@ -170,6 +190,143 @@ async def test_record_failing_with_any_exception_is_logged_by_type_and_never_rai
     port = RecordingPort(FakeSunat.from_yaml(FIXTURE), cast("Pool", _OpenPool()))
 
     await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    assert "RuntimeError" in caplog.text
+    assert "20000000001" not in caplog.text
+
+
+class _BlockingInner:
+    """An inner port that raises one ``SunatBlocked`` carrying a paid file, and counts its calls."""
+
+    def __init__(self, kind: BlockKind) -> None:
+        self.kind: BlockKind = kind
+        self.calls = 0
+        self.error = SunatBlocked(kind, paid_files=(DocFile("pdf", "a.pdf", b"x", "0" * 64),))
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Any:
+        self.calls += 1
+        raise self.error
+
+    async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Any:
+        raise AssertionError("not used")
+
+
+async def test_an_inner_block_is_raised_as_it_came_before_the_pool_is_touched() -> None:
+    """R-S13, R-S5: the inner SunatBlocked, paid files intact, is raised though the pool never answers."""
+    release = asyncio.Event()
+
+    class _Waiting:
+        def connection(self, timeout: float | None = None) -> Any:
+            return _WaitingContext()
+
+    class _WaitingContext:
+        async def __aenter__(self) -> Any:
+            await release.wait()
+            raise psycopg_pool.PoolTimeout("pool exhausted")
+
+        async def __aexit__(self, *exc: object) -> None:
+            return None
+
+    inner = _BlockingInner("auth")
+    port = RecordingPort(inner, cast("Pool", _Waiting()))
+
+    with pytest.raises(SunatBlocked) as raised:
+        await asyncio.wait_for(port.fetch_document(KEY, PDF), timeout=1)
+
+    assert raised.value is inner.error
+    assert raised.value.paid_files == inner.error.paid_files
+    release.set()
+    await port.settle()
+
+
+async def test_a_set_skip_flag_raises_blocked_without_calling_the_inner_port(
+    real_skip_read: None, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-S13: while the flag is set the call is refused before the provider and no notice goes out."""
+
+    async def flagged(conn: object) -> BlockKind:
+        return "auth"
+
+    monkeypatch.setattr(credits_module, "skipped", flagged)
+    inner = _BlockingInner("quota")
+    notified: list[PerunioEvent] = []
+
+    async def notify(conn: object, event: PerunioEvent) -> None:
+        notified.append(event)
+
+    port = RecordingPort(inner, cast("Pool", _OpenPool()), PerunioNotices(notify))
+
+    with pytest.raises(SunatBlocked) as raised:
+        await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    assert raised.value.kind == "auth"
+    assert (inner.calls, notified) == (0, [])
+
+
+@pytest.mark.parametrize("error", [psycopg_pool.PoolTimeout("slow"), ValueError("bad"), TimeoutError()])
+async def test_an_unreadable_skip_flag_is_a_safe_retry(
+    real_skip_read: None, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture, error: Exception
+) -> None:
+    """R-S13: a failed flag read raises an unbilled SunatUnavailable and the inner port is not called."""
+
+    async def broken(conn: object) -> None:
+        raise error
+
+    monkeypatch.setattr(credits_module, "skipped", broken)
+    inner = _BlockingInner("quota")
+    port = RecordingPort(inner, cast("Pool", _OpenPool()))
+
+    with pytest.raises(SunatUnavailable) as raised:
+        await port.fetch_document(KEY, PDF)
+
+    assert raised.value.may_have_billed is False
+    assert inner.calls == 0
+    assert type(error).__name__ in caplog.text
+
+
+async def test_a_block_records_once_and_notifies_once(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-S13: two inner quota blocks raise twice, but only the call that set the flag notifies."""
+    sets = iter([True, False])
+    skipped_kinds: list[str] = []
+    notified: list[PerunioEvent] = []
+
+    async def fake_skip(conn: object, kind: str) -> bool:
+        skipped_kinds.append(kind)
+        return next(sets)
+
+    async def notify(conn: object, event: PerunioEvent) -> None:
+        notified.append(event)
+
+    monkeypatch.setattr(credits_module, "skip", fake_skip)
+    port = RecordingPort(_BlockingInner("quota"), cast("Pool", _OpenPool()), PerunioNotices(notify))
+
+    for _ in range(2):
+        with pytest.raises(SunatBlocked):
+            await port.fetch_document(KEY, PDF)
+    await port.settle()
+
+    assert skipped_kinds == ["quota", "quota"]
+    assert notified == [PerunioEvent("quota")]
+
+
+async def test_a_failing_notify_is_logged_by_type_and_settle_returns(
+    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-S13: a notice that fails is logged by type only and never raised."""
+
+    async def fake_skip(conn: object, kind: str) -> bool:
+        return True
+
+    async def notify(conn: object, event: PerunioEvent) -> None:
+        raise RuntimeError("boom 20000000001")
+
+    monkeypatch.setattr(credits_module, "skip", fake_skip)
+    port = RecordingPort(_BlockingInner("changed"), cast("Pool", _OpenPool()), PerunioNotices(notify))
+
+    with pytest.raises(SunatBlocked):
+        await port.fetch_document(KEY, PDF)
     await port.settle()
 
     assert "RuntimeError" in caplog.text
