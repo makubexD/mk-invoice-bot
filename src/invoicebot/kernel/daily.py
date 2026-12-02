@@ -5,17 +5,29 @@ from __future__ import annotations
 from collections.abc import AsyncIterator, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
-from datetime import datetime
+from datetime import datetime, timedelta
 from functools import partial
 from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
+from invoicebot.kernel import store
 from invoicebot.kernel.context import KernelServices, heading
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.ops.daily import DailyTask
+from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
+
+
+@dataclass(frozen=True)
+class DailySettings:
+    """What a daily task needs beyond the services: whose it is, the clock and the focus timeout."""
+
+    owner: str
+    clock: Callable[[], datetime]
+    focus_timeout: timedelta
 
 
 @dataclass(eq=False)
@@ -28,6 +40,7 @@ class KernelTaskContext:
     texts: Mapping[str, str]
     owner: str
     clock: Callable[[], datetime]
+    focus_timeout: timedelta
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
@@ -46,12 +59,25 @@ class KernelTaskContext:
         text_id: str,
         *,
         record: str | None = None,
+        buttons: tuple[Button, ...] = (),
         **values: object,
     ) -> None:
-        """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
+        """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10, R-G20)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
-        await queue_message(conn, to, body, rule_id=text_id)
+        await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)
+
+    async def open_focus(
+        self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]
+    ) -> bool:
+        """Open this module's focus for ``profile_id`` unless a live one exists (R-G32, R-K8, D6)."""
+        await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + profile_id,))
+        now = await store.db_now(conn)
+        focus = await store.get_focus(conn, profile_id)
+        if focus is not None and now - focus.last_activity_at <= self.focus_timeout:
+            return False
+        await store.set_focus(conn, profile_id, self.module.name, step, state, now)
+        return True
 
 
 def module_daily_tasks(
@@ -59,8 +85,7 @@ def module_daily_tasks(
     pool: Pool,
     services: KernelServices,
     texts: Mapping[str, str],
-    owner: str,
-    clock: Callable[[], datetime],
+    settings: DailySettings,
 ) -> tuple[DailyTask, ...]:
     """Return one ops task per module task, keyed ``erp_<module>_<task>`` (R-C21).
 
@@ -68,7 +93,9 @@ def module_daily_tasks(
     """
     tasks: list[DailyTask] = []
     for module in registry.modules:
-        context = KernelTaskContext(pool, module, services, texts, owner, clock)
+        context = KernelTaskContext(
+            pool, module, services, texts, settings.owner, settings.clock, settings.focus_timeout
+        )
         tasks.extend(
             DailyTask(f"erp_{module.name}_{task.key}", task.at, partial(task.run, context))
             for task in module.daily
