@@ -464,10 +464,10 @@ async def _more_matches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> N
     product = await _editable(ctx, _record(ctx))
     text = _searched_for(ctx)
     number = arg.rpartition("_")[2]
-    if product is None or text is None or not number.isdecimal():
+    if product is None or text is None:
         await ctx.open("products", msg)
         return
-    await _show_matches(ctx, product, text, page=int(number))
+    await _show_matches(ctx, product, text, page=page_number(number))
 
 
 async def _show_matches(ctx: CatalogContext, product: products.Product, text: str, *, page: int) -> None:

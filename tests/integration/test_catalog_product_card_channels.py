@@ -138,6 +138,20 @@ async def _up_to_confirm(chat: CatalogChat, seeded: Seeded) -> Replies:
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_forged_page_number_at_the_merge_search_shows_the_first_page(
+    chat: CatalogChat, seeded: Seeded
+) -> None:
+    """R-C4: a page number that is not 1 to 4 digits opens the first page, not a failed message."""
+    await chat.press(f"cat_product_{seeded.kept}")
+    await chat.press(f"cat_prodmerge_{seeded.kept}")
+    [found] = await chat.send("kola 2,25")
+
+    [forged] = await chat.press(f"cat_prodfound_page_{'9' * 20}")
+
+    assert (forged.rule_id, forged.text, forged.buttons) == (found.rule_id, found.text, found.buttons)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
 async def test_card_shows_aliases_and_each_suppliers_latest_price(chat: CatalogChat, seeded: Seeded) -> None:
     """R-C16, R-C17: the card lists the other spellings and one latest price per supplier."""
     [card] = await chat.press(f"cat_product_{seeded.kept}")
