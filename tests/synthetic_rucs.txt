@@ -19,3 +19,5 @@
 20000000079
 # A second routing RUC near the owner's in the D215 own-buyer match tests.
 20999999990
+# A made-up invoice RUC in the bank statement matcher test (R-G33).
+20123456786

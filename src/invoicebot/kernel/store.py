@@ -61,6 +61,10 @@ AUDIT_SQL = """
     VALUES (%s, %s, %s, %s, %s, %s)
 """
 
+#: The per-sender lock capture takes too, so a module and capture never interleave (R-K7).
+#: It must stay the same statement and key as ``pipeline.intake``'s lock.
+LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
+
 GET_FOCUS_SQL = """
     SELECT module, step, state, last_activity_at
     FROM k_focus

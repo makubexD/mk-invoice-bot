@@ -35,6 +35,7 @@ flowchart LR
         routing["routing: buyer → flow"]
         rules["rules: BR-* catalog, es-PE texts"]
         extract["extract: QR, OCR, PDF, XML"]
+        pdfunlock["pdfunlock: remove a statement's password"]
         store[("store: Postgres SQL functions")]
     end
 
@@ -60,7 +61,7 @@ flowchart LR
     end
 
     app["app.py: startup wiring"]
-    helpers[["helper subprocesses: extract, browser (sandbox.py)"]]
+    helpers[["helper subprocesses: extract, pdfunlock, browser (sandbox.py)"]]
     events["events (v1.1)"]
 
     meta -- webhook --> api
@@ -88,6 +89,7 @@ flowchart LR
     channels --> meta
     telegram_channel --> telegram
     extract -. heavy work .-> helpers
+    pdfunlock -. heavy work .-> helpers
     fetchers -. browser .-> helpers
     fetchers --> net
     fetchers --> auth
@@ -106,28 +108,29 @@ flowchart LR
     app --> modules
 ```
 
-| Package    | Job                                                                                    |
-| ---------- | -------------------------------------------------------------------------------------- |
-| `api`      | WhatsApp webhook routes: handshake, signature check, intake (R-1.2); REST/MCP in v1.1. |
-| `channels` | Channel adapters and the canonical channel port (PT-1).                                |
-| `queue`    | Durable jobs with leases and backoff, the `Worker`, the `OutboxSender` (S1.4).         |
-| `pipeline` | The job steps, chat replies and commands that move an invoice through its states.      |
-| `routing`  | Picks the flow for an invoice from its buyer and the configured rules (R-3.1).         |
-| `rules`    | Business-rule catalog and es-PE user messages (spec 06).                               |
-| `extract`  | Pure reading and checking of invoice data: QR payloads, images, PDF and XML.           |
-| `store`    | Postgres: the connection pool and one module of SQL functions per table group.         |
-| `fetchers` | Get an invoice's official PDF and XML (R-5.1).                                         |
-| `sinks`    | Where a filed invoice goes: OneDrive folder, Excel, mail, Drive, Sheets.               |
-| `sunat`    | The SUNAT validez API client.                                                          |
-| `github`   | GitHub writes for capability gaps: the App token, the issue text, the transport.       |
-| `auth`     | Sign-in and token caches for the accounts the sinks use (R-7.9).                       |
-| `net`      | Outbound request guard: pure URL and address checks (R-5.10).                          |
-| `config`   | Typed runtime configuration (R-9.6).                                                   |
-| `ops`      | Scheduled operations: the daily task loop, backups, housekeeping, padrón (R-9.11).     |
-| `gaps`     | Deduplicated missing capabilities that need a repository change (spec 06 §3).          |
-| `kernel`   | Shared services ERP modules build on: registry, texts, people, grants, audit (E1a).    |
-| `modules`  | ERP areas; each is a package with one public `api.py` (R-K2).                          |
-| `events`   | Signed event webhooks to subscribers; a placeholder until v1.1.                        |
+| Package     | Job                                                                                    |
+| ----------- | -------------------------------------------------------------------------------------- |
+| `api`       | WhatsApp webhook routes: handshake, signature check, intake (R-1.2); REST/MCP in v1.1. |
+| `channels`  | Channel adapters and the canonical channel port (PT-1).                                |
+| `queue`     | Durable jobs with leases and backoff, the `Worker`, the `OutboxSender` (S1.4).         |
+| `pipeline`  | The job steps, chat replies and commands that move an invoice through its states.      |
+| `routing`   | Picks the flow for an invoice from its buyer and the configured rules (R-3.1).         |
+| `rules`     | Business-rule catalog and es-PE user messages (spec 06).                               |
+| `extract`   | Pure reading and checking of invoice data: QR payloads, images, PDF and XML.           |
+| `pdfunlock` | Helper process that removes a bank statement's password (E-D037).                      |
+| `store`     | Postgres: the connection pool and one module of SQL functions per table group.         |
+| `fetchers`  | Get an invoice's official PDF and XML (R-5.1).                                         |
+| `sinks`     | Where a filed invoice goes: OneDrive folder, Excel, mail, Drive, Sheets.               |
+| `sunat`     | The SUNAT validez API client.                                                          |
+| `github`    | GitHub writes for capability gaps: the App token, the issue text, the transport.       |
+| `auth`      | Sign-in and token caches for the accounts the sinks use (R-7.9).                       |
+| `net`       | Outbound request guard: pure URL and address checks (R-5.10).                          |
+| `config`    | Typed runtime configuration (R-9.6).                                                   |
+| `ops`       | Scheduled operations: the daily task loop, backups, housekeeping, padrón (R-9.11).     |
+| `gaps`      | Deduplicated missing capabilities that need a repository change (spec 06 §3).          |
+| `kernel`    | Shared services ERP modules build on: registry, texts, people, grants, audit (E1a).    |
+| `modules`   | ERP areas; each is a package with one public `api.py` (R-K2).                          |
+| `events`    | Signed event webhooks to subscribers; a placeholder until v1.1.                        |
 
 Two rules shape the arrows:
 

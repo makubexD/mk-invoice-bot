@@ -243,7 +243,9 @@ async def _recheck(pool: Pool, port: FakeSunat) -> None:
         cfg.owner.timezone,
         MenuSlot(),
     )
-    await task.run(KernelTaskContext(pool, module, services, merge([CATALOG]), OWNER, lambda: NOW))
+    await task.run(
+        KernelTaskContext(pool, module, services, merge([CATALOG]), OWNER, lambda: NOW, timedelta(minutes=30))
+    )
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

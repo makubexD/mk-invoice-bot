@@ -1,0 +1,154 @@
+"""Unlock helper process: open one statement PDF with pdfium and print one JSON line (E-D037, R-G33).
+
+The bank module starts this module as ``python -m invoicebot.pdfunlock <max_bytes> <max_pages>``. One JSON
+object arrives on stdin, ``{"pdf": <base64>, "passwords": [<str>, ...]}``: a password is never an argument
+and the helper never opens a path. The PDF is opened with no password, then with each password in order, and
+exactly one JSON line is printed:
+
+* ``{"state": "plain", "text": ...}``: it opened with no password; no bytes come back, the caller keeps the
+  original.
+* ``{"state": "unlocked", "text": ..., "pdf": <base64>}``: a password opened it; ``pdf`` is a copy saved with
+  ``FPDF_REMOVE_SECURITY``, which opens with no password.
+* ``{"state": "locked"}``: no password opened it.
+* ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, or input above the caps.
+
+``text`` is every page's text joined by newlines. Nothing else is printed: no password, no sign of which one
+worked, no input. The process caps its address space, CPU time and file writes before it decodes anything
+(R-9.1, R-9.2), like the extract helper.
+"""
+
+from __future__ import annotations
+
+import base64
+import binascii
+import io
+import json
+import resource
+import sys
+from typing import Any
+
+import pypdfium2.raw as pdfium_raw
+from pypdfium2 import PdfDocument, PdfiumError
+
+#: Exit code for a bad invocation.
+EXIT_FAILURE = 1
+ARGUMENT_COUNT = 2
+#: Address space one run may use (R-9.1).
+MAX_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+#: CPU seconds the helper may burn before the kernel ends it (R-9.2).
+MAX_CPU_SECONDS = 30
+#: The helper writes to stdout only; a file write means something is wrong (R-9.2).
+MAX_FILE_BYTES = 0
+#: Room on stdin for the JSON around the base64 PDF: the passwords and the keys.
+JSON_ALLOWANCE_BYTES = 64 * 1024
+#: Base64 turns every 3 bytes into 4 characters.
+BASE64_RATIO = (4, 3)
+
+PLAIN = "plain"
+UNLOCKED = "unlocked"
+LOCKED = "locked"
+UNREADABLE = "unreadable"
+
+
+def _limit_resources() -> None:
+    """Cap address space, CPU time and file writes before any byte is decoded (R-9.1, R-9.2)."""
+    resource.setrlimit(resource.RLIMIT_AS, (MAX_ADDRESS_SPACE_BYTES, MAX_ADDRESS_SPACE_BYTES))
+    resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
+    resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
+
+
+def _parse_input(raw: bytes, max_bytes: int) -> tuple[bytes, list[str]] | None:
+    """The PDF bytes and the passwords, or ``None`` when the input is malformed or above the cap."""
+    try:
+        document: Any = json.loads(raw)
+        pdf = base64.b64decode(document["pdf"], validate=True)
+        passwords = document["passwords"]
+    except (ValueError, KeyError, TypeError, binascii.Error):
+        return None
+    if len(pdf) > max_bytes or not isinstance(passwords, list):
+        return None
+    if not all(isinstance(password, str) for password in passwords):
+        return None
+    return pdf, passwords
+
+
+def _is_password_error(err: PdfiumError) -> bool:
+    return bool(err.err_code == pdfium_raw.FPDF_ERR_PASSWORD)
+
+
+def _open(pdf: bytes, passwords: list[str]) -> tuple[PdfDocument, bool] | str:
+    """The open document and whether a password was needed, or ``LOCKED`` / ``UNREADABLE``."""
+    locked = False
+    for password in (None, *passwords):
+        try:
+            return PdfDocument(pdf, password=password), password is not None
+        except PdfiumError as err:
+            if not _is_password_error(err):
+                return UNREADABLE
+            locked = True
+    return LOCKED if locked else UNREADABLE
+
+
+def _text_of(document: PdfDocument, max_pages: int) -> str | None:
+    """Every page's text joined by newlines; ``None`` for no pages or too many."""
+    try:
+        if not 0 < len(document) <= max_pages:
+            return None
+        return "\n".join(page.get_textpage().get_text_range() for page in document)
+    except PdfiumError:
+        return None
+
+
+def _saved_without_security(document: PdfDocument) -> bytes:
+    buffer = io.BytesIO()
+    document.save(buffer, flags=pdfium_raw.FPDF_REMOVE_SECURITY)
+    return buffer.getvalue()
+
+
+def _unlock(pdf: bytes, passwords: list[str], max_pages: int) -> dict[str, str]:
+    opened = _open(pdf, passwords)
+    if isinstance(opened, str):
+        return {"state": opened}
+    document, needed_password = opened
+    try:
+        text = _text_of(document, max_pages)
+        if text is None:
+            return {"state": UNREADABLE}
+        if not needed_password:
+            return {"state": PLAIN, "text": text}
+        copy = base64.b64encode(_saved_without_security(document)).decode("ascii")
+        return {"state": UNLOCKED, "text": text, "pdf": copy}
+    except PdfiumError:
+        return {"state": UNREADABLE}
+    finally:
+        document.close()
+
+
+def _emit(result: dict[str, str]) -> None:
+    sys.stdout.write(json.dumps(result) + "\n")
+    sys.stdout.flush()
+
+
+def main(argv: list[str] | None = None) -> int:
+    """Read one request from stdin and print the result line (E-D037)."""
+    _limit_resources()
+    args = sys.argv[1:] if argv is None else argv
+    try:
+        if len(args) != ARGUMENT_COUNT:
+            raise ValueError("expected <max_bytes> <max_pages>")
+        max_bytes, max_pages = int(args[0]), int(args[1])
+    except ValueError:
+        return EXIT_FAILURE
+    numerator, denominator = BASE64_RATIO
+    read_limit = max_bytes * numerator // denominator + numerator + JSON_ALLOWANCE_BYTES
+    raw = sys.stdin.buffer.read(read_limit + 1)
+    request = None if len(raw) > read_limit else _parse_input(raw, max_bytes)
+    if request is None:
+        _emit({"state": UNREADABLE})
+        return 0
+    _emit(_unlock(request[0], request[1], max_pages))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
