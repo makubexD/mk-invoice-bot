@@ -68,7 +68,7 @@ def _payment(proof_ext: str | None = "jpg") -> NewPayment:
 async def _create(
     conn: Conn, env: ExpensesEnv, areas: set[str] = GASTOS, *, person: str = "ana", with_payment: bool = False
 ) -> Any:
-    return await api.create_expense(
+    expense, staged = await api.create_expense(
         conn,
         areas,
         env,
@@ -81,6 +81,9 @@ async def _create(
         proof=b"proof" if with_payment else None,
         now=NOW,
     )
+    if staged is not None:
+        await drive.stage(env.data_dir, staged)
+    return expense
 
 
 async def test_create_expense_numbers_after_the_folders_and_stages_the_proof(
@@ -127,7 +130,7 @@ async def test_add_payment_follows_the_rights(
         conn, areas, env, person=person, expense_id=expense.id, payment=_payment(None), proof=None, now=NOW
     )
     if allowed:
-        assert (await call).expense_id == expense.id
+        assert (await call)[0].expense_id == expense.id
     else:
         with pytest.raises(api.ExpensesDenied, match="change"):
             await call

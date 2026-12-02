@@ -197,6 +197,12 @@ async def documents(conn: Conn, expense_id: int) -> list[Document]:
         return await cur.fetchall()
 
 
+async def existing_document_ids(conn: Conn, ids: list[int]) -> set[int]:
+    """Return which of these ids are document rows."""
+    cur = await conn.execute("SELECT id FROM expenses_documents WHERE id = ANY(%s)", (ids,))
+    return {row[0] for row in await cur.fetchall()}
+
+
 async def book_rows(conn: Conn, expense_id: int) -> list[BookRow]:
     """Return an expense's book rows, oldest first."""
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:

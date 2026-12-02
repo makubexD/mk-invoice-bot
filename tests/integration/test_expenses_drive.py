@@ -22,6 +22,7 @@ from invoicebot.modules.expenses.records import (
     ExpensesEnv,
     NewExpense,
     NewPayment,
+    StagedFile,
 )
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
 
@@ -64,7 +65,7 @@ async def _open_with_staged_proof(db_pool: Pool, data_dir: Path) -> Expense:
         )
         expense = await expenses.open_expense(conn, new, actor="ana", now=NOW)
         proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
-    drive.stage(data_dir, proof.id, "jpg", b"proof-bytes")
+    await drive.stage(data_dir, StagedFile(proof.id, "jpg", b"proof-bytes"))
     return expense
 
 
@@ -149,14 +150,52 @@ async def test_sync_files_retry_after_a_failed_save_does_not_recreate_the_folder
     assert _ensure_calls(folders).count("14_Grifo Sur") == before
 
 
-async def test_sync_files_leaves_a_staged_file_without_a_document(
+async def test_stage_writes_a_private_file_in_a_private_directory(tmp_path: Path) -> None:
+    """R-G9: a staged file has mode 0o600 in a 0o700 directory."""
+    await drive.stage(tmp_path, StagedFile(7, "jpg", b"x"))
+    path = drive.stage_path(tmp_path, 7, "jpg")
+    assert path.stat().st_mode & 0o777 == 0o600
+    assert path.parent.stat().st_mode & 0o777 == 0o700
+
+
+async def test_stage_over_a_planted_symlink_raises_and_leaves_the_target(tmp_path: Path) -> None:
+    """R-G9: a symlink at the staged path is never followed."""
+    target = tmp_path / "target.txt"
+    target.write_bytes(b"keep")
+    path = drive.stage_path(tmp_path, 7, "jpg")
+    path.parent.mkdir(parents=True)
+    path.symlink_to(target)
+    with pytest.raises(OSError, match=r"."):
+        await drive.stage(tmp_path, StagedFile(7, "jpg", b"x"))
+    assert target.read_bytes() == b"keep"
+
+
+async def test_sync_files_does_not_read_through_a_symlink(
     db_pool: Pool, expense: Expense, tmp_path: Path
 ) -> None:
-    """R-G9: a staged file no document points at is not touched."""
-    stray = drive.stage_path(tmp_path, 99999, "pdf")
-    drive.stage(tmp_path, 99999, "pdf", b"stray")
-    await drive.sync_files(db_pool.connection, _env(FakeFolders(ROOT), tmp_path), expense.id)
-    assert stray.read_bytes() == b"stray"
+    """R-G9: a symlink in place of a staged file raises and nothing reaches Drive."""
+    async with db_pool.connection() as conn:
+        proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
+    path = drive.stage_path(tmp_path, proof.id, "jpg")
+    path.unlink()
+    secret = tmp_path / "secret.txt"
+    secret.write_bytes(b"secret")
+    path.symlink_to(secret)
+    folders = FakeFolders(ROOT)
+    with pytest.raises(OSError, match=r"."):
+        await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)
+    assert not [call for call in folders.calls if call[0] == "put_file"]
+
+
+async def test_sync_files_removes_a_staged_file_whose_transaction_rolled_back(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: a staged file no document row points at is deleted; the real proof still goes."""
+    orphan = drive.stage_path(tmp_path, 99999, "pdf")
+    await drive.stage(tmp_path, StagedFile(99999, "pdf", b"stray"))
+    saved = await drive.sync_files(db_pool.connection, _env(FakeFolders(ROOT), tmp_path), expense.id)
+    assert saved == ["Pago_01.jpg"]
+    assert not orphan.exists()
 
 
 async def test_save_file_puts_an_invoice_at_the_expense_folder_level() -> None:
