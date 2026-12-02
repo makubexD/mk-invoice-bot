@@ -45,14 +45,15 @@ def month_name(month: int) -> str:
     return MONTHS[month - 1]
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
+    """Lower case, no accents, no outer spaces."""
     decomposed = unicodedata.normalize("NFKD", text.strip().lower())
     return "".join(char for char in decomposed if not unicodedata.combining(char))
 
 
 def month_of_name(text: str) -> int | None:
     """The month a name or abbreviation stands for, ignoring case and accents; ``None`` if unknown."""
-    return _BY_NAME.get(_fold(text))
+    return _BY_NAME.get(fold(text))
 
 
 def statement_file_name(account: BankAccount, year: int, month: int) -> str:
