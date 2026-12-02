@@ -6,6 +6,7 @@ the database when a failure must leave nothing behind; the book sheet is synced 
 
 from __future__ import annotations
 
+import re
 from collections.abc import Collection
 from datetime import datetime
 from decimal import Decimal
@@ -40,12 +41,21 @@ __all__ = [
 
 Conn = AsyncConnection[Any]
 _PROOF_KIND = "payment_proof"
+_DOCUMENT_KINDS = frozenset({"invoice", "guia", "quote", _PROOF_KIND, "other"})
+_EXTENSION = re.compile(r"[a-z0-9]{1,5}")
+
+
+def _check_ext(ext: str | None) -> None:
+    """Refuse an extension that could change a file's path or name (lower-case letters and digits only)."""
+    if ext is not None and _EXTENSION.fullmatch(ext) is None:
+        raise ValueError(f"bad file extension {ext!r}")
 
 
 def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     """Fail before any write when a proof comes without a payment extension to name it by."""
     if proof is not None and (payment is None or payment.proof_ext is None):
         raise ValueError("a proof needs a payment with proof_ext")
+    _check_ext(payment.proof_ext if payment is not None else None)
 
 
 async def _covered(conn: Conn, person: str, areas: Collection[str], now: datetime) -> frozenset[str]:
@@ -122,7 +132,7 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
     """Name a non-invoice file after its place among the expense's filed documents of that kind."""
-    filed = [d for d in await expenses.documents(conn, expense_id) if d.kind == kind and d.file_id]
+    filed = [d for d in await expenses.documents(conn, expense_id) if d.kind == kind and not d.expected]
     return drive.file_name_for(kind, ext=ext, n=len(filed) + 1, label=label)
 
 
@@ -167,7 +177,12 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     now: datetime,
 ) -> Document:
     """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14)."""
+    _check_ext(ext)
+    if kind not in _DOCUMENT_KINDS:
+        raise ValueError(f"unknown document kind {kind!r}")
     expense = await _require_change(conn, areas, person, expense_id, now)
+    if expense.state == "cancelled":
+        raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
     if fields is None:
         name = await _file_name(conn, expense.id, kind, ext, label)
@@ -188,6 +203,8 @@ async def get_expense(
     conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime
 ) -> Expense | None:
     """Return the expense when the person may view it (``now`` tells whom they cover), else None."""
+    if not rights.allowed(areas, "view", person=person, created_by=person):
+        return None
     scope = await queries.scope(conn, person, areas, now)
     return await queries.visible(conn, scope, expense_id)
 
@@ -202,5 +219,7 @@ async def open_expenses(
     limit: int = 9,
 ) -> list[PendingRow]:
     """Return a page of the open expenses the person sees that still lack something."""
+    if not rights.allowed(areas, "view", person=person, created_by=person):
+        return []
     scope = await queries.scope(conn, person, areas, now)
     return await queries.pending(conn, scope, offset=offset, limit=limit)

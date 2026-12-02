@@ -77,11 +77,17 @@ def file_name_for(
 async def save_file(
     folders: Folders, expense_folder_id: str, kind: str, name: str, data: bytes, mime: str
 ) -> str:
-    """Save a file in the folder its kind belongs to and return its Drive id."""
+    """Save a file in the folder its kind belongs to and return its Drive id.
+
+    A file of that name already there is the one an earlier, unrecorded attempt saved, so it is reused.
+    """
     subfolder = SUBFOLDERS.get(kind)
     folder_id = (
         expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
     )
+    existing = await folders.child(folder_id, name)
+    if existing is not None:
+        return existing.id
     return await folders.put_file(folder_id, name, data, mime)
 
 

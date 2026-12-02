@@ -301,6 +301,7 @@ async def rewrite_expense(
                     await conn.execute(
                         "UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,)
                     )
+                    await _audit(conn, row, now, "book_row_gone", {"sheet_row": row.sheet_row})
                 result.gone.append(row)
             elif len(found) > 1:
                 result.ambiguous.append((row, found))

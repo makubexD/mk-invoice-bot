@@ -110,12 +110,17 @@ async def record_payment(
 ) -> Payment:
     """Write a payment, its proof document, its pending book row and its audit row (R-G11, R-G25).
 
-    The proof is named after the payment's place among the expense's payments, ``Pago_02.jpg``.
+    The proof is named after its place among the expense's payment proofs, filed or not, ``Pago_02.jpg``.
     """
+    if new.currency != new.account.currency:
+        raise ValueError(f"a {new.currency} payment cannot go on account {new.account.code}")
+    if not new.account.active:
+        raise ValueError(f"account {new.account.code} is not active")
     proof_id = None
     if new.proof_ext is not None:
         cur = await conn.execute(
-            "SELECT COUNT(*) FROM expenses_payments WHERE expense_id = %s", (expense.id,)
+            "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s",
+            (expense.id, _PROOF_KIND),
         )
         place = int(_returned(await cur.fetchone())[0]) + 1
         proof = NewDocument(

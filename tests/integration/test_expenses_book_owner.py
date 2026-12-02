@@ -1,5 +1,6 @@
 """R-G17: the owner's rows are recorded, told apart by occurrence, and retired when they leave the sheet."""
 
+from dataclasses import replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any
@@ -194,3 +195,18 @@ async def test_sync_waits_while_an_append_is_unresolved(db_pool: Pool) -> None:
     sheet.fail("read")
     result = await _sync(db_pool, sheet)
     assert (result.skipped, result.added, result.gone) == (True, 0, [])
+
+
+async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apart(db_pool: Pool) -> None:
+    """R-G17, R-G16: after a shift, a bot row equal to an owner row above it is not moved onto that row."""
+    sheet = FakeSheet()
+    await _open_expense(db_pool, sheet)
+    bot = (await _rows(db_pool))[0]
+    sheet.seed("s", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
+    _owner(sheet, 8, "ITF")
+    await _sync(db_pool, sheet)
+    await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    _insert(sheet, 3, "COMISION")
+    await _sync(db_pool, sheet)
+    bot_after = next(r for r in await _rows(db_pool) if r.origin == "bot")
+    assert (bot_after.state, bot_after.sheet_row) == ("present", 9)

@@ -111,13 +111,21 @@ async def _mark_gone(conn: Conn, now: datetime, row: BookRow) -> None:
 
 
 async def _match_bot_rows(conn: Conn, now: datetime, free: dict[int, _SheetRow]) -> list[BookRow]:
-    """Match each present bot row to a sheet row, at its own place first; return the ones not found."""
+    """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
+
+    With several equal rows the bot row cannot be told from the owner's, so it is not matched; returns the
+    ones not found."""
     gone: list[BookRow] = []
     for row in (r for r in await _book_rows(conn, "bot") if r.state == "present"):
         concepts = {row.concept, await target_concept(conn, row)}
         place = row.sheet_row if row.sheet_row in free else None
         if place is None or not same_values(free[place].cells, row, concepts):
-            place = next((n for n, found in free.items() if same_values(found.cells, row, concepts)), None)
+            equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+            if len(equal) > 1:
+                for number in equal:  # the bot row cannot be told from the owner's: leave all of them alone
+                    del free[number]
+                continue
+            place = equal[0] if equal else None
         if place is None:
             await _mark_gone(conn, now, row)
             gone.append(row)

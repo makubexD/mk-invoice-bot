@@ -62,5 +62,7 @@ class ExpenseSettings(BaseModel):
         section = erp.modules.get("expenses")
         if section is None:
             raise ValueError("modules.expenses is missing")
+        if "accounts" in section:
+            raise ValueError("accounts belong in modules.bank, not modules.expenses")
         accounts = erp.modules.get("bank", {}).get("accounts", [])
         return cls.model_validate({**section, "accounts": accounts})
