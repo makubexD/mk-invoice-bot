@@ -18,7 +18,7 @@ import psycopg
 from psycopg import AsyncConnection
 from psycopg.pq import TransactionStatus
 
-from invoicebot.modules.catalog import adding, parties, prices, suppliers
+from invoicebot.modules.catalog import adding, doubts, parties, prices, suppliers
 from invoicebot.modules.catalog.adding import CandidatePool, Matching, ProductRequest
 from invoicebot.modules.catalog.normalize import Dictionary
 from invoicebot.modules.catalog.parties import NewSupplier
@@ -35,6 +35,8 @@ _RUN_LOCK_KEY: Final = 0x636174_6C6F6164
 _FILE_ERRORS: Final = (ValueError, LookupError, psycopg.DataError, psycopg.IntegrityError)
 PRODUCT_NAME_MAX: Final = 80
 SOURCE: Final = "first_load"
+#: Who the load records as the author of what it creates; ``summary`` finds its records by it.
+LOAD_ACTOR: Final = "catalog-load"
 SERVICE_UNIT: Final = "ZZ"
 PRICE_CURRENCIES: Final = frozenset({"PEN", "USD", "EUR"})
 _PRICE_PLACES: Final = Decimal("0.0001")
@@ -293,6 +295,41 @@ class Loader:
         self.report.prices_new += 1
         self.report.first_date = min(filter(None, (self.report.first_date, row.priced_on)))
         self.report.last_date = max(filter(None, (self.report.last_date, row.priced_on)))
+
+
+@dataclass(frozen=True)
+class LoadSummary:
+    """What the load has created so far, counted live (CA-031)."""
+
+    suppliers: int
+    unverified: int
+    products: int
+    names: int
+    prices: int
+    doubts: int
+
+
+async def summary(conn: AsyncConnection[Any]) -> LoadSummary:
+    """Return what the load's records stand at now, and the doubts still open (R-C24)."""
+    cur = await conn.execute(
+        """
+        SELECT
+          (SELECT count(*) FROM catalog_parties WHERE kind = 'supplier' AND created_by = %(actor)s),
+          (SELECT count(*) FROM catalog_parties
+            WHERE kind = 'supplier' AND created_by = %(actor)s AND verification = 'unverified'),
+          (SELECT count(*) FROM catalog_products WHERE created_by = %(actor)s),
+          (SELECT count(*) FROM catalog_aliases WHERE source = %(source)s),
+          (SELECT count(*) FROM catalog_prices WHERE source = %(source)s)
+        """,
+        {"actor": LOAD_ACTOR, "source": SOURCE},
+    )
+    row = await cur.fetchone()
+    if row is None:
+        raise RuntimeError("SELECT of the load summary returned no row")
+    suppliers, unverified, products_made, names, prices_made = row
+    return LoadSummary(
+        suppliers, unverified, products_made, names, prices_made, await doubts.count_open(conn)
+    )
 
 
 @dataclass(frozen=True)
