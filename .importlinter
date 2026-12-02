@@ -331,6 +331,21 @@ ignore_imports =
 # Nothing in expenses imports the catalog yet (part 2's screens will).
 unmatched_ignore_imports_alerting = none
 
+[importlinter:contract:bank-internals-private]
+name = Admin and the catalog reach the bank only through its api (R-G2)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.catalog
+forbidden_modules =
+    invoicebot.modules.bank
+ignore_imports =
+    invoicebot.modules.admin.** -> invoicebot.modules.bank.api
+    invoicebot.modules.catalog.** -> invoicebot.modules.bank.api
+# Nothing imports the bank's api yet (E4a's monthly check and the Admin screen will).
+unmatched_ignore_imports_alerting = none
+
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
 type = forbidden
