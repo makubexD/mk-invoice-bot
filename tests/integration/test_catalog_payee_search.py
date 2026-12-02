@@ -13,7 +13,7 @@ from integration.catalog_db import SEEDED_EXPENSE_CATEGORIES, SEEDED_GROUPS, cle
 from integration.expenses_db import clear_expenses
 from invoicebot.modules.catalog import api, parties
 from invoicebot.modules.catalog.api import CatalogDenied
-from invoicebot.modules.catalog.parties import NewCustomer, NewSupplier, NewVendor, Party
+from invoicebot.modules.catalog.parties import Bank, NewCustomer, NewSupplier, NewVendor, Party
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -22,6 +22,7 @@ Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 12, 1, 13, 10, tzinfo=UTC)
 GASTOS = {"gastos"}
+ADMIN = {"admin"}
 SUPPLIER_RUC = "20000000010"
 
 
@@ -129,8 +130,14 @@ async def test_a_hidden_vendor_is_not_found(db_pool: Pool, people: _People) -> N
 async def test_get_supplier_gives_a_vendor_to_gastos_only(db_pool: Pool, people: _People) -> None:
     """R-G3, E-D048: ``gastos`` reads a vendor; ``compras`` is denied; a customer id gives None."""
     async with db_pool.connection() as conn:
-        assert await api.get_supplier(conn, GASTOS, people.peaje.id) == people.peaje
-        assert await api.get_supplier(conn, GASTOS, people.supplier.id) == people.supplier
+        peaje = await api.get_supplier(conn, GASTOS, people.peaje.id)
+        assert peaje is not None
+        assert (peaje.id, peaje.short_name, peaje.ruc) == (
+            people.peaje.id,
+            people.peaje.short_name,
+            people.peaje.ruc,
+        )
+        assert await api.get_supplier(conn, ADMIN, people.supplier.id) == people.supplier
         assert await api.get_supplier(conn, GASTOS, people.customer.id) is None
         with pytest.raises(CatalogDenied):
             await api.get_supplier(conn, {"compras"}, people.peaje.id)
@@ -154,3 +161,22 @@ async def test_no_area_rights_is_denied_with_view_products(db_pool: Pool) -> Non
             await api.search(conn, set(), "peaje")
 
     assert denied.value.action == "view_products"
+
+
+async def test_get_supplier_hides_the_bank_and_contacts_from_gastos(db_pool: Pool, people: _People) -> None:
+    """E-D048: ``gastos`` gets names and RUC only; ``compras`` and the admin get the whole supplier."""
+    async with db_pool.connection() as conn:
+        fields = {
+            "emails": ("a@x.pe",),
+            "quote_email": "q@x.pe",
+            "terms": "30 dias",
+            "bank": Bank("BCP", "123", "PEN"),
+        }
+        await parties.update_party(conn, people.supplier.id, fields, actor="ana", now=NOW)
+        reduced = await api.get_supplier(conn, GASTOS, people.supplier.id)
+        full = await api.get_supplier(conn, {"compras"}, people.supplier.id)
+    assert reduced is not None
+    assert (reduced.bank, reduced.emails, reduced.quote_email, reduced.terms) == (None, (), None, None)
+    assert reduced.short_name == people.supplier.short_name
+    assert full is not None
+    assert (full.bank is not None, full.emails, full.quote_email) == (True, ("a@x.pe",), "q@x.pe")

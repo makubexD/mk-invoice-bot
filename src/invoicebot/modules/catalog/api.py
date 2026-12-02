@@ -5,7 +5,7 @@ Every function takes the caller's areas and checks their rights before it reads 
 """
 
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any, Final, Literal, assert_never
@@ -197,6 +197,9 @@ async def search(
 async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
     """Return the supplier, or a vendor for a payee viewer, hidden or not; None for any other party.
 
+    Someone who may view only payees gets the reduced view: names and RUC, with no bank account, e-mails,
+    terms, address or tax id (least privilege, E-D048).
+
     Raises:
         CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor
             without ``view_payees``.
@@ -208,7 +211,9 @@ async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], part
         return None
     if party.kind == "vendor":
         require(areas, "view_payees")
-    return party
+    if allowed(areas, "view_suppliers"):
+        return party
+    return replace(party, tax_id=None, address=None, terms=None, quote_email=None, emails=(), bank=None)
 
 
 async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
