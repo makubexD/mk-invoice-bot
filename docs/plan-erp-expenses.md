@@ -837,3 +837,18 @@ Push `erp/expenses-core`, open the PR "feat: expenses rules, book and api (E4a, 
 same worktree, write `docs/plan-erp-expenses-2.md` for the coordinator's review, and tell the coordinator the merge sha.
 
 Test: `gh pr list --head erp/expenses-core --state merged --json number -q length` prints `1`.
+
+## Part 2 follow-ups
+
+Findings of the part 1 review that were left for part 2 (coordinator, 2026-12-01):
+
+- Blocking file I/O in coroutines: `drive.stage` writes and `drive.sync_files` reads staged files with plain file
+  calls; move them to `asyncio.to_thread`.
+- Staging directory permissions and symlinks: create `expenses/staging` with mode `0o700`, open staged files with
+  `O_EXCL | O_NOFOLLOW`, and stage after the commit or sweep files whose transaction rolled back.
+- Name length limits: one cleanup for short names and labels (strip control characters, cap the length, refuse
+  `(` and `)` in a short name so `parse_concept` round-trips).
+- A `999_x` folder on Drive: ignore numbers above 999 in `drive.month_nns`, or report reaching it, so one stray
+  folder cannot stop every expense of a month.
+- The book lock is held across every Sheets call: the part 3 adapters must bound each call with a deadline and
+  raise `StorageUnavailable` (document it on the `SheetValues` and `Folders` ports).

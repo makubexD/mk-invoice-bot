@@ -44,7 +44,7 @@ class PendingRow:
 
 
 async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) -> Scope:
-    """Return what ``person`` sees: all with ``admin``, else their own and those they cover for ``gastos`` now.
+    """Return what ``person`` sees: all with ``admin``, else their own and those they cover for ``gastos``.
 
     A cover grants only the areas it names: one that names only ``ventas`` shows no expense (R-G23).
     """

@@ -5,7 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Collection
-from dataclasses import dataclass, replace
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any
@@ -33,14 +33,24 @@ _LAST_SCANNED_COL = "K"
 _CONCEPT_INDEX = 2
 _BOT_COLUMNS = 7
 _ACTOR = "bot"
+#: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
+#: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
+_STARTED = "book_row_append_started"
+_LANDED = "book_row_append_landed"
+_CONFIRMED = "book_row_written"
 
 
 @dataclass(frozen=True)
 class AppendResult:
-    """The sheet rows written by one run, and whether it stopped early."""
+    """The sheet rows written by one run, whether it stopped early, and the book rows held for the admin.
+
+    A held row was written, then changed on the sheet: it is never appended again (R-G15) and a person
+    resolves it.
+    """
 
     written: list[int]
     stopped: bool
+    held: list[int] = field(default_factory=list)
 
 
 def row_values(row: BookRow) -> list[Cell]:
@@ -114,7 +124,7 @@ async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sh
             "UPDATE expenses_book_rows SET state = 'present', concept = %s, synced_at = %s WHERE id = %s",
             (concept, now, row.id),
         )
-        await _audit(conn, row, now, "book_row_written", {"sheet_row": sheet_row})
+        await _audit(conn, row, now, _CONFIRMED, {"sheet_row": sheet_row})
 
 
 async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: dict[str, Any]) -> None:
@@ -126,24 +136,43 @@ async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: d
     await audit_change(conn, now, _ACTOR, action, expense.number, detail)
 
 
+async def _landed_unconfirmed(tx: Tx, row: BookRow) -> bool:
+    """Tell whether an earlier attempt's write landed on the sheet and was never confirmed."""
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT bool_or(action = %s), bool_or(action = %s) FROM k_audit "
+            "WHERE module = 'expenses' AND action IN (%s, %s) AND detail->>'book_row' = %s",
+            (_LANDED, _CONFIRMED, _LANDED, _CONFIRMED, str(row.id)),
+        )
+        landed, confirmed = (await cur.fetchone()) or (None, None)
+    return bool(landed) and not confirmed
+
+
 async def _settle_earlier_attempt(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
-) -> BookRow | None:
-    """Check the row an earlier attempt chose: mark it present, or clear it and return the row to retry."""
+) -> tuple[BookRow | None, bool]:
+    """Check the row an earlier attempt chose; return the row to append (None when done) and if it is held.
+
+    A mismatch after a write that landed is held, never appended again; one where no write landed (the
+    attempt stopped before it, or the owner typed there since) is cleared for a retry.
+    """
     if row.sheet_row is None:
-        return row
+        return row, False
     cells = await _read_row(sheets, book, row.sheet_row)
     async with tx() as conn:
         target = await target_concept(conn, row)
     if same_values(cells, row, {row.concept, target}):
         await _mark_present(tx, row, now, concept=str(cells[_CONCEPT_INDEX]), sheet_row=row.sheet_row)
-        return None
+        return None, False
+    if await _landed_unconfirmed(tx, row):
+        logger.warning("book row %s: sheet row %s changed after its write; held", row.id, row.sheet_row)
+        return None, True
     async with tx() as conn:
         await conn.execute("UPDATE expenses_book_rows SET sheet_row = NULL WHERE id = %s", (row.id,))
-    return replace(row, sheet_row=None)
+    return replace(row, sheet_row=None), False
 
 
-async def _choose_row(tx: Tx, row_id: int, sheet_row: int) -> BookRow | None:
+async def _choose_row(tx: Tx, row_id: int, sheet_row: int, now: datetime) -> BookRow | None:
     """Store the chosen sheet row and return the row as stored now, whose concept is then frozen."""
     async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute(
@@ -151,48 +180,63 @@ async def _choose_row(tx: Tx, row_id: int, sheet_row: int) -> BookRow | None:
             "WHERE id = %s AND state = 'pending' AND sheet_row IS NULL RETURNING *",
             (sheet_row, row_id),
         )
-        return await cur.fetchone()
+        chosen = await cur.fetchone()
+        if chosen is not None:
+            await _audit(conn, chosen, now, _STARTED, {"book_row": row_id, "sheet_row": sheet_row})
+        return chosen
+
+
+async def _mark_landed(tx: Tx, row: BookRow, sheet_row: int, now: datetime) -> None:
+    async with tx() as conn:
+        await _audit(conn, row, now, _LANDED, {"book_row": row.id, "sheet_row": sheet_row})
 
 
 async def _append_one(
     tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, now: datetime
-) -> tuple[int | None, bool]:
-    """Append one row; return the sheet row written (if any) and whether the run must stop."""
-    settled = await _settle_earlier_attempt(tx, sheets, book, row, now)
+) -> tuple[int | None, bool, bool]:
+    """Append one row; return the sheet row written (if any), whether the run must stop, and if it is held."""
+    settled, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
+    if held:
+        return None, False, True
     if settled is None:
-        return None, False
-    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book))
+        return None, False, False
+    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book), now)
     if chosen_row is None or chosen_row.sheet_row is None:
-        return None, False
+        return None, False, False
     target = chosen_row.sheet_row
     await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(chosen_row))
+    await _mark_landed(tx, chosen_row, target, now)
     cells = await _read_row(sheets, book, target)
     if not same_values(cells, chosen_row, {chosen_row.concept}):
         logger.warning("book row %s: sheet row %s changed after the write", row.id, target)
-        return None, True
+        return None, True, False
     await _mark_present(tx, chosen_row, now, concept=chosen_row.concept, sheet_row=target)
-    return target, False
+    return target, False, False
 
 
 async def append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now: datetime) -> AppendResult:
     """Append every pending bot row once, in id order (R-G15).
 
-    A row stores its chosen sheet row before the write, so a crash after the write is found on the next run
-    by reading that row. A write that is not read back as written stops the run. ``StorageUnavailable``
-    stops it too, keeping what was committed.
+    A row stores its chosen sheet row, with an audit marker, before the write, and a second marker right after
+    it, so the next run can tell a write that never landed (retried) from one the sheet then changed (held,
+    never appended again, listed in ``held``). A write that is not read back as written stops the run.
+    ``StorageUnavailable`` stops it too, keeping what was committed.
     """
     written: list[int] = []
+    held: list[int] = []
     async with BOOK_LOCK:
         for row_id in await _pending(tx):
             row = await _fresh(tx, row_id, "pending")
             if row is None:
                 continue
-            sheet_row, stopped = await _append_one(tx, sheets, book, row, now)
+            sheet_row, stopped, is_held = await _append_one(tx, sheets, book, row, now)
+            if is_held:
+                held.append(row.id)
             if stopped:
-                return AppendResult(written, stopped=True)
+                return AppendResult(written, stopped=True, held=held)
             if sheet_row is not None:
                 written.append(sheet_row)
-    return AppendResult(written, stopped=False)
+    return AppendResult(written, stopped=False, held=held)
 
 
 @dataclass(frozen=True)

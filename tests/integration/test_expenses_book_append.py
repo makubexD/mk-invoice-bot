@@ -272,3 +272,30 @@ async def test_append_without_pending_rows_does_not_call_the_sheet(db_pool: Pool
     sheet.fail("read")
     assert await _append(db_pool, sheet) == book.AppendResult([], stopped=False)
     assert not sheet.writes
+
+
+async def test_append_holds_a_row_changed_after_its_write_and_never_appends_it_again(
+    db_pool: Pool, sheet: FakeSheet
+) -> None:
+    """R-G15: the sheet changed the written row; later runs append nothing and report the row as held."""
+    _fill(sheet, 7, 23)
+    await _open(db_pool)
+    sheet.after_write = lambda: sheet.seed("s", "2026", 24, ["owner", "01/12/2026", "typed over"])
+    assert (await _append(db_pool, sheet)).stopped
+    sheet.after_write = None
+    for _ in range(2):
+        result = await _append(db_pool, sheet)
+        assert (result.written, result.stopped, len(result.held)) == ([], False, 1)
+    assert len(sheet.writes) == 1
+    (row,) = await _rows(db_pool)
+    assert (row.state, row.sheet_row) == ("pending", 24)
+
+
+async def test_append_marks_each_attempt_in_the_audit(db_pool: Pool, sheet: FakeSheet) -> None:
+    """R-G15, R-G25: a confirmed append leaves the started, landed and written markers, in that order."""
+    await _open(db_pool)
+    await _append(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT action FROM k_audit WHERE action LIKE 'book_row_%%' ORDER BY id")
+        actions = [row[0] for row in await cur.fetchall()]
+    assert actions == ["book_row_append_started", "book_row_append_landed", "book_row_written"]
