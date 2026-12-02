@@ -274,6 +274,7 @@ forbidden_modules =
     invoicebot.net
     invoicebot.ops
     invoicebot.padron
+    invoicebot.pdfunlock
     invoicebot.pipeline
     invoicebot.queue
     invoicebot.rehearse
