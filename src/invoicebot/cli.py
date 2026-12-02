@@ -127,6 +127,10 @@ RESET_BUSY_MESSAGE = "busy: a job is running, try again in a minute"
 STUCK_EXIT = 3  # D201: `telegram webhook --check` stuck; 1 stays the TelegramError exit
 #: The request-line cap of the one-request loopback listener (R-6.5).
 _REQUEST_LINE_LIMIT = 8192
+_CATALOG_LOAD_SIGNED_IN = (
+    "catalog load scopes granted: drive.readonly, gmail.readonly; "
+    "a later auth-google without --catalog-load drops them\n"
+)
 #: The page the browser shows once the redirect arrives (R-6.5).
 _CALLBACK_BODY = b"Sign-in received; you can close this tab.\n"
 _CALLBACK_HEADERS = (
@@ -189,7 +193,7 @@ def main(
     if args.command == "auth-microsoft":
         return _auth_microsoft(parser, resolved, cfg, args.account, token_provider_factory)
     if args.command == "auth-google":
-        return _auth_google(parser, resolved, cfg, args.account, show, http_transport)
+        return _auth_google(parser, resolved, cfg, args, show, http_transport)
     if args.command == "google-setup":
         return _google_setup(parser, resolved, cfg, args, http_transport)
     if args.command == "telegram":
@@ -222,6 +226,11 @@ def _parser() -> argparse.ArgumentParser:
         help="sign a Google account in and resume the invoices waiting for it",
     )
     google.add_argument("--account", required=True, help="account name, e.g. owner")
+    google.add_argument(
+        "--catalog-load",
+        action="store_true",
+        help="also ask for read-only Drive and Gmail access, for the catalog's first load",
+    )
     setup = subparsers.add_parser(
         "google-setup",
         help="create or check the flow's Drive folder and spreadsheet",
@@ -449,17 +458,22 @@ def _auth_google(
     parser: argparse.ArgumentParser,
     settings: Settings,
     cfg: Config,
-    account: str,
+    args: argparse.Namespace,
     show: Callable[[str], None],
     transport: httpx.AsyncBaseTransport | None,
 ) -> int:
     """Sign the account in over the loopback flow, then resume its waiting invoices (R-6.4, BR-D01).
 
-    An account no Google sink or ``gmail`` inbox names exits 2 before signing in. A failed
+    An account no Google sink or ``gmail`` inbox names exits 2 before signing in, unless
+    ``catalog_load`` asks for the first load's read scopes and the account is pinned (R-C23). A failed
     sign-in exits 1, writes no token and resumes nothing, so no invoice leaves
     ``PENDING_AUTH`` without a working token.
     """
+    account: str = args.account
+    catalog_load: bool = args.catalog_load
     accounts = google_accounts(cfg)
+    if catalog_load and cfg.google is not None:
+        accounts = accounts | set(cfg.google.accounts)
     if account not in accounts:
         configured = ", ".join(sorted(accounts)) or "none"
         parser.error(f"account {account!r} is not configured; configured accounts: {configured}")
@@ -471,10 +485,13 @@ def _auth_google(
         GOOGLE_CLIENT_SECRET
     )
     try:
-        asyncio.run(_google_sign_in(settings, cfg, account, client_secret, show, transport))
+        scopes = google_scopes_for(cfg, account, catalog_load=catalog_load)
+        asyncio.run(_google_sign_in(settings, cfg, _SignIn(account, scopes), client_secret, show, transport))
     except (ConsentError, TimeoutError, _SignInError, httpx.HTTPError) as error:
         sys.stderr.write(f"sign-in failed: {error}\n")
         return 1
+    if catalog_load:
+        sys.stdout.write(_CATALOG_LOAD_SIGNED_IN)
     if DRIVE_FILE_SCOPE not in google_scopes_for(cfg, account):
         sys.stdout.write("resumed 0 invoice(s)\n")
         return 0
@@ -855,10 +872,18 @@ def _google_settings(cfg: Config) -> Google:
     return cfg.google
 
 
+@dataclass(frozen=True)
+class _SignIn:
+    """The account a sign-in is for and the Google scopes it asks for."""
+
+    account: str
+    scopes: list[str]
+
+
 async def _google_sign_in(
     settings: Settings,
     cfg: Config,
-    account: str,
+    sign_in: _SignIn,
     client_secret: str,
     show: Callable[[str], None],
     transport: httpx.AsyncBaseTransport | None,
@@ -879,7 +904,7 @@ async def _google_sign_in(
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(_STATE_BYTES)
     redirect_path: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    scopes = google_scopes_for(cfg, account)
+    account, scopes = sign_in.account, sign_in.scopes
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await _answer_redirect(reader, writer, redirect_path, state)
