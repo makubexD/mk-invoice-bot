@@ -12,6 +12,7 @@ from invoicebot.store.db import Pool
 from invoicebot.sunat.credits import RecordingPort
 from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.mk_adapter import MkSunatPort
+from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
 from invoicebot.sunat.port import SunatNotFound
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -27,9 +28,9 @@ def _config(port: str, fake_data: Path | None) -> Config:
     return cfg.model_copy(update={"sunat": sunat})
 
 
-def _build(cfg: Config, secrets: dict[str, str] | None = None) -> Any:
+def _build(cfg: Config, secrets: dict[str, str] | None = None, notices: PerunioNotices | None = None) -> Any:
     """Build the port with a dummy pool: these tests never reach a credit write."""
-    return build_port(cfg, SecretStore(secrets or {}), cast(Pool, object()))
+    return build_port(cfg, SecretStore(secrets or {}), cast(Pool, object()), notices)
 
 
 async def test_fake_port_answers_from_its_data_file() -> None:
@@ -60,3 +61,18 @@ def test_mk_sunat_port_without_its_secret_fails_at_startup() -> None:
     """R-S4: ``port: mk_sunat`` without perunio_api_key raises SecretMissing."""
     with pytest.raises(SecretMissing):
         _build(_config("mk_sunat", None))
+
+
+async def _no_notify(conn: object, event: PerunioEvent) -> None:
+    """A notice sink that drops everything."""
+
+
+@pytest.mark.parametrize(
+    ("port_name", "secrets"), [("fake", {}), ("mk_sunat", {"perunio_api_key": "test-key"})]
+)
+def test_build_port_hands_the_notices_to_the_recording_port(port_name: str, secrets: dict[str, str]) -> None:
+    """R-S13: with notices the recording port carries them; without, None."""
+    notices = PerunioNotices(_no_notify)
+
+    assert _build(_config(port_name, None), secrets, notices)._notices is notices
+    assert _build(_config(port_name, None), secrets)._notices is None
