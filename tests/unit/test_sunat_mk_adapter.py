@@ -1,10 +1,7 @@
 """R-S2: the mk_sunat adapter maps types and errors and wraps nothing else."""
 
 import asyncio
-import dataclasses
 import time
-from collections.abc import AsyncIterator
-from contextlib import asynccontextmanager
 from datetime import UTC, datetime
 from typing import Any, cast
 
@@ -14,7 +11,6 @@ import psycopg
 import pytest
 
 from invoicebot.secrets import SecretMissing, Secrets, SecretStore
-from invoicebot.store import padron
 from invoicebot.store.db import Pool
 from invoicebot.sunat.mk_adapter import ADAPTER, SECRETS, MkSunatPort, PadronTables
 from invoicebot.sunat.port import (
@@ -44,17 +40,6 @@ def _secrets(values: dict[str, str]) -> Secrets:
 
 def _port(client: httpx.AsyncClient | None = None) -> MkSunatPort:
     return MkSunatPort(_secrets({"perunio_api_key": "test-key"}), TIMEOUT, LOOKUP_TIMEOUT, NO_POOL, client)
-
-
-def _pool() -> Pool:
-    """A pool whose connections are never used: the padrón reads are patched out."""
-
-    class _Pool:
-        @asynccontextmanager
-        async def connection(self) -> AsyncIterator[None]:
-            yield None
-
-    return cast("Pool", _Pool())
 
 
 def _fail_if_called(request: httpx.Request) -> httpx.Response:
@@ -218,36 +203,6 @@ async def test_padron_failure_is_unavailable(
         await _port().lookup_ruc("20000000001")
 
     assert type(error).__name__ in caplog.text
-    assert "20000000001" not in caplog.text
-
-
-async def test_padron_row_that_fails_to_build_is_invalid(
-    monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
-) -> None:
-    """R-S1: one RUC's bad padrón row is SunatInvalid, so a recheck goes on; the log has no RUC."""
-    entry = padron.PadronEntry(
-        row=padron.PadronRow(ruc="20000000001", razon_social="X", estado="ACTIVO", condicion="HABIDO"),
-        address=padron.PadronAddress(*[""] * len(dataclasses.fields(padron.PadronAddress))),
-    )
-
-    async def loaded_at(conn: object) -> datetime:
-        return NOW
-
-    async def one_entry(conn: object, ruc: str) -> padron.PadronEntry:
-        return entry
-
-    def cannot_build(**fields: str) -> None:
-        raise ValueError("bad row 20000000001")
-
-    monkeypatch.setattr(padron, "loaded_at", loaded_at)
-    monkeypatch.setattr(padron, "entry", one_entry)
-    monkeypatch.setattr(mk_sunat, "Contribuyente", cannot_build)
-    port = MkSunatPort(_secrets({"perunio_api_key": "k"}), TIMEOUT, LOOKUP_TIMEOUT, _pool(), None)
-
-    with pytest.raises(SunatInvalid):
-        await port.lookup_ruc("20000000001")
-
-    assert "ValueError" in caplog.text
     assert "20000000001" not in caplog.text
 
 

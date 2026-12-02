@@ -181,13 +181,14 @@ async def swap_staging(conn: AsyncConnection[Any]) -> None:
     so the old padrón stays, and is repeated up to :data:`SWAP_ATTEMPTS` times with a pause.
 
     Raises:
-        PadronSwapBusy: every try timed out on the lock; the old padrón and the staging table are kept.
+        PadronSwapBusy: every try timed out on the lock; the old padrón is kept and the staging table dropped.
     """
     for attempt in range(1, SWAP_ATTEMPTS + 1):
         try:
             await _swap_once(conn)
         except errors.LockNotAvailable as err:
             if attempt == SWAP_ATTEMPTS:
+                await conn.execute("DROP TABLE IF EXISTS padron_staging")  # takes no lock on padron
                 raise PadronSwapBusy(f"padron stayed locked through {SWAP_ATTEMPTS} swap tries") from err
             await asyncio.sleep(SWAP_PAUSE_S)
         else:

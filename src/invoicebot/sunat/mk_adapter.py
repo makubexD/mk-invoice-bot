@@ -103,10 +103,6 @@ class _PadronNotLoaded(Exception):
     """The RUC file was never loaded, so the padrón cannot answer."""
 
 
-class _BadPadronRow(Exception):
-    """One RUC's padrón row cannot be built into a ``Contribuyente``."""
-
-
 class PadronTables:
     """The padrón tables as a ``mk_sunat.PadronSource`` (R-S16).
 
@@ -136,17 +132,17 @@ class PadronTables:
         found = await padron.entry(conn, ruc)
         if found is None:
             return None
-        try:
-            contribuyente = mk_sunat.Contribuyente(
+        return mk_sunat.PadronMatch(
+            contribuyente=mk_sunat.Contribuyente(
                 ruc=found.row.ruc,
                 razon_social=found.row.razon_social,
                 estado=found.row.estado,
                 condicion=found.row.condicion,
                 **dataclasses.asdict(found.address),
-            )
-        except ValueError as err:  # pydantic's ValidationError is one
-            raise _BadPadronRow(type(err).__name__) from None
-        return mk_sunat.PadronMatch(contribuyente=contribuyente, locales=(), descargado_at=loaded)
+            ),
+            locales=(),
+            descargado_at=loaded,
+        )
 
 
 class MkSunatPort:
@@ -213,10 +209,6 @@ class MkSunatPort:
             found = await mk_sunat.lookup_ruc(self._lookup_cfg, ruc, source=PadronTables(self._pool, conn))
         except _PadronNotLoaded:
             raise SunatUnavailable(None) from None
-        except _BadPadronRow as err:
-            # this RUC's data only: the caller logs and goes on to the next one
-            logger.error("sunat: padrón row of one RUC is unusable: %s", err)
-            raise SunatInvalid("unusable padrón row") from None
         except mk_sunat.SunatError as err:
             raise _port_error(err) from None
         except (ValueError, psycopg.Error) as err:

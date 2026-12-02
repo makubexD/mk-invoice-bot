@@ -395,7 +395,8 @@ async def test_swap_gives_up_while_a_reader_holds_padron_and_keeps_the_old_table
 
             assert await lookup(reader, OLD_RUC) is not None
             await reader.rollback()
-        # once the reader has committed the same staging table swaps in
+        # the give-up dropped the staging table; once the reader has let go, a fresh load swaps in
+        await padron.load_staging(writer, new_zip)
         await padron.swap_staging(writer)
     async with db_pool.connection() as conn:
         assert await lookup(conn, NEW_RUC) is not None

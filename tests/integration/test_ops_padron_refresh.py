@@ -283,6 +283,9 @@ async def test_refresh_reports_a_padron_that_stayed_locked_and_keeps_the_old_row
 
     assert raised.value.reason == "swap_busy"
     async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT to_regclass('padron_staging')")
+        assert await cur.fetchone() == (None,)
+    async with db_pool.connection() as conn:
         found = await lookup(conn, SECOND_RUC)
     assert found is not None
     assert found.razon_social == "VIEJA"
