@@ -8,7 +8,7 @@ from typing import Any, Final, Literal
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
-HitKind = Literal["supplier", "customer", "product", "category"]
+HitKind = Literal["supplier", "vendor", "customer", "product", "category"]
 
 _MIN_LENGTH: Final = 2
 _MAX_WORDS: Final = 8
@@ -29,7 +29,7 @@ WITH words AS (
     LIMIT %(max_words)s
 ),
 hits AS (
-    SELECT CASE s.kind WHEN 'supplier' THEN 1 ELSE 2 END AS rank, s.kind, s.id,
+    SELECT CASE s.kind WHEN 'supplier' THEN 1 WHEN 'vendor' THEN 2 ELSE 3 END AS rank, s.kind, s.id,
            s.short_name AS title, coalesce(s.legal_name, '') AS detail
     FROM catalog_parties s
     WHERE s.hidden_at IS NULL AND NOT EXISTS (
@@ -40,7 +40,7 @@ hits AS (
         )
     )
     UNION ALL
-    SELECT 3, 'product', p.id, p.name, c.name
+    SELECT 4, 'product', p.id, p.name, c.name
     FROM catalog_products p
     JOIN catalog_categories c ON c.id = p.category_id
     WHERE p.hidden_at IS NULL AND p.merged_into IS NULL AND NOT EXISTS (
@@ -53,13 +53,13 @@ hits AS (
         )
     )
     UNION ALL
-    SELECT 4, 'category', c.id, c.name, (
+    SELECT 5, 'category', c.id, c.name, (
         SELECT count(*) FROM catalog_products p
         WHERE p.category_id = c.id AND p.hidden_at IS NULL AND p.merged_into IS NULL
     ) || ' productos'
     FROM catalog_categories c
     JOIN catalog_groups g ON g.id = c.group_id
-    WHERE c.hidden_at IS NULL AND g.hidden_at IS NULL AND NOT EXISTS (
+    WHERE c.hidden_at IS NULL AND g.hidden_at IS NULL AND g.purpose = 'catalog' AND NOT EXISTS (
         SELECT 1 FROM words w WHERE NOT (translate(catalog_fold(c.name), 'ãõ,', 'ao.') LIKE w.pattern)
     )
 )
@@ -96,7 +96,7 @@ async def search(
 
     Case and the accents ``catalog_fold`` knows do not count, and the words may be in any order
     and in different columns of a record. Only the first 8 different words are looked for. Hidden
-    and merged records never match. Ordered by kind (supplier, customer, product, category), then
+    and merged records never match. Ordered by kind (supplier, vendor, customer, product, category), then
     title. A text under 2 characters finds nothing.
     """
     # NFC is not a fold: an accent typed as a separate combining mark becomes the one stored.

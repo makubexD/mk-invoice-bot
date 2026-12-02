@@ -17,10 +17,11 @@ _EXPENSES_TABLES = (
 
 
 async def clear_expenses(conn: AsyncConnection[Any]) -> None:
-    """Empty every expenses table and ``bank_statements``; run it before ``clear_catalog``."""
+    """Empty the expenses tables, ``bank_statements`` and expenses audit; run before ``clear_catalog``."""
     async with conn.transaction():
         for table in _EXPENSES_TABLES:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+        await conn.execute("DELETE FROM k_audit WHERE module = 'expenses'")
 
 
 async def add_party(

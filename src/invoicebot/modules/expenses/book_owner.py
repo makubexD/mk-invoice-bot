@@ -1,0 +1,267 @@
+"""Reads the owner's book and records the rows the bot does not hold; nothing is ever deleted (R-G17)."""
+
+from __future__ import annotations
+
+import hashlib
+import unicodedata
+from collections import defaultdict
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+
+from invoicebot.kernel import store
+from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.modules.expenses import expenses, names
+from invoicebot.modules.expenses.audit import audit_change
+from invoicebot.modules.expenses.book import BOOK_LOCK, LANDED, same_values, target_concept
+from invoicebot.modules.expenses.records import BookRow, Expense, Tx
+from invoicebot.modules.expenses.settings import BookSettings
+
+Conn = AsyncConnection[Any]
+
+_FIRST_COL = "A"
+_LAST_SCANNED_COL = "K"
+_BOT_COLUMNS = 7
+_SHEET_COLUMNS = 11
+_TAG_INDEX = 10
+_MONTHS_BACK = 2
+_MONTHS_IN_YEAR = 12
+_ACTOR = "bot"
+_KEY_SEPARATOR = "\x1f"
+_IDEM_PREFIX = "own:"
+
+
+@dataclass(frozen=True)
+class OwnerSync:
+    """What a sync did: owner rows added, rows now gone, and whether it waited for an unresolved append."""
+
+    added: int
+    gone: list[BookRow]
+    skipped: bool
+
+
+@dataclass(frozen=True)
+class _SheetRow:
+    number: int
+    cells: list[Cell]
+    digest: str
+
+
+def _plain(cell: Cell) -> str:
+    if cell is None:
+        return ""
+    if isinstance(cell, Decimal):
+        return format(cell.normalize(), "f")
+    return cell
+
+
+def _digest(cells: list[Cell]) -> str:
+    key = _KEY_SEPARATOR.join(_plain(cell) for cell in [*cells[:_BOT_COLUMNS], cells[_TAG_INDEX]])
+    return hashlib.sha256(key.encode()).hexdigest()
+
+
+async def _read_sheet(sheets: SheetValues, book: BookSettings) -> list[_SheetRow]:
+    rows = await sheets.read(
+        book.spreadsheet_id, book.tab, book.first_row, None, _FIRST_COL, _LAST_SCANNED_COL
+    )
+    found: list[_SheetRow] = []
+    for index, raw in enumerate(rows):
+        cells = [*raw, *([None] * (_SHEET_COLUMNS - len(raw)))]
+        if any(_plain(cell) != "" for cell in cells):
+            found.append(_SheetRow(book.first_row + index, cells, _digest(cells)))
+    return found
+
+
+async def _append_unresolved(tx: Tx) -> bool:
+    """Tell whether a bot row waits on its append; a held row (written, then changed) does not block."""
+    async with tx() as conn:
+        cur = await conn.execute(
+            "SELECT EXISTS (SELECT 1 FROM expenses_book_rows r "
+            "WHERE r.origin = 'bot' AND r.state = 'pending' AND r.sheet_row IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM k_audit a WHERE a.module = 'expenses' AND a.action = %s "
+            "AND a.detail->>'book_row' = r.id::text))",
+            (LANDED,),
+        )
+        found = await cur.fetchone()
+        return bool(found and found[0])
+
+
+async def _book_rows(conn: Conn, origin: str) -> list[BookRow]:
+    async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute("SELECT * FROM expenses_book_rows WHERE origin = %s ORDER BY id", (origin,))
+        return await cur.fetchall()
+
+
+async def _audit(conn: Conn, now: datetime, row: BookRow, action: str, detail: dict[str, Any]) -> None:
+    expense = await expenses.get(conn, row.expense_id) if row.expense_id is not None else None
+    if expense is not None:
+        await audit_change(conn, now, _ACTOR, action, expense.number, detail)
+    else:
+        await store.audit(conn, now, store.AuditEntry(_ACTOR, "expenses", action, f"book:{row.id}", detail))
+
+
+async def _set_sheet_row(conn: Conn, row: BookRow, sheet_row: int) -> None:
+    if row.sheet_row != sheet_row:
+        await conn.execute("UPDATE expenses_book_rows SET sheet_row = %s WHERE id = %s", (sheet_row, row.id))
+
+
+async def _mark_gone(conn: Conn, now: datetime, row: BookRow) -> None:
+    await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))
+    await _audit(conn, now, row, "book_row_gone", {"sheet_row": row.sheet_row})
+
+
+async def _match_bot_rows(conn: Conn, now: datetime, free: dict[int, _SheetRow]) -> list[BookRow]:
+    """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
+
+    With several equal rows the bot row cannot be told from the owner's, so it is not matched; returns the
+    ones not found."""
+    gone: list[BookRow] = []
+    for row in (r for r in await _book_rows(conn, "bot") if r.state == "present"):
+        concepts = {row.concept, await target_concept(conn, row)}
+        place = row.sheet_row if row.sheet_row in free else None
+        if place is None or not same_values(free[place].cells, row, concepts):
+            equal = [n for n, found in free.items() if same_values(found.cells, row, concepts)]
+            if len(equal) > 1:
+                for number in equal:  # the bot row cannot be told from the owner's: leave all of them alone
+                    del free[number]
+                continue
+            place = equal[0] if equal else None
+        if place is None:
+            await _mark_gone(conn, now, row)
+            gone.append(row)
+            continue
+        await _set_sheet_row(conn, row, place)
+        del free[place]
+    return gone
+
+
+def _row_digest(row: BookRow) -> str:
+    return row.idem_key.removeprefix(_IDEM_PREFIX).rpartition("#")[0]
+
+
+def _fold(text: str) -> str:
+    decomposed = unicodedata.normalize("NFKD", text)
+    return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
+
+
+def _months_allowed(row_date: date) -> set[tuple[int, int]]:
+    allowed = set()
+    for back in range(_MONTHS_BACK + 1):
+        index = row_date.year * _MONTHS_IN_YEAR + row_date.month - 1 - back
+        allowed.add((index // _MONTHS_IN_YEAR, index % _MONTHS_IN_YEAR + 1))
+    return allowed
+
+
+async def _linked_expense(
+    conn: Conn, concept: str, row_date: date | None
+) -> tuple[Expense | None, names.ParsedConcept | None]:
+    """Return the bot expense a concept names (same number and name, month within two before the row)."""
+    parsed = names.parse_concept(concept)
+    if parsed is None or row_date is None:
+        return None, None
+    cur = await conn.execute("SELECT id FROM expenses_expenses WHERE nn = %s", (parsed.nn,))
+    for (expense_id,) in await cur.fetchall():
+        expense = await expenses.get(conn, expense_id)
+        if (
+            expense is not None
+            and _fold(names.short_name_of(expense.folder_name)) == _fold(parsed.name)
+            and (expense.year, expense.month) in _months_allowed(row_date)
+        ):
+            return expense, parsed
+    return None, parsed
+
+
+def _amount(cell: Cell) -> Decimal | None:
+    return cell if isinstance(cell, Decimal) else None
+
+
+async def _insert_owner_row(conn: Conn, now: datetime, found: _SheetRow, occurrence: int) -> None:
+    cells = found.cells
+    text = [_plain(cell) for cell in cells]
+    row_date = names.parse_date_text(text[1])
+    expense, parsed = await _linked_expense(conn, text[2], row_date)
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+        "in_pen, out_pen, in_usd, out_usd, tag, occurrence, sheet_row, state, expense_id, "
+        "parsed_nn, parsed_name, parsed_doc, synced_at) "
+        "VALUES ('owner', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'present', %s, %s, %s, %s, %s) "
+        "RETURNING id",
+        (
+            f"{_IDEM_PREFIX}{found.digest}#{occurrence}",
+            text[0],
+            row_date,
+            text[1],
+            text[2],
+            *(_amount(cell) for cell in cells[3:_BOT_COLUMNS]),
+            text[_TAG_INDEX] or None,
+            occurrence,
+            found.number,
+            expense.id if expense else None,
+            parsed.nn if parsed else None,
+            parsed.name if parsed else None,
+            parsed.doc if parsed else None,
+            now,
+        ),
+    )
+    created = await cur.fetchone()
+    if created is None:
+        raise RuntimeError("INSERT ... RETURNING gave no row")
+    subject = expense.number if expense else None
+    detail = {"sheet_row": found.number, "occurrence": occurrence}
+    if subject is not None:
+        await audit_change(conn, now, _ACTOR, "book_row_seen", subject, detail)
+    else:
+        entry = store.AuditEntry(_ACTOR, "expenses", "book_row_seen", f"book:{created[0]}", detail)
+        await store.audit(conn, now, entry)
+
+
+async def _match_owner_rows(
+    conn: Conn, now: datetime, free: dict[int, _SheetRow]
+) -> tuple[int, list[BookRow]]:
+    """Match the sheet rows left over to the owner rows of the same content; add or retire the rest."""
+    owners = await _book_rows(conn, "owner")
+    highest: dict[str, int] = defaultdict(int)
+    present: dict[str, list[BookRow]] = defaultdict(list)
+    for row in owners:
+        digest = _row_digest(row)
+        highest[digest] = max(highest[digest], row.occurrence)
+        if row.state == "present":
+            present[digest].append(row)
+    waiting: dict[str, list[_SheetRow]] = defaultdict(list)
+    for number in sorted(free):
+        waiting[free[number].digest].append(free[number])
+    added = 0
+    gone: list[BookRow] = []
+    for digest in [*waiting, *sorted(present.keys() - waiting.keys())]:
+        held = sorted(present[digest], key=lambda r: r.occurrence)
+        seen = waiting[digest]
+        for row, found in zip(held, seen, strict=False):
+            await _set_sheet_row(conn, row, found.number)
+        for row in reversed(held[len(seen) :]):
+            await _mark_gone(conn, now, row)
+            gone.append(row)
+        for found in seen[len(held) :]:
+            highest[digest] += 1
+            await _insert_owner_row(conn, now, found, highest[digest])
+            added += 1
+    return added, gone
+
+
+async def sync_owner_rows(tx: Tx, sheets: SheetValues, book: BookSettings, now: datetime) -> OwnerSync:
+    """Record the book's rows the bot does not hold and retire the ones that left it (R-G17).
+
+    It waits (``skipped``) while an append is unresolved, since the sheet then holds a row the bot is still
+    claiming. Identical rows are told apart by their occurrence; a row is never deleted.
+    """
+    async with BOOK_LOCK:
+        if await _append_unresolved(tx):
+            return OwnerSync(0, [], skipped=True)
+        free = {found.number: found for found in await _read_sheet(sheets, book)}
+        async with tx() as conn:
+            gone = await _match_bot_rows(conn, now, free)
+            added, owner_gone = await _match_owner_rows(conn, now, free)
+    return OwnerSync(added, [*gone, *owner_gone], skipped=False)

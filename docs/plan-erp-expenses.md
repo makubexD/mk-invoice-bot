@@ -66,31 +66,31 @@ Decided while planning (spec E-D047–E-D050):
 Shapes several steps share. They are defined in the step named, and later steps use them as written here:
 
 - In `kernel/storage.py`, Step 5: `StorageUnavailable(Exception)` (a retry may fix it); `DriveItem(id: str, name: str,
-  is_folder: bool)`; `Cell = str | Decimal | None`; the protocols `Folders` (`child`, `children`, `ensure_folder`,
+is_folder: bool)`; `Cell = str | Decimal | None`; the protocols `Folders` (`child`, `children`, `ensure_folder`,
   `put_file`) and `SheetValues` (`read`, `write`).
 - In `tests/integration/expenses_fakes.py`, Step 5: `FakeFolders`, `FakeSheet`.
 - In `tests/integration/expenses_db.py`, Step 2: `clear_expenses`, `add_party`, `category_id`.
 - In `modules/expenses/settings.py`, Step 8: `Account(code, name, currency, sheet_code, active)`, `BookSettings
-  (spreadsheet_id, tab, first_row=7)`, `ExpenseSettings(facturas_folder_id, book, accounts)` and
+(spreadsheet_id, tab, first_row=7)`, `ExpenseSettings(facturas_folder_id, book, accounts)` and
   `ExpenseSettings.from_erp(erp)`.
 - In `modules/expenses/names.py`, Step 9: `number_text`, `nn_text`, `folder_name`, `short_name_of`, `nn_prefix`,
   `concept`, `parse_concept -> ParsedConcept(nn, name, doc) | None`, `date_text`, `parse_date_text`, `money`,
   `doc_text`, `invoice_file_name`, `proof_file_name`, `payment_state`, `number_query`, `month_of`.
 - In `modules/expenses/reading.py`, Step 10: `ProofReading(amount: Decimal | None, currency: str | None, paid_on: date |
-  None, payee: str | None)`, `read_proof(text, today)`, `doc_from_name(name)`, `doc_from_text(text)`.
+None, payee: str | None)`, `read_proof(text, today)`, `doc_from_name(name)`, `doc_from_text(text)`.
 - In `modules/expenses/records.py`, Step 11: frozen dataclasses `Expense` (every `expenses_expenses` column), `Payment`,
   `Document`, `BookRow` (every column of their tables); `NewPayment(amount: Decimal, currency: str, paid_on: date,
-  account: Account, proof_ext: str | None)`; `Tx = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]`
+account: Account, proof_ext: str | None)`; `Tx = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]`
   (a transaction factory, like E3a's `TaskContext.transaction`); `ExpensesEnv(folders: Folders, sheets: SheetValues,
-  settings: ExpenseSettings, data_dir: Path, tz: ZoneInfo)`. In `modules/expenses/audit.py`, Step 11:
+settings: ExpenseSettings, data_dir: Path, tz: ZoneInfo)`. In `modules/expenses/audit.py`, Step 11:
   `audit_change(conn, now, actor, action, number, detail)`, always module `expenses`, subject `expense:<number>`, or
   `book:<book row id>` for a row with no expense.
 - In `modules/expenses/rights.py` and `queries.py`, Step 13: `ExpensesDenied(action)`, `Scope(all: bool, creators:
-  frozenset[str])`, `PendingRow(expense_id, number, short_name, missing: tuple[str, ...], created_by, created_at)`.
+frozenset[str])`, `PendingRow(expense_id, number, short_name, missing: tuple[str, ...], created_by, created_at)`.
 - In `modules/expenses/book.py`, Step 15: `BOOK_LOCK` (one `asyncio.Lock`; every function that reads or writes the book
   holds it, so the bot's own book work never interleaves in the process), `row_values(row: BookRow) -> list[Cell]`
   (columns A to G), `target_concept(conn, row) -> str` (the concept the row's expense wants now: `concept(folder_name,
-  invoice_state, invoice_doc)`), `same_values(cells, row, concepts: Collection[str]) -> bool` (A, B and D to G equal
+invoice_state, invoice_doc)`), `same_values(cells, row, concepts: Collection[str]) -> bool` (A, B and D to G equal
   the row's, amounts by value so `1200` equals `1200.00`, and C equal to any of `concepts`).
 
 Every store function is async, takes `conn` and never commits, except the functions that take a `Tx`: those open
@@ -108,44 +108,44 @@ Files: `migrations/versions/0028_expenses.py` (new), `tests/integration/test_sch
 `tests/integration/test_expenses_schema.py` (new).
 
 1. Revision `"0028"`, down revision `"0027"`, expand-only (spec §3). Ids are `bigint GENERATED ALWAYS AS IDENTITY
-   PRIMARY KEY`; times `timestamptz`; `created_by`, `filed_by` are profile ids (`text`); money `numeric(12,2)`;
+PRIMARY KEY`; times `timestamptz`; `created_by`, `filed_by` are profile ids (`text`); money `numeric(12,2)`;
    currencies `text CHECK (... IN ('PEN','USD'))`.
    - `expenses_months`: `year smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `last_nn
-     integer NOT NULL DEFAULT 0`, `PRIMARY KEY (year, month)`.
+integer NOT NULL DEFAULT 0`, `PRIMARY KEY (year, month)`.
    - `expenses_expenses`: `number text NOT NULL UNIQUE CHECK (number ~ '^G-[0-9]{4}-[0-9]{2}-[0-9]{2,3}$')`, `year
-     smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `nn integer NOT NULL CHECK (nn > 0)`,
+smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `nn integer NOT NULL CHECK (nn > 0)`,
      `UNIQUE (year, month, nn)`, `party_id bigint NOT NULL REFERENCES catalog_parties`, `category_id bigint NOT NULL
-     REFERENCES catalog_categories`, `folder_name text NOT NULL`, `invoice_state text NOT NULL DEFAULT 'missing' CHECK
-     (invoice_state IN ('missing','filed','not_applicable'))`, `invoice_kind text CHECK (invoice_kind IN
-     ('factura','boleta'))`, `CHECK (invoice_state <> 'filed' OR (invoice_doc IS NOT NULL AND invoice_file_id IS NOT
-     NULL))`, `state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','cancelled'))`, `CHECK ((state =
-     'cancelled') = (cancelled_at IS NOT NULL))`, `created_by text NOT NULL`, `created_at timestamptz NOT NULL`; the
+REFERENCES catalog_categories`, `folder_name text NOT NULL`, `invoice_state text NOT NULL DEFAULT 'missing' CHECK
+(invoice_state IN ('missing','filed','not_applicable'))`, `invoice_kind text CHECK (invoice_kind IN
+('factura','boleta'))`, `CHECK (invoice_state <> 'filed' OR (invoice_doc IS NOT NULL AND invoice_file_id IS NOT
+NULL))`, `state text NOT NULL DEFAULT 'open' CHECK (state IN ('open','cancelled'))`, `CHECK ((state =
+'cancelled') = (cancelled_at IS NOT NULL))`, `created_by text NOT NULL`, `created_at timestamptz NOT NULL`; the
      other spec columns (`folder_id`, `invoice_doc`, `invoice_total`, `invoice_currency`, `invoice_file_id`,
      `cancelled_at`) nullable.
    - `expenses_documents`: `expense_id bigint NOT NULL REFERENCES expenses_expenses`, `kind text NOT NULL CHECK (kind
-     IN ('invoice','guia','quote','payment_proof','other'))`, `expected boolean NOT NULL`, `created_by text NOT NULL`,
+IN ('invoice','guia','quote','payment_proof','other'))`, `expected boolean NOT NULL`, `created_by text NOT NULL`,
      `created_at timestamptz NOT NULL`; `label`, `file_id`, `file_name` nullable.
    - `expenses_payments`: `expense_id bigint NOT NULL REFERENCES expenses_expenses`, `account_code text NOT NULL`,
      `paid_on date NOT NULL`, `amount numeric(12,2) NOT NULL CHECK (amount > 0)`, `currency text NOT NULL CHECK
-     (currency IN ('PEN','USD'))`, `proof_document_id bigint REFERENCES expenses_documents`, `created_by text NOT
-     NULL`, `created_at timestamptz NOT NULL`.
+(currency IN ('PEN','USD'))`, `proof_document_id bigint REFERENCES expenses_documents`, `created_by text NOT
+NULL`, `created_at timestamptz NOT NULL`.
    - `expenses_book_rows`: `origin text NOT NULL CHECK (origin IN ('bot','owner','backfill'))`, `idem_key text NOT
-     NULL UNIQUE`, `sheet_code text NOT NULL`, `row_date date`, `date_text text NOT NULL`, `concept text NOT NULL`, the
+NULL UNIQUE`, `sheet_code text NOT NULL`, `row_date date`, `date_text text NOT NULL`, `concept text NOT NULL`, the
      four amounts nullable, `tag text`, `occurrence integer NOT NULL DEFAULT 1 CHECK (occurrence > 0)`, `sheet_row
-     integer CHECK (sheet_row >= 7)`, `state text NOT NULL CHECK (state IN ('pending','present','gone'))`, `payment_id
-     bigint UNIQUE REFERENCES expenses_payments`, `expense_id bigint REFERENCES expenses_expenses`, `parsed_nn integer`,
+integer CHECK (sheet_row >= 7)`, `state text NOT NULL CHECK (state IN ('pending','present','gone'))`, `payment_id
+bigint UNIQUE REFERENCES expenses_payments`, `expense_id bigint REFERENCES expenses_expenses`, `parsed_nn integer`,
      `parsed_name text`, `parsed_doc text`, `synced_at timestamptz`; `CHECK (origin <> 'bot' OR payment_id IS NOT
-     NULL)`; an index on `(sheet_code, date_text, concept)`.
+NULL)`; an index on `(sheet_code, date_text, concept)`.
    - `expenses_checks`: `year smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `ran_at
-     timestamptz NOT NULL`, `result jsonb NOT NULL`.
+timestamptz NOT NULL`, `result jsonb NOT NULL`.
    - `bank_statements` (E4b's, created here so E4b adds no migration of its own): `account_code text NOT NULL`, `year
-     smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `file_id text NOT NULL`, `file_name
-     text NOT NULL`, `total_in`, `total_out`, `closing_balance numeric(14,2)` nullable, `filed_by text NOT NULL`,
+smallint NOT NULL`, `month smallint NOT NULL CHECK (month BETWEEN 1 AND 12)`, `file_id text NOT NULL`, `file_name
+text NOT NULL`, `total_in`, `total_out`, `closing_balance numeric(14,2)` nullable, `filed_by text NOT NULL`,
      `filed_at timestamptz NOT NULL`, `UNIQUE (account_code, year, month)`.
    - `ALTER TABLE k_grants DROP CONSTRAINT k_grants_area_check, ADD CONSTRAINT k_grants_area_check CHECK (area IN
-     ('admin','ventas','compras','embarques','catalogo','gastos'))` (`0026_catalog_area` named this check and added
+('admin','ventas','compras','embarques','catalogo','gastos'))` (`0026_catalog_area` named this check and added
      `catalogo`; dropping it here would break every `catalogo` grant); `k_invites_areas_check` the same way with `areas <@
-     ARRAY['ventas','compras','embarques','gastos']::text[]` and the `cardinality(areas) > 0` part kept. The constraint
+ARRAY['ventas','compras','embarques','gastos']::text[]` and the `cardinality(areas) > 0` part kept. The constraint
      names are read from `pg_constraint` before writing the step; if E1b or E3a named them differently, use those names.
    - `catalog_parties_kind_check` widened the same way to `kind IN ('supplier','customer','vendor')`; the existing
      `kind <> 'supplier' OR ...` checks stay, so a vendor's RUC and verification are optional.
@@ -155,7 +155,7 @@ Files: `migrations/versions/0028_expenses.py` (new), `tests/integration/test_sch
      children first (`expenses_book_rows`, `expenses_payments`, `expenses_documents`, `expenses_checks`,
      `expenses_expenses`, `expenses_months`, `bank_statements`); `DELETE FROM k_grants WHERE area = 'gastos'`;
      `DELETE FROM k_invites WHERE 'gastos' = ANY(areas)`; for the vendor parties, `UPDATE catalog_aliases SET party_id
-     = NULL` where it names one, then delete their `catalog_party_categories`, `catalog_contacts`, `catalog_branches`
+= NULL` where it names one, then delete their `catalog_party_categories`, `catalog_contacts`, `catalog_branches`
      and `catalog_customer_reps` rows, then `DELETE FROM catalog_parties WHERE kind = 'vendor'` (a vendor with a
      `catalog_prices` row makes this fail loudly, by design: prices are append-only); delete the seeded categories
      and group (a product left in one also fails loudly); last, restore the three checks to their form before this
@@ -163,7 +163,7 @@ Files: `migrations/versions/0028_expenses.py` (new), `tests/integration/test_sch
      invite `{gastos}`, a vendor with a contact, downgrade to `0027`, upgrade again → succeeds both ways.
 2. `EXPECTED_TABLES` in `test_schema.py` gains the six `expenses_` tables and `bank_statements`.
 3. Test cases in `test_expenses_schema.py`. An autouse fixture runs `TRUNCATE expenses_book_rows, expenses_payments,
-   expenses_documents, expenses_expenses, expenses_months, expenses_checks, bank_statements` and then E3a's
+expenses_documents, expenses_expenses, expenses_months, expenses_checks, bank_statements` and then E3a's
    `clear_catalog`; each case that needs a category creates its own group and category (Step 2 makes `clear_catalog`
    keep the seed and adds the seed's cases):
    - a `catalog_parties` row of kind `vendor` without `ruc` inserts; kind `other` → CHECK violation;
@@ -195,7 +195,7 @@ wipe "Gastos operativos", which the migration seeds and expense tests need.
 2. `tests/integration/expenses_db.py` (helpers, no tests): `async clear_expenses(conn)` deletes every row of the six
    `expenses_` tables and `bank_statements`, children first (`expenses_months` included); it runs before
    `clear_catalog` in any fixture that uses both (the expense foreign keys point at catalog rows). `async
-   add_party(conn, short_name, *, kind="vendor", ruc=None) -> int` and `async category_id(conn, name) -> int` (a seeded
+add_party(conn, short_name, *, kind="vendor", ruc=None) -> int` and `async category_id(conn, name) -> int` (a seeded
    category by name).
 3. `test_expenses_schema.py`: the autouse fixture calls `clear_expenses`, then `clear_catalog`; the cases use
    `add_party` and `category_id("Combustible")`; new cases:
@@ -258,9 +258,9 @@ and `ModuleDeps` gains the seam in part 2, when the module is built.
      `async children(parent_id) -> list[DriveItem]`; `async ensure_folder(parent_id, name) -> str` (the existing
      folder's id, else a new one); `async put_file(folder_id, name, data: bytes, mime) -> str` (the new file's id).
    - `SheetValues`: `async read(spreadsheet_id, tab, first_row, last_row: int | None, first_col, last_col) ->
-     list[list[Cell]]` (one list per row from `first_row`, each padded with `None` to the column count; numbers as
+list[list[Cell]]` (one list per row from `first_row`, each padded with `None` to the column count; numbers as
      `Decimal`, text as `str`, empty as `None`; `last_row=None` reads to the tab's last row with a value); `async
-     write(spreadsheet_id, tab, row, first_col, values: Sequence[Cell]) -> None` (raw values: a `str` stays text, a
+write(spreadsheet_id, tab, row, first_col, values: Sequence[Cell]) -> None` (raw values: a `str` stays text, a
      `Decimal` is a number).
    - Every Google failure a retry may fix surfaces as `StorageUnavailable`.
 2. `tests/integration/expenses_fakes.py`, in-memory:
@@ -268,7 +268,7 @@ and `ModuleDeps` gains the seam in part 2, when the module is built.
      `"root/2026/11/Compras - Pagos/03_Otro"`; `calls` records each method call; `fail(method, times=1)` makes the
      next calls raise `StorageUnavailable`; `files_in(folder_id) -> dict[str, bytes]`.
    - `FakeSheet`: `grid[(spreadsheet_id, tab)]` is a `dict[int, list[Cell]]` of rows (A is index 0); `seed(ss, tab,
-     row, values)`; `writes: list[tuple[str, str, int, str, tuple[Cell, ...]]]`; `fail(method, times=1)`;
+row, values)`; `writes: list[tuple[str, str, int, str, tuple[Cell, ...]]]`; `fail(method, times=1)`;
      `after_write: Callable[[], None] | None` (runs after each write, so a test can change the grid in between).
 3. Test cases in `test_expenses_fakes.py` (no database):
    - `FakeFolders.mkdir("root/2026/11/Compras - Pagos/03_Otro")` → `child(root, "2026")` finds it; `children` of
@@ -291,12 +291,12 @@ E-D046 amends R-C20's closed list with these two functions, so `expenses` reache
 1. `rights.py`: `Action` gains `add_vendor`, `view_payees`, `pick_categories`; `gastos` → exactly those three; `admin`
    keeps every action. No other area gains them.
 2. `parties.py`: `add_vendor(conn, *, short_name, ruc, legal_name, estado, condicion, address, verification,
-   checked_at, actor, now) -> Party` [`vendor_added`, subject `vendor:<id>`]: kind `vendor`, currency `PEN`, no
+checked_at, actor, now) -> Party` [`vendor_added`, subject `vendor:<id>`]: kind `vendor`, currency `PEN`, no
    category; every field but `short_name` may be None. `unverified_suppliers` also returns `unverified` vendors (a
    vendor saved during a SUNAT outage is rechecked like a supplier).
 3. `api.py`:
    - `VendorInvalid(reason)`, `VendorExisting(party)`, `VendorNotFound()`, `VendorCreated(party)`; `create_vendor(conn,
-     areas, port: SunatPort, *, short_name, ruc: str | None, actor, now)` [`add_vendor`] returns one of them. `ruc`
+areas, port: SunatPort, *, short_name, ruc: str | None, actor, now)` [`add_vendor`] returns one of them. `ruc`
      None → `VendorCreated` with only the short name (GA-006 "Sin RUC"). Else, through `lookup_supplier` (R-C5,
      R-C6; if `lookup_supplier` already returns `NotInPadron` (E2a adapter plan, E-D060), it is handled as `NoAnswer`;
      the outcomes are handled by one exhaustive `match` on `LookupOutcome` ending in `assert_never`, so a branch that
@@ -347,12 +347,12 @@ vendor's short name (E-D048).
 3. `api.get_supplier(conn, areas, party_id)`: a supplier with `view_suppliers` or `view_payees`; a vendor with
    `view_payees`; otherwise `CatalogDenied` as today. A customer id → None.
 4. Test cases (supplier `Bebidas Ejemplo` with RUC `20000000010`, vendor `Peaje Norte` without RUC, vendor `Ávila
-   Taller`, customer `Cliente Uno`):
+Taller`, customer `Cliente Uno`):
    - `search(conn, {"gastos"}, "bebidas")` → one supplier hit; `"20000000010"` → the same; `"peaje"` → the vendor hit;
      `"AVILA"` → `Ávila Taller`;
    - `search(conn, {"gastos"}, "cliente")` → `[]` (no customer kind for `gastos`);
    - `search(conn, {"compras"}, "peaje")` → `[]` (vendors are `gastos` and admin only); `search(conn, {"admin"},
-     "peaje")` → the vendor;
+"peaje")` → the vendor;
    - `get_supplier(conn, {"gastos"}, <vendor id>)` → the vendor; `get_supplier(conn, {"compras"}, <vendor id>)` →
      `CatalogDenied`; `get_supplier(conn, {"gastos"}, <customer id>)` → None;
    - a hidden vendor is not found;
@@ -377,7 +377,7 @@ steps that read them, so until then a section holding them is refused (the modul
    - `Account(code: str, name: str, currency: Literal["PEN", "USD"], sheet_code: str, active: bool = True)`,
      `extra="ignore"`: E-D047, E4b's other account keys pass through unread.
 2. `ExpenseSettings.from_erp(erp)`: `erp.modules.get("expenses")` missing → `ValueError("modules.expenses is
-   missing")`; `accounts` from `erp.modules.get("bank", {}).get("accounts", [])`. Two accounts with one `code` →
+missing")`; `accounts` from `erp.modules.get("bank", {}).get("accounts", [])`. Two accounts with one `code` →
    `ValueError` naming it.
 3. Test cases:
    - `{"facturas_folder_id": "f", "book": {"spreadsheet_id": "s", "tab": "2026"}}` → parses, `first_row == 7`;
@@ -403,9 +403,9 @@ Pure functions for R-G8, R-G10, R-G14, R-G15, R-G17 and R-G22.
      the first `_`;
    - `nn_prefix(name) -> int | None`: `^(\d{1,3})_` (hand-made folders may use one digit, private note a6);
    - `concept(folder_name, invoice_state, doc)`: `(14_Grifo Sur) -- F001-123` when filed, `(14_Grifo Sur) -- FACTURA
-     PENDIENTE` when missing, `(14_Grifo Sur) -- SIN FACTURA` when not applicable;
+PENDIENTE` when missing, `(14_Grifo Sur) -- SIN FACTURA` when not applicable;
    - `parse_concept(text) -> ParsedConcept(nn: int, name: str, doc: str | None) | None`: `^\s*\((\d{1,3})_([^)]+)\)\s*
-     (?:--\s*(.*))?$`; `doc` with spaces removed and upper-cased, None when empty;
+(?:--\s*(.*))?$`; `doc` with spaces removed and upper-cased, None when empty;
    - `date_text(d)` → `14/11/2026`; `parse_date_text(text) -> date | None` (`d/m/yyyy` or `dd/mm/yyyy`);
    - `money(amount, currency)` → `S/ 1,200.00`, `USD 1,200.00` (spec §4);
    - `doc_text(serie, numero)` → `F001-123`; `invoice_file_name(kind, doc)` → `Factura_F001-123.pdf`,
@@ -422,7 +422,7 @@ Pure functions for R-G8, R-G10, R-G14, R-G15, R-G17 and R-G22.
    - `concept("14_Grifo Sur", "missing", None)` → `(14_Grifo Sur) -- FACTURA PENDIENTE`; `"filed", "F001-123"` →
      `(14_Grifo Sur) -- F001-123`; `"not_applicable"` → `(14_Grifo Sur) -- SIN FACTURA`;
    - `parse_concept("(14_GRIFO SUR) -- f001 - 123")` → `(14, "GRIFO SUR", "F001-123")`; `"(3_Peaje) "` → `(3, "Peaje",
-     None)`; `"ITF"` → None;
+None)`; `"ITF"` → None;
    - `date_text(date(2026, 11, 4))` → `04/11/2026`; `parse_date_text("4/11/2026")` → that date; `"31/02/2026"` → None;
    - `money(Decimal("1200"), "PEN")` → `S/ 1,200.00`; `money(Decimal("12.5"), "USD")` → `USD 12.50`;
    - `payment_state(Decimal("1200"), "PEN", None)` → `pagado S/ 1,200.00`; with total 1500 → `pago parcial`; 1200 →
@@ -455,15 +455,15 @@ never a gate (E-D045): a field the rules below do not find is None, and the scre
    `doc_text`.
 3. Test cases (synthetic texts written in the test file):
    - `"Constancia de transferencia\nMonto transferido\nS/ 1,200.00\nFecha\n14 nov 2026 10:32\nDestinatario\nGrifo Sur
-     SAC"` → `(Decimal("1200.00"), "PEN", date(2026, 11, 14), "Grifo Sur SAC")`;
+SAC"` → `(Decimal("1200.00"), "PEN", date(2026, 11, 14), "Grifo Sur SAC")`;
    - `"Importe: US$ 350.50\nFecha: 03/11/2026\nBeneficiario: Peaje Norte"` → `(350.50, "USD", 2026-11-03, "Peaje
-     Norte")`;
+Norte")`;
    - `"S/ 20.00\nS/ 5.00"` with no label → amount None, currency None;
    - `"Yape\nS/ 45\n12 set 2026\nPara: Ana"` → `(45, "PEN", 2026-09-12, "Ana")`;
    - a date `01/12/2026` with today 2026-11-30 → `paid_on` None;
    - no payee label → payee None;
    - `doc_from_name("F001-00000123.pdf")` → `("factura", "F001-123")`; `"b001-9 boleta.pdf"` → `("boleta",
-     "B001-9")`; `"scan.pdf"` → None;
+"B001-9")`; `"scan.pdf"` → None;
    - `doc_from_text("FACTURA ELECTRÓNICA\nE001 - 45")` → `("factura", "E001-45")`.
 
 Test: `uv run pytest -q tests/unit/test_expenses_reading.py`
@@ -476,10 +476,11 @@ Files: `src/invoicebot/modules/expenses/records.py` (new), `src/invoicebot/modul
 R-G8, R-G11 and R-G25: the number, its lock and the rows written with it, in the caller's transaction.
 
 1. `records.py` and `audit.py` as in the shared shapes.
-2. `open_expense(conn, *, year, month, folder_nns: Collection[int], party_id, short_name, category_id,
-   invoice_expected: bool, payment: NewPayment | None, actor, now) -> Expense`:
+2. `open_expense(conn, new: NewExpense, *, actor, now) -> Expense`, where `NewExpense(year, month, folder_nns:
+Collection[int], party_id, short_name, category_id, invoice_expected: bool, payment: NewPayment | None)` lives in
+   `records.py` (lint caps arguments at 6):
    - `INSERT INTO expenses_months (year, month) VALUES (...) ON CONFLICT DO NOTHING`, then `SELECT last_nn ... FOR
-     UPDATE` (the per-month lock; a second opener of that month waits for the first commit);
+UPDATE` (the per-month lock; a second opener of that month waits for the first commit);
    - `nn` = one more than the highest of `last_nn`, `max(folder_nns)` and the highest `nn` stored for that month;
      `last_nn` set to `nn`;
    - the expense: `number_text`, `folder_name(nn, short_name)`, `invoice_state` `missing` (with an expected
@@ -493,7 +494,7 @@ R-G8, R-G11 and R-G25: the number, its lock and the rows written with it, in the
    - audit: `expense_opened` with `{"fields": {number, party_id, category_id, invoice_state}}`, and `payment_added`
      with amount, currency, date and account when a payment was given.
 3. `get(conn, expense_id) -> Expense | None`, `by_number(conn, year, month, nn) -> Expense | None`, `payments(conn,
-   expense_id)`, `documents(conn, expense_id)`, `book_rows(conn, expense_id)`.
+expense_id)`, `documents(conn, expense_id)`, `book_rows(conn, expense_id)`.
 4. Test cases (vendor `Grifo Sur`, category `Combustible`, account `BA-PEN` with sheet code `BCP S/`; `clear_expenses`
    then `clear_catalog` autouse):
    - 2026-11, no folders, a PEN payment of 1200.00 on 2026-11-14 with proof `jpg` → number `G-2026-11-01`, folder
@@ -525,10 +526,11 @@ audits (R-G25) and raises `ValueError` before any write when the expense is canc
      expense's current one;
    - `expect_document(conn, expense_id, kind, label, *, actor, now)` [`document_expected`]: kind `guia` or `other`
      (another kind → `ValueError`), `expected` true, no file;
-   - `file_document(conn, expense_id, *, kind, label, file_id, file_name, actor, now) -> Document`
+   - `file_document(conn, new: NewDocument, *, actor, now) -> Document` (`new.expected` ignored)
      [`document_filed`]: fills the oldest expected, unfiled document of that kind (and that label for `other`), else
      adds a filed document with `expected` false; kind `invoice` → `ValueError` (use `file_invoice`);
-   - `file_invoice(conn, expense_id, *, kind, doc, total, currency, file_id, file_name, actor, now)`
+   - `file_invoice(conn, expense_id, invoice: InvoiceFile, *, actor, now)` (`InvoiceFile(kind, doc, total, currency,
+file_id, file_name)` in `records.py`; lint caps arguments at 6)
      [`invoice_filed`]: the invoice fields, `invoice_state filed`, the invoice document filled, and the concept of the
      expense's book rows that are `pending` with `sheet_row IS NULL` set to the new concept. A row whose append already
      chose a sheet row keeps its stored concept (the sheet may hold it), and a `present` row is the book's: Steps 15
@@ -552,10 +554,10 @@ audits (R-G25) and raises `ValueError` before any write when the expense is canc
    - `file_invoice(..., doc="F001-123", total=1500.00, ...)` → `invoice_state filed`, both pending rows' concept
      `(01_Grifo Sur) -- F001-123`, `missing` → `()`; one `invoice_filed` audit row with the doc;
    - the first pending row given `sheet_row` 24 before `file_invoice` (an append in flight) → it keeps `(01_Grifo Sur)
-     -- FACTURA PENDIENTE`; the second, with no `sheet_row`, gets the new concept;
+-- FACTURA PENDIENTE`; the second, with no `sheet_row`, gets the new concept;
    - a `present` row → its concept unchanged by `file_invoice`;
    - `mark_no_invoice` on a filed expense → `ValueError`; on a fresh one → its pending row's concept `(02_Grifo Sur)
-     -- SIN FACTURA`, `missing` → `()`;
+-- SIN FACTURA`, `missing` → `()`;
    - `cancel` on an expense with a payment → `ValueError`; on one without → `state cancelled`, number kept; the next
      `open_expense` of that month takes the next nn; `add_payment` on it → `ValueError`; `missing` → `()`;
    - `change_category` → stored, audit detail `{"fields": {"category_id": <id>}}`.
@@ -570,12 +572,13 @@ Files: `src/invoicebot/modules/expenses/rights.py` (new), `src/invoicebot/module
 R-G23 and the lists of R-G3, R-G21 and R-G22.
 
 1. `rights.py`: `Action = Literal["create", "view", "change", "cancel", "change_category"]`; `allowed(areas, action,
-   *, person, created_by=None, covered=frozenset()) -> bool`: neither `gastos` nor `admin` → False; `admin` → True;
+*, person, created_by=None, covered=frozenset()) -> bool`: neither `gastos` nor `admin` → False; `admin` → True;
    `create` → True; `view` and `change` → `created_by == person` or `created_by in covered`; `cancel` and
    `change_category` → `created_by == person`. `require(...)` raises `ExpensesDenied(action)`.
 2. `queries.py`:
    - `scope(conn, person, areas, now) -> Scope`: `all` with `admin`; else `creators` = the person and every person
-     they cover now (`kernel.store.covers_of`, E1b), whatever areas the cover names;
+     they cover for `gastos` now (`kernel.store.covers_of`, E1b); a cover grants only the areas it names, so a
+     `ventas`-only cover shows nothing (coordinator decision, 2026-12-01);
    - `pending(conn, scope, *, offset=0, limit=9) -> list[PendingRow]`: open expenses with something missing, oldest
      first (`created_at`, then `id`); `count_pending(conn, scope) -> int`;
    - `visible(conn, scope, expense_id) -> Expense | None`;
@@ -587,7 +590,7 @@ R-G23 and the lists of R-G3, R-G21 and R-G22.
 3. Test cases (people `ana` and `luis` holding `gastos`, `marta` covering `ana` until tomorrow; expenses by `ana`
    (two missing their invoice, one with nothing missing), by `luis` (one missing), and one cancelled by `ana`):
    - `allowed({"gastos"}, "view", person="luis", created_by="ana")` → False; `person="ana"` → True; `allowed({"gastos"},
-     "view", person="marta", created_by="ana", covered={"ana"})` → True; `"cancel"` for `marta` → False; `{"admin"}`
+"view", person="marta", created_by="ana", covered={"ana"})` → True; `"cancel"` for `marta` → False; `{"admin"}`
      → True for everything; `{"ventas"}` `"create"` → False;
    - `pending(scope(ana))` → her two, oldest first, each `missing == ("factura",)`, `short_name` `Grifo Sur`;
      `count_pending` → 2; `scope(luis)` → his one; `scope(marta)` → ana's two; `scope(owner)` → all three;
@@ -614,8 +617,8 @@ R-G8's folder read, R-G9 and R-G10. The bot names only what it saves and never m
    - `SUBFOLDERS = {"payment_proof": "Comprobantes", "quote": "Cotizaciones", "guia": "Guias"}`; `invoice` and
      `other` sit at the expense folder's own level;
    - `file_name_for(kind, *, doc=None, invoice_kind=None, pp=None, n=None, label=None, ext)`: invoice →
-     `invoice_file_name`; payment proof → `proof_file_name(pp, ext)`; *(derived, R-G10 names only the invoice and the
-     proofs)* quote → `Cotizacion_<nn_text(n)>.<ext>`, guía → `Guia_<nn_text(n)>.<ext>`, other → the label with `/`
+     `invoice_file_name`; payment proof → `proof_file_name(pp, ext)`; _(derived, R-G10 names only the invoice and the
+     proofs)_ quote → `Cotizacion_<nn_text(n)>.<ext>`, guía → `Guia_<nn_text(n)>.<ext>`, other → the label with `/`
      turned into `-`, then `.<ext>`; `n` counts that kind in the expense from 1;
    - `save_file(folders, expense_folder_id, kind, name, data, mime) -> str`: `ensure_folder` of the subfolder the first
      time it is needed, then `put_file`;
@@ -651,10 +654,10 @@ transactions are real), so equality alone never proves a row is the bot's.
 
 1. `BOOK_LOCK`, `row_values`, `target_concept`, `same_values` as in the shared shapes.
 2. `append_pending(tx: Tx, sheets: SheetValues, book: BookSettings, now) -> AppendResult(written: list[int], stopped:
-   bool)`, under `BOOK_LOCK`, for each `pending` bot row by id:
+bool)`, under `BOOK_LOCK`, for each `pending` bot row by id:
    - a row with `sheet_row` set (an earlier attempt chose that row and may have written it): read that row; it holds
      the row's values with C equal to the stored concept or `target_concept` (`same_values(cells, row, {stored,
-     target})`) → mark `present`, `concept` = the concept the cell holds, `synced_at = now`, no write; else clear
+target})`) → mark `present`, `concept` = the concept the cell holds, `synced_at = now`, no write; else clear
      `sheet_row` and go on as a new row;
    - read columns A to K from `first_row` to the end; the target is one past the last row with any non-empty cell in
      A to K, never before `first_row`;
@@ -699,7 +702,7 @@ Files: `src/invoicebot/modules/expenses/book.py`, `tests/integration/test_expens
 R-G16: a `present` bot row whose concept is not its expense's target is rewritten only when uniquely matched.
 
 1. `rewrite_expense(tx, sheets, book, expense_id, now) -> RewriteResult(rewritten: list[int], gone: list[BookRow],
-   ambiguous: list[tuple[BookRow, list[int]]])`, under `BOOK_LOCK`, for each `present` bot row of the expense whose
+ambiguous: list[tuple[BookRow, list[int]]])`, under `BOOK_LOCK`, for each `present` bot row of the expense whose
    `concept` differs from `target_concept`. Every match below is `same_values(cells, row, {stored, target})`, so a row
    whose C a crashed earlier run already rewrote is still the bot's and never becomes `gone`:
    - read the row at `sheet_row`: it matches and C already holds the target → update `concept`, `synced_at`, audit
@@ -785,15 +788,15 @@ R-G24: only what part 2's screens also use, each taking the caller's areas for R
 
 1. `api.py` (re-exports `ExpensesDenied` and `StorageUnavailable`):
    - `create_expense(conn, areas, env: ExpensesEnv, *, person, opened_at: datetime, party_id, short_name,
-     category_id, invoice_expected=True, payment: NewPayment | None = None, proof: bytes | None = None, now) ->
-     Expense` [`create`]: `month_of(opened_at, env.tz)`, `month_nns(env.folders, env.settings.facturas_folder_id, ...)`
+category_id, invoice_expected=True, payment: NewPayment | None = None, proof: bytes | None = None, now) ->
+Expense` [`create`]: `month_of(opened_at, env.tz)`, `month_nns(env.folders, env.settings.facturas_folder_id, ...)`
      read just before (R-G8; `StorageUnavailable` propagates and nothing is written), then `open_expense`, then the
      proof staged under its document id. Drive folder creation and the book append run after commit (part 2 right
      after the person's message commits, part 3's sync job on retry).
    - `add_payment(conn, areas, env, *, person, expense_id, payment, proof: bytes | None, now) -> Payment` [`change`
      on that expense].
    - `file_document(conn, areas, env, *, person, expense_id, kind, label, data, ext, mime, invoice: tuple[str, str,
-     Decimal | None, str | None] | None, now) -> Document` [`change`]: the folder ensured and the file saved on Drive
+Decimal | None, str | None] | None, now) -> Document` [`change`]: the folder ensured and the file saved on Drive
      first (`StorageUnavailable` propagates, nothing recorded; R-G11: the invoice is filed only once its PDF is in the
      folder), then `file_invoice` for kind `invoice` (with `(invoice_kind, doc, total, currency)`) or `file_document`;
      the book rewrite runs after commit.
@@ -802,9 +805,9 @@ R-G24: only what part 2's screens also use, each taking the caller's areas for R
      person's `scope`.
 2. `.importlinter`: contract `expenses-internals-private`, type `forbidden`, `allow_indirect_imports = True`,
    `source_modules = invoicebot.modules.admin, invoicebot.modules.catalog`, `forbidden_modules =
-   invoicebot.modules.expenses`; and contract `expenses-uses-catalog-api`, `source_modules =
-   invoicebot.modules.expenses`, `forbidden_modules = invoicebot.modules.catalog`, `ignore_imports =
-   invoicebot.modules.expenses.** -> invoicebot.modules.catalog.api`. `modules-import-seams-only` (E3a) already covers
+invoicebot.modules.expenses`; and contract `expenses-uses-catalog-api`, `source_modules =
+invoicebot.modules.expenses`, `forbidden_modules = invoicebot.modules.catalog`, `ignore_imports =
+invoicebot.modules.expenses.** -> invoicebot.modules.catalog.api`. `modules-import-seams-only` (E3a) already covers
    `expenses` and allows `kernel`, so `kernel.storage` needs no ignore.
 3. Test cases (`FakeFolders` with `root/2026/11/Compras - Pagos/01_Otro` and `02_X`, `FakeSheet`, tz
    `America/Lima`):
@@ -815,7 +818,7 @@ R-G24: only what part 2's screens also use, each taking the caller's areas for R
    - `add_payment` by `ana` → ok; by `luis` (`gastos`, not covering) → `ExpensesDenied("change")`; by the owner
      (`admin`) → ok;
    - `file_document(kind="invoice", invoice=("factura", "F001-123", Decimal("1200.00"), "PEN"), data=b"%PDF", ext="pdf",
-     ...)` → `Factura_F001-123.pdf` at the expense folder's level on the fake, `invoice_state filed`; with
+...)` → `Factura_F001-123.pdf` at the expense folder's level on the fake, `invoice_state filed`; with
      `put_file` failing → `StorageUnavailable` and `invoice_state` still `missing`;
    - `file_document(kind="guia", ...)` → saved under `Guias/` as `Guia_01.pdf`;
    - `get_expense` by `luis` → None; by the owner → the expense;
@@ -834,3 +837,24 @@ Push `erp/expenses-core`, open the PR "feat: expenses rules, book and api (E4a, 
 same worktree, write `docs/plan-erp-expenses-2.md` for the coordinator's review, and tell the coordinator the merge sha.
 
 Test: `gh pr list --head erp/expenses-core --state merged --json number -q length` prints `1`.
+
+## Part 2 follow-ups
+
+Findings of the part 1 review that were left for part 2 (coordinator, 2026-12-01):
+
+- Blocking file I/O in coroutines: `drive.stage` writes and `drive.sync_files` reads staged files with plain file
+  calls; move them to `asyncio.to_thread`.
+- Staging directory permissions and symlinks: create `expenses/staging` with mode `0o700`, open staged files with
+  `O_EXCL | O_NOFOLLOW`, and stage after the commit or sweep files whose transaction rolled back.
+- Name length limits: one cleanup for short names and labels (strip control characters, cap the length, refuse
+  `(` and `)` in a short name so `parse_concept` round-trips).
+- A `999_x` folder on Drive: ignore numbers above 999 in `drive.month_nns`, or report reaching it, so one stray
+  folder cannot stop every expense of a month.
+- The book lock is held across every Sheets call: the part 3 adapters must bound each call with a deadline and
+  raise `StorageUnavailable` (document it on the `SheetValues` and `Folders` ports).
+- A write Google applied whose reply was lost can be appended twice (`book._mark_landed`, marked `shortcut:`); the
+  part 3 adapters bound each call to keep it rare.
+- Build the reduced supplier view from an allow-list of fields, not by blanking some.
+- Allow-list file extensions and derive `mime` from them; repeat the extension check in `drive.stage_path`.
+- `api._require_change` should answer `ExpensesDenied` for a missing expense too, so ids do not leak.
+- Judge covers by the database clock, not the caller's `now`.

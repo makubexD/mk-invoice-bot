@@ -1,0 +1,166 @@
+"""In-memory fakes of the storage ports (R-G2): a Drive tree and a spreadsheet grid."""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from dataclasses import dataclass, field
+from typing import Any
+
+from invoicebot.kernel.storage import Cell, DriveItem, StorageUnavailable
+
+ALPHABET_SIZE = 26
+
+
+def column_index(letters: str) -> int:
+    """Return the zero-based index of a column name: A is 0, Z is 25, AA is 26."""
+    index = 0
+    for letter in letters.upper():
+        index = index * ALPHABET_SIZE + ord(letter) - ord("A") + 1
+    return index - 1
+
+
+@dataclass
+class _Failures:
+    """Methods that raise ``StorageUnavailable`` for their next calls."""
+
+    pending: dict[str, int] = field(default_factory=dict)
+
+    def arm(self, method: str, times: int) -> None:
+        """Make the next ``times`` calls of ``method`` fail."""
+        self.pending[method] = times
+
+    def check(self, method: str) -> None:
+        """Raise when ``method`` has a failure left, using one up."""
+        if self.pending.get(method, 0) > 0:
+            self.pending[method] -= 1
+            raise StorageUnavailable(method)
+
+
+class FakeFolders:
+    """A Drive tree of ``DriveItem`` that implements ``Folders``."""
+
+    def __init__(self, root_id: str = "root") -> None:
+        self.root_id = root_id
+        self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self._failures = _Failures()
+        self._items: dict[str, list[DriveItem]] = {root_id: []}
+        self._data: dict[str, bytes] = {}
+        self._next = 0
+
+    def fail(self, method: str, times: int = 1) -> None:
+        """Make the next ``times`` calls of ``method`` raise ``StorageUnavailable``."""
+        self._failures.arm(method, times)
+
+    def _new_id(self) -> str:
+        self._next += 1
+        return f"id{self._next}"
+
+    def _find(self, parent_id: str, name: str) -> DriveItem | None:
+        return next((item for item in self._items.get(parent_id, []) if item.name == name), None)
+
+    def _folder(self, parent_id: str, name: str) -> str:
+        existing = self._find(parent_id, name)
+        if existing is not None:
+            return existing.id
+        folder_id = self._new_id()
+        self._items[parent_id].append(DriveItem(folder_id, name, is_folder=True))
+        self._items[folder_id] = []
+        return folder_id
+
+    def mkdir(self, path: str) -> str:
+        """Seed the folders of ``path`` (it starts with the root id) and return the last one's id."""
+        root, *names = path.split("/")
+        assert root == self.root_id, path
+        folder_id = root
+        for name in names:
+            folder_id = self._folder(folder_id, name)
+        return folder_id
+
+    def files_in(self, folder_id: str) -> dict[str, bytes]:
+        """Return the name and bytes of each file directly in ``folder_id``."""
+        return {
+            item.name: self._data[item.id] for item in self._items.get(folder_id, []) if not item.is_folder
+        }
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        """Return the entry called ``name`` in ``parent_id``, or ``None``."""
+        self.calls.append(("child", (parent_id, name)))
+        self._failures.check("child")
+        return self._find(parent_id, name)
+
+    async def children(self, parent_id: str) -> list[DriveItem]:
+        """Return every entry of ``parent_id``."""
+        self.calls.append(("children", (parent_id,)))
+        self._failures.check("children")
+        return list(self._items.get(parent_id, []))
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        """Return the id of the folder ``name`` in ``parent_id``, creating it when missing."""
+        self.calls.append(("ensure_folder", (parent_id, name)))
+        self._failures.check("ensure_folder")
+        return self._folder(parent_id, name)
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Create a file in ``folder_id`` and return its id."""
+        self.calls.append(("put_file", (folder_id, name, data, mime)))
+        self._failures.check("put_file")
+        file_id = self._new_id()
+        self._items[folder_id].append(DriveItem(file_id, name, is_folder=False))
+        self._data[file_id] = data
+        return file_id
+
+
+class FakeSheet:
+    """Spreadsheet grids that implement ``SheetValues``; column A is index 0."""
+
+    def __init__(self) -> None:
+        self.grid: dict[tuple[str, str], dict[int, list[Cell]]] = {}
+        self.writes: list[tuple[str, str, int, str, tuple[Cell, ...]]] = []
+        self.after_write: Callable[[], None] | None = None
+        self._failures = _Failures()
+
+    def fail(self, method: str, times: int = 1) -> None:
+        """Make the next ``times`` calls of ``method`` raise ``StorageUnavailable``."""
+        self._failures.arm(method, times)
+
+    def seed(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
+        """Set ``row`` of the tab to ``values`` from column A."""
+        self.grid.setdefault((spreadsheet_id, tab), {})[row] = list(values)
+
+    async def read(
+        self,
+        spreadsheet_id: str,
+        tab: str,
+        first_row: int,
+        last_row: int | None,
+        first_col: str,
+        last_col: str,
+    ) -> list[list[Cell]]:
+        """Return the rows from ``first_row``, each cut to the columns and padded with ``None``."""
+        self._failures.check("read")
+        rows = self.grid.get((spreadsheet_id, tab), {})
+        last = (
+            last_row
+            if last_row is not None
+            else max((r for r, v in rows.items() if any(c is not None for c in v)), default=first_row - 1)
+        )
+        first, end = column_index(first_col), column_index(last_col) + 1
+        out: list[list[Cell]] = []
+        for number in range(first_row, last + 1):
+            cells = rows.get(number, [])
+            window = cells[first:end]
+            out.append(window + [None] * (end - first - len(window)))
+        return out
+
+    async def write(
+        self, spreadsheet_id: str, tab: str, row: int, first_col: str, values: Sequence[Cell]
+    ) -> None:
+        """Write ``values`` into ``row`` from ``first_col``, leaving the other columns alone."""
+        self._failures.check("write")
+        cells = self.grid.setdefault((spreadsheet_id, tab), {}).setdefault(row, [])
+        first = column_index(first_col)
+        cells.extend([None] * (first + len(values) - len(cells)))
+        cells[first : first + len(values)] = values
+        self.writes.append((spreadsheet_id, tab, row, first_col, tuple(values)))
+        if self.after_write is not None:
+            self.after_write()

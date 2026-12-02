@@ -1,0 +1,189 @@
+"""R-G8, R-G9, R-G10: reading a month's folders, naming files, and saving them to Drive."""
+
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+from zoneinfo import ZoneInfo
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_db import clear_catalog
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.expenses import drive, expenses
+from invoicebot.modules.expenses.records import (
+    Expense,
+    ExpensesEnv,
+    NewExpense,
+    NewPayment,
+)
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
+ROOT = "root"
+ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
+SETTINGS = ExpenseSettings.model_validate(
+    {"facturas_folder_id": ROOT, "book": {"spreadsheet_id": "s", "tab": "2026"}}
+)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _clean(db_pool: Pool) -> None:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+        await clear_catalog(conn)
+
+
+def _env(folders: FakeFolders, data_dir: Path) -> ExpensesEnv:
+    return ExpensesEnv(folders, FakeSheet(), SETTINGS, data_dir, ZoneInfo("America/Lima"))
+
+
+async def _open_with_staged_proof(db_pool: Pool, data_dir: Path) -> Expense:
+    """Open G-2026-11-14 (folder ``14_Grifo Sur``) with a proof staged on disk."""
+    async with db_pool.connection() as conn:
+        party_id = await add_party(conn, "Grifo Sur")
+        new = NewExpense(
+            year=2026,
+            month=11,
+            folder_nns=frozenset(range(1, 14)),
+            party_id=party_id,
+            short_name="Grifo Sur",
+            category_id=await category_id(conn, "Combustible"),
+            invoice_expected=True,
+            payment=NewPayment(Decimal("1200.00"), "PEN", date(2026, 11, 14), ACCOUNT, "jpg"),
+        )
+        expense = await expenses.open_expense(conn, new, actor="ana", now=NOW)
+        proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
+    drive.stage(data_dir, proof.id, "jpg", b"proof-bytes")
+    return expense
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def expense(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Expense]:
+    """An opened expense with a staged proof."""
+    yield await _open_with_staged_proof(db_pool, tmp_path)
+
+
+def _ensure_calls(folders: FakeFolders) -> list[str]:
+    return [args[1] for method, args in folders.calls if method == "ensure_folder"]
+
+
+async def test_month_nns_reads_numbered_folders_only() -> None:
+    """R-G8: the numbers in use are the prefixes of the month folder's children."""
+    folders = FakeFolders(ROOT)
+    for name in ("03_Otro", "12_Peaje", "notas"):
+        folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/{name}")
+    assert await drive.month_nns(folders, ROOT, 2026, 11) == {3, 12}
+
+
+async def test_month_nns_without_the_year_folder_creates_nothing() -> None:
+    """R-G8: a missing level means no numbers, and the read never creates a folder."""
+    folders = FakeFolders(ROOT)
+    assert await drive.month_nns(folders, ROOT, 2026, 11) == set()
+    assert not [call for call in folders.calls if call[0] == "ensure_folder"]
+
+
+async def test_sync_files_creates_folders_and_saves_the_proof(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: nothing on Drive yet; folders, proof, ids stored, staged file deleted."""
+    folders = FakeFolders(ROOT)
+    saved = await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)
+    assert saved == ["Pago_01.jpg"]
+    assert _ensure_calls(folders) == [
+        "2026",
+        "11",
+        "Compras - Pagos",
+        "14_Grifo Sur",
+        "Comprobantes",
+    ]
+    async with db_pool.connection() as conn:
+        stored = await expenses.get(conn, expense.id)
+        proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
+    assert stored is not None
+    assert stored.folder_id is not None
+    assert proof.file_id is not None
+    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur/Comprobantes")
+    assert folders.files_in(proofs) == {"Pago_01.jpg": b"proof-bytes"}
+    assert not drive.stage_path(tmp_path, proof.id, "jpg").exists()
+
+
+async def test_sync_files_reuses_the_month_folders_already_on_drive(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: with the month folder present, only the expense folder and its subfolder are made."""
+    folders = FakeFolders(ROOT)
+    folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos")
+    await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)
+    month_id = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos")
+    created = [args for method, args in folders.calls if method == "ensure_folder" and args[0] == month_id]
+    assert created == [(month_id, "14_Grifo Sur")]
+    assert _ensure_calls(folders)[-1] == "Comprobantes"
+
+
+async def test_sync_files_retry_after_a_failed_save_does_not_recreate_the_folder(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: a failing put_file keeps the stored folder_id; the retry saves the file."""
+    folders = FakeFolders(ROOT)
+    env = _env(folders, tmp_path)
+    folders.fail("put_file")
+    with pytest.raises(StorageUnavailable):
+        await drive.sync_files(db_pool.connection, env, expense.id)
+    async with db_pool.connection() as conn:
+        stored = await expenses.get(conn, expense.id)
+    assert stored is not None
+    assert stored.folder_id is not None
+    before = _ensure_calls(folders).count("14_Grifo Sur")
+    assert await drive.sync_files(db_pool.connection, env, expense.id) == ["Pago_01.jpg"]
+    assert _ensure_calls(folders).count("14_Grifo Sur") == before
+
+
+async def test_sync_files_leaves_a_staged_file_without_a_document(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: a staged file no document points at is not touched."""
+    stray = drive.stage_path(tmp_path, 99999, "pdf")
+    drive.stage(tmp_path, 99999, "pdf", b"stray")
+    await drive.sync_files(db_pool.connection, _env(FakeFolders(ROOT), tmp_path), expense.id)
+    assert stray.read_bytes() == b"stray"
+
+
+async def test_save_file_puts_an_invoice_at_the_expense_folder_level() -> None:
+    """R-G9: an invoice has no subfolder."""
+    folders = FakeFolders(ROOT)
+    expense_folder = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur")
+    await drive.save_file(
+        folders, expense_folder, "invoice", "Factura_F001-123.pdf", b"pdf", "application/pdf"
+    )
+    assert folders.files_in(expense_folder) == {"Factura_F001-123.pdf": b"pdf"}
+    assert not _ensure_calls(folders)
+
+
+@pytest.mark.parametrize(
+    ("kind", "kwargs", "expected"),
+    [
+        ("quote", {"n": 2, "ext": "pdf"}, "Cotizacion_02.pdf"),
+        ("guia", {"n": 1, "ext": "jpg"}, "Guia_01.jpg"),
+        ("other", {"label": "Acta/entrega", "ext": "pdf"}, "Acta-entrega.pdf"),
+        ("payment_proof", {"n": 2, "ext": "jpg"}, "Pago_02.jpg"),
+        (
+            "invoice",
+            {"invoice_kind": "Factura", "doc": "F001-123", "ext": "pdf"},
+            "Factura_F001-123.pdf",
+        ),
+    ],
+)
+async def test_file_name_for_names_each_kind(kind: str, kwargs: dict[str, Any], expected: str) -> None:
+    """R-G10: the invoice and proof names, and the derived quote, guía and other names."""
+    assert drive.file_name_for(kind, **kwargs) == expected

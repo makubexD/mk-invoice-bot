@@ -1,0 +1,148 @@
+"""Numbers, folder names, book concepts, dates and money texts of expenses (R-G8 to R-G22). Pure functions."""
+
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from datetime import date, datetime
+from decimal import Decimal
+from typing import Final, Literal
+from zoneinfo import ZoneInfo
+
+InvoiceState = Literal["missing", "filed", "not_applicable"]
+
+_MAX_MONTH: Final = 12
+_SYMBOLS: Final = {"PEN": "S/", "USD": "USD"}
+_CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
+_SPACES: Final = re.compile(r" {2,}")
+_NN_PREFIX: Final = re.compile(r"^(\d{1,3})_")
+_CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
+_DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
+_PAIR_FORMS: Final = (
+    re.compile(r"^G-(\d{4})-(\d{1,2})-(\d{1,3})$"),
+    re.compile(r"^(\d{4})-(\d{1,2})-(\d{1,3})$"),
+)
+_MONTH_FORM: Final = re.compile(r"^(\d{1,2})-(\d{1,3})$")
+_NUMBER_ONLY: Final = re.compile(r"^(\d{1,3})$")
+
+
+@dataclass(frozen=True)
+class ParsedConcept:
+    """The parts of a book concept the bot reads back: the payee's number and name, and the document."""
+
+    nn: int
+    name: str
+    doc: str | None
+
+
+def nn_text(nn: int) -> str:
+    """Return the payee number with two digits, or three past 99 (R-G8)."""
+    return f"{nn:02d}"
+
+
+def number_text(year: int, month: int, nn: int) -> str:
+    """Return the expense number such as ``G-2026-11-14`` (R-G10)."""
+    return f"G-{year}-{month:02d}-{nn_text(nn)}"
+
+
+def folder_name(nn: int, short_name: str) -> str:
+    """Return the payee's folder name ``14_Grifo Sur``: the short name made safe for a file name (R-G8)."""
+    clean = _CONTROL.sub("", short_name.replace("/", "-").replace("\\", "-"))
+    return f"{nn_text(nn)}_{_SPACES.sub(' ', clean).strip()}"
+
+
+def short_name_of(name: str) -> str:
+    """Return the part of a folder name after its first underscore."""
+    return name.partition("_")[2]
+
+
+def nn_prefix(name: str) -> int | None:
+    """Return the number a folder name starts with, one to three digits, or None (R-G8)."""
+    found = _NN_PREFIX.match(name)
+    return int(found.group(1)) if found else None
+
+
+def concept(folder: str, invoice_state: InvoiceState, doc: str | None) -> str:
+    """Return the book concept ``(14_Grifo Sur) -- F001-123`` or its pending or no-invoice form (R-G15)."""
+    if invoice_state == "filed":
+        tail = doc or ""
+    elif invoice_state == "missing":
+        tail = "FACTURA PENDIENTE"
+    else:
+        tail = "SIN FACTURA"
+    return f"({folder}) -- {tail}"
+
+
+def parse_concept(text: str) -> ParsedConcept | None:
+    """Read a book concept back: number, name, and the document without spaces in capitals (R-G17)."""
+    found = _CONCEPT.match(text)
+    if found is None:
+        return None
+    doc = "".join((found.group(3) or "").split()).upper()
+    return ParsedConcept(int(found.group(1)), found.group(2), doc or None)
+
+
+def date_text(day: date) -> str:
+    """Return a date as ``04/11/2026``."""
+    return day.strftime("%d/%m/%Y")
+
+
+def parse_date_text(text: str) -> date | None:
+    """Read ``d/m/yyyy`` or ``dd/mm/yyyy``; None when it is not a real date."""
+    found = _DATE_TEXT.match(text.strip())
+    if found is None:
+        return None
+    try:
+        return date(int(found.group(3)), int(found.group(2)), int(found.group(1)))
+    except ValueError:
+        return None
+
+
+def money(amount: Decimal, currency: str) -> str:
+    """Return an amount as ``S/ 1,200.00`` or ``USD 1,200.00``."""
+    return f"{_SYMBOLS[currency]} {amount:,.2f}"
+
+
+def doc_text(serie: str, numero: str) -> str:
+    """Return a document's number as ``F001-123``."""
+    return f"{serie}-{numero}"
+
+
+def invoice_file_name(kind: str, doc: str) -> str:
+    """Return the file name of a filed invoice, ``Factura_F001-123.pdf`` (R-G14)."""
+    return f"{kind}_{doc}.pdf"
+
+
+def proof_file_name(pp: int, ext: str) -> str:
+    """Return the file name of a payment proof, ``Pago_01.jpg`` (R-G14)."""
+    return f"Pago_{pp:02d}.{ext}"
+
+
+def payment_state(paid: Decimal, currency: str, invoice_total: Decimal | None) -> str:
+    """Return what the payments amount to against the invoice (R-G14)."""
+    if invoice_total is None:
+        return f"pagado {money(paid, currency)}"
+    if paid < invoice_total:
+        return "pago parcial"
+    return "pagado" if paid == invoice_total else "pagado de más"
+
+
+def number_query(text: str, today: date) -> tuple[int, int, int] | None:
+    """Read an expense number typed in full or short, filling the year and month from ``today`` (R-G22)."""
+    typed = text.strip().upper()
+    parts: tuple[int, int, int]
+    if full := next((m for form in _PAIR_FORMS if (m := form.match(typed))), None):
+        parts = (int(full.group(1)), int(full.group(2)), int(full.group(3)))
+    elif month_form := _MONTH_FORM.match(typed):
+        parts = (today.year, int(month_form.group(1)), int(month_form.group(2)))
+    elif only := _NUMBER_ONLY.match(typed):
+        parts = (today.year, today.month, int(only.group(1)))
+    else:
+        return None
+    return parts if 1 <= parts[1] <= _MAX_MONTH and parts[2] >= 1 else None
+
+
+def month_of(received_at: datetime, tz: ZoneInfo) -> tuple[int, int]:
+    """Return the local year and month of a moment (E-D007)."""
+    local = received_at.astimezone(tz)
+    return local.year, local.month
