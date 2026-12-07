@@ -161,19 +161,6 @@ async def test_typed_text_in_the_step_shows_the_status(
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_file_in_the_step_is_not_read_yet(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-G26: the step takes files; until the intake it answers BA-006."""
-    chat = _chat(db_pool, tmp_path, channel)
-    await _press(chat, ids.OPEN)
-
-    chat.at(NOW)
-    replies = await chat.send_file("estado.pdf", "application/pdf", b"%PDF-synthetic")
-
-    assert [r.rule_id for r in replies] == ["BA-006"]
-    assert await _focus(db_pool) == ("bank", ids.WAITING)
-
-
-@pytest.mark.parametrize("channel", CHANNELS)
 async def test_send_moves_the_focus_from_another_module(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
@@ -245,5 +232,5 @@ async def test_build_without_deps_is_refused() -> None:
     """R-G29: the module needs Drive and the unlocker."""
     erp = ErpConfig.model_validate({"enabled": ["bank"], "modules": {"bank": SETTINGS}})
 
-    with pytest.raises(ValueError, match="Drive folders and the PDF unlocker"):
+    with pytest.raises(ValueError, match="Drive folders, the PDF unlocker and the media seam"):
         api.build(erp, Roles(OWNER, frozenset()), None)

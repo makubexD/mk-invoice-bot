@@ -14,7 +14,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.bank import ids, store
+from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
 from invoicebot.modules.bank.reminder import reminder_task
@@ -51,8 +51,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
     """
-    if deps is None or deps.folders is None or deps.pdf_unlocker is None:
-        raise ValueError("bank needs Drive folders and the PDF unlocker")
+    if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
+        raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
     settings = BankSettings.from_erp(erp)
     return Module(
         name=NAME,
@@ -60,7 +60,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         title=AREA_TITLES[ids.AREA],
         commands=(),
         button_prefix=ids.PREFIX,
-        handle=BankHandler(settings, deps.folders),
+        handle=BankHandler(settings, intake.Seams(deps.folders, deps.pdf_unlocker, deps.media)),
         catalog=BANK,
         daily=(reminder_task(settings, deps.folders),),
         files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),

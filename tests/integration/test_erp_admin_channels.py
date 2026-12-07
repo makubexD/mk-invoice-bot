@@ -22,7 +22,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
-from integration.expenses_fakes import FakeFolders
+from integration.expenses_fakes import FakeFolders, FakeMedia
 from invoicebot.api.intake_route import IntakeDeps, persist
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.channels.fake import FakeChannel
@@ -235,7 +235,11 @@ async def chats(
     settings_text = BANK_SETTINGS if bank_enabled else ""
     (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n{settings_text}", encoding="utf-8")
     deps = ModuleDeps(
-        catalog_fake_sunat(), COMPANY_RUC, folders=FakeFolders("root"), pdf_unlocker=_Unlocker()
+        catalog_fake_sunat(),
+        COMPANY_RUC,
+        folders=FakeFolders("root"),
+        media=FakeMedia(),
+        pdf_unlocker=_Unlocker(),
     )
     erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps)
     assert erp is not None
