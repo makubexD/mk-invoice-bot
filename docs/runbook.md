@@ -474,12 +474,12 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 
   ```yaml
   - send: factura.jpg
-    capture: {id: "#(\\d+)"}
+    capture: { id: "#(\\d+)" }
   - text: /estado {id}
   ```
+
 - **Where they live.** Real scenarios hold real replies and photo paths, so they stay outside the repo in
-  `~/.config/invoicebot-e2e/scenarios/`. Each run writes `~/.local/state/invoicebot-e2e/regress/<UTC time>.md` (mode
-  0600) with every reply of every step; `--report-dir` picks another folder.
+  `~/.config/invoicebot-e2e/scenarios/`. Each run writes `~/.local/state/invoicebot-e2e/regress/<UTC time>.md` (mode 0600) with every reply of every step; `--report-dir` picks another folder.
 - **`--reset`** sends `/reiniciar BORRAR` first and waits up to 5 minutes for the "finished" reply; it wipes what
   section 17 lists. Without that reply no scenario runs. Leave it out to run against the current data.
 - **Results.** One line per step, `PASS <scenario>#<n>` or `FAIL <scenario>#<n>: <why>`. A failing step ends its
@@ -506,6 +506,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
    The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
    every module off.
+
 2. **Publish the Menú.** Run the command from §11 again. Each person with a Telegram id gets the commands of the
    areas they hold:
 
@@ -516,6 +517,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
    A grant, a removal, a cover or a used invite republishes the affected person's Menú by itself (R-K24); run the
    command when a Menú looks wrong, after a deploy, or after a cover ends on its date (below). It republishes
    every Menú, the database people's included.
+
 3. **Give someone an area.** As the owner or an admin, send `/admin`, tap **Permisos**, pick the person, then
    **Dar <área>** or **Quitar <área>**. The owner and config admins always hold every area; taking one from them
    answers AD-007 and changes nothing.
@@ -527,6 +529,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman exec "$PG" psql -U invoicebot invoicebot \
        -c "SELECT at, actor_profile_id, module, action, subject, detail FROM k_audit ORDER BY at DESC LIMIT 20"
    ```
+
 5. **Set the bot's username for invite links.** Telegram invites are `https://t.me/<bot>?start=inv-<code>` links,
    so `erp.yaml` needs the bot's username, without the `@` (E-D012):
 
@@ -535,6 +538,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
    ```
 
    Check and restart as in step 1. Without it, an invite offers only WhatsApp.
+
 6. **Invite someone.** Send `/admin`, tap **Personas**, then **Invitar**. Type the person's name, tick their areas,
    tap **Listo**, then pick the channel:
    - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
@@ -651,6 +655,77 @@ All must hold before the first load (E3b) or any real information:
    undone.
 5. The owner reads that person's `k_audit` rows with the query above.
 
+### Estados de cuenta (R-G29–R-G35)
+
+Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. **It cannot be turned on yet**:
+see "Turn it on" below.
+
+- **What it does.** The screen says which months are missing. Every day at 09:00 (the owner's time zone), from
+  `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
+  one as a PDF, in any order. It is filed in Drive as `YYYY-MM_<CODE>_<CUR>_<last4>.pdf` under
+  `EECC/<bank>/<currency>/<YYYY>/`, without its password. A month counts as filed when the database has it, or its
+  year folder holds a file that reads as that account and month.
+- **Config** is `modules.bank` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape:
+  - `statements_folder_id`: the Drive id of the `EECC` folder.
+  - `reminder_day`: 1 to 28, default 1.
+  - `accounts`, one entry per account. Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this
+    same list (E-D047).
+
+  | Key               | Value                                                                                               |
+  | ----------------- | --------------------------------------------------------------------------------------------------- |
+  | `code`            | 1 to 12 of `A-Z`, `0-9` and `-`; used in the file name; never repeated                              |
+  | `name`            | The bank's name as the chat shows it, up to 40 characters                                           |
+  | `currency`        | `PEN` or `USD`                                                                                      |
+  | `last4`           | The account's last four digits, as the statement prints them                                        |
+  | `bank_folder`     | The bank's folder inside `EECC`                                                                     |
+  | `currency_folder` | The currency's folder inside the bank's                                                             |
+  | `format`          | `range` when the header gives two dates, `month` when it names the month                            |
+  | `first_month`     | `"YYYY-MM"`, the first month that must have a statement                                             |
+  | `legacy_pattern`  | A regular expression for the older file names, with the groups `year` and `month`                   |
+  | `sheet_code`      | The account's code in the book                                                                      |
+  | `password_secret` | The name of the secret that opens its PDFs, or `null`; it cannot start with `sol_`                  |
+  | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
+
+  Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when there are no older files.
+  A month whose old name does not match is asked for again. Check the file with
+  `uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"`.
+
+- **Passwords.** Add each `password_secret` name and its value to the secrets file with `scripts/secrets_edit.py`
+  (the command is in §5); the app reads them under the scope `bank`. A missing one is logged by name at startup
+  (`bank password secret missing`), and that account's locked PDFs answer BA-005.
+- **Settle with the owner before turning it on** (open from the bank-fixes review):
+  - Every configured password is tried on every PDF sent to this step, so a sender can test a guess.
+  - With `HELPER_SANDBOX` off the unlock helper has no sandbox. In the image, `/tmp` and the home folder stay
+    writable under it.
+  - The copy without security can be larger than the client's output cap, as can accented text once JSON-escaped.
+    For an xref-stream PDF the copy keeps an inert `/Encrypt` entry.
+  - The client does not check the types of the helper's answer.
+- **Turn it on**, only after all three. Enabling `bank` before the second one turns **every** ERP module off.
+  1. E4a part 3's Drive adapter is in place, with the full Drive scope (E-D049).
+  2. The composition-root change, for the coordinator. `app.py` and `cli.py` build
+     `ModuleDeps(<SUNAT port>, <RUC>)` today; both must also pass `folders` (that Drive adapter), `media` (a
+     `ChannelMedia` over the channels) and
+     `pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY)`, where
+     `bank_section` is `modules.bank` of `erp.yaml`. In `app.py`, `prefixes` and the channels are built after the
+     ERP wiring today, so the order changes too. `cli.py` has no `prefixes`: it only builds the Menús and opens no
+     PDF.
+  3. `bank` is added to `enabled`, and the app is restarted.
+- **First run.** Months older than the last closed one are listed together (BA-003). The owner's first real statement
+  is checked in a Claude session on the server, never by the `mk-exec` worker; a header it does not read becomes a
+  fixes plan.
+- **What the answers mean:**
+
+  | Id     | Meaning                                                | What to do                                             |
+  | ------ | ------------------------------------------------------ | ------------------------------------------------------ |
+  | BA-005 | No saved password opens the PDF                        | Send it without a password, or fix the secret          |
+  | BA-006 | Not a readable PDF statement of a configured account   | Check `last4` and `format`. An invoice: tap its button |
+  | BA-007 | The account's statement, but not for one whole month   | Send the month's statement                             |
+  | BA-008 | That month was already filed; the file is not replaced | Nothing                                                |
+  | BA-009 | The PDF's currency is not the account's                | Check `currency` for that account, or the file sent    |
+
+- **Monthly check (R-G34).** It gets one line per active account: the book's money in and out equals the statement's,
+  or it differs and by how much, or the statement is missing, or its totals could not be read.
+
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses
@@ -668,6 +743,7 @@ Perunio credits.
 
    Then **reload**. Store the key first: with `port: mk_sunat` and no `perunio_api_key`, the app does not start
    (`SecretMissing`).
+
 4. **Read the credits left.** After each download the app stores what Perunio reports:
 
    ```sh
@@ -678,6 +754,7 @@ Perunio credits.
    ```
 
    The value holds `credits` and `at`, the time of the last download. No row means no download yet.
+
 5. **When Perunio blocks.** If the credits run out, the key is refused or Perunio's answer changes shape, the app
    stops calling Perunio and tells the admins (see the notices below). BR-F07 then lists the fetcher as
    "parado; ya avisé al administrador".
@@ -689,14 +766,14 @@ Perunio credits.
 The owner can type a document's key instead of sending a photo, and the bot asks Perunio for the official PDF. The
 message holds the issuer's RUC, the series and the number, and nothing else:
 
-| Typed                          | Read as                               |
-| ------------------------------ | ------------------------------------- |
-| `20000000001 E001-40`          | factura (tipo 01) E001-40             |
-| `20000000001-01-E001-00000040` | the same                              |
-| `20000000001 e001 40`          | the same                              |
-| `20000000001 B001-7`           | boleta (tipo 03)                      |
-| `20000000001 E001-12 NC`       | nota de crédito (tipo 07)             |
-| `20000000001 07 F001-3`        | nota de crédito (tipo 07)             |
+| Typed                          | Read as                   |
+| ------------------------------ | ------------------------- |
+| `20000000001 E001-40`          | factura (tipo 01) E001-40 |
+| `20000000001-01-E001-00000040` | the same                  |
+| `20000000001 e001 40`          | the same                  |
+| `20000000001 B001-7`           | boleta (tipo 03)          |
+| `20000000001 E001-12 NC`       | nota de crédito (tipo 07) |
+| `20000000001 07 F001-3`        | nota de crédito (tipo 07) |
 
 A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or with extra words, is not a key.
 
@@ -744,13 +821,13 @@ Fetch by key through SOL is not offered yet: it waits for the first month of Per
 CI (`.github/workflows/ci.yml`) runs once per pull request and again on every push to `main`. The `Changed paths` job
 decides which heavy jobs a pull request needs; a skipped job counts as passing.
 
-| Job | Runs on a pull request when it changes |
-|---|---|
-| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard |
-| Lint, type-check and test | anything but Markdown, `docs/` and `specs/` |
-| Schema compatibility | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock` |
-| Pester (laptop agent) | `tests/laptop/`, `scripts/laptop_agent.ps1` |
-| Helper sandbox (Podman) | what `deploy/Dockerfile` copies (`src/`, `scripts/`, `migrations/`, `config/`, …), `tests/deploy/`, `tests/golden/` |
+| Job                        | Runs on a pull request when it changes                                                                              |
+| -------------------------- | ------------------------------------------------------------------------------------------------------------------- |
+| Docs, fixtures and secrets | always: fixture RUCs, doc links, spec parity tests, Gitleaks, the workflow guard                                    |
+| Lint, type-check and test  | anything but Markdown, `docs/` and `specs/`                                                                         |
+| Schema compatibility       | `migrations/`, `alembic.ini`, `pyproject.toml`, `uv.lock`                                                           |
+| Pester (laptop agent)      | `tests/laptop/`, `scripts/laptop_agent.ps1`                                                                         |
+| Helper sandbox (Podman)    | what `deploy/Dockerfile` copies (`src/`, `scripts/`, `migrations/`, `config/`, …), `tests/deploy/`, `tests/golden/` |
 
 A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each worker on its own database
 `<name>_gw<N>_test`; run it the same way locally with `uv run pytest -n auto`.
