@@ -236,6 +236,7 @@ async def _create_issue(client: _Client, token: str, fingerprint: str, fields: I
     A person's RUC is hidden from the marker, so the marker names no single gap and no
     issue is reused by it (D235).
     """
+    # shortcut: with no search, a retry after a POST whose answer was lost opens a second issue (D235).
     existing = None
     if not has_person_ruc(fingerprint):
         existing = await _find_issue(client, token, issue_marker(fingerprint))

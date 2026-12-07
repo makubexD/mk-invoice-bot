@@ -6,6 +6,7 @@ import re
 PERSON_MARKER = "persona"
 
 #: A natural person's RUC: ``10``, the DNI and a check digit, and no digit on either side (D235).
+# shortcut: a RUC split by separators or joined to other digits is not matched; no source writes one so.
 _PERSON_RUC = re.compile(r"(?<![0-9])10[0-9]{9}(?![0-9])")
 
 

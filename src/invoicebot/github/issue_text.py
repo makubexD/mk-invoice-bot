@@ -16,7 +16,7 @@ from dataclasses import dataclass
 from urllib.parse import urlsplit
 
 from invoicebot.fetchers.base import FetchReason
-from invoicebot.gaps.privacy import hide_person_rucs
+from invoicebot.gaps.privacy import has_person_ruc, hide_person_rucs
 from invoicebot.rules.messages_es import DEFAULT_BUYER_DOC_LABEL, KIND_DESC, KIND_SUBJECT
 
 #: A RUC is the 11-digit issuer document (R-11.12).
@@ -110,7 +110,9 @@ def _subject_values(gap: IssueFields) -> dict[str, str]:
 def _details(gap: IssueFields) -> list[str]:
     """Return the body's typed detail lines, omitting fields that sanitize to nothing."""
     ruc = _ruc(gap.ruc_emisor)
-    name = _keep(gap.razon_social, _NAME_PUNCTUATION)[:_NAME_MAX].strip()
+    # A person's business name is their own name, which the padrón maps back to the RUC (D235).
+    person = has_person_ruc(f"{ruc} {gap.fingerprint}")
+    name = "" if person else _keep(gap.razon_social, _NAME_PUNCTUATION)[:_NAME_MAX].strip()
     tipo = _keep(gap.tipo, _TOKEN_PUNCTUATION)
     lines = []
     if ruc:

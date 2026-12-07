@@ -35,7 +35,8 @@ def render_probe(url: str, report: ProbeReport) -> str | None:
     reduced = safe_url(url)
     if not reduced:
         return None
-    draft = _draft(reduced, report)
+    # Hidden before the dump, so the parse-back below checks the YAML that is posted (R-11.12, D235).
+    draft = yaml.safe_load(hide_person_rucs(yaml.safe_dump(_draft(reduced, report), sort_keys=False)))
     dumped = yaml.safe_dump(draft, sort_keys=False)
     if yaml.safe_load(dumped) != draft:
         return None

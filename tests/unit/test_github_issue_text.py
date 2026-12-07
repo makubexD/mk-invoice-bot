@@ -231,7 +231,7 @@ PERSON_RUC = "10000000001"
 
 
 def test_person_issuer_ruc_is_hidden_from_title_body_and_marker() -> None:
-    """R-11.12, D235: a natural person's issuer RUC never reaches the issue."""
+    """R-11.12, D235: neither a person issuer's RUC nor their name reaches the issue."""
     fields = replace(
         _portal_missing(ruc_emisor=int(PERSON_RUC), hint_url=f"https://portal.example.pe/{PERSON_RUC}/x"),
         fingerprint=f"portal_missing:{PERSON_RUC}",
@@ -241,6 +241,8 @@ def test_person_issuer_ruc_is_hidden_from_title_body_and_marker() -> None:
 
     assert title == "gap: PORTAL_MISSING RUC persona"
     assert "- RUC emisor: persona\n" in body
+    assert "Razón social" not in body
+    assert "Ñandú" not in body
     assert "https://portal.example.pe/persona/x" in body
     assert body.endswith("<!-- gap:portal_missing:persona -->")
     assert PERSON_RUC not in body
