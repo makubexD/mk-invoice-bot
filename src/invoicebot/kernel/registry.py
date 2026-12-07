@@ -186,7 +186,9 @@ class TaskContext(Protocol):
         """Return a context to answer ``msg`` in ``conn``, for a job it left with ``after_commit``.
 
         Takes the person's intake lock in ``conn`` and holds it to the commit, so call it after any
-        slow work. ``focus`` is None unless it is still this module's.
+        slow work. ``focus`` is None unless it is still this module's; one that timed out while the job
+        waited is still given. Only answer, audit and move the focus with it: ``after_commit``,
+        ``refresh_menu`` and ``person_added`` are not honored here.
         """
 
 

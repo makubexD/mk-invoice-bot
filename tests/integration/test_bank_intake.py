@@ -33,7 +33,7 @@ from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.registry import PARKED_STEP
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.bank import api, ids
+from invoicebot.modules.bank import api, coverage, ids
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.intake import LOCK_PREFIX
@@ -437,8 +437,10 @@ async def test_statements_waiting_to_be_read_hold_no_connection(bank: _Bank, db_
         await bank.deliver(messages)
         async with asyncio.timeout(2):
             await bank.unlocker.began.wait()
-            async with db_pool.connection() as conn:
-                await conn.execute("SELECT 1")
+            # Every connection of the pool at once: not even the PDF being read holds one.
+            held = [await db_pool.getconn() for _ in range(db_pool.max_size)]
+        for conn in held:
+            await db_pool.putconn(conn)
         assert (bank.unlocker.calls, bank.uploads()) == (1, [])
     finally:
         bank.unlocker.release.set()
@@ -463,6 +465,7 @@ async def test_a_slow_upload_leaves_the_persons_lock_free(
         return await put_file(folder_id, name, data, mime)
 
     monkeypatch.setattr(bank.folders, "put_file", held)
+    last_id = await bank.last_outbox_id()
     sending = asyncio.create_task(bank.deliver([bank.message(_pen())]))
     try:
         async with asyncio.timeout(10):
@@ -472,6 +475,9 @@ async def test_a_slow_upload_leaves_the_persons_lock_free(
         release.set()
         await sending
         await bank.settle()
+
+    assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-002"]
+    assert (len(bank.uploads()), list(await bank.rows())) == (1, ["BA-PEN"])
 
 
 async def test_an_unlock_that_times_out_answers_k001_and_records_nothing(bank: _Bank) -> None:
@@ -484,8 +490,9 @@ async def test_an_unlock_that_times_out_answers_k001_and_records_nothing(bank: _
     assert (bank.uploads(), await bank.rows()) == ([], {})
 
 
-async def test_a_focus_closed_while_reading_is_not_taken_back(bank: _Bank) -> None:
-    """R-G33: the answer to a person who left the bank offers no button and opens no focus."""
+@pytest.mark.parametrize("moved_to", [None, "catalog"])
+async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, moved_to: str | None) -> None:
+    """R-G33: the answer to a person who left the bank offers no button and leaves their focus."""
     last_id = await bank.last_outbox_id()
     bank.unlocker.release.clear()
     try:
@@ -493,11 +500,30 @@ async def test_a_focus_closed_while_reading_is_not_taken_back(bank: _Bank) -> No
         async with asyncio.timeout(10):
             await bank.unlocker.began.wait()
         async with bank.pool.connection() as conn:
-            await kernel_store.close_focus(conn, OWNER)
+            if moved_to is None:
+                await kernel_store.close_focus(conn, OWNER)
+            else:
+                await kernel_store.set_focus(conn, OWNER, moved_to, "pick", {}, NOW)
     finally:
         bank.unlocker.release.set()
         await bank.settle()
 
     (reply,) = await bank.queued_after(last_id)
     assert (reply.rule_id, tuple(reply.buttons)) == ("BA-006", ())
-    assert await bank.focus() is None
+    assert await bank.focus() == (None if moved_to is None else "pick")
+
+
+async def test_a_failure_after_the_upload_records_nothing_and_says_so(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-K14: the row of an upload whose answer cannot be built is rolled back; only K-001 goes."""
+
+    async def broken(*args: object) -> None:
+        raise RuntimeError("listing failed")
+
+    monkeypatch.setattr(coverage, "missing", broken)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert (len(bank.uploads()), await bank.rows()) == (1, {})

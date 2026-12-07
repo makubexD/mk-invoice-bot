@@ -808,6 +808,9 @@ see "Turn it on" below.
   - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included.
   - When the month's file is already in Drive, the totals recorded are those of the PDF just sent, not of that file.
   - `password_secret` may name any secret except a `sol_` one, so a config mistake tries another secret as a password.
+  - Nothing limits how many PDFs wait to be read. Many sent at once keep the OCR slot busy, and a shutdown waits for
+    all of them with no deadline.
+  - Taking `admin` from a person does not stop the statements they already sent from being filed.
 - **Turn it on**, only after all three. Enabling `bank` before the second one turns **every** ERP module off.
   1. Drive is wired for `bank`, with the full Drive scope (E-D049). Today `erp_seams.py` builds the Drive adapter only
      when `expenses` is enabled, from its `account`.
