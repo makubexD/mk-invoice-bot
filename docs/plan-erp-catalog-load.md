@@ -119,6 +119,54 @@ The spot-check found service lines saved as products and one bill that is no com
 
 - All 6 doubts are between goods. One service line remains, from a supplier not on the lists (asked of the owner).
 
+## Finish review (2026-12-07): fixes still to apply
+
+The finish's one review round is **done** (py-code-reviewer and py-security-auditor, Opus): do not review again. The
+full suite passed on the merge of main (7018 tests, 93.6%), before these fixes. The DeepSeek worker had no balance.
+Apply the list, each with its test, then continue the finish at the full suite (`/next`). Run the suite serially: the
+shared Postgres refuses `-n auto` ("too many clients").
+
+In `modules/catalog/load.py`:
+
+1. `first_load` wraps a real run in one outer transaction, so nothing commits until the end (E-D069 says per file).
+   Wrap only a dry run (`force_rollback=True`), else `contextlib.nullcontext()`. Test: the file stream raises after
+   file 1; file 1 is stored.
+2. `load_row`: a row with `own_ruc` counts `own_skipped` and returns before any product or alias (E-D071).
+3. `_resolve`: an `Existing` party whose kind is not `supplier` (vendor, customer) gives no supplier; count
+   `suppliers_refused`.
+4. `_add_price`: an amount with `abs >= 1e8` (`numeric(12,4)`) is a skipped price; today `quantize` raises
+   `decimal.InvalidOperation` and kills the run.
+5. `load_row`: cut the description to 500 characters before matching.
+6. A repeat run re-creates a hidden product. Have `CandidatePool.load` (`adding.py`) also read the merge keys of
+   hidden products' aliases (new query in `products.py`); a row with such a key and no visible match counts as ignored.
+
+In `catalog_load/`:
+
+7. `mailbox.py`: `MailboxError` and `httpx.HTTPError` from `attachments` or `download` give a `LoadFile` problem and
+   the walk goes on. `sources.py` `_FILE_ERRORS` gains `httpx.HTTPError`. A refused listing stays fatal.
+8. Sheet number cells are read with the text locale rule (`12.345` becomes 12345). `xlsx.py` marks number cells
+   (a `str` subclass); `sheet_rows.py` reads them with `Decimal` directly; a text amount with a minus sign is None.
+9. `sources.py` `_csv_table`: apply `MAX_COLUMNS`.
+10. `command.py` `report_lines`: escape control and format characters in file names; also print `lines_ignored`,
+    `names_cut`, `own_skipped`, `rucs_invalid`, `suppliers_refused`, `suppliers_unverified`, `prices_skipped`.
+
+Docs:
+
+11. Runbook, first load: say to limit `mail_query` to known senders (`from:`); step 5 becomes: remove the app's access
+    in the Google account's security page, then sign in again for every account name of that address (the old broad
+    token stays valid otherwise).
+
+Not changed, on purpose: a verified supplier keeps the source's name as short name (tested behavior); folder names and
+the mail query in this plan (Step 1 allows them); one bad XML drops its Drive zip; zip and xlsx memory peaks; UBL 2.0
+supplier RUC.
+
+For the owner (not blocking): should unread types (PDF, image) stop counting in CA-030 as files that could not be read
+(841 in the rehearsal)? Is the supplier of the remaining fumigation line a service provider?
+
+Cleanup after the PR: drop `erp_catalog_load_rehearsal`; move
+`~/WorkspaceMaku/Development/catalog-load-scratch/config/erp.yaml` (real RUC lists, needed for the live load) to
+`~/.local/share/invoicebot-catalog-load/`, then delete the scratch folder and that folder's `tokens/`.
+
 ## Step 1: Drive-sources spike `[inline: real data]`
 
 Files: `docs/plan-erp-catalog-load.md` (§ Spike findings). Nothing else is committed.
