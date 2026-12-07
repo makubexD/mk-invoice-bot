@@ -19,12 +19,13 @@ from invoicebot.config.models import DB_PERSON_ID_PATTERN
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.context import KernelContext, KernelServices
+from invoicebot.kernel.context import KernelContext, KernelServices, context_for
 from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     BUSINESS_AREAS,
+    K_MODULE_FAILED,
     PARKED_STEP,
     PRESS_ATTACH,
     PRESS_CAPTURE,
@@ -49,7 +50,6 @@ FOCUS_START = "start"
 #: The claim reasons that belong to a person's open focus, which ends when the area is taken (R-K8).
 _FOCUS_REASONS = frozenset({"focus", "file_question", "file_press"})
 _NO_ACCESS = "K-002"
-_MODULE_FAILED = "K-001"
 _DB_PERSON_COMMANDS = "K-005"
 _DB_PERSON_NO_AREAS = "K-006"
 _DB_PERSON_NO_COMMANDS = "K-009"
@@ -341,19 +341,8 @@ class FrontDoor:
         self, conn: AsyncConnection[Any], msg: InboundMessage, module: Module
     ) -> KernelContext:
         """Build the context under the lock, so the focus and grants are current."""
-        granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
-        return KernelContext(
-            conn=conn,
-            person=msg.profile_id,
-            role=msg.sender_role,
-            areas=areas_for(msg.sender_role, granted),
-            now=msg.received_at,
-            focus=await self._live_focus(conn, msg),
-            module=module,
-            channel=msg.channel,
-            texts=self.texts,
-            services=self.services,
-        )
+        focus = await self._live_focus(conn, msg)
+        return await context_for(conn, msg, module, focus, self.texts, self.services)
 
     async def _live_focus(self, conn: AsyncConnection[Any], msg: InboundMessage) -> Focus | None:
         """The person's focus, or None once timed out, so a late button press can't revive it (R-K8)."""
@@ -378,7 +367,7 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
             extra={"erp_module": ctx.module.name, "step": step, "error_type": type(exc).__name__},
         )
         _undo_after_commit_work(ctx)
-        await ctx.reply(_MODULE_FAILED)
+        await ctx.reply(K_MODULE_FAILED)
         return False
     return True
 
