@@ -1,5 +1,7 @@
 """Snapshot and safety tests for the gap issue text (S8.11, R-11.12)."""
 
+from dataclasses import replace
+
 import pytest
 
 from invoicebot.fetchers.base import FetchReason
@@ -222,3 +224,62 @@ def test_marker_is_the_last_line() -> None:
 def test_hint_comment_renders_only_an_approved_url(hint_url: str, expected: str | None) -> None:
     """R-11.12: a taught link is reduced and fenced, and a link that fails the rule is dropped."""
     assert render_hint_comment(hint_url) == expected
+
+
+#: A made-up natural person's RUC: ``10``, a DNI of zeros and a check digit.
+PERSON_RUC = "10000000001"
+
+
+def test_person_issuer_ruc_is_hidden_from_title_body_and_marker() -> None:
+    """R-11.12, D235: a natural person's issuer RUC never reaches the issue."""
+    fields = replace(
+        _portal_missing(ruc_emisor=int(PERSON_RUC), hint_url=f"https://portal.example.pe/{PERSON_RUC}/x"),
+        fingerprint=f"portal_missing:{PERSON_RUC}",
+    )
+
+    title, body = render_issue(fields)
+
+    assert title == "gap: PORTAL_MISSING RUC persona"
+    assert "- RUC emisor: persona\n" in body
+    assert "https://portal.example.pe/persona/x" in body
+    assert body.endswith("<!-- gap:portal_missing:persona -->")
+    assert PERSON_RUC not in body
+
+
+@pytest.mark.parametrize(
+    ("kind", "fingerprint", "portal_key", "title"),
+    [
+        ("UNROUTED_BUYER", f"unrouted:{PERSON_RUC}", None, "gap: UNROUTED_BUYER RUC persona"),
+        (
+            "PORTAL_BROKEN",
+            f"portal_broken:learned-{PERSON_RUC}",
+            f"learned-{PERSON_RUC}",
+            "gap: PORTAL_BROKEN learned-persona",
+        ),
+    ],
+)
+def test_person_ruc_in_a_queued_row_is_hidden(
+    kind: str, fingerprint: str, portal_key: str | None, title: str
+) -> None:
+    """R-11.12, D235: a buyer RUC queued before this rule, or inside a portal key, is hidden."""
+    rendered_title, body = render_issue(
+        replace(_portal_missing(), kind=kind, fingerprint=fingerprint, ruc_emisor=None, portal_key=portal_key)
+    )
+
+    assert rendered_title == title
+    assert PERSON_RUC not in body
+
+
+def test_person_ruc_is_hidden_from_the_hint_comment() -> None:
+    """R-11.12, D235: a taught link that holds the RUC is posted without it."""
+    comment = render_hint_comment(f"https://portal.example.pe/{PERSON_RUC}")
+
+    assert comment == "```\nhttps://portal.example.pe/persona\n```"
+
+
+@pytest.mark.parametrize("digits", ["20100000001", "910000000001", "100000000012"])
+def test_other_digit_runs_are_kept(digits: str) -> None:
+    """R-11.12, D235: a company's RUC and a longer number are not a person's RUC."""
+    comment = render_hint_comment(f"https://portal.example.pe/{digits}")
+
+    assert comment == f"```\nhttps://portal.example.pe/{digits}\n```"

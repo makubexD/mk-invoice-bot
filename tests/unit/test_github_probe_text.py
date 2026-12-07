@@ -207,3 +207,18 @@ def test_a_report_without_labels_keeps_the_partial_todo_draft() -> None:
     draft = _draft(text)
     assert draft["status"] == "todo"
     assert draft["fields"] == {"#tipo": {"select": "{tipo_label}"}, "#serie": "{serie}"}
+
+
+def test_person_ruc_is_hidden_from_the_probe_comment() -> None:
+    """R-11.12, D235: a natural person's RUC in the URL or a label never reaches the comment."""
+    report = ProbeReport(
+        outcome=ProbeOutcome.CAPTCHA,
+        fields=(_field("#serie", "text", "Serie de 10000000001", "serie"),),
+    )
+
+    text = render_probe("https://portal.example.pe/10000000001", report)
+
+    assert text is not None
+    assert "10000000001" not in text
+    assert "https://portal.example.pe/persona" in text
+    assert "Serie de persona" in text

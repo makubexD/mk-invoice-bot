@@ -2,7 +2,7 @@
 
 Only typed report fields reach the text: the probe's selectors, labels and option
 names are already reduced to an allow-list, and the invoice data appears by name
-(``serie``), never by value.
+(``serie``), never by value. A natural person's RUC in a URL or a label is hidden (D235).
 """
 
 from __future__ import annotations
@@ -14,6 +14,7 @@ from pydantic import BaseModel
 
 from invoicebot.fetchers.browser.probe_protocol import ProbedField, ProbeReport
 from invoicebot.fetchers.portal_draft import draft_portal, field_entry
+from invoicebot.gaps.privacy import hide_person_rucs
 from invoicebot.github.issue_text import safe_url
 
 #: Characters a table cell must not carry: they would break the row, open code or mention someone.
@@ -44,7 +45,7 @@ def render_probe(url: str, report: ProbeReport) -> str | None:
         lines += [_row(field) for field in report.fields]
         lines.append("")
     lines += ["Borrador de `config/portals/<clave>.yaml`:", "", "```yaml", dumped.rstrip("\n"), "```"]
-    return "\n".join(lines)
+    return hide_person_rucs("\n".join(lines))
 
 
 def _outcome_line(report: ProbeReport) -> str:
