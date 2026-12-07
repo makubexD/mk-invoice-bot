@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import importlib.util
+import re
 from pathlib import Path
 from types import ModuleType
 
@@ -110,7 +111,7 @@ def _example_with_the_bank() -> str:
     text = (EXAMPLE_DIR / "erp.example.yaml").read_text(encoding="utf-8")
     head, block = text.split("  # bank:\n")
     head = head.replace("  # - bank\n", "  - bank\n").replace("modules: {}\n", "modules:\n")
-    return f"{head}  bank:\n{block.replace('  # ', '  ')}"
+    return f"{head}  bank:\n" + re.sub(r"(?m)^  # ", "  ", block)
 
 
 @pytest.mark.parametrize(
