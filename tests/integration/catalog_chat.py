@@ -214,6 +214,7 @@ class CatalogChat:
         self._intake: IntakeDeps | None = None
         self._next_at: datetime | None = None
         self._last = Replies()
+        self._message: InboundMessage | None = None
 
     async def ready(self) -> str:
         """Build the front door now and return the sender's profile id (``p-<n>`` for ``DB_CHATTER``)."""
@@ -255,10 +256,19 @@ class CatalogChat:
         """Press the one button of the last replies that is ``base_<digits>``."""
         return await self.press(self.button_for(base))
 
+    async def redeliver(self) -> Replies:
+        """Deliver the last message again, under the same external id, as a channel retry does."""
+        assert self._message is not None, "nothing was delivered yet"
+        return await self._persist(self._message)
+
     async def _deliver(self, text: str, button_id: str | None, file: _File | None = None) -> Replies:
         if self._intake is None:
             self._intake = await self._open()
-        message = self._inbound(text, button_id, file)
+        self._message = self._inbound(text, button_id, file)
+        return await self._persist(self._message)
+
+    async def _persist(self, message: InboundMessage) -> Replies:
+        assert self._intake is not None
         async with self._pool.connection() as conn:
             cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
             row = await cur.fetchone()

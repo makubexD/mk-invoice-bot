@@ -376,7 +376,7 @@ async def test_a_gastos_person_sees_none_of_a_suppliers_private_data(
             "('supplier', 'Grifo Sur Norte', 'GRIFO SUR NORTE S.A.C.', '20000000044', "
             "'AV. SECRETA 9', 'PLAZO SECRETO', "
             "'cotiza@secreto.test', '{ventas@secreto.test}', "
-            '\'{"name": "Banco S", "account": "999888777"}\', \'verified\')'
+            '\'{"bank": "Banco S", "account": "999888777", "currency": "PEN"}\', \'verified\')'
         )
     chat = _chat(db_pool, tmp_path, channel, _Setup(sender=DB_CHATTER))
 
@@ -384,6 +384,7 @@ async def test_a_gastos_person_sees_none_of_a_suppliers_private_data(
     picked = await chat.press(_button(listed, "Grifo Sur Norte"))
 
     assert [r.rule_id for r in listed] == ["GA-029"]
+    assert [r.rule_id for r in picked] == ["GA-003"]
     shown = repr([listed, picked])
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT coalesce(string_agg(detail::text, ' '), '') FROM k_audit")
