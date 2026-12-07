@@ -2,6 +2,7 @@
 
 A download lives in ``<data_dir>/tmp/<invoice_id>/`` until its invoice is done
 with it. Once the invoice is terminal, or no longer exists, the folder can go.
+A channel's media folder, ``tmp/<media ref>-<hex>/``, is not an invoice's and is left alone (D234).
 Review files live in ``<data_dir>/mail/<invoice_id>/`` and follow the same rule,
 except while a review document row still waits in the outbox (D195); the
 ``mail/<id>.eml`` dry-run drafts are files and are never touched.

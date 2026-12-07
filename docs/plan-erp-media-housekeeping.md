@@ -10,7 +10,8 @@ The fix names the folder as Telegram already does: `<media_id>-<32 hex>`. Housek
 ## Step 1: give each WhatsApp download its own folder `[inline: four small edits, no worker by owner rule]`
 
 Files: `src/invoicebot/channels/whatsapp/media.py`, `tests/unit/test_whatsapp_media.py`,
-`tests/integration/test_ops_housekeeping.py`, `specs/05-open-questions.md`.
+`tests/integration/test_ops_housekeeping.py`, `specs/05-open-questions.md`. Added by the review:
+`tests/integration/test_pipeline_handlers.py` (asserted the old folder name).
 
 - `download_media`: `directory = dest_root / f"{media_id}-{uuid.uuid4().hex}"`. The docstring says the item goes
   into its own directory under `dest_root`.
