@@ -127,6 +127,7 @@ class FakeSheet:
         self.grid: dict[tuple[str, str], dict[int, list[Cell]]] = {}
         self.writes: list[tuple[str, str, int, str, tuple[Cell, ...]]] = []
         self.after_write: Callable[[], None] | None = None
+        self.hidden: list[tuple[str, str, int]] = []
         self._failures = _Failures()
 
     def fail(self, method: str, times: int = 1) -> None:
@@ -174,6 +175,16 @@ class FakeSheet:
         self.writes.append((spreadsheet_id, tab, row, first_col, tuple(values)))
         if self.after_write is not None:
             self.after_write()
+
+    async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Make ``rows``, from row 1, all the tab holds."""
+        self._failures.check("replace_tab")
+        self.grid[(spreadsheet_id, tab)] = {number: list(row) for number, row in enumerate(rows, start=1)}
+
+    async def hide_row(self, spreadsheet_id: str, tab: str, row: int) -> None:
+        """Record the hidden row; its values stay."""
+        self._failures.check("hide_row")
+        self.hidden.append((spreadsheet_id, tab, row))
 
 
 class FakeMedia:

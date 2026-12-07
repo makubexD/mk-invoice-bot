@@ -78,3 +78,11 @@ class SheetValues(Protocol):
     ) -> None:
         """Write ``values`` raw from ``first_col``: a ``str`` stays text, a ``Decimal`` is a number."""
         ...
+
+    async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Make ``rows``, from A1, all the tab holds: every other cell is left empty."""
+        ...
+
+    async def hide_row(self, spreadsheet_id: str, tab: str, row: int) -> None:
+        """Hide the row numbered ``row``; its values stay."""
+        ...
