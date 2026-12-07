@@ -1,5 +1,6 @@
 """The expenses module's Spanish texts: its ``GA-`` catalog and its titles and pieces (R-K5, spec §4)."""
 
+from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.kernel.texts import Catalog
 
 EXPENSES = Catalog(
@@ -48,6 +49,33 @@ EXPENSES = Catalog(
         "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
         "GA-037": "{lines}",
         "GA-038": "No pude guardar la factura {doc} ahora. Vuelve a tocarla en un rato.",
+    },
+    title=AREA_TITLES["gastos"],
+    samples={
+        "account": ("la cuenta del pago", "Cuenta soles"),
+        "amount": ("el monto", "S/ 250.00"),
+        "bank_lines": ("lo que falta en el banco", "\n✗ Cuenta soles: falta el estado de noviembre"),
+        "category": ("la categoría del gasto", "Transporte"),
+        "concept": ("lo que dice la fila del libro", "12 Taller Ejemplo F001-45"),
+        "count_lines": ("los totales por revisar", "\n✗ 1 pago sin carpeta"),
+        "currency": ("la moneda", "USD"),
+        "date": ("la fecha", "05/12"),
+        "doc": ("el número de la factura", "F001-45"),
+        "field": ("el dato que falta", "el monto"),
+        "invoice": ("la factura, o que falta", "F001-45"),
+        "lines": ("la lista de gastos", "· 12_Taller: falta factura"),
+        "missing": ("los documentos que faltan", "\nFalta: constancia"),
+        "n": ("cuántos son", "3"),
+        "number": ("el número del gasto", "12"),
+        "ok": ("los gastos que cuadran", "8 gastos con su fila"),
+        "other_lines": ("otras observaciones", "\n✗ Pendiente con PDF: 14_Grifo"),
+        "paid": ("lo que se pagó", "S/ 250.00"),
+        "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
+        "payee": ("a quién se pagó", "Taller Ejemplo"),
+        "payments": ("los pagos registrados", "S/ 250.00 el 05/12 (pagado)"),
+        "text": ("lo que escribiste", "taller"),
+        "total": ("el total de la factura", "S/ 250.00"),
+        "vendor": ("el proveedor", "Taller Ejemplo"),
     },
 )
 

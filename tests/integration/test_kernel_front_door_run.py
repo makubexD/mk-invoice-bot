@@ -31,7 +31,8 @@ from invoicebot.kernel.registry import (
     Registry,
     TaskContext,
 )
-from invoicebot.kernel.texts import Catalog, merge
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.commands import COMMANDS
@@ -62,7 +63,7 @@ class RecordingHandler:
             raise RuntimeError("module bug")
 
 
-def _module(name: str, area: str, prefix: str, handler: RecordingHandler) -> Module:
+def _module(name: str, area: str, prefix: str, handler: "RecordingHandler | TextChangingHandler") -> Module:
     catalog = Catalog(prefix.upper().replace("_", "-"), {})
     return Module(name, area, name.title(), (MenuEntry(name, name.title()),), prefix, handler, catalog)
 
@@ -75,7 +76,7 @@ def _services(senders: DbSenders | None = None, slot: MenuSlot | None = None) ->
 
 def _front_door(*modules: Module, services: KernelServices | None = None) -> FrontDoor:
     registry = Registry.build(modules, frozenset({"pendientes"}))
-    texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
+    texts = LiveTexts([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
     return FrontDoor(registry, timedelta(minutes=120), texts, services or _services())
 
 
@@ -283,7 +284,7 @@ def _db_door(*modules: Module) -> FrontDoor:
 
 def _db_door_for(registry: Registry) -> FrontDoor:
     """A door that knows ``PERSON`` as a database person."""
-    texts = merge(registry.catalogs())
+    texts = LiveTexts(registry.catalogs())
     senders = DbSenders()
     senders.add(store.DbPerson(PERSON, "Ana", 1, None))
     return FrontDoor(registry, timedelta(minutes=120), texts, _services(senders))
@@ -578,7 +579,7 @@ def _job_door(pool: AsyncConnectionPool[AsyncConnection[Any]], handler: JobHandl
     catalog = Catalog("TX-", {JOB_TEXT: "Listo."})
     module = Module("toy", "admin", "Toy", (MenuEntry("toy", "Toy"),), "tx_", handler, catalog)
     registry = Registry.build([module], frozenset({"pendientes"}))
-    texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
+    texts = LiveTexts([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
     services = _services()
     after = AfterCommit(pool, services, texts, DailySettings(PERSON, lambda: NOW, timedelta(minutes=30)))
     return FrontDoor(registry, timedelta(minutes=120), texts, services, after)
@@ -694,7 +695,7 @@ def _files_door(handler: FileHandler, *, db_person: bool = False) -> FrontDoor:
         files=FileSteps(frozenset({"archivo"}), _file_record, "archivo"),
     )
     registry = Registry.build([module], frozenset({"pendientes"}))
-    texts = merge(registry.catalogs())
+    texts = LiveTexts(registry.catalogs())
     senders = DbSenders()
     if db_person:
         senders.add(store.DbPerson(PERSON, "Ana", 1, None))
@@ -861,10 +862,37 @@ async def test_a_database_person_gets_no_capture_button(
     registry = Registry.build([module], frozenset({"pendientes"}))
     senders = DbSenders()
     senders.add(store.DbPerson(PERSON, "Ana", 1, None))
-    door = FrontDoor(registry, timedelta(minutes=120), merge(registry.catalogs()), _services(senders))
+    door = FrontDoor(registry, timedelta(minutes=120), LiveTexts(registry.catalogs()), _services(senders))
     async with db_pool.connection() as conn:
         await _grant_gastos(conn)
         await _open_focus(conn, "archivo")
         assert await door(conn, _file_msg("photo"))
 
     assert buttons == [None]
+
+
+class TextChangingHandler:
+    """Reply with the greeting, then record a new wording for it, and optionally raise."""
+
+    def __init__(self, *, fail: bool = False) -> None:
+        self.fail = fail
+
+    async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
+        await ctx.reply(GREETING)
+        ctx.text_changed(GREETING, StoredText(GREETING, "Buenas.", ctx.person, ctx.now))
+        if self.fail:
+            raise RuntimeError("module bug")
+
+
+@pytest.mark.parametrize(("fail", "expected"), [(False, "Buenas."), (True, "Hola.")])
+async def test_a_text_change_is_used_only_once_its_message_commits(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], fail: bool, expected: str
+) -> None:
+    """R-A3: the next message uses a saved text; a failed handler leaves the old one (E-D167)."""
+    front_door = _front_door(_module("ventas", "ventas", "ve_", TextChangingHandler(fail=fail)))
+    async with db_pool.connection() as conn:
+        await store.grant(conn, PERSON, "ventas", PERSON, NOW)
+        await conn.commit()
+        await front_door(conn, _msg("ventas"))
+
+    assert front_door.texts[GREETING] == expected

@@ -20,7 +20,9 @@ from invoicebot.kernel.invites import Redeemed, Refused, redeem
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
@@ -253,7 +255,7 @@ async def test_same_code_from_another_telegram_id_is_refused_once(
     before = await _counts(db_pool)
 
     other = _start(OTHER_USER, external_id="tg-start-2")
-    assert await _redeem(db_pool, other, services) == Refused()
+    assert await _redeem(db_pool, other, services) == Refused(KERNEL.entries["K-003"])
     assert await _redeem(db_pool, other, services) is None
 
     assert await _counts(db_pool) == before
@@ -323,7 +325,7 @@ async def test_expired_code_is_refused_once_then_ignored(
     services = _services()
     late = _start(at=NOW + timedelta(hours=25))
 
-    assert await _redeem(db_pool, late, services) == Refused()
+    assert await _redeem(db_pool, late, services) == Refused(KERNEL.entries["K-003"])
     assert await _redeem(db_pool, late, services) is None
 
     assert await _counts(db_pool) == (0, 0, 0, 0)
@@ -367,3 +369,27 @@ async def test_inactive_database_person_is_ignored_and_the_invite_stays_open(
 
     assert await _counts(db_pool) == (1, 0, 0, 0)
     assert await _invite_state(db_pool) == (False, False)
+
+
+async def test_invite_messages_use_the_changed_texts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A3 the welcome, the creator's notice and the refusal are the texts as the admin left them."""
+    registry = Registry.build(REGISTRY.modules, REGISTRY.bot_commands)
+    changes = {
+        "K-007": "Hola, {name}. Escribe: {commands}",
+        "AD-017": "Ya entró {name}.",
+        "K-003": "Ese enlace ya no sirve.",
+    }
+    for text_id, body in changes.items():
+        registry.texts.put(StoredText(text_id, body, CREATOR, NOW))
+    await _open_invite(db_pool)
+    services = _services()
+
+    await _redeem(db_pool, _start(), services, registry)
+    refused = await _redeem(db_pool, _start(USER + 1, external_id="tg-start-2"), services, registry)
+
+    queued = {rule: text for _to, rule, text in await _outbox(db_pool)}
+    assert "Hola, Ana. Escribe: " in queued["K-007"]
+    assert queued["AD-017"].endswith("Ya entró Ana.")
+    assert refused == Refused("Ese enlace ya no sirve.")

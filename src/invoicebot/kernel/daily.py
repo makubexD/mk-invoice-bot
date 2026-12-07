@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -16,8 +16,9 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
-from invoicebot.kernel.context import KernelServices, context_for, heading
+from invoicebot.kernel.context import KernelServices, context_for, fit, heading
 from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -43,7 +44,7 @@ class KernelTaskContext:
     pool: Pool
     module: Module
     services: KernelServices
-    texts: Mapping[str, str]
+    texts: LiveTexts
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
@@ -77,7 +78,7 @@ class KernelTaskContext:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10, R-G20)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
-        await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)
+        await queue_message(conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def open_focus(
         self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]
@@ -118,7 +119,7 @@ def module_daily_tasks(
     registry: Registry,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> tuple[DailyTask, ...]:
     """Return one ops task per module task, keyed ``erp_<module>_<task>`` (R-C21).
@@ -139,7 +140,7 @@ def module_periodic_loops(
     registry: Registry,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> tuple[Callable[[], Awaitable[None]], ...]:
     """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
@@ -154,7 +155,7 @@ def _context(
     module: Module,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> KernelTaskContext:
     s = settings

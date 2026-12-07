@@ -4,6 +4,7 @@ Every function takes the caller's areas and checks their rights before it reads 
 (R-C18). None commits: the caller owns the transaction.
 """
 
+from collections.abc import Iterable
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, date, datetime
@@ -18,6 +19,8 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import adding, ids, parties, prices, products
 from invoicebot.modules.catalog import (
@@ -498,13 +501,18 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     return Button(id=OPEN_BUTTON_ID, title=AREA_TITLES[ids.AREA])
 
 
-def report_message(report: LoadReport) -> tuple[str, tuple[Button, ...]]:
-    """Return the admin's message about a finished load (CA-030) and its buttons (R-C24)."""
+def report_message(report: LoadReport, stored: Iterable[StoredText]) -> tuple[str, tuple[Button, ...]]:
+    """Return the admin's message about a finished load (CA-030) and its buttons (R-C24).
+
+    ``stored`` are the changed texts: this runs outside the bot's process, so it has no live mapping.
+    """
+    texts = LiveTexts([CATALOG])
+    texts.load(row for row in stored if row.text_id == "CA-030")
     if report.first_date is None or report.last_date is None:
         period = _NO_PERIOD
     else:
         period = f"{month(report.first_date)} \u2013 {month(report.last_date)}"
-    text = CATALOG.entries["CA-030"].format(
+    text = texts["CA-030"].format(
         period=period,
         suppliers=report.suppliers_new,
         verified=report.suppliers_verified,

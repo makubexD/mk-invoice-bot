@@ -272,22 +272,22 @@ def bank_enabled() -> bool:
 
 
 async def test_admin_command_shows_the_menu(chats: _Chats) -> None:
-    """R-K18: /admin from the owner replies AD-001 with three buttons and an Admin heading."""
+    """R-K18: /admin from the owner replies AD-001 with its four rows and an Admin heading."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Salir"]
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Salir"]
     assert reply.text.startswith("Admin")
 
 
 @pytest.mark.parametrize("catalog_enabled", [True])
 async def test_menu_with_the_catalog_has_its_row(chats: _Chats) -> None:
-    """R-C3, R-K16: with the catalog enabled AD-001 has four rows, the third opening the catalog."""
+    """R-C3, R-K16: with the catalog enabled AD-001 has five rows, the fourth opening the catalog."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Catálogo", "Salir"]
-    assert reply.buttons[2].id == "cat_open"
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Catálogo", "Salir"]
+    assert reply.buttons[3].id == "cat_open"
 
 
 @pytest.mark.parametrize("catalog_enabled", [True])
@@ -303,8 +303,8 @@ async def test_catalogo_opens_the_catalog_home(chats: _Chats) -> None:
 @pytest.mark.parametrize(
     ("catalog_enabled", "bank_enabled", "titles"),
     [
-        (True, True, ["Personas", "Permisos", "Catálogo", "Estados de cuenta", "Salir"]),
-        (False, True, ["Personas", "Permisos", "Estados de cuenta", "Salir"]),
+        (True, True, ["Personas", "Permisos", "Mensajes", "Catálogo", "Estados de cuenta", "Salir"]),
+        (False, True, ["Personas", "Permisos", "Mensajes", "Estados de cuenta", "Salir"]),
     ],
 )
 async def test_menu_with_the_bank_has_its_row_before_salir(chats: _Chats, titles: list[str]) -> None:

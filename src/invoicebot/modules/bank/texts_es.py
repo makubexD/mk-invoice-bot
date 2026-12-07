@@ -40,4 +40,18 @@ BANK = Catalog(
             "{account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}."
         ),
     },
+    title=STATEMENTS,
+    samples={
+        "account": ("la cuenta", "Cuenta soles"),
+        "action": ("lo que se hizo con el archivo", "Guardado como"),
+        "currency": ("la moneda del PDF", "USD"),
+        "last": ("el último mes completo", "noviembre"),
+        "lines": ("los estados que faltan", "· Cuenta soles: octubre"),
+        "link": ("el enlace a la carpeta", "https://drive.google.com/ejemplo"),
+        "month": ("el mes del estado", "noviembre"),
+        "n": ("cuántos faltan", "2"),
+        "name": ("el nombre del archivo", "2026-11_soles.pdf"),
+        "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
+        "year": ("el año", "2026"),
+    },
 )
