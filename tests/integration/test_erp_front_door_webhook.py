@@ -27,9 +27,10 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
+from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.registry import FileSteps, Focus, Module, ModuleContext
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import api as admin
@@ -300,3 +301,78 @@ async def test_failing_module_answers_k001_and_the_webhook_acknowledges(failing_
 
     assert response.status_code == 200
     assert [rule for rule, _text in await failing_door.replies()] == [MODULE_FAILED_RULE]
+
+
+FILE_STEP = "archivo"
+OTHER_STEP = "ficha"
+CAPTURE_PRESS = "k_fq_cap"
+ASK_AGAIN_RULE = "AD-008"
+
+
+def _record(_focus: Focus) -> str | None:
+    return "el gasto G-2026-11-14"
+
+
+def _files_admin(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """Build the admin module with a file step, and a handler that offers "Es una factura" for a file."""
+
+    async def offer(ctx: ModuleContext, msg: Any) -> None:
+        button = await ctx.capture_button(msg)
+        await ctx.reply(ASK_AGAIN_RULE, buttons=() if button is None else (button,))
+
+    files = FileSteps(frozenset({FILE_STEP}), _record, FILE_STEP)
+    return replace(admin.build(erp, roles, deps), handle=offer, files=files)
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def files_door(db_pool: Pool, tmp_path: Path) -> AsyncIterator[_Door]:
+    """The webhook with an admin module that declares a file step."""
+    async with _door(db_pool, tmp_path, {admin.NAME: _files_admin}) as value:
+        yield value
+
+
+async def _focus_at(door: _Door, step: str) -> None:
+    async with door.pool.connection() as conn:
+        await store.set_focus(conn, door.person.profile_id, admin.NAME, step, {}, door.start)
+
+
+async def _capture_counts(door: _Door) -> tuple[int, int]:
+    """Return how many invoices the person has and how many stored messages end in ``#k``."""
+    async with door.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM invoices i JOIN jobs j ON j.invoice_id = i.id "
+            "WHERE i.profile_id = %s AND j.step = 'download_media'",
+            (door.person.profile_id,),
+        )
+        invoices = (await cur.fetchone() or (0,))[0]
+        cur = await conn.execute(
+            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'",
+            (door.person.profile_id,),
+        )
+        copies = (await cur.fetchone() or (0,))[0]
+    return invoices, copies
+
+
+async def test_es_una_factura_hands_the_asked_about_photo_to_capture_once(files_door: _Door) -> None:
+    """R-G26, D4 the press makes capture create one invoice from the stored photo; the focus stays open."""
+    await _focus_at(files_door, OTHER_STEP)
+    await files_door.post(files_door.photo())
+
+    first = await files_door.post(files_door.press(CAPTURE_PRESS))
+    second = await files_door.post(files_door.press(CAPTURE_PRESS))
+
+    assert (first.status_code, second.status_code) == (200, 200)
+    assert await _capture_counts(files_door) == (1, 1)
+    assert await files_door.focus_modules() == [admin.NAME]
+
+
+async def test_a_module_offered_button_hands_a_file_step_photo_to_capture(files_door: _Door) -> None:
+    """D4 a photo at the file step reaches the module, whose reply offers the button; its press files it."""
+    await _focus_at(files_door, FILE_STEP)
+    await files_door.post(files_door.photo())
+    replies = await files_door.replies()
+
+    await files_door.post(files_door.press(CAPTURE_PRESS))
+
+    assert [rule for rule, _text in replies] == [ASK_AGAIN_RULE]
+    assert await _capture_counts(files_door) == (1, 1)

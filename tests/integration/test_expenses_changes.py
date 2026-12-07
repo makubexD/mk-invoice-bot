@@ -199,7 +199,8 @@ async def test_change_category_audits_the_new_id(conn: Conn) -> None:
     assert stored is not None
     assert stored.category_id == other
     cur = await conn.execute("SELECT detail FROM k_audit WHERE action = 'category_changed'")
-    assert (await cur.fetchone()) == ({"fields": {"category_id": other}},)
+    old = {"category_id": expense.category_id}
+    assert (await cur.fetchone()) == ({"old": old, "fields": {"category_id": other}},)
     assert "category_changed" in await _audit_actions(conn, expense)
 
 

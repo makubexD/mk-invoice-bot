@@ -6,7 +6,7 @@ import pytest
 
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.front_door import Claim, Decision, Pass, PassAndCloseFocus, decide
-from invoicebot.kernel.registry import Focus, MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.registry import FileSteps, Focus, MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog
 
 NOW = datetime(2026, 1, 1, 12, 0, tzinfo=UTC)
@@ -121,3 +121,44 @@ def test_focus_on_unregistered_module_closes_it() -> None:
     focus = Focus(module="ventas", step="s", state={}, last_activity_at=NOW - timedelta(minutes=10))
 
     assert _decide(_msg("hola"), focus) == PassAndCloseFocus()
+
+
+GASTOS = Module(
+    name="gastos",
+    area="admin",
+    title="Gastos",
+    commands=(MenuEntry("gastos", "Gastos"),),
+    button_prefix="ga_",
+    handle=_handle,
+    catalog=Catalog(prefix="GA-", entries={}),
+    files=FileSteps(frozenset({"foto"}), lambda _focus: None, "foto"),
+)
+FILES_REGISTRY = Registry.build([GASTOS], BOT_COMMANDS)
+
+
+def _file_focus(step: str, age_minutes: int = 5) -> Focus:
+    return Focus("gastos", step, {}, NOW - timedelta(minutes=age_minutes))
+
+
+def _decide_files(msg: InboundMessage, focus: Focus | None = None) -> Decision:
+    return decide(msg, FILES_REGISTRY, focus, TIMEOUT, BOT_COMMANDS)
+
+
+def test_a_file_at_a_file_step_is_claimed_as_focus() -> None:
+    """R-G26: a file at one of the module's file steps goes to the module."""
+    assert _decide_files(_msg(photo=True), _file_focus("foto")) == Claim(GASTOS, "focus")
+
+
+def test_a_file_at_another_step_is_a_file_question() -> None:
+    """R-G26: a file at any other step is claimed so the module can ask what to do with it."""
+    assert _decide_files(_msg(photo=True), _file_focus("monto")) == Claim(GASTOS, "file_question")
+
+
+def test_a_file_with_an_expired_focus_passes() -> None:
+    """R-G26: an expired focus does not claim a file."""
+    assert _decide_files(_msg(photo=True), _file_focus("foto", age_minutes=121)) == Pass()
+
+
+def test_a_file_captioned_with_a_module_command_and_no_focus_passes() -> None:
+    """R-G26: with no focus a caption command is still capture's."""
+    assert _decide_files(_msg("/gastos", photo=True)) == Pass()

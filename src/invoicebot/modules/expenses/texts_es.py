@@ -1,0 +1,85 @@
+"""The expenses module's Spanish texts: its ``GA-`` catalog and its titles and pieces (R-K5, spec §4)."""
+
+from invoicebot.kernel.texts import Catalog
+
+EXPENSES = Catalog(
+    "GA-",
+    {
+        "GA-001": "¿Qué hacemos?",
+        "GA-002": (
+            "Envíame la constancia de pago (foto o PDF). Si aún no pagas, escribe el nombre del proveedor."
+        ),
+        "GA-003": "Transferencia de {amount} a {payee}. ¿Qué es?",
+        "GA-004": "No pude leer {field} en la constancia. Escríbelo.",
+        "GA-005": "¿De qué cuenta salió el pago?",
+        "GA-006": 'No tengo a "{text}". Envíame su RUC para registrarlo, o toca "Sin RUC".',
+        "GA-007": "¿En qué categoría?",
+        "GA-008": "Guardado en {path}. Falta su factura. Fila agregada al libro de bancos:\n{concept}",
+        "GA-009": "{vendor} · {category}\nPagos: {payments}\nFactura: {invoice}{missing}",
+        "GA-010": "¿Qué adjuntas?",
+        "GA-011": "Envíame el archivo.",
+        "GA-012": "¿Serie y número de la factura? (por ejemplo F001-123)",
+        "GA-013": "¿Total de la factura?",
+        "GA-014": "Factura {doc} guardada. La fila del libro de bancos ahora dice:\n{concept}",
+        "GA-015": "Pago de {amount} registrado ({account}, {date}). Fila agregada al libro de bancos.",
+        "GA-016": (
+            "{number} queda anulado: conserva su número y su carpeta, y no pediré más documentos. ¿Anulo?"
+        ),
+        "GA-017": 'No encontré gastos con "{text}".',
+        "GA-021": (
+            "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
+            "No escribí nada. Si la borraste a mano, no hace falta hacer más."
+        ),
+        "GA-022": "Hay {n} filas iguales a {date} · {concept}. ¿Cuál cambio?",
+        "GA-024": "Marcado sin factura. La fila del libro de bancos dice:\n{concept}",
+        "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
+        "GA-028": "¿Con qué nombre corto lo guardo?",
+        "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre.',
+        "GA-033": "Escribe el número del gasto o el nombre del proveedor.",
+        "GA-034": "¿Cuál gasto?",
+        "GA-035": "No hay gastos pendientes.",
+        "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
+    },
+)
+
+#: Button and row titles, at most 20 characters once filled in.
+TITLES = {
+    "new_expense": "Nuevo gasto",
+    "pending": "Pendientes ({n})",
+    "search": "Buscar gasto",
+    "exit": "Salir",
+    "other_category": "Otra categoría",
+    "no_ruc": "Sin RUC",
+    "add_payment": "Registrar pago",
+    "attach": "Adjuntar",
+    "change_category": "Cambiar categoría",
+    "no_invoice": "Marcar sin factura",
+    "cancel": "Anular",
+    "back": "Volver",
+    "invoice": "Factura",
+    "guia": "Guía",
+    "quote": "Cotización",
+    "payment_proof": "Constancia de pago",
+    "other_document": "Otro documento",
+    "more": "Más",
+    "sheet_row": "Fila {n}",
+}
+
+#: The parts the texts above are filled with, and the headings (R-K10).
+PIECES = {
+    **TITLES,
+    "field_amount": "el monto",
+    "field_date": "la fecha",
+    "field_payee": "a quién se pagó",
+    # What the Menú says beside the command.
+    "menu_title": "Gastos y libro de bancos",
+    "heading": "Gastos",
+    "heading_expense": "Gastos · {number}",
+    "record": "el gasto {number}",
+    "no_payments": "ninguno",
+    "payments_state": "{payments} ({state})",
+    "invoice_missing": "falta",
+    "invoice_not_applicable": "sin factura",
+    "missing": "\nFalta: {documents}",
+    "cancelled": "\nAnulado",
+}

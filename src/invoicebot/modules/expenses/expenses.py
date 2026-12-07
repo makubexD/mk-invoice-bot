@@ -118,6 +118,8 @@ async def record_payment(
         raise ValueError(f"account {new.account.code} is not active")
     proof_id = None
     if new.proof_ext is not None:
+        # Two payments at once on one expense must not count the same proofs.
+        await conn.execute("SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE", (expense.id,))
         cur = await conn.execute(
             "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s",
             (expense.id, _PROOF_KIND),
@@ -195,6 +197,12 @@ async def documents(conn: Conn, expense_id: int) -> list[Document]:
     async with conn.cursor(row_factory=class_row(Document)) as cur:
         await cur.execute("SELECT * FROM expenses_documents WHERE expense_id = %s ORDER BY id", (expense_id,))
         return await cur.fetchall()
+
+
+async def existing_document_ids(conn: Conn, ids: list[int]) -> set[int]:
+    """Return which of these ids are document rows."""
+    cur = await conn.execute("SELECT id FROM expenses_documents WHERE id = ANY(%s)", (ids,))
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def book_rows(conn: Conn, expense_id: int) -> list[BookRow]:

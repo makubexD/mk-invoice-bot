@@ -511,3 +511,23 @@ async def test_a_text_row_posts_to_send_message() -> None:
         await transport(_row(_message()))
 
     assert requests[0].url.path == f"/bot{TOKEN}/sendMessage"
+
+
+async def test_described_buttons_add_one_line_each_to_the_text() -> None:
+    """R-G3: a described button adds `title · description` after a blank line, in order."""
+    buttons = [
+        Button(id="1:a", title="G-2026-11-14", description="Grifo Sur"),
+        Button(id="1:b", title="G-2026-11-15", description="Peaje"),
+    ]
+    async with _transport() as (transport, sent):
+        await transport(_row(_message(text="Elegí", buttons=buttons)))
+
+    assert sent[0]["text"] == "Elegí\n\nG-2026-11-14 · Grifo Sur\nG-2026-11-15 · Peaje"
+
+
+async def test_plain_buttons_leave_the_text_unchanged() -> None:
+    """R-G3: buttons without a description add nothing to the text."""
+    async with _transport() as (transport, sent):
+        await transport(_row(_message(text="Elegí", buttons=[Button(id="1:a", title="A")])))
+
+    assert sent[0]["text"] == "Elegí"

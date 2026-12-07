@@ -97,10 +97,11 @@ async def _document_request(
     msg: OutboundMessage, chat_id: int, document: Document, data_dir: Path
 ) -> tuple[dict[str, Any], bytes]:
     """Build the sendDocument fields and read the file, refusing an unsendable one (D194)."""
-    if _text_length(msg.text) > CAPTION_MAX_CHARS:
+    caption = _text_with_descriptions(msg)
+    if _text_length(caption) > CAPTION_MAX_CHARS:
         raise PermanentSendError(f"Telegram caption is over {CAPTION_MAX_CHARS} UTF-16 code units")
     data = await read_document(document, data_dir, DOCUMENT_MAX_BYTES)
-    fields: dict[str, Any] = {"chat_id": str(chat_id), "caption": msg.text}
+    fields: dict[str, Any] = {"chat_id": str(chat_id), "caption": caption}
     keyboard = _keyboard(msg.buttons) + _link_rows(msg.links)
     if keyboard:
         fields["reply_markup"] = json.dumps({"inline_keyboard": keyboard})
@@ -143,13 +144,23 @@ def _text_length(text: str) -> int:
 
 def _payload(msg: OutboundMessage, chat_id: int) -> dict[str, Any]:
     """Build the sendMessage payload for ``msg``, refusing what Telegram would reject."""
-    if _text_length(msg.text) > TEXT_MAX_CHARS:
+    text = _text_with_descriptions(msg)
+    if _text_length(text) > TEXT_MAX_CHARS:
         raise PermanentSendError(f"Telegram text is over {TEXT_MAX_CHARS} UTF-16 code units")
-    payload: dict[str, Any] = {"chat_id": chat_id, "text": msg.text}
+    payload: dict[str, Any] = {"chat_id": chat_id, "text": text}
     keyboard = _keyboard(msg.buttons) + _link_rows(msg.links)
     if keyboard:
         payload["reply_markup"] = {"inline_keyboard": keyboard}
     return payload
+
+
+def _text_with_descriptions(msg: OutboundMessage) -> str:
+    """Return the text, then one ``title · description`` line per described button (R-G3).
+
+    Telegram inline buttons have no description field, so it travels in the text.
+    """
+    lines = [f"{button.title} · {button.description}" for button in msg.buttons if button.description]
+    return f"{msg.text}\n\n" + "\n".join(lines) if lines else msg.text
 
 
 def _keyboard(buttons: list[Button]) -> list[list[dict[str, str]]]:

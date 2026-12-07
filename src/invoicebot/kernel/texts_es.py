@@ -14,6 +14,8 @@ KERNEL = Catalog(
         "K-007": "Hola, {name}. Ya puedes usar el bot: {commands}.",
         "K-008": "Hola, {name}. Ya estás en el bot, con {areas}. Aún no hay comandos para esas áreas.",
         "K-009": "Aún no hay comandos para {areas}.",
+        "K-010": "Estás en {area}. ¿Qué hago con {file}?",
+        "K-011": "¿Adjunto {file} a {record}?",
     },
 )
 
@@ -22,3 +24,11 @@ AND = " y "
 
 #: Describes ``ayuda`` in the Menú of a database person with no module commands (R-K15).
 AYUDA_MENU_DESCRIPTION = "Ver qué puedes hacer"
+
+#: R-G26: what the file question calls the file, and its answer buttons.
+FILE_PHOTO = "la foto"
+FILE_OTHER = "el archivo"
+BUTTON_ATTACH_HERE = "Adjuntar aquí"
+BUTTON_IS_INVOICE = "Es una factura"
+BUTTON_ATTACH = "Adjuntar"
+BUTTON_DISCARD = "Descartar"
