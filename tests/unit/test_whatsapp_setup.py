@@ -142,7 +142,9 @@ async def test_register_does_not_repeat_a_permanent_error(status: int, code: int
     assert sleeps == []
 
 
-@pytest.mark.parametrize(("status", "code"), [(500, 100), (429, 100), (400, 2), (400, 4)])
+@pytest.mark.parametrize(
+    ("status", "code"), [(500, 100), (429, 100), (400, 1), (400, 2), (400, 4), (400, 17), (400, 341)]
+)
 async def test_register_repeats_a_temporary_error(status: int, code: int) -> None:
     """D237: a server error or a limit is tried again."""
     graph, sleeps = Graph(post_failures=1, failure=(status, code)), Sleeps()
@@ -168,26 +170,8 @@ async def test_register_repeats_a_network_failure() -> None:
 
     await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
 
+    assert len(graph.posts()) == 1  # the failed one never reached the fake
     assert sleeps == [setup.REGISTER_RETRY_SECONDS]
-
-
-async def test_register_does_not_repeat_an_unconfirmed_answer() -> None:
-    """D237: an answer without success is not a temporary error."""
-    graph, sleeps = Graph(), Sleeps()
-
-    def unconfirmed(request: httpx.Request) -> httpx.Response:
-        if request.method == "POST":
-            graph.requests.append(request)
-            return httpx.Response(200, json={})
-        return graph(request)
-
-    http = httpx.AsyncClient(transport=httpx.MockTransport(unconfirmed))
-    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
-
-    with pytest.raises(WhatsAppError):
-        await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
-    assert len(graph.posts()) == 1
-    assert sleeps == []
 
 
 @pytest.mark.parametrize("app_id", [None, "", "me/accounts", 12])
@@ -211,7 +195,8 @@ async def test_an_unreadable_subscription_list_stops_the_register() -> None:
 
 async def test_no_credential_reaches_a_url_or_a_log(caplog: pytest.LogCaptureFixture) -> None:
     """R-9.16: every credential travels in a header or the body, so no URL log can show one."""
-    caplog.set_level(logging.DEBUG)
+    # Named: app startup in another test leaves the httpx logger at WARNING.
+    caplog.set_level(logging.DEBUG, logger="httpx")
     graph = Graph(post_failures=1)
     api = _api(graph)
 
@@ -305,7 +290,8 @@ async def test_meta_text_stays_one_short_line(response: httpx.Response, message:
 
 
 async def test_a_post_without_success_is_a_failure() -> None:
-    """D237: only Meta's success counts as registered."""
+    """D237: only Meta's success counts as registered, and the POST is not repeated."""
+    sleeps = Sleeps()
 
     def refuse(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
@@ -316,4 +302,5 @@ async def test_a_post_without_success_is_a_failure() -> None:
     api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
 
     with pytest.raises(WhatsAppError, match="did not confirm"):
-        await api.register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
+        await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+    assert sleeps == []

@@ -94,13 +94,14 @@ def test_url_registers_and_retries(
 ) -> None:
     """D237, R-9.16: the URL is posted again after a server error, and nothing secret is shown or logged."""
     monkeypatch.setattr(setup, "REGISTER_RETRY_SECONDS", 0)
-    caplog.set_level(logging.DEBUG)  # httpx logs each URL
+    caplog.set_level(logging.DEBUG, logger="httpx")  # httpx logs each URL
     graph = Graph(post_status=500)
 
     code, shown = _run(tmp_path, ["--url", URL], graph)
 
     assert (code, shown) == (0, ["webhook set"])
     assert [r.method for r in graph.requests].count("POST") == 2
+    assert "/subscriptions" in caplog.text
     for secret in SECRETS.values():
         assert secret not in caplog.text
 
