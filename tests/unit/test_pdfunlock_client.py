@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import base64
 import json
 import logging
@@ -93,6 +94,46 @@ async def test_unexpected_answer_raises_runtime_error(
         await HelperUnlocker(passwords=()).unlock(PDF)
 
 
+def _build(store: SecretStore, section: Mapping[str, Any]) -> HelperUnlocker:
+    return build_unlocker(store, section, helper_prefix=(), slot=asyncio.Semaphore(1))
+
+
+async def test_helper_prefix_comes_first_in_argv(monkeypatch: pytest.MonkeyPatch) -> None:
+    """D147: the sandbox prefix wraps the helper's own argv."""
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
+    await HelperUnlocker(passwords=(), helper_prefix=("sandbox", "--")).unlock(PDF)
+    assert list(fake.argv[:3]) == ["sandbox", "--", sys.executable]
+
+
+async def test_concurrent_unlocks_run_the_helper_one_after_the_other(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.1: two ``unlock`` calls on one unlocker never run two helpers at once."""
+    events: list[str] = []
+
+    async def slow_helper(*_args: object) -> bytes:
+        events.append("start")
+        await asyncio.sleep(0.01)
+        events.append("end")
+        return b'{"state": "plain", "text": ""}'
+
+    monkeypatch.setattr(unlock_module, "run_helper", slow_helper)
+    unlocker = HelperUnlocker(passwords=())
+    await asyncio.gather(unlocker.unlock(PDF), unlocker.unlock(PDF))
+    assert events == ["start", "end", "start", "end"]
+
+
+async def test_slot_held_elsewhere_keeps_the_helper_from_starting(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.1: while another heavy job holds the slot, no helper process starts."""
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
+    slot = asyncio.Semaphore(1)
+    await slot.acquire()
+    task = asyncio.create_task(HelperUnlocker(passwords=(), slot=slot).unlock(PDF))
+    await asyncio.sleep(0.01)
+    assert not fake.argv
+    slot.release()
+    await task
+    assert fake.argv
+
+
 async def test_passwords_travel_on_stdin_only(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: the passwords are in stdin and in no argv item; the argv is this interpreter plus the caps."""
     fake = _use(monkeypatch, {"state": "plain", "text": ""})
@@ -127,7 +168,7 @@ def test_build_unlocker_reads_stored_secrets_and_logs_a_missing_one(caplog: pyte
     """E-D037: a stored secret is read; a missing one is skipped and logged by name only."""
     store = SecretStore({"bank_ba_pen": PASSWORD})
     with caplog.at_level(logging.ERROR):
-        unlocker = build_unlocker(store, _section())
+        unlocker = _build(store, _section())
     assert unlocker.passwords == (PASSWORD,)
     assert [(r.getMessage(), r.__dict__["secret"]) for r in caplog.records] == [
         ("bank password secret missing", "bank_bb_usd")
@@ -138,8 +179,8 @@ def test_build_unlocker_reads_stored_secrets_and_logs_a_missing_one(caplog: pyte
 def test_build_unlocker_skips_an_inactive_account() -> None:
     """E-D037: an inactive account's secret is not read."""
     store = SecretStore({"bank_ba_pen": PASSWORD, "bank_bb_usd": "other"})
-    assert build_unlocker(store, _section(active=False)).passwords == (PASSWORD,)
-    assert build_unlocker(store, _section()).passwords == (PASSWORD, "other")
+    assert _build(store, _section(active=False)).passwords == (PASSWORD,)
+    assert _build(store, _section()).passwords == (PASSWORD, "other")
 
 
 async def test_a_pdf_over_the_limit_is_unreadable_without_starting_the_helper(

@@ -451,7 +451,8 @@ Files: `src/invoicebot/modules/bank/intake.py`, `src/invoicebot/modules/bank/han
      file reaches capture);
    - its bytes through the media seam, in memory; if the seam writes a file, delete it in a `finally`. The input is
      never written to Drive, `data_dir`, the database or a log;
-   - `deps.pdf_unlocker.unlock(data)`: `PdfLocked` → BA-005; `PdfUnreadable` → BA-006 with "Es una factura";
+   - `deps.pdf_unlocker.unlock(data)`: `PdfLocked` → BA-005; `PdfUnreadable` → BA-006 with "Es una factura".
+     `unlock` takes the heavy slot itself and is never called while `HEAVY` is held: it is not reentrant;
    - `statement.match(text, settings.active_accounts)`: `NotStatement` → BA-006 with "Es una factura";
      `WrongCurrency` → BA-009 (`currency` as the word, `account` as `account_label`); `NotOneMonth` → BA-007;
    - `Matched`: a `bank_statements` row for the month → BA-008 with its `file_name`; else `year_folder(create=True)`;
@@ -529,8 +530,8 @@ Files: `docs/runbook.md`.
      name at startup and that account's locked PDFs answer BA-005;
    - turning it on, only after all three: E4a part 3's Drive adapter with the full Drive scope (E-D049); the
      composition-root change, written out for the coordinator: in `app.py` and `cli.py`,
-     `ModuleDeps(…, pdf_unlocker=build_unlocker(store, bank_section))`, where `bank_section` is `modules.bank` of
-     `erp.yaml`; `bank` added to `enabled` and a restart;
+     `ModuleDeps(…, pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY))`,
+     where `bank_section` is `modules.bank` of `erp.yaml`; `bank` added to `enabled` and a restart;
    - the first run sends the backlog (BA-003); the owner's first real statement is checked in a Claude session on the
      server, never the `mk-exec` worker, and a header it does not read becomes a fixes plan (D14);
    - what BA-005 to BA-009 mean for the owner and what to do; the bank line of the monthly check (R-G34).
