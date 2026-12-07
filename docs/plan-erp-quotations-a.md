@@ -17,7 +17,7 @@ Check all of these before Step 1. If one does not hold, stop and say which.
 | Admin A4 merged | `k_people.email`, nullable, edited in Personas (R-Q14)                                                                                 |
 | E3, E4a         | merged (done)                                                                                                                          |
 | E-D092, E-D093  | settled by the owner (R-Q16 writes in the same bank book)                                                                              |
-| Owner, Step 1   | a yes for the spike's three real mails; and P4 (Gmail scopes granted to the company mailbox's account)                                 |
+| Owner, Step 1   | a yes for the spike's three real mails; and P4: sign the company mailbox's account in for the new Gmail scopes                         |
 
 Not needed to build E5a, needed before E5b goes live: a `mk-sunat-api` release with the exchange rate (Step 6), and
 P1 to P8 of the spec.
@@ -33,8 +33,15 @@ change writes an audit row (R-Q20). No new import between modules.
 
 ## Step 1: spike, does Gmail keep the bot's Message-ID `[inline: needs the owner's yes and a real mailbox]`
 
-Files: `scripts/spike_gmail_message_id.py`, `specs/erp/mvp2b/spec.md`.
+Files: `scripts/spike_gmail_message_id.py`, `src/invoicebot/kernel/config.py`, `src/invoicebot/auth/providers.py`,
+`src/invoicebot/cli.py`, `tests/unit/test_google_scopes.py`, `tests/unit/test_kernel_config.py`,
+`specs/erp/mvp2b/spec.md`.
 
+- The sign-in must be able to ask for the scope first: `ErpConfig` forbids unknown keys, so add `mail` (optional:
+  `account`, `poll_minutes` default 5, at least 1); add `GMAIL_COMPOSE_SCOPE`; the `mail.account` gets it and
+  `gmail.readonly` through the ERP scopes `cli.py` builds, and must be pinned in `google.accounts` (E-D091). Cases:
+  scopes asked only when `mail` is set; an account shared with `expenses` gets both sets once.
+- Check too whether the saved, unsent draft already matches `rfc822msgid:` and `in:sent`, and which labels it has.
 - Write the script first and run it against `httpx.MockTransport` to prove the request shapes. A fake cannot answer
   the question, so **stop and ask before any real send**, in one question for all three mails.
 - With a yes, from the company mailbox to an address the owner names: (1) draft with a bot-made `Message-ID` and an
@@ -42,14 +49,15 @@ Files: `scripts/spike_gmail_message_id.py`, `specs/erp/mvp2b/spec.md`.
   thread: `In-Reply-To`, `References`, `threadId` and both headers; (3) a mail to an address at a domain that does
   not exist: the delivery report's sender, content type, thread and where it names the original.
 - Record the result as decision E-D181 in §6, with header names and shapes only: no address, id or body.
-- **Kept:** the Sent lookup of R-Q9 searches `rfc822msgid:`.
+- **Kept:** the Sent lookup of R-Q9 searches `in:sent rfc822msgid:`.
 - **Replaced by Gmail:** the bot's value lives in `X-Invoicebot-Send`; the lookup lists `in:sent` since the row's
   `created_at` and compares that header. Amend R-Q9, R-Q11 and §4 in the same commit. Only the Gmail adapter
   (Step 11) differs between the two.
 - No yes, or no scopes yet: stop here. Steps 11 to 14 depend on the answer; the others may be run first by asking.
 - Delete the script after recording the result.
 
-Test: `uv run ruff check scripts` and the script's run against the mock.
+Test: `uv run pytest -q tests/unit/test_google_scopes.py tests/unit/test_kernel_config.py` and the script's run
+against the mock.
 
 ## Step 2: the E5a migration `[inline: owner rule, no worker]`
 
@@ -58,34 +66,33 @@ Files: `migrations/versions/<next>_quotations_seams.py`, `tests/integration/test
 
 - The revision follows the head when this step runs (`uv run alembic heads`). One migration for the phase, plain SQL.
 - Tables of §4: `k_notice_sent`, `k_held_messages`, `k_held_template`, `k_mail_threads`, `k_mail_seen`,
-  `k_mail_cursor`, `k_mail_sends`, `k_numbers`. Two additions, written into §4 as part of E-D182:
-  `k_held_messages.outbox_id` bigint UNIQUE (a retried outbox row is held once), and `k_mail_sends.attempts` and
-  `next_try_at` (the retries of R-Q9 survive a restart).
+  `k_mail_cursor`, `k_mail_sends`, `k_numbers`. Additions, written into §4 and recorded in §6 as E-D182:
+  `k_held_messages.outbox_id` bigint UNIQUE (a retried outbox row is held once); on `k_mail_sends`, `attempts`,
+  `next_try_at` (the retries of R-Q9 survive a restart), `thread_id`, a nullable `draft_id` and a unique index on
+  (`module`, `record`) where `state = 'sending'` (one live send per record); `k_mail_failures` (`message_id`
+  primary key, `attempts`) for a mail the watch cannot route; `expenses_expenses.folder_suffixed` boolean default
+  false (Step 17).
 - `expenses_payments.direction` (`out`, `in`, default `out`); `expenses_book_rows.kind` (`expense`, `income`,
   default `expense`) and `ref`. Replace `expenses_book_rows_check` by
   `CHECK (origin <> 'bot' OR payment_id IS NOT NULL OR kind = 'income')`.
 - The previous image must run against this schema: every new column has a default or is nullable.
 - Cases: the new tables and columns exist; a bot book row with no payment is refused as `expense` and accepted as
-  `income`; a second held row with the same `outbox_id` is refused.
+  `income`; a second held row with the same `outbox_id` and a second `sending` row for one record are refused.
 
 Test: `uv run pytest -q tests/integration/test_schema.py tests/unit/test_migrations_single_head.py`
 
-## Step 3: host config, Gmail scope, runbook `[inline: config and security]`
+## Step 3: the other host config and the runbook `[inline: config and security]`
 
-Files: `src/invoicebot/kernel/config.py`, `src/invoicebot/auth/providers.py`, `src/invoicebot/cli.py`,
-`config/erp.example.yaml`, `docs/runbook.md`, their tests.
+Files: `src/invoicebot/kernel/config.py`, `config/erp.example.yaml`, `docs/runbook.md`,
+`tests/unit/test_kernel_config.py`.
 
-- `ErpConfig` forbids unknown keys, so add: `mail` (optional: `account`, `poll_minutes` default 5, at least 1),
-  `operations_folder_id` (optional), `notices` (optional: `whatsapp_template` with `name` and `language`). The
-  `sales.*` keys of §3 are E5b's.
-- `GMAIL_COMPOSE_SCOPE`; the `mail.account` gets it and `gmail.readonly` through the ERP scopes `cli.py` builds, and
-  must be pinned in `google.accounts` (E-D091). No mail section: no scope, no watcher, no mail port.
+- Add `operations_folder_id` (optional) and `notices` (optional: `whatsapp_template` with `name` and `language`).
+  The `sales.*` keys of §3 are E5b's. `mail` came in Step 1: no mail section means no scope, watcher or mail port.
 - Runbook: sign the account in again for the new scope; the new keys; a rollback to an older image needs them
   removed first (it would turn every ERP module off).
-- Cases: each key read; unknown key refused; scopes asked for the mail account only when `mail` is set; an account
-  shared with `expenses` gets both sets once.
+- Cases: each key read; unknown key refused; the example file loads.
 
-Test: `uv run pytest -q tests/unit/test_kernel_config.py tests/unit/test_google_scopes.py`
+Test: `uv run pytest -q tests/unit/test_kernel_config.py`
 
 ## Step 4: the number series `[inline: owner rule, no worker]`
 
@@ -109,6 +116,8 @@ Files: `src/invoicebot/kernel/storage.py`, `src/invoicebot/erp_google/drive.py`,
   `export_tab_pdf(spreadsheet_id, tab) -> bytes` (size capped), `read_named(spreadsheet_id, name)`,
   `write_named(spreadsheet_id, name, rows)` (R-Q13). Same error mapping as the methods there.
 - `rename_folder` documents that the caller passes only a folder the bot created (R-G10).
+- The Sheets API exports no single tab: look the tab's `gid` up and use the spreadsheet's `export?format=pdf&gid=`
+  address, on the allowed Google hosts only.
 - Add the methods to every test double of the two protocols (`grep -rn 'def ensure_folder' tests`).
 - Cases with `httpx.MockTransport`: each request's method, path and body; a 404 → `StorageRefused`; a 503 →
   `StorageUnavailable`; a PDF over the cap refused before it is read whole.
@@ -147,9 +156,10 @@ Test: `uv run pytest -q tests/integration/test_kernel_notices.py`
 ## Step 8: WhatsApp messages held outside the window `[inline: channel behaviour, judgment]`
 
 Files: `src/invoicebot/kernel/held.py`, `src/invoicebot/channels/whatsapp/transport.py`,
-`src/invoicebot/kernel/front_door.py`, `src/invoicebot/wiring/whatsapp.py`, tests, `specs/erp/mvp2b/spec.md`.
+`src/invoicebot/kernel/front_door.py`, `src/invoicebot/wiring/whatsapp.py`,
+`src/invoicebot/channels/whatsapp/parse.py`, `payloads.py`, tests, `specs/erp/mvp2b/spec.md`.
 
-- Hold when the message is sent, not when it is queued, so a window that closes in between is covered (E-D182, write
+- Hold when the message is sent, not when it is queued, so a window that closes in between is covered (E-D183, write
   it in §6). The transport gets an optional holder port (a `Protocol` beside it; `channels/` imports nothing from
   `kernel`). A module message is one whose `rule_id` is an id of the ERP text catalogs; the outbox payload does not
   change, since `OutboundMessage` forbids unknown fields and an older image must read it.
@@ -157,32 +167,45 @@ Files: `src/invoicebot/kernel/held.py`, `src/invoicebot/channels/whatsapp/transp
   `k_held_messages` once per `outbox_id`; send the configured notice template, with no parameters, unless
   `k_held_template` has the person; record it only after Meta accepted it; the outbox row counts as sent (R-Q8).
   No template configured: fail as today. Documents and capture's `BR-` messages are unchanged (BR-S04).
-- Front door: on any inbound from a person with held rows, after the window is refreshed and before the message is
-  handled, queue them in order, stamp `released_at` and delete the `k_held_template` row, in one transaction.
+- The transport looks the `outbox_id` up in `k_held_messages` first: a held row's body is never sent by it, even if
+  the window has opened; released → counts as sent; unreleased → only the template, if none is recorded.
+- Store the held row under the person's advisory lock (`LOCK_PREFIX + profile_id`) and read the window again inside
+  it; open → send normally.
+- Release at the top of `FrontDoor.__call__`, before `decide` (a config profile's plain message passes to capture
+  and never reaches the front door's own window refresh): under the same lock, `touch_window`, queue the held rows
+  in order, stamp `released_at`, delete the `k_held_template` row, in one transaction.
+- "Ver avisos": the template goes with a quick-reply payload holding a kernel button id; `parse.py` reads a
+  template's `button.payload` into `button_id` (today it is empty text); after the release that press is swallowed.
 - Cases: closed window → held and one template; a second message → held, no second template; template send fails →
   retry sends it, still one held row; next message releases both in order, then answers; the "Ver avisos" button
   releases too; window closed between queue and send → held; a `BR-` message takes the old path; Telegram unchanged;
-  no template configured → failure.
+  no template configured → failure; a held row retried after its release sends nothing; the person writes while it
+  is being held → sent, not stuck; the owner's plain message releases too.
 
 Test: `uv run pytest -q tests/integration/test_kernel_held.py tests/integration/test_whatsapp_transport.py`
 
 ## Step 9: the daily summary and "Ver pendientes" `[inline: screens, judgment]`
 
 Files: `src/invoicebot/kernel/summary.py`, `src/invoicebot/kernel/registry.py`, `src/invoicebot/kernel/wiring.py`,
-`src/invoicebot/kernel/texts_es.py`, `tests/integration/test_kernel_summary.py`.
+`src/invoicebot/kernel/texts_es.py`, `src/invoicebot/kernel/front_door.py`,
+`src/invoicebot/kernel/capture_lookup.py`, `tests/integration/test_kernel_summary.py`.
 
+- K-101's button id is the kernel's: no module owns it, so today the press would pass to capture. The front door
+  claims it. The summary's heading is "Resumen" (`heading()` knows only area titles).
 - `Module` gains an optional summary source: `lines(conn, person, everyone: bool)` and
   `pending(conn, person, everyone)` (rows with a title and the module's prefixed button id). `everyone` is true for
   an admin (R-Q5).
 - A kernel periodic tick, not a `DailyTask` (whose hour is fixed at start): it reads `notices.summary_at` each time;
-  after that hour in the owner's zone, for each holder of `ventas`, `compras` or `gastos` with a line, it inserts
-  `k_notice_sent` and queues K-012 with K-101 in one transaction (R-Q7). Areas in the order Ventas, Compras, Gastos,
+  after that hour in the owner's zone, for each holder of `ventas`, `compras` or `gastos`, it inserts
+  `k_notice_sent` and, only when they have a line, queues K-012 with K-101, in one transaction (R-Q7): the day is
+  decided once, so a new item never brings a "morning" summary in the afternoon. Areas in the order Ventas, Compras, Gastos,
   then K-014 for the admin, from `kernel/capture_lookup.py` (add a read-only count of yesterday's deliveries).
 - "Ver pendientes" lists K-015 with at most 10 rows (R-Q19) rebuilt from the sources then; none left: K-016.
 - Texts K-012 to K-016, K-101, K-501 to K-507. The filled message stays within 1024 characters (P1).
 - Cases: before the hour nothing; after it one message; a second tick nothing; a restart the same day nothing, the
   next day one; yesterday's is never sent; no lines no message; non-admin gets own lines only; a changed hour applies
-  without restart; the longest summary fits; a settled item is left out; 12 items show 10 rows at most.
+  without restart; the longest summary fits; a settled item is left out; 12 items show 10 rows at most; an item
+  added after the hour sends nothing that day; pressing K-101 gives the list.
 
 Test: `uv run pytest -q tests/integration/test_kernel_summary.py`
 
@@ -206,13 +229,17 @@ Files: `src/invoicebot/kernel/mail.py`, `src/invoicebot/erp_google/company_mail.
 
 - Protocol `CompanyMail` (R-Q9, R-Q10): `save_draft(draft, draft_id=None) -> str` (new thread with subject, or reply
   in a thread; to, cc, body, attachments, the bot's Message-ID), `send_draft(draft_id)`, `find_sent(bot_id, since)`,
-  `read(message_id)`, `new_since(cursor)` and `search_since(day)`. Frozen dataclasses for draft and message.
+  `read(message_id)`, `new_since(cursor)` and `search_since(day)`. Frozen dataclasses `MailDraft` and `ReadMail`
+  (`kernel/mail.py` already has `MailMessage` and `MailSearch`); `ReadMail` carries its labels.
+- `find_sent` returns only a message labelled `SENT` and not `DRAFT`: the saved draft carries the same Message-ID.
+  `send_draft` of a draft that no longer exists raises its own `DraftGone`, not `StorageRefused`.
 - Gmail adapter in its own module; capture's `fetchers/gmail.py` is not edited. It follows E-D181 for `find_sent`.
 - Everything read is untrusted: cap message and attachment bytes before reading them, take headers as data, refuse a
   line break in any header value the bot writes. An expired history id is its own error, so the watcher searches.
 - Cases: MIME of a new draft and of a reply; header injection refused; send; Sent lookup found and not found;
-  history gone; message over the cap; delivery report parsed to the original's bot id as the spike showed; 403 →
-  `StorageRefused`, 503 → `StorageUnavailable`.
+  history gone; message over the cap; delivery report parsed to the original's bot id as the spike showed; a saved
+  draft not sent → `find_sent` finds nothing; missing draft → `DraftGone`; 403 → `StorageRefused`, a 403 naming a
+  rate limit and 503 → `StorageUnavailable`.
 
 Test: `uv run pytest -q tests/unit/test_erp_google_company_mail.py`
 
@@ -223,33 +250,41 @@ Files: `src/invoicebot/kernel/mail_send.py`, `src/invoicebot/kernel/registry.py`
 
 - A module registers an optional mail handler on `Module`: `sent(conn, record, sent_by)`, `failed(...)`,
   `message(...)` and `bounced(...)`; Steps 13 and 14 use the last two.
-- `send(module, record, draft, sent_by, creator)`: add the creator's `k_people.email` to cc when set; make the
-  Message-ID; save the draft with it; commit the `sending` row; `send_draft`; commit `sent`, the message id, the
-  `k_mail_threads` row and the module's `sent`. Never sends inside an open transaction.
-- Before any retry, and before a new send for a record that has a `sending` or `failed` row, `find_sent`: found →
-  that row becomes `sent` (E-D180) and nothing more is sent; a record with a live `sending` row starts no second one.
-- A sweep, run by the periodic tick, finishes `sending` rows that are due, with the delays of `queue/retry.py` and a
-  fixed attempt limit. `StorageRefused`, or the limit with nothing in Sent → `failed` and the module's `failed`. A
-  "draft not found" on a retry is looked up in Sent first: the draft is gone because it left.
+- `send(task, module, record, draft, sent_by, creator)` runs from `ctx.after_commit` with a `TaskContext` and its own
+  transactions (E-D063), never inside the handler's. Order: add the creator's `k_people.email` to cc when set; make
+  the Message-ID; commit the `sending` row (the unique index refuses a second live one); save the draft with that id
+  and commit its `draft_id` and `thread_id`; `send_draft`; commit `sent`.
+- `next_try_at` is a lease: set ahead on insert and before each attempt. The sweep, run by the periodic tick, claims
+  a row with `UPDATE ... WHERE next_try_at <= now() RETURNING`, so it never runs beside the first attempt.
+- Every move to `sent` is one function: `UPDATE ... WHERE state <> 'sent' RETURNING`; only when a row changed does it
+  add the `k_mail_threads` row and call the module's `sent`.
+- Before any retry, and before a new send for a record with a `failed` row, `find_sent` (and look in the row's
+  thread, which does not lag as search does): found → `sent` (E-D180), nothing more is sent.
+- Retries use the delays of `queue/retry.py` and a fixed limit. `StorageRefused`, or the limit with nothing in Sent
+  → `failed` and the module's `failed`. After `DraftGone` only lookups follow, never a new draft.
 - Cases: happy path; crash after commit before send → sweep sends once; crash after send before commit → sweep finds
   it, no second send; refused → `failed`, record unchanged; limit reached → `failed`; failed but in Sent at the next
-  "Enviar" → `sent`, nothing sent; cc with and without an e-mail; two concurrent sends give one mail.
+  "Enviar" → `sent`, nothing sent; cc with and without an e-mail; two concurrent sends give one mail; the sweep
+  during a slow first attempt does nothing; crash after the row, before the draft → sweep saves and sends once;
+  `DraftGone` never re-sends; `sent` reported twice calls the module once.
 
 Test: `uv run pytest -q tests/integration/test_kernel_mail_send.py`
 
 ## Step 13: the mail watch `[inline: untrusted input, judgment]`
 
 Files: `src/invoicebot/kernel/mail_watch.py`, `src/invoicebot/kernel/wiring.py`, `src/invoicebot/erp_seams.py`,
-`tests/integration/test_kernel_mail_watch.py`.
+`src/invoicebot/app.py`, `tests/integration/test_kernel_mail_watch.py`.
 
-- Periodic task every `mail.poll_minutes` (R-Q10): the send sweep, then what is new. By thread to the registering
-  module; else a module that claims the sender (E5b's customer cards, none yet); else recorded as seen and left for
-  E7. `k_mail_seen` and the handler's writes in one transaction; the cursor moves only past recorded messages.
+- Periodic task every `mail.poll_minutes` (R-Q10): the send sweep, then what is new. A `DRAFT` message is skipped (a
+  saved draft shows up as new mail). By thread to the registering module; else recorded as seen. Routing a customer's
+  unthreaded mail to `sales` (R-Q24) is E5b's. `k_mail_seen` and the handler's writes in one transaction; the cursor moves only past recorded messages.
 - No cursor yet: store the current one and route nothing. History refused: search from `checked_at`'s day.
-- The wiring builds `CompanyMail` only when `mail` is configured, on the ports in `ModuleDeps`.
+- The wiring builds `CompanyMail` only when `mail` is configured, on the ports in `ModuleDeps`; `app.py` gives the
+  mail account a token source from the same list `cli.py` builds its scopes from.
+- The retry count of a mail that cannot be routed is in `k_mail_failures`.
 - Cases: threaded message routed once across two ticks; handler raises → not seen, cursor stays, retried; one bad
   message does not starve the others forever (after the retry limit it is recorded and logged by id only); expired
-  history; unknown sender left; first run; Gmail down → next tick.
+  history; unknown sender left; a draft ignored; first run; Gmail down → next tick.
 
 Test: `uv run pytest -q tests/integration/test_kernel_mail_watch.py`
 
@@ -258,14 +293,15 @@ Test: `uv run pytest -q tests/integration/test_kernel_mail_watch.py`
 Files: `src/invoicebot/kernel/mail_watch.py`, `src/invoicebot/kernel/mail_send.py`,
 `tests/integration/test_kernel_mail_own.py`.
 
-- A message from the company address in a registered thread is looked up in `k_mail_sends` (R-Q11): `sending` or
+- A `SENT` message (never a `DRAFT`) from the company address in a registered thread is looked up in `k_mail_sends` (R-Q11): `sending` or
   `failed` → `sent`, and the module's `sent` with its `sent_by` (E-D180); `sent` → nothing; no row → the module's
   `message` marked "from Gmail", with its attachment names, and no person.
-- A delivery report naming a message the bot sent goes to that module's `bounced` (R-Q10); one naming nothing known
-  is only recorded as seen.
+- A bounce is only a `multipart/report; report-type=delivery-status` with `Action: failed`, from the mail system's
+  sender as the spike showed, naming a message the bot sent: it goes to that module's `bounced` (R-Q10). Anything
+  else, a "delayed" report included, is not a bounce.
 - Cases: each of the four rows; a `failed` row seen after a newer row for the same record was already sent → both
-  `sent`, the module told once per row, no new mail; a bounce routed; a forged report from an outside sender for an
-  unknown id does nothing.
+  `sent`, the module told once per row, no new mail; a bounce routed; a delayed report, an unknown id and a report
+  from an outside sender naming a known id do nothing; the bot's unsent draft in the thread records nothing.
 
 Test: `uv run pytest -q tests/integration/test_kernel_mail_own.py`
 
@@ -277,11 +313,15 @@ Files: `src/invoicebot/modules/expenses/api.py`, `book.py`, `settings.py`, `righ
 - `add_income(account, date, amount, currency, concept, ref)` and `correct_income(row, ...)` (R-Q16): a row of kind
   `income` in the "in" column with R-G15's write-once and read-back; the correction by R-G16's unique match, audited;
   a row not found is reported, never guessed. `ventas` may add that kind only (E-D154).
+- Today `book.py` writes only rows with an expense and takes the concept from it: an income row stores its own
+  concept and is appended, matched and audited without an expense.
 - Cash (R-Q17): account `CASH`, book code the setting `expenses.cash_sheet_code` (default `Efectivo`), which is also
-  how expense screens name it; no statement and no line in R-G34.
+  how expense screens name it; no statement and no line in R-G34. It has no currency of its own (`Account.currency`
+  is one of two): the payment's currency picks the column. A configured bank account coded `CASH` is refused.
 - The owner-row sync (R-G17) does not take an income row for an owner's row or for a payment.
 - Cases: row written once across two runs; PEN and USD; cash code from the setting; correction rewrites only its
-  row; missing and duplicated rows reported; `ventas` allowed for income and refused for a payment; sync leaves it.
+  row; missing and duplicated rows reported; `ventas` allowed for income and refused for a payment; sync leaves it;
+  the pending-row append lands an income row in the sheet; a bank account coded `CASH` is refused.
 
 Test: `uv run pytest -q tests/integration/test_expenses_income.py tests/integration/test_expenses_sync.py`
 
@@ -308,11 +348,12 @@ Files: `src/invoicebot/modules/expenses/names.py`, `drive.py`, `month_check.py`,
   stored `folder_name` and the book concept stay `<NN>_<name>` (E-D144). The suffix lives once, in `names.py`.
 - Finding the expense's folder accepts both names; R-G19 and R-G17 compare without the suffix; R-G19 still reports
   a PENDIENTE folder that holds an invoice.
-- Invoice filed or "Sin factura": rename to the plain name. No column for it: the sync derives the retry from an
-  expense that no longer lacks its invoice and whose folder still has the suffix; a failed rename never undoes the
-  filing. A folder with no suffix (made before E5a, or by a person) is never renamed.
+- `folder_suffixed` is set only when the bot itself created the folder with the suffix, never when it found one:
+  the company names folders this way by hand, and those are never renamed (R-G10).
+- Invoice filed or "Sin factura": rename to the plain name and clear the flag. The sync retries a row that is
+  flagged and no longer lacks its invoice; a failed rename never undoes the filing.
 - Cases: new folder suffixed; a second file goes in it, no second folder; both ways of finishing rename it; rename
-  fails then the sync does it; an old plain folder untouched; month check clean.
+  fails then the sync does it; an old plain folder and a hand-made suffixed folder untouched; month check clean.
 
 Test: `uv run pytest -q tests/integration/test_expenses_pending_folder.py tests/integration/test_expenses_sync.py`
 
