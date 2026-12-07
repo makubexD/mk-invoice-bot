@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
@@ -47,6 +47,9 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
+
+#: The step of a focus that only keeps the pending file: no text or new file goes to its module (R-G26).
+PARKED_STEP = "k_parked"
 #: R-G26: the ids of the file question's answer buttons.
 PRESS_PREFIX = "k_fq_"
 PRESS_ATTACH = "k_fq_att"
@@ -174,6 +177,9 @@ class TaskContext(Protocol):
         Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
         """
 
+    async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
+        """Return the profile ids that hold ``area`` now, each once (R-K11)."""
+
 
 @dataclass(frozen=True)
 class ModuleTask:
@@ -181,6 +187,15 @@ class ModuleTask:
 
     key: str
     at: time
+    run: Callable[[TaskContext], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class PeriodicTask:
+    """A module's task that runs again ``every`` interval while the app is up (E-D050)."""
+
+    key: str
+    every: timedelta
     run: Callable[[TaskContext], Awaitable[None]]
 
 
@@ -211,6 +226,7 @@ class Module:
     catalog: Catalog
     daily: tuple[ModuleTask, ...] = ()
     files: FileSteps | None = None
+    periodic: tuple[PeriodicTask, ...] = ()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

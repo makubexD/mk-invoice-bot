@@ -1,0 +1,55 @@
+"""The accountants' read-only copy of the book's columns A to M (R-G18).
+
+It is written when the book's digest differs from the one last copied there, so owner edits count too, and it
+is never read back.
+"""
+
+from __future__ import annotations
+
+import hashlib
+from datetime import datetime
+
+from invoicebot.kernel import store
+from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.modules.expenses.book import BOOK_LOCK
+from invoicebot.modules.expenses.records import Tx
+from invoicebot.modules.expenses.settings import BookSettings, CopySettings
+
+_ACTION = "copy_written"
+_HIDDEN_ROW = 4
+
+_LAST_DIGEST_SQL = """
+    SELECT detail->>'digest' FROM k_audit
+    WHERE module = 'expenses' AND action = %s AND subject = %s
+    ORDER BY id DESC LIMIT 1
+"""
+
+
+async def refresh(
+    tx: Tx, sheets: SheetValues, book: BookSettings, target: CopySettings, now: datetime
+) -> None:
+    """Overwrite the copy when the book changed since the last write that finished.
+
+    Raises:
+        StorageUnavailable: the book or the copy could not be reached; nothing is recorded, so a later call
+            writes again.
+    """
+    async with BOOK_LOCK:
+        rows = await sheets.read(book.spreadsheet_id, book.tab, 1, None, "A", "M")
+    digest = _digest(rows)
+    # The target is part of the subject, so a newly configured copy is written even if the book is unchanged.
+    subject = f"copy:{target.spreadsheet_id}/{target.tab}"
+    async with tx() as conn:
+        last = await (await conn.execute(_LAST_DIGEST_SQL, (_ACTION, subject))).fetchone()
+    if last is not None and last[0] == digest:
+        return
+    await sheets.replace_tab(target.spreadsheet_id, target.tab, rows)
+    await sheets.hide_row(target.spreadsheet_id, target.tab, _HIDDEN_ROW)
+    entry = store.AuditEntry("bot", "expenses", _ACTION, subject, {"digest": digest})
+    async with tx() as conn:
+        await store.audit(conn, now, entry)
+
+
+def _digest(rows: list[list[Cell]]) -> str:
+    # repr keeps a number apart from the same text.
+    return hashlib.sha256(repr(rows).encode()).hexdigest()

@@ -13,7 +13,7 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import after, api, drive, names, queries, reading, rights
 from invoicebot.modules.expenses.format import cut
-from invoicebot.modules.expenses.records import Expense, StagedFile
+from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
 from invoicebot.modules.expenses.screens_proof import (
     FLOWS,
@@ -250,24 +250,26 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
     payment, proof = (None, None) if draft["proof"] is None else await payment_of(seams, draft)
     name = draft["payee"].replace("(", "").replace(")", "")
     try:
-        expense, staged = await api.create_expense(
-            ctx.conn,
-            ctx.areas,
-            env,
-            person=ctx.person,
-            opened_at=ctx.now,
-            party_id=draft["party_id"],
-            short_name=names.clean_short_name(name) or name,
-            category_id=category_id,
-            payment=payment,
-            proof=proof,
-            now=ctx.now,
-        )
+        async with seams.slots.hold():
+            expense, staged = await api.create_expense(
+                ctx.conn,
+                ctx.areas,
+                env,
+                person=ctx.person,
+                opened_at=ctx.now,
+                party_id=draft["party_id"],
+                short_name=names.clean_short_name(name) or name,
+                category_id=category_id,
+                payment=payment,
+                proof=proof,
+                now=ctx.now,
+            )
     except rights.ExpensesDenied:
         await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
         return
-    files: list[StagedFile] = [] if staged is None else [staged]
-    ctx.after_commit(after.after_message(env, expense.id, files, person=ctx.person, rewrite=False))
+    if staged is not None:
+        await drive.stage(env.data_dir, staged)
+    ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await _confirm(ctx, expense, paid=payment is not None)
     await ctx.close_focus()
 

@@ -100,14 +100,16 @@ async def stale(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
 async def take_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft) -> Draft | None:
     """Return the draft with the message's file and what its text gives; None for a file no proof may be."""
     attachment = msg.attachments[0]
-    try:
-        file = await seams.media.read(msg.channel, attachment)
-    except MediaRefused:
-        return None
-    if file.mime not in _PROOF_EXTENSIONS:
-        return None
+    async with seams.slots.hold():
+        try:
+            file = await seams.media.read(msg.channel, attachment)
+        except MediaRefused:
+            return None
+        if file.mime not in _PROOF_EXTENSIONS:
+            return None
+        fields = await _read_fields(ctx, seams, file)
     proof = {"channel": msg.channel, "attachment": attachment.model_dump(mode="json")}
-    return {**draft, "proof": proof, **await _read_fields(ctx, seams, file)}
+    return {**draft, "proof": proof, **fields}
 
 
 async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Draft:
@@ -219,7 +221,8 @@ async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes]:
     """Return the draft's payment and its proof's bytes, read again."""
     proof = draft["proof"]
     attachment = Attachment.model_validate(proof["attachment"])
-    file = await seams.media.read(proof["channel"], attachment)
+    async with seams.slots.hold():
+        file = await seams.media.read(proof["channel"], attachment)
     payment = NewPayment(
         Decimal(draft["amount"]),
         draft["currency"],

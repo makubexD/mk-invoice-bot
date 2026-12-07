@@ -88,10 +88,24 @@ def parse_invoice_xml(data: bytes) -> Reading:
     Raises:
         XmlRejected: with ``too_large``, ``doctype``, ``malformed`` or ``not_invoice``.
     """
+    return Reading(fields=_read_fields(_invoice_root(data)), document_url=None)
+
+
+def invoice_currency(data: bytes) -> str | None:
+    """Return the invoice's ``DocumentCurrencyCode`` as written, if it has one.
+
+    Raises:
+        XmlRejected: as :func:`parse_invoice_xml` does.
+    """
+    return _text(_child(_invoice_root(data), "DocumentCurrencyCode"))
+
+
+def _invoice_root(data: bytes) -> etree._Element:
+    """Return the root of an invoice XML that passed every guard (R-2.12)."""
     root = parse_root(data)
     if root.xpath("local-name(.)") != INVOICE_ROOT:
         raise XmlRejected(XmlReason.NOT_INVOICE)
-    return Reading(fields=_read_fields(root), document_url=None)
+    return root
 
 
 def parse_root(data: bytes) -> etree._Element:

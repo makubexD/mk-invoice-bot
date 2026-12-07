@@ -75,7 +75,8 @@ class PerunioFetcher:
 
         Every paid file is kept in ``<invoice folder>/perunio-paid/<key>/`` the moment the port
         returns or fails, before anything else can fail. A later run for the same key asks the port
-        only for the kinds not kept (E-D055).
+        only for the kinds not kept (E-D055). A cancelled call, as at shutdown, keeps them too and
+        stays cancelled.
         """
         try:
             key = _key(invoice)
@@ -88,6 +89,10 @@ class PerunioFetcher:
         if missing:
             try:
                 fetched = await self._port.fetch_document(key, frozenset(missing))
+            except asyncio.CancelledError as err:
+                # no thread: a second cancel at shutdown could drop a write still queued for one
+                keep_paid(kept_dir, getattr(err, "paid_files", ()), where)
+                raise
             except SunatPortError as err:
                 kept = await asyncio.to_thread(keep_paid, kept_dir, err.paid_files, where)
                 reason = _reason_for(err)

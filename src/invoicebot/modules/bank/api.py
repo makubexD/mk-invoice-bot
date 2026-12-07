@@ -17,6 +17,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
 from invoicebot.modules.bank.handler import BankHandler
+from invoicebot.modules.bank.names import month_name
 from invoicebot.modules.bank.reminder import reminder_task
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
@@ -28,6 +29,7 @@ __all__ = [
     "BookTotals",
     "build",
     "month_lines",
+    "month_name",
     "open_statements",
 ]
 

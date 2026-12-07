@@ -46,7 +46,7 @@ def _fail_if_called(request: httpx.Request) -> httpx.Response:
     pytest.fail(f"no request may be sent, got {request.url}")
 
 
-def _raising(error: Exception) -> Any:
+def _raising(error: BaseException) -> Any:
     async def fetch(*args: object, **kwargs: object) -> None:
         raise error
 
@@ -184,8 +184,45 @@ async def test_non_library_error_from_fetch_is_blocked_changed(
         await _port().fetch_document(KEY, frozenset({"pdf"}))
 
     assert raised.value.kind == "changed"
+    assert raised.value.may_have_billed is True
+    assert raised.value.paid_files == ()
     assert "ValueError" in caplog.text
     assert "20000000001" not in caplog.text
+
+
+async def test_non_library_error_keeps_its_paid_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-S5: a file already paid for survives a failure that is not a SunatError."""
+    error = ValueError("x")
+    vars(error)["paid_files"] = (LIB_PDF,)
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(error))
+
+    with pytest.raises(SunatBlocked) as raised:
+        await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value.may_have_billed is True
+    assert raised.value.paid_files == (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)
+
+
+@pytest.mark.parametrize(
+    ("attached", "expected"),
+    [((LIB_PDF,), (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)), (None, ())],
+)
+async def test_cancelled_fetch_carries_port_files(
+    monkeypatch: pytest.MonkeyPatch,
+    attached: tuple[mk_sunat.DocFile, ...] | None,
+    expected: tuple[DocFile, ...],
+) -> None:
+    """R-S5: a cancellation stays one, and carries what was paid for as port files."""
+    error = asyncio.CancelledError()
+    if attached is not None:
+        vars(error)["paid_files"] = attached
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(error))
+
+    with pytest.raises(asyncio.CancelledError) as raised:
+        await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value is error
+    assert vars(raised.value)["paid_files"] == expected
 
 
 @pytest.mark.parametrize("error", [ValueError("not iso"), psycopg.errors.UndefinedTable("gone")])
@@ -244,6 +281,30 @@ async def test_real_library_downloads_through_a_mock_transport() -> None:
 
     assert [f.content for f in fetched.files] == [PDF_BODY]
     assert fetched.provider == "perunio"
+
+
+async def test_real_library_cancel_keeps_the_file_already_read() -> None:
+    """R-S5: cancelled during the second download, the real library hands over the first file."""
+    second_started = asyncio.Event()
+
+    answered: list[httpx.Request] = []
+
+    async def answer(request: httpx.Request) -> httpx.Response:
+        if answered:  # the first file was served; hold the second one
+            second_started.set()
+            await asyncio.Event().wait()
+        answered.append(request)
+        return httpx.Response(200, content=PDF_BODY)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(answer)) as client:
+        call = asyncio.create_task(_port(client).fetch_document(KEY, frozenset({"pdf", "xml"})))
+        async with asyncio.timeout(TIMEOUT):
+            await second_started.wait()
+        call.cancel()
+        with pytest.raises(asyncio.CancelledError) as raised:
+            await call
+
+    assert [f.content for f in vars(raised.value)["paid_files"]] == [PDF_BODY]
 
 
 def test_missing_key_fails_at_startup() -> None:

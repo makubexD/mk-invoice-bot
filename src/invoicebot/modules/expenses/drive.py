@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 
 from invoicebot.kernel.storage import Folders
@@ -28,6 +29,8 @@ EXTENSIONS = {
 }
 
 _STAGED_FILE_MODE = 0o600
+#: A staged file with no document row is left this long before it counts as an orphan.
+_ORPHAN_AGE_S = 60 * 60
 _STAGING_DIR_MODE = 0o700
 
 
@@ -39,14 +42,15 @@ def mime_of(ext: str) -> str:
         raise ValueError(f"extension {ext!r} is not one of {sorted(EXTENSIONS)}") from None
 
 
-def _month_path(year: int, month: int) -> tuple[str, str, str]:
+def month_path(year: int, month: int) -> tuple[str, str, str]:
+    """Return the folder names from Facturas down to the month's purchases (R-G9)."""
     return (str(year), f"{month:02d}", MONTH_FOLDER)
 
 
 async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> set[int]:
     """Return the payee numbers already used by the folders of a month; nothing is created (R-G8)."""
     parent_id = root_id
-    for name in _month_path(year, month):
+    for name in month_path(year, month):
         found = await folders.child(parent_id, name)
         if found is None:
             return set()
@@ -61,7 +65,7 @@ async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> se
 async def ensure_expense_folder(folders: Folders, root_id: str, expense: Expense) -> str:
     """Return the id of the expense's folder, creating each missing level (R-G9)."""
     parent_id = root_id
-    for name in (*_month_path(expense.year, expense.month), expense.folder_name):
+    for name in (*month_path(expense.year, expense.month), expense.folder_name):
         parent_id = await folders.ensure_folder(parent_id, name)
     return parent_id
 
@@ -93,7 +97,8 @@ def file_name_for(
             raise ValueError(f"a {kind} name needs its number")
         prefix = "Cotizacion" if kind == "quote" else "Guia"
         return f"{prefix}_{names.nn_text(n)}.{ext}"
-    return f"{(label or kind).replace('/', '-')}.{ext}"
+    place = "" if n is None or n == 1 else f"_{names.nn_text(n)}"
+    return f"{(label or kind).replace('/', '-')}{place}.{ext}"
 
 
 async def save_file(
@@ -142,12 +147,17 @@ def _read_staged(path: Path) -> bytes | None:
         return handle.read()
 
 
-def _staged_ids(data_dir: Path) -> dict[int, Path]:
-    """Return the staged files by document id; names that are not ``<id>.<ext>`` are ignored."""
+def _old_staged_ids(data_dir: Path) -> dict[int, Path]:
+    """Return by document id the files staged long ago; names that are not ``<id>.<ext>`` are ignored."""
     directory = _staging_dir(data_dir)
     if not directory.is_dir():
         return {}
-    return {int(path.stem): path for path in directory.iterdir() if path.stem.isdecimal()}
+    cutoff = time.time() - _ORPHAN_AGE_S
+    return {
+        int(path.stem): path
+        for path in directory.iterdir()
+        if path.stem.isdecimal() and path.lstat().st_mtime < cutoff
+    }
 
 
 async def stage(data_dir: Path, staged: StagedFile) -> None:
@@ -157,8 +167,11 @@ async def stage(data_dir: Path, staged: StagedFile) -> None:
 
 
 async def _remove_orphans(tx: Tx, data_dir: Path) -> None:
-    """Delete staged files whose document row does not exist: their transaction was rolled back."""
-    staged = await asyncio.to_thread(_staged_ids, data_dir)
+    """Delete old staged files whose document row does not exist: their transaction was rolled back.
+
+    A young one may belong to a message that has not committed yet.
+    """
+    staged = await asyncio.to_thread(_old_staged_ids, data_dir)
     if not staged:
         return
     async with tx() as conn:

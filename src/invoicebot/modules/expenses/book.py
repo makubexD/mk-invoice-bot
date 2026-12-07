@@ -16,7 +16,7 @@ from psycopg.rows import class_row
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.records import BookRow, Tx
+from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import BookSettings
 
 logger = logging.getLogger(__name__)
@@ -65,6 +65,11 @@ async def target_concept(conn: Conn, row: BookRow) -> str:
     expense = await expenses.get(conn, row.expense_id)
     if expense is None:
         raise ValueError(f"book row {row.id} points at a missing expense")
+    return concept_of(expense)
+
+
+def concept_of(expense: Expense) -> str:
+    """Return the concept an expense wants in the book."""
     return names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
 
 

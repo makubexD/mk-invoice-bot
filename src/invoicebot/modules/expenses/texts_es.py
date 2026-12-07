@@ -26,11 +26,18 @@ EXPENSES = Catalog(
             "{number} queda anulado: conserva su número y su carpeta, y no pediré más documentos. ¿Anulo?"
         ),
         "GA-017": 'No encontré gastos con "{text}".',
+        "GA-018": "Faltan documentos en {n} gastos:\n{lines}",
+        "GA-019": (
+            "Llegó la factura {doc} de {vendor} por {total}. La guardé en {number} y la fila del libro "
+            "de bancos ahora dice:\n{concept}"
+        ),
+        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?",
         "GA-021": (
             "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
             "No escribí nada. Si la borraste a mano, no hace falta hacer más."
         ),
         "GA-022": "Hay {n} filas iguales a {date} · {concept}. ¿Cuál cambio?",
+        "GA-023": "Carpeta y libro de bancos:\n✓ {ok}{count_lines}{other_lines}{bank_lines}",
         "GA-024": "Marcado sin factura. La fila del libro de bancos dice:\n{concept}",
         "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
         "GA-028": "¿Con qué nombre corto lo guardo?",
@@ -39,6 +46,8 @@ EXPENSES = Catalog(
         "GA-034": "¿Cuál gasto?",
         "GA-035": "No hay gastos pendientes.",
         "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
+        "GA-037": "{lines}",
+        "GA-038": "No pude guardar la factura {doc} ahora. Vuelve a tocarla en un rato.",
     },
 )
 
@@ -63,11 +72,33 @@ TITLES = {
     "other_document": "Otro documento",
     "more": "Más",
     "sheet_row": "Fila {n}",
+    "see_pending": "Ver pendientes",
+    "none_of_these": "Ninguno",
+    "see_all": "Ver los {n}",
 }
 
 #: The parts the texts above are filled with, and the headings (R-K10).
 PIECES = {
     **TITLES,
+    "missing_line": "{number} · {vendor} · falta {documents}",
+    "and_more": "y {n} más",
+    # GA-023's lines (spec §4); each pair is singular and plural.
+    "ok_one": "1 gasto con su fila",
+    "ok_many": "{n} gastos con su fila",
+    "unpaid_one": "\n✗ 1 gasto sin pago registrado",
+    "unpaid_many": "\n✗ {n} gastos sin pago registrado",
+    "no_folder_one": "\n✗ 1 pago sin carpeta",
+    "no_folder_many": "\n✗ {n} pagos sin carpeta",
+    "invoices_one": "\n✗ 1 factura pendiente ({vendors})",
+    "invoices_many": "\n✗ {n} facturas pendientes ({vendors})",
+    "shared_number": "{nn}: dos nombres ({names})",
+    "pending_with_pdf": "{folder}: dice PENDIENTE y tiene PDF",
+    "overpaid": "{number}: pagado más que la factura",
+    # The lines of "Ver los {n}" and its heading.
+    "closing": "cierre de {month}",
+    "item_unpaid": "sin pago: {name}",
+    "item_no_folder": "pago sin carpeta: {concept}",
+    "item_invoice": "factura pendiente: {number} · {vendor}",
     "field_amount": "el monto",
     "field_date": "la fecha",
     "field_payee": "a quién se pagó",

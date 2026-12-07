@@ -55,7 +55,10 @@ from invoicebot.auth.google_oauth import (
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
+    DRIVE_SCOPE,
+    GMAIL_READ_SCOPE,
     IDENTITY_SCOPES,
+    SHEETS_SCOPE,
     build_token_provider,
     delivery_accounts,
     google_accounts,
@@ -95,15 +98,19 @@ from invoicebot.config.models import (
     StoreDirectory,
     enabled_chat_channels,
 )
+from invoicebot.erp_seams import SeamInputs, with_expenses
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.config import load_erp_config
+from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import db_person_menu, menu_extras
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
+from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
@@ -121,6 +128,7 @@ from invoicebot.store.db import create_pool
 from invoicebot.store.invoices import resume_pending_auth
 from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.port import SunatPort
 from invoicebot.text import normalize_email
 
 _SAMPLE = TypeAdapter(FetchInvoice)
@@ -524,14 +532,18 @@ def _auth_google(
     sign-in exits 1, writes no token and resumes nothing, so no invoice leaves
     ``PENDING_AUTH`` without a working token.
     """
+    erp_scopes = _erp_google_scopes(settings.config_path.parent)
     account: str = args.account
     catalog_load: bool = args.catalog_load
-    accounts = google_accounts(cfg)
+    accounts = google_accounts(cfg, erp_scopes)
     if catalog_load and cfg.google is not None:
         accounts = accounts | set(cfg.google.accounts)
     if account not in accounts:
         configured = ", ".join(sorted(accounts)) or "none"
         parser.error(f"account {account!r} is not configured; configured accounts: {configured}")
+    # Config validation pins a flow's account; one only the ERP names is checked here.
+    if account not in _google_settings(cfg).accounts:
+        parser.error(f"account {account!r} is missing from google.accounts")
     if settings.database_url is None:
         parser.error("DATABASE_URL must be set to resume waiting invoices")
     if settings.secrets_path is None or settings.age_identity_path is None:
@@ -539,15 +551,16 @@ def _auth_google(
     client_secret = google_secrets(SecretStore.load(settings.secrets_path, settings.age_identity_path)).get(
         GOOGLE_CLIENT_SECRET
     )
+    scopes = google_scopes_for(cfg, account, erp_scopes, catalog_load=catalog_load)
+    request = _SignIn(account, scopes)
     try:
-        scopes = google_scopes_for(cfg, account, catalog_load=catalog_load)
-        asyncio.run(_google_sign_in(settings, cfg, _SignIn(account, scopes), client_secret, show, transport))
+        asyncio.run(_google_sign_in(settings, cfg, request, client_secret, show, transport))
     except (ConsentError, TimeoutError, _SignInError, httpx.HTTPError) as error:
         sys.stderr.write(f"sign-in failed: {error}\n")
         return 1
     if catalog_load:
         sys.stdout.write(_CATALOG_LOAD_SIGNED_IN)
-    if DRIVE_FILE_SCOPE not in google_scopes_for(cfg, account):
+    if DRIVE_FILE_SCOPE not in request.scopes:
         sys.stdout.write("resumed 0 invoice(s)\n")
         return 0
     count = asyncio.run(_resume_pending_auth(settings.database_url, GOOGLE, account))
@@ -711,6 +724,28 @@ async def _telegram_commands(
         show(f"menu set: {name}")
 
 
+class _NoSignIn:
+    """A token source for the Menú listing, which builds the modules but never calls Google."""
+
+    def __init__(self, account: str) -> None:
+        self._account = account
+
+    async def token(self) -> str:
+        """Refuse: nothing here may reach Google."""
+        raise AuthRequired(self._account)
+
+
+async def _menu_registry(
+    settings: Settings, cfg: Config, port: SunatPort
+) -> tuple[Registry, ErpConfig] | None:
+    """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
+    config_dir = settings.config_path.parent
+    deps = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
+    async with httpx.AsyncClient() as http:
+        deps = with_expenses(deps, SeamInputs(cfg, config_dir, http, _NoSignIn, ()))
+        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
+
+
 async def _module_menu_extras(
     settings: Settings, cfg: Config
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
@@ -729,8 +764,7 @@ async def _module_menu_extras(
     await pool.open(wait=True)
     try:
         store = SecretStore.load(secrets_path, identity_path)
-        deps = ModuleDeps(build_port(cfg, store, pool), cfg.owner.ruc)
-        built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES, deps=deps)
+        built = await _menu_registry(settings, cfg, build_port(cfg, store, pool))
         if built is None:
             return {}, {}
         registry, _erp = built
@@ -933,6 +967,17 @@ class _SignIn:
 
     account: str
     scopes: list[str]
+
+
+def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
+    """Return what the enabled ERP modules need of each Google account (E-D049)."""
+    erp = load_erp_config(config_dir)
+    if "expenses" not in erp.enabled:
+        return {}
+    expenses = ExpenseSettings.from_erp(erp)
+    needs: dict[str, list[str]] = {expenses.account: [DRIVE_SCOPE, SHEETS_SCOPE]}
+    needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
+    return needs
 
 
 async def _google_sign_in(

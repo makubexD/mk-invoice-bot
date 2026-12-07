@@ -396,12 +396,7 @@ async def _fetch_and_store(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
     doc = key.doc_key()
     where = {"invoice_id": str(job.invoice_id), "job": str(job.id)}
     invoice_dir = setup.data_dir / TMP_DIRECTORY / str(job.invoice_id)
-    kept_dir = paid_dir(invoice_dir, doc)
-    files = await asyncio.to_thread(load_paid, kept_dir, _PDF_KINDS, where)
-    kept = bool(files)
-    if not kept:
-        # shortcut: no lock is held over the port call, so a PDF the owner sends mid-purchase still pays once.
-        files, kept = await _buy(setup.port, doc, kept_dir, where)
+    files, kept = await _paid_files(pool, setup, job.invoice_id, doc, where)
     pdf = next((file for file in files if file.kind == "pdf"), None)
     if pdf is None or not is_pdf(pdf.content) or len(pdf.content) > setup.max_bytes.pdf:
         await _give_up(pool, job.invoice_id)
@@ -439,6 +434,59 @@ async def _still_fetching(conn: AsyncConnection[Any], invoice_id: int) -> bool:
         return False
     entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)
     return not (isinstance(entry, dict) and entry.get("pdf_taken"))
+
+
+async def _paid_files(
+    pool: Pool, setup: KeyFetchSetup, invoice_id: int, doc: DocKey, where: dict[str, str]
+) -> tuple[tuple[DocFile, ...], bool]:
+    """Return the files of ``doc`` and whether this invoice keeps them, buying only when none was paid for.
+
+    The invoice's own kept PDF comes first, then one a cancelled or failed invoice of the same profile
+    paid for, which is copied into this invoice's folder (E-D055, E-D077).
+    """
+    tmp_root = setup.data_dir / TMP_DIRECTORY
+    kept_dir = paid_dir(tmp_root / str(invoice_id), doc)
+    files = await asyncio.to_thread(load_paid, kept_dir, _PDF_KINDS, where)
+    if files:
+        return files, True
+    async with pool.connection() as conn:
+        ended = await _ended_invoice_ids(conn, invoice_id)
+    folders = {other: paid_dir(tmp_root / str(other), doc) for other in ended}
+    source, files = await asyncio.to_thread(_first_pdf, folders, setup.max_bytes.pdf, where)
+    if files:
+        logger.info("fetch_key: reusing the PDF paid for by invoice %s", source, extra=where)
+        return files, await asyncio.to_thread(keep_paid, kept_dir, files, where)
+    # shortcut: no lock is held over the port call, so a PDF the owner sends mid-purchase still pays once,
+    # and a key retyped while a cancelled invoice's purchase is still running pays again.
+    return await _buy(setup.port, doc, kept_dir, where)
+
+
+async def _ended_invoice_ids(conn: AsyncConnection[Any], invoice_id: int) -> list[int]:
+    """Return the cancelled and failed invoices of ``invoice_id``'s profile, newest first.
+
+    These are the states that free a key to be typed again.
+    """
+    cur = await conn.execute(
+        """
+        SELECT other.id FROM invoices AS other
+        JOIN invoices AS mine ON mine.profile_id = other.profile_id
+        WHERE mine.id = %s AND other.id <> mine.id AND other.state = ANY(%s)
+        ORDER BY other.id DESC
+        """,
+        (invoice_id, [CANCELLED, FAILED]),
+    )
+    return [int(row[0]) for row in await cur.fetchall()]
+
+
+def _first_pdf(
+    folders: dict[int, Path], max_bytes: int, where: dict[str, str]
+) -> tuple[int | None, tuple[DocFile, ...]]:
+    """Return the first usable PDF kept in ``folders`` and the invoice that holds it, or nothing."""
+    for invoice_id, folder in folders.items():
+        for file in load_paid(folder, _PDF_KINDS, where):
+            if is_pdf(file.content) and len(file.content) <= max_bytes:
+                return invoice_id, (file,)
+    return None, ()
 
 
 async def _buy(

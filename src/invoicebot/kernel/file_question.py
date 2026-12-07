@@ -68,10 +68,11 @@ def _buttons(*, has_record: bool, is_db: bool) -> tuple[Button, ...]:
 
 
 def sent_elsewhere(focus: Focus | None, files: FileSteps) -> bool:
-    """Say whether the pending file was sent at another record than the focus's (R-G26)."""
+    """Say whether the pending file was sent at another record than the focus's, or at none (R-G26)."""
     if focus is None or K_FILE not in focus.state:
         return False
-    return bool(focus.state[K_FILE]["record"] != files.record(focus))
+    record = focus.state[K_FILE].get("record")  # a file kept by "Es una factura" alone has none
+    return record is None or record != files.record(focus)
 
 
 async def take_pending(ctx: KernelContext) -> InboundMessage | None:

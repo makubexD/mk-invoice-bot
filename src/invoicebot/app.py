@@ -10,7 +10,7 @@ import hmac
 import logging
 import os
 import signal
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping, Sequence
+from collections.abc import AsyncIterator, Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager, asynccontextmanager
 from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
@@ -58,6 +58,7 @@ from invoicebot.config.models import (
     SunatSolSite,
     smtp_send_accounts,
 )
+from invoicebot.erp_seams import LateSeams, SeamInputs, expenses_settings, with_expenses
 from invoicebot.extract.fields import Reading, reading_from_json
 from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
@@ -70,6 +71,7 @@ from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hos
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
+from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
@@ -372,12 +374,29 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             partial(queue_perunio_notice, profiles=cfg.profiles), cfg.sunat.perunio_low_credits
         )
         sunat_port = build_port(cfg, store, pool, notices)
+        prefixes = helper_prefixes(
+            settings.helper_sandbox,
+            hidden_dirs(
+                [
+                    settings.config_path,
+                    settings.secrets_path,
+                    settings.age_identity_path,
+                    passfile_path(settings.database_url),
+                ]
+            ),
+            settings.helper_tmp_mb,
+            settings.data_dir,
+        )
+        late = LateSeams()
         erp = await erp_wiring(
             pool,
             settings.config_path.parent,
             cfg,
             AVAILABLE_MODULES,
-            deps=ModuleDeps(sunat_port, cfg.owner.ruc),
+            deps=with_expenses(
+                ModuleDeps(sunat_port, cfg.owner.ruc, media=late.media, data_dir=settings.data_dir),
+                SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
+            ),
         )
         intake_deps = _intake_deps(pool, cfg, reset, None if erp is None else erp.front_door)
         wirings, channel_problem = _build_channels(
@@ -397,29 +416,15 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             logger.error("sunat validation disabled: missing %s", sorted(sunat_secrets.missing))
             yield
             return
-        prefixes = helper_prefixes(
-            settings.helper_sandbox,
-            hidden_dirs(
-                [
-                    settings.config_path,
-                    settings.secrets_path,
-                    settings.age_identity_path,
-                    passfile_path(settings.database_url),
-                ]
-            ),
-            settings.helper_tmp_mb,
-            settings.data_dir,
-        )
         # Fail fast: a host without the namespaces rolls back instead of running bare helpers (D147).
         await check_sandbox(prefixes, SANDBOX_CHECK_TIMEOUT_S)
         # Mounted only once every fail-closed check passed: a stored message needs workers.
-        for wiring in wirings:
-            if wiring.router is not None:
-                app.include_router(wiring.router)
+        _mount_routers(app, wirings)
         # One token source per Google account for the whole process: two instances on the
         # same token file would race on a refresh (D135).
-        google_tokens = _google_tokens(settings, cfg, http, store)
+        google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings))
         sources = _media_sources(wirings)
+        late.fill(ChannelMedia(sources, settings.data_dir / "erp" / "media", cfg.limits.media), google_tokens)
         handlers = {
             **_media_handlers(cfg, sources, settings, pool),
             **_portal_handlers(pool, probe_http, _probe_deps(pool, cfg, settings, prefixes)),
@@ -500,10 +505,10 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                 selfcheck_forever, pool, cfg.profiles, cfg.ops.self_alerts, settings.data_dir, disk_used_pct
             ),
         }
-        if deliver is not None and deliver.laptop is not None:
-            background["laptop"] = deliver.laptop
+        background |= _optional_tasks(deliver, erp)
         async with (
             _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
+            _erp_settled(erp),
             _drained(reset),
             _reload_ready(app, settings, pool, cfg),
             _background(background),
@@ -511,11 +516,37 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             yield
 
 
+def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
+    for wiring in wirings:
+        if wiring.router is not None:
+            app.include_router(wiring.router)
+
+
+def _optional_tasks(deliver: DeliverHandlers | None, erp: ErpWiring | None) -> dict[str, TaskFactory]:
+    """Return the background loops only some setups have: the laptop sink's and the modules' own."""
+    tasks: dict[str, TaskFactory] = {}
+    if deliver is not None and deliver.laptop is not None:
+        tasks["laptop"] = deliver.laptop
+    for number, loop in enumerate(() if erp is None else erp.periodic):
+        tasks[f"erp-periodic-{number}"] = loop
+    return tasks
+
+
 def _key_fetch_handler(pool: Pool, cfg: Config, port: SunatPort, data_dir: Path) -> Handler:
     """Return the ``fetch_key`` handler with the config's PDF cap and retry policy (R-S11, R-S12)."""
     retry = KeyRetry(cfg.sunat.key_retry_minutes, cfg.sunat.key_retry_until)
     setup = KeyFetchSetup(port, data_dir, cfg.limits.media.max_bytes, retry, cfg.owner.timezone)
     return make_fetch_key_handler(pool, setup)
+
+
+@asynccontextmanager
+async def _erp_settled(erp: ErpWiring | None) -> AsyncIterator[None]:
+    """Let the work the modules started after a commit finish before the pool closes."""
+    try:
+        yield
+    finally:
+        if erp is not None:
+            await erp.front_door.settle()
 
 
 @asynccontextmanager
@@ -914,8 +945,11 @@ def _google_tokens(
     cfg: Config,
     http: httpx.AsyncClient,
     store: SecretStore,
+    erp_accounts: Iterable[str] = (),
 ) -> dict[str, GoogleTokens]:
     """Build one token provider per Google account, or none when Google is off (R-6.5, D128).
+
+    ``erp_accounts`` are those an ERP module names beside the flows' own.
 
     Every account shares the one client secret and the one age identity. With ``google``
     config set, a missing ``google_client_secret`` or ``AGE_IDENTITY_PATH`` is a
@@ -944,8 +978,13 @@ def _google_tokens(
             identity,
             google.timeout_s,
         )
-        for account in google_accounts(cfg)
+        for account in google_accounts(cfg) | set(erp_accounts)
     }
+
+
+def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
+    expenses = expenses_settings(settings.config_path.parent)
+    return () if expenses is None else (expenses.account, expenses.mailbox_account)
 
 
 def _google_deliver_handler(

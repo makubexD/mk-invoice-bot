@@ -106,7 +106,7 @@ async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G
     proof: bytes | None = None,
     now: datetime,
 ) -> tuple[Expense, StagedFile | None]:
-    """Open an expense with its payment; return it and the proof to stage after commit (R-G8, R-G9)."""
+    """Open an expense with its payment; return it and the proof to stage before the commit (R-G8, R-G9)."""
     rights.require(areas, "create", person=person)
     _check_proof(payment, proof)
     year, month = names.month_of(opened_at, env.tz)
@@ -138,9 +138,17 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
-    """Name a non-invoice file after its place among the expense's filed documents of that kind."""
-    filed = [d for d in await expenses.documents(conn, expense_id) if d.kind == kind and not d.expected]
-    return drive.file_name_for(kind, ext=ext, n=len(filed) + 1, label=label)
+    """Name a non-invoice file after its place among its kind, never as a recorded one (R-G10).
+
+    A name already on Drive is taken for an earlier attempt's file and not uploaded again.
+    """
+    await expenses.lock_for_naming(conn, expense_id)
+    documents = await expenses.documents(conn, expense_id)
+    used = {d.file_name for d in documents}
+    place = 1 if kind == "other" else 1 + sum(d.kind == kind and not d.expected for d in documents)
+    while (name := drive.file_name_for(kind, ext=ext, n=place, label=label)) in used:
+        place += 1
+    return name
 
 
 def _invoice_fields(
@@ -183,7 +191,11 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     invoice: tuple[str, str, Decimal | None, str | None] | None,
     now: datetime,
 ) -> Document:
-    """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14)."""
+    """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14).
+
+    It may create the expense's folder, so the caller holds ``env.lock`` around the call, taken before
+    its transaction locks or updates the expense row.
+    """
     _check_ext(ext)
     if kind not in _DOCUMENT_KINDS:
         raise ValueError(f"unknown document kind {kind!r}")

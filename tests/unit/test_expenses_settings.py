@@ -2,15 +2,27 @@
 
 from __future__ import annotations
 
+import importlib.util
+from datetime import time
+from pathlib import Path
+from types import ModuleType
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for
 
-SECTION: dict[str, Any] = {"facturas_folder_id": "f", "book": {"spreadsheet_id": "s", "tab": "2026"}}
+SECTION: dict[str, Any] = {
+    "facturas_folder_id": "f",
+    "book": {"spreadsheet_id": "s", "tab": "2026"},
+    "account": "g",
+    "mailbox_account": "m",
+    "accountants_copy": {"spreadsheet_id": "c", "tab": "2026"},
+}
+ROOT = Path(__file__).resolve().parents[2]
 
 
 def _erp(modules: dict[str, dict[str, Any]]) -> ErpConfig:
@@ -29,12 +41,14 @@ def _account(code: str, currency: str = "PEN", *, active: bool = True) -> dict[s
 
 
 def test_a_minimal_section_parses_with_the_first_row_at_seven() -> None:
-    """R-G27: only the folder and the book are required; ``first_row`` defaults to 7."""
+    """R-G27: the ids and accounts are required; the rows, times and days have defaults."""
     settings = ExpenseSettings.from_erp(_erp({"expenses": SECTION}))
 
     assert settings.facturas_folder_id == "f"
     assert settings.book.first_row == 7
     assert settings.accounts == ()
+    assert settings.daily_at == time(8, 0)
+    assert (settings.month_check_day, settings.copy_delay_minutes) == (3, 5)
 
 
 @pytest.mark.parametrize(
@@ -42,9 +56,13 @@ def test_a_minimal_section_parses_with_the_first_row_at_seven() -> None:
     [
         {"book": SECTION["book"]},
         {**SECTION, "book": {**SECTION["book"], "first_row": 6}},
-        {**SECTION, "month_check_day": 5},
+        {**SECTION, "month_check_day": 0},
+        {**SECTION, "month_check_day": 29},
+        {**SECTION, "copy_delay_minutes": 0},
+        {key: value for key, value in SECTION.items() if key != "account"},
+        {**SECTION, "month_check_week": 1},
     ],
-    ids=["no folder", "first_row 6", "unknown key"],
+    ids=["no folder", "first_row 6", "day 0", "day 29", "delay 0", "no account", "unknown key"],
 )
 def test_a_bad_section_is_refused(section: dict[str, Any]) -> None:
     """R-G27: a missing key, a first row above 7 and an unknown key are all errors."""
@@ -104,3 +122,41 @@ def test_account_for(accounts: tuple[tuple[str, bool], ...], currency: str, expe
     ]
     found = account_for(known, currency)
     assert (found.code if found else None) == expected
+
+
+def _check_script() -> ModuleType:
+    spec = importlib.util.spec_from_file_location(
+        "check_erp_config", ROOT / "scripts" / "check_erp_config.py"
+    )
+    assert spec is not None
+    assert spec.loader is not None
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
+
+
+def test_a_copy_that_is_the_book_is_refused() -> None:
+    """R-G27: the accountants' copy may not write over the book."""
+    section = {**SECTION, "accountants_copy": SECTION["book"]}
+
+    with pytest.raises(ValueError, match="must not be the book's own"):
+        ExpenseSettings.from_erp(_erp({"expenses": section}))
+
+
+def test_the_check_script_refuses_a_bad_section(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> None:
+    """R-G27: the section is checked when present, even with the module not enabled."""
+    path = tmp_path / "erp.yaml"
+    bad = {**SECTION, "month_check_day": 29}
+    path.write_text(yaml.safe_dump({"enabled": ["admin"], "modules": {"expenses": bad}}), encoding="utf-8")
+
+    assert _check_script().main([str(path)]) == 1
+    assert capsys.readouterr().out.startswith("modules.expenses:")
+
+
+def test_the_examples_commented_block_is_valid() -> None:
+    """R-G27: uncommented, ``config/erp.example.yaml``'s expenses block validates."""
+    lines = (ROOT / "config" / "erp.example.yaml").read_text(encoding="utf-8").splitlines()
+    block = lines[lines.index("  # expenses:") :]
+    section = yaml.safe_load("\n".join(line.replace("# ", "", 1) for line in block))
+
+    ExpenseSettings.from_erp(_erp(section))

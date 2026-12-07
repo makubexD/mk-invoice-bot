@@ -25,6 +25,7 @@ from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     BUSINESS_AREAS,
+    PARKED_STEP,
     PRESS_ATTACH,
     PRESS_CAPTURE,
     PRESS_PREFIX,
@@ -84,7 +85,7 @@ def _file_decision(
     registry: Registry, focus: Focus | None, received_at: datetime, timeout: timedelta
 ) -> Decision:
     """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26)."""
-    if focus is None or received_at - focus.last_activity_at > timeout:
+    if focus is None or focus.step == PARKED_STEP or received_at - focus.last_activity_at > timeout:
         return Pass()
     module = next((m for m in registry.modules if m.name == focus.module), None)
     if module is None or module.files is None:
@@ -110,7 +111,7 @@ def _button_decision(
 
 
 def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeout: timedelta) -> Decision:
-    if msg.received_at - focus.last_activity_at > timeout:
+    if focus.step == PARKED_STEP or msg.received_at - focus.last_activity_at > timeout:
         return Pass()
     stale = focus.module not in {module.name for module in registry.modules}
     if stale:
@@ -321,9 +322,10 @@ class FrontDoor:
         press = msg.button_id
         if press == PRESS_CAPTURE and ctx.services.db_senders.is_db(ctx.person):
             return  # a database person is never offered "Es una factura"
-        elsewhere = press == PRESS_ATTACH and file_question.sent_elsewhere(ctx.focus, files)
+        if press == PRESS_ATTACH and file_question.sent_elsewhere(ctx.focus, files):
+            return  # never attach to a record the file was not sent at; the file still waits
         pending = await file_question.take_pending(ctx)
-        if pending is None or elsewhere:  # never attach to a record the file was not sent at
+        if pending is None:
             return
         if press == PRESS_ATTACH and ctx.focus is not None:
             await ctx.set_focus(files.attach_step, ctx.focus.state)
