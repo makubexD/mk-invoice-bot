@@ -94,6 +94,20 @@ nothing moved to a thread.
 
 Filled by Step 20: counts, run times and skipped-file reasons by kind only.
 
+Run on the real Drive and mailbox with a local throwaway database and the fake SUNAT port (empty), so no supplier is
+verified. Sources: `Facturas` (invoice XML), `Exportaciones` (sheets, description column) and the mailbox query
+`has:attachment {filename:xml filename:zip}`.
+
+| Run     | Time  | Read | Skipped | Ignored | Rows | New suppliers | New products | New prices | New doubts |
+| ------- | ----- | ---- | ------- | ------- | ---- | ------------- | ------------ | ---------- | ---------- |
+| Dry run | 347 s | 75   | 841     | 62      | 130  | 10            | 76           | 57         | 60         |
+| Load    | 313 s | 75   | 841     | 62      | 130  | 10            | 76           | 57         | 60         |
+| Again   | 315 s | 75   | 841     | 62      | 130  | 0             | 0            | 0          | 0          |
+
+- Every skipped file has one reason kind: `formato no leído`.
+- Yield by source: 56 prices from the mailbox and 1 from the Drive; 25 of the 76 names have no supplier (sheets).
+- Not covered: the real SUNAT port, a run inside the app container, and the CA-030 message in a chat.
+
 ## Step 1: Drive-sources spike `[inline: real data]`
 
 Files: `docs/plan-erp-catalog-load.md` (§ Spike findings). Nothing else is committed.
