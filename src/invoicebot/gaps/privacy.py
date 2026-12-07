@@ -2,7 +2,7 @@
 
 import re
 
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.ruc import is_valid_ruc
 
 #: Stands for a person wherever a gap issue would name one (D233, D235).
 PERSON_MARKER = "persona"

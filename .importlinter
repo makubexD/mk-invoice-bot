@@ -55,6 +55,7 @@ source_modules =
     invoicebot.rules
     invoicebot.config
     invoicebot.net
+    invoicebot.ruc
 forbidden_modules =
     invoicebot.api
     invoicebot.events

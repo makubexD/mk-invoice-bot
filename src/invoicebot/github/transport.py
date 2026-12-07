@@ -123,7 +123,8 @@ async def _transport(client: _Client, row: OutboxRow) -> str | None:
         fingerprint = _payload_text(row.payload, "fingerprint")
         fields = _issue_fields(row.payload.get("fields"))
         token = await _access_token(client)
-        return await _create_issue(client, token, fingerprint, fields, row.payload.get("ref"))
+        ref = row.payload.get("ref")
+        return await _create_issue(client, token, fingerprint, fields, ref if isinstance(ref, str) else None)
     if op == "close_issue":
         number = _configured_issue_number(client, _payload_text(row.payload, "issue_url"))
         token = await _access_token(client)
@@ -233,7 +234,7 @@ async def _find_issue(client: _Client, token: str, marker: str) -> str | None:
 
 
 async def _create_issue(
-    client: _Client, token: str, fingerprint: str, fields: IssueFields, ref: object
+    client: _Client, token: str, fingerprint: str, fields: IssueFields, ref: str | None
 ) -> str:
     """Reuse or create the issue for ``fingerprint`` and report it to the caller (R-11.5).
 
@@ -242,7 +243,7 @@ async def _create_issue(
     queued without one searches nothing.
     """
     person = has_person_ruc(fingerprint)
-    row_marker = ref_marker(ref) if person and isinstance(ref, str) else None
+    row_marker = ref_marker(ref) if person and ref is not None else None
     marker = row_marker if person else issue_marker(fingerprint)
     existing = None if marker is None else await _find_issue(client, token, marker)
     if existing is not None:

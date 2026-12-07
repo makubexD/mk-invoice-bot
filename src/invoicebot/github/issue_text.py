@@ -77,7 +77,7 @@ def issue_marker(fingerprint: str) -> str:
 def ref_marker(ref: str) -> str:
     """Return the hidden marker of one ``create_issue`` row, for an issue no fingerprint names (D236).
 
-    ``ref`` is random, so it is not passed through the person-RUC redaction, which could alter it.
+    ``ref`` is random and has no digits, so it needs no person-RUC redaction.
     """
     return f"<!-- gap-ref:{_marker(ref)} -->"
 

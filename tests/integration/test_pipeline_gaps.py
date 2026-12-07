@@ -698,4 +698,4 @@ async def test_a_queued_issue_row_carries_its_own_ref(
         await raise_gap(conn, _context(github_enabled=True), _portal_sighting())
         payload = await _create_issue_payload(conn)
 
-    assert re.fullmatch(r"[0-9a-f]{32}", payload["ref"])
+    assert re.fullmatch(r"[a-p]{32}", payload["ref"])

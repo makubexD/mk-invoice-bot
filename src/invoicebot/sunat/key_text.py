@@ -6,7 +6,7 @@ import re
 from dataclasses import dataclass
 
 from invoicebot.extract.fields import RUC_LENGTH
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.ruc import is_valid_ruc
 from invoicebot.sunat.port import DocKey
 
 _SEPARATOR = r"[\s-]+"

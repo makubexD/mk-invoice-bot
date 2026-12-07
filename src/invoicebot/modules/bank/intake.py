@@ -62,6 +62,7 @@ class _Drive:
     folders: Folders
     uploading: bool = False
     save_row: Callable[[store.Conn], Awaitable[object]] | None = None
+    row_kept: bool = False
 
 
 async def take_statement(
@@ -195,31 +196,37 @@ async def _record_or_keep_row(
     try:
         await _record(task, msg, found, unlocked, settings, drive)
     except Exception:  # whatever failed, the file stays in Drive; the error goes on to K-001
+        # shortcut: the row alone: no audit entry, and the bank's focus stays open until the next
+        # statement or the person leaves it, because the answer is what failed.
         if drive.save_row is not None:
-            await _keep_row(task, found, drive.save_row)
+            drive.row_kept = await _keep_row(task, found, drive.save_row)
         raise
 
 
 async def _keep_row(
     task: TaskContext, found: statement.Matched, save_row: Callable[[store.Conn], Awaitable[object]]
-) -> None:
-    """Save the row in a transaction of its own; a month that has one keeps it."""
+) -> bool:
+    """Save the row in a transaction of its own; a month that has one keeps it. Say whether it is in."""
     try:
         async with task.transaction() as conn:
             await store.lock_month(conn, found.account.code, found.year, found.month)
             await save_row(conn)
     except Exception as exc:  # the first failure is the one to raise
         _log_no_row(found, exc)
+        return False
+    logger.warning("statement row saved after its filing failed", extra=_which(found))
+    return True
+
+
+def _which(found: statement.Matched) -> dict[str, str]:
+    """What a log line may say of a statement: its account and month."""
+    return {"account": found.account.code, "period": f"{found.year}-{found.month:02d}"}
 
 
 def _log_no_row(found: statement.Matched, error: BaseException) -> None:
     logger.error(
         "statement may be in Drive with no row; send it again",
-        extra={
-            "account": found.account.code,
-            "period": f"{found.year}-{found.month:02d}",
-            "error_type": type(error).__name__,
-        },
+        extra=_which(found) | {"error_type": type(error).__name__},
     )
 
 
@@ -239,10 +246,10 @@ async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: s
         finally:
             running.cancel()  # no effect once it is done
             [outcome] = await asyncio.gather(running, return_exceptions=True)
-            if drive.uploading and isinstance(outcome, BaseException):
+            if drive.uploading and isinstance(outcome, BaseException) and not drive.row_kept:
                 _log_no_row(found, outcome)
             elif drive.uploading:
-                logger.info("statement saved in the shutdown's extra time")
+                logger.info("statement saved in the shutdown's extra time", extra=_which(found))
         raise
 
 

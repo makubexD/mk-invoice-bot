@@ -529,6 +529,7 @@ async def test_a_failure_answering_keeps_the_uploaded_statements_row(
     assert [reply.rule_id for reply in replies] == ["K-001"]
     assert len(bank.uploads()) == 1
     assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
+    assert [reply.rule_id for reply in await bank.send(_pen())] == ["BA-008"]
 
 
 async def test_a_row_that_fails_to_save_once_is_saved_again(
@@ -566,7 +567,34 @@ async def test_a_row_that_never_saves_is_named_in_the_log(
 
     assert [reply.rule_id for reply in replies] == ["K-001"]
     assert await bank.rows() == {}
-    assert "statement may be in Drive with no row; send it again" in caplog.messages
+    [record] = [r for r in caplog.records if r.name == intake.__name__]
+    assert record.message == "statement may be in Drive with no row; send it again"
+    assert (record.__dict__["account"], record.__dict__["period"]) == ("BA-PEN", "2026-11")
+
+
+async def test_a_row_kept_during_a_shutdown_is_not_reported_missing(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D123, E-D181: a filing that fails in its extra time but keeps the row claims no loss."""
+
+    async def broken(*args: object) -> None:
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(intake, "_confirm", broken)
+    caplog.set_level(logging.INFO, logger=intake.__name__)
+    upload = _HeldUpload(bank, monkeypatch)
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+
+    stopping = asyncio.create_task(_shut_down(bank))
+    await asyncio.sleep(0.2)  # the cancel has reached the job
+    upload.release.set()
+    await stopping
+
+    assert list(await bank.rows()) == ["BA-PEN"]
+    assert "statement saved in the shutdown's extra time" in caplog.messages
+    assert "statement may be in Drive with no row; send it again" not in caplog.messages
 
 
 class _HeldUpload:

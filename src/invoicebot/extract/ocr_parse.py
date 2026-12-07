@@ -35,7 +35,8 @@ from invoicebot.extract.qr_payload import (
     parse_amount,
     parse_date,
 )
-from invoicebot.extract.validate import check_serie, is_valid_ruc
+from invoicebot.extract.validate import check_serie
+from invoicebot.ruc import is_valid_ruc
 from invoicebot.sunat_origins import looks_like_sunat_host
 
 WORD_SEPARATOR = " "
