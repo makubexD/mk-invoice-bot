@@ -279,9 +279,16 @@ def test_person_ruc_is_hidden_from_the_hint_comment() -> None:
     assert comment == "```\nhttps://portal.example.pe/persona\n```"
 
 
-@pytest.mark.parametrize("digits", ["20100000001", "910000000001", "100000000012"])
+def test_a_person_ruc_followed_by_digits_is_hidden() -> None:
+    """R-11.12, D235: a type code run together with the RUC does not keep it visible."""
+    comment = render_hint_comment("https://portal.example.pe/1000000000101")
+
+    assert comment == "```\nhttps://portal.example.pe/persona01\n```"
+
+
+@pytest.mark.parametrize("digits", ["20100000001", "2010000000101"])
 def test_other_digit_runs_are_kept(digits: str) -> None:
-    """R-11.12, D235: a company's RUC and a longer number are not a person's RUC."""
+    """R-11.12, D235: a company's RUC, alone or followed by a type code, is kept."""
     comment = render_hint_comment(f"https://portal.example.pe/{digits}")
 
     assert comment == f"```\nhttps://portal.example.pe/{digits}\n```"

@@ -5,9 +5,10 @@ import re
 #: Stands for a person wherever a gap issue would name one (D233, D235).
 PERSON_MARKER = "persona"
 
-#: A natural person's RUC: ``10``, the DNI and a check digit, and no digit on either side (D235).
-# shortcut: a RUC split by separators or joined to other digits is not matched; no source writes one so.
-_PERSON_RUC = re.compile(r"(?<![0-9])10[0-9]{9}(?![0-9])")
+#: A natural person's RUC: ``10``, the DNI and a check digit, with no digit before it (D235).
+# shortcut: a RUC split by separators or preceded by digits is not matched, though a taught URL could
+# carry one; matching those would also hide parts of company RUCs and other numbers.
+_PERSON_RUC = re.compile(r"(?<![0-9])10[0-9]{9}")
 
 
 def hide_person_rucs(text: str) -> str:
