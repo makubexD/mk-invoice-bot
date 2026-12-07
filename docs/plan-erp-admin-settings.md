@@ -10,7 +10,7 @@ Rules for every step: never use `mk-exec`. ERP code never edits `pipeline/` or `
 ## Step 1: the `k_texts` table and its store `[inline: owner rule, no worker]`
 
 Files: `migrations/versions/<next>_texts.py`, `src/invoicebot/kernel/text_store.py`,
-`tests/integration/test_kernel_text_store.py`, `tests/integration/test_schema.py`.
+`tests/integration/test_kernel_text_store.py`, `tests/integration/test_schema.py`, `tests/integration/conftest.py`.
 
 - The revision number is one after the head when this step runs (`uv run alembic heads`). Table as in spec §3,
   expand-only, plain SQL.
@@ -18,6 +18,8 @@ Files: `migrations/versions/<next>_texts.py`, `src/invoicebot/kernel/text_store.
   `save_text(conn, StoredText)` (upsert; the caller passes the message time as `changed_at`) and `delete_text(conn, text_id) -> bool`. None commits.
 - Cases: save then read gives the row; a second save of the same id replaces it; delete returns True then False;
   an empty table reads as empty. Add `k_texts` to the schema list.
+- The test database lives for the whole session, so `conftest.py` gets a fixture that empties `k_texts` after a
+  test; every test of this plan that writes a stored text uses it.
 
 Test: `uv run pytest -q tests/integration/test_kernel_text_store.py tests/integration/test_schema.py tests/unit/test_migrations_single_head.py`
 
@@ -26,15 +28,16 @@ Test: `uv run pytest -q tests/integration/test_kernel_text_store.py tests/integr
 Files: `src/invoicebot/kernel/text_check.py`, `tests/unit/test_text_check.py`.
 
 - `TextKind(max_chars: int, one_line: bool)` (frozen) with `MESSAGE = TextKind(600, False)` and `LABEL = TextKind(20, True)`.
-  `check_edit(default: str, new: str, kind: TextKind) -> Problem | None`, pure. `Problem` is a frozen dataclass with
-  `kind` (`empty`, `unknown`, `missing`, `repeat`, `braces`, `length`, `lines`), `names: tuple[str, ...]`, `limit: int`, `length: int`.
+  `check_edit(default: str, new: str, kind: TextKind, taken: Collection[str] = ()) -> Problem | None`, pure;
+  `taken` holds the other labels of the catalog (R-A6). `Problem` is a frozen dataclass with
+  `kind` (`empty`, `unknown`, `missing`, `repeat`, `braces`, `length`, `lines`, `taken`), `names: tuple[str, ...]`, `limit: int`, `length: int`.
   `fields(text) -> frozenset[str]` uses `string.Formatter().parse`.
 - The caller passes `new` already trimmed.
 - Cases, with default `Hola {name}: {link}`: same fields in another order → None; `{nombre}` for `{name}` → unknown
   `nombre`; `{link}` left out → missing `link`; unknown wins when both apply; `Hola {name`, `Hola name}`,
   `{name!r}`, `{name:>9}`, `{name.upper}`, `{name[0]}`, `{}`, `{0}`, `{{name}}` (each with `{link}`) → braces;
   empty → empty; 600 chars → None and 601 → length; label of 20 → None, 21 → length, with a line break → lines;
-  a field used more often than in the default → repeat; as often as in a default that repeats it → None.
+  a field used more often than in the default → repeat; as often as in a default that repeats it → None; a label equal to one in `taken`, ignoring case → taken.
 
 Test: `uv run pytest -q tests/unit/test_text_check.py`
 
@@ -44,7 +47,7 @@ Files: `src/invoicebot/kernel/texts.py`, `tests/unit/test_kernel_texts.py`.
 
 - `Catalog` gains `kinds: Mapping[str, TextKind]` (only ids that are not `MESSAGE`) and
   `samples: Mapping[str, tuple[str, str]]` (meaning and example, keyed `name`, or `<id>.name` where one text uses the
-  name for something else), both defaulting to empty.
+  name for something else), both defaulting to empty, and `title: str`, the area name of R-A10 (set in steps 8 and 9, defaulting to empty).
 - `LiveTexts(Mapping[str, str])`, built from the catalogs (through `merge`): `[id]` returns the stored body when in
   use, else the default. Methods: `default(id)`, `change_of(id) -> StoredText | None`, `changed() -> list[str]`,
   `load(rows)` (keeps only rows whose id exists and whose body passes `check_edit`; logs one line with the others' ids, never
@@ -59,7 +62,7 @@ Test: `uv run pytest -q tests/unit/test_kernel_texts.py`
 
 Files: `src/invoicebot/kernel/wiring.py`, `src/invoicebot/kernel/registry.py`, `src/invoicebot/kernel/context.py`,
 `src/invoicebot/kernel/daily.py`, `src/invoicebot/kernel/after.py`, `src/invoicebot/kernel/front_door.py`,
-`tests/integration/test_kernel_wiring.py`.
+`tests/integration/test_kernel_wiring.py`, `tests/integration/test_kernel_front_door_run.py`.
 
 - `Registry.texts` is a `cached_property` returning the one `LiveTexts` of its catalogs (a duplicate id still raises
   there, caught by `erp_wiring` as today). `erp_wiring` loads `stored_texts` into it in its startup connection and
@@ -68,7 +71,9 @@ Files: `src/invoicebot/kernel/wiring.py`, `src/invoicebot/kernel/registry.py`, `
   annotations (`context_for`, `FrontDoor`, `AfterCommit`, the task builders) follow, and the stale docstring in
   `front_door.py` about `merge` is fixed.
 - `ModuleContext.text_changed(text_id, row: StoredText | None)` records a change; `FrontDoor` applies it to
-  `ctx.texts` right after the commit and drops it when the transaction fails, like `person_added` (E-D167).
+  `ctx.texts` right after the commit and drops it when the transaction fails, like `person_added` (E-D167). A handler failure only rolls back to a savepoint and still commits `K-001`, so
+  `_undo_after_commit_work` clears the recorded changes with `added_people`. The context built by
+  `TaskContext.message_context` ignores `text_changed`, and its docstring says so.
 - Cases: a row stored before `erp_wiring` is used by the first reply; the front door and the daily context read the
   same object; an invalid stored row leaves the default, stays in the table, and the wiring still starts; a recorded
   change is visible to the next message with no `settle()`; a handler that raises leaves the mapping unchanged.
@@ -100,7 +105,6 @@ Files: `src/invoicebot/modules/expenses/month_message.py`, `src/invoicebot/modul
 - `report_message(report, stored)` takes the stored rows, applies only the CA-030 one through a `LiveTexts` of the
   catalog module's texts (so other ids are not logged as unknown), and `_queue_report` passes `stored_texts` read in
   its transaction (E-D167).
-- Check that the price history room (`screens_prices.py`) is measured on `ctx.texts`; fix it here if it is not.
 - Cases: a stored GA-023 200 characters longer is sent and the message stays at most 1,024; a stored CA-030 is the
   report the command queues; with no stored row both are unchanged.
 
@@ -126,7 +130,7 @@ Files: `src/invoicebot/kernel/texts_es.py`, `src/invoicebot/modules/admin/texts_
 `src/invoicebot/modules/bank/texts_es.py`, `src/invoicebot/modules/expenses/texts_es.py`,
 `tests/unit/test_text_samples.py`.
 
-- Each catalog gets `samples`: for every placeholder, a short Spanish meaning and a made-up example, with an
+- Each catalog gets its `title` (General, Admin, Estados de cuenta, Gastos) and `samples`: for every placeholder, a short Spanish meaning and a made-up example, with an
   `<id>.name` entry wherever one text uses the name differently (a file, a supplier, a product). No real names,
   numbers or companies.
 - The test is parametrized over these four catalogs: every field of every entry has a sample, and the entry formats
@@ -138,7 +142,7 @@ Test: `uv run pytest -q tests/unit/test_text_samples.py`
 
 Files: `src/invoicebot/modules/catalog/texts_es.py`, `tests/unit/test_text_samples.py`.
 
-- Same as step 8 for `CA-`; add it to the parametrized list.
+- Same as step 8 for `CA-` (title Catálogo); add it to the parametrized list.
 
 Test: `uv run pytest -q tests/unit/test_text_samples.py tests/unit/test_catalog_texts.py`
 
@@ -146,7 +150,7 @@ Test: `uv run pytest -q tests/unit/test_text_samples.py tests/unit/test_catalog_
 
 Files: `src/invoicebot/modules/admin/texts_es.py`, `tests/unit/test_kernel_texts.py`.
 
-- Add every A1 row of admin spec §4 (not the A4 table) and `AD-104` of `specs/erp/mvp2b/spec.md` §5 to `ADMIN_CATALOG`,
+- Add every A1 row of admin spec §4 (not the A4 ids `AD-036` to `AD-038`, `AD-060`, `AD-103`) and `AD-104` of `specs/erp/mvp2b/spec.md` §5 to `ADMIN_CATALOG`,
   word for word, with AD-104 to AD-114 (there is no AD-108) marked `LABEL` in `kinds` and samples for the new
   placeholders. AD-104 is the "Volver" of every Mensajes screen.
 - The AD parity test is per id: every `AD-` id the code holds has exactly one row among all `specs/erp/*/spec.md`,
@@ -205,7 +209,8 @@ Test: `uv run pytest -q tests/integration/test_erp_admin_messages.py tests/integ
 
 Files: `src/invoicebot/modules/admin/messages.py`, `tests/integration/test_erp_admin_messages.py`.
 
-- "Cambiar" (AD-048, AD-049), answer checked with `check_edit` on the trimmed text (AD-054 to AD-059; empty asks AD-049 again), preview
+- "Cambiar" (AD-048, AD-049), answer checked with `check_edit` on the trimmed text (AD-054 to AD-059, `repeat` AD-061, `taken` AD-062; empty asks AD-049 again; `taken` is the effective text of
+  the other labels of the catalog, and "Sí, volver" checks the default the same way before restoring), preview
   (AD-050), "Guardar" (AD-051), "Original" (AD-052, AD-053), "Cancelar" back to the card (R-A12).
 - Save and restore write through `text_store` and `ctx.audit` (`text_changed`, `text_restored`; detail `before`,
   `after`) in the message's transaction, and report it with `ctx.text_changed` (E-D167). Saving the default
@@ -213,7 +218,8 @@ Files: `src/invoicebot/modules/admin/messages.py`, `tests/integration/test_erp_a
 - Cases: change AD-039 then open Mensajes → the new text is used; nothing stored before "Guardar"; each refusal of
   step 2 gives its AD text, stores nothing and the next answer is taken; restore → default, row gone; saving the
   default → no row; a new text starting "Pendientes" is taken as the text; audit holds before and after; a failed handler leaves `ctx.texts` unchanged; a stale "Guardar"
-  button stores nothing.
+  button stores nothing; AD-111 changed to "volver" → AD-062; restoring a label whose default another label now
+  holds → AD-062 and the stored text stays.
 
 Test: `uv run pytest -q tests/integration/test_erp_admin_messages.py`
 
@@ -225,7 +231,7 @@ Files: `tests/integration/test_erp_admin_messages.py`, `docs/plan-erp.md`, `docs
   builds that channel's payload (R-A15, R-K16).
 - Cases: a person without `admin` typing `/admin` or pressing an `ad_m_` button gets K-002 and nothing changes
   (R-A1); a person covering the admin's work cannot either.
-- `docs/plan-erp.md`: mark A1 done in the /admin row. `docs/runbook.md`: texts are changed in /admin; a deploy that changes a
-  default's placeholders drops the stored text and logs its id.
+- `docs/plan-erp.md`: mark A1 done in the /admin row. `docs/runbook.md`: texts are changed in /admin; after a deploy that changes a default's placeholders the stored text is no longer used (the row stays) and its
+  id is logged.
 
 Test: `uv run pytest -q tests/integration/test_erp_admin_messages.py`
