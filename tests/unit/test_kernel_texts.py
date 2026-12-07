@@ -49,9 +49,17 @@ def test_spec_rows_kernel_matches_catalog() -> None:
     assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-") == dict(KERNEL.entries)
 
 
-def test_admin_catalog_matches_the_spec_table() -> None:
-    """R-K5: the admin catalog holds every AD- text exactly as the spec words it."""
-    assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "AD-") == dict(ADMIN_CATALOG.entries)
+def test_admin_catalog_matches_the_spec_tables() -> None:
+    """R-K5: every AD- text has one spec row with the same words, and every A1 row is in the code."""
+    rows: dict[str, str] = {}
+    for path in sorted((ROOT / "specs/erp").glob("*/spec.md")):
+        found = spec_rows(path, "AD-")
+        assert not rows.keys() & found.keys(), path
+        rows |= found
+    assert dict(ADMIN_CATALOG.entries) == {text_id: rows[text_id] for text_id in ADMIN_CATALOG.entries}
+    #: Rows A4 and E5a build; every other row of these specs is in the code today.
+    later = {"AD-036", "AD-037", "AD-038", "AD-060", "AD-103", "AD-030", "AD-031", "AD-032", "AD-101"}
+    assert rows.keys() - ADMIN_CATALOG.entries.keys() == later
 
 
 def test_spec_rows_reads_backslash_n_as_a_line_break(tmp_path: Path) -> None:

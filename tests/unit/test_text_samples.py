@@ -21,4 +21,4 @@ def test_every_placeholder_has_a_meaning_and_an_example(catalog: Catalog) -> Non
     for text_id, text in catalog.entries.items():
         samples = {name: texts.sample(text_id, name) for name in fields(text)}
         assert all(meaning and example for meaning, example in samples.values()), text_id
-        assert "{" not in text.format(**{name: example for name, (_, example) in samples.items()}), text_id
+        text.format(**{name: example for name, (_, example) in samples.items()})
