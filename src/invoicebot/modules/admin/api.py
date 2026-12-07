@@ -6,7 +6,7 @@ from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import messages
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.handler import PREFIX, AdminHandler
+from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
 
 NAME = "admin"
 
@@ -17,7 +17,7 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
         name=NAME,
         area=NAME,
         title=AREA_TITLES[NAME],
-        commands=(MenuEntry(NAME, texts.MENU_TITLE),),
+        commands=(MenuEntry(COMMAND, texts.MENU_TITLE),),
         button_prefix=PREFIX,
         handle=AdminHandler(
             roles,

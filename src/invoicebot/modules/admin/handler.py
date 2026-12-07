@@ -32,12 +32,15 @@ from invoicebot.kernel.registry import (
     INVITE_AREAS,
     ModuleContext,
     area_list,
+    command_word,
 )
 from invoicebot.modules.admin import messages
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 
+#: The module's command word.
+COMMAND = "admin"
 #: Button ids; each starts with the module's prefix.
 PREFIX = "ad_"
 PEOPLE_BUTTON = f"{PREFIX}people"
@@ -212,6 +215,8 @@ class AdminHandler:
     async def _typed(self, ctx: ModuleContext, text: str) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""
         step = None if ctx.focus is None or text.lstrip().startswith("/") else ctx.focus.step
+        if step in messages.STEPS - messages.TEXT_STEPS and command_word(text) == COMMAND:
+            step = None  # a screen that asks for nothing: "admin" is the command (R-A23)
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step == INVITE_NUMBER_STEP:

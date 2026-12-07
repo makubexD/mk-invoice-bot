@@ -247,6 +247,18 @@ async def test_only_the_screens_that_ask_for_typing_take_command_words(chat: Cha
     assert searched.rule_id == "AD-040"
 
 
+async def test_the_admin_word_opens_the_menu_from_a_card_only(chat: Chat) -> None:
+    """R-A23: at the search "admin" is a word; on a card, which asks for nothing, it is the command."""
+    await chat.mensajes()
+    [searched] = await chat.send("admin")
+    await chat.send("AD-039")
+
+    [menu] = await chat.send("admin")
+
+    assert searched.rule_id in {"AD-040", "AD-042"}
+    assert menu.rule_id == "AD-001"
+
+
 async def test_a_button_for_a_text_that_no_longer_exists_shows_the_home(chat: Chat) -> None:
     """R-A9: an old button never fails."""
     await chat.mensajes()
