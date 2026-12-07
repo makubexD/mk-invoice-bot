@@ -70,10 +70,10 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
 
 @screen("prodsearched", "add_product")
 async def _take_searched(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    draft = _draft_at(ctx, "prod_name", "ask")
+    draft = _draft_at(ctx, "prod_name")
     if draft is None:
         await ctx.open("products", msg)
-    elif choice_of(arg, draft) != "":
+    elif choice_of(arg, draft) != "" or "searched" not in draft:
         await _ask_name(ctx, draft)
     else:
         await _match_name(ctx, msg, draft["searched"])
@@ -602,7 +602,7 @@ def _matching(ctx: CatalogContext) -> adding.Matching:
     return adding.Matching(ctx.catalog.settings, ctx.catalog.dictionary)
 
 
-def _draft_at(ctx: CatalogContext, focus_step: str, key: str) -> dict[str, Any] | None:
+def _draft_at(ctx: CatalogContext, focus_step: str, key: str | None = None) -> dict[str, Any] | None:
     """Return the draft only at ``focus_step``: an old button from another question changes nothing."""
     if ctx.focus is None or ctx.focus.step != focus_step:
         return None

@@ -420,12 +420,15 @@ async def test_an_old_warning_button_at_a_later_question_opens_the_list(
     """R-C22: "No guardar" or "Guardar igual" of the warning, pressed at a later question, open the list."""
     await _category(db_pool)
     [warned] = await _start(chat, "20000000044")
-    old_keep, old_drop = warned.buttons[0].id, warned.buttons[1].id
+    old_keep = warned.buttons[0].id
     await chat.choose("cat_supkeep")
-    suggestion = chat.button_for("cat_supname")
-
     [at_name] = await chat.press(old_keep)
-    await chat.press(suggestion)
+    # The list opened and ended that flow, so a second one goes on to the categories.
+    [warned] = await _start(chat, "20000000044")
+    old_drop = warned.buttons[1].id
+    await chat.choose("cat_supkeep")
+    assert _rules(await chat.choose("cat_supname")) == ["CA-113"]
+
     at_categories = await chat.press(old_drop)
 
     assert at_name.rule_id == "CA-105"
@@ -461,11 +464,14 @@ async def test_an_old_name_button_at_the_category_question_opens_the_list(
     """R-C22: the name question's suggestion and "Escribir otro", pressed at the categories, open the list."""
     await _category(db_pool)
     [named] = await _start(chat, "20000000001")
-    suggestion, other = named.buttons[0].id, named.buttons[-1].id
-    await chat.send("Mi nombre")
-
+    suggestion = named.buttons[0].id
+    assert _rules(await chat.send("Mi nombre")) == ["CA-113"]
     after_suggestion = await chat.press(suggestion)
-    await chat.send("Mi nombre")
+    # The list opened and ended that flow, so a second one goes on to the categories.
+    [named] = await _start(chat, "20000000001")
+    other = named.buttons[-1].id
+    assert _rules(await chat.send("Mi nombre")) == ["CA-113"]
+
     after_other = await chat.press(other)
 
     assert _rules(after_suggestion) == ["CA-105"]

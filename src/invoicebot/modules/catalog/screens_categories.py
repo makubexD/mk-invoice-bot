@@ -216,7 +216,7 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
     draft = stamped(draft)
     await ctx.set_focus("cat_pick", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
-    # As in _ask_group: without the action, an old "rename" row would hide while hiding is asked.
+    # The token refuses an earlier picker's row; the action says which list a row is of.
     rows = [
         button(choice_id("catpick", f"{draft['action']}{category.id}", draft), category.name)
         for category in shown

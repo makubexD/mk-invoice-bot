@@ -350,7 +350,11 @@ async def test_an_old_searched_text_button_asks_the_current_name_again(
     assert replies.rule_id == "CA-161"
     assert replies.buttons == second.buttons
     assert await _new_ones(db_pool) == []
-    assert _rules(await chat.press(replies.buttons[0].id)) == ["CA-163"]
+    await _choose_category(chat, await chat.press(replies.buttons[0].id))
+    await chat.choose("cat_prodbuy_unidad")
+    await chat.choose("cat_prodexport_same")
+    [product] = await _new_ones(db_pool)
+    assert product.name == "turron 450"
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
