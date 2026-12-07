@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
@@ -10,7 +11,7 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
-from invoicebot.modules.expenses import queries, rights
+from invoicebot.modules.expenses import after, queries, rights
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -18,6 +19,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 PREFIX = "gas_"
 COMMAND = "gastos"
 HOME = "home"
+#: ``<book row id>_<sheet row>``, bounded: the id of a button comes from the channel.
+_ROW_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,7})")
 
 
 @dataclass(frozen=True)
@@ -91,3 +94,18 @@ async def _exit(ctx: ModuleContext, _handler: ExpensesHandler, _msg: InboundMess
     """Leave the area: confirm with K-004 and close the focus."""
     await ctx.close_focus()
     await ctx.reply("K-004", area=AREA_TITLES[rights.AREA])
+
+
+@screen("row")
+async def _row(ctx: ModuleContext, handler: ExpensesHandler, _msg: InboundMessage, arg: str) -> None:
+    """GA-022's answer, from the person asked or the admin; it needs no focus (D12, R-G20)."""
+    found = _ROW_ARG.fullmatch(arg)
+    if found is None:
+        return
+    book_row, sheet_row = int(found[1]), int(found[2])
+    asked = ctx.person if await after.was_asked(ctx.conn, book_row, ctx.person) else None
+    if not rights.allowed(ctx.areas, "change", person=ctx.person, created_by=asked):
+        await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
+        return
+    env = handler.env(ctx.timezone)
+    ctx.after_commit(after.pick_row(env, book_row, sheet_row, person=ctx.person))
