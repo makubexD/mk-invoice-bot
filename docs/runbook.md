@@ -1050,7 +1050,8 @@ podman exec "$APP" invoicebot whatsapp webhook --url https://<host>/webhook/what
 ```
 
 `--url` keeps the subscribed fields, adds `messages`, and retries for about a minute while Meta cannot reach a new
-tunnel. A refused token, permission or request fails at once (a wrong verify token takes the minute). One callback serves every number and account of the app.
+tunnel. A refused token, permission or request fails at once (a wrong verify token takes the minute). One callback
+serves every number and account of the app.
 Exit 4 means the config has no WhatsApp channel.
 
 **Every new WhatsApp Business Account must be subscribed to the app, once.** Without it, real messages never arrive,

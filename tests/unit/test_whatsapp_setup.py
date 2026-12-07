@@ -290,13 +290,14 @@ async def test_meta_text_stays_one_short_line(response: httpx.Response, message:
     assert len(str(raised.value)) < setup.ERROR_TEXT_MAX_CHARS + 100
 
 
-async def test_a_post_without_success_is_a_failure() -> None:
+@pytest.mark.parametrize("answer", [{}, {"success": False}])
+async def test_a_post_without_success_is_a_failure(answer: dict[str, bool]) -> None:
     """D237: only Meta's success counts as registered, and the POST is not repeated."""
     sleeps = Sleeps()
 
     def refuse(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            return httpx.Response(200, json={"success": False})
+            return httpx.Response(200, json=answer)
         return Graph()(request)
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
