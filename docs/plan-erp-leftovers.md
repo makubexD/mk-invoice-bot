@@ -1,7 +1,7 @@
 # ERP leftovers (from #139 and #140)
 
 Stay out of `/admin` and `modules/expenses`. Enable and deploy nothing. Example data only. Each step is test
-first. `TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_sunat_test`.
+first. `TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_sunat_test`.
 
 ## Step 1: a filed statement keeps its row `[inline: coordinator forbids mk-exec]`
 

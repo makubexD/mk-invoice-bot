@@ -513,10 +513,10 @@ async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, mo
     assert await bank.focus() == (None if moved_to is None else "pick")
 
 
-async def test_a_failure_after_the_upload_records_nothing_and_says_so(
+async def test_a_failure_answering_keeps_the_uploaded_statements_row(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-K14: the row of an upload whose answer cannot be built is rolled back; only K-001 goes."""
+    """R-K14, E-D181: an upload whose answer cannot be built still gets its row; only K-001 goes."""
 
     async def broken(*args: object) -> None:
         raise RuntimeError("no answer")
@@ -526,7 +526,46 @@ async def test_a_failure_after_the_upload_records_nothing_and_says_so(
     replies = await bank.send(_pen())
 
     assert [reply.rule_id for reply in replies] == ["K-001"]
-    assert (len(bank.uploads()), await bank.rows()) == (1, {})
+    assert len(bank.uploads()) == 1
+    assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
+
+
+async def test_a_row_that_fails_to_save_once_is_saved_again(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33, E-D181: a passing database failure after the upload does not lose the row."""
+    save = bank_store.record_statement
+    calls: list[None] = []
+
+    async def fails_once(*args: Any, **kwargs: Any) -> None:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("database away")
+        await save(*args, **kwargs)
+
+    monkeypatch.setattr(bank_store, "record_statement", fails_once)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_a_row_that_never_saves_is_named_in_the_log(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D181: when the row cannot be saved either, the log names the month to send again."""
+
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(bank_store, "record_statement", broken)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert await bank.rows() == {}
+    assert "statement may be in Drive with no row; send it again" in caplog.messages
 
 
 class _HeldUpload:
