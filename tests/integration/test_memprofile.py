@@ -3,11 +3,10 @@
 from __future__ import annotations
 
 import asyncio
-import importlib.util
 import json
+import os
 import sys
 from pathlib import Path
-from types import ModuleType
 from typing import Any
 
 import pytest
@@ -18,33 +17,34 @@ ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / "scripts" / "memprofile.py"
 
 
-def _load_script(name: str, path: Path) -> ModuleType:
-    """Return the module at ``path`` loaded as ``name``."""
-    spec = importlib.util.spec_from_file_location(name, path)
-    assert spec is not None
-    assert spec.loader is not None
-    module = importlib.util.module_from_spec(spec)
-    sys.modules[name] = module
-    spec.loader.exec_module(module)
-    return module
-
-
-memprofile = _load_script("memprofile", SCRIPT)
-
-
 @pytest.mark.timeout(150)
 async def test_memprofile_reports_two_invoices(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     test_database_url: str,
-    monkeypatch: pytest.MonkeyPatch,
-    capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """R-9.1: two synthetic invoices go through the pipeline and the report exits 0."""
-    monkeypatch.setenv("DATABASE_URL", test_database_url)
-    monkeypatch.delenv("GITHUB_STEP_SUMMARY", raising=False)
+    """R-9.1: two synthetic invoices go through the pipeline and the report exits 0.
 
-    code = await asyncio.to_thread(memprofile.main, ["--invoices", "2"])
+    The script runs as its own process, so the peak it checks is its own and not pytest's.
+    """
+    env = {**os.environ, "DATABASE_URL": test_database_url}
+    env.pop("GITHUB_STEP_SUMMARY", None)
+    process = await asyncio.create_subprocess_exec(
+        sys.executable,
+        str(SCRIPT),
+        "--invoices",
+        "2",
+        env=env,
+        stdout=asyncio.subprocess.PIPE,
+        stderr=asyncio.subprocess.PIPE,
+    )
 
-    captured = capsys.readouterr()
-    assert code == 0
-    assert json.loads(captured.out)["invoices"] == 2
+    try:
+        async with asyncio.timeout(120):
+            out, err = await process.communicate()
+    finally:
+        if process.returncode is None:
+            process.kill()
+            await process.wait()
+
+    assert process.returncode == 0, out.decode() + err.decode()
+    assert json.loads(out)["invoices"] == 2

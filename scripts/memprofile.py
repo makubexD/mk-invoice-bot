@@ -489,8 +489,13 @@ def _report(posts: list[_Post], found: dict[int, float]) -> _Report:
 
 
 def _peak_mb() -> float:
-    """Return own max RSS plus the largest helper's, in megabytes (R-9.1, D160)."""
-    own = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    """Return own max RSS plus the largest helper's, in megabytes (R-9.1, D160).
+
+    The own peak is ``VmHWM``: ``ru_maxrss`` survives ``exec``, so it would report a larger
+    parent's memory as this script's.
+    """
+    status = Path("/proc/self/status").read_text(encoding="utf-8")
+    own = int(status.split("VmHWM:", 1)[1].split()[0])  # kB, like ru_maxrss
     children = resource.getrusage(resource.RUSAGE_CHILDREN).ru_maxrss
     return round((own + children) / _KILOBYTES_PER_MEGABYTE, 1)
 
