@@ -7,7 +7,7 @@ import zipfile
 
 import pytest
 
-from invoicebot.catalog_load.xlsx import MAX_COLUMNS, MAX_ROWS, TooBig, first_sheet
+from invoicebot.catalog_load.xlsx import MAX_COLUMNS, MAX_ROWS, NumberText, TooBig, first_sheet
 from invoicebot.sinks.xlsx_patch import TemplateError
 
 MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
@@ -144,3 +144,13 @@ def test_more_than_the_column_limit_is_too_big() -> None:
     assert MAX_COLUMNS == 200
     with pytest.raises(TooBig, match="columns"):
         first_sheet(_book('<row r="1"><c r="GT1"><v>1</v></c></row>'))
+
+
+def test_only_a_number_cell_is_marked() -> None:
+    """R-C23: a number cell is told apart from text and from a formula's string result."""
+    rows = '<row r="1"><c r="A1"><v>12.345</v></c><c r="B1" t="str"><v>12.345</v></c></row>'
+
+    ((number, formula),) = first_sheet(_book(rows))
+
+    assert isinstance(number, NumberText)
+    assert not isinstance(formula, NumberText)

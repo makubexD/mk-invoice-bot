@@ -188,6 +188,15 @@ async def candidates(conn: AsyncConnection[Any], dictionary: Dictionary) -> list
     return [Candidate(row[0], normalize(row[1], dictionary)) for row in await cur.fetchall()]
 
 
+async def hidden_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> frozenset[str]:
+    """Return the merge key of every alias of a hidden, unmerged product, rebuilt as ``candidates`` does."""
+    cur = await conn.execute(
+        "SELECT a.raw FROM catalog_aliases a JOIN catalog_products p ON p.id = a.product_id "
+        "WHERE p.hidden_at IS NOT NULL AND p.merged_into IS NULL"
+    )
+    return frozenset(normalize(row[0], dictionary).key for row in await cur.fetchall())
+
+
 async def aliases(conn: AsyncConnection[Any], product_id: int) -> list[Alias]:
     """Return the aliases of the product's whole family, oldest first (R-C16).
 

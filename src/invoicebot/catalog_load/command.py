@@ -40,6 +40,7 @@ from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
 from invoicebot.store.db import Pool, create_pool
 from invoicebot.sunat.factory import build_port
+from invoicebot.text import replace_unsafe_chars
 
 REPORT_RULE_ID = "CA-030"
 DRY_RUN_LINE = "simulación: no se guardó nada"
@@ -116,8 +117,15 @@ def report_lines(report: LoadReport, *, dry_run: bool) -> list[str]:
         f"productos nuevos: {report.products_new}",
         f"precios nuevos: {report.prices_new}",
         f"dudas nuevas: {report.doubts_new}",
+        f"líneas ignoradas: {report.lines_ignored}",
+        f"líneas del RUC propio: {report.own_skipped}",
+        f"nombres recortados: {report.names_cut}",
+        f"RUC no válidos: {report.rucs_invalid}",
+        f"proveedores rechazados: {report.suppliers_refused}",
+        f"proveedores sin verificar: {report.suppliers_unverified}",
+        f"precios omitidos: {report.prices_skipped}",
     ]
-    lines.extend(f"{name}: {reason}" for name, reason in report.files_skipped)
+    lines.extend(f"{replace_unsafe_chars(name)}: {reason}" for name, reason in report.files_skipped)
     if dry_run:
         lines.append(DRY_RUN_LINE)
     return lines

@@ -652,3 +652,71 @@ async def test_ignored_ruc_saves_nothing(conn: Conn) -> None:
 
     assert (await _supplier_count(conn), await _product_names(conn), await _price_count(conn)) == (0, [], 0)
     assert (loader.report.lines_ignored, loader.report.rows) == (1, 0)
+
+
+async def test_a_stream_that_fails_keeps_the_files_already_loaded(live_conn: Conn) -> None:
+    """E-D069: a real run commits file by file, so a later failure leaves file 1 stored."""
+
+    async def failing() -> AsyncIterator[LoadFile]:
+        yield _file("a.xml", _line("Arroz Demo"))
+        raise RuntimeError("the source broke")
+
+    with pytest.raises(RuntimeError, match="the source broke"):
+        await first_load(live_conn, catalog_fake_sunat(), failing(), _context(), dry_run=False)
+
+    async with live_conn.transaction():
+        assert await _product_names(live_conn) == ["Arroz Demo"]
+
+
+async def test_a_line_of_the_own_ruc_adds_no_product(conn: Conn) -> None:
+    """E-D071: the company's own invoice lines add no product and no alias."""
+    loader = _loader(conn)
+
+    await _load(loader, _line("Arroz Demo", COMPANY_RUC))
+
+    assert await _product_names(conn) == []
+    assert (loader.report.own_skipped, loader.report.rows) == (1, 0)
+
+
+async def test_a_ruc_saved_as_another_kind_gives_no_supplier(conn: Conn) -> None:
+    """R-C23, R-C6: a RUC the catalog holds as something else than a supplier prices nothing."""
+    loader = _loader(conn)
+    await loader.supplier_for(_row(KNOWN_RUC))
+    await conn.execute("UPDATE catalog_parties SET kind = 'vendor' WHERE ruc = %s", (KNOWN_RUC,))
+    loader = _loader(conn)
+
+    await _load(loader, _line("Arroz Demo"))
+
+    assert (loader.report.suppliers_refused, await _price_count(conn)) == (1, 0)
+
+
+@pytest.mark.parametrize("amount", ["1e8", "99999999.99999", "1e30", "NaN", "Infinity"])
+async def test_an_amount_the_column_cannot_hold_is_a_skipped_price(conn: Conn, amount: str) -> None:
+    """R-C17, E-D069: such an amount costs its price only; the product is still added."""
+    loader = _loader(conn)
+
+    await _load(loader, _line("Arroz Demo", amount=Decimal(amount)))
+
+    assert (loader.report.prices_skipped, loader.report.products_new) == (1, 1)
+
+
+async def test_a_huge_description_is_cut_to_500_characters(conn: Conn) -> None:
+    """E-D064: only the first 500 characters of a description are matched and kept."""
+    await _load(_loader(conn), _line("arroz " * 200))
+
+    cur = await conn.execute("SELECT max(length(raw)) FROM catalog_aliases")
+    row = await cur.fetchone()
+    assert row is not None
+    assert row[0] <= 500
+
+
+async def test_a_hidden_product_is_not_added_again(conn: Conn) -> None:
+    """E-D065: a repeat run does not bring back a product a person hid."""
+    await _load(_loader(conn), _line("Arroz Demo"))
+    await conn.execute("UPDATE catalog_products SET hidden_at = %s", (NOW,))
+    loader = _loader(conn)
+
+    await _load(loader, _line("Arroz Demo"))
+
+    assert await _product_names(conn) == ["Arroz Demo"]
+    assert (loader.report.lines_ignored, loader.report.products_new) == (1, 0)

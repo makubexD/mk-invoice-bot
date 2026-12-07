@@ -13,8 +13,10 @@ from invoicebot.catalog_load.sources import (
     FOLDER_NOT_FOUND,
     GOOGLE_SHEET_MIME,
     UNREAD_FORMAT,
+    _csv_table,
     drive_files,
 )
+from invoicebot.catalog_load.xlsx import MAX_COLUMNS, TooBig
 from invoicebot.modules.catalog.load import LoadFile
 from invoicebot.modules.catalog.settings import LoadSource
 from invoicebot.sinks.google_api import GoogleError
@@ -219,3 +221,9 @@ async def test_a_403_on_the_root_is_raised() -> None:
     """R-9.16: a refused root listing raises, with the status only."""
     with pytest.raises(GoogleError, match="status 403"):
         await _Drive({}).files(XML_SOURCE)
+
+
+def test_a_csv_over_the_column_limit_is_too_big() -> None:
+    """R-C23: a CSV row wider than the column limit is refused, as an xlsx one is."""
+    with pytest.raises(TooBig, match="columns"):
+        _csv_table(",".join("x" * (MAX_COLUMNS + 1)).encode())

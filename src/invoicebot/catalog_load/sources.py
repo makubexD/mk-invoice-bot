@@ -15,9 +15,11 @@ import io
 from collections.abc import AsyncIterator, Sequence
 from typing import Final
 
+import httpx
+
 from invoicebot.catalog_load.drive import DriveEntry, DriveReader, TooLarge
 from invoicebot.catalog_load.sheet_rows import MissingColumns, sheet_rows
-from invoicebot.catalog_load.xlsx import MAX_ROWS, TooBig, first_sheet
+from invoicebot.catalog_load.xlsx import MAX_COLUMNS, MAX_ROWS, TooBig, first_sheet
 from invoicebot.catalog_load.xml_files import XML_SUFFIX, ZIP_SUFFIX, xml_files
 from invoicebot.extract.ubl import MAX_XML_BYTES
 from invoicebot.modules.catalog.api import LoadFile, LoadSource
@@ -33,7 +35,7 @@ _ZIP_MAX_BYTES: Final = 4 * MAX_XML_BYTES
 _XLSX_SUFFIX: Final = ".xlsx"
 _CSV_SUFFIX: Final = ".csv"
 _CSV_ENCODING: Final = "utf-8-sig"
-_FILE_ERRORS: Final = (GoogleError, TooLarge, ValueError, TemplateError, TooBig, csv.Error)
+_FILE_ERRORS: Final = (GoogleError, TooLarge, ValueError, TemplateError, TooBig, csv.Error, httpx.HTTPError)
 
 
 async def drive_files(
@@ -102,7 +104,7 @@ def _csv_table(data: bytes) -> list[list[str]]:
     """Return the CSV's cells; the delimiter is the ``;`` or ``,`` that the first line holds more of.
 
     Raises:
-        TooBig: the file has more than ``MAX_ROWS`` rows.
+        TooBig: the file is over ``MAX_ROWS`` rows or ``MAX_COLUMNS`` columns.
         ValueError: the bytes are not UTF-8.
     """
     text = data.decode(_CSV_ENCODING)
@@ -112,5 +114,7 @@ def _csv_table(data: bytes) -> list[list[str]]:
     for row in csv.reader(io.StringIO(text), delimiter=delimiter):
         if len(table) >= MAX_ROWS:
             raise TooBig(f"more than {MAX_ROWS} rows")
+        if len(row) > MAX_COLUMNS:
+            raise TooBig(f"more than {MAX_COLUMNS} columns")
         table.append(row)
     return table

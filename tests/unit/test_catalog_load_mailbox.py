@@ -189,3 +189,25 @@ async def test_forbidden_list_raises_with_the_status_only() -> None:
         await _collect(forbidden)
 
     assert PRIVATE_SEARCH not in str(caught.value)
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("failing", ["/m1", "/m1/attachments/attaxml"])
+@pytest.mark.parametrize("failure", ["status", "network"])
+async def test_a_failed_message_or_download_is_a_problem_and_the_walk_goes_on(
+    failing: str, failure: str
+) -> None:
+    """E-D073, R-9.16: one message Gmail cannot give does not stop the next."""
+    gmail = _Gmail([["m1", "m2"]], {m: {"a.xml": INVOICE} for m in ("m1", "m2")})
+
+    def handle(request: httpx.Request) -> httpx.Response:
+        if not request.url.path.endswith(failing):
+            return gmail.handle(request)
+        if failure == "network":
+            raise httpx.ConnectError("down", request=request)
+        return httpx.Response(404)
+
+    first, second = await _collect(handle)
+
+    assert first.problem == ("MailboxError" if failure == "status" else "ConnectError")
+    assert (second.problem, len(second.rows)) == (None, 1)

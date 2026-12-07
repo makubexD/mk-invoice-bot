@@ -8,6 +8,7 @@ from decimal import Decimal
 import pytest
 
 from invoicebot.catalog_load.sheet_rows import MissingColumns, sheet_rows
+from invoicebot.catalog_load.xlsx import NumberText
 from invoicebot.modules.catalog.load import LoadRow
 from invoicebot.modules.catalog.settings import LoadSource
 
@@ -187,3 +188,21 @@ def test_a_ruc_keeps_only_its_digits() -> None:
     [row] = _rows([HEADER, _line(RUC="20 000.000-001")])
 
     assert row.supplier_ruc == "20000000001"
+
+
+@pytest.mark.parametrize(
+    ("cell", "expected"),
+    [
+        (NumberText("12.345"), Decimal("12.345")),
+        (NumberText("-5"), Decimal("-5")),
+        ("-5.00", None),
+        ("S/ \u22125", None),
+    ],
+)
+def test_a_number_cell_reads_as_stored_and_a_negative_text_is_no_amount(
+    cell: str, expected: Decimal | None
+) -> None:
+    """R-C23: the locale rule is for typed text only."""
+    (row,) = _rows([HEADER, _line(Precio=cell)])
+
+    assert row.amount == expected

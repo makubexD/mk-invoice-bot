@@ -50,18 +50,31 @@ class CandidatePool:
     has, so the load reloads the pool then (Step 8 of the E3b plan).
     """
 
-    def __init__(self, candidates: list[Candidate]) -> None:
+    def __init__(self, candidates: list[Candidate], hidden_keys: frozenset[str] = frozenset()) -> None:
         self._candidates = candidates
+        self._hidden_keys = hidden_keys
 
     @classmethod
     async def load(cls, conn: AsyncConnection[Any], dictionary: Dictionary) -> CandidatePool:
-        """Read every candidate once."""
-        return cls(list(await products.candidates(conn, dictionary)))
+        """Read every candidate, and every hidden product's key, once."""
+        visible = list(await products.candidates(conn, dictionary))
+        return cls(visible, await products.hidden_keys(conn, dictionary))
 
     @property
     def candidates(self) -> Sequence[Candidate]:
         """The candidates matched against."""
         return self._candidates
+
+    def names_only_hidden(self, text: str, matching: Matching) -> bool:
+        """Say whether ``text`` is a hidden product's name and no visible product's.
+
+        Adding it would bring back a product a person hid.
+        """
+        key = normalize(text, matching.dictionary)
+        if key.key not in self._hidden_keys:
+            return False
+        found = match(key, self._candidates, matching.settings, first_load=matching.first_load)
+        return found.product_id is None
 
     def add(self, product_id: int, key: MergeKey) -> None:
         """Append one product's (or alias's) key."""

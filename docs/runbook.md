@@ -662,6 +662,7 @@ Before the first run, on the server:
    window.
 2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
    (see `config/erp.example.yaml`). Real folder names, queries and RUCs stay out of the repo.
+   Limit `mail_query` to known senders (`from:`), so mail from anyone else is never loaded.
    List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
    whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed
@@ -680,7 +681,8 @@ Then, with the id of the Drive root folder (the end of its URL):
 3. Run it once more: every "nuevos" and "nuevas" count must be 0.
 4. Read the skipped files in the terminal. `formato no leído` is a type the load does not read (a PDF, an image): add
    what matters from the chat. For any other reason, fix the file and run again; a repeat adds nothing twice.
-5. When the load is done, sign in again without `--catalog-load` (§1), so the bot no longer holds read access.
+5. When the load is done, remove the app's access in the Google account's security page, then sign in again without
+   `--catalog-load` (§1) for every account name of that address. Otherwise the old token with read access stays valid.
 
 ## 20. Perunio (R-S6, R-S7, E-D018)
 

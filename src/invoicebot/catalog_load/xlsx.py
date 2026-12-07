@@ -33,10 +33,18 @@ _STRING_TYPE: Final = "s"
 _INLINE_TYPE: Final = "inlineStr"
 _BOOLEAN_TYPE: Final = "b"
 _ERROR_TYPE: Final = "e"
+#: A cell with no type, or ``n``, holds a number.
+_NUMBER_TYPES: Final = (None, "n")
 
 
 class TooBig(ValueError):
     """The sheet has more rows or columns than a load reads (``MAX_ROWS``, ``MAX_COLUMNS``)."""
+
+
+class NumberText(str):
+    """The stored text of a number cell: its ``.`` is the decimal mark, whatever the locale."""
+
+    __slots__ = ()
 
 
 def first_sheet(data: bytes) -> list[list[str]]:
@@ -124,6 +132,8 @@ def _value(cell: etree._Element, shared: list[str]) -> str:
         return _shared_at(shared, text)
     if kind == _BOOLEAN_TYPE:
         return "TRUE" if text == "1" else "FALSE"
+    if kind in _NUMBER_TYPES and text:
+        return NumberText(text)
     return "" if kind == _ERROR_TYPE else text
 
 

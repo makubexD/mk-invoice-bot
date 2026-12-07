@@ -6,6 +6,7 @@ suppliers, products, aliases and prices through the catalog's own functions. It 
 
 from __future__ import annotations
 
+import contextlib
 import copy
 import logging
 from collections.abc import AsyncIterable
@@ -40,6 +41,10 @@ LOAD_ACTOR: Final = "catalog-load"
 SERVICE_UNIT: Final = "ZZ"
 PRICE_CURRENCIES: Final = frozenset({"PEN", "USD", "EUR"})
 _PRICE_PLACES: Final = Decimal("0.0001")
+#: The first amount ``catalog_prices.amount``, a ``numeric(12,4)``, cannot hold.
+_AMOUNT_LIMIT: Final = Decimal("1e8")
+#: How much of a line's description is matched and kept.
+DESCRIPTION_MAX: Final = 500
 #: UBL unit codes as purchase units (E-D063); ``KGM`` and ``LTR`` are price units only.
 PURCHASE_UNIT_BY_CODE: Final = {
     "NIU": "unidad",
@@ -125,6 +130,14 @@ def _digits(text: str) -> str:
     return "".join(char for char in text if char.isdigit())
 
 
+def _price_amount(value: Decimal | None) -> Decimal | None:
+    """Return ``value`` as the price column stores it, or None when it is no price."""
+    if value is None or not value.is_finite() or not 0 < value < _AMOUNT_LIMIT:
+        return None
+    rounded = value.quantize(_PRICE_PLACES)
+    return rounded if 0 < rounded < _AMOUNT_LIMIT else None
+
+
 @dataclass
 class Loader:
     """The state of one load run: its connection, port and caches (E-D062, E-D066)."""
@@ -198,9 +211,9 @@ class Loader:
             case suppliers.Invalid():
                 self.report.rucs_invalid += 1
                 return None
-            case suppliers.Existing(party=party):
+            case suppliers.Existing(party=party) if party.kind == "supplier":
                 return party.id
-            case suppliers.Unknown():
+            case suppliers.Existing() | suppliers.Unknown():
                 self.report.suppliers_refused += 1
                 return None
             case suppliers.Found(facts=facts):
@@ -237,17 +250,21 @@ class Loader:
     async def load_row(self, row: LoadRow, pool: CandidatePool) -> None:
         """Add the row's supplier, product and price; a row adds nothing a second time (E-D065).
 
-        A blank description is dropped. A line of an ignored RUC, of a service provider (which is still
-        saved, E-D076) or with the service unit ``ZZ`` (E-D063) is counted as ignored.
+        A blank description is dropped, and so is a line of the company's own RUC (E-D071). A line of an
+        ignored RUC, of a service provider (which is still saved, E-D076), with the service unit ``ZZ``
+        (E-D063) or naming a hidden product only is counted as ignored.
         """
-        description = row.description.strip()
+        description = row.description.strip()[:DESCRIPTION_MAX].rstrip()
         if not description:
             return
         ruc = _digits(row.supplier_ruc or "")
+        if ruc == self.own_ruc:
+            self.report.own_skipped += 1
+            return
         if ruc in self.settings.load.service_rucs:
             await self.supplier_for(row)
         if ruc in self.settings.load.ignored_rucs | self.settings.load.service_rucs or (
-            row.unit_code == SERVICE_UNIT
+            row.unit_code == SERVICE_UNIT or pool.names_only_hidden(description, self.matching)
         ):
             self.report.lines_ignored += 1
             return
@@ -274,11 +291,10 @@ class Loader:
         await self._add_price(row, product.id, supplier_id)
 
     async def _add_price(self, row: LoadRow, product_id: int, supplier_id: int | None) -> None:
-        amount = row.amount.quantize(_PRICE_PLACES) if row.amount is not None else None
+        amount = _price_amount(row.amount)
         if (
             supplier_id is None
             or amount is None
-            or amount <= 0
             or row.currency not in PRICE_CURRENCIES
             or row.priced_on is None
         ):
@@ -372,7 +388,9 @@ async def first_load(
     async with conn.transaction():
         await conn.execute("SELECT pg_advisory_lock(%s)", (_RUN_LOCK_KEY,))
     try:
-        async with conn.transaction(force_rollback=dry_run):
+        # A real run has no outer transaction, so each file's own one commits (E-D069).
+        scope = conn.transaction(force_rollback=True) if dry_run else contextlib.nullcontext()
+        async with scope:
             return await _run(conn, port, files, context)
     finally:
         async with conn.transaction():
