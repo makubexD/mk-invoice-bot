@@ -1,0 +1,230 @@
+"""A payment from its proof: the fields read or asked, then the account (R-G4, R-G7, E-D045, D7).
+
+"Nuevo gasto" and "Registrar pago" share it; each registers in ``FLOWS`` where its draft goes next. The
+draft lives in the focus state. A proof's bytes are not kept there: its channel and attachment are, and
+the bytes are read again when the payment is written.
+"""
+
+from __future__ import annotations
+
+import secrets
+from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any, Final
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Attachment, InboundMessage
+from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import drive, reading
+from invoicebot.modules.expenses.format import account_title
+from invoicebot.modules.expenses.records import NewPayment
+from invoicebot.modules.expenses.screens import SCREENS, Seams, choice, chosen, screen, step
+from invoicebot.modules.expenses.settings import Account, account_for
+from invoicebot.modules.expenses.texts_es import PIECES
+
+FIELD_STEP: Final = "nuevo_dato"
+ACCOUNT_STEP: Final = "nuevo_cuenta"
+PAYEE_MAX: Final = 60
+#: The files a proof may be: those an expense saves, but its XML.
+_PROOF_EXTENSIONS: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items() if ext != "xml"}
+_ACCOUNT_ROWS: Final = 10
+_TOKEN_MAX: Final = 10**9
+#: The fields a proof must give, in the order they are asked, with the word GA-004 uses.
+_FIELDS: Final = (("amount", "field_amount"), ("paid_on", "field_date"), ("payee", "field_payee"))
+
+type Draft = dict[str, Any]
+type DraftFn = Callable[[ModuleContext, Seams, Draft], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class Flow:
+    """Where a draft goes once its proof's fields are all known, and once its account is."""
+
+    fields_done: DraftFn
+    account_done: DraftFn
+
+
+#: The flows a draft names in ``draft["flow"]``.
+FLOWS: dict[str, Flow] = {}
+#: What asks again the question open at a focus step, for a button of an older one (R-C22).
+REASK: dict[str, DraftFn] = {}
+
+
+def new_token() -> int:
+    """Return the token that ties a question's buttons to it."""
+    return secrets.randbelow(_TOKEN_MAX) + 1
+
+
+def new_draft(flow: str) -> Draft:
+    """Return an empty draft of ``flow``."""
+    return {
+        "flow": flow,
+        "ask": new_token(),
+        "proof": None,
+        "amount": None,
+        "currency": None,
+        "paid_on": None,
+        "payee": None,
+    }
+
+
+def today(ctx: ModuleContext) -> date:
+    """Return the message's date in the owner's time zone."""
+    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
+
+
+def draft_of(ctx: ModuleContext) -> Draft:
+    """Return a copy of the open draft."""
+    return dict(ctx.focus.state) if ctx.focus is not None else new_draft("new")
+
+
+def pressed(ctx: ModuleContext, step_name: str, arg: str) -> str | None:
+    """Return the value of a choice of the question open at ``step_name``, else None."""
+    if ctx.focus is None or ctx.focus.step != step_name:
+        return None
+    return chosen(arg, ctx.focus.state.get("ask"))
+
+
+async def stale(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
+    """Answer an older question's button: show the open question again, else the home (R-C22)."""
+    ask_again = REASK.get(ctx.focus.step) if ctx.focus is not None else None
+    if ask_again is None:
+        await SCREENS["home"](ctx, seams, msg, "")
+        return
+    await ask_again(ctx, seams, draft_of(ctx))
+
+
+async def take_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, draft: Draft) -> Draft | None:
+    """Return the draft with the message's file and what its text gives; None for a file no proof may be."""
+    attachment = msg.attachments[0]
+    try:
+        file = await seams.media.read(msg.channel, attachment)
+    except MediaRefused:
+        return None
+    if file.mime not in _PROOF_EXTENSIONS:
+        return None
+    proof = {"channel": msg.channel, "attachment": attachment.model_dump(mode="json")}
+    return {**draft, "proof": proof, **await _read_fields(ctx, seams, file)}
+
+
+async def _read_fields(ctx: ModuleContext, seams: Seams, file: MediaFile) -> Draft:
+    """Return the fields the rules find in the proof's text; none without a reader."""
+    if seams.reader is None:
+        return {}
+    found = reading.read_proof((await seams.reader.read(file)).text, today(ctx))
+    return {
+        "amount": None if found.amount is None else str(found.amount),
+        "currency": found.currency,
+        "paid_on": None if found.paid_on is None else found.paid_on.isoformat(),
+        "payee": found.payee,
+    }
+
+
+async def advance(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """Ask for the first field the proof did not give (GA-004), else go on with the draft's flow."""
+    for field, word in _FIELDS:
+        if draft[field] is None:
+            await ctx.set_focus(FIELD_STEP, {**draft, "field": field})
+            await ctx.reply("GA-004", field=PIECES[word])
+            return
+    await FLOWS[draft["flow"]].fields_done(ctx, seams, draft)
+
+
+def _typed_field(ctx: ModuleContext, field: str, text: str) -> Draft | None:
+    """Return the draft's new values for what was typed, or None when it does not read as ``field``."""
+    if field == "amount":
+        money = reading.typed_amount(text)
+        return None if money is None else {"amount": str(money[0]), "currency": money[1]}
+    if field == "paid_on":
+        day = reading.typed_date(text, today(ctx))
+        return None if day is None else {"paid_on": day.isoformat()}
+    name = text[:PAYEE_MAX].strip()
+    return {"payee": name} if name else None
+
+
+@step(FIELD_STEP)
+async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """Take the typed field, or ask for it again."""
+    if ctx.focus is None:
+        return
+    draft = dict(ctx.focus.state)
+    field = draft.pop("field")
+    values = _typed_field(ctx, field, text)
+    await advance(ctx, seams, {**draft, **(values or {})})
+
+
+# --- The account (R-G7, D7) ---
+
+
+async def choose_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """Take the currency's only account, else ask which one paid (GA-005)."""
+    currency = draft["currency"]
+    if currency and not _accounts(seams, currency):
+        await ctx.reply("GA-036", currency=currency)
+        await advance(ctx, seams, {**draft, "amount": None, "currency": None})
+        return
+    only = account_for(seams.settings.accounts, currency) if currency else None
+    if only is None:
+        await _ask_account(ctx, seams, draft)
+        return
+    await FLOWS[draft["flow"]].account_done(ctx, seams, {**draft, "account": only.code})
+
+
+def _accounts(seams: Seams, currency: str | None) -> list[Account]:
+    """Return the active accounts of ``currency``; every active one when it is unread."""
+    return [a for a in seams.settings.accounts if a.active and currency in (None, a.currency)]
+
+
+async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    await ctx.set_focus(ACCOUNT_STEP, draft)
+    accounts = _accounts(seams, draft["currency"])[:_ACCOUNT_ROWS]
+    rows = tuple(choice("acct", a.code, draft["ask"], account_title(a)) for a in accounts)
+    await ctx.reply("GA-005", buttons=rows)
+
+
+REASK[ACCOUNT_STEP] = _ask_account
+
+
+@step(ACCOUNT_STEP)
+async def _typed_at_account(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _text: str) -> None:
+    await _ask_account(ctx, seams, draft_of(ctx))
+
+
+@screen("acct")
+async def _picked_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    value = pressed(ctx, ACCOUNT_STEP, arg)
+    draft = draft_of(ctx)
+    if value is None or value not in {a.code for a in _accounts(seams, draft["currency"])}:
+        await stale(ctx, seams, msg)
+        return
+    await FLOWS[draft["flow"]].account_done(ctx, seams, {**draft, "account": value})
+
+
+def account_of(seams: Seams, code: str) -> Account:
+    """Return the configured account with this code."""
+    return next(account for account in seams.settings.accounts if account.code == code)
+
+
+def with_currency(seams: Seams, draft: Draft) -> Draft:
+    """Return the draft with its account's currency when the proof showed none."""
+    if draft["currency"] is not None:
+        return draft
+    return {**draft, "currency": account_of(seams, draft["account"]).currency}
+
+
+async def payment_of(seams: Seams, draft: Draft) -> tuple[NewPayment, bytes]:
+    """Return the draft's payment and its proof's bytes, read again."""
+    proof = draft["proof"]
+    attachment = Attachment.model_validate(proof["attachment"])
+    file = await seams.media.read(proof["channel"], attachment)
+    payment = NewPayment(
+        Decimal(draft["amount"]),
+        draft["currency"],
+        date.fromisoformat(draft["paid_on"]),
+        account_of(seams, draft["account"]),
+        _PROOF_EXTENSIONS[file.mime],
+    )
+    return payment, file.data

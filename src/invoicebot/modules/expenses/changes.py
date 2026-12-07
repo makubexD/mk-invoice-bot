@@ -163,9 +163,8 @@ async def change_category(
     await conn.execute(
         "UPDATE expenses_expenses SET category_id = %s WHERE id = %s", (category_id, expense.id)
     )
-    await audit_change(
-        conn, now, actor, "category_changed", expense.number, {"fields": {"category_id": category_id}}
-    )
+    detail = {"old": {"category_id": expense.category_id}, "fields": {"category_id": category_id}}
+    await audit_change(conn, now, actor, "category_changed", expense.number, detail)
 
 
 async def cancel(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> None:

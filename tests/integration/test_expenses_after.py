@@ -1,0 +1,285 @@
+"""The work after a person's write: files, the book and its questions, against real Postgres (D5, D12)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import AsyncIterator
+from dataclasses import dataclass
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    DB_CHATTER,
+    OWNER,
+    CatalogChat,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import after, api, changes
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewPayment, StagedFile
+from invoicebot.modules.expenses.settings import Account
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+SETTINGS = {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
+ACCOUNT = Account(code="BA-PEN", name="Banco A", currency="PEN", sheet_code="BCP S/")
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+FIRST_ROW = 7
+TWINS = (12, 13)
+PENDING = "(01_Grifo Sur) -- FACTURA PENDIENTE"
+CLEARED = "(01_Grifo Sur) -- F001-123"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """Expenses point at catalog parties, so they go before and after each test."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+@dataclass
+class _World:
+    """One book and Drive shared by the chats of a test."""
+
+    pool: Pool
+    tmp_path: Path
+    folders: FakeFolders
+    sheet: FakeSheet
+
+    def chat(self, sender: str = OWNER) -> CatalogChat:
+        deps = ModuleDeps(
+            sunat=catalog_fake_sunat(),
+            company_ruc=COMPANY_RUC,
+            folders=self.folders,
+            sheets=self.sheet,
+            reader=FakeReader({}),
+            media=FakeMedia(),
+            data_dir=self.tmp_path,
+        )
+        chat = CatalogChat(
+            self.pool, self.tmp_path, "telegram", factories=FACTORIES, deps=deps, sender=sender
+        )
+        chat.erp_modules = {"expenses": SETTINGS}
+        return chat
+
+    async def run(self, chat: CatalogChat, job: after.Job) -> list[OutboundMessage]:
+        """Run one job as the front door does and return what it queued."""
+        await chat.ready()
+        door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+        assert door is not None
+        assert door.after is not None
+        async with self.pool.connection() as conn:
+            row = await (await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")).fetchone()
+        assert row is not None
+        door.after.start(door.registry.by_name("expenses"), [job])
+        await door.settle()
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (row[0],))
+            return [OutboundMessage.model_validate(found[0]) for found in await cur.fetchall()]
+
+    async def env(self, chat: CatalogChat) -> ExpensesEnv:
+        await chat.ready()
+        door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+        assert door is not None
+        env: ExpensesEnv = door.registry.by_name("expenses").handle.seams.env("America/Lima")  # type: ignore[attr-defined]  # the module's own handler
+        return env
+
+    async def book_states(self) -> list[tuple[str, str]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT state, concept FROM expenses_book_rows WHERE origin = 'bot' ORDER BY id"
+            )
+            return [(found[0], found[1]) for found in await cur.fetchall()]
+
+
+@pytest.fixture
+def world(db_pool: Pool, tmp_path: Path) -> _World:
+    return _World(db_pool, tmp_path, FakeFolders("root"), FakeSheet())
+
+
+async def _paid_expense(world: _World, env: ExpensesEnv) -> tuple[Expense, StagedFile]:
+    async with world.pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur")
+        expense, staged = await api.create_expense(
+            conn,
+            {"admin"},
+            env,
+            person=OWNER,
+            opened_at=NOW,
+            party_id=party,
+            short_name="Grifo Sur",
+            category_id=await category_id(conn, "Combustible"),
+            payment=NewPayment(Decimal("1200.00"), "PEN", date(2026, 11, 14), ACCOUNT, "jpg"),
+            proof=b"proof",
+            now=NOW,
+        )
+    assert staged is not None
+    return expense, staged
+
+
+async def _appended(world: _World, chat: CatalogChat) -> tuple[ExpensesEnv, Expense]:
+    """A paid expense whose row is already in the book at the first row."""
+    env = await world.env(chat)
+    expense, staged = await _paid_expense(world, env)
+    await world.run(chat, after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False))
+    return env, expense
+
+
+async def _file_invoice(world: _World, expense_id: int) -> None:
+    invoice = InvoiceFile("factura", "F001-123", Decimal("1200.00"), "PEN", "inv1", "Factura_F001-123.pdf")
+    async with world.pool.connection() as conn:
+        await changes.file_invoice(conn, expense_id, invoice, actor=OWNER, now=NOW)
+
+
+async def _asked_about_twins(
+    world: _World, chat: CatalogChat, person: str
+) -> tuple[list[OutboundMessage], str]:
+    """Move the appended row into two identical ones and file the invoice; return what ``person`` got."""
+    env, expense = await _appended(world, chat)
+    grid = world.sheet.grid[("s", "2026")]
+    values = grid.pop(FIRST_ROW)
+    for number in TWINS:
+        grid[number] = list(values)
+    await _file_invoice(world, expense.id)
+    sent = await world.run(chat, after.after_message(env, expense.id, [], person=person, rewrite=True))
+    return sent, sent[0].buttons[1].id
+
+
+def _concept(world: _World, row: int) -> object:
+    return world.sheet.grid[("s", "2026")][row][2]
+
+
+async def test_a_paid_expense_gets_its_folder_proof_and_book_row(world: _World) -> None:
+    """R-G9, R-G15: the proof is filed and the book has the bot's row, marked present."""
+    chat = world.chat()
+    _, expense = await _appended(world, chat)
+
+    proofs = world.folders.mkdir(f"root/2026/11/Compras - Pagos/{expense.folder_name}/Comprobantes")
+    assert world.folders.files_in(proofs) == {"Pago_01.jpg": b"proof"}
+    assert [write[2] for write in world.sheet.writes] == [FIRST_ROW]
+    assert world.sheet.writes[0][4][:3] == ("BCP S/", "14/11/2026", PENDING)
+    assert await world.book_states() == [("present", PENDING)]
+
+
+async def test_the_job_run_twice_writes_the_sheet_once(world: _World) -> None:
+    """R-G15: the book row's idempotency key leaves one sheet write."""
+    chat = world.chat()
+    env = await world.env(chat)
+    expense, staged = await _paid_expense(world, env)
+    job = after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False)
+
+    await world.run(chat, job)
+    await world.run(chat, job)
+
+    assert len(world.sheet.writes) == 1
+
+
+async def test_an_unreachable_sheet_leaves_the_row_pending(
+    world: _World, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G9, D5: a warning, no message, and the row waits for the next run."""
+    chat = world.chat()
+    env = await world.env(chat)
+    expense, staged = await _paid_expense(world, env)
+    world.sheet.fail("write")
+
+    with caplog.at_level(logging.WARNING, logger=after.logger.name):
+        sent = await world.run(
+            chat, after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False)
+        )
+
+    assert sent == []
+    assert world.sheet.writes == []
+    assert await world.book_states() == [("pending", PENDING)]
+    assert [r.levelname for r in caplog.records if r.name == after.logger.name] == ["WARNING"]
+
+
+async def test_a_deleted_row_is_reported_to_the_owner_once(world: _World) -> None:
+    """R-G16, R-G17: GA-021 once, and the book row is gone."""
+    chat = world.chat()
+    env, expense = await _appended(world, chat)
+    del world.sheet.grid[("s", "2026")][FIRST_ROW]
+    await _file_invoice(world, expense.id)
+    job = after.after_message(env, expense.id, [], person=OWNER, rewrite=True)
+
+    first = await world.run(chat, job)
+    second = await world.run(chat, job)
+
+    assert [(m.rule_id, m.profile_id) for m in first] == [("GA-021", OWNER)]
+    assert "14/11/2026" in first[0].text
+    assert PENDING in first[0].text
+    assert "1,200.00" in first[0].text
+    assert second == []
+    assert await world.book_states() == [("gone", PENDING)]
+
+
+async def test_two_identical_rows_are_asked_and_the_pick_is_rewritten_once(world: _World) -> None:
+    """R-G16, D12: GA-022 lists both rows; the pressed one is rewritten, and only once."""
+    chat = world.chat()
+    sent, second_button = await _asked_about_twins(world, chat, OWNER)
+
+    assert [(m.rule_id, m.profile_id) for m in sent] == [("GA-022", OWNER)]
+    assert [b.title for b in sent[0].buttons] == ["Fila 12", "Fila 13"]
+    world.sheet.writes.clear()
+
+    replies = await chat.press(second_button)
+    again = await chat.press(second_button)
+
+    assert [r.rule_id for r in replies] == ["GA-014"]
+    assert (_concept(world, 12), _concept(world, 13)) == (PENDING, CLEARED)
+    assert len(world.sheet.writes) == 1
+    assert again == []
+
+
+async def test_a_picked_row_no_longer_there_is_reported(world: _World) -> None:
+    """D12: a row gone by the time of the press gets GA-021 and nothing is written."""
+    chat = world.chat()
+    _, second_button = await _asked_about_twins(world, chat, OWNER)
+    del world.sheet.grid[("s", "2026")][13]
+    world.sheet.writes.clear()
+
+    replies = await chat.press(second_button)
+
+    assert [r.rule_id for r in replies] == ["GA-021"]
+    assert world.sheet.writes == []
+
+
+async def test_the_person_asked_may_press_without_being_admin(world: _World) -> None:
+    """R-G23, D12: the one GA-022 went to picks the row."""
+    chat = world.chat(DB_CHATTER)
+    person = await chat.ready()
+    _, second_button = await _asked_about_twins(world, chat, person)
+
+    replies = await chat.press(second_button)
+
+    assert [r.rule_id for r in replies] == ["GA-014"]
+    assert _concept(world, 13) == CLEARED
+
+
+async def test_another_gastos_person_may_not_press(world: _World) -> None:
+    """R-G23, D12: K-002, and the sheet is left alone."""
+    _, second_button = await _asked_about_twins(world, world.chat(), OWNER)
+    world.sheet.writes.clear()
+
+    replies = await world.chat(DB_CHATTER).press(second_button)
+
+    assert [r.rule_id for r in replies] == ["K-002"]
+    assert world.sheet.writes == []

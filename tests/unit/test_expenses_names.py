@@ -11,10 +11,13 @@ import pytest
 from invoicebot.modules.expenses.names import (
     InvoiceState,
     ParsedConcept,
+    clean_label,
+    clean_short_name,
     concept,
     date_text,
     doc_text,
     folder_name,
+    has_oversized_prefix,
     invoice_file_name,
     money,
     month_of,
@@ -159,3 +162,32 @@ def test_number_query_fills_the_year_and_month_it_is_not_given(
 def test_month_of_uses_the_local_month() -> None:
     """E-D007: 03:00 UTC on 1 December is still November in Lima."""
     assert month_of(datetime(2026, 12, 1, 3, 0, tzinfo=UTC), ZoneInfo("America/Lima")) == (2026, 11)
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("Grifo\x00 Sur ", "Grifo Sur"),
+        ("a" * 50, "a" * 40),
+        ("(x)", None),
+        ("", None),
+        ("  \x01 ", None),
+    ],
+)
+def test_clean_short_name(text: str, expected: str | None) -> None:
+    """R-G17, D10: control characters and spaces cleaned, 40 characters at most, no parentheses."""
+    assert clean_short_name(text) == expected
+
+
+def test_clean_label_cuts_to_twenty_characters() -> None:
+    """D10: a label is at most 20 characters."""
+    assert len(clean_label("guía de remisión larga 2026")) == 20
+    assert clean_label("guía de remisión larga 2026") == "guía de remisión lar"
+
+
+@pytest.mark.parametrize(
+    ("name", "expected"), [("1000_B", True), ("999_B", False), ("01_A", False), ("x", False)]
+)
+def test_has_oversized_prefix(name: str, expected: bool) -> None:
+    """R-G8: four or more digits before the underscore is never a payee number."""
+    assert has_oversized_prefix(name) is expected

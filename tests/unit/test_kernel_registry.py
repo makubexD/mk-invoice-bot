@@ -1,9 +1,11 @@
 """Tests for the ERP module registry."""
 
+from dataclasses import replace
+
 import pytest
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.registry import FileSteps, MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog
 
 
@@ -92,3 +94,11 @@ def test_catalogs_start_with_the_kernel_catalog() -> None:
     catalogs = Registry.build([admin], frozenset()).catalogs()
     assert catalogs[0].prefix == "K-"
     assert catalogs[1] is admin.catalog
+
+
+def test_attach_step_outside_the_file_steps_is_rejected() -> None:
+    """R-G26: the attach step must be one of the module's file steps."""
+    module = replace(_module(), files=FileSteps(frozenset({"foto"}), lambda _focus: None, "otro"))
+
+    with pytest.raises(ValueError, match="attach step"):
+        Registry.build([module], frozenset())
