@@ -342,3 +342,10 @@ async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) ->
     assert list(await bank.chat.press("k_fq_att")) == []
     assert await bank.rows() == {}
     assert await bank.focus() == PARKED_STEP
+    bank.chat.at(NOW)
+    await bank.chat.press("k_fq_cap")
+    async with bank.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
+        )
+        assert await cur.fetchone() == (1,)

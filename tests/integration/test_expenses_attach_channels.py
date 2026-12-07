@@ -381,7 +381,8 @@ async def test_a_payment_proof_waits_for_another_one_being_named(db_pool: Pool) 
     async with db_pool.connection() as conn:
         await expenses.record_payment(conn, expense, PAID, actor=OWNER, now=OPENED)
         other = asyncio.create_task(pay())
-        await asyncio.wait({other}, timeout=1)
+        done, _ = await asyncio.wait({other}, timeout=1)
+        assert not done
     await other
 
     async with db_pool.connection() as conn:
