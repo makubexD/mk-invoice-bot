@@ -162,7 +162,7 @@ Values. `{file}` is "la foto" or "el archivo"; `{record}` is the record's name (
 `{lines}` in BA-001 are `Banco A · soles`; in BA-003 `Banco A · soles: ago, set, oct`.
 
 Lists inside a text show at most 9 entries, then ` y {n} más` (or a last line `y {n} más`); names in them are cut to
-20 characters. In GA-009, `{payments}` is `S/ 1,200.00 · 14/11/2026` entries joined by `, `, or `ninguno`;
+20 characters. In GA-009, `{payments}` is `S/ 1,200.00 · 14/11/2026` entries joined by `, `, then ` ({state})` with R-G14's payment state, or `ninguno`;
 `{invoice}` is `F001-123 · S/ 1,200.00`, `falta` or `sin factura`; `{missing}` is `\nFalta: ` and the other missing
 documents (`guía`, a document's label), or empty, so a missing invoice shows once. In GA-018 each line of `{lines}` is
 `G-2026-11-14 · {vendor} · falta {documents}`, for example `G-2026-11-14 · Grifo Sur · falta factura, guía`.
@@ -229,3 +229,4 @@ cut to 20 characters.
 | E-D049 | R-G8 and R-G19 read and file into month and expense folders the owner made by hand, which the `drive.file` scope cannot see, so the bot's Google account (R-G27 `account`) needs the full `drive` scope. The owner grants it once, by hand, when E4a's last part ships; until then the bot reports such folders instead of filing into them. |
 | E-D050 | Retries of book writes (R-G9) and the delayed accountants' copy (R-G18) need a job that runs every few minutes; the kernel has only daily tasks (R-C21), so E4a adds a periodic module task to the kernel, its first caller. |
 | E-D062 | The file question (R-G26) uses K-010 and K-011, since K-008 and K-009 are MVP 0's. A database person at a step with no record gets K-010 with only "Descartar", because capture is not theirs (R-K21). "Descartar", and a press with nothing pending, send nothing. "Es una factura" hands capture a copy of the stored original whose `external_id` is the original's plus `#k`, so a second press is a duplicate and does nothing. |
+| E-D063 | Readings taken while planning part 2. Confirmations (GA-008, GA-014, GA-015, GA-024, GA-025) are queued in the message's transaction; Drive, the book append, the owner-row read and the rewrite run after the commit, and GA-021 and GA-022 come from that work. "Nuevo gasto" asks proof, unread fields, payee, account (only when R-G7 cannot pick it), category, and the category press creates the expense. A proof without a currency lists every active account and takes the chosen one's. "Registrar pago" asks for the proof. GA-009's `{payments}` ends with the payment state. "Otro documento" is labelled by the file's name, cut to 20; marking a document as expected has no screen in this part. An invoice XML is read and the PDF is still asked for. GA-022's candidates are buttons titled `Fila {n}`. |

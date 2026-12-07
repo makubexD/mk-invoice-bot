@@ -1,0 +1,113 @@
+"""R-K5, spec §4: the GA texts, the titles and the pieces the expense screens are filled with."""
+
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from invoicebot.kernel.texts import merge, spec_rows
+from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
+from invoicebot.modules.catalog.texts_es import CATALOG
+from invoicebot.modules.expenses import format as fmt
+from invoicebot.modules.expenses.names import InvoiceState
+from invoicebot.modules.expenses.records import Expense, Payment
+from invoicebot.modules.expenses.settings import Account
+from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES, TITLES
+
+SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp4a" / "spec.md"
+PART_IDS = [f"GA-{n:03d}" for n in (*range(1, 18), 21, 22, 24, 25)]
+NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+
+
+def test_the_catalog_holds_this_parts_texts() -> None:
+    """R-K5: GA-001 to GA-017, GA-021, GA-022, GA-024 and GA-025."""
+    assert sorted(EXPENSES.entries) == PART_IDS
+
+
+@pytest.mark.parametrize("text_id", PART_IDS)
+def test_each_text_equals_its_spec_row(text_id: str) -> None:
+    """R-K5: the spec is the source of the text."""
+    assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id].replace("\\n", "\n")
+
+
+@pytest.mark.parametrize("key", sorted(TITLES))
+def test_each_title_fits_a_button(key: str) -> None:
+    """R-K16: a title is at most 20 characters, with its number filled in."""
+    assert len(TITLES[key].format(n=999)) <= 20
+
+
+def test_the_catalogs_merge() -> None:
+    """R-K5: no id is used twice across the modules."""
+    assert "GA-001" in merge([KERNEL, ADMIN_CATALOG, CATALOG, EXPENSES])
+
+
+def _payment(amount: str, day: int) -> Payment:
+    return Payment(1, 1, "BA-PEN", date(2026, 11, day), Decimal(amount), "PEN", None, "ana", NOW)
+
+
+def test_payments_text_without_payments_is_ninguno() -> None:
+    """R-G14, D9: no payment, no state."""
+    assert fmt.payments_text([], "pagado") == "ninguno"
+
+
+def test_payments_text_joins_the_payments_and_adds_the_state() -> None:
+    """R-G14, D9: amounts and days joined, then the state in parentheses."""
+    text = fmt.payments_text([_payment("1200.00", 14), _payment("5.50", 15)], "pago parcial")
+    assert text == "S/ 1,200.00 · 14/11/2026, S/ 5.50 · 15/11/2026 (pago parcial)"
+
+
+def _expense(state: InvoiceState) -> Expense:
+    filed = state == "filed"
+    return Expense(
+        id=1,
+        number="G-2026-11-14",
+        year=2026,
+        month=11,
+        nn=14,
+        party_id=1,
+        category_id=1,
+        folder_name="14_Grifo Sur",
+        folder_id=None,
+        invoice_state=state,
+        invoice_kind="factura" if filed else None,
+        invoice_doc="F001-123" if filed else None,
+        invoice_total=Decimal("1200.00") if filed else None,
+        invoice_currency="PEN" if filed else None,
+        invoice_file_id=None,
+        state="open",
+        cancelled_at=None,
+        created_by="ana",
+        created_at=NOW,
+    )
+
+
+@pytest.mark.parametrize(
+    ("state", "expected"),
+    [("filed", "F001-123 · S/ 1,200.00"), ("missing", "falta"), ("not_applicable", "sin factura")],
+)
+def test_invoice_text(state: InvoiceState, expected: str) -> None:
+    """R-G14: the card's invoice line in its three states."""
+    assert fmt.invoice_text(_expense(state)) == expected
+
+
+@pytest.mark.parametrize(
+    ("missing", "expected"), [(("factura", "guía"), "\nFalta: guía"), (("factura",), ""), ((), "")]
+)
+def test_missing_text_leaves_the_invoice_out(missing: tuple[str, ...], expected: str) -> None:
+    """R-G14: a missing invoice shows once, on its own line."""
+    assert fmt.missing_text(missing) == expected
+
+
+def test_account_title_cuts_the_name_to_fit_a_row() -> None:
+    """R-K16: the name cut to 14, then the currency: 20 characters in all."""
+    account = Account(code="X", name="Banco de Ejemplo Largo", currency="USD", sheet_code="X")
+    assert fmt.account_title(account) == "Banco de Ejemp · USD"
+
+
+def test_cut_and_record_name() -> None:
+    """R-K16, R-G26: titles are cut to 20; the file question names the expense."""
+    assert fmt.cut("a" * 30) == "a" * 20
+    assert fmt.record_name("G-2026-11-14") == "el gasto G-2026-11-14"
+    assert PIECES["menu_title"] == "Gastos y libro de bancos"
