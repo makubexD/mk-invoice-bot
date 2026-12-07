@@ -10,7 +10,7 @@ import asyncio
 import json
 import logging
 import sys
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 
 from invoicebot.config.models import Extraction, MediaLimits
@@ -25,6 +25,8 @@ HELPER_MODULE = "invoicebot.extract.text"
 MAX_OUTPUT_BYTES = 256 * 1024
 #: The currencies an expense can be filed in; any other leaves the total for the person to type.
 _CURRENCIES = frozenset({"PEN", "USD"})
+#: SUNAT document types an expense can be backed by.
+_KINDS = {"01": "factura", "03": "boleta"}
 
 
 @dataclass(frozen=True)
@@ -84,8 +86,15 @@ def _from_xml(data: bytes) -> FileText:
     reading = parse_invoice_xml(data)
     serie, numero = reading.fields.get("serie"), reading.fields.get("numero")
     doc = None if serie is None or numero is None else f"{serie.value}-{numero.value}"
+    issuer, tipo = reading.fields.get("ruc_emisor"), reading.fields.get("tipo")
+    base = FileText(
+        "",
+        doc=doc,
+        issuer=None if issuer is None else issuer.value,
+        kind=None if tipo is None else _KINDS.get(tipo.value),
+    )
     currency = invoice_currency(data)
     if currency not in _CURRENCIES:
-        return FileText("", doc=doc)
+        return base
     total = reading.amount("total")
-    return FileText("", doc=doc, total=total, currency=None if total is None else currency)
+    return replace(base, total=total, currency=None if total is None else currency)

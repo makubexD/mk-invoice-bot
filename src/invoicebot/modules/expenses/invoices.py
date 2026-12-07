@@ -1,0 +1,283 @@
+"""File the supplier invoice an expense lacks when there is no doubt, else ask which one it is (R-G20).
+
+The searches run outside a transaction. Filing re-checks everything it rests on while the expense row is
+locked, because a person may have acted meanwhile.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import date, datetime, timedelta
+from pathlib import Path
+from typing import Any
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+
+from invoicebot.channels.base import Button
+from invoicebot.kernel import capture_lookup
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.expenses import (
+    after,
+    api,
+    book,
+    candidates,
+    changes,
+    expenses,
+    names,
+    rights,
+    screens,
+)
+from invoicebot.modules.expenses.audit import audit_change
+from invoicebot.modules.expenses.candidates import Candidate, Mailed
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv
+from invoicebot.modules.expenses.texts_es import PIECES
+
+logger = logging.getLogger(__name__)
+
+Conn = AsyncConnection[Any]
+
+#: An invoice may be dated this long before its expense was opened.
+_DAYS_BEFORE = 15
+#: Document rows of one GA-020 page; "Más" and "Ninguno" follow, 10 rows in all (R-K16).
+_PAGE = 8
+_ACTOR = "bot"
+_ASKED = "invoice_asked"
+#: The filing is the owner's, with the owner's right to change any expense.
+_OWNER_AREAS = frozenset({"admin"})
+
+_WAITING_SQL = """
+    SELECT e.id AS expense_id, e.number, e.created_by, e.created_at, e.party_id, p.ruc, p.short_name
+    FROM expenses_expenses e JOIN catalog_parties p ON p.id = e.party_id
+    WHERE e.state = 'open' AND e.invoice_state = 'missing' AND p.ruc IS NOT NULL
+    ORDER BY e.id
+"""
+_LOCK_SQL = (
+    "SELECT party_id FROM expenses_expenses "
+    "WHERE id = %s AND state = 'open' AND invoice_state = 'missing' FOR UPDATE"
+)
+
+type Check = Callable[[Conn, int, Candidate], Awaitable[bool]]
+
+
+@dataclass(frozen=True)
+class _Waiting:
+    expense_id: int
+    number: str
+    created_by: str
+    created_at: datetime
+    party_id: int
+    ruc: str
+    short_name: str
+
+    def since(self, env: ExpensesEnv) -> date:
+        return self.created_at.astimezone(env.tz).date() - timedelta(days=_DAYS_BEFORE)
+
+
+async def run(env: ExpensesEnv, task: TaskContext) -> None:
+    """Search for every open expense whose invoice is missing and whose vendor has a RUC."""
+    async with task.transaction() as conn, conn.cursor(row_factory=class_row(_Waiting)) as cur:
+        await cur.execute(_WAITING_SQL)
+        waiting = await cur.fetchall()
+    by_ruc: dict[str, list[_Waiting]] = {}
+    for expense in waiting:
+        by_ruc.setdefault(expense.ruc, []).append(expense)
+    for ruc, group in by_ruc.items():
+        mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group))
+        for expense in group:
+            try:
+                await _search(env, task, expense, mail)
+            except StorageUnavailable:
+                logger.warning("expenses invoices: %s left for the next run", expense.number)
+
+
+async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed]:
+    if env.mail is None:
+        return []
+    try:
+        messages = await env.mail.find(ruc, since)
+    except StorageUnavailable:
+        logger.warning("expenses invoices: the mailbox could not be read")
+        return []
+    return await candidates.mailed(messages, env.reader, ruc)
+
+
+async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]) -> None:
+    since = expense.since(env)
+    async with task.transaction() as conn:
+        delivered = await capture_lookup.delivered(conn, expense.ruc, since)
+        merged = candidates.merge(
+            candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
+        )
+        found = [c for c in merged if not await _filed(conn, expense.party_id, c.doc)]
+    if not found:
+        return
+    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+        return
+    await _ask(task, expense, found)
+
+
+async def _filed(conn: Conn, party_id: int, doc: str) -> bool:
+    """Whether this vendor's number is already on an expense."""
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_expenses WHERE party_id = %s AND invoice_doc = %s LIMIT 1", (party_id, doc)
+    )
+    return await cur.fetchone() is not None
+
+
+async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
+    """Whether nobody needs to look: payments equal to the total, and no other expense waiting."""
+    if candidate.total is None or candidate.currency is None:
+        return False
+    if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
+        return False
+    cur = await conn.execute(
+        "SELECT count(*) FROM expenses_expenses WHERE state = 'open' AND invoice_state = 'missing' "
+        "AND party_id = (SELECT party_id FROM expenses_expenses WHERE id = %s)",
+        (expense_id,),
+    )
+    return await cur.fetchone() == (1,)
+
+
+async def file_candidate(
+    env: ExpensesEnv,
+    task: TaskContext,
+    expense_id: int,
+    candidate: Candidate,
+    *,
+    only_if: Check | None = None,
+) -> bool:
+    """File ``candidate`` on the expense, rewrite its book rows and say so (GA-019).
+
+    Returns False, with nothing written, when the expense no longer waits for an invoice, the number is
+    already filed, ``only_if`` refuses or the PDF is gone.
+
+    Raises:
+        StorageUnavailable: Drive could not save the PDF; nothing is recorded.
+    """
+    try:
+        data = await _data(candidate)
+    except OSError:
+        logger.warning("expenses invoices: a captured PDF could not be read")
+        return False
+    async with env.lock:
+        async with task.transaction() as conn:
+            locked = await (await conn.execute(_LOCK_SQL, (expense_id,))).fetchone()
+            if locked is None or await _filed(conn, locked[0], candidate.doc):
+                return False
+            if only_if is not None and not await only_if(conn, expense_id, candidate):
+                return False
+            await api.file_document(
+                conn,
+                _OWNER_AREAS,
+                env,
+                person=task.owner,
+                expense_id=expense_id,
+                kind="invoice",
+                label=None,
+                data=data,
+                ext="pdf",
+                mime="application/pdf",
+                invoice=(candidate.kind, candidate.doc, candidate.total, candidate.currency),
+                now=task.now(),
+            )
+        await _rewrite(env, task, expense_id)
+    await _tell_filed(task, expense_id, candidate)
+    return True
+
+
+async def _data(candidate: Candidate) -> bytes:
+    if isinstance(candidate.pdf, Path):
+        return await asyncio.to_thread(candidate.pdf.read_bytes)
+    return candidate.pdf
+
+
+async def _rewrite(env: ExpensesEnv, task: TaskContext, expense_id: int) -> None:
+    """Rewrite the rows now; several identical ones are asked of every holder (R-G16)."""
+    try:
+        result = await book.rewrite_expense(
+            task.transaction, env.sheets, env.settings.book, expense_id, task.now()
+        )
+    except StorageUnavailable:
+        logger.warning("expenses invoices: the book rewrite is left for the sync")
+        return
+    for row, found in result.ambiguous:
+        async with task.transaction() as conn:
+            holders = await task.holders(conn, rights.AREA)
+            unasked = [p for p in sorted(holders) if not await after.was_asked(conn, row.id, p)]
+        for person in unasked:
+            await after.ask_which(task, row, found, person)
+
+
+async def _tell_filed(task: TaskContext, expense_id: int, candidate: Candidate) -> None:
+    async with task.transaction() as conn:
+        expense = await expenses.get(conn, expense_id)
+        if expense is None or candidate.total is None or candidate.currency is None:
+            return
+        holders = await task.holders(conn, rights.AREA)
+        short_name = await _short_name(conn, expense)
+        creator = {expense.created_by} if expense.created_by in holders else set()
+        for person in sorted(creator | {task.owner}):
+            await task.notify(
+                conn,
+                person,
+                "GA-019",
+                doc=candidate.doc,
+                vendor=short_name,
+                total=names.money(candidate.total, candidate.currency),
+                number=expense.number,
+                concept=book.concept_of(expense),
+            )
+
+
+async def _short_name(conn: Conn, expense: Expense) -> str:
+    cur = await conn.execute("SELECT short_name FROM catalog_parties WHERE id = %s", (expense.party_id,))
+    row = await cur.fetchone()
+    return "" if row is None else str(row[0])
+
+
+def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[Button, ...]:
+    """Return one page of GA-020's list: documents, "Más" when others follow, and "Ninguno"."""
+    page = [
+        Button(
+            id=f"{screens.PREFIX}inv_{expense_id}_{c.doc}",
+            title=c.doc,
+            description=None if c.total is None or c.currency is None else names.money(c.total, c.currency),
+        )
+        for c in found[offset : offset + _PAGE]
+    ]
+    if len(found) > offset + _PAGE:
+        page.append(screens.button(f"invmore_{expense_id}_{offset + _PAGE}", PIECES["more"]))
+    page.append(screens.button(f"invnone_{expense_id}", PIECES["none_of_these"]))
+    return tuple(page)
+
+
+async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate]) -> None:
+    """Send GA-020, only when a number appears that no earlier question held (D5)."""
+    async with task.transaction() as conn:
+        if await (await conn.execute(_LOCK_SQL, (expense.expense_id,))).fetchone() is None:
+            return
+        cur = await conn.execute(
+            "SELECT detail->'docs' FROM k_audit WHERE module = 'expenses' AND action = %s AND subject = %s",
+            (_ASKED, f"expense:{expense.number}"),
+        )
+        asked = {doc for row in await cur.fetchall() for doc in row[0]}
+        docs = [candidate.doc for candidate in found]
+        if asked.issuperset(docs):
+            return
+        holders = await task.holders(conn, rights.AREA)
+        paid = await changes.paid(conn, expense.expense_id)
+        await audit_change(conn, task.now(), _ACTOR, _ASKED, expense.number, {"docs": docs})
+        await task.notify(
+            conn,
+            expense.created_by if expense.created_by in holders else task.owner,
+            "GA-020",
+            buttons=rows(expense.expense_id, found),
+            vendor=expense.short_name,
+            number=expense.number,
+            paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or PIECES["no_payments"],
+        )

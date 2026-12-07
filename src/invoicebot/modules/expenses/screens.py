@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
+from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -32,11 +33,19 @@ class Seams:
     sunat: SunatPort
     slots: SlowSlots
     lock: asyncio.Lock
+    mail: MailSearch | None = None
 
     def env(self, timezone: str) -> ExpensesEnv:
         """Return what the Drive and sheet functions take, in the owner's time zone."""
         return ExpensesEnv(
-            self.folders, self.sheets, self.settings, self.data_dir, ZoneInfo(timezone), self.lock
+            self.folders,
+            self.sheets,
+            self.settings,
+            self.data_dir,
+            ZoneInfo(timezone),
+            self.lock,
+            self.reader,
+            self.mail,
         )
 
 

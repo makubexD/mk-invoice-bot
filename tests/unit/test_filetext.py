@@ -35,10 +35,10 @@ def _pdf(data: bytes) -> MediaFile:
     return MediaFile(data, "application/pdf", "a.pdf")
 
 
-def _xml(currency: str = "PEN", prolog: str = "") -> MediaFile:
+def _xml(currency: str = "PEN", prolog: str = "", extra: str = "") -> MediaFile:
     body = f"""<?xml version="1.0" encoding="UTF-8"?>{prolog}
 <Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2">
-  <ID>F001-123</ID>
+  <ID>F001-123</ID>{extra}
   <DocumentCurrencyCode>{currency}</DocumentCurrencyCode>
   <LegalMonetaryTotal><PayableAmount>118.00</PayableAmount></LegalMonetaryTotal>
 </Invoice>"""
@@ -60,6 +60,17 @@ async def test_an_invoice_xml_gives_its_document_total_and_currency() -> None:
     read = await _reader().read(_xml())
 
     assert read == FileText("", doc="F001-123", total=Decimal("118.00"), currency="PEN")
+
+
+@pytest.mark.parametrize(("tipo", "kind"), [("01", "factura"), ("03", "boleta"), ("08", None)])
+async def test_an_invoice_xml_names_its_issuer_and_kind(tipo: str, kind: str | None) -> None:
+    """R-G20: whose document it is and whether an expense can be backed by it."""
+    party = "<AccountingSupplierParty><Party><PartyIdentification><ID>20999999991</ID>"
+    party += "</PartyIdentification></Party></AccountingSupplierParty>"
+
+    read = await _reader().read(_xml(extra=f"<InvoiceTypeCode>{tipo}</InvoiceTypeCode>{party}"))
+
+    assert (read.issuer, read.kind) == ("20999999991", kind)
 
 
 async def test_a_currency_an_expense_cannot_hold_leaves_the_total_empty() -> None:

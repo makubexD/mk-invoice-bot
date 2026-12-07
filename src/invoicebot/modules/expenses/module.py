@@ -75,6 +75,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         deps.sunat,
         deps.slots,
         asyncio.Lock(),
+        deps.mail,
     )
     every = timedelta(minutes=settings.copy_delay_minutes)
     return Module(

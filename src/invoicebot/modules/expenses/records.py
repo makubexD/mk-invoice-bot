@@ -14,6 +14,8 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.files import FileReader
+from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.expenses.names import InvoiceState
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings
@@ -177,3 +179,6 @@ class ExpensesEnv:
     tz: ZoneInfo
     #: One for the whole process: folder creation, file saves and background book runs take turns.
     lock: asyncio.Lock
+    #: Without them the mailbox is not searched and its files are not read.
+    reader: FileReader | None = None
+    mail: MailSearch | None = None

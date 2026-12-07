@@ -27,6 +27,11 @@ EXPENSES = Catalog(
         ),
         "GA-017": 'No encontré gastos con "{text}".',
         "GA-018": "Faltan documentos en {n} gastos:\n{lines}",
+        "GA-019": (
+            "Llegó la factura {doc} de {vendor} por {total}. La guardé en {number} y la fila del libro "
+            "de bancos ahora dice:\n{concept}"
+        ),
+        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?",
         "GA-021": (
             "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
             "No escribí nada. Si la borraste a mano, no hace falta hacer más."
@@ -65,6 +70,7 @@ TITLES = {
     "more": "Más",
     "sheet_row": "Fila {n}",
     "see_pending": "Ver pendientes",
+    "none_of_these": "Ninguno",
 }
 
 #: The parts the texts above are filled with, and the headings (R-K10).

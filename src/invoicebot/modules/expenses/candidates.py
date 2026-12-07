@@ -1,0 +1,140 @@
+"""The invoices that may be the one an expense lacks, from capture and from the mailbox (R-G20).
+
+Only a candidate with a total can be filed without a person: capture's, or a mailbox PDF paired with its XML.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from pathlib import Path, PurePath
+
+from invoicebot.kernel.capture_lookup import CapturedInvoice
+from invoicebot.kernel.files import FileReader, FileText, MediaFile
+from invoicebot.kernel.mail import MailMessage
+from invoicebot.modules.expenses import reading
+
+_CURRENCIES = frozenset({"PEN", "USD"})
+#: Without an XML, only a number starting with these says what the document is.
+_KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
+
+
+@dataclass(frozen=True)
+class Candidate:
+    """One factura or boleta with its PDF; ``total`` and ``currency`` are both set or both None."""
+
+    doc: str
+    kind: str
+    total: Decimal | None
+    currency: str | None
+    pdf: bytes | Path
+
+
+@dataclass(frozen=True)
+class Mailed:
+    """A candidate found in the mailbox and the day its message arrived."""
+
+    received: date
+    candidate: Candidate
+
+
+def _candidate(
+    doc: str, kind: str, total: Decimal | None, currency: str | None, pdf: bytes | Path
+) -> Candidate:
+    if total is None or currency not in _CURRENCIES:
+        return Candidate(doc, kind, None, None, pdf)
+    return Candidate(doc, kind, total, currency, pdf)
+
+
+def _number(text: str | None) -> str | None:
+    found = None if text is None else reading.doc_from_text(text)
+    return None if found is None else found[1]
+
+
+def captured(invoices: Iterable[CapturedInvoice]) -> list[Candidate]:
+    """Return capture's invoices as candidates, their numbers written as the bot writes them."""
+    return [
+        _candidate(number, i.kind, i.total, i.currency, i.pdf_path)
+        for i in invoices
+        if (number := _number(i.doc)) is not None
+    ]
+
+
+async def mailed(messages: Sequence[MailMessage], reader: FileReader | None, ruc: str) -> list[Mailed]:
+    """Return the candidates of the messages that belong to ``ruc``: an attachment's name or text holds it."""
+    found: list[Mailed] = []
+    for message in messages:
+        found += [Mailed(message.received, c) for c in await _of_message(message.files, reader, ruc)]
+    return found
+
+
+async def _read(reader: FileReader | None, file: MediaFile) -> FileText:
+    return FileText("") if reader is None else await reader.read(file)
+
+
+def _is_pdf(file: MediaFile) -> bool:
+    return file.mime == "application/pdf" or PurePath(file.name).suffix.lower() == ".pdf"
+
+
+async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc: str) -> list[Candidate]:
+    pdfs = [(file, await _read(reader, file)) for file in files if _is_pdf(file)]
+    xmls = [await _read(reader, file) for file in files if not _is_pdf(file)]
+    belongs = any(xml.issuer == ruc for xml in xmls) or any(
+        ruc in file.name or ruc in read.text for file, read in pdfs
+    )
+    if not belongs:
+        return []
+    found = []
+    for file, read in pdfs:
+        own = reading.doc_from_name(file.name) or reading.doc_from_text(read.text)
+        number = None if own is None else own[1]
+        xml = _xml_of(number, xmls, only_pair=len(pdfs) == 1 and len(xmls) == 1)
+        candidate = _from_pdf(file, number) if xml is None else _from_xml(file, xml, ruc)
+        if candidate is not None:
+            found.append(candidate)
+    return found
+
+
+def _xml_of(number: str | None, xmls: Sequence[FileText], *, only_pair: bool) -> FileText | None:
+    """Return the XML of this PDF: the one with its number, or the only one beside a PDF with none."""
+    for xml in xmls:
+        xml_number = _number(xml.doc)
+        if xml_number is not None and (number == xml_number or (number is None and only_pair)):
+            return xml
+    return None
+
+
+def _from_xml(file: MediaFile, xml: FileText, ruc: str) -> Candidate | None:
+    """Return nothing for another issuer's document, or one that is no factura or boleta."""
+    number = _number(xml.doc)
+    if number is None or xml.issuer != ruc or xml.kind is None:
+        return None
+    return _candidate(number, xml.kind, xml.total, xml.currency, file.data)
+
+
+def _from_pdf(file: MediaFile, number: str | None) -> Candidate | None:
+    kind = None if number is None else _KIND_BY_LETTER.get(number[0])
+    if number is None or kind is None:
+        return None
+    return Candidate(number, kind, None, None, file.data)
+
+
+def merge(first: Sequence[Candidate], then: Sequence[Candidate]) -> list[Candidate]:
+    """Return one candidate per number, in number order.
+
+    ``first`` wins over ``then``. Within ``then`` a total beats none, and two different totals leave none.
+    """
+    later: dict[str, Candidate] = {}
+    for candidate in then:
+        kept = later.get(candidate.doc)
+        if kept is None or kept.total is None:
+            later[candidate.doc] = candidate
+        elif candidate.total is not None and (candidate.total, candidate.currency) != (
+            kept.total,
+            kept.currency,
+        ):
+            later[candidate.doc] = replace(kept, total=None, currency=None)
+    found = later | {candidate.doc: candidate for candidate in first}
+    return [found[doc] for doc in sorted(found)]

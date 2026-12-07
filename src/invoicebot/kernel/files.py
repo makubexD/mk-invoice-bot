@@ -53,6 +53,9 @@ class FileText:
     doc: str | None = None
     total: Decimal | None = None
     currency: str | None = None
+    #: From an XML only: the issuer's RUC, and "factura" or "boleta" when it is one.
+    issuer: str | None = None
+    kind: str | None = None
 
 
 class MediaUnavailable(Exception):
