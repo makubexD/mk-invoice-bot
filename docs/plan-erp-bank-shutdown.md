@@ -40,3 +40,7 @@ Tests:
 Files: `specs/erp/mvp4a/spec.md`.
 
 E-D123: a statement being filed when a shutdown cancels (E-D121) gets up to 10 s to finish.
+
+## Finished 2026-12-07
+
+Reviews done and fixed (extra time only once the upload started). Full suite 7638 passed, 93.64%.
