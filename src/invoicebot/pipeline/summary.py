@@ -14,6 +14,7 @@ from invoicebot.rules.messages_es import (
     ISSUER_NAMED,
     ISSUER_RUC,
     MESSAGES,
+    OFFICIAL_PDF_DESC,
     SOURCE_DESC,
     SUMMARY,
     SUMMARY_DATE_FORMAT,
@@ -34,8 +35,13 @@ def summary_text(
     today: date,
     extraction: Extraction,
     extra_lines: Sequence[str] = (),
+    *,
+    official_pdf: bool = False,
 ) -> str:
-    """Return the routed-invoice summary (spec 06 §1 "Summary message", D79, D80)."""
+    """Return the routed-invoice summary (spec 06 §1 "Summary message", D79, D80).
+
+    ``official_pdf`` names the PDF source as the official one the SUNAT port fetched (R-S14).
+    """
     tipo = reading.value("tipo") or ""
     lines = [
         SUMMARY.format(
@@ -45,7 +51,7 @@ def summary_text(
             fecha=shown_value(reading, DATE_FIELD) or "",
             issuer=issuer_desc(reading),
             total=reading.value("total") or "",
-            sources_line=SUMMARY_SOURCES.format(sources_desc=sources_desc(reading)),
+            sources_line=SUMMARY_SOURCES.format(sources_desc=sources_desc(reading, official_pdf)),
             flow_line=flow_line,
         )
     ]
@@ -101,7 +107,7 @@ def issuer_desc(reading: Reading) -> str:
     return ISSUER_NAMED.format(name=name, ruc=ruc)
 
 
-def sources_desc(reading: Reading) -> str:
+def sources_desc(reading: Reading, official_pdf: bool = False) -> str:
     """Return the summary's ``{sources_desc}``: where the required fields came from (D188).
 
     Sources are ordered by their first field in :data:`REQUIRED`; the source holding most
@@ -117,9 +123,10 @@ def sources_desc(reading: Reading) -> str:
     if not ordered:
         return ""
     primary = max(ordered, key=lambda source: len(sources[source]))
-    parts = [SOURCE_DESC[primary]]
+    descs = {**SOURCE_DESC, "pdf": OFFICIAL_PDF_DESC} if official_pdf else SOURCE_DESC
+    parts = [descs[primary]]
     parts.extend(
-        f"{SOURCE_DESC[source]}: {fields_desc(sources[source])}" for source in ordered if source != primary
+        f"{descs[source]}: {fields_desc(sources[source])}" for source in ordered if source != primary
     )
     return "; ".join(parts)
 

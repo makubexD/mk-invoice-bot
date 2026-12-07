@@ -19,7 +19,14 @@ import pytest
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchInvoice, FetchReason
 from invoicebot.fetchers.chain import Attempt, Exhausted, decide
-from invoicebot.fetchers.perunio import MAX_KEPT_BYTES, PAID_DIRECTORY, PerunioFetcher
+from invoicebot.fetchers.perunio import (
+    MAX_KEPT_BYTES,
+    PAID_DIRECTORY,
+    PerunioFetcher,
+    keep_paid,
+    load_paid,
+    paid_dir,
+)
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat.port import (
     DocFile,
@@ -657,7 +664,7 @@ async def test_fetch_kept_file_over_the_cap_is_skipped(
 
 @pytest.mark.skipif(os.geteuid() == 0, reason="root reads any file, so a mode 000 file is not unreadable")
 async def test_fetch_kept_file_that_cannot_be_read_is_skipped_and_asked_again(out_dir: Path) -> None:
-    """E-D055: a read error in _load_paid skips the file, and the port is asked for that kind."""
+    """E-D055: a read error in load_paid skips the file, and the port is asked for that kind."""
     paid = _paid(out_dir)
     paid.mkdir(parents=True)
     (paid / "pdf").write_bytes(PDF)
@@ -760,3 +767,26 @@ async def test_fetch_kept_file_is_private_to_the_owner(out_dir: Path) -> None:
 def test_max_kept_bytes_equals_the_library_file_cap() -> None:
     """R-S5: the fetcher's cap on a kept file is the library's cap on a download."""
     assert MAX_KEPT_BYTES == mk_sunat.perunio.MAX_FILE_BYTES
+
+
+PAID_KEY = DocKey("20000000001", "01", "E001", 40, "recibido")
+
+
+def test_paid_dir_is_the_fetchers_folder(out_dir: Path) -> None:
+    """R-S11: the shared paid folder is the one the fetcher keeps in."""
+    assert paid_dir(out_dir.parent, PAID_KEY) == _paid(out_dir)
+
+
+async def test_kept_pdf_is_read_back_and_the_fetcher_asks_only_for_the_xml(out_dir: Path) -> None:
+    """R-S11: a file kept with keep_paid is read by load_paid, and the fetcher then asks only for the rest."""
+    where = {"invoice_id": "7", "run": "x"}
+    folder = paid_dir(out_dir.parent, PAID_KEY)
+
+    assert keep_paid(folder, (DocFile("pdf", "pdf", PDF, "x"),), where)
+
+    (kept,) = load_paid(folder, frozenset({"pdf", "xml"}), where)
+    assert (kept.kind, kept.content) == ("pdf", PDF)
+    port = _RecordingPort(_pdf_xml())
+    result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
+    assert result.reason is FetchReason.OK
+    assert port.asked == [frozenset({"xml"})]

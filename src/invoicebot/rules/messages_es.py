@@ -173,6 +173,30 @@ MESSAGES: dict[str, str] = {
         "En el ticket leí «{strip}», pero no es una dirección completa. "
         "Escríbeme la dirección del portal de {razon_social} tal como aparece, o toca [No sé]."
     ),
+    "BR-K01": "📥 Recibido. Busco {tipo_name} {serie}-{numero} de RUC {ruc} (#{id}).",
+    "BR-K02": "Ese RUC no es válido ({reason}). Envíame la clave de nuevo.",
+    "BR-K03": "❗ SUNAT no tiene {tipo_name} {serie}-{numero} de RUC {ruc}. ¿La clave está bien?",
+    "BR-K04": (
+        "⏳ Perunio no responde ahora. Lo intento de nuevo cada {minutes} min hasta {until} y te aviso. "
+        "Puedes seguir enviando otros."
+    ),
+    "BR-K05": "❗ #{id} · No pude obtener {serie}-{numero} de RUC {ruc}. Intenté:\n{tried}",
+    "BR-K06": "✏️ Envíame la clave corregida de #{id}: RUC, serie y número.",
+    "BR-F24": "⚠ Perunio: quedan {credits} créditos (aviso bajo {threshold}).",
+    "BR-F25": (
+        "❗ Perunio sin créditos. Paré las búsquedas por clave hasta que recargues; "
+        'toca "Ya recargué" cuando lo hagas.'
+    ),
+    "BR-F26": (
+        "❗ Perunio rechazó la clave de acceso. Paré las búsquedas. "
+        'Revisa la clave en el servidor y toca "Probar".'
+    ),
+    "BR-F27": (
+        "❗ La respuesta de {source} cambió de forma y ya no la entiendo. "
+        'Paré esas consultas hasta que se corrija mk-sunat-api. Toca "Probar" cuando esté corregido.'
+    ),
+    "BR-F28": "🔄 Vuelvo a usar Perunio. Lo pruebo con #{id}.",
+    "BR-F28_none": "🔄 Vuelvo a usar Perunio; la próxima búsqueda lo prueba.",
     "BR-F07": (
         "❗ No pude obtener el XML/PDF de {serie}-{numero}. Intenté:\n"
         "{fetcher_lines}\n"
@@ -463,6 +487,7 @@ SOURCE_DESC: dict[str, str] = {
     "padron": "padrón",
     "llm": "IA",
     "user": "tú",
+    "clave": "la clave",
 }
 #: Summary line naming the fields repaired from the QR payload (D79).
 SUMMARY_INFERRED = "ℹ️ Deducido del comprobante: {fields_desc}"
@@ -598,6 +623,7 @@ FETCHER_DESC: dict[str, str] = {
     "portal_registry": "Portal del comercio",
     "sunat_sol": "SUNAT",
     "email_inbox": "Correo",
+    "perunio": "Perunio",
 }
 #: es-PE names of the required document kinds, used in BR-F07's ``{manual_docs_desc}``.
 DOC_DESC: dict[str, str] = {"pdf": "el PDF", "xml": "el XML"}
@@ -607,6 +633,34 @@ MAILBOX_DESC: dict[str, str] = {"gmail": "tu Gmail", "graph": "tu Outlook"}
 UPLOAD_XML_INVALID = "El XML que enviaste no es válido; no lo guardé."
 #: Reply to an uploaded XML that is not the invoice it was sent for (BR-F06, D101).
 UPLOAD_XML_MISMATCH = "El XML que enviaste no corresponde a {serie}-{numero}; no lo guardé."
+
+
+#: es-PE names of the document types a key can name, for BR-K01 and BR-K03 (R-S9).
+TIPO_NAME: dict[str, str] = {
+    "01": "la factura",
+    "03": "la boleta",
+    "07": "la nota de crédito",
+    "08": "la nota de débito",
+}
+#: BR-K02's ``{reason}`` for a RUC of the wrong length and for a wrong check digit (R-S8).
+KEY_RUC_LENGTH = "tiene {n} dígitos; debe tener 11"
+KEY_RUC_CHECK = "el dígito verificador no cuadra"
+#: BR-K04's ``{until}``: the retry's last time today or tomorrow, as ``HH:MM``.
+UNTIL_TODAY = "hoy a las {hhmm}"
+UNTIL_TOMORROW = "mañana a las {hhmm}"
+#: BR-K05's ``{tried}`` bullets (copy pending review, like BR-F07's).
+KEY_NOT_DOWNLOADABLE_LINE = "• Perunio: SUNAT no deja descargar este comprobante"
+KEY_GAVE_UP_LINE = "• Perunio: no respondió hasta {until}"
+KEY_MAY_HAVE_BILLED_LINE = "• Perunio: falló a medio camino; no lo reintento solo para no pagar dos veces"
+KEY_BLOCKED_LINE = "• Perunio: parado; ya avisé al administrador"
+KEY_BAD_PDF_LINE = "• Perunio: el PDF que devolvió no sirve"
+#: BR-F07's bullet for a fetcher whose provider is blocked (R-S13).
+FETCH_BLOCKED_LINE = "• {fetcher}: parado; ya avisé al administrador"
+#: Summary name of the PDF Perunio returns (R-S14).
+OFFICIAL_PDF_DESC = "PDF oficial (Perunio)"
+#: The Perunio admin notices' buttons (BR-F25, BR-F26, BR-F27).
+BUTTON_RECHARGED = "✅ Ya recargué"
+BUTTON_PROBE = "🔁 Probar"
 
 
 def fetcher_desc(name: str) -> str:

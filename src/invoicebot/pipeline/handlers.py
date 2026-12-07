@@ -10,7 +10,9 @@ message (or the file row and its ``extract`` job) commit together.
 from collections.abc import Mapping
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Literal
+from typing import Any, Literal
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Attachment, AttachmentKind, InboundMessage, MediaSource
 from invoicebot.channels.media_limits import MediaRejected, RejectionReason
@@ -109,22 +111,33 @@ def make_download_handler(
 
 
 async def _load_message(pool: Pool, invoice_id: int) -> InboundMessage:
-    """Read the oldest message linked to ``invoice_id`` (R-1.5)."""
+    """Read the oldest linked message that carries the invoice's document (R-1.5, R-S12)."""
     async with pool.connection() as conn, conn.transaction():
-        cur = await conn.execute(
-            """
-            SELECT payload_json
-            FROM messages
-            WHERE invoice_id = %s
-            ORDER BY received_at, external_id
-            LIMIT 1
-            """,
-            (invoice_id,),
-        )
-        row = await cur.fetchone()
-    if row is None:
-        raise RuntimeError(f"invoice {invoice_id} has no message")
-    return InboundMessage.model_validate(row[0])
+        msg = await document_message(conn, invoice_id)
+    if msg is None:
+        raise RuntimeError(f"invoice {invoice_id} has no message with a photo or PDF")
+    return msg
+
+
+async def document_message(conn: AsyncConnection[Any], invoice_id: int) -> InboundMessage | None:
+    """Return the oldest message linked to ``invoice_id`` whose attachment is a photo or PDF, or None.
+
+    A key invoice starts from a text, so its document is a PDF sent later (R-S12). An XML never
+    is the document.
+    """
+    cur = await conn.execute(
+        """
+        SELECT payload_json
+        FROM messages
+        WHERE invoice_id = %s
+          AND payload_json->'attachments'->0->>'kind' IN ('photo', 'pdf')
+        ORDER BY received_at, external_id
+        LIMIT 1
+        """,
+        (invoice_id,),
+    )
+    row = await cur.fetchone()
+    return None if row is None else InboundMessage.model_validate(row[0])
 
 
 def _first_attachment(msg: InboundMessage) -> Attachment:

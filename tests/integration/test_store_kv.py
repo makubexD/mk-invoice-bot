@@ -9,7 +9,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.store.kv import get, put
+from invoicebot.store.kv import get, put, put_new
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -57,3 +57,27 @@ async def test_second_put_replaces_first(
         found = await get(conn, KEY)
 
     assert found == "second"
+
+
+async def test_put_new_twice_inserts_once_and_keeps_the_first_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.3: put_new says True for the call that inserted and False after, and the first value stays."""
+    async with db_pool.connection() as conn:
+        first = await put_new(conn, KEY, "one", None)
+        second = await put_new(conn, KEY, "two", None)
+        found = await get(conn, KEY)
+
+    assert (first, second, found) == (True, False, "one")
+
+
+async def test_put_new_over_an_expired_row_inserts(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-4.3: an expired value counts as absent, so put_new replaces it and says True."""
+    async with db_pool.connection() as conn:
+        await put(conn, KEY, "old", timedelta(seconds=-1))
+        inserted = await put_new(conn, KEY, "new", timedelta(hours=1))
+        found = await get(conn, KEY)
+
+    assert (inserted, found) == (True, "new")

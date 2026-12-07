@@ -72,12 +72,16 @@ class SunatUnavailable(SunatPortError):
         self.retry_after = retry_after
 
 
+#: Why the provider blocks us: quota spent, bad credentials or a changed response (R-S1).
+BlockKind = Literal["quota", "auth", "changed"]
+
+
 class SunatBlocked(SunatPortError):
     """The provider refuses us: quota spent, bad credentials or a changed page."""
 
     def __init__(
         self,
-        kind: Literal["quota", "auth", "changed"],
+        kind: BlockKind,
         *,
         may_have_billed: bool = False,
         paid_files: tuple[DocFile, ...] = (),

@@ -20,7 +20,7 @@ import os
 import re
 import stat
 import uuid
-from collections.abc import Iterator
+from collections.abc import Iterator, Mapping
 from pathlib import Path
 from typing import Final
 
@@ -81,14 +81,15 @@ class PerunioFetcher:
             key = _key(invoice)
         except SunatInvalid:
             return _failure(FetchReason.NOT_FOUND)
-        paid_dir = out_dir.parent / PAID_DIRECTORY / doc_key_text(key)
-        files = list(await asyncio.to_thread(_load_paid, paid_dir, self._kinds, out_dir))
+        kept_dir = paid_dir(out_dir.parent, key)
+        where = _where(out_dir)
+        files = list(await asyncio.to_thread(load_paid, kept_dir, self._kinds, where))
         missing = self._kinds - {file.kind for file in files}
         if missing:
             try:
                 fetched = await self._port.fetch_document(key, frozenset(missing))
             except SunatPortError as err:
-                kept = await asyncio.to_thread(_keep_paid, paid_dir, err.paid_files, out_dir)
+                kept = await asyncio.to_thread(keep_paid, kept_dir, err.paid_files, where)
                 reason = _reason_for(err)
                 files.extend(err.paid_files)
                 # a retry asks only for the kinds not kept, so only a kept timeout may be retried; paid
@@ -97,7 +98,7 @@ class PerunioFetcher:
                     return _failure(reason)
                 _log_delivered_despite(err, out_dir)
             else:
-                await asyncio.to_thread(_keep_paid, paid_dir, fetched.files, out_dir)
+                await asyncio.to_thread(keep_paid, kept_dir, fetched.files, where)
                 files.extend(fetched.files)
         files.sort(key=_kind_position)
         return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
@@ -113,15 +114,22 @@ def _where(out_dir: Path) -> dict[str, str]:
     return {"invoice_id": out_dir.parent.name, "run": out_dir.name}
 
 
-def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[DocFile, ...]:
+def paid_dir(invoice_dir: Path, key: DocKey) -> Path:
+    """Return the folder that keeps the paid files of ``key`` inside ``invoice_dir`` (R-S5, R-S11)."""
+    return invoice_dir / PAID_DIRECTORY / doc_key_text(key)
+
+
+def load_paid(kept_dir: Path, kinds: frozenset[str], where: Mapping[str, str]) -> tuple[DocFile, ...]:
     """Return the kept files of ``kinds`` in stored order, skipping one that cannot be read (E-D055).
+
+    ``where`` holds the log fields naming the caller's run.
 
     Only whole files count: a ``.part`` leftover and an empty file are never read. Neither
     ``perunio-paid`` nor the key folder is followed when it is a symlink.
     """
     found: list[DocFile] = []
     try:
-        with _open_dir(paid_dir.parent) as root_fd, _open_dir(paid_dir.name, root_fd) as folder_fd:
+        with _open_dir(kept_dir.parent) as root_fd, _open_dir(kept_dir.name, root_fd) as folder_fd:
             for kind in _KIND_ORDER:
                 if kind not in kinds:
                     continue
@@ -131,7 +139,7 @@ def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[Do
                     logger.warning(
                         "perunio: reading a kept paid file failed: %s",
                         type(err).__name__,
-                        extra=_where(out_dir),
+                        extra=where,
                     )
                     continue
                 if content:
@@ -139,9 +147,7 @@ def _load_paid(paid_dir: Path, kinds: frozenset[str], out_dir: Path) -> tuple[Do
     except FileNotFoundError:
         return ()  # nothing kept yet
     except OSError as err:  # a symlink or a file in place of a kept folder
-        logger.warning(
-            "perunio: opening the kept folder failed: %s", type(err).__name__, extra=_where(out_dir)
-        )
+        logger.warning("perunio: opening the kept folder failed: %s", type(err).__name__, extra=where)
         return ()
     return tuple(found)
 
@@ -180,8 +186,8 @@ def _read_regular(name: str, dir_fd: int) -> bytes:
     return content
 
 
-def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> bool:
-    """Keep every paid file of a known kind in ``paid_dir``; never raises ``OSError`` (R-S5, E-D055).
+def keep_paid(kept_dir: Path, files: tuple[DocFile, ...], where: Mapping[str, str]) -> bool:
+    """Keep every paid file of a known kind in ``kept_dir``; never raises ``OSError`` (R-S5, E-D055).
 
     Returns False when a file could not be kept.
 
@@ -192,17 +198,17 @@ def _keep_paid(paid_dir: Path, files: tuple[DocFile, ...], out_dir: Path) -> boo
     if not keepable:
         return True
     try:
-        paid_dir.parent.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
-        with _open_dir(paid_dir.parent) as root_fd:
+        kept_dir.parent.mkdir(mode=DIRECTORY_MODE, parents=True, exist_ok=True)
+        with _open_dir(kept_dir.parent) as root_fd:
             # mkdir's mode is cut by the umask, and an old folder keeps its own
             os.fchmod(root_fd, DIRECTORY_MODE)
             with contextlib.suppress(FileExistsError):
-                os.mkdir(paid_dir.name, DIRECTORY_MODE, dir_fd=root_fd)
-            with _open_dir(paid_dir.name, root_fd) as folder_fd:
+                os.mkdir(kept_dir.name, DIRECTORY_MODE, dir_fd=root_fd)
+            with _open_dir(kept_dir.name, root_fd) as folder_fd:
                 for file in keepable:
                     _write_atomically(folder_fd, file)
     except OSError as err:
-        logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=_where(out_dir))
+        logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=where)
         return False
     return True
 
