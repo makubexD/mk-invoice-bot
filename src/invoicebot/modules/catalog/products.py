@@ -69,7 +69,11 @@ class Alias:
 
 @dataclass(frozen=True)
 class NewProduct:
-    """What ``add_product`` stores; ``merge_key``, ``source`` and ``party_id`` go to its first alias."""
+    """What ``add_product`` stores; ``merge_key``, ``source`` and ``party_id`` go to its first alias.
+
+    ``alias_raw`` is the first alias's text when it is not the name: a cut display name keeps its full
+    description, from which the merge key was built (E-D064).
+    """
 
     name: str
     category_id: int
@@ -79,6 +83,7 @@ class NewProduct:
     merge_key: str
     source: str
     party_id: int | None
+    alias_raw: str | None = None
 
 
 @dataclass(frozen=True)
@@ -117,7 +122,7 @@ async def add_product(
     if row is None:
         raise RuntimeError("INSERT ... RETURNING id returned no row")
     product_id: int = row[0]
-    first = NewAlias(product.name, product.merge_key, product.source, product.party_id)
+    first = NewAlias(product.alias_raw or product.name, product.merge_key, product.source, product.party_id)
     await _insert_alias(conn, product_id, first, now)
     await _audit(conn, now, actor, "product_added", product_id, asdict(product))
     return await _stored_product(conn, product_id)
@@ -181,6 +186,15 @@ async def candidates(conn: AsyncConnection[Any], dictionary: Dictionary) -> list
         "WHERE p.hidden_at IS NULL AND p.merged_into IS NULL ORDER BY a.product_id, a.id"
     )
     return [Candidate(row[0], normalize(row[1], dictionary)) for row in await cur.fetchall()]
+
+
+async def hidden_keys(conn: AsyncConnection[Any], dictionary: Dictionary) -> frozenset[str]:
+    """Return the merge key of every alias of a hidden, unmerged product, rebuilt as ``candidates`` does."""
+    cur = await conn.execute(
+        "SELECT a.raw FROM catalog_aliases a JOIN catalog_products p ON p.id = a.product_id "
+        "WHERE p.hidden_at IS NOT NULL AND p.merged_into IS NULL"
+    )
+    return frozenset(normalize(row[0], dictionary).key for row in await cur.fetchall())
 
 
 async def aliases(conn: AsyncConnection[Any], product_id: int) -> list[Alias]:

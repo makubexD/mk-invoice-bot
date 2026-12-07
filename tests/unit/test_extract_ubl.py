@@ -13,6 +13,7 @@ from invoicebot.extract.ubl import (
     XmlRejected,
     matches_invoice,
     parse_invoice_xml,
+    parse_root,
 )
 
 # Both values come from tests/synthetic_rucs.txt.
@@ -407,3 +408,24 @@ def test_parse_invoice_xml_rejects_a_huge_backslash_run_quickly() -> None:
 
     assert excinfo.value.reason is XmlReason.MALFORMED
     assert elapsed < 1.0
+
+
+@pytest.mark.parametrize(
+    ("data", "reason"),
+    [
+        pytest.param(XXE_XML, XmlReason.DOCTYPE, id="doctype-external-entity"),
+        pytest.param(BILLION_LAUGHS_XML, XmlReason.DOCTYPE, id="billion-laughs"),
+        pytest.param(b"x" * (MAX_XML_BYTES + 1), XmlReason.TOO_LARGE, id="over-two-megabytes"),
+    ],
+)
+def test_parse_root_applies_the_same_hardening(data: bytes, reason: XmlReason) -> None:
+    """R-2.12: the public root parser rejects what parse_invoice_xml rejects, before any entity expands."""
+    with pytest.raises(XmlRejected) as excinfo:
+        parse_root(data)
+
+    assert excinfo.value.reason is reason
+
+
+def test_parse_root_returns_any_safe_root_without_judging_it() -> None:
+    """R-2.12: a credit note is a safe document; telling it from an invoice is the caller's job."""
+    assert parse_root(CREDIT_NOTE_XML).xpath("local-name(.)") == "CreditNote"

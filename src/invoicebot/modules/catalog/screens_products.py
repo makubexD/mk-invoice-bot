@@ -61,19 +61,22 @@ async def _create_searched(ctx: CatalogContext, _msg: InboundMessage, _arg: str)
 
 
 async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
     await ctx.set_focus("prod_name", focus_state(_SCREEN, draft=draft))
     searched = draft.get("searched")
-    rows = [button(ids.button_id("prodsearched"), searched)] if searched else []
+    rows = [button(choice_id("prodsearched", None, draft), searched)] if searched else []
     await show(ctx, "CA-161", rows)
 
 
 @screen("prodsearched", "add_product")
-async def _take_searched(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
-    draft = _draft_at(ctx, "prod_name", "searched")
+async def _take_searched(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    draft = _draft_at(ctx, "prod_name")
     if draft is None:
         await ctx.open("products", msg)
-        return
-    await _match_name(ctx, msg, draft["searched"])
+    elif choice_of(arg, draft) != "" or "searched" not in draft:
+        await _ask_name(ctx, draft)
+    else:
+        await _match_name(ctx, msg, draft["searched"])
 
 
 @step("prod_name", "add_product")
@@ -599,7 +602,7 @@ def _matching(ctx: CatalogContext) -> adding.Matching:
     return adding.Matching(ctx.catalog.settings, ctx.catalog.dictionary)
 
 
-def _draft_at(ctx: CatalogContext, focus_step: str, key: str) -> dict[str, Any] | None:
+def _draft_at(ctx: CatalogContext, focus_step: str, key: str | None = None) -> dict[str, Any] | None:
     """Return the draft only at ``focus_step``: an old button from another question changes nothing."""
     if ctx.focus is None or ctx.focus.step != focus_step:
         return None

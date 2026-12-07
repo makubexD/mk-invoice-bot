@@ -97,20 +97,32 @@ async def _typed_ruc(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
     elif len(found) == 1:
         await _look_up(ctx, msg, found[0])
     else:
-        offered = found[:_RUC_ROWS]
-        await ctx.set_focus("sup_pick_ruc", focus_state("newsupplier", draft={"rucs": offered}))
-        rows = [button(ids.button_id("suppick", record=int(ruc)), ruc) for ruc in offered]
-        await show(ctx, "CA-110", [*rows, back(ids.HOME_BUTTON)])
+        await _offer_rucs(ctx, {"rucs": found[:_RUC_ROWS]})
+
+
+async def _offer_rucs(ctx: CatalogContext, draft: dict[str, Any]) -> None:
+    draft = stamped(draft)
+    await ctx.set_focus("sup_pick_ruc", focus_state("newsupplier", draft=draft))
+    rows = [button(choice_id("suppick", f"r{ruc}", draft), ruc) for ruc in draft["rucs"]]
+    await show(ctx, "CA-110", [*rows, back(ids.HOME_BUTTON)])
 
 
 @screen("suppick", "add_supplier")
 async def _picked_ruc(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     draft = _draft(ctx, "rucs")
-    if draft is None or arg not in draft["rucs"]:
+    if draft is None:
+        await ctx.open("suppliers", msg)
+        return
+    choice = choice_of(arg, draft)
+    if choice is None:
+        await _offer_rucs(ctx, draft)
+        return
+    ruc = choice.removeprefix("r")
+    if ruc not in draft["rucs"]:
         await ctx.open("suppliers", msg)
         return
     await ctx.set_focus("sup_ruc", focus_state("newsupplier"))
-    await _look_up(ctx, msg, arg)
+    await _look_up(ctx, msg, ruc)
 
 
 async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
@@ -209,12 +221,11 @@ async def _drop(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 
 async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     """Show what SUNAT says and ask the short name, suggesting one (R-C6)."""
+    draft = stamped(draft)
     await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
     suggestion = suggest_short_name(draft["legal_name"])
-    # The RUC is in the id, so an old suggestion can't name another company.
-    taking = ids.button_id("supname", record=int(draft["ruc"]))
-    rows = [button(taking, suggestion)] if suggestion else []
-    rows.append(button(ids.button_id("supother"), texts_es.TYPE_ANOTHER))
+    rows = [button(choice_id("supname", None, draft), suggestion)] if suggestion else []
+    rows.append(button(choice_id("supother", None, draft), texts_es.TYPE_ANOTHER))
     await show(
         ctx,
         "CA-010",
@@ -226,21 +237,33 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     )
 
 
+async def _name_answered(ctx: CatalogContext, msg: InboundMessage, arg: str) -> dict[str, Any] | None:
+    """Return the name question's draft when ``arg`` is a button of this question.
+
+    Otherwise ask the current name again, or open the list when no question with buttons is up.
+    """
+    # The unverified-name question has no buttons, and its draft has no legal name.
+    draft = _draft(ctx, "legal_name")
+    if draft is None or not _at_step(ctx, "sup_name"):
+        await ctx.open("suppliers", msg)
+    elif choice_of(arg, draft) != "":
+        await _ask_name(ctx, draft)
+    else:
+        return draft
+    return None
+
+
 @screen("supname", "add_supplier")
 async def _take_suggestion(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
-    draft = _draft(ctx, "legal_name")
-    if draft is None or arg != draft["ruc"] or not _at_step(ctx, "sup_name"):
-        await ctx.open("suppliers", msg)
-        return
-    await _choose_categories(ctx, {**draft, "short_name": suggest_short_name(draft["legal_name"])})
+    draft = await _name_answered(ctx, msg, arg)
+    if draft is not None:
+        await _choose_categories(ctx, {**draft, "short_name": suggest_short_name(draft["legal_name"])})
 
 
 @screen("supother", "add_supplier")
-async def _type_another(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> None:
-    if _draft(ctx, "ruc") is None or not _at_step(ctx, "sup_name"):
-        await ctx.open("suppliers", msg)
-        return
-    await show(ctx, "CA-112")
+async def _type_another(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
+    if await _name_answered(ctx, msg, arg) is not None:
+        await show(ctx, "CA-112")
 
 
 @step("sup_name", "add_supplier")

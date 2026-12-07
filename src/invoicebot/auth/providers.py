@@ -61,6 +61,8 @@ DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 #: The Gmail scope a ``gmail`` inbox's account signs in with (R-6.5, D129).
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+#: Read-only Drive access, for the catalog's first load only (R-C23).
+DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 
 
 def build_token_provider(
@@ -160,11 +162,14 @@ def google_accounts(cfg: Config) -> set[str]:
     return {account for flow in cfg.flows.values() for account in google_accounts_in(flow)}
 
 
-def google_scopes_for(cfg: Config, account: str) -> list[str]:
+def google_scopes_for(cfg: Config, account: str, *, catalog_load: bool = False) -> list[str]:
     """Return the Google scopes ``account`` needs for the configured flows (R-6.5, D129).
 
+    ``catalog_load`` adds the read scopes of the catalog's first load (R-C23): Drive and Gmail, read-only.
+    An account no flow names then gets just those.
+
     Raises:
-        ValueError: no Google sink or ``gmail`` inbox names ``account``.
+        ValueError: no Google sink or ``gmail`` inbox names ``account`` and ``catalog_load`` is off.
     """
     scopes: list[str] = []
     if account in _google_sink_accounts(cfg):
@@ -173,6 +178,8 @@ def google_scopes_for(cfg: Config, account: str) -> list[str]:
         scopes.append(SHEETS_SCOPE)
     if account in _gmail_inbox_accounts(cfg):
         scopes.append(GMAIL_READ_SCOPE)
+    if catalog_load:
+        scopes.extend(scope for scope in (DRIVE_READ_SCOPE, GMAIL_READ_SCOPE) if scope not in scopes)
     if not scopes:
         raise ValueError(f"no Google sink or gmail inbox names account {account!r}")
     return [*IDENTITY_SCOPES, *scopes]

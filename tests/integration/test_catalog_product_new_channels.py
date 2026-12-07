@@ -328,3 +328,45 @@ async def test_a_category_button_at_the_purchase_question_saves_nothing(
 
     assert _rules(replies) == ["CA-105"]
     assert await _new_ones(db_pool) == []
+
+
+async def _offer(chat: CatalogChat, searched: str) -> Replies:
+    """Search for ``searched`` and press "create"; return the name question."""
+    await chat.press("cat_home")
+    await chat.send(searched)
+    return await chat.press("cat_create")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_searched_text_button_asks_the_current_name_again(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: the first search's button, after a second search, takes neither text."""
+    [first] = await _offer(chat, "aceite girasol")
+    [second] = await _offer(chat, "turron 450")
+
+    [replies] = await chat.press(first.buttons[0].id)
+
+    assert replies.rule_id == "CA-161"
+    assert replies.buttons == second.buttons
+    assert await _new_ones(db_pool) == []
+    await _choose_category(chat, await chat.press(replies.buttons[0].id))
+    await chat.choose("cat_prodbuy_unidad")
+    await chat.choose("cat_prodexport_same")
+    [product] = await _new_ones(db_pool)
+    assert product.name == "turron 450"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_searched_text_button_with_nothing_searched_asks_the_name(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: with a new product that offers no text, the old button asks its name again."""
+    [first] = await _offer(chat, "aceite girasol")
+    await _start(chat)
+
+    [replies] = await chat.press(first.buttons[0].id)
+
+    assert replies.rule_id == "CA-161"
+    assert replies.buttons == ()
+    assert await _new_ones(db_pool) == []

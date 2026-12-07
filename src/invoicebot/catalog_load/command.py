@@ -1,0 +1,186 @@
+"""The ``invoicebot catalog-load`` command: read the sources, load the catalog, tell the owner (R-C23, R-C24).
+
+The files come from a ``FilesFactory``; the real one reads the configured Drive folders and mailbox with
+the load account's read-only token. A run prints its counts and every skipped file to the terminal only
+(R-9.16: no data in a log). A real run then queues the load report to the owner (CA-030).
+"""
+
+from __future__ import annotations
+
+import contextlib
+from collections.abc import AsyncGenerator, Callable
+from dataclasses import dataclass
+
+import httpx
+
+from invoicebot.auth.google_oauth import GoogleTokens, google_secrets
+from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.auth.providers import google_token_path
+from invoicebot.catalog_load.drive import DriveReader
+from invoicebot.catalog_load.mailbox import mail_files
+from invoicebot.catalog_load.sources import drive_files
+from invoicebot.config.models import Config
+from invoicebot.kernel.context import recipient_channel_for
+from invoicebot.kernel.people import DbSenders
+from invoicebot.kernel.store import db_now, db_people
+from invoicebot.modules.catalog.api import (
+    LOAD_ACTOR,
+    CatalogSettings,
+    LoadContext,
+    LoadError,
+    LoadFile,
+    LoadReport,
+    first_load,
+    load_dictionary,
+    report_message,
+)
+from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.secrets import SecretStore, load_identity
+from invoicebot.settings import Settings
+from invoicebot.sinks.google_api import GoogleError
+from invoicebot.store.db import Pool, create_pool
+from invoicebot.sunat.factory import build_port
+from invoicebot.text import replace_unsafe_chars
+
+REPORT_RULE_ID = "CA-030"
+DRY_RUN_LINE = "simulación: no se guardó nada"
+#: What the terminal shows when the sources cannot be read; the failure's class name only.
+_UNREADABLE = "catalog-load: the sources could not be read ({kind})"
+
+#: Builds the load's files from settings, config, the catalog's settings, and the Drive root id.
+type FilesFactory = Callable[[Settings, Config, CatalogSettings, str], AsyncGenerator[LoadFile, None]]
+
+
+@dataclass(frozen=True)
+class LoadRun:
+    """What one command run was asked to do."""
+
+    root_id: str
+    dry_run: bool
+
+
+async def google_files(
+    settings: Settings,
+    cfg: Config,
+    catalog: CatalogSettings,
+    root_id: str,
+    *,
+    transport: httpx.AsyncBaseTransport | None = None,
+) -> AsyncGenerator[LoadFile, None]:
+    """Yield the files of the configured Drive sources, then those of the mailbox query, if any.
+
+    Raises:
+        AuthRequired: the load account has no usable refresh token.
+        GoogleError: Google refused a listing, such as a 403 on the root.
+        httpx.HTTPError: a request never reached Google.
+    """
+    load = catalog.load
+    account = load.account
+    if (
+        account is None
+        or cfg.google is None
+        or settings.secrets_path is None
+        or settings.age_identity_path is None
+    ):
+        raise ValueError("catalog-load needs load.account, google settings and the age store")
+    google = cfg.google
+    store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+    client_secret = google_secrets(store).get("google_client_secret")
+    async with httpx.AsyncClient(transport=transport, timeout=google.timeout_s) as http:
+        tokens = GoogleTokens(
+            http,
+            google.client_id,
+            client_secret,
+            account,
+            google_token_path(settings.data_dir, account),
+            load_identity(settings.age_identity_path),
+            google.timeout_s,
+        )
+        reader = DriveReader(http, tokens, google.timeout_s, account=account)
+        async for file in drive_files(reader, root_id, load.sources):
+            yield file
+        if load.mail_query is not None:
+            async for file in mail_files(
+                http, tokens, google.timeout_s, account, load.mail_query, load.mail_limit
+            ):
+                yield file
+
+
+def report_lines(report: LoadReport, *, dry_run: bool) -> list[str]:
+    """Return the lines the terminal shows for a finished load: counts, skipped files, the dry-run note."""
+    lines = [
+        f"archivos leídos: {report.files_read}",
+        f"archivos omitidos: {len(report.files_skipped)}",
+        f"archivos ignorados: {report.files_ignored}",
+        f"filas: {report.rows}",
+        f"proveedores nuevos: {report.suppliers_new} (verificados: {report.suppliers_verified})",
+        f"productos nuevos: {report.products_new}",
+        f"precios nuevos: {report.prices_new}",
+        f"dudas nuevas: {report.doubts_new}",
+        f"líneas ignoradas: {report.lines_ignored}",
+        f"líneas del RUC propio: {report.own_skipped}",
+        f"nombres recortados: {report.names_cut}",
+        f"RUC no válidos: {report.rucs_invalid}",
+        f"proveedores rechazados: {report.suppliers_refused}",
+        f"proveedores sin verificar: {report.suppliers_unverified}",
+        f"precios omitidos: {report.prices_skipped}",
+    ]
+    lines.extend(f"{replace_unsafe_chars(name)}: {reason}" for name, reason in report.files_skipped)
+    if dry_run:
+        lines.append(DRY_RUN_LINE)
+    return lines
+
+
+async def run_load(
+    settings: Settings,
+    cfg: Config,
+    catalog: CatalogSettings,
+    run: LoadRun,
+    *,
+    files: FilesFactory,
+    show: Callable[[str], None],
+) -> int:
+    """Run the load and return the exit code: 0 done, 1 when the sources or the catalog cannot be used.
+
+    A real run queues the report to the owner in its own transaction; a dry run queues nothing.
+    """
+    if settings.database_url is None or settings.secrets_path is None or settings.age_identity_path is None:
+        raise ValueError("catalog-load needs DATABASE_URL, SECRETS_PATH and AGE_IDENTITY_PATH")
+    pool = create_pool(settings.database_url)
+    await pool.open(wait=True)
+    try:
+        store = SecretStore.load(settings.secrets_path, settings.age_identity_path)
+        port = build_port(cfg, store, pool)
+        async with pool.connection() as conn:
+            now = await db_now(conn)
+        context = LoadContext(catalog, load_dictionary(catalog.dictionary), LOAD_ACTOR, now, cfg.owner.ruc)
+        try:
+            async with (
+                contextlib.aclosing(files(settings, cfg, catalog, run.root_id)) as stream,
+                pool.connection() as conn,
+            ):
+                report = await first_load(conn, port, stream, context, dry_run=run.dry_run)
+        except LoadError as err:
+            show(str(err))
+            return 1
+        except (AuthRequired, GoogleError, httpx.HTTPError, ValueError) as err:
+            show(_UNREADABLE.format(kind=type(err).__name__))
+            return 1
+        for line in report_lines(report, dry_run=run.dry_run):
+            show(line)
+        if not run.dry_run:
+            await _queue_report(pool, cfg, report)
+        return 0
+    finally:
+        await pool.close()
+
+
+async def _queue_report(pool: Pool, cfg: Config, report: LoadReport) -> None:
+    """Queue the load report (CA-030) to the owner, in a transaction of its own."""
+    text, buttons = report_message(report)
+    owner = cfg.owner.profile
+    async with pool.connection() as conn, conn.transaction():
+        senders = DbSenders()
+        senders.load(await db_people(conn))
+        to = Addressee(recipient_channel_for(cfg, senders)(owner), owner)
+        await queue_message(conn, to, text, rule_id=REPORT_RULE_ID, buttons=buttons)

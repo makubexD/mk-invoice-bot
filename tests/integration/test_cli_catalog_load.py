@@ -1,0 +1,215 @@
+"""Integration tests for ``invoicebot catalog-load`` (R-C23, R-C24, E-D069)."""
+
+import asyncio
+import shutil
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pyrage
+import pytest
+import yaml
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_db import clear_catalog
+from invoicebot.auth.google_oauth import TOKEN_URL, save_refresh_token
+from invoicebot.auth.providers import google_token_path
+from invoicebot.catalog_load.command import DRY_RUN_LINE, REPORT_RULE_ID
+from invoicebot.cli import main
+from invoicebot.settings import Settings
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+REPO_ROOT = Path(__file__).resolve().parents[2]
+ACCOUNT = "owner"
+ROOT_ID = "root-folder-id"
+FOLDER_ID = "folder-facturas"
+FILE_ID = "file-id-0001"
+NAMESPACES = (
+    'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
+    'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
+    'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"'
+)
+INVOICE = (
+    f'<?xml version="1.0" encoding="UTF-8"?>\n<Invoice {NAMESPACES}>'
+    "<cbc:IssueDate>2026-01-05</cbc:IssueDate><cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>"
+    "<cac:AccountingSupplierParty><cac:Party>"
+    '<cac:PartyIdentification><cbc:ID schemeID="6">20000000001</cbc:ID></cac:PartyIdentification>'
+    "<cac:PartyLegalEntity><cbc:RegistrationName>Proveedor Demo SAC</cbc:RegistrationName>"
+    "</cac:PartyLegalEntity></cac:Party></cac:AccountingSupplierParty>"
+    '<cac:InvoiceLine><cbc:InvoicedQuantity unitCode="NIU">3</cbc:InvoicedQuantity>'
+    "<cac:Item><cbc:Description>Aceite Demo 1 L</cbc:Description></cac:Item>"
+    '<cac:Price><cbc:PriceAmount currencyID="PEN">10.50</cbc:PriceAmount></cac:Price></cac:InvoiceLine>'
+    "</Invoice>"
+).encode()
+SOURCE = {"name": "facturas", "path": "Facturas", "kind": "invoice_xml"}
+CLIENT_SECRET_KEY = "google_client_secret"  # noqa: S105  # the store key's name, not a value
+
+
+def _drive(*, root_status: int = httpx.codes.OK) -> httpx.MockTransport:
+    """A scripted Google: the token endpoint and a Drive with one folder holding one invoice XML."""
+    tree = {
+        ROOT_ID: [{"id": FOLDER_ID, "name": "Facturas", "mimeType": "application/vnd.google-apps.folder"}],
+        FOLDER_ID: [{"id": FILE_ID, "name": "a.xml", "mimeType": "application/xml", "size": "900"}],
+    }
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == TOKEN_URL:
+            return httpx.Response(200, json={"access_token": "a", "expires_in": 3600})
+        if "q" in request.url.params:
+            parent = request.url.params["q"].split("'")[1]
+            if parent == ROOT_ID and root_status != httpx.codes.OK:
+                return httpx.Response(root_status)
+            return httpx.Response(200, json={"files": tree[parent]})
+        return httpx.Response(200, content=INVOICE)
+
+    return httpx.MockTransport(handler)
+
+
+def _settings(
+    pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, load: dict[str, Any] | None
+) -> Settings:
+    """Settings with a config dir holding the example config, an erp.yaml, the age store and a token."""
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    shutil.copy(REPO_ROOT / "config" / "example.yaml", config_dir / "config.yaml")
+    catalog: dict[str, Any] = {} if load is None else {"load": load}
+    erp = {"enabled": ["admin"], "modules": {"catalog": catalog}}
+    (config_dir / "erp.yaml").write_text(yaml.safe_dump(erp), encoding="utf-8")
+    identity = pyrage.x25519.Identity.generate()
+    identity_path = tmp_path / "identity.txt"
+    identity_path.write_text(str(identity), encoding="utf-8")
+    secrets_path = tmp_path / "secrets.age"
+    plaintext = yaml.safe_dump({CLIENT_SECRET_KEY: "synthetic-client-secret"}).encode("utf-8")
+    secrets_path.write_bytes(pyrage.encrypt(plaintext, [identity.to_public()]))
+    data_dir = tmp_path / "data"
+    save_refresh_token(google_token_path(data_dir, ACCOUNT), identity, "synthetic-refresh")
+    return Settings(
+        config_path=config_dir / "config.yaml",
+        database_url=pool.conninfo,
+        data_dir=data_dir,
+        secrets_path=secrets_path,
+        age_identity_path=identity_path,
+    )
+
+
+@pytest.fixture
+async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Start each test with an empty catalog and no load report in the outbox."""
+    async with db_pool.connection() as conn:
+        await clear_catalog(conn)
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'rule_id' = %s", (REPORT_RULE_ID,))
+
+
+async def _run(settings: Settings, transport: httpx.MockTransport, *flags: str) -> tuple[int, list[str]]:
+    """Run the command off the event loop and return its exit code and the lines it showed."""
+    shown: list[str] = []
+    code = await asyncio.to_thread(
+        main,
+        ["catalog-load", "--drive", ROOT_ID, *flags],
+        settings=settings,
+        show=shown.append,
+        http_transport=transport,
+    )
+    return code, shown
+
+
+async def _count(pool: AsyncConnectionPool[AsyncConnection[Any]], sql: str, *params: str) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(sql, params)  # type: ignore[call-overload]  # a fixed test query
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+LOAD = {"account": ACCOUNT, "sources": [SOURCE]}
+
+
+@pytest.mark.usefixtures("clean")
+async def test_dry_run_prints_the_counts_and_writes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """E-D069: a dry run shows the counts and the simulation line, and saves and queues nothing."""
+    code, shown = await _run(_settings(db_pool, tmp_path, LOAD), _drive(), "--dry-run")
+
+    assert code == 0
+    assert "archivos leídos: 1" in shown
+    assert "productos nuevos: 1" in shown
+    assert shown[-1] == DRY_RUN_LINE
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 0
+    assert (
+        await _count(
+            db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = %s", REPORT_RULE_ID
+        )
+        == 0
+    )
+
+
+@pytest.mark.usefixtures("clean")
+async def test_real_run_saves_and_queues_one_report_with_three_buttons(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-C24: a real run saves the catalog and queues one CA-030 message with three buttons."""
+    code, shown = await _run(_settings(db_pool, tmp_path, LOAD), _drive())
+
+    assert code == 0
+    assert "productos nuevos: 1" in shown
+    assert DRY_RUN_LINE not in shown
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 1
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = %s", (REPORT_RULE_ID,)
+        )
+        rows = await cur.fetchall()
+    assert len(rows) == 1
+    assert len(rows[0][0]["buttons"]) == 3
+
+
+@pytest.mark.usefixtures("clean")
+async def test_second_real_run_adds_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """E-D065: running the load twice creates no new product or price."""
+    settings = _settings(db_pool, tmp_path, LOAD)
+    await _run(settings, _drive())
+
+    code, shown = await _run(settings, _drive())
+
+    assert code == 0
+    assert "productos nuevos: 0" in shown
+    assert "precios nuevos: 0" in shown
+
+
+@pytest.mark.usefixtures("clean")
+async def test_no_load_account_exits_two_with_its_message(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R-C23: without load.account the command refuses before reading anything."""
+    settings = _settings(db_pool, tmp_path, {"sources": [SOURCE]})
+
+    with pytest.raises(SystemExit) as stop:
+        await _run(settings, _drive())
+
+    assert stop.value.code == 2
+    assert "modules.catalog.load.account" in capsys.readouterr().err
+
+
+@pytest.mark.usefixtures("clean")
+async def test_root_403_exits_one_and_writes_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-9.16: a refused root exits 1 without data in the message, and saves and queues nothing."""
+    code, shown = await _run(_settings(db_pool, tmp_path, LOAD), _drive(root_status=403))
+
+    assert code == 1
+    assert shown == ["catalog-load: the sources could not be read (GoogleError)"]
+    assert await _count(db_pool, "SELECT count(*) FROM catalog_products") == 0
+    assert (
+        await _count(
+            db_pool, "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = %s", REPORT_RULE_ID
+        )
+        == 0
+    )

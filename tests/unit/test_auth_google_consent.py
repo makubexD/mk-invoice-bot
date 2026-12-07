@@ -18,6 +18,7 @@ from invoicebot.auth.google_consent import (
 )
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
+    DRIVE_READ_SCOPE,
     EMAIL_SCOPE,
     GMAIL_READ_SCOPE,
     OPENID_SCOPE,
@@ -184,3 +185,38 @@ def test_parse_redirect_refuses_a_missing_code() -> None:
     """R-6.5: a redirect with the right state but no code is refused."""
     with pytest.raises(ConsentError, match="code"):
         parse_redirect(f"/?state={STATE}", STATE)
+
+
+def test_catalog_load_adds_drive_and_gmail_read_scopes(example_config: Config) -> None:
+    """R-C23: the first load's flag adds drive.readonly after the account's own scopes."""
+    assert google_scopes_for(example_config, "owner", catalog_load=True) == [
+        OPENID_SCOPE,
+        EMAIL_SCOPE,
+        DRIVE_FILE_SCOPE,
+        DRIVE_READ_SCOPE,
+        GMAIL_READ_SCOPE,
+    ]
+
+
+def test_catalog_load_does_not_repeat_the_gmail_scope(example_config: Config) -> None:
+    """R-C23: a gmail inbox account already holds gmail.readonly and gets it once."""
+    scopes = google_scopes_for(example_config, "invoices_a", catalog_load=True)
+
+    assert scopes == [OPENID_SCOPE, EMAIL_SCOPE, GMAIL_READ_SCOPE, DRIVE_READ_SCOPE]
+
+
+def test_catalog_load_off_leaves_the_scopes_as_before(example_config: Config) -> None:
+    """R-C23: without the flag no read scope is added."""
+    assert DRIVE_READ_SCOPE not in google_scopes_for(example_config, "owner")
+
+
+def test_catalog_load_gives_an_account_no_flow_names_just_the_read_scopes(example_config: Config) -> None:
+    """R-C23: an account no flow names gets the two read scopes with the flag, and is refused without it."""
+    assert google_scopes_for(example_config, "catalogo", catalog_load=True) == [
+        OPENID_SCOPE,
+        EMAIL_SCOPE,
+        DRIVE_READ_SCOPE,
+        GMAIL_READ_SCOPE,
+    ]
+    with pytest.raises(ValueError, match="catalogo"):
+        google_scopes_for(example_config, "catalogo")
