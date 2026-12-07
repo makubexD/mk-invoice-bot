@@ -1024,3 +1024,28 @@ A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each w
   removed with the invoice's folder: never delete it by hand while the invoice is open.
 - Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, `FAILED` included, so a later manual retry
   of a failed invoice pays Perunio again.
+
+## 22. WhatsApp: the webhook and a new Business Account (D237)
+
+The webhook watch (`deploy/README.md` § 5) keeps the Meta app's callback on the current tunnel, so there is nothing to
+set in Meta's dashboard after a tunnel restart. By hand:
+
+```sh
+podman exec "$APP" invoicebot whatsapp webhook --info
+podman exec "$APP" invoicebot whatsapp webhook --url https://<host>/webhook/whatsapp
+```
+
+`--url` keeps the subscribed fields, adds `messages`, and retries for about a minute while Meta cannot reach a new
+tunnel. One callback serves every number and account of the app. Exit 4 means the config has no WhatsApp channel.
+
+**Every new WhatsApp Business Account must be subscribed to the app, once.** Without it, real messages never arrive,
+although the **Test** button in Meta's dashboard works. Use the account's id (not the phone number id) and a token
+that manages it. The token goes through stdin, so it is not in the process list or the shell history:
+
+```sh
+read -rs WA_TOKEN
+printf 'Authorization: Bearer %s\n' "$WA_TOKEN" |
+  curl -sS -H @- -X POST "https://graph.facebook.com/<graph_api_version>/<waba id>/subscribed_apps"
+```
+
+It answers `{"success": true}`. The same command without `-X POST` lists the subscribed apps. Then `unset WA_TOKEN`.

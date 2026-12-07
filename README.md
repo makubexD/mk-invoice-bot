@@ -76,6 +76,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                            |
 | `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229) |
 | `invoicebot telegram ids\|webhook\|commands` | Lists sender ids; manages the webhook and menu (D186, D187)                                   |
+| `invoicebot whatsapp webhook`               | Reads or sets the WhatsApp callback (D237)                                                    |
 
 Scripts in `scripts/`. The Python ones run with `uv run python scripts/<name>`;
 `restore_drill.sh` runs with bash on the host and `laptop_agent.ps1` with
