@@ -13,7 +13,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection, OperationalError
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.channels.buttons import parse_button_id
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
@@ -23,8 +23,10 @@ from invoicebot.pipeline.fetch_key import (
     KeyFetchSetup,
     KeyRetry,
     KeyStart,
+    correct_key,
     key_of,
     make_fetch_key_handler,
+    retry_key_fetch,
     start_key_fetch,
 )
 from invoicebot.pipeline.intake import handle_inbound
@@ -51,6 +53,7 @@ from invoicebot.sunat.port import (
     SunatInvalid,
     SunatNotDownloadable,
     SunatNotFound,
+    SunatPortError,
     SunatUnavailable,
 )
 
@@ -936,3 +939,135 @@ async def test_the_pdf_button_asks_for_the_pdf_and_keeps_the_state(
     async with db_pool.connection() as conn:
         assert (await _replies(conn))[-1][1] == MESSAGES["BR-F13_upload"]
         assert await _state(conn, invoice_id) == "MANUAL_REQUIRED"
+
+
+async def _owner_sends_a_pdf(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Run intake for a PDF from the key's sender."""
+    msg = InboundMessage(
+        channel="whatsapp",
+        external_id="owner-pdf",
+        profile_id=PROFILE,
+        sender_role="owner",
+        attachments=[Attachment(kind="pdf", media_ref="ref-owner", mime="application/pdf", size=10)],
+        received_at=datetime.now(UTC),
+    )
+    async with pool.connection() as conn:
+        await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=MAX_QUEUED,
+            media_max_bytes=MediaMaxBytes(image=1, pdf=PDF_CAP, xml=1, zip=1),
+            timezone=TIMEZONE,
+        )
+
+
+async def _retrying(pool: AsyncConnectionPool[AsyncConnection[Any]], data_dir: Path) -> tuple[int, Job]:
+    """Return a key invoice whose provider did not answer once, and its queued retry."""
+    invoice_id, job = await _queued(pool)
+    port = _port()
+    port.fail(KEY_TEXT, SunatUnavailable())
+    await make_fetch_key_handler(pool, _setup(port, data_dir))(job)
+    async with pool.connection() as conn:
+        return invoice_id, await _job_of(conn, invoice_id)
+
+
+async def _untouched_by_the_fetch(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Assert the owner's PDF still decides: no provider file, no extract, no new job or reply."""
+    async with pool.connection() as conn:
+        assert await _files(conn) == []
+        assert await _extract_jobs(conn) == 0
+        cur = await conn.execute("SELECT state FROM invoices")
+        assert await cur.fetchall() == [("RECEIVED",)]
+        assert [rule for rule, _text in await _replies(conn)] == ["BR-K01", "BR-K04", "BR-S09"]
+
+
+async def test_fetch_key_a_retry_queued_before_the_owners_pdf_never_calls_the_port(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: once the owner's PDF is taken, the queued retry neither pays nor files."""
+    _, retry = await _retrying(db_pool, tmp_path)
+    await _owner_sends_a_pdf(db_pool)
+    port = _port()
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(retry)
+
+    assert port.calls == []
+    await _untouched_by_the_fetch(db_pool)
+
+
+class _PdfArrivesMeanwhile(FakeSunat):
+    """A port during whose purchase the owner sends the PDF."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]], content: bytes = PDF) -> None:
+        super().__init__({}, {KEY_TEXT: {"pdf": content}}, credits=None)
+        self._pool = pool
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        await _owner_sends_a_pdf(self._pool)
+        return await super().fetch_document(key, kinds)
+
+
+async def test_fetch_key_a_purchase_in_flight_keeps_its_pdf_but_does_not_attach_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, E-D055: the PDF already paid for stays kept; the owner's PDF is the invoice's file."""
+    invoice_id, retry = await _retrying(db_pool, tmp_path)
+
+    await make_fetch_key_handler(db_pool, _setup(_PdfArrivesMeanwhile(db_pool), tmp_path))(retry)
+
+    assert _kept_pdf(tmp_path, invoice_id).read_bytes() == PDF
+    await _untouched_by_the_fetch(db_pool)
+
+
+@pytest.mark.parametrize(
+    "outcome",
+    [SunatNotFound(), SunatUnavailable(), SunatUnavailable(may_have_billed=True), SunatBlocked("quota")],
+)
+async def test_fetch_key_a_failure_in_flight_does_not_move_a_taken_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, outcome: SunatPortError
+) -> None:
+    """R-S12: a port error that arrives after the owner's PDF parks, retries and says nothing."""
+    invoice_id, retry = await _retrying(db_pool, tmp_path)
+    port = _PdfArrivesMeanwhile(db_pool)
+    port.fail(KEY_TEXT, outcome)
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(retry)
+
+    await _untouched_by_the_fetch(db_pool)
+    async with db_pool.connection() as conn:
+        assert (await _job_of(conn, invoice_id)).id == retry.id
+
+
+async def test_fetch_key_a_bad_pdf_in_flight_does_not_move_a_taken_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12: an unusable provider PDF is no failure once the owner's PDF was taken."""
+    _, retry = await _retrying(db_pool, tmp_path)
+    port = _PdfArrivesMeanwhile(db_pool, content=b"not a pdf")
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(retry)
+
+    await _untouched_by_the_fetch(db_pool)
+
+
+@pytest.mark.parametrize("way", ["retry", "correct"])
+async def test_fetching_the_key_again_clears_the_taken_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, way: str
+) -> None:
+    """R-S12: "Reintentar" and a corrected key ask the provider again."""
+    invoice_id, _ = await _retrying(db_pool, tmp_path)
+    await _owner_sends_a_pdf(db_pool)
+    corrected = KeyText(KEY.ruc, KEY.tipo, KEY.serie, "41")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-K05")
+        if way == "retry":
+            assert await retry_key_fetch(conn, invoice_id, "MANUAL_REQUIRED")
+        else:
+            await correct_key(conn, _message("fix"), invoice_id, corrected, TIMEZONE)
+    async with db_pool.connection() as conn:
+        job = await _job_of(conn, invoice_id)
+    port = _port()
+
+    await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
+
+    assert len(port.calls) == 1

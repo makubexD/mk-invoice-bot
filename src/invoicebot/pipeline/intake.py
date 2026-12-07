@@ -67,6 +67,7 @@ from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     link_message_to_invoice,
     list_open_invoices,
+    lock_retrying_keys,
     store_inbound,
 )
 from invoicebot.sunat.key_text import BadRuc, parse_key_text
@@ -299,10 +300,12 @@ async def _upload_without_open_invoice(conn: AsyncConnection[Any], msg: InboundM
 
     With no open invoice there is no quote that could resolve to one, so the
     PDF starts a new invoice and the XML is refused. With an open invoice the
-    upload stays an upload for it (R-1.5).
+    upload stays an upload for it (R-1.5). The key invoices with a queued retry
+    are locked first, so their fetch cannot file a PDF while this one is matched (R-S12).
     """
     if not any(attachment.kind in UPLOAD_KINDS for attachment in msg.attachments):
         return False
+    await lock_retrying_keys(conn, msg.profile_id)
     return not await list_open_invoices(conn, msg.profile_id)
 
 

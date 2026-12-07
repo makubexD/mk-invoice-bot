@@ -235,10 +235,10 @@ class KeyFetchSetup:
 def make_fetch_key_handler(pool: Pool, setup: KeyFetchSetup) -> Handler:
     """Build the handler of the ``fetch_key`` step: the PDF of the key's document, paid for once (R-S11).
 
-    A job that is superseded, or whose invoice is no longer ``RECEIVED`` or already has a file,
-    does nothing. A paid PDF is kept before anything else can fail, so a job the queue retries
-    reads it back instead of calling the port again. A failure that leaves no kept PDF ends
-    with BR-K05 rather than a retry that would pay twice.
+    A job that is superseded, or whose fetch is over (see :func:`_still_fetching`), does nothing,
+    and one whose fetch ends while the port answers changes nothing. A paid PDF is kept before
+    anything else can fail, so a job the queue retries reads it back instead of calling the port
+    again. A failure that leaves no kept PDF ends with BR-K05 rather than a retry that would pay twice.
     """
 
     async def handle(job: Job) -> None:
@@ -314,10 +314,8 @@ async def _not_found(conn: AsyncConnection[Any], invoice_id: int) -> None:
 async def _end_with(pool: Pool, setup: KeyFetchSetup, invoice_id: int, err: SunatPortError) -> bool:
     """End the fetch with the outcome ``err`` calls for; return False when it calls for none."""
     async with pool.connection() as conn, conn.transaction():
-        await lock_invoice(conn, invoice_id)
-        head = await load_invoice_head(conn, invoice_id)
-        if head is None or head.state != RECEIVED:
-            raise StateMoved(invoice_id, RECEIVED, None if head is None else head.state)
+        if not await _still_fetching(conn, invoice_id):
+            return True
         if isinstance(err, SunatNotFound | SunatInvalid):
             await _not_found(conn, invoice_id)
         elif isinstance(err, SunatNotDownloadable):
@@ -422,13 +420,24 @@ async def _fetch_and_store(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
 
 
 async def _waiting_key(conn: AsyncConnection[Any], job: Job) -> KeyText | None:
-    """Return the key ``job`` fetches, or None when it has nothing to do (superseded, moved on, filed)."""
-    if await is_superseded(conn, job):
-        return None
-    head = await load_invoice_head(conn, job.invoice_id)
-    if head is None or head.state != RECEIVED or await has_file(conn, job.invoice_id):
+    """Return the key ``job`` fetches, or None when it has nothing to do (superseded, or fetch over)."""
+    if await is_superseded(conn, job) or not await _still_fetching(conn, job.invoice_id):
         return None
     return await key_of(conn, job.invoice_id)
+
+
+async def _still_fetching(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Lock the invoice and return whether its fetch still decides what happens to it (R-S12).
+
+    False once it left ``RECEIVED``, has a file, or the sender's PDF was taken in place of the fetch.
+    The lock is held until the caller's transaction ends.
+    """
+    await lock_invoice(conn, invoice_id)
+    head = await load_invoice_head(conn, invoice_id)
+    if head is None or head.state != RECEIVED or await has_file(conn, invoice_id):
+        return False
+    entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)
+    return not (isinstance(entry, dict) and entry.get("pdf_taken"))
 
 
 async def _buy(
@@ -455,8 +464,8 @@ async def _buy(
 async def _give_up(pool: Pool, invoice_id: int) -> None:
     """End with BR-K05 and the bad-PDF line: the PDF the provider returned cannot be used."""
     async with pool.connection() as conn, conn.transaction():
-        await lock_invoice(conn, invoice_id)
-        await final_failure(conn, invoice_id, KEY_BAD_PDF_LINE)
+        if await _still_fetching(conn, invoice_id):
+            await final_failure(conn, invoice_id, KEY_BAD_PDF_LINE)
 
 
 async def _store_pdf(pool: Pool, invoice_id: int, invoice_dir: Path, doc: DocKey, pdf: DocFile) -> None:
@@ -471,10 +480,8 @@ async def _store_pdf(pool: Pool, invoice_id: int, invoice_dir: Path, doc: DocKey
         size=len(pdf.content),
     )
     async with pool.connection() as conn, conn.transaction():
-        await lock_invoice(conn, invoice_id)
-        head = await load_invoice_head(conn, invoice_id)
-        if head is None or head.state != RECEIVED or await has_file(conn, invoice_id):
-            return
+        if not await _still_fetching(conn, invoice_id):
+            return  # a paid PDF stays kept, but it is not the invoice's file
         await add_file(conn, invoice_id, record)
         await enqueue(conn, invoice_id, EXTRACT_STEP)
 
@@ -512,7 +519,7 @@ async def retry_key_fetch(conn: AsyncConnection[Any], invoice_id: int, state: st
     if state not in (MANUAL_REQUIRED, FAILED) or await awaiting_key(conn, invoice_id) is None:
         return False
     await set_state(conn, invoice_id, RECEIVED, expected=state)
-    await _update_key_data(conn, invoice_id, retry_until=None, blocked=None, fixing=False)
+    await _update_key_data(conn, invoice_id, retry_until=None, blocked=None, fixing=False, pdf_taken=False)
     await enqueue(conn, invoice_id, FETCH_KEY_STEP)
     return True
 
@@ -615,22 +622,28 @@ async def _update_key_data(conn: AsyncConnection[Any], invoice_id: int, **change
 
 
 async def take_key_upload(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> bool:
-    """Answer an upload for a ``MANUAL_REQUIRED`` key invoice with no file (R-S12).
+    """Answer an upload for a key invoice that waits and has no file (R-S12).
 
-    A PDF continues the invoice: download it, then extract. Anything else asks for the PDF and links
-    nothing, since ``attach_upload`` needs a routed invoice. Returns False, changing nothing, for any
-    other invoice; the caller then treats the upload as an ordinary one. The caller owns the transaction.
+    ``invoice_id`` is the open invoice the upload matched: in ``MANUAL_REQUIRED``, or in ``RECEIVED``
+    with a queued retry. A PDF continues the invoice: download it, then extract, and the fetch is
+    over (``pdf_taken``). Anything else asks for the PDF and links nothing, since ``attach_upload``
+    needs a routed invoice. Returns False, changing nothing, for any other invoice; the caller then
+    treats the upload as an ordinary one. The caller owns the transaction.
     """
     head = await load_invoice_head(conn, invoice_id)
-    if head is None or head.state != MANUAL_REQUIRED or await awaiting_key(conn, invoice_id) is None:
+    if (
+        head is None
+        or head.state not in (MANUAL_REQUIRED, RECEIVED)
+        or await awaiting_key(conn, invoice_id) is None
+    ):
         return False
     addressee = Addressee(msg.channel, msg.profile_id)
     if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
         await _ask_key_pdf(conn, addressee, invoice_id)
         return True
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
-    await set_state(conn, invoice_id, RECEIVED, rule_id=RULE_PDF_TAKEN, expected=MANUAL_REQUIRED)
-    await _update_key_data(conn, invoice_id, fixing=False, blocked=None)
+    await set_state(conn, invoice_id, RECEIVED, rule_id=RULE_PDF_TAKEN, expected=head.state)
+    await _update_key_data(conn, invoice_id, fixing=False, blocked=None, pdf_taken=True)
     await enqueue(conn, invoice_id, DOWNLOAD_STEP)
     await queue_message(
         conn,
