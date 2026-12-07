@@ -10,7 +10,7 @@ invoice's folder stays until its last state change (``updated_at``) is older tha
 the chat-documents retention, so the user can still ask for them (D206).
 A ``FAILED`` invoice started from a typed key keeps all its folders, since they hold
 the PDF that was paid for (E-D075). A ``CANCELLED`` invoice's tmp folder with paid files
-stays for 30 days (E-D077).
+keeps only those files for 30 days (E-D077, E-D110).
 Jobs left behind by an invoice that can no longer move are deleted too. The
 daily loop schedules this; the module never runs on its own.
 """
@@ -45,10 +45,10 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     The jobs are deleted in one transaction. A folder is removed only when its
     name is an invoice id in a terminal state or one no invoice has; any other
     name is left alone, and a mail folder stays while a review document row is
-    pending. A ``FAILED`` key invoice's folders stay (E-D075), and so does a ``CANCELLED``
-    invoice's tmp folder with paid files until it is 30 days old (E-D077). A docs folder stays while a
-    BR-D24 document row is pending, and one of a terminal invoice also waits until the invoice's last
-    state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
+    pending. A ``FAILED`` key invoice's folders stay (E-D075). A ``CANCELLED`` invoice's tmp
+    folder with paid files loses everything else, and goes once it is 30 days old (E-D110). A docs
+    folder stays while a BR-D24 document row is pending, and one of a terminal invoice also waits until
+    the invoice's last state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
     invoice's captcha images go with its folder (D228). Logs one INFO line with the counts.
     """
     async with pool.connection() as conn, conn.transaction():
@@ -91,7 +91,7 @@ async def _remove_stale(
     pending document of ``pending_rule`` is kept, checked in the same transaction.
     With ``min_age_days``, a terminal invoice's folder is kept until its last state
     change is that many days old; a folder with no invoice always goes. With
-    ``keep_paid``, a recently cancelled invoice's folder with paid files is kept (E-D077).
+    ``keep_paid``, a recently cancelled invoice's folder keeps its paid files and nothing else (E-D110).
 
     Only the terminal invoices' rows are locked, in id order, while their folders
     are removed, so a concurrent retry cannot move one of them into a download
@@ -110,15 +110,17 @@ async def _remove_stale(
         states = await _invoice_states(conn, list(folders))
         unknown = [invoice_id for invoice_id in folders if invoice_id not in states]
         terminal = [invoice_id for invoice_id, state in states.items() if state in TERMINAL]
-        for invoice_id in unknown + await _lock_terminal(conn, terminal, min_age_days, paid):
+        locked = await _lock_terminal(conn, terminal, min_age_days, paid)
+        for invoice_id, paid_only in (dict.fromkeys(unknown, False) | locked).items():
             if pending_rule is not None and await has_pending_document(conn, invoice_id, pending_rule):
                 continue
+            remove = _remove_all_but_paid if paid_only else shutil.rmtree
             try:
-                await asyncio.to_thread(shutil.rmtree, folders[invoice_id])
+                await asyncio.to_thread(remove, folders[invoice_id])
             except OSError:
                 failed += 1
             else:
-                removed += 1
+                removed += not paid_only
     if failed:
         logger.warning("folders not removed", extra={"root": kind, "dirs": failed})
     return removed
@@ -140,6 +142,27 @@ def _with_paid_files(folders: dict[int, Path]) -> list[int]:
     return [invoice_id for invoice_id, folder in folders.items() if (folder / PAID_DIRECTORY).is_dir()]
 
 
+def _remove_all_but_paid(folder: Path) -> None:
+    """Remove every entry of ``folder`` except its paid files (E-D110).
+
+    Raises:
+        OSError: an entry could not be removed; the others are removed first.
+    """
+    failure: OSError | None = None
+    for entry in folder.iterdir():
+        if entry.name == PAID_DIRECTORY:
+            continue
+        try:
+            if entry.is_dir() and not entry.is_symlink():
+                shutil.rmtree(entry)
+            else:
+                entry.unlink()
+        except OSError as err:
+            failure = err
+    if failure is not None:
+        raise failure
+
+
 def _is_invoice_id(name: str) -> bool:
     """True when ``name`` is ASCII digits that fit an invoice id."""
     return name.isascii() and name.isdecimal() and int(name) <= _MAX_INVOICE_ID
@@ -153,38 +176,40 @@ async def _invoice_states(conn: AsyncConnection[Any], invoice_ids: list[int]) ->
 
 async def _lock_terminal(
     conn: AsyncConnection[Any], invoice_ids: list[int], min_age_days: int | None, paid_ids: list[int]
-) -> list[int]:
-    """Lock the invoices among ``invoice_ids`` that are still terminal and return their ids (R-9.7, D206).
+) -> dict[int, bool]:
+    """Lock the invoices among ``invoice_ids`` that are still terminal (R-9.7, D206).
+
+    Returns each one's id and whether only its paid files stay.
 
     The rows are locked ``FOR SHARE`` in id order until the caller's transaction
     ends, so a state change on one of them waits for that transaction; an invoice
     that left its terminal state since it was read is not returned. With
     ``min_age_days``, one whose ``updated_at`` is newer than that many days by the
-    database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075),
-    nor is a ``CANCELLED`` one among ``paid_ids`` for its first 30 days (E-D077).
+    database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075).
+    The flag is True for a ``CANCELLED`` one among ``paid_ids`` changed within 30 days (E-D110).
     """
     if not invoice_ids:
-        return []
+        return {}
     # shortcut: a FAILED key invoice's folders stay until it is cancelled or forgotten, with no age limit.
     cur = await conn.execute(
         """
-        SELECT id FROM invoices
+        SELECT id, state = %s AND id = ANY(%s) AND updated_at >= now() - make_interval(days => %s)
+        FROM invoices
         WHERE id = ANY(%s) AND state = ANY(%s)
           AND (%s::int IS NULL OR updated_at < now() - make_interval(days => %s::int))
           AND NOT (state = %s AND flow_data_json->%s::text IS NOT NULL)
-          AND NOT (state = %s AND id = ANY(%s) AND updated_at >= now() - make_interval(days => %s))
         ORDER BY id FOR SHARE
         """,
         (
+            CANCELLED,
+            paid_ids,
+            _CANCELLED_PAID_DAYS,
             invoice_ids,
             sorted(TERMINAL),
             min_age_days,
             min_age_days,
             FAILED,
             KEY_DATA,
-            CANCELLED,
-            paid_ids,
-            _CANCELLED_PAID_DAYS,
         ),
     )
-    return [int(row[0]) for row in await cur.fetchall()]
+    return {int(row[0]): bool(row[1]) for row in await cur.fetchall()}

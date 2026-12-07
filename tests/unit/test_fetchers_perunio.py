@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import hashlib
 import logging
 import os
@@ -791,3 +792,69 @@ async def test_kept_pdf_is_read_back_and_the_fetcher_asks_only_for_the_xml(out_d
     result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
     assert result.reason is FetchReason.OK
     assert port.asked == [frozenset({"xml"})]
+
+
+class _CancelledMidDownload(FakeSunat):
+    """Serves nothing: its first call waits until cancelled, then carries ``paid`` as the adapter does."""
+
+    def __init__(self, paid: tuple[DocFile, ...], *, cancel_again: bool = False) -> None:
+        super().__init__({}, {KEY: {"pdf": PDF, "xml": XML}})
+        self.started = asyncio.Event()
+        self.asked: list[frozenset[str]] = []
+        self._paid = paid
+        self._cancel_again = cancel_again
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        self.asked.append(kinds)
+        if len(self.asked) > 1:
+            return await super().fetch_document(key, kinds)
+        self.started.set()
+        try:
+            return await asyncio.Future[Fetched]()
+        except asyncio.CancelledError as err:
+            vars(err)["paid_files"] = self._paid
+            task = asyncio.current_task()
+            if self._cancel_again and task is not None:
+                task.cancel()
+            raise
+
+
+async def _cancel_mid_download(port: _CancelledMidDownload, out_dir: Path) -> None:
+    fetcher = PerunioFetcher(port, frozenset({"pdf", "xml"}), MAX_BYTES)
+    run = asyncio.create_task(fetcher.fetch(_invoice(), out_dir))
+    async with asyncio.timeout(5):
+        await port.started.wait()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+
+_PAID_PDF = DocFile("pdf", f"{KEY}.pdf", PDF, hashlib.sha256(PDF).hexdigest())
+
+
+@pytest.mark.parametrize("cancel_again", [False, True], ids=["once", "twice"])
+async def test_fetch_cancelled_keeps_the_paid_file(out_dir: Path, cancel_again: bool) -> None:
+    """R-S5, E-D055: a shutdown during a download keeps the paid file, even when cancelled twice."""
+    await _cancel_mid_download(_CancelledMidDownload((_PAID_PDF,), cancel_again=cancel_again), out_dir)
+
+    kept = paid_dir(out_dir.parent, DocKey("20000000001", "01", "E001", 40, "recibido")) / "pdf"
+    assert _read(kept) == PDF
+
+
+async def test_fetch_after_a_cancel_asks_only_for_the_rest(out_dir: Path) -> None:
+    """R-S5, E-D055: the next run does not pay again for the file kept by the cancelled one."""
+    port = _CancelledMidDownload((_PAID_PDF,))
+    await _cancel_mid_download(port, out_dir)
+
+    result = await PerunioFetcher(port, frozenset({"pdf", "xml"}), MAX_BYTES).fetch(_invoice(), out_dir)
+
+    assert port.asked == [frozenset({"pdf", "xml"}), frozenset({"xml"})]
+    assert result.reason is FetchReason.OK
+    assert sorted(file.kind for file in result.files) == ["pdf", "xml"]
+
+
+async def test_fetch_cancelled_with_nothing_paid_keeps_no_folder(out_dir: Path) -> None:
+    """R-S5: a cancel before any file was read leaves no kept folder."""
+    await _cancel_mid_download(_CancelledMidDownload(()), out_dir)
+
+    assert _names(out_dir.parent) == [out_dir.name]

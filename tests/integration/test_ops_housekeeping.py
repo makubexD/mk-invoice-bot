@@ -10,6 +10,7 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
+from invoicebot.fetchers.perunio import PAID_DIRECTORY
 from invoicebot.ops.housekeeping import housekeep
 from invoicebot.pipeline.review import RULE_REVIEW
 from invoicebot.states import BATCHED, CANCELLED, DONE, FAILED, FETCHING_DOCS, WAITING_CAPTCHA
@@ -453,4 +454,52 @@ async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
 
         assert folder.exists() is not removed
     finally:
+        await _delete_invoices(db_pool, [invoice_id])
+
+
+async def test_housekeep_keeps_only_the_paid_files_of_a_cancelled_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """E-D110: uploads, run folders and links go; the paid file stays as it was."""
+    invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, CANCELLED, 1)
+    folder = tmp_path / "tmp" / str(invoice_id)
+    kept = folder / PAID_DIRECTORY / "20000000001-01-F001-1" / "pdf"
+    kept.parent.mkdir(parents=True)
+    kept.write_bytes(b"%PDF-1.4 paid")
+    (folder / "photo.jpg").write_bytes(b"upload")
+    (folder / "1-ab").mkdir()
+    (folder / "1-ab" / "copy.pdf").write_bytes(b"copy")
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    (outside / "file").write_bytes(b"untouched")
+    (folder / "link").symlink_to(outside, target_is_directory=True)
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+
+        assert [entry.name for entry in folder.iterdir()] == [PAID_DIRECTORY]
+        assert kept.read_bytes() == b"%PDF-1.4 paid"
+        assert (outside / "file").read_bytes() == b"untouched"
+    finally:
+        await _delete_invoices(db_pool, [invoice_id])
+
+
+async def test_housekeep_counts_an_entry_it_cannot_remove(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D110: one entry that cannot go is warned about, and the others still go."""
+    invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, CANCELLED, 1)
+    folder = tmp_path / "tmp" / str(invoice_id)
+    (folder / PAID_DIRECTORY).mkdir(parents=True)
+    (folder / "photo.jpg").write_bytes(b"upload")
+    locked = folder / "locked"
+    locked.mkdir()
+    (locked / "file").write_bytes(b"stuck")
+    locked.chmod(0o500)
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+
+        assert sorted(entry.name for entry in folder.iterdir()) == ["locked", PAID_DIRECTORY]
+        assert [r.__dict__["dirs"] for r in caplog.records if r.message == "folders not removed"] == [1]
+    finally:
+        locked.chmod(0o700)
         await _delete_invoices(db_pool, [invoice_id])
