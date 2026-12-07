@@ -41,9 +41,6 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
-#: One press at a time searches the mailbox: each search holds every attachment it read.
-_PRESS_LOCK = asyncio.Lock()
-
 Conn = AsyncConnection[Any]
 
 #: An invoice may be dated this long before its expense was opened.
@@ -92,12 +89,13 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
-        mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
-        for expense in group:
-            try:
-                await _search(env, task, expense, mail)
-            except StorageUnavailable:
-                logger.warning("expenses invoices: %s left for the next run", expense.number)
+        async with env.search_lock:
+            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
+            for expense in group:
+                try:
+                    await _search(env, task, expense, mail)
+                except StorageUnavailable:
+                    logger.warning("expenses invoices: %s left for the next run", expense.number)
 
 
 async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]:
@@ -153,9 +151,9 @@ async def _again(
     return None, [], False
 
 
-def _one_at_a_time(job: after.Job) -> after.Job:
+def _one_at_a_time(env: ExpensesEnv, job: after.Job) -> after.Job:
     async def waited(task: TaskContext) -> None:
-        async with _PRESS_LOCK:
+        async with env.search_lock:
             await job(task)
 
     return waited
@@ -190,7 +188,7 @@ def pick(
             logger.warning("expenses invoices: Drive is unavailable; the chosen invoice was not filed")
             await _say_not_filed(task, person, doc)
 
-    return _one_at_a_time(file_it)
+    return _one_at_a_time(env, file_it)
 
 
 async def _fingerprint(candidate: Candidate) -> dict[str, str | None]:
@@ -231,7 +229,7 @@ def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) ->
         async with task.transaction() as conn:
             await _send_question(task, conn, person, expense, found, offset)
 
-    return _one_at_a_time(send)
+    return _one_at_a_time(env, send)
 
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:

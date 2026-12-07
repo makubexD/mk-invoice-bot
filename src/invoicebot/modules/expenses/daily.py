@@ -6,7 +6,7 @@ import logging
 from collections.abc import Sequence
 
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import after, book_owner, invoices, queries, rights, screens
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -30,7 +30,9 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
                 task.transaction, env.sheets, env.settings.book, task.now()
             )
             read = not synced.skipped
-        except StorageUnavailable:
+            if synced.skipped:
+                logger.warning("expenses daily: an append is unfinished; the month check waits")
+        except (StorageRefused, StorageUnavailable):
             logger.warning("expenses daily: the book could not be read")
         await after.report_gone(task)
     await invoices.run(env, task)

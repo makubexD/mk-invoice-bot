@@ -700,16 +700,16 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   renames anything it did not create.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
-  | Key                  | Value                                                                              |
-  | -------------------- | ---------------------------------------------------------------------------------- |
-  | `facturas_folder_id` | The Drive id of the `Facturas` folder (the end of its URL)                         |
-  | `book`               | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)    |
-  | `accountants_copy`   | `spreadsheet_id` and `tab`; not the book's own tab. The bot overwrites all of it   |
-  | `account`            | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses |
-  | `mailbox_account`    | The Google account whose mail is searched for supplier invoices                    |
-  | `daily_at`           | Time of the daily tasks, owner's time zone (default `08:00`)                       |
-  | `month_check_day`    | 1 to 28, default 3: the day the month before is checked                            |
-  | `copy_delay_minutes` | 1 to 1440, default 5: how often pending work and the copy are written              |
+  | Key                  | Value                                                                               |
+  | -------------------- | ----------------------------------------------------------------------------------- |
+  | `facturas_folder_id` | The Drive id of the `Facturas` folder (the end of its URL)                          |
+  | `book`               | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)     |
+  | `accountants_copy`   | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab |
+  | `account`            | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses  |
+  | `mailbox_account`    | The Google account whose mail is searched for supplier invoices                     |
+  | `daily_at`           | Time of the daily tasks, owner's time zone (default `08:00`)                        |
+  | `month_check_day`    | 1 to 28, default 3: the day the month before is checked                             |
+  | `copy_delay_minutes` | 1 to 1440, default 5: how often pending work and the copy are written               |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
@@ -754,9 +754,9 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
      what capture already needs of them. Tick every box. The development database must be up (§1):
 
      ```sh
-     mkdir -m 700 /tmp/gauth
+     GAUTH=$(mktemp -d)
      export CONFIG_PATH="$LIVE_ROOT/config/config.yaml" SECRETS_PATH="$LIVE_ROOT/config/secrets.age" \
-         AGE_IDENTITY_PATH="$LIVE_ROOT/config/age-identity.txt" DATA_DIR=/tmp/gauth \
+         AGE_IDENTITY_PATH="$LIVE_ROOT/config/age-identity.txt" DATA_DIR="$GAUTH" \
          DATABASE_URL=postgresql://invoicebot:invoicebot@127.0.0.1:5432/invoicebot
      podman unshare "$(command -v uv)" run invoicebot auth-google --account <account>
      podman unshare "$(command -v uv)" run invoicebot auth-google --account <mailbox_account>   # skip if the same name
@@ -765,11 +765,11 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   4. Copy the tokens in, restart once and publish the Menú:
 
      ```sh
-     podman cp /tmp/gauth/tokens/. "$APP":/data/tokens/
+     podman cp "$GAUTH"/tokens/. "$APP":/data/tokens/
      podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
      podman restart -t 90 "$APP"
      podman exec "$APP" invoicebot telegram commands
-     rm -rf /tmp/gauth
+     rm -rf "$GAUTH"
      ```
 
   5. Confirm it started. This prints nothing when all is well; a line here means **every** ERP module stayed off
@@ -794,13 +794,14 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   copied into the new tab count twice in the monthly check. A copy left on a tab of the book is not written
   (`accountants_copy names a tab of the book` in the log).
 - **While it runs:**
-  - A month is checked only on a day the book could be read; `expenses daily: the book could not be read` in the log
-    means it waits for the next day.
+  - A month is checked only on a day the book could be read. `expenses daily: the book could not be read` (down or
+    refused) or `an append is unfinished` in the log means it waits for the next day; a month still waiting when the
+    next one starts is not checked.
   - When Drive or the sheet is down, a pending folder, proof or row is retried every
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
   - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
-    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: pick only an invoice you expected.
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: pick only an invoice you expected, then open the filed PDF and check that it is the supplier's.
     Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
 - **Turn it off.** Remove `expenses` from `enabled`, then check, restart and publish the Menú (§19 steps 1 and 2),
   so `/gastos` leaves it. Folders, files, rows and the database stay; nothing more is written, so the accountants'

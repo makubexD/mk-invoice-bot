@@ -48,7 +48,9 @@ async def _clean(db_pool: Pool) -> None:
 
 
 def _env(folders: FakeFolders, data_dir: Path) -> ExpensesEnv:
-    return ExpensesEnv(folders, FakeSheet(), SETTINGS, data_dir, ZoneInfo("America/Lima"), asyncio.Lock())
+    return ExpensesEnv(
+        folders, FakeSheet(), SETTINGS, data_dir, ZoneInfo("America/Lima"), asyncio.Lock(), asyncio.Lock()
+    )
 
 
 async def _open_with_staged_proof(db_pool: Pool, data_dir: Path) -> Expense:

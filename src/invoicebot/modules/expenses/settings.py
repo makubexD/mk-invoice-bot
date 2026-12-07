@@ -10,7 +10,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 
 from invoicebot.kernel.config import ErpConfig
 
-#: A Drive or spreadsheet id; a pasted link or a placeholder is not one.
+#: A Drive or spreadsheet id; a pasted link or a ``<placeholder>`` is not one.
 GoogleId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
@@ -70,10 +70,9 @@ class ExpenseSettings(BaseModel):
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:
-        # Sheets matches a tab's name whatever its case.
-        copy = (self.accountants_copy.spreadsheet_id, self.accountants_copy.tab.casefold())
-        if copy == (self.book.spreadsheet_id, self.book.tab.casefold()):
-            raise ValueError("accountants_copy must not be the book's own spreadsheet and tab")
+        # The copy replaces a whole tab, and the book's file also holds years the bot never wrote.
+        if self.accountants_copy.spreadsheet_id == self.book.spreadsheet_id:
+            raise ValueError("accountants_copy must not be the book's own spreadsheet")
         return self
 
     @model_validator(mode="after")

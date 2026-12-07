@@ -28,7 +28,7 @@ from integration.test_expenses_channels import FACTORIES, _button, _counts
 from integration.test_expenses_month_message import _OnDay
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.files import FileText
-from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
 from unit.test_expenses_settings import _check_script
 
@@ -193,6 +193,38 @@ async def test_an_unread_book_saves_no_month_check(db_pool: Pool, tmp_path: Path
 
     assert "GA-023" in _rules(await setup.task(chat, "daily"))
     assert await setup.checked() == 1
+
+
+async def test_a_refused_book_saves_no_month_check(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G19: a wrong tab or sign-in leaves the check for the next run, and the daily task still finishes."""
+    setup = _setup(db_pool, tmp_path)
+    chat = setup.chat()
+
+    async def refused(*_args: object) -> list[list[Cell]]:
+        raise StorageRefused("read")
+
+    monkeypatch.setattr(setup.sheet, "read", refused)
+
+    assert "GA-023" not in _rules(await setup.task(chat, "daily"))
+    assert await setup.checked() == 0
+
+
+async def test_an_unfinished_append_saves_no_month_check(
+    db_pool: Pool, tmp_path: Path, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-G19: a row still on its way to the book puts the check off, and the log says why."""
+    async with db_pool.connection() as conn:
+        await add_party(conn, "GRIFO SUR")
+    setup = _setup(db_pool, tmp_path)
+    chat = setup.chat()
+    setup.sheet.fail("write", times=5)
+    await _pay(chat)
+
+    assert "GA-023" not in _rules(await setup.task(chat, "daily"))
+    assert await setup.checked() == 0
+    assert "an append is unfinished" in caplog.text
 
 
 async def test_turned_off_the_bot_writes_nothing_more(db_pool: Pool, tmp_path: Path) -> None:

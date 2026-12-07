@@ -135,9 +135,10 @@ def _check_script() -> ModuleType:
     return module
 
 
-def test_a_copy_that_is_the_book_is_refused() -> None:
+@pytest.mark.parametrize("tab", ["2026", "2025"])
+def test_a_copy_that_is_the_book_is_refused(tab: str) -> None:
     """R-G27: the accountants' copy may not write over the book."""
-    section = {**SECTION, "accountants_copy": SECTION["book"]}
+    section = {**SECTION, "accountants_copy": {**SECTION["book"], "tab": tab}}
 
     with pytest.raises(ValueError, match="must not be the book's own"):
         ExpenseSettings.from_erp(_erp({"expenses": section}))

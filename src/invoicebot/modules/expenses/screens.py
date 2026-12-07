@@ -33,6 +33,7 @@ class Seams:
     sunat: SunatPort
     slots: SlowSlots
     lock: asyncio.Lock
+    search_lock: asyncio.Lock
     mail: MailSearch | None = None
 
     def env(self, timezone: str) -> ExpensesEnv:
@@ -44,6 +45,7 @@ class Seams:
             self.data_dir,
             ZoneInfo(timezone),
             self.lock,
+            self.search_lock,
             self.reader,
             self.mail,
         )

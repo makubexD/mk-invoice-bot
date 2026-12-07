@@ -58,7 +58,9 @@ def folders() -> FakeFolders:
 
 @pytest.fixture
 def env(folders: FakeFolders, tmp_path: Path) -> ExpensesEnv:
-    return ExpensesEnv(folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock())
+    return ExpensesEnv(
+        folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock(), asyncio.Lock()
+    )
 
 
 def _payment(proof_ext: str | None = "jpg") -> NewPayment:
