@@ -108,6 +108,17 @@ verified. Sources: `Facturas` (invoice XML), `Exportaciones` (sheets, descriptio
 - Yield by source: 56 prices from the mailbox and 1 from the Drive; 25 of the 76 names have no supplier (sheets).
 - Not covered: the real SUNAT port, a run inside the app container, and the CA-030 message in a chat.
 
+The spot-check found service lines saved as products and one bill that is no company purchase. With the two RUC lists
+(E-D076; five service providers, one ignored) the same three runs gave:
+
+| Run     | Time  | Read | Skipped | Ignored | Rows | New suppliers | New products | New prices | New doubts |
+| ------- | ----- | ---- | ------- | ------- | ---- | ------------- | ------------ | ---------- | ---------- |
+| Dry run | 299 s | 75   | 841     | 62      | 39   | 9             | 31           | 10         | 6          |
+| Load    | 319 s | 75   | 841     | 62      | 39   | 9             | 31           | 10         | 6          |
+| Again   | 303 s | 75   | 841     | 62      | 39   | 0             | 0            | 0          | 0          |
+
+- All 6 doubts are between goods. One service line remains, from a supplier not on the lists (asked of the owner).
+
 ## Step 1: Drive-sources spike `[inline: real data]`
 
 Files: `docs/plan-erp-catalog-load.md` (§ Spike findings). Nothing else is committed.
