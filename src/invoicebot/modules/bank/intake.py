@@ -2,17 +2,29 @@
 
 The file as sent stays in memory: only the copy that opens with no password reaches Drive, and neither the
 database nor a log line ever holds the bytes or the text of a statement.
+
+A PDF is read after its message commits, one at a time, so the intake never holds more than one pool
+connection and none while it reads. Lock order: the month, then the person, taken last to answer.
 """
 
 from __future__ import annotations
 
 import asyncio
+from collections.abc import AsyncIterator
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
+from functools import partial
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import Media, MediaRefused
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnlocker, PdfUnreadable, UnlockedPdf
-from invoicebot.kernel.registry import K_FILE, PARKED_STEP, ModuleContext
+from invoicebot.kernel.registry import (
+    K_FILE,
+    K_MODULE_FAILED,
+    PARKED_STEP,
+    ModuleContext,
+    TaskContext,
+)
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids, statement, store
 from invoicebot.modules.bank.names import (
@@ -38,9 +50,23 @@ class Seams:
 
 
 async def take_statement(
-    ctx: ModuleContext, msg: InboundMessage, settings: BankSettings, seams: Seams
+    ctx: ModuleContext, msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock
 ) -> None:
-    """Answer the file in ``msg``: file it as a statement, or say why it is not one (R-G33, D13).
+    """Take the file in ``msg``: refuse what is not a PDF now, read a PDF after the commit (R-G33).
+
+    ``reading`` is shared by every call, so one statement is read at a time.
+    """
+    if msg.attachments[0].kind != "pdf":
+        await _not_a_statement(ctx, msg)
+        return
+    # shortcut: the job lives in memory, so a restart loses it and the person sends the PDF again.
+    ctx.after_commit(partial(_read_and_file, msg, settings, seams, reading))
+
+
+async def _read_and_file(
+    msg: InboundMessage, settings: BankSettings, seams: Seams, reading: asyncio.Lock, task: TaskContext
+) -> None:
+    """Answer the PDF in ``msg``: file it as a statement, or say why it is not one (R-G33, D13).
 
     Raises:
         StorageUnavailable: Drive failed; nothing is recorded and sending it again works (D10).
@@ -48,14 +74,42 @@ async def take_statement(
         TimeoutError: the unlock helper ran out of time.
         RuntimeError: the unlock helper failed.
     """
-    unlocked = await _open_pdf(ctx, msg, seams)
+    async with reading:
+        try:
+            await _answer_pdf(task, msg, settings, seams)
+        except Exception:  # R-K14: whatever failed, the person hears it; the caller logs the type
+            async with _answering(task, msg) as ctx:
+                await ctx.reply(K_MODULE_FAILED)
+            raise
+
+
+@asynccontextmanager
+async def _answering(task: TaskContext, msg: InboundMessage) -> AsyncIterator[ModuleContext]:
+    """A transaction and the context to answer ``msg`` in it."""
+    async with task.transaction() as conn:
+        yield await task.message_context(conn, msg)
+
+
+async def _answer_pdf(task: TaskContext, msg: InboundMessage, settings: BankSettings, seams: Seams) -> None:
+    unlocked = await _open_pdf(task, msg, seams)
     if unlocked is None:
         return
     # In a thread: it scans text nobody vouches for.
     found = await asyncio.to_thread(statement.match, unlocked.text, settings.active_accounts)
+    if isinstance(found, statement.Matched):
+        await _file(task, msg, found, unlocked, settings, seams.folders)
+        return
+    async with _answering(task, msg) as ctx:
+        await _refuse(ctx, msg, found)
+
+
+async def _refuse(
+    ctx: ModuleContext,
+    msg: InboundMessage,
+    found: statement.WrongCurrency | statement.NotOneMonth | statement.NotStatement,
+) -> None:
+    """Say why an opened PDF is not filed."""
     match found:
-        case statement.Matched():
-            await _file(ctx, found, unlocked, settings, seams.folders)
         case statement.WrongCurrency():
             await ctx.reply(
                 "BA-009",
@@ -71,19 +125,17 @@ async def take_statement(
             await _not_a_statement(ctx, msg)
 
 
-async def _open_pdf(ctx: ModuleContext, msg: InboundMessage, seams: Seams) -> UnlockedPdf | None:
+async def _open_pdf(task: TaskContext, msg: InboundMessage, seams: Seams) -> UnlockedPdf | None:
     """The sent PDF opened, or None after answering why it cannot be."""
-    attachment = msg.attachments[0]
-    if attachment.kind != "pdf":
-        await _not_a_statement(ctx, msg)
-        return None
     try:
-        file = await seams.media.read(msg.channel, attachment)
+        file = await seams.media.read(msg.channel, msg.attachments[0])
         return await seams.unlocker.unlock(file.data)
     except PdfLocked:
-        await ctx.reply("BA-005", record=ids.RECORD)
+        async with _answering(task, msg) as ctx:
+            await ctx.reply("BA-005", record=ids.RECORD)
     except (MediaRefused, PdfUnreadable):
-        await _not_a_statement(ctx, msg)
+        async with _answering(task, msg) as ctx:
+            await _not_a_statement(ctx, msg)
     return None
 
 
@@ -94,60 +146,71 @@ async def _not_a_statement(ctx: ModuleContext, msg: InboundMessage) -> None:
 
 
 async def _file(
-    ctx: ModuleContext,
+    task: TaskContext,
+    msg: InboundMessage,
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
     folders: Folders,
 ) -> None:
-    """Keep a matched statement, unless its month is already filed (D10, D11)."""
+    """Keep a matched statement, unless its month is already filed (D10, D11).
+
+    The person's lock comes with ``message_context``, after the last Drive call, so a slow upload never
+    holds up their next message.
+    """
     account, year, month = found.account, found.year, found.month
-    if (year, month) > coverage.last_closed(ctx.now, ctx.timezone):
+    last = coverage.last_closed(msg.received_at, task.timezone)
+    if (year, month) > last:
         # Filed early, it would keep the whole month's statement out as already filed.
         period = f"{month_name(month)} {year}"
-        await ctx.reply("BA-007", record=ids.RECORD, account=account_label(account), period=period)
+        async with _answering(task, msg) as ctx:
+            await ctx.reply("BA-007", record=ids.RECORD, account=account_label(account), period=period)
         return
-    await store.lock_month(ctx.conn, account.code, year, month)
-    row = await store.get_statement(ctx.conn, account.code, year, month)
-    if row is not None:
-        await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
-        return
+    async with task.transaction() as conn:
+        await store.lock_month(conn, account.code, year, month)
+        row = await store.get_statement(conn, account.code, year, month)
+        if row is not None:
+            ctx = await task.message_context(conn, msg)
+            await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
+            return
+        name, file_id, uploaded = await _keep_in_drive(found, unlocked, settings, folders)
+        await store.record_statement(
+            conn,
+            account_code=account.code,
+            year=year,
+            month=month,
+            file_id=file_id,
+            file_name=name,
+            total_in=found.total_in,
+            total_out=found.total_out,
+            closing_balance=found.closing,
+            filed_by=msg.profile_id,
+        )
+        gaps = await coverage.missing(conn, folders, settings, last) if uploaded else None
+        ctx = await task.message_context(conn, msg)
+        await ctx.audit(
+            "statement_filed",
+            f"statement:{account.code}:{year}-{month:02d}",
+            {"file_name": name, "was_locked": unlocked.was_locked},
+        )
+        if gaps is None:
+            await ctx.reply("BA-008", record=ids.RECORD, name=name)
+        else:
+            await _confirm(ctx, found, name, unlocked.was_locked, gaps, last)
+
+
+async def _keep_in_drive(
+    found: statement.Matched, unlocked: UnlockedPdf, settings: BankSettings, folders: Folders
+) -> tuple[str, str, bool]:
+    """The month's file name and id in Drive, and whether this call uploaded it (D11)."""
+    account, year, month = found.account, found.year, found.month
     folder_id = await coverage.year_folder(folders, settings, account, year, create=True)
     assert folder_id is not None  # noqa: S101  # nosec B101  # create=True always gives an id
-    kept = next(
-        (
-            item
-            for item in await folders.children(folder_id)
-            if not item.is_folder and parse_file_name(item.name, [account]) == (account.code, year, month)
-        ),
-        None,
-    )
-    if kept is None:
-        name = statement_file_name(account, year, month)
-        file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
-    else:
-        name, file_id = kept.name, kept.id
-    await store.record_statement(
-        ctx.conn,
-        account_code=account.code,
-        year=year,
-        month=month,
-        file_id=file_id,
-        file_name=name,
-        total_in=found.total_in,
-        total_out=found.total_out,
-        closing_balance=found.closing,
-        filed_by=ctx.person,
-    )
-    await ctx.audit(
-        "statement_filed",
-        f"statement:{account.code}:{year}-{month:02d}",
-        {"file_name": name, "was_locked": unlocked.was_locked},
-    )
-    if kept is None:
-        await _confirm(ctx, found, name, unlocked.was_locked, settings, folders)
-    else:
-        await ctx.reply("BA-008", record=ids.RECORD, name=name)
+    for item in await folders.children(folder_id):
+        if not item.is_folder and parse_file_name(item.name, [account]) == (account.code, year, month):
+            return item.name, item.id, False
+    name = statement_file_name(account, year, month)
+    return name, await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME), True
 
 
 async def _confirm(
@@ -155,12 +218,10 @@ async def _confirm(
     found: statement.Matched,
     name: str,
     was_locked: bool,
-    settings: BankSettings,
-    folders: Folders,
+    gaps: dict[str, list[tuple[int, int]]],
+    last: tuple[int, int],
 ) -> None:
     """Say it was kept and how many are left; after the last one stop waiting (D9)."""
-    last = coverage.last_closed(ctx.now, ctx.timezone)
-    gaps = await coverage.missing(ctx.conn, folders, settings, last)
     values: dict[str, object] = {
         "account": account_label(found.account),
         "month": month_name(found.month),
