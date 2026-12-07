@@ -8,17 +8,17 @@ defaults. Nobody enters the host except for secrets, infrastructure and deploys.
 
 ## 1. Scope
 
-| Phase                   | In scope                                                                                                                                                                                                                           | Before |
-| ----------------------- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
-| A1 `erp-admin-settings` | Admin → Mensajes for the ERP chat texts (`K-`, `AD-`, `BA-`, `CA-`, `GA-`): find, read, preview, change, restore                                                                                                                   | A2     |
-| A2                      | ERP button and row labels, fragments, value words and Menú descriptions get catalog ids and appear in Mensajes, with the text kinds E5 adds (row description, e-mail subject and body, sheet row)                                  | E5a    |
-| A3                      | Admin → Ajustes with its store and live view (E-D172), and Archivos first: the Gastos book's yearly tab and the folder links                                                                                                       | E5a    |
-| A4                      | Every value kind E5 needs: whole number, percent, short text, account choice, time, choice, a list setting (pairs of catalog products) and an e-mail per person. Avisos stays E5a's own screen (E5 draft R-Q6) over the same store | E5a    |
-| A5                      | Ajustes → Horarios and the ERP limits                                                                                                                                                                                              |        |
-| A6                      | Ajustes → Empresa, Correos and Cuentas; Mensajes → Correos and Hojas                                                                                                                                                               |        |
-| A7                      | Capture's own texts and settings (§6): a change to capture, approved on its own                                                                                                                                                    |        |
-| A8                      | Capture profiles merged into Personas, and Avisos for them: its own spec                                                                                                                                                           |        |
-| A9                      | One small admin web page (§7), only if the chat proves awkward                                                                                                                                                                     |        |
+| Phase                   | In scope                                                                                                                                                                                                                        | Before |
+| ----------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------ |
+| A1 `erp-admin-settings` | Admin → Mensajes for the ERP chat texts (`K-`, `AD-`, `BA-`, `CA-`, `GA-`): find, read, preview, change, restore                                                                                                                | A2     |
+| A2                      | ERP button and row labels, fragments, value words and Menú descriptions get catalog ids and appear in Mensajes, with the text kinds E5 adds (row description, e-mail subject and body, sheet row)                               | E5a    |
+| A3                      | Admin → Ajustes with its store and live view (E-D172), and Archivos first: the Gastos book's yearly tab and the folder links                                                                                                    | E5a    |
+| A4                      | Every value kind E5 needs: whole number, percent, short text, account choice, time, choice, a list setting (pairs of catalog products) and an e-mail per person. Avisos stays E5a's own screen (mvp2b R-Q6) over the same store | E5a    |
+| A5                      | Ajustes → Horarios and the ERP limits                                                                                                                                                                                           | E5b    |
+| A6                      | Ajustes → Empresa, Correos and Cuentas; Mensajes → Correos and Hojas                                                                                                                                                            | E5b    |
+| A7                      | Capture's own texts and settings (§6): a change to capture, approved on its own                                                                                                                                                 |        |
+| A8                      | Capture profiles merged into Personas, and Avisos for them: its own spec                                                                                                                                                        |        |
+| A9                      | One small admin web page (§7), only if the chat proves awkward                                                                                                                                                                  |        |
 
 Stays on the host, and is never edited from /admin: the sheet column maps, path and file-name patterns; the
 reimbursement Excel template, its hash and cell map; WhatsApp template names; accounts, sign-in and secrets; module
@@ -50,15 +50,15 @@ definitions; backups, retention, size and rate limits and other operations setti
 
 ### Settings (A3 to A6)
 
-| ID    | Requirement                                                                                                                                                                                                                                                                                                                                                                       |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-A16 | The effective value of a setting is the stored value, else the host file's, else the code default. Only changes are stored; "Original" removes the stored one.                                                                                                                                                                                                                    |
-| R-A17 | A change is checked by the owning module's own settings model, so chat, host file and any later web page pass the same check. A refused value says what is expected and saves nothing.                                                                                                                                                                                            |
-| R-A18 | Each confirmation says when the change applies ("desde ahora" or "desde mañana"), and writes an audit row. No restart is needed.                                                                                                                                                                                                                                                  |
-| R-A19 | Ajustes groups settings by what they are about (Archivos, Horarios, Facturas, Empresa, Correos, Cuentas, and Ventas, Compras and Gastos for those modules' own). Each row shows the current value.                                                                                                                                                                                |
-| R-A20 | A setting that points to a file is checked before it is saved: the admin pastes a Drive link, the bot takes only the file id from a Drive address (it never fetches the pasted URL), confirms it can open it and that the tab exists. A3 covers the Gastos book (sheet, yearly tab, first row), the accountants' copy, and the Facturas and bank statement folders.               |
-| R-A21 | A list setting (A4; first use: pairs of catalog products, service and assembled product) shows its rows, paged, with "Agregar" and "Quitar". Each side of a pair is picked by searching the catalog, never typed as an id. The owning module checks each row and refuses a repeated or unknown one. Adding and removing lock the setting's row and are audited one row at a time. |
-| R-A22 | Personas holds an optional e-mail per person (A4), as R-Q14 of the E5 draft words it, with that draft's texts `AD-036` to `AD-038` and `AD-103` (not redefined here) and "-" to remove it. That A4, not E5a, builds it is E-D173, still to be confirmed. The audit row names the field, never the address.                                                                        |
+| ID    | Requirement                                                                                                                                                                                                                                                                                                                                                                                                            |
+| ----- | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-A16 | The effective value of a setting is the stored value, else the host file's, else the code default. Only changes are stored; "Original" removes the stored one.                                                                                                                                                                                                                                                         |
+| R-A17 | A change is checked by the owning module's own settings model, so chat, host file and any later web page pass the same check. A refused value says what is expected and saves nothing.                                                                                                                                                                                                                                 |
+| R-A18 | Each confirmation says when the change applies ("desde ahora" or "desde mañana"), and writes an audit row. No restart is needed.                                                                                                                                                                                                                                                                                       |
+| R-A19 | Ajustes groups settings by what they are about (Archivos, Horarios, Facturas, Empresa, Correos, Cuentas, and Ventas, Compras and Gastos for those modules' own). Each row shows the current value.                                                                                                                                                                                                                     |
+| R-A20 | A setting that points to a file is checked before it is saved: the admin pastes a Drive link, the bot takes only the file id from a Drive address (it never fetches the pasted URL), confirms it can open it and that the tab exists. A3 covers the Gastos book (sheet, yearly tab, first row), the accountants' copy, and the Facturas and bank statement folders.                                                    |
+| R-A21 | A list setting (A4; first use: `purchases.assembly` of mvp2b R-Q69, pairs of catalog products, service and assembled product) shows its rows, paged, with "Agregar" and "Quitar". Each side of a pair is picked by searching the catalog, never typed as an id. The owning module checks each row and refuses a repeated or unknown one. Adding and removing lock the setting's row and are audited one row at a time. |
+| R-A22 | Personas holds an optional e-mail per person (A4), used only as the copy address of the company mail (mvp2b R-Q9, R-Q14). A person's screen gains the row "Correo" (`AD-103`), which asks `AD-036`. An answer not of the form `x@y.z` gets `AD-037`; a valid one is saved (`AD-038`); "-" removes it (`AD-060`). The audit row names the field, never the address.                                                     |
 
 Other value kinds (time, day of month, whole number, amount, choice, short text, e-mail list, account record) get their
 screen with the first setting of that kind.
@@ -75,8 +75,9 @@ All expand-only. Migration numbers are the next free ones when each phase is bui
 
 ## 4. Texts
 
-Texts of A1. Texts of later phases are added here when each phase is planned. This spec uses `AD-039` to `AD-099` for
-chat texts, `AD-105` to `AD-199` for labels and `AD-501` up for value words.
+Texts of A1 and of A4's e-mail screen. Texts of later phases are added here when each phase is planned. This spec uses `AD-039` to `AD-099` for
+chat texts, `AD-105` to `AD-199` for labels and `AD-501` up for value words. "Volver" is `AD-104`, defined once, in
+mvp2b §5; A1 builds it first. `AD-036` to `AD-038` and `AD-103` were first drafted for E5 and are defined here.
 
 | Id     | Text                                                                                  |
 | ------ | ------------------------------------------------------------------------------------- |
@@ -104,7 +105,6 @@ chat texts, `AD-105` to `AD-199` for labels and `AD-501` up for value words.
 | AD-105 | Mensajes                                                                              |
 | AD-106 | Cambiados                                                                             |
 | AD-107 | Por área                                                                              |
-| AD-108 | Volver                                                                                |
 | AD-109 | Más                                                                                   |
 | AD-110 | Cambiar                                                                               |
 | AD-111 | Original                                                                              |
@@ -114,6 +114,16 @@ chat texts, `AD-105` to `AD-199` for labels and `AD-501` up for value words.
 | AD-501 | original                                                                              |
 | AD-502 | cambiado el {date} por {name}                                                         |
 | AD-503 | El bot llena: {list}.                                                                 |
+
+Texts of A4, e-mail per person (R-A22):
+
+| Id     | Text                                                                             |
+| ------ | -------------------------------------------------------------------------------- |
+| AD-036 | ¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo. |
+| AD-037 | "{text}" no parece un correo. Escríbelo de nuevo.                                |
+| AD-038 | Listo: guardé el correo de {name}.                                               |
+| AD-060 | Listo: quité el correo de {name}.                                                |
+| AD-103 | Correo                                                                           |
 
 ## 5. Decisions
 
@@ -130,7 +140,7 @@ chat texts, `AD-105` to `AD-199` for labels and `AD-501` up for value words.
 | E-D170 | 2026-12-07. The spec tables stay the record of the defaults: the parity tests compare defaults, never stored texts.                                                                                                                                                                    |
 | E-D171 | 2026-12-07 (coordinator). The editor builds the list setting and the e-mail per person that E5 needs (R-A21, R-A22), before E5a.                                                                                                                                                       |
 | E-D172 | 2026-12-07. Settings use the same seam as texts: a module declares its settings (key, kind and the model that checks them), and reads them through one live view loaded at startup and updated right after the commit, so admin imports no module's model.                             |
-| E-D173 | Proposed 2026-12-07, for the coordinator to confirm: the e-mail per person is built once, in A4. The E5 draft keeps its texts and drops the screen, the column and the scope item from E5a.                                                                                            |
+| E-D173 | 2026-12-07 (coordinator). The e-mail per person is built once, in A4. The E5 spec uses it and defines no column, screen or text for it.                                                                                                                                                |
 
 ## 6. Capture (A7)
 

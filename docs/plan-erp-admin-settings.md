@@ -146,10 +146,12 @@ Test: `uv run pytest -q tests/unit/test_text_samples.py tests/unit/test_catalog_
 
 Files: `src/invoicebot/modules/admin/texts_es.py`, `tests/unit/test_kernel_texts.py`.
 
-- Add every row of spec §4 to `ADMIN_CATALOG`, word for word, with AD-105 to AD-114 marked `LABEL` in `kinds` and samples for the
-  new placeholders.
-- The AD parity test compares the catalog with the union of the `AD-` rows of every `specs/erp/*/spec.md` whose ids
-  the code holds (mvp0 and admin today), and fails if an id is defined twice. Rows of unbuilt specs are ignored.
+- Add every A1 row of admin spec §4 (not the A4 table) and `AD-104` of `specs/erp/mvp2b/spec.md` §5 to `ADMIN_CATALOG`,
+  word for word, with AD-104 to AD-114 (there is no AD-108) marked `LABEL` in `kinds` and samples for the new
+  placeholders. AD-104 is the "Volver" of every Mensajes screen.
+- The AD parity test is per id: every `AD-` id the code holds has exactly one row among all `specs/erp/*/spec.md`,
+  with the same text; no id is defined twice; and every A1 row (admin spec §4, first table, and AD-104) is in the
+  code. Rows not yet built (the A4 table, E5's other `AD-` rows) are ignored.
 
 Test: `uv run pytest -q tests/unit/test_kernel_texts.py tests/unit/test_text_samples.py`
 
@@ -223,7 +225,7 @@ Files: `tests/integration/test_erp_admin_messages.py`, `docs/plan-erp.md`, `docs
   builds that channel's payload (R-A15, R-K16).
 - Cases: a person without `admin` typing `/admin` or pressing an `ad_m_` button gets K-002 and nothing changes
   (R-A1); a person covering the admin's work cannot either.
-- `docs/plan-erp.md`: a row for this phase. `docs/runbook.md`: texts are changed in /admin; a deploy that changes a
+- `docs/plan-erp.md`: mark A1 done in the /admin row. `docs/runbook.md`: texts are changed in /admin; a deploy that changes a
   default's placeholders drops the stored text and logs its id.
 
 Test: `uv run pytest -q tests/integration/test_erp_admin_messages.py`
