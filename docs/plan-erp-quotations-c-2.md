@@ -20,7 +20,12 @@ Files: `src/invoicebot/modules/expenses/api.py`, `screens.py`, `module.py`,
 `src/invoicebot/kernel/storage.py`, `src/invoicebot/erp_google/drive.py`,
 `tests/integration/test_expenses_api_payer.py`, `tests/unit/test_erp_google_drive.py`, `specs/erp/mvp2b/spec.md`,
 `src/invoicebot/erp_seams.py`,
-`src/invoicebot/kernel/wiring.py`.
+`src/invoicebot/kernel/wiring.py`,
+`tests/integration/expenses_fakes.py`,
+`tests/integration/test_bank_intake.py`,
+`src/invoicebot/sinks/google_drive.py`,
+`tests/unit/test_sinks_drive_files.py`,
+`src/invoicebot/modules/purchases/module.py`.
 
 - `create_expense`, `add_payment`, `file_document` and `add_refund` need things only `expenses` makes today: its
   environment with the one process-wide lock, the account and payment types, staging a proof, and the book sync after
@@ -31,10 +36,13 @@ Files: `src/invoicebot/modules/expenses/api.py`, `screens.py`, `module.py`,
   `gastos` right, for Por pagar and the summary of a `compras` holder.
 - Record both in §6 as "the payer's door". If a call cannot be made from outside without copying `expenses` code,
   stop and say so.
-- The lock is made inside `expenses`' `build`: the composition root passes the same one to `purchases`. Without the
+- The lock is made inside `expenses`' `build` today: make it in the composition root instead, pass the same one to both
+  modules through `ModuleDeps`. Without the
   seams `expenses` needs, `purchases` is not built and the log names what is missing.
 - Add a size-capped `Folders.read_file(file_id)` (and to every test double): CP-205 attaches a proof whose staged copy
   is gone once uploaded.
+- The door also gives a payment's proof `file_id` by `expense_payment_id`, none until it is uploaded; Step 4's
+  "Enviar" reads that.
 - Cases: an expense created from another module has its proof filed and its row in the sheet; the lookup returns no
   amounts; a person without `gastos` is refused by the writing calls.
 

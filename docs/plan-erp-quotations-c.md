@@ -148,7 +148,10 @@ Test: `uv run pytest -q tests/unit/test_purchases_money.py tests/integration/tes
 
 Files: `src/invoicebot/kernel/context.py`, `registry.py`, `src/invoicebot/modules/purchases/api.py`,
 `tests/integration/test_purchases_api.py`, `tests/integration/test_kernel_hand_over.py`, `specs/erp/mvp2b/spec.md`,
-`src/invoicebot/kernel/front_door.py`.
+`src/invoicebot/kernel/front_door.py`,
+`src/invoicebot/kernel/daily.py`,
+`src/invoicebot/kernel/mail_send.py`,
+`src/invoicebot/kernel/mail_watch.py`.
 
 - `ModuleContext.set_focus`, replies and audit belong to the module that got the message, so `sales` cannot open a
   `purchases` focus (R-Q52). Add one kernel way to get the same person's context as another registered module, with
@@ -162,7 +165,7 @@ Files: `src/invoicebot/kernel/context.py`, `registry.py`, `src/invoicebot/module
   caller's focus, or the `sales` step overwrites the `purchases` one.
 - The hand-over has a second form for a `TaskContext` (mail hooks), so a notice goes out under "Compras".
 - `costs` is keyed on `asked_product_id`: an accepted REEMPLAZO still gives the sale's product its cost.
-- Cases: a `ven_` press through the front door leaves the stored focus on `purchases`; a replaced line's cost; costs of none, one and two requests; a draft or cancelled one gives nothing; the hand-over replies under
+- Cases: with two test modules, a press through the front door that hands over leaves the stored focus on the second one; a replaced line's cost; costs of none, one and two requests; a draft or cancelled one gives nothing; the hand-over replies under
   "Compras" and audits as `purchases`.
 
 Test: `uv run pytest -q tests/integration/test_purchases_api.py tests/integration/test_kernel_hand_over.py`
@@ -367,7 +370,8 @@ Test: `uv run pytest -q tests/integration/test_purchases_compare.py tests/integr
 
 Files: `src/invoicebot/modules/sales/` (`screens_lines.py`, `screens_send.py`, `pricing.py`, `send.py`,
 `mail_events.py`, `texts_es.py`), `src/invoicebot/modules/purchases/api.py`, `changes.py`,
-`tests/unit/test_sales_texts.py`, `tests/integration/test_sales_purchases.py`.
+`tests/unit/test_sales_texts.py`, `tests/integration/test_sales_purchases.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - "Pedir a proveedor" (VE-112) on VE-007 and VE-027 calls `start_request`, shown only to a `compras` holder when
   `purchases` is on (R-Q25, R-Q29, R-Q52). Add VE-112 and drop it from the texts test's exclusion.
@@ -377,9 +381,8 @@ Files: `src/invoicebot/modules/sales/` (`screens_lines.py`, `screens_send.py`, `
   "Más tarde" (R-Q66). Nothing is sent by itself.
 - With `purchases` off, `sales` behaves exactly as before.
 - `sale_changed` compares by `asked_product_id`, with the sale's quantities times the product's factor (R-Q52).
-- R-Q78 also names the sale card for `requests_of`, but VE-051 has no place for it: show nothing there and say so in
-  the PR body.
-- Cases: a factor of 12 and a replaced line report no change; CP-047 from a version sent in Gmail is headed "Compras"; each of the three; a seller without `compras` sees no button but gets the purchase cost; same quantities
+- R-Q78 also names the sale card for `requests_of`, but VE-051 has no place for it: drop "and the sale card" from R-Q78, record it in §6 as "no purchases on the sale card" and name it in the PR body.
+- Cases: a `ven_` press on VE-112 through the front door leaves the stored focus on `purchases`; a factor of 12 and a replaced line report no change; CP-047 from a version sent in Gmail is headed "Compras"; each of the three; a seller without `compras` sees no button but gets the purchase cost; same quantities
   send nothing; a removed and an added product; the module off.
 
 Test: `uv run pytest -q tests/unit/test_sales_texts.py tests/integration/test_sales_purchases.py tests/integration/test_sales_prices.py && uv run lint-imports`
