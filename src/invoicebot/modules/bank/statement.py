@@ -20,6 +20,7 @@ Currency = Literal["PEN", "USD"]
 
 _HEAD_LINES = 15
 _MIN_ACCOUNT_CHARS = 4
+_MIN_UNMASKED_CHARS = 8
 _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
 _YEAR = re.compile(r"\b(\d{4})\b")
@@ -75,15 +76,22 @@ def _lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def _is_account_alone(part: str) -> bool:
+    return "*" in part or len(part.replace("-", "")) >= _MIN_UNMASKED_CHARS
+
+
 def _account_tokens(lines: Sequence[str]) -> list[str]:
+    """Each run of digits, joined, and each of its parts that is an account alone (D14)."""
     tokens: list[str] = []
     for line in lines:
         if "cuenta" not in line.casefold():
             continue
         for found in _ACCOUNT_TOKEN.findall(line):
-            token = re.sub(r"[\s-]", "", found)
-            if len(token) >= _MIN_ACCOUNT_CHARS:
-                tokens.append(token)
+            parts = [part for part in found.split() if _is_account_alone(part)]
+            for run in (found, *parts):
+                token = re.sub(r"[\s-]", "", run)
+                if len(token) >= _MIN_ACCOUNT_CHARS:
+                    tokens.append(token)
     return tokens
 
 
