@@ -18,7 +18,7 @@ from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES, TITLES
 
 SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp4a" / "spec.md"
-PART_IDS = [f"GA-{n:03d}" for n in (*range(1, 18), 21, 22, 24, 25)]
+PART_IDS = [f"GA-{n:03d}" for n in (*range(1, 18), 21, 22, 24, 25, 28, 29)]
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
 

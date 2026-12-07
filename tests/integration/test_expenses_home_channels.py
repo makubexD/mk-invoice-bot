@@ -30,7 +30,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import api, expenses
+from invoicebot.modules.expenses import expenses, module
 from invoicebot.modules.expenses.records import NewExpense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -149,16 +149,16 @@ async def test_build_without_a_seam_is_refused(tmp_path: Path, missing: str) -> 
     """R-K17: the module is not built without what it writes to and reads from."""
     deps = replace(_deps(tmp_path), **{missing: None})
     with pytest.raises(ValueError, match="expenses needs"):
-        api.build(_erp(), ROLES, deps)
+        module.build(_erp(), ROLES, deps)
 
 
 async def test_build_without_deps_is_refused() -> None:
     """R-K17: no deps, no module."""
     with pytest.raises(ValueError, match="expenses needs"):
-        api.build(_erp(), ROLES, None)
+        module.build(_erp(), ROLES, None)
 
 
 async def test_build_puts_gastos_in_the_menu_of_its_area(tmp_path: Path) -> None:
     """R-G1: the command a gastos holder's Menú lists."""
-    module = api.build(_erp(), ROLES, _deps(tmp_path))
-    assert (module.area, module.commands) == ("gastos", (MenuEntry("gastos", "Gastos y libro de bancos"),))
+    built = module.build(_erp(), ROLES, _deps(tmp_path))
+    assert (built.area, built.commands) == ("gastos", (MenuEntry("gastos", "Gastos y libro de bancos"),))

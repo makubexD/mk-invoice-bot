@@ -1,10 +1,12 @@
-""" "Nuevo gasto" on both channels, against real Postgres (R-G4, E-D045, D6)."""
+""" "Nuevo gasto" on both channels, against real Postgres (R-G4 to R-G9, D5 to D7)."""
 
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 import pytest
 import pytest_asyncio
@@ -21,12 +23,14 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import clear_expenses
+from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses.records import NewExpense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -49,27 +53,35 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
         await clear_expenses(conn)
 
 
-def _chat(
-    pool: Pool,
-    tmp_path: Path,
-    channel: Channel,
-    *,
-    text: str | None = PROOF_TEXT,
-    media: FakeMedia | None = None,
-    sender: str = OWNER,
-) -> CatalogChat:
-    """A chat whose reader maps the proof to ``text``; no reader at all when it is None."""
+@dataclass(frozen=True)
+class _Setup:
+    """What a test changes: the proof's text (None: no reader), who writes, and the fakes it inspects."""
+
+    text: str | None = PROOF_TEXT
+    sender: str = OWNER
+    accounts: tuple[str, ...] = ("BA",)
+    media: FakeMedia = field(default_factory=FakeMedia)
+    folders: FakeFolders = field(default_factory=lambda: FakeFolders("root"))
+    sheet: FakeSheet = field(default_factory=FakeSheet)
+
+
+def _chat(pool: Pool, tmp_path: Path, channel: Channel, setup: _Setup | None = None) -> CatalogChat:
+    setup = setup or _Setup()
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
-        folders=FakeFolders("root"),
-        sheets=FakeSheet(),
-        reader=None if text is None else FakeReader({PROOF: FileText(text)}),
-        media=media or FakeMedia(),
+        folders=setup.folders,
+        sheets=setup.sheet,
+        reader=None if setup.text is None else FakeReader({PROOF: FileText(setup.text)}),
+        media=setup.media,
         data_dir=tmp_path,
     )
-    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
-    chat.erp_modules = {"expenses": SETTINGS}
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=setup.sender)
+    rows = [
+        {"code": f"{c}-PEN", "name": f"Banco {c[-1]}", "currency": "PEN", "sheet_code": f"{c} S/"}
+        for c in setup.accounts
+    ]
+    chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": rows}}
     return chat
 
 
@@ -115,7 +127,7 @@ async def test_a_fully_read_proof_goes_to_the_payee_unsaved(
     await _send_proof(chat)
 
     step, draft = await _focus(db_pool, chat)
-    assert step == "nuevo_destinatario"
+    assert step == "nuevo_ruc"
     assert (draft["amount"], draft["currency"]) == ("1200.00", "PEN")
     assert (draft["paid_on"], draft["payee"]) == ("2026-11-14", "GRIFO SUR")
     assert draft["proof"]["channel"] == channel
@@ -127,7 +139,7 @@ async def test_an_unread_date_is_asked_until_it_reads(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
     """E-D045: GA-004 for the date; an answer that is no date asks again."""
-    chat = _chat(db_pool, tmp_path, channel, text=NO_DATE_TEXT)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=NO_DATE_TEXT))
 
     asked = await _send_proof(chat)
     again = await chat.send("ayer")
@@ -137,13 +149,13 @@ async def test_an_unread_date_is_asked_until_it_reads(
     assert asked.texts_with("GA-004") == [question]
     assert again.texts_with("GA-004") == [question]
     step, draft = await _focus(db_pool, chat)
-    assert (step, draft["paid_on"]) == ("nuevo_destinatario", "2026-11-14")
+    assert (step, draft["paid_on"]) == ("nuevo_ruc", "2026-11-14")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_without_a_reader_every_field_is_asked(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """E-D045: amount, date, then payee."""
-    chat = _chat(db_pool, tmp_path, channel, text=None)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=None))
 
     amount = await _send_proof(chat)
     day = await chat.send("S/ 1,200.50")
@@ -154,7 +166,7 @@ async def test_without_a_reader_every_field_is_asked(db_pool: Pool, tmp_path: Pa
     assert "a quién se pagó" in payee[-1].text
     await chat.send("Grifo Sur")
     step, draft = await _focus(db_pool, chat)
-    assert step == "nuevo_destinatario"
+    assert step == "nuevo_ruc"
     assert (draft["amount"], draft["currency"], draft["payee"]) == ("1200.50", "PEN", "Grifo Sur")
 
 
@@ -171,7 +183,7 @@ async def test_a_typed_name_is_the_payee_of_an_unpaid_expense(
 
     step, draft = await _focus(db_pool, chat)
     assert (step, draft["payee"], draft["proof"], draft["amount"]) == (
-        "nuevo_destinatario",
+        "nuevo_ruc",
         "Grifo Sur",
         None,
         None,
@@ -185,7 +197,7 @@ async def test_a_proof_that_cannot_be_fetched(
 ) -> None:
     """R-G4: a refused file asks again; an unreachable one is the kernel's failure."""
     media = FakeMedia()
-    chat = _chat(db_pool, tmp_path, channel, media=media)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(media=media))
     media.fail(refused=refused)
 
     replies = await _send_proof(chat)
@@ -196,12 +208,12 @@ async def test_a_proof_that_cannot_be_fetched(
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_database_person_has_the_same_flow(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-G23: ``gastos`` is enough."""
-    chat = _chat(db_pool, tmp_path, channel, sender=DB_CHATTER)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(sender=DB_CHATTER))
 
     await _send_proof(chat)
 
     step, _ = await _focus(db_pool, chat)
-    assert step == "nuevo_destinatario"
+    assert step == "nuevo_ruc"
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
@@ -209,9 +221,173 @@ async def test_a_photo_at_a_question_gets_the_file_question(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
     """R-G26: a field's question takes no file, and there is no record to attach to."""
-    chat = _chat(db_pool, tmp_path, channel, text=NO_DATE_TEXT)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(text=NO_DATE_TEXT))
     await _send_proof(chat)
 
     replies = await chat.send_file("other.jpg", "image/jpeg", b"other")
 
     assert [r.rule_id for r in replies] == ["K-010"]
+
+
+RUC = "20000000001"
+CONCEPT = "(01_Grifo Sur) -- FACTURA PENDIENTE"
+
+
+async def _known_payee(pool: Pool) -> None:
+    """Grifo Sur, whose last expense (in an earlier month) was fuel."""
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 1, frozenset(), party, "Grifo Sur", category, True, None)
+        await expenses.open_expense(conn, new, actor=OWNER, now=await store.db_now(conn))
+
+
+def _button(replies: Replies, title: str) -> str:
+    return next(b.id for b in replies[-1].buttons if b.title == title)
+
+
+async def _count(pool: Pool, table: str) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(f"SELECT count(*) FROM {table}")  # noqa: S608  fixed names below
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_category_press_creates_the_expense_once(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G6, R-G8, R-G9, D6: last category first; one expense, folder, proof and sheet write."""
+    await _known_payee(db_pool)
+    folders, sheet = FakeFolders("root"), FakeSheet()
+    chat = _chat(db_pool, tmp_path, channel, _Setup(folders=folders, sheet=sheet))
+
+    asked = await _send_proof(chat)
+    fuel = _button(asked, "Combustible")
+    done = await chat.press(fuel)
+    await chat.press(fuel)
+
+    assert asked.texts_with("GA-003") == ["Gastos\nTransferencia de S/ 1,200.00 a Grifo Sur. ¿Qué es?"]
+    assert [b.title for b in asked[-1].buttons] == ["Combustible", "Otra categoría"]
+    saved = done.texts_with("GA-008")[0]
+    assert "/Compras - Pagos/01_Grifo Sur" in saved
+    assert CONCEPT in saved
+    month = saved.split("Facturas/")[1].split("/Compras")[0]
+    proofs = folders.mkdir(f"root/{month}/Compras - Pagos/01_Grifo Sur/Comprobantes")
+    assert folders.files_in(proofs) == {"Pago_01.jpg": PROOF}
+    assert len(sheet.writes) == 1
+    assert await _count(db_pool, "expenses_expenses") == 2
+    assert await _count(db_pool, "expenses_book_rows") == 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_unpaid_expense_has_no_payment_row_or_proof(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G9: GA-007 then GA-025."""
+    await _known_payee(db_pool)
+    sheet = FakeSheet()
+    chat = _chat(db_pool, tmp_path, channel, _Setup(sheet=sheet))
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+
+    asked = await chat.send("grifo sur")
+    done = await chat.press(_button(asked, "Combustible"))
+
+    assert [r.rule_id for r in asked] == ["GA-007"]
+    assert [r.rule_id for r in done] == ["GA-025"]
+    assert await _count(db_pool, "expenses_payments") == 0
+    assert await _count(db_pool, "expenses_book_rows") == 0
+    assert sheet.writes == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_payee_is_added_by_ruc(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G5, E-D046: GA-006, then the vendor the catalog looks up."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    unknown = await _send_proof(chat)
+    after_ruc = await chat.send(RUC)
+
+    assert [r.rule_id for r in unknown] == ["GA-006"]
+    assert [r.rule_id for r in after_ruc] == ["GA-003"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT kind, short_name FROM catalog_parties WHERE ruc = %s", (RUC,))
+        assert await cur.fetchall() == [("vendor", "GRIFO SUR")]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_new_payee_without_ruc_gets_its_short_name(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G5, E-D064: "Sin RUC", GA-028, then the vendor."""
+    chat = _chat(db_pool, tmp_path, channel)
+
+    unknown = await _send_proof(chat)
+    asked = await chat.press(_button(unknown, "Sin RUC"))
+    done = await chat.send("Taxi Lima")
+
+    assert [r.rule_id for r in asked] == ["GA-028"]
+    assert "Taxi Lima" in done[-1].text
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT kind, ruc FROM catalog_parties WHERE short_name = 'Taxi Lima'")
+        assert await cur.fetchall() == [("vendor", None)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_two_accounts_are_asked(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G7: GA-005 lists both; the pick goes on to the category."""
+    await _known_payee(db_pool)
+    chat = _chat(db_pool, tmp_path, channel, _Setup(accounts=("BA", "BB")))
+
+    asked = await _send_proof(chat)
+    picked = await chat.press(_button(asked, "Banco B · PEN"))
+
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN"]
+    assert [r.rule_id for r in picked] == ["GA-003"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_hand_made_folder_takes_its_number(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G8: after ``03_Otro`` comes ``04``."""
+    await _known_payee(db_pool)
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, channel, _Setup(folders=folders))
+    asked = await _send_proof(chat)
+    async with db_pool.connection() as conn:
+        now = await store.db_now(conn)
+    folders.mkdir(f"root/{now.astimezone(ZoneInfo('America/Lima')):%Y/%m}/Compras - Pagos/03_Otro")
+
+    done = await chat.press(_button(asked, "Combustible"))
+
+    assert "/04_Grifo Sur" in done[-1].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_gastos_person_sees_none_of_a_suppliers_private_data(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """E-D048: no reply, title or audit row holds the account, the e-mails or the address."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, legal_name, ruc, address, terms, quote_email, "
+            "emails, bank, verification) VALUES "
+            "('supplier', 'Grifo Sur Norte', 'GRIFO SUR NORTE S.A.C.', '20000000044', "
+            "'AV. SECRETA 9', 'PLAZO SECRETO', "
+            "'cotiza@secreto.test', '{ventas@secreto.test}', "
+            '\'{"name": "Banco S", "account": "999888777"}\', \'verified\')'
+        )
+    chat = _chat(db_pool, tmp_path, channel, _Setup(sender=DB_CHATTER))
+
+    listed = await _send_proof(chat)
+    picked = await chat.press(_button(listed, "Grifo Sur Norte"))
+
+    assert [r.rule_id for r in listed] == ["GA-029"]
+    shown = repr([listed, picked])
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT coalesce(string_agg(detail::text, ' '), '') FROM k_audit")
+        audited = (await cur.fetchone() or ("",))[0]
+    for secret in ("999888777", "secreto.test", "SECRETA", "SECRETO"):
+        assert secret not in shown
+        assert secret not in audited

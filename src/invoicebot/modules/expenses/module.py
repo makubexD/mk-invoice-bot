@@ -1,0 +1,44 @@
+"""The expenses module as the kernel registers it (R-G1)."""
+
+from __future__ import annotations
+
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses import handler, rights, screens, screens_new
+from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
+
+NAME = "expenses"
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+    """Return the expenses module (R-G1).
+
+    Raises:
+        ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
+    """
+    if (
+        deps is None
+        or deps.folders is None
+        or deps.sheets is None
+        or deps.media is None
+        or deps.data_dir is None
+    ):
+        raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
+    settings = ExpenseSettings.from_erp(erp)
+    return Module(
+        name=NAME,
+        area=rights.AREA,
+        title=AREA_TITLES[rights.AREA],
+        commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]),),
+        button_prefix=screens.PREFIX,
+        handle=handler.ExpensesHandler(
+            screens.Seams(
+                deps.folders, deps.sheets, settings, deps.data_dir, deps.media, deps.reader, deps.sunat
+            )
+        ),
+        catalog=EXPENSES,
+        files=FileSteps(frozenset({screens_new.PROOF_STEP}), lambda _focus: None, screens_new.PROOF_STEP),
+    )

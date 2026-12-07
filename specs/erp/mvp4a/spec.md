@@ -143,6 +143,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-023 | Carpeta y libro de bancos:\n✓ {ok}{count_lines}{other_lines}{bank_lines} |
 | GA-024 | Marcado sin factura. La fila del libro de bancos dice:\n{concept} |
 | GA-025 | Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura. |
+| GA-028 | ¿Con qué nombre corto lo guardo? |
+| GA-029 | Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre. |
 | GA-026 | Libro de bancos nuevo, en paralelo con el antiguo.\nÚltimo cierre comparado: {last} |
 | GA-030 | Libro antiguo y libro nuevo: {state} |
 | GA-031 | Desde ahora el libro nuevo es el que vale: dejo de escribir en el antiguo y lo renombro "(archivo)". La copia de los contadores sale del libro nuevo, en el mismo enlace. ¿Cambio? |
@@ -236,3 +238,4 @@ cut to 20 characters.
 | E-D050 | Retries of book writes (R-G9) and the delayed accountants' copy (R-G18) need a job that runs every few minutes; the kernel has only daily tasks (R-C21), so E4a adds a periodic module task to the kernel, its first caller. |
 | E-D062 | The file question (R-G26) uses K-010 and K-011, since K-008 and K-009 are MVP 0's. A database person at a step with no record gets K-010 with only "Descartar", because capture is not theirs (R-K21). "Descartar", and a press with nothing pending, send nothing. "Es una factura" hands capture a copy of the stored original whose `external_id` is the original's plus `#k`, so a second press is a duplicate and does nothing. |
 | E-D063 | Readings taken while planning part 2. Confirmations (GA-008, GA-014, GA-015, GA-024, GA-025) are queued in the message's transaction; Drive, the book append, the owner-row read and the rewrite run after the commit, and GA-021 and GA-022 come from that work. "Nuevo gasto" asks proof, unread fields, payee, account (only when R-G7 cannot pick it), category, and the category press creates the expense. A proof without a currency lists every active account and takes the chosen one's. "Registrar pago" asks for the proof. GA-009's `{payments}` ends with the payment state. "Otro documento" is labelled by the file's name, cut to 20; marking a document as expected has no screen in this part. An invoice XML is read and the PDF is still asked for. GA-022's candidates are buttons titled `Fila {n}`. |
+| E-D064 | R-G5 gives no text for two of its screens: GA-029 asks which payee when the search is not one exact hit, and GA-028 asks the short name after "Sin RUC" (or when the read name cannot be a folder name). |

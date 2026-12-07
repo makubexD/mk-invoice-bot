@@ -33,6 +33,8 @@ EXPENSES = Catalog(
         "GA-022": "Hay {n} filas iguales a {date} · {concept}. ¿Cuál cambio?",
         "GA-024": "Marcado sin factura. La fila del libro de bancos dice:\n{concept}",
         "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
+        "GA-028": "¿Con qué nombre corto lo guardo?",
+        "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre.',
     },
 )
 

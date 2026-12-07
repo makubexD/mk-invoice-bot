@@ -53,7 +53,7 @@ class ProofReading:
     payee: str | None
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """Lower-case a text and drop its accents."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
@@ -72,7 +72,7 @@ def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the money on or after a labelled line, else the only money in the text."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        if any(label in _fold(line) for label in _AMOUNT_LABELS):
+        if any(label in fold(line) for label in _AMOUNT_LABELS):
             nearby = _money_of(line) or (_money_of(lines[index + 1]) if index + 1 < len(lines) else None)
             if nearby is not None:
                 return nearby
@@ -83,7 +83,7 @@ def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
 
 def _read_date(text: str, today: date) -> date | None:
     """Return the first date of the text, None when it is in the future."""
-    for found in _DATE.finditer(_fold(text)):
+    for found in _DATE.finditer(fold(text)):
         day, month, year, day2, name, year2 = found.groups()
         try:
             paid_on = (
