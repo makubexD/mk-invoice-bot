@@ -155,6 +155,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-030 | Libro antiguo y libro nuevo: {state}                                                                                                                                               |
 | GA-031 | Desde ahora el libro nuevo es el que vale: dejo de escribir en el antiguo y lo renombro "(archivo)". La copia de los contadores sale del libro nuevo, en el mismo enlace. ¿Cambio? |
 | GA-032 | Aún no: el cierre de {month} no coincidió entre los dos libros.                                                                                                                    |
+| GA-501 | Gastos y libro de bancos |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |

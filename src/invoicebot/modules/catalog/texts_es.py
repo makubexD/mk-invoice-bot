@@ -1,6 +1,7 @@
 """The catalog module's Spanish texts: its ``CA-`` catalog (R-K5)."""
 
 from invoicebot.kernel.registry import AREA_TITLES
+from invoicebot.kernel.text_check import MENU_DESCRIPTION
 from invoicebot.kernel.texts import Catalog
 
 SUPPLIERS = "Proveedores"
@@ -62,7 +63,7 @@ PIECES = {
     "other_name": "{name} ({source})",
     "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
     # What the Menú says beside the command.
-    "menu_title": "Catálogo de proveedores, clientes y productos",
+    "menu_title": "CA-501",
     "empty": "—",
     "no_bank": "— (opcional)",
     "flag_line": "⚠ {mark}\n",
@@ -402,8 +403,12 @@ CATALOG = Catalog(
             "No encuentro el RUC {ruc} en el padrón de SUNAT de esta semana; puede ser nuevo. "
             '¿Cómo se llama? Lo guardo como "sin verificar" y lo reviso cuando llegue el padrón nuevo.'
         ),
+        "CA-501": "Catálogo de proveedores, clientes y productos",
     },
     title=AREA_TITLES["catalogo"],
+    kinds={
+        "CA-501": MENU_DESCRIPTION,
+    },
     samples={
         "a": ("el primer nombre", "Gaseosa Ejemplo 2 L"),
         "a_source": ("de dónde viene el primero", "Mayorista Ejemplo"),

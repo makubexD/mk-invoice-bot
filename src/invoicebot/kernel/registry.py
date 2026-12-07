@@ -64,7 +64,11 @@ _TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 @dataclass(frozen=True)
 class MenuEntry:
-    """One command of a module: its name (no slash) and the description shown in the Menú."""
+    """One command of a module: its name (no slash) and what the Menú says beside it.
+
+    ``description`` is the id of a catalog text, so the admin can change it; words that are no id are shown
+    as they are.
+    """
 
     name: str
     description: str

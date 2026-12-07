@@ -24,7 +24,7 @@ NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
 def test_the_catalog_holds_this_parts_texts() -> None:
     """R-K5: GA-001 to GA-025, GA-028, GA-029 and GA-033 to GA-038."""
-    assert sorted(EXPENSES.entries) == PART_IDS
+    assert sorted(text_id for text_id in EXPENSES.entries if text_id < "GA-100") == PART_IDS
 
 
 @pytest.mark.parametrize("text_id", PART_IDS)
@@ -111,4 +111,10 @@ def test_cut_and_record_name() -> None:
     """R-K16, R-G26: titles are cut to 20; the file question names the expense."""
     assert fmt.cut("a" * 30) == "a" * 20
     assert fmt.record_name("G-2026-11-14") == "el gasto G-2026-11-14"
-    assert PIECES["menu_title"] == "Gastos y libro de bancos"
+    assert EXPENSES.entries[PIECES["menu_title"]] == "Gastos y libro de bancos"
+
+
+@pytest.mark.parametrize("text_id", sorted(text_id for text_id in EXPENSES.entries if text_id > "GA-100"))
+def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
+    """R-K5: the words the admin may change are in the spec too."""
+    assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]

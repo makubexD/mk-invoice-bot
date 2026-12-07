@@ -40,7 +40,12 @@ class MenuSlot:
 
 def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str, str]]:
     """Return ``(name, description)`` of each command whose module area is in ``areas``, in registry order."""
-    return [(c.name, c.description) for m in registry.modules if m.area in areas for c in m.commands]
+    return [
+        (c.name, registry.texts.get(c.description, c.description))
+        for m in registry.modules
+        if m.area in areas
+        for c in m.commands
+    ]
 
 
 def db_person_menu(entries: list[tuple[str, str]], texts: Mapping[str, str]) -> list[tuple[str, str]]:

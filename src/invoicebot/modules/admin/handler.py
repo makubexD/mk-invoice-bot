@@ -12,7 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime, time, timedelta
 from functools import partial
@@ -102,21 +102,25 @@ TITLE_MAX_CHARS = 20
 PEOPLE_LINES_MAX_CHARS = 900
 TAG_CHARS = 10
 
+#: Each fixed screen's buttons, as ``(button id, text id)``.
 _MENU_BUTTONS = (
-    Button(id=PEOPLE_BUTTON, title=texts.PEOPLE),
-    Button(id=PERMISSIONS_BUTTON, title=texts.PERMISSIONS),
-    Button(id=EXIT_BUTTON, title=texts.EXIT),
+    (PEOPLE_BUTTON, texts.PEOPLE),
+    (PERMISSIONS_BUTTON, texts.PERMISSIONS),
+    (EXIT_BUTTON, texts.EXIT),
 )
-_PEOPLE_BUTTONS = (Button(id=INVITE_BUTTON, title=texts.INVITE), Button(id=EXIT_BUTTON, title=texts.EXIT))
+_PEOPLE_BUTTONS = ((INVITE_BUTTON, texts.INVITE), (EXIT_BUTTON, texts.EXIT))
 _PERMISSIONS_BUTTONS = (
-    Button(id=VIEW_BUTTON, title=texts.VIEW_PERMISSIONS),
-    Button(id=COVER_BUTTON, title=texts.LEAVE_IN_CHARGE),
-    Button(id=EXIT_BUTTON, title=texts.EXIT),
+    (VIEW_BUTTON, texts.VIEW_PERMISSIONS),
+    (COVER_BUTTON, texts.LEAVE_IN_CHARGE),
+    (EXIT_BUTTON, texts.EXIT),
 )
-_CONFIRM_BUTTONS = (
-    Button(id=CONFIRM_BUTTON, title=texts.CONFIRM),
-    Button(id=CHANGE_BUTTON, title=texts.CHANGE),
-)
+_CONFIRM_BUTTONS = ((CONFIRM_BUTTON, texts.CONFIRM), (CHANGE_BUTTON, texts.CHANGE))
+
+
+def _named(ctx: ModuleContext, pairs: tuple[tuple[str, str], ...]) -> tuple[Button, ...]:
+    """The buttons of ``pairs`` with their words as they are now (R-A3)."""
+    return tuple(Button(id=button_id, title=ctx.texts[text_id]) for button_id, text_id in pairs)
+
 
 type _Screen = Callable[[ModuleContext], Awaitable[None]]
 type _Picked = Callable[[ModuleContext, str], Awaitable[None]]
@@ -207,7 +211,7 @@ class AdminHandler:
         await ctx.set_focus(MENU_STEP, {})
         catalog = catalog_api.open_catalog(ctx.areas) if self._catalog_enabled else None
         statements = bank_api.open_statements(ctx.areas) if self._bank_enabled else None
-        *screens, leave = _MENU_BUTTONS
+        *screens, leave = _named(ctx, _MENU_BUTTONS)
         others = tuple(button for button in (catalog, statements) if button is not None)
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
         await ctx.reply("AD-001", buttons=(*screens, find, *others, leave))
@@ -235,7 +239,7 @@ class AdminHandler:
             await self._menu(ctx)
             return
         if not state["areas"]:
-            await ctx.reply("AD-010", buttons=_area_choices(state["areas"]))
+            await ctx.reply("AD-010", buttons=_area_choices(ctx.texts, state["areas"]))
             return
         await ctx.set_focus(INVITE_CHANNEL_STEP, state)
         channels = [Button(id=WHATSAPP_BUTTON, title=texts.WHATSAPP)]
@@ -266,10 +270,10 @@ class AdminHandler:
             held = await self._held(ctx, person.profile_id)
             line = f"\n{person.display_name}: {area_list(held, ctx.texts)}"
             if sum(map(len, lines)) + len(line) > PEOPLE_LINES_MAX_CHARS:
-                lines.append(texts.MORE_PEOPLE.format(count=len(people) - len(lines)))
+                lines.append("\n" + ctx.texts[texts.MORE_PEOPLE].format(count=len(people) - len(lines)))
                 break
             lines.append(line)
-        await ctx.reply("AD-002", buttons=_PEOPLE_BUTTONS, lines="".join(lines))
+        await ctx.reply("AD-002", buttons=_named(ctx, _PEOPLE_BUTTONS), lines="".join(lines))
 
     async def _pick(self, ctx: ModuleContext, tag: str) -> None:
         """Select the person the row was for and show their areas (AD-004)."""
@@ -307,13 +311,14 @@ class AdminHandler:
         """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo"."""
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
-        rows = [_area_row(area, tag, held=area in held) for area in AREAS]
+        rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
-            rows.append(Button(id=f"{END_PREFIX}{tag}", title=texts.END_COVER))
+            rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
         names = await _names(ctx) if covers else {}
         lines = "".join(
-            texts.COVER_LINE.format(
+            "\n"
+            + ctx.texts[texts.COVER_LINE].format(
                 name=names.get(c.covered, c.covered), date=_shown(c.ends_at, ctx.timezone)
             )
             for c in covers
@@ -457,10 +462,12 @@ def _shown(ends_at: datetime, timezone: str) -> str:
     return (ends_at.astimezone(ZoneInfo(timezone)) - timedelta(microseconds=1)).strftime(SHOWN_DATE)
 
 
-def _area_row(area: str, tag: str, *, held: bool) -> Button:
+def _area_row(texts_now: Mapping[str, str], area: str, tag: str, *, held: bool) -> Button:
     if held:
-        return Button(id=f"{TAKE_PREFIX}{area}_{tag}", title=texts.TAKE.format(area=AREA_TITLES[area]))
-    return Button(id=f"{GIVE_PREFIX}{area}_{tag}", title=texts.GIVE.format(area=AREA_TITLES[area]))
+        return Button(
+            id=f"{TAKE_PREFIX}{area}_{tag}", title=texts_now[texts.TAKE].format(area=AREA_TITLES[area])
+        )
+    return Button(id=f"{GIVE_PREFIX}{area}_{tag}", title=texts_now[texts.GIVE].format(area=AREA_TITLES[area]))
 
 
 def _state(ctx: ModuleContext) -> dict[str, Any]:
@@ -499,7 +506,7 @@ async def _list_page(
         for person in people[start : start + PAGE_ROWS]
     ]
     if start + PAGE_ROWS < len(people):
-        rows.append(Button(id=kind.more_id, title=texts.MORE))
+        rows.append(Button(id=kind.more_id, title=ctx.texts[texts.MORE]))
     await ctx.set_focus(kind.step, {**state, "page": page})
     await ctx.reply(kind.text_id, buttons=tuple(rows), name=state.get("name", ""))
 
@@ -523,7 +530,7 @@ async def _person_by_tag(ctx: ModuleContext, tag: str) -> store.Person | None:
 async def _permissions(ctx: ModuleContext) -> None:
     """Ask what to do with permissions (AD-018)."""
     await ctx.set_focus(MENU_STEP, {})
-    await ctx.reply("AD-018", buttons=_PERMISSIONS_BUTTONS)
+    await ctx.reply("AD-018", buttons=_named(ctx, _PERMISSIONS_BUTTONS))
 
 
 async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
@@ -539,7 +546,7 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     await ctx.set_focus(CONFIRM_STEP, {**state, "date": chosen.isoformat()})
     await ctx.reply(
         "AD-023",
-        buttons=_CONFIRM_BUTTONS,
+        buttons=_named(ctx, _CONFIRM_BUTTONS),
         holder=state["holder_name"],
         areas=area_list(state["areas"], ctx.texts),
         name=state["name"],
@@ -588,16 +595,18 @@ async def _end_cover(ctx: ModuleContext, holder: store.Person, covered: str) -> 
     ctx.refresh_menu(holder.profile_id)
 
 
-def _area_choices(chosen: list[str]) -> tuple[Button, ...]:
+def _area_choices(texts_now: Mapping[str, str], chosen: list[str]) -> tuple[Button, ...]:
     """One toggle row per area an invite grants, "✓" on the chosen ones, then "Listo"."""
     rows = [
         Button(
             id=f"{CHOOSE_PREFIX}{area}",
-            title=texts.CHOSEN.format(area=AREA_TITLES[area]) if area in chosen else AREA_TITLES[area],
+            title=texts_now[texts.CHOSEN].format(area=AREA_TITLES[area])
+            if area in chosen
+            else AREA_TITLES[area],
         )
         for area in INVITE_AREAS
     ]
-    return (*rows, Button(id=DONE_BUTTON, title=texts.DONE))
+    return (*rows, Button(id=DONE_BUTTON, title=texts_now[texts.DONE]))
 
 
 async def _ask_name(ctx: ModuleContext) -> None:
@@ -614,7 +623,7 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
         return
     state: dict[str, Any] = {"name": name, "areas": []}
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices([]), name=name)
+    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, []), name=name)
 
 
 async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
@@ -626,7 +635,7 @@ async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
     chosen = set(state["areas"]) ^ {area}
     state = {**state, "areas": [a for a in INVITE_AREAS if a in chosen]}
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices(state["areas"]), name=state["name"])
+    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, state["areas"]), name=state["name"])
 
 
 async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:

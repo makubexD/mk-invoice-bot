@@ -160,4 +160,4 @@ async def test_build_without_deps_is_refused() -> None:
 async def test_build_puts_gastos_in_the_menu_of_its_area(tmp_path: Path) -> None:
     """R-G1: the command a gastos holder's Menú lists."""
     built = module.build(_erp(), ROLES, _deps(tmp_path))
-    assert (built.area, built.commands) == ("gastos", (MenuEntry("gastos", "Gastos y libro de bancos"),))
+    assert (built.area, built.commands) == ("gastos", (MenuEntry("gastos", "GA-501"),))

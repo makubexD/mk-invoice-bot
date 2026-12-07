@@ -21,6 +21,7 @@ from invoicebot.kernel.menu import (
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.store import add_db_person, grant, sync_config_people
+from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog
 from invoicebot.modules.admin.api import build as build_admin
 
@@ -180,3 +181,21 @@ async def test_refresher_continues_after_a_failed_publish(
     await _refresher(db_pool, {"a": 1, "b": 2}, DbSenders(), published, fail_for=1)(["a", "b"])
 
     assert published == [(2, [USER_ENTRY])]
+
+
+async def test_a_stored_description_is_what_the_menu_says() -> None:
+    """R-A3: a changed Menú description is in the next Menú built."""
+    module = Module(
+        "demo",
+        "ventas",
+        "Demo",
+        (MenuEntry("demo", "VE-001"),),
+        "ve_",
+        _ignore,
+        Catalog("VE-", {"VE-001": "De siempre"}),
+    )
+    registry = Registry((module,), frozenset())
+
+    assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De siempre")]
+    registry.texts.put(StoredText("VE-001", "De ahora", "admin", datetime(2026, 12, 7, tzinfo=UTC)))
+    assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De ahora")]

@@ -1,6 +1,7 @@
 """The expenses module's Spanish texts: its ``GA-`` catalog and its titles and pieces (R-K5, spec §4)."""
 
 from invoicebot.kernel.registry import AREA_TITLES
+from invoicebot.kernel.text_check import MENU_DESCRIPTION
 from invoicebot.kernel.texts import Catalog
 
 EXPENSES = Catalog(
@@ -49,8 +50,12 @@ EXPENSES = Catalog(
         "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
         "GA-037": "{lines}",
         "GA-038": "No pude guardar la factura {doc} ahora. Vuelve a tocarla en un rato.",
+        "GA-501": "Gastos y libro de bancos",
     },
     title=AREA_TITLES["gastos"],
+    kinds={
+        "GA-501": MENU_DESCRIPTION,
+    },
     samples={
         "account": ("la cuenta del pago", "Cuenta soles"),
         "amount": ("el monto", "S/ 250.00"),
@@ -131,7 +136,7 @@ PIECES = {
     "field_date": "la fecha",
     "field_payee": "a quién se pagó",
     # What the Menú says beside the command.
-    "menu_title": "Gastos y libro de bancos",
+    "menu_title": "GA-501",
     "heading": "Gastos",
     "heading_expense": "Gastos · {number}",
     "record": "el gasto {number}",

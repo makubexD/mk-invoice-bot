@@ -115,9 +115,24 @@ mvp2b §5; A1 builds it first. `AD-036` to `AD-038` and `AD-103` were first draf
 | AD-112 | Guardar                                                                               |
 | AD-113 | Cancelar                                                                              |
 | AD-114 | Sí, volver                                                                            |
+| AD-115 | Personas |
+| AD-116 | Permisos |
+| AD-117 | Salir |
+| AD-118 | Invitar |
+| AD-119 | Dar {area} |
+| AD-120 | Quitar {area} |
+| AD-121 | ✓ {area} |
+| AD-122 | Listo |
+| AD-123 | Ver permisos |
+| AD-124 | Dejar a cargo |
+| AD-125 | Confirmar |
+| AD-126 | Terminar encargo |
 | AD-501 | original                                                                              |
 | AD-502 | cambiado el {date} por {name}                                                         |
 | AD-503 | El bot llena: {list}.                                                                 |
+| AD-504 | Personas y permisos |
+| AD-505 | A cargo de {name} hasta el {date}. |
+| AD-506 | …y {count} más. |
 
 Texts of A4, e-mail per person (R-A22):
 
