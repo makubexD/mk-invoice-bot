@@ -260,6 +260,20 @@ class Sunat(BaseModel):
     timeout_seconds: int = Field(20, gt=0, le=120)
     # R-S1: the deadline of a RUC lookup, which a chat message's transaction waits for.
     lookup_timeout_seconds: float = Field(5, gt=0, le=30)
+    # R-S12: how often a fetch by key is asked again while Perunio does not answer.
+    key_retry_minutes: int = Field(30, gt=0, le=720)
+    # R-S12: the local time of the next day at which that fetch gives up.
+    key_retry_until: time = time(18, 0)
+    # R-S13: at this many Perunio credits or fewer the admin is told.
+    perunio_low_credits: int = Field(20, ge=0)
+
+    @field_validator("key_retry_until", mode="before")
+    @classmethod
+    def _time_is_text(cls, value: object) -> object:
+        # YAML reads an unquoted 18:00 as the number 1080, which would load as 00:18.
+        if isinstance(value, int | float):
+            raise ValueError('write the time in quotes, "HH:MM"')
+        return value
 
 
 class Ocr(BaseModel):

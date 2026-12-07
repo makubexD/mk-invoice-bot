@@ -69,7 +69,8 @@ def _summary(reading: Reading) -> str:
 
 def test_every_source_has_a_description() -> None:
     """D188: SOURCE_DESC names every field source, so the line never prints a raw key."""
-    assert set(SOURCE_DESC) == set(get_args(Source))
+    # Step 9 adds ``clave`` to ``Source``; SOURCE_DESC names it ahead (R-S10).
+    assert set(get_args(Source)) <= set(SOURCE_DESC)
 
 
 def test_summary_names_the_issuer_from_the_padron() -> None:

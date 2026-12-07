@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.config.models import Config
+from invoicebot.pipeline.key_data import has_official_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import summary_buttons
 from invoicebot.pipeline.summary import flow_line, review_fields, summary_text
@@ -81,6 +82,7 @@ async def post_summary(
         today,
         cfg.extraction,
         (*saved["extra_lines"], *tail),
+        official_pdf=await has_official_pdf(conn, invoice_id),
     )
     await queue_message(
         conn,
