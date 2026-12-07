@@ -681,17 +681,63 @@ this build `port: mk_sunat` stops the app at startup with `SunatConfigError`.
    ```
 
    The value holds `credits` and `at`, the time of the last download. No row means no download yet.
-5. **When Perunio blocks.** If the credits run out or the key is refused, BR-F07 lists the fetcher as
-   "perunio: no encontré el comprobante", the same line as a real miss. Look for `provider_blocked` in the logs to
-   tell them apart:
-
-   ```sh
-   podman logs "$APP" 2>&1 | grep provider_blocked
-   ```
-
-   The owner alert for a block comes in E2b.
+5. **When Perunio blocks.** If the credits run out, the key is refused or Perunio's answer changes shape, the app
+   stops calling Perunio and tells the admins (see the notices below). BR-F07 then lists the fetcher as
+   "parado; ya avisé al administrador".
 6. **Trabajo stays as it is.** Leave `perunio` out of the `work_microsoft` flow until a one-invoice test with the work
    RUC passes (E-D018).
+
+### Fetch by key (R-S10 to R-S13)
+
+The owner can type a document's key instead of sending a photo, and the bot asks Perunio for the official PDF. The
+message holds the issuer's RUC, the series and the number, and nothing else:
+
+| Typed                          | Read as                               |
+| ------------------------------ | ------------------------------------- |
+| `20000000001 E001-40`          | factura (tipo 01) E001-40             |
+| `20000000001-01-E001-00000040` | the same                              |
+| `20000000001 e001 40`          | the same                              |
+| `20000000001 B001-7`           | boleta (tipo 03)                      |
+| `20000000001 E001-12 NC`       | nota de crédito (tipo 07)             |
+| `20000000001 07 F001-3`        | nota de crédito (tipo 07)             |
+
+A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or with extra words, is not a key.
+
+**Answers to the sender:**
+
+- **BR-K01:** the key was taken and the document is being looked up.
+- **BR-K02:** the RUC is not valid; send the key again.
+- **BR-K03:** SUNAT has no such document. Buttons: correct the key, send the PDF, or cancel.
+- **BR-K04:** Perunio does not answer; the bot keeps trying and the sender can send other invoices.
+- **BR-K05:** the document could not be had, with the reason. Buttons: retry, send the PDF, or cancel.
+- **BR-K06:** asks for the corrected key.
+
+**Retries.** While Perunio does not answer, the fetch is tried again every `sunat.key_retry_minutes` (default 30)
+until `sunat.key_retry_until` (default 18:00, owner's timezone) of the next day, and then ends with BR-K05.
+
+**Admin notices.** Each is sent once per event to the admins, never to the sender:
+
+- **BR-F24:** the credits fell to `sunat.perunio_low_credits` (default 20) or below. Sent again only after the credits
+  rise above that level and fall once more.
+- **BR-F25:** no credits left. Button "✅ Ya recargué".
+- **BR-F26:** Perunio refused the API key. Fix the key (§5), then "🔁 Probar".
+- **BR-F27:** Perunio's answer changed shape. Wait for the `mk-sunat-api` fix, then "🔁 Probar".
+
+After BR-F25, BR-F26 and BR-F27 the app calls Perunio no more. Either button, pressed by an admin, allows the calls
+again and tests them by retrying the newest key invoice that stopped on the block (BR-F28 names it). When none is
+waiting, the next search is the test. A block that comes back sends its notice again.
+
+**Reading the state.** The skip flag and the low-credit marker are rows in `kv` (with `PG` from step 4):
+
+```sh
+podman exec "$PG" psql -U invoicebot invoicebot \
+    -c "SELECT key, value FROM kv WHERE key IN ('perunio.skipped', 'perunio.low_notice')"
+```
+
+`perunio.skipped` holds the block's kind and time; no row means Perunio is in use. `perunio.low_notice` holds the
+credit reading that sent BR-F24.
+
+Fetch by key through SOL is not offered yet: it waits for the first month of Perunio use (E-D015).
 
 ## 21. What CI runs on a pull request
 
