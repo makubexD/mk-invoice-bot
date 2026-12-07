@@ -31,8 +31,8 @@ REGISTER_ATTEMPTS = 6
 REGISTER_RETRY_SECONDS = 10.0
 #: Meta's code for a callback it could not verify: a new tunnel that does not answer yet.
 CALLBACK_UNVERIFIED_CODE = 2200
-#: Meta's temporary codes (unknown, unavailable, the three limits) and the one above.
-RETRYABLE_META_CODES = frozenset({1, 2, 4, 17, 341, CALLBACK_UNVERIFIED_CODE})
+#: Meta's temporary codes (unknown, unavailable, the four limits) and the one above.
+RETRYABLE_META_CODES = frozenset({1, 2, 4, 17, 341, 613, CALLBACK_UNVERIFIED_CODE})
 #: Longest part of Meta's error text that is printed or logged.
 ERROR_TEXT_MAX_CHARS = 300
 _CALLBACK_URL_RE = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/webhook/whatsapp")

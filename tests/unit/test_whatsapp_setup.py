@@ -143,7 +143,8 @@ async def test_register_does_not_repeat_a_permanent_error(status: int, code: int
 
 
 @pytest.mark.parametrize(
-    ("status", "code"), [(500, 100), (429, 100), (400, 1), (400, 2), (400, 4), (400, 17), (400, 341)]
+    ("status", "code"),
+    [(500, 100), (429, 100), (400, 1), (400, 2), (400, 4), (400, 17), (400, 341), (400, 613)],
 )
 async def test_register_repeats_a_temporary_error(status: int, code: int) -> None:
     """D237: a server error or a limit is tried again."""
