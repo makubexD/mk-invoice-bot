@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from pathlib import Path
@@ -26,11 +27,13 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.kernel import store
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import expenses
-from invoicebot.modules.expenses.records import NewExpense
+from invoicebot.modules.expenses import drive, expenses
+from invoicebot.modules.expenses.records import ExpensesEnv, NewExpense
+from invoicebot.modules.expenses.settings import ExpenseSettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -279,6 +282,26 @@ async def test_the_category_press_creates_the_expense_once(
     assert len(sheet.writes) == 1
     assert await _count(db_pool, "expenses_expenses") == 2
     assert await _count(db_pool, "expenses_book_rows") == 1
+
+
+async def test_a_proof_stays_staged_when_its_job_never_runs(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G9: a restart between the commit and the job loses nothing; a later sync files the proof."""
+    monkeypatch.setattr(AfterCommit, "start", lambda *_: None)
+    await _known_payee(db_pool)
+    folders = FakeFolders("root")
+    chat = _chat(db_pool, tmp_path, "telegram", _Setup(folders=folders))
+    asked = await _send_proof(chat)
+    await chat.press(_button(asked, "Combustible"))
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT expense_id FROM expenses_documents WHERE kind = 'payment_proof'")
+        row = await cur.fetchone()
+    assert row is not None
+    settings = ExpenseSettings.model_validate(SETTINGS)
+    env = ExpensesEnv(folders, FakeSheet(), settings, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock())
+
+    assert await drive.sync_files(db_pool.connection, env, row[0]) == ["Pago_01.jpg"]
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

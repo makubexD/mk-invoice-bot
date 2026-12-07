@@ -14,7 +14,7 @@ from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, drive, expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.records import BookRow, ExpensesEnv, StagedFile
+from invoicebot.modules.expenses.records import BookRow, ExpensesEnv
 from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
@@ -28,9 +28,7 @@ _ASKED = "book_row_asked"
 _ACTOR = "bot"
 
 
-def after_message(
-    env: ExpensesEnv, expense_id: int, staged: Sequence[StagedFile], *, person: str, rewrite: bool
-) -> Job:
+def after_message(env: ExpensesEnv, expense_id: int, *, person: str, rewrite: bool) -> Job:
     """Return the job that files the staged files and brings the book up to date (R-G9, R-G15 to R-G17).
 
     ``person`` is whose message it follows: a row found more than once is asked to them. With ``rewrite``
@@ -38,15 +36,14 @@ def after_message(
     """
 
     async def job(task: TaskContext) -> None:
-        try:
-            for file in staged:
-                await drive.stage(env.data_dir, file)
-            await drive.sync_files(task.transaction, env, expense_id)
-            await _sync_book(task, env)
-            if rewrite:
-                await _rewrite(task, env, expense_id, person)
-        except StorageUnavailable:
-            logger.warning("expense %s: Drive or the sheet is unavailable; left unfinished", expense_id)
+        async with env.lock:
+            try:
+                await drive.sync_files(task.transaction, env, expense_id)
+                await _sync_book(task, env)
+                if rewrite:
+                    await _rewrite(task, env, expense_id, person)
+            except StorageUnavailable:
+                logger.warning("expense %s: Drive or the sheet is unavailable; left unfinished", expense_id)
 
     return job
 
@@ -58,31 +55,36 @@ def pick_row(env: ExpensesEnv, book_row_id: int, sheet_row: int, *, person: str)
     """
 
     async def job(task: TaskContext) -> None:
-        async with task.transaction() as conn:
-            row = await _present_row(conn, book_row_id)
-            if row is None or row.expense_id is None:
-                return
-            target = await book.target_concept(conn, row)
-            expense = await expenses.get(conn, row.expense_id)
-        if expense is None or row.concept == target:
-            return
-        try:
-            done = await book.rewrite_at(
-                task.transaction, env.sheets, env.settings.book, row.id, sheet_row, task.now()
-            )
-        except StorageUnavailable:
-            logger.warning("book row %s: the sheet is unavailable; not rewritten", row.id)
-            return
-        if not done:
-            await _report_gone(task, [row])
-            return
-        async with task.transaction() as conn:
-            if expense.invoice_state == "filed":
-                await task.notify(conn, person, "GA-014", doc=expense.invoice_doc, concept=target)
-            elif expense.invoice_state == "not_applicable":
-                await task.notify(conn, person, "GA-024", concept=target)
+        async with env.lock:
+            await _pick(task, env, book_row_id, sheet_row, person)
 
     return job
+
+
+async def _pick(task: TaskContext, env: ExpensesEnv, book_row_id: int, sheet_row: int, person: str) -> None:
+    async with task.transaction() as conn:
+        row = await _present_row(conn, book_row_id)
+        if row is None or row.expense_id is None:
+            return
+        target = await book.target_concept(conn, row)
+        expense = await expenses.get(conn, row.expense_id)
+    if expense is None or row.concept == target:
+        return
+    try:
+        done = await book.rewrite_at(
+            task.transaction, env.sheets, env.settings.book, row.id, sheet_row, task.now()
+        )
+    except StorageUnavailable:
+        logger.warning("book row %s: the sheet is unavailable; not rewritten", row.id)
+        return
+    if not done:
+        await _report_gone(task, [row])
+        return
+    async with task.transaction() as conn:
+        if expense.invoice_state == "filed":
+            await task.notify(conn, person, "GA-014", doc=expense.invoice_doc, concept=target)
+        elif expense.invoice_state == "not_applicable":
+            await task.notify(conn, person, "GA-024", concept=target)
 
 
 async def was_asked(conn: AsyncConnection[Any], book_row_id: int, person: str) -> bool:

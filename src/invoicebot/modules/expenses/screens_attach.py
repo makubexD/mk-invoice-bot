@@ -199,11 +199,13 @@ async def _save(
     invoice: tuple[str, str, Decimal | None, str | None] | None = None,
 ) -> None:
     """Save the file on Drive and record it; an unreachable Drive fails the message and records nothing."""
-    async with seams.slots.hold():
+    env = seams.env(ctx.timezone)
+    # The slot first, so at most two messages wait for the lock with a connection in hand.
+    async with seams.slots.hold(), env.lock:
         await api.file_document(
             ctx.conn,
             ctx.areas,
-            seams.env(ctx.timezone),
+            env,
             person=ctx.person,
             expense_id=state["expense_id"],
             kind=state["kind"],
@@ -246,7 +248,7 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
 
 async def _rewrite_after(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
     env = seams.env(ctx.timezone)
-    ctx.after_commit(after.after_message(env, expense.id, [], person=ctx.person, rewrite=True))
+    ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=True))
 
 
 async def _confirm(ctx: ModuleContext, expense: Expense, text_id: str, **values: object) -> None:

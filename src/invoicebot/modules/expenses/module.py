@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, MenuEntry, Module
@@ -51,6 +53,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
                 deps.reader,
                 deps.sunat,
                 deps.slots,
+                asyncio.Lock(),
             )
         ),
         catalog=EXPENSES,

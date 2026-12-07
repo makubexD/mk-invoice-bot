@@ -106,7 +106,7 @@ async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G
     proof: bytes | None = None,
     now: datetime,
 ) -> tuple[Expense, StagedFile | None]:
-    """Open an expense with its payment; return it and the proof to stage after commit (R-G8, R-G9)."""
+    """Open an expense with its payment; return it and the proof to stage before the commit (R-G8, R-G9)."""
     rights.require(areas, "create", person=person)
     _check_proof(payment, proof)
     year, month = names.month_of(opened_at, env.tz)
@@ -183,7 +183,11 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     invoice: tuple[str, str, Decimal | None, str | None] | None,
     now: datetime,
 ) -> Document:
-    """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14)."""
+    """Save the file on Drive, then record it; an invoice is filed only once saved (R-G11, R-G14).
+
+    It may create the expense's folder, so the caller holds ``env.lock`` around the call, taken before
+    its transaction locks or updates the expense row.
+    """
     _check_ext(ext)
     if kind not in _DOCUMENT_KINDS:
         raise ValueError(f"unknown document kind {kind!r}")

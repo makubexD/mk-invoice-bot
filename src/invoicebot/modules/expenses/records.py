@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable, Collection
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
@@ -174,3 +175,5 @@ class ExpensesEnv:
     settings: ExpenseSettings
     data_dir: Path
     tz: ZoneInfo
+    #: One for the whole process: folder creation, file saves and background book runs take turns.
+    lock: asyncio.Lock

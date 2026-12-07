@@ -1,5 +1,8 @@
 """R-G8, R-G9, R-G10: reading a month's folders, naming files, and saving them to Drive."""
 
+import asyncio
+import os
+import time
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -46,7 +49,7 @@ async def _clean(db_pool: Pool) -> None:
 
 
 def _env(folders: FakeFolders, data_dir: Path) -> ExpensesEnv:
-    return ExpensesEnv(folders, FakeSheet(), SETTINGS, data_dir, ZoneInfo("America/Lima"))
+    return ExpensesEnv(folders, FakeSheet(), SETTINGS, data_dir, ZoneInfo("America/Lima"), asyncio.Lock())
 
 
 async def _open_with_staged_proof(db_pool: Pool, data_dir: Path) -> Expense:
@@ -223,12 +226,24 @@ async def test_sync_files_does_not_read_through_a_symlink(
 async def test_sync_files_removes_a_staged_file_whose_transaction_rolled_back(
     db_pool: Pool, expense: Expense, tmp_path: Path
 ) -> None:
-    """R-G9: a staged file no document row points at is deleted; the real proof still goes."""
+    """R-G9: an old staged file no document row points at is deleted; the real proof still goes."""
     orphan = drive.stage_path(tmp_path, 99999, "pdf")
     await drive.stage(tmp_path, StagedFile(99999, "pdf", b"stray"))
+    an_hour_ago = time.time() - 3601
+    os.utime(orphan, (an_hour_ago, an_hour_ago))
     saved = await drive.sync_files(db_pool.connection, _env(FakeFolders(ROOT), tmp_path), expense.id)
     assert saved == ["Pago_01.jpg"]
     assert not orphan.exists()
+
+
+async def test_sync_files_keeps_a_young_staged_file_with_no_document(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """R-G9: it may belong to a message that has not committed yet."""
+    young = drive.stage_path(tmp_path, 99999, "pdf")
+    await drive.stage(tmp_path, StagedFile(99999, "pdf", b"stray"))
+    await drive.sync_files(db_pool.connection, _env(FakeFolders(ROOT), tmp_path), expense.id)
+    assert young.exists()
 
 
 async def test_save_file_puts_an_invoice_at_the_expense_folder_level() -> None:

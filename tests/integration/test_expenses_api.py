@@ -1,5 +1,6 @@
 """R-G24: the expenses api other modules call, with the rights of R-G23 and Drive failures (R-G8, R-G11)."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -58,7 +59,7 @@ def folders() -> FakeFolders:
 
 @pytest.fixture
 def env(folders: FakeFolders, tmp_path: Path) -> ExpensesEnv:
-    return ExpensesEnv(folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"))
+    return ExpensesEnv(folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock())
 
 
 def _payment(proof_ext: str | None = "jpg") -> NewPayment:

@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import os
+import time
 from pathlib import Path
 
 from invoicebot.kernel.storage import Folders
@@ -28,6 +29,8 @@ EXTENSIONS = {
 }
 
 _STAGED_FILE_MODE = 0o600
+#: A staged file with no document row is left this long before it counts as an orphan.
+_ORPHAN_AGE_S = 60 * 60
 _STAGING_DIR_MODE = 0o700
 
 
@@ -142,12 +145,17 @@ def _read_staged(path: Path) -> bytes | None:
         return handle.read()
 
 
-def _staged_ids(data_dir: Path) -> dict[int, Path]:
-    """Return the staged files by document id; names that are not ``<id>.<ext>`` are ignored."""
+def _old_staged_ids(data_dir: Path) -> dict[int, Path]:
+    """Return by document id the files staged long ago; names that are not ``<id>.<ext>`` are ignored."""
     directory = _staging_dir(data_dir)
     if not directory.is_dir():
         return {}
-    return {int(path.stem): path for path in directory.iterdir() if path.stem.isdecimal()}
+    cutoff = time.time() - _ORPHAN_AGE_S
+    return {
+        int(path.stem): path
+        for path in directory.iterdir()
+        if path.stem.isdecimal() and path.lstat().st_mtime < cutoff
+    }
 
 
 async def stage(data_dir: Path, staged: StagedFile) -> None:
@@ -157,8 +165,11 @@ async def stage(data_dir: Path, staged: StagedFile) -> None:
 
 
 async def _remove_orphans(tx: Tx, data_dir: Path) -> None:
-    """Delete staged files whose document row does not exist: their transaction was rolled back."""
-    staged = await asyncio.to_thread(_staged_ids, data_dir)
+    """Delete old staged files whose document row does not exist: their transaction was rolled back.
+
+    A young one may belong to a message that has not committed yet.
+    """
+    staged = await asyncio.to_thread(_old_staged_ids, data_dir)
     if not staged:
         return
     async with tx() as conn:
