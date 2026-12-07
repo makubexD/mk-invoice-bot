@@ -33,7 +33,7 @@ from invoicebot.channels.media_limits import DIRECTORY_MODE
 from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import is_pdf
-from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, load_paid, paid_dir
+from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, keep_paid_through_cancel, load_paid, paid_dir
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.key_data import KEY_DATA, REMOTE_REF_PREFIX, awaiting_key, key_of
 from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
@@ -495,10 +495,15 @@ async def _buy(
     """Ask the port for the PDF and keep what it paid for at once; return the files and if they were kept.
 
     A port error that carries a paid PDF counts as found: the PDF is used and the error type is logged.
-    Any other port error propagates to ``_fetch``, which gives it its outcome (R-S12).
+    Any other port error propagates to ``_fetch``, which gives it its outcome (R-S12). A cancelled call,
+    as at shutdown, keeps its paid files and stays cancelled (E-D055).
     """
     try:
         files = (await port.fetch_document(doc, _PDF_KINDS)).files
+    except asyncio.CancelledError as err:
+        # no thread: a second cancel at shutdown could drop a write still queued for one
+        keep_paid(kept_dir, getattr(err, "paid_files", ()), where)
+        raise
     except SunatPortError as err:
         if not any(file.kind == "pdf" for file in err.paid_files):
             raise
@@ -506,8 +511,7 @@ async def _buy(
             "fetch_key: the port failed after the PDF was paid: %s", type(err).__name__, extra=where
         )
         files = err.paid_files
-    kept = await asyncio.to_thread(keep_paid, kept_dir, files, where)
-    return files, kept
+    return files, await keep_paid_through_cancel(kept_dir, files, where)
 
 
 async def _give_up(pool: Pool, invoice_id: int) -> None:
