@@ -7,9 +7,10 @@ from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
 from invoicebot.modules.bank.texts_es import BANK
+from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.modules.expenses.texts_es import EXPENSES
 
-_CATALOGS = [KERNEL, ADMIN_CATALOG, BANK, EXPENSES]
+_CATALOGS = [KERNEL, ADMIN_CATALOG, BANK, CATALOG, EXPENSES]
 
 
 @pytest.mark.parametrize("catalog", _CATALOGS, ids=lambda catalog: catalog.prefix)
