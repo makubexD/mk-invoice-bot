@@ -2,19 +2,20 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, SenderRole
+from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import AREA_TITLES, Focus, Module
+from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -35,6 +36,8 @@ class KernelServices:
     address_taken: Callable[[str, str], bool]
     timezone: str
     menu_slot: MenuSlot
+    #: D4: capture's ``handle_inbound``, so "Es una factura" hands a file to it; None when not wired.
+    capture: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]] | None = None
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -88,6 +91,7 @@ class KernelContext:
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
+    after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
 
     @property
     def timezone(self) -> str:
@@ -105,9 +109,21 @@ class KernelContext:
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         await queue_message(self.conn, to, self._headed(text_id, record, values), rule_id=text_id)
 
+    async def capture_button(self, msg: InboundMessage) -> Button | None:
+        """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
+        if not msg.attachments or self.focus is None or self.services.db_senders.is_db(self.person):
+            return None
+        pending = {"channel": msg.channel, "external_id": msg.external_id}
+        await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
+        return Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE)
+
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
         self.refresh_ids.append(profile_id)
+
+    def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
+        """Remember ``job`` to run after the message commits (D5)."""
+        self.after_jobs.append(job)
 
     def person_added(self, person: store.DbPerson) -> None:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""
@@ -127,6 +143,11 @@ class KernelContext:
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""
+        if self.focus is not None and K_FILE in self.focus.state and K_FILE not in state:
+            state = {
+                **state,
+                K_FILE: self.focus.state[K_FILE],
+            }  # R-G26: a module cannot drop the pending file
         await store.set_focus(self.conn, self.person, self.module.name, step, state, self.now)
         self.focus = Focus(module=self.module.name, step=step, state=state, last_activity_at=self.now)
 

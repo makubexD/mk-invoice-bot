@@ -15,7 +15,14 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import changes, drive, expenses, names, queries, rights
+from invoicebot.modules.expenses import (
+    changes,
+    drive,
+    expenses,
+    names,
+    queries,
+    rights,
+)
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -26,6 +33,7 @@ from invoicebot.modules.expenses.records import (
     NewExpense,
     NewPayment,
     Payment,
+    StagedFile,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
 
@@ -38,6 +46,7 @@ __all__ = [
     "get_expense",
     "open_expenses",
 ]
+
 
 Conn = AsyncConnection[Any]
 _PROOF_KIND = "payment_proof"
@@ -58,29 +67,28 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     _check_ext(payment.proof_ext if payment is not None else None)
 
 
-async def _covered(conn: Conn, person: str, areas: Collection[str], now: datetime) -> frozenset[str]:
-    return (await queries.scope(conn, person, areas, now)).creators
+async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:
+    return (await queries.scope(conn, person, areas)).creators
 
 
-async def _require_change(
-    conn: Conn, areas: Collection[str], person: str, expense_id: int, now: datetime
-) -> Expense:
+async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
     expense = await expenses.get(conn, expense_id)
     if expense is None:
-        raise ValueError(f"no expense {expense_id}")
+        raise ExpensesDenied("change")  # a missing id answers like an unseen one
     rights.require(
         areas,
         "change",
         person=person,
         created_by=expense.created_by,
-        covered=await _covered(conn, person, areas, now),
+        covered=await _covered(conn, person, areas),
     )
     return expense
 
 
-def _stage_proof(env: ExpensesEnv, document_id: int | None, ext: str | None, proof: bytes | None) -> None:
-    if proof is not None and document_id is not None and ext is not None:
-        drive.stage(env.data_dir, document_id, ext, proof)
+def _staged_proof(document_id: int | None, ext: str | None, proof: bytes | None) -> StagedFile | None:
+    if proof is None or document_id is None or ext is None:
+        return None
+    return StagedFile(document_id, ext, proof)
 
 
 async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G24, E-D034)
@@ -97,37 +105,36 @@ async def create_expense(  # noqa: PLR0913  # the plan fixes this signature (R-G
     payment: NewPayment | None = None,
     proof: bytes | None = None,
     now: datetime,
-) -> Expense:
-    """Open an expense with its payment and staged proof; Drive folders are made after commit (R-G8, R-G9)."""
+) -> tuple[Expense, StagedFile | None]:
+    """Open an expense with its payment; return it and the proof to stage after commit (R-G8, R-G9)."""
     rights.require(areas, "create", person=person)
     _check_proof(payment, proof)
     year, month = names.month_of(opened_at, env.tz)
     folder_nns = await drive.month_nns(env.folders, env.settings.facturas_folder_id, year, month)
     new = NewExpense(year, month, folder_nns, party_id, short_name, category_id, invoice_expected, payment)
     expense = await expenses.open_expense(conn, new, actor=person, now=now)
-    if proof is not None and payment is not None:
-        staged = next(d for d in await expenses.documents(conn, expense.id) if d.kind == _PROOF_KIND)
-        _stage_proof(env, staged.id, payment.proof_ext, proof)
-    return expense
+    if proof is None or payment is None:
+        return expense, None
+    document = next(d for d in await expenses.documents(conn, expense.id) if d.kind == _PROOF_KIND)
+    return expense, _staged_proof(document.id, payment.proof_ext, proof)
 
 
 async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24, E-D034)
     conn: Conn,
     areas: Collection[str],
-    env: ExpensesEnv,
+    env: ExpensesEnv,  # noqa: ARG001  # the plan fixes this signature (R-G24, E-D034)
     *,
     person: str,
     expense_id: int,
     payment: NewPayment,
     proof: bytes | None,
     now: datetime,
-) -> Payment:
-    """Add a payment to an expense the person may change, staging its proof (R-G11)."""
+) -> tuple[Payment, StagedFile | None]:
+    """Add a payment the person may change; return it and the proof to stage after commit (R-G11)."""
     _check_proof(payment, proof)
-    await _require_change(conn, areas, person, expense_id, now)
+    await _require_change(conn, areas, person, expense_id)
     added = await changes.add_payment(conn, expense_id, payment, actor=person, now=now)
-    _stage_proof(env, added.proof_document_id, payment.proof_ext, proof)
-    return added
+    return added, _staged_proof(added.proof_document_id, payment.proof_ext, proof)
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
@@ -180,7 +187,7 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     _check_ext(ext)
     if kind not in _DOCUMENT_KINDS:
         raise ValueError(f"unknown document kind {kind!r}")
-    expense = await _require_change(conn, areas, person, expense_id, now)
+    expense = await _require_change(conn, areas, person, expense_id)
     if expense.state == "cancelled":
         raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
@@ -199,13 +206,11 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     return next(d for d in documents if d.kind == "invoice" and d.file_id == file_id)
 
 
-async def get_expense(
-    conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime
-) -> Expense | None:
-    """Return the expense when the person may view it (``now`` tells whom they cover), else None."""
+async def get_expense(conn: Conn, areas: Collection[str], *, person: str, expense_id: int) -> Expense | None:
+    """Return the expense when the person may view it, else None."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return None
-    scope = await queries.scope(conn, person, areas, now)
+    scope = await queries.scope(conn, person, areas)
     return await queries.visible(conn, scope, expense_id)
 
 
@@ -214,12 +219,11 @@ async def open_expenses(
     areas: Collection[str],
     *,
     person: str,
-    now: datetime,
     offset: int = 0,
     limit: int = 9,
 ) -> list[PendingRow]:
     """Return a page of the open expenses the person sees that still lack something."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return []
-    scope = await queries.scope(conn, person, areas, now)
+    scope = await queries.scope(conn, person, areas)
     return await queries.pending(conn, scope, offset=offset, limit=limit)

@@ -1,0 +1,136 @@
+"""Seams for a person's files (R-G2, R-G4): read the bytes and the text of an attachment through protocols.
+
+A module reads a file with ``Media`` and ``FileReader`` and never imports a channel or the OCR helper; the
+composition root fills them in.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import shutil
+import tempfile
+from collections.abc import Mapping
+from dataclasses import dataclass
+from decimal import Decimal
+from pathlib import Path
+from typing import Protocol
+
+from invoicebot.channels.base import (
+    Attachment,
+    ChannelName,
+    DownloadedMedia,
+    MediaSource,
+    MediaTransient,
+    MediaUnusable,
+)
+from invoicebot.channels.media_limits import MediaRejected
+from invoicebot.config.models import MediaLimits
+
+logger = logging.getLogger(__name__)
+
+PHOTO_FALLBACK_NAME = "foto.jpg"
+_WORK_DIR_MODE = 0o700
+
+
+@dataclass(frozen=True)
+class MediaFile:
+    """A downloaded file: its bytes, MIME type and the file name it is sent under."""
+
+    data: bytes
+    mime: str
+    name: str
+
+
+@dataclass(frozen=True)
+class FileText:
+    """The text of a file; ``doc``, ``total`` and ``currency`` come only from an invoice XML (D11)."""
+
+    text: str
+    doc: str | None = None
+    total: Decimal | None = None
+    currency: str | None = None
+
+
+class MediaUnavailable(Exception):
+    """A file cannot be read now, and a retry may fix it."""
+
+
+class MediaRefused(Exception):
+    """A file can never be read: too big, the wrong type or from an unknown channel."""
+
+
+class Media(Protocol):
+    """Reads the file behind an attachment; it fails with ``MediaUnavailable`` or ``MediaRefused``."""
+
+    async def read(self, channel: ChannelName, attachment: Attachment) -> MediaFile:
+        """Return the attachment's bytes, MIME type and file name."""
+        ...
+
+
+class FileReader(Protocol):
+    """Reads a file's text: a photo's OCR text, a PDF's text layer or an XML's invoice fields."""
+
+    async def read(self, file: MediaFile) -> FileText:
+        """Return the text of ``file``."""
+        ...
+
+
+class MediaSlot:
+    """A ``Media`` filled once after the channels exist, since the modules are built before them."""
+
+    def __init__(self) -> None:
+        self._media: Media | None = None
+
+    def fill(self, media: Media) -> None:
+        """Set the real ``Media``; a second call is a wiring bug."""
+        if self._media is not None:
+            raise RuntimeError("the media slot is already filled")
+        self._media = media
+
+    async def read(self, channel: ChannelName, attachment: Attachment) -> MediaFile:
+        """Delegate to the filled ``Media``, or fail as unavailable before that."""
+        if self._media is None:
+            raise MediaUnavailable("media is not wired yet")
+        return await self._media.read(channel, attachment)
+
+
+class ChannelMedia:
+    """Read a person's file through its channel's adapter; ``MediaRefused`` when it may not be read."""
+
+    def __init__(self, sources: Mapping[str, MediaSource], work_dir: Path, limits: MediaLimits) -> None:
+        self._sources = sources
+        self._work_dir = work_dir
+        self._limits = limits
+
+    async def read(self, channel: ChannelName, attachment: Attachment) -> MediaFile:
+        """Download, read and delete the file; the directory is removed whatever happens."""
+        source = self._sources.get(channel)
+        if source is None:
+            raise MediaRefused(f"no media source for channel {channel}")
+        out_dir = await asyncio.to_thread(self._make_out_dir)
+        try:
+            downloaded = await self._download(source, attachment, out_dir)
+            data = await asyncio.to_thread(downloaded.path.read_bytes)
+            name = downloaded.path.name if attachment.kind != "photo" else PHOTO_FALLBACK_NAME
+            return MediaFile(data=data, mime=downloaded.mime, name=name)
+        finally:
+            await asyncio.to_thread(shutil.rmtree, out_dir, True)
+
+    def _make_out_dir(self) -> Path:
+        """Create a fresh directory only the bot can use, under the work directory."""
+        self._work_dir.mkdir(parents=True, exist_ok=True)
+        out_dir = Path(tempfile.mkdtemp(dir=self._work_dir))
+        out_dir.chmod(_WORK_DIR_MODE)
+        return out_dir
+
+    async def _download(self, source: MediaSource, attachment: Attachment, out_dir: Path) -> DownloadedMedia:
+        """Download one attachment; a channel failure becomes ``MediaUnavailable`` or ``MediaRefused``."""
+        try:
+            return await source.download(attachment.media_ref, attachment.kind, out_dir, self._limits)
+        except MediaTransient as err:
+            logger.warning("media download failed, retryable: %s", type(err).__name__)
+            raise MediaUnavailable("download failed") from err
+        except (MediaUnusable, MediaRejected) as err:
+            logger.warning("media refused: %s", type(err).__name__)
+            raise MediaRefused("media cannot be used") from err

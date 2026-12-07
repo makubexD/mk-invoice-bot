@@ -115,6 +115,15 @@ class NewPayment:
 
 
 @dataclass(frozen=True)
+class StagedFile:
+    """A document's bytes to put on disk, after its transaction commits, until they go to Drive."""
+
+    document_id: int
+    ext: str
+    data: bytes
+
+
+@dataclass(frozen=True)
 class NewDocument:
     """A document row to insert; with no ``file_id`` it is still to be filed."""
 

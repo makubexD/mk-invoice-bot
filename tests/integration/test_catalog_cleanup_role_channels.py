@@ -213,7 +213,8 @@ async def test_every_cleanup_action_works_and_is_audited_as_them(
     await press(f"cat_prodalias_{pair}", f"cat_aliassplit_{pair}")
     # Hide and show a product and a category.
     await press(f"cat_prodhide_{fresa}", f"cat_prodhide_yes_{fresa}", f"cat_prodhide_show_{fresa}")
-    await press("cat_categories", "cat_catact_hide", f"cat_catpick_hide_{ids['empty']}")
+    await press("cat_categories", "cat_catact_hide")
+    await chat.choose(f"cat_catpick_hide{ids['empty']}")
     await press(f"cat_catyes_{ids['empty']}", f"cat_catshow_{ids['empty']}")
     # Answer a doubt.
     await press("cat_doubts", f"cat_doubts_distinct_{ids['doubt']}")

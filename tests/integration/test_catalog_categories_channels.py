@@ -68,7 +68,7 @@ async def _new_category(chat: CatalogChat, group_id: int, name: str) -> Replies:
 async def _pick(chat: CatalogChat, action: str, category_id: int) -> Replies:
     [which] = await chat.press(f"cat_catact_{action}")
     assert which.rule_id == "CA-194"
-    return await chat.press(f"cat_catpick_{action}_{category_id}")
+    return await chat.choose(f"cat_catpick_{action}{category_id}")
 
 
 async def _category_id(pool: Pool, name: str) -> int:
@@ -212,9 +212,10 @@ async def test_an_old_rename_row_hides_nothing(
 ) -> None:
     """R-C11: a row of the rename list does nothing once hiding is being asked."""
     await chat.press("cat_catact_rename")
+    old_row = chat.button_for(f"cat_catpick_rename{seeded['Embalaje']}")
     await chat.press("cat_catact_hide")
 
-    replies = await chat.press(f"cat_catpick_rename_{seeded['Embalaje']}")
+    replies = await chat.press(old_row)
 
     assert _rules(replies) == ["CA-194"]
     assert await _category_id(db_pool, "Embalaje") == seeded["Embalaje"]
@@ -397,3 +398,39 @@ async def test_one_long_group_is_split_between_names(
 
     _assert_list_split(listed, names)
     assert all(sent.text.count(f"{FOOD}:") == 1 for sent in listed[:2])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_row_of_an_earlier_rename_picker_asks_which_again(
+    chat: CatalogChat, seeded: dict[str, int]
+) -> None:
+    """R-C22: a row of the first "Renombrar" picker, pressed on the second, asks which again."""
+    await chat.press("cat_catact_rename")
+    old_row = chat.button_for(f"cat_catpick_rename{seeded['Embalaje']}")
+    [second] = await chat.press("cat_catact_rename")
+
+    [replies] = await chat.press(old_row)
+
+    assert replies.rule_id == "CA-194"
+    assert replies.buttons == second.buttons
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_category_picker_pages_and_refuses_an_earlier_more(
+    chat: CatalogChat, db_pool: Pool, seeded: dict[str, int]
+) -> None:
+    """R-C11, R-C22: "Más" of the current picker pages; that of an earlier picker does not."""
+    async with db_pool.connection() as conn:
+        for number in range(9):
+            await parties.add_category(conn, seeded[PACKING], f"Cat {number}", actor=OWNER, now=NOW)
+    [first] = await chat.press("cat_catact_rename")
+    old_more = chat.button_for("cat_catpick_page1")
+    [second] = await chat.press("cat_catact_rename")
+
+    [refused] = await chat.press(old_more)
+    [paged] = await chat.choose("cat_catpick_page1")
+
+    assert refused.buttons == second.buttons
+    assert paged.rule_id == "CA-194"
+    assert paged.buttons != second.buttons
+    assert [b.title for b in first.buttons][-2] == "Más"

@@ -5,8 +5,8 @@ Every function takes the caller's areas and checks their rights before it reads 
 """
 
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass, replace
-from datetime import date, datetime
+from dataclasses import dataclass, fields, replace
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from typing import Any, Final, Literal, assert_never
 
@@ -194,12 +194,26 @@ async def search(
     return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
 
 
+#: What a payee viewer sees of a party; a field added to ``Party`` later is hidden until listed here.
+_REDUCED_FIELDS = frozenset(
+    {"id", "kind", "short_name", "legal_name", "ruc"}
+    | {"sunat_estado", "sunat_condicion", "sunat_checked_at", "verification", "hidden_at"}
+)
+#: The empty value of a hidden field that is not optional; every other hidden field is None.
+_BLANKS: dict[str, Any] = {"currency": "", "emails": (), "created_at": datetime.min.replace(tzinfo=UTC)}
+
+
+def _reduced(party: Party) -> Party:
+    hidden = (f.name for f in fields(party) if f.name not in _REDUCED_FIELDS)
+    blanks: dict[str, Any] = {name: _BLANKS.get(name) for name in hidden}
+    return replace(party, **blanks)
+
+
 async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
     """Return the supplier, or a vendor for a payee viewer, hidden or not; None for any other party.
 
     Someone who may view only payees gets the reduced view (least privilege, E-D048, coordinator decision
-    2026-12-01): names, RUC and status fields, with no bank account, e-mails, quote e-mail, terms, address
-    or tax id.
+    2026-12-01): names, RUC and status fields. Everything else is empty.
 
     Raises:
         CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor
@@ -214,7 +228,7 @@ async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], part
         require(areas, "view_payees")
     if allowed(areas, "view_suppliers"):
         return party
-    return replace(party, tax_id=None, address=None, terms=None, quote_email=None, emails=(), bank=None)
+    return _reduced(party)
 
 
 async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:

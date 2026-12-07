@@ -104,6 +104,8 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-007 | Hola, {name}. Ya puedes usar el bot: {commands}. |
 | K-008 | Hola, {name}. Ya estás en el bot, con {areas}. Aún no hay comandos para esas áreas. |
 | K-009 | Aún no hay comandos para {areas}. |
+| K-010 | Estás en {area}. ¿Qué hago con {file}? |
+| K-011 | ¿Adjunto {file} a {record}? |
 | AD-008 | ¿Cómo se llama la persona? |
 | AD-009 | ¿Qué áreas tendrá {name}? Toca cada una y luego "Listo". |
 | AD-010 | Elige al menos un área. |
