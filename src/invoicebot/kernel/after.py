@@ -8,11 +8,12 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import Awaitable, Callable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Sequence
 
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.daily import DailySettings, KernelTaskContext
 from invoicebot.kernel.registry import Module, TaskContext
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.store.db import Pool
 
 logger = logging.getLogger(__name__)
@@ -27,7 +28,7 @@ class AfterCommit:
         self,
         pool: Pool,
         services: KernelServices,
-        texts: Mapping[str, str],
+        texts: LiveTexts,
         settings: DailySettings,
     ) -> None:
         self._pool = pool

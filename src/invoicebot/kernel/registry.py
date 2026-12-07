@@ -7,12 +7,14 @@ from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
+from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
-from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
 
 if TYPE_CHECKING:
@@ -96,6 +98,10 @@ class ModuleContext(Protocol):
     def timezone(self) -> str:
         """The owner's time zone, for dates a module shows or reads."""
 
+    @property
+    def texts(self) -> LiveTexts:
+        """Every ERP text as it is sent now (admin spec R-A3)."""
+
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
 
@@ -112,6 +118,9 @@ class ModuleContext(Protocol):
 
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
+
+    def text_changed(self, text_id: str, row: StoredText | None) -> None:
+        """Use ``row`` (None: the default) for ``text_id`` once this message commits (E-D167)."""
 
     async def reply(
         self, text_id: str, *, buttons: tuple[Button, ...] = (), record: str | None = None, **values: object
@@ -149,6 +158,10 @@ class TaskContext(Protocol):
     @property
     def timezone(self) -> str:
         """The owner's time zone, for the dates a task reads."""
+
+    @property
+    def texts(self) -> LiveTexts:
+        """Every ERP text as it is sent now (admin spec R-A3)."""
 
     def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
         """Open a connection in a transaction that commits when the ``with`` body ends without error."""
@@ -188,7 +201,7 @@ class TaskContext(Protocol):
         Takes the person's intake lock in ``conn`` and holds it to the commit, so call it after any
         slow work. ``focus`` is None unless it is still this module's; one that timed out while the job
         waited is still given. Only answer, audit and move the focus with it: ``after_commit``,
-        ``refresh_menu`` and ``person_added`` are not honored here.
+        ``refresh_menu``, ``person_added`` and ``text_changed`` are not honored here.
         """
 
 
@@ -319,6 +332,11 @@ class Registry:
         _check_tasks(built)
         _check_file_steps(built)
         return cls(built, bot_commands)
+
+    @cached_property
+    def texts(self) -> LiveTexts:
+        """The one live mapping of every catalog; raise ``ValueError`` on a bad or repeated id."""
+        return LiveTexts(self.catalogs())
 
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""

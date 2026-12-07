@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import logging
-from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
+from collections.abc import AsyncIterator, Awaitable, Callable
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -18,6 +18,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, context_for, heading
 from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -43,7 +44,7 @@ class KernelTaskContext:
     pool: Pool
     module: Module
     services: KernelServices
-    texts: Mapping[str, str]
+    texts: LiveTexts
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
@@ -118,7 +119,7 @@ def module_daily_tasks(
     registry: Registry,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> tuple[DailyTask, ...]:
     """Return one ops task per module task, keyed ``erp_<module>_<task>`` (R-C21).
@@ -139,7 +140,7 @@ def module_periodic_loops(
     registry: Registry,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> tuple[Callable[[], Awaitable[None]], ...]:
     """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
@@ -154,7 +155,7 @@ def _context(
     module: Module,
     pool: Pool,
     services: KernelServices,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     settings: DailySettings,
 ) -> KernelTaskContext:
     s = settings

@@ -16,6 +16,8 @@ from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
@@ -77,7 +79,7 @@ async def context_for(
     msg: InboundMessage,
     module: Module,
     focus: Focus | None,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     services: KernelServices,
 ) -> KernelContext:
     """Build ``msg``'s context with the sender's areas as of its arrival; the caller holds their lock."""
@@ -112,11 +114,12 @@ class KernelContext:
     focus: Focus | None
     module: Module
     channel: ChannelName
-    texts: Mapping[str, str]
+    texts: LiveTexts
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
     after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
+    text_changes: dict[str, StoredText | None] = field(default_factory=dict)
 
     @property
     def timezone(self) -> str:
@@ -154,6 +157,10 @@ class KernelContext:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""
         self.services.db_senders.add(person)
         self.added_people.append(person)
+
+    def text_changed(self, text_id: str, row: StoredText | None) -> None:
+        """Remember a saved or restored text, to use it once the message commits (E-D167)."""
+        self.text_changes[text_id] = row
 
     def _headed(self, text_id: str, record: str | None, values: Mapping[str, object]) -> str:
         return f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"

@@ -7,7 +7,6 @@ with capture's per-message guarantees (R-K7, R-K12, R-K14).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -37,6 +36,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -150,14 +150,14 @@ def decide(
 class FrontDoor:
     """Claims module messages before capture sees them (E-D001).
 
-    ``texts`` is the merged catalog (``merge(registry.catalogs())``). ``services.db_senders`` names
+    ``texts`` is the registry's one live mapping (``registry.texts``). ``services.db_senders`` names
     the database people, whom the door never lets reach capture (R-K21); ``services`` also carries
     the Menú refresher the door calls after the message commits (R-K24).
     """
 
     registry: Registry
     focus_timeout: timedelta
-    texts: Mapping[str, str]
+    texts: LiveTexts
     services: KernelServices
     after: AfterCommit | None = None
 
@@ -189,6 +189,7 @@ class FrontDoor:
                 _undo_after_commit_work(ctx)
             raise
         if ctx is not None:
+            _use_text_changes(ctx)
             await self._refresh_menus(ctx)
             self._start_after_commit(ctx)
         return True
@@ -372,10 +373,20 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
     return True
 
 
+def _use_text_changes(ctx: KernelContext) -> None:
+    """Show the committed text changes to every reader, from the next message (E-D167)."""
+    for text_id, row in ctx.text_changes.items():
+        if row is None:
+            ctx.texts.drop(text_id)
+        else:
+            ctx.texts.put(row)
+
+
 def _undo_after_commit_work(ctx: KernelContext) -> None:
     """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
+    ctx.text_changes.clear()
     ctx.refresh_ids.clear()
     ctx.after_jobs.clear()
