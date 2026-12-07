@@ -54,9 +54,17 @@ class Folders(Protocol):
         """Create the file ``name`` in ``folder_id`` and return its id."""
         ...
 
+    async def folder_name(self, folder_id: str) -> str | None:
+        """Return the name of the folder, or None when the id is no folder or it is in the bin (R-A20)."""
+        ...
+
 
 class SheetValues(Protocol):
     """Spreadsheet cells. Every failure a retry may fix raises ``StorageUnavailable``."""
+
+    async def tabs(self, spreadsheet_id: str) -> list[str]:
+        """Return the title of every tab, in the spreadsheet's order (R-A20)."""
+        ...
 
     async def read(
         self,

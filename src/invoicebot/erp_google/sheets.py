@@ -23,7 +23,7 @@ from invoicebot.sinks.google_api import (
     json_object,
     raise_google_error,
 )
-from invoicebot.sinks.google_sheets import RAW, SHEETS_URL, a1_range, sheet_id_of
+from invoicebot.sinks.google_sheets import RAW, SHEETS_URL, a1_range, sheet_id_of, tab_titles
 
 #: Numbers as numbers; a real date cell still comes back as the text the sheet shows.
 _READ_PARAMS = {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"}
@@ -89,6 +89,14 @@ class GoogleSheetRows:
         self._http = http
         self._tokens = tokens
         self._account = account
+
+    async def tabs(self, spreadsheet_id: str) -> list[str]:
+        """Return the title of every tab, in the spreadsheet's order."""
+        async with storage_errors():
+            found = await self._send(
+                "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
+            )
+            return tab_titles(json_object(found))
 
     async def read(
         self,

@@ -1,0 +1,205 @@
+"""The settings the admin can change, as the modules read them now (admin spec R-A16, E-D172).
+
+A module declares its settings and holds one :class:`LiveSection`: the host file's section with
+the stored changes on top, checked by the module's own model. A change is one value at a dotted
+path of that section (E-D203).
+"""
+
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from datetime import UTC, datetime
+from typing import Any
+
+from pydantic import BaseModel
+
+from invoicebot.kernel.setting_store import StoredSetting
+
+#: Sorts a value being tried after every stored one.
+_NEWEST = datetime.max.replace(tzinfo=UTC)
+
+#: The group of the settings that point at files and folders (R-A19).
+FILES = "files"
+
+
+@dataclass(frozen=True)
+class FolderKind:
+    """A Drive folder id; ``name_of`` returns the folder's name, None when it is no folder (R-A20)."""
+
+    name_of: Callable[[str], Awaitable[str | None]]
+
+
+@dataclass(frozen=True)
+class SheetKind:
+    """A spreadsheet and a tab, stored as ``spreadsheet_id`` and ``tab``; ``tabs_of`` lists its tabs."""
+
+    tabs_of: Callable[[str], Awaitable[Sequence[str]]]
+
+
+@dataclass(frozen=True)
+class NumberKind:
+    """A whole number."""
+
+
+type SettingKind = FolderKind | SheetKind | NumberKind
+
+
+@dataclass(frozen=True)
+class Setting:
+    """One setting the admin can change.
+
+    ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
+    that says what the module's model expects (R-A17).
+    """
+
+    key: str
+    group: str
+    label: str
+    kind: SettingKind
+    refusal: str | None = None
+
+
+def _applied(data: Mapping[str, Any], path: Sequence[str], value: Any) -> dict[str, Any]:  # JSON
+    """Return a copy of ``data`` with ``value`` at ``path``; a mapping value merges into the one there."""
+    head, *rest = path
+    if rest:
+        value = _applied(data.get(head) or {}, rest, value)
+    elif isinstance(value, Mapping):
+        value = {**(data.get(head) or {}), **value}
+    return {**data, head: value}
+
+
+def _path(key: str) -> list[str]:
+    return key.split(".")[1:]
+
+
+def _oldest_first(rows: Iterable[StoredSetting]) -> list[StoredSetting]:
+    return sorted(rows, key=lambda row: (row.changed_at, row.key))
+
+
+class LiveSection[M: BaseModel]:
+    """One module's settings as they are now; one instance is shared by every reader."""
+
+    def __init__(
+        self,
+        section: Mapping[str, Any],
+        parse: Callable[[Mapping[str, Any]], M],
+        items: Sequence[Setting],
+    ) -> None:
+        """Start from the host file's ``section``; ``parse`` is the module's own check of it.
+
+        Raises:
+            ValueError: the host section does not pass ``parse``.
+        """
+        self.items = {item.key: item for item in items}
+        self._host = dict(section)
+        self._parse = parse
+        self._changes: dict[str, StoredSetting] = {}
+        self.current = parse(self._host)
+
+    def load(self, rows: Iterable[StoredSetting]) -> list[str]:
+        """Use the rows of this section's settings; return the keys the model no longer accepts."""
+        self._changes = {row.key: row for row in rows if row.key in self.items}
+        data, used = self._usable(self._changes.values())
+        self.current = self._parse(data)
+        return [key for key in self._changes if key not in used]
+
+    def put(self, key: str, row: StoredSetting | None) -> None:
+        """Use ``row`` for ``key``, or the host file's value when ``row`` is None."""
+        rows = {name: kept for name, kept in self._changes.items() if name != key}
+        if row is not None:
+            rows[key] = row
+        self.load(rows.values())
+
+    def change(self, key: str) -> StoredSetting | None:
+        """Return the stored change of ``key`` that is in use, or None."""
+        row = self._changes.get(key)
+        return row if row is not None and key in self._usable(self._changes.values())[1] else None
+
+    def candidate(self, stored: Iterable[StoredSetting], key: str, value: Any) -> M:  # JSON
+        """Return the settings as they would be with ``value`` for ``key`` (None: the host's) (R-A17).
+
+        Every other change in use now stays: a value that would knock one out is refused.
+
+        Raises:
+            ValueError: the module's model refuses them.
+        """
+        own = [row for row in stored if row.key in self.items]
+        wanted = self._usable(own)[1] - {key}
+        after = [row for row in own if row.key != key]
+        if value is not None:
+            after.append(StoredSetting(key, value, "", _NEWEST))
+            wanted.add(key)
+        data, used = self._usable(after)
+        if not wanted <= used:
+            data = self._with(after)  # refused as a whole, so the model says why
+        return self._parse(data)
+
+    def value(self, key: str, settings: M | None = None) -> Any:  # JSON
+        """Return the value of ``key`` in ``settings``, by default the ones in use, as JSON."""
+        found: Any = (self.current if settings is None else settings).model_dump(mode="json")
+        for part in _path(key):
+            found = found[part]
+        return found
+
+    def _usable(self, rows: Iterable[StoredSetting]) -> tuple[dict[str, Any], set[str]]:
+        """Return the host section with the ``rows`` the model accepts, and which those are.
+
+        Rows are taken together, whatever order they were saved in: two may only fit as a pair.
+        When the whole set is refused, they are added oldest first and a refused one is tried
+        again after the others.
+        """
+        pending = _oldest_first(rows)
+        data = self._with(pending)
+        if self._accepts(data):
+            return data, {row.key for row in pending}
+        data, used = self._host, set[str]()
+        added = True
+        while added:
+            added = False
+            for row in pending:
+                tried = _applied(data, _path(row.key), row.value)
+                if row.key not in used and self._accepts(tried):
+                    data, added = tried, True
+                    used.add(row.key)
+        return data, used
+
+    def _with(self, rows: Iterable[StoredSetting]) -> dict[str, Any]:
+        data = self._host
+        for row in _oldest_first(rows):
+            data = _applied(data, _path(row.key), row.value)
+        return data
+
+    def _accepts(self, data: Mapping[str, Any]) -> bool:
+        try:
+            self._parse(data)
+        except ValueError:
+            return False
+        return True
+
+
+class LiveSettings:
+    """Every enabled module's settings, for the admin screens; it knows no module's model."""
+
+    def __init__(self, sections: Iterable[LiveSection[Any]]) -> None:
+        """Gather ``sections`` in module order."""
+        self._sections = {key: section for section in sections for key in section.items}
+
+    def items(self) -> tuple[Setting, ...]:
+        """Return every setting in the order the modules declare them."""
+        return tuple(section.items[key] for key, section in self._sections.items())
+
+    def section(self, key: str) -> LiveSection[Any] | None:
+        """Return the section that declares ``key``, or None."""
+        return self._sections.get(key)
+
+    def load(self, rows: Sequence[StoredSetting]) -> list[str]:
+        """Use ``rows``; return the keys not in use: refused by a model or declared by no module."""
+        skipped = [row.key for row in rows if row.key not in self._sections]
+        for section in dict.fromkeys(self._sections.values()):
+            skipped += section.load(rows)
+        return skipped
+
+    def put(self, key: str, row: StoredSetting | None) -> None:
+        """Use ``row`` for ``key`` (None: the host file's value)."""
+        if (section := self._sections.get(key)) is not None:
+            section.put(key, row)

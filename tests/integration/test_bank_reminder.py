@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
-from pathlib import Path
 from typing import Any
 
 import pytest
@@ -14,16 +13,13 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders
+from integration.task_context import CFG, task_context
 from invoicebot.channels.base import InboundMessage
-from invoicebot.config.loader import load_config
 from invoicebot.kernel import store as kernel_store
-from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import KernelTaskContext
-from invoicebot.kernel.menu import MenuSlot
-from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Module, ModuleContext, Registry
+from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.kernel.texts import merge
 from invoicebot.modules.bank import ids
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.modules.bank.reminder import reminder_task
@@ -34,9 +30,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
-CFG = load_config(Path(__file__).resolve().parents[2] / "config" / "example.yaml")
 OWNER = CFG.owner.profile
-FOCUS_TIMEOUT = timedelta(minutes=30)
 TEXT_IDS = ("BA-001", "BA-003", "BA-004")
 
 BA: dict[str, Any] = {
@@ -71,28 +65,21 @@ def _settings(*accounts: dict[str, Any], day: int = 1) -> BankSettings:
     )
 
 
+def _live(settings: BankSettings) -> LiveSection[BankSettings]:
+    return LiveSection(settings.model_dump(mode="json"), BankSettings.model_validate, ())
+
+
 def _lima(day: int, hour: int = 9, month: int = 12) -> datetime:
     return datetime(2026, month, day, hour, tzinfo=UTC) + timedelta(hours=5)
 
 
-def _context(pool: Pool, now: datetime) -> KernelTaskContext:
+def reminder_context(pool: Pool, now: datetime) -> KernelTaskContext:
     module = Module("bank", "admin", "Estados de cuenta", (), ids.PREFIX, _ignore, BANK, ())
-    registry = Registry.build([module], frozenset())
-    senders = DbSenders()
-    services = KernelServices(
-        senders,
-        recipient_channel_for(CFG, senders),
-        address_taken_for(CFG, senders),
-        CFG.owner.timezone,
-        MenuSlot(),
-    )
-    return KernelTaskContext(
-        pool, module, services, merge(registry.catalogs()), OWNER, lambda: now, FOCUS_TIMEOUT
-    )
+    return task_context(pool, module, now)
 
 
 async def _run(pool: Pool, settings: BankSettings, now: datetime, folders: FakeFolders | None = None) -> None:
-    await reminder_task(settings, folders or FakeFolders()).run(_context(pool, now))
+    await reminder_task(_live(settings), folders or FakeFolders()).run(reminder_context(pool, now))
 
 
 async def _sent(pool: Pool) -> list[dict[str, Any]]:

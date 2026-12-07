@@ -22,6 +22,9 @@ END_COVER = "AD-126"
 COVER_LINE = "AD-505"
 MORE_PEOPLE = "AD-506"
 MORE = "AD-109"
+#: The "Ajustes" row and its group "Archivos" (R-A19).
+SETTINGS = "AD-127"
+FILES_GROUP = "AD-128"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
 TELEGRAM = "Telegram"
@@ -86,6 +89,22 @@ ADMIN_CATALOG = Catalog(
         "AD-061": "No repitas {repeated}: va como en el original. Escríbelo otra vez.",
         "AD-062": "Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.",
         "AD-063": "Este texto va en una sola línea. Escríbelo otra vez.",
+        "AD-064": "¿Qué ajustes quieres ver?",
+        "AD-065": "{group}. Toca uno para verlo o cambiarlo.",
+        "AD-066": "{setting} ({state}):\n{value}",
+        "AD-067": "Pega el enlace de la carpeta de Drive.",
+        "AD-068": "Pega el enlace de la hoja de cálculo, o escribe - para seguir con la misma.",
+        "AD-069": "Escribe el número.",
+        "AD-070": "Eso no es un enlace de carpeta de Drive. Cópialo desde Drive y pégalo aquí.",
+        "AD-071": "Eso no es un enlace de hoja de cálculo. Cópialo desde Drive y pégalo aquí.",
+        "AD-072": "No puedo abrirlo. Revisa que la cuenta del bot tenga acceso y pega el enlace otra vez.",
+        "AD-073": "Ahora no pude revisarlo. Intenta otra vez en un momento.",
+        "AD-074": "¿Qué pestaña? Tócala o escribe su nombre.",
+        "AD-075": "Esa hoja no tiene la pestaña «{tab}». Escribe otra.",
+        "AD-076": "{setting} quedará así:\n{value}",
+        "AD-077": "Listo: cambié {setting}. Se usa desde ahora.",
+        "AD-078": "¿Vuelvo al original de {setting}?",
+        "AD-079": "Listo: {setting} vuelve al original. Se usa desde ahora.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -114,6 +133,10 @@ ADMIN_CATALOG = Catalog(
         COVER_LINE: "A cargo de {name} hasta el {date}.",
         MORE_PEOPLE: "…y {count} más.",
         MENU_TITLE: "Personas y permisos",
+        SETTINGS: "Ajustes",
+        FILES_GROUP: "Archivos",
+        "AD-507": "Pestaña «{tab}»",
+        "AD-508": "Carpeta …{end}",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -146,6 +169,8 @@ ADMIN_CATALOG = Catalog(
                 LEAVE_IN_CHARGE,
                 CONFIRM,
                 END_COVER,
+                SETTINGS,
+                FILES_GROUP,
             ),
             LABEL,
         ),
@@ -175,6 +200,11 @@ ADMIN_CATALOG = Catalog(
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),
         "number": ("su número de WhatsApp", "51987654321"),
+        "end": ("el final del código de la carpeta", "a1B2c3"),
+        "group": ("el grupo de ajustes", "Archivos"),
+        "setting": ("el ajuste", "Carpeta Facturas"),
+        "tab": ("la pestaña", "2027"),
+        "value": ("lo que vale ahora", "Pestaña «2027»"),
         "AD-046.area": ("el área de los mensajes", "Gastos"),
         "AD-047.area": ("el área del mensaje", "Gastos"),
         "AD-052.text": ("el texto original", "Listo: {name} ya está en el bot."),

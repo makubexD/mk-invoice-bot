@@ -145,3 +145,23 @@ async def test_a_listed_file_carries_its_checksum() -> None:
 
     assert found is not None
     assert found.md5 == "abc"
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [
+        ({"name": "Facturas", "mimeType": FOLDER_MIME, "trashed": False}, "Facturas"),
+        ({"name": "foto", "mimeType": "image/jpeg", "trashed": False}, None),
+        ({"name": "Facturas", "mimeType": FOLDER_MIME, "trashed": True}, None),
+    ],
+    ids=["folder", "not a folder", "in the bin"],
+)
+async def test_folder_name_names_only_a_live_folder(body: dict[str, object], expected: str | None) -> None:
+    """R-A20: a setting takes only a folder the bot can open."""
+    assert await _folders(lambda _: httpx.Response(200, json=body)).folder_name("synthetic-a1") == expected
+
+
+async def test_folder_name_of_an_unknown_id_is_refused() -> None:
+    """R-A20: a folder the account cannot open is not saved."""
+    with pytest.raises(StorageRefused):
+        await _folders(lambda _: httpx.Response(404, json={})).folder_name("synthetic-a1")

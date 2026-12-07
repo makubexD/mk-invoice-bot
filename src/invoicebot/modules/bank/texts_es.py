@@ -1,5 +1,6 @@
 """The bank module's Spanish texts: its ``BA-`` catalog and the pieces around it (R-K5, spec §4)."""
 
+from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import Catalog
 
 #: Button and row titles; each fits a channel button (R-K16).
@@ -39,7 +40,9 @@ BANK = Catalog(
         "BA-011": (
             "{account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}."
         ),
+        "BA-012": "Carpeta de estados",
     },
+    kinds={"BA-012": LABEL},
     title=STATEMENTS,
     samples={
         "account": ("la cuenta", "Cuenta soles"),

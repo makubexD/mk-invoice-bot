@@ -303,8 +303,12 @@ async def test_catalogo_opens_the_catalog_home(chats: _Chats) -> None:
 @pytest.mark.parametrize(
     ("catalog_enabled", "bank_enabled", "titles"),
     [
-        (True, True, ["Personas", "Permisos", "Mensajes", "Catálogo", "Estados de cuenta", "Salir"]),
-        (False, True, ["Personas", "Permisos", "Mensajes", "Estados de cuenta", "Salir"]),
+        (
+            True,
+            True,
+            ["Personas", "Permisos", "Mensajes", "Ajustes", "Catálogo", "Estados de cuenta", "Salir"],
+        ),
+        (False, True, ["Personas", "Permisos", "Mensajes", "Ajustes", "Estados de cuenta", "Salir"]),
     ],
 )
 async def test_menu_with_the_bank_has_its_row_before_salir(chats: _Chats, titles: list[str]) -> None:

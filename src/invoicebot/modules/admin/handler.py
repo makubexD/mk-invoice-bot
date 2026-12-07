@@ -34,7 +34,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.modules.admin import messages
+from invoicebot.modules.admin import messages, settings_change, settings_screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -192,10 +192,13 @@ class AdminHandler:
         """Route a press or an answer to its screen; ``/admin`` and stale presses show the menu."""
         button = msg.button_id
         if button is None:
-            await self._typed(ctx, msg.text)
+            await self._typed(ctx, msg)
             return
         if button.startswith(messages.PREFIX):
             await messages.press(ctx, button)
+            return
+        if button.startswith(settings_change.PREFIX):
+            await settings_change.press(ctx, button)
             return
         if (screen := self._screens.get(button)) is not None:
             await screen(ctx)
@@ -214,10 +217,13 @@ class AdminHandler:
         *screens, leave = _named(ctx, _MENU_BUTTONS)
         others = tuple(button for button in (catalog, statements) if button is not None)
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
-        await ctx.reply("AD-001", buttons=(*screens, find, *others, leave))
+        adjust = settings_screens.settings_button(ctx)
+        found = (find,) if adjust is None else (find, adjust)
+        await ctx.reply("AD-001", buttons=(*screens, *found, *others, leave))
 
-    async def _typed(self, ctx: ModuleContext, text: str) -> None:
+    async def _typed(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""
+        text = msg.text
         step = None if ctx.focus is None or text.lstrip().startswith("/") else ctx.focus.step
         if step in messages.STEPS - messages.TEXT_STEPS and command_word(text) == COMMAND:
             step = None  # a screen that asks for nothing: "admin" is the command (R-A23)
@@ -229,6 +235,8 @@ class AdminHandler:
             await _take_date(ctx, text, menu=self._menu)
         elif step in messages.STEPS:
             await messages.typed(ctx, text)
+        elif step in settings_change.TEXT_STEPS:
+            await settings_change.typed(ctx, text, msg)
         else:
             await self._menu(ctx)
 

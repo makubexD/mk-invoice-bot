@@ -42,6 +42,7 @@ EXPECTED_TABLES = {
     "k_grants",
     "k_invites",
     "k_people",
+    "k_settings",
     "k_texts",
     "api_tokens",
     "batches",

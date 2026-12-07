@@ -7,6 +7,7 @@ from datetime import time
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleTask, TaskContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids
@@ -53,10 +54,11 @@ def status_message(
     return Status(_LAST_MONTH_MISSING, values, f"{ids.RECORD} · {month}")
 
 
-def reminder_task(settings: BankSettings, folders: Folders) -> ModuleTask:
+def reminder_task(live: LiveSection[BankSettings], folders: Folders) -> ModuleTask:
     """The daily task that reminds the owner of missing statements from ``reminder_day`` on (D5)."""
 
     async def run(ctx: TaskContext) -> None:
+        settings = live.current  # E-D204: one run, one set of values
         now = ctx.now()
         local = now.astimezone(ZoneInfo(ctx.timezone))
         if local.day < settings.reminder_day:

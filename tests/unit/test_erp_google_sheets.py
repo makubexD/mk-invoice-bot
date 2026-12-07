@@ -118,3 +118,10 @@ async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int
         with pytest.raises(StorageUnavailable):
             await sheet.write("s", "2026", 7, "A", ["x"])
         assert posted == []
+
+
+async def test_tabs_lists_the_titles_in_order() -> None:
+    """R-A20: the tab picked in /admin is one the spreadsheet has."""
+    sheet = _Sheet('{"sheets": [{"properties": {"title": "2027"}}, {"properties": {"title": "Copia"}}]}')
+
+    assert await sheet.rows.tabs("synthetic-sheet") == ["2027", "Copia"]

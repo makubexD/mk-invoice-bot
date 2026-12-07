@@ -21,7 +21,6 @@ from invoicebot.kernel.storage import DriveItem
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import book_owner, changes, drive, expenses, names
 from invoicebot.modules.expenses.records import BookRow, Expense
-from invoicebot.modules.expenses.settings import ExpenseSettings
 
 Conn = AsyncConnection[Any]
 
@@ -63,13 +62,14 @@ class _Item:
     expense: Expense | None
 
 
-async def run(conn: Conn, erp: ErpConfig, folders_children: Children, year: int, month: int) -> Findings:
+async def run(
+    conn: Conn, erp: ErpConfig, root: str, folders_children: Children, year: int, month: int
+) -> Findings:
     """Return the findings for ``month`` of ``year``.
 
     Raises:
         StorageUnavailable: Drive could not be listed.
     """
-    root = ExpenseSettings.from_erp(erp).facturas_folder_id
     # With ``bank`` off its section holds only the accounts Gastos reads, and nobody can file a statement.
     banked = "bank" in erp.enabled
     rows = await _rows(conn, year, month)

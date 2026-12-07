@@ -17,6 +17,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, context_for, fit, fit_buttons, heading
+from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import DailyTask
@@ -60,6 +61,11 @@ class KernelTaskContext:
     def timezone(self) -> str:
         """The owner's time zone."""
         return self.services.timezone
+
+    @property
+    def settings(self) -> LiveSettings:
+        """Every enabled module's settings as they are now (R-A16)."""
+        return self.services.settings
 
     def now(self) -> datetime:
         """The injected clock's time."""
