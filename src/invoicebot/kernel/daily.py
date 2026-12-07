@@ -16,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
-from invoicebot.kernel.context import KernelServices, context_for, heading
+from invoicebot.kernel.context import KernelServices, context_for, fit, heading
 from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.ops.daily import DailyTask
@@ -78,7 +78,7 @@ class KernelTaskContext:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10, R-G20)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
         body = f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
-        await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)
+        await queue_message(conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def open_focus(
         self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]

@@ -17,7 +17,7 @@ from invoicebot.channels.base import ChannelName, InboundMessage
 from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
-from invoicebot.kernel.context import KernelServices
+from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.people import hash_code
 from invoicebot.kernel.registry import AREA_TITLES, Registry, area_list
@@ -132,12 +132,12 @@ async def _queue_notices(
     """Queue the welcome (``K-007`` or ``K-008``) to the person and ``AD-017`` to the invite's creator."""
     texts = registry.texts
     welcome_id, welcome = _welcome(texts, person.display_name, invite.areas, registry)
-    await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), welcome, rule_id=welcome_id)
+    await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), fit(welcome), rule_id=welcome_id)
     creator = invite.created_by
     heading = AREA_TITLES[_ADMIN_MODULE]
     news = f"{heading}\n{texts[_CREATOR_NOTICE].format(name=person.display_name)}"
     to = Addressee(services.recipient_channel(creator), creator)
-    await queue_message(conn, to, news, rule_id=_CREATOR_NOTICE)
+    await queue_message(conn, to, fit(news), rule_id=_CREATOR_NOTICE)
 
 
 def _welcome(

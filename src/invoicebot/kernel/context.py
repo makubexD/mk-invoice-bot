@@ -30,6 +30,17 @@ def heading(area: str, record: str | None = None) -> str:
     return title if record is None else f"{title} · {record}"
 
 
+#: The most text the channels carry with buttons and without (R-K16).
+_BODY_MAX_WITH_BUTTONS = 1024
+_BODY_MAX = 4096
+
+
+def fit(body: str, buttons: tuple[Button, ...] = ()) -> str:
+    """Cut ``body`` to what can be sent, ending in "…": no changed text may stop a message (R-A8)."""
+    limit = _BODY_MAX_WITH_BUTTONS if buttons else _BODY_MAX
+    return body if len(body) <= limit else f"{body[: limit - 1]}…"
+
+
 @dataclass(frozen=True)
 class KernelServices:
     """What the kernel shares across messages: database people, addresses, time zone and the Menú hook."""
@@ -135,7 +146,7 @@ class KernelContext:
     ) -> None:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
-        await queue_message(self.conn, to, self._headed(text_id, record, values), rule_id=text_id)
+        await queue_message(self.conn, to, fit(self._headed(text_id, record, values)), rule_id=text_id)
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
@@ -171,7 +182,7 @@ class KernelContext:
         """Queue the catalog text under the area and ``record`` heading, with ``rule_id=text_id`` (R-K10)."""
         to = Addressee(self.channel, self.person)
         body = self._headed(text_id, record, values)
-        await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
+        await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""

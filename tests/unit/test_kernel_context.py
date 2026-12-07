@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 
+from invoicebot.channels.base import Button
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Profile
 from invoicebot.kernel import context as context_module
@@ -15,6 +16,7 @@ from invoicebot.kernel.context import (
     KernelContext,
     KernelServices,
     address_taken_for,
+    fit,
     heading,
     recipient_channel_for,
 )
@@ -195,3 +197,20 @@ def test_recipient_channel_falls_back_to_telegram() -> None:
     assert channel("dora") == "telegram"
     assert channel("nadie") == "telegram"
     assert channel("carla") == "whatsapp"
+
+
+_BUTTONS = (Button(id="x_1", title="Ver"),)
+
+
+@pytest.mark.parametrize(
+    ("length", "buttons", "sent"),
+    [(1024, _BUTTONS, 1024), (1025, _BUTTONS, 1024), (4096, (), 4096), (4097, (), 4096)],
+)
+def test_fit_cuts_only_what_cannot_be_sent(length: int, buttons: tuple[Button, ...], sent: int) -> None:
+    """R-A8: a body over what the channels carry is cut and ends in "…"."""
+    body = "a" * length
+
+    fitted = fit(body, buttons)
+
+    assert len(fitted) == sent
+    assert fitted == body if length == sent else fitted.endswith("…")

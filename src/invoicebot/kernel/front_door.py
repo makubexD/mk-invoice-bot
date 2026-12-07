@@ -18,7 +18,7 @@ from invoicebot.config.models import DB_PERSON_ID_PATTERN
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.context import KernelContext, KernelServices, context_for
+from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
 from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
@@ -261,7 +261,7 @@ class FrontDoor:
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         text_id, text = self._db_person_text(granted)
-        await queue_message(conn, Addressee(msg.channel, msg.profile_id), text, rule_id=text_id)
+        await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 
     def _db_person_text(self, granted: frozenset[str]) -> tuple[str, str]:
         """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21)."""
