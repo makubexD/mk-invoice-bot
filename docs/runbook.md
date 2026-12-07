@@ -712,6 +712,9 @@ A RUC with the wrong length or check digit gets BR-K02. Text with no RUC, or wit
 **Retries.** While Perunio does not answer, the fetch is tried again every `sunat.key_retry_minutes` (default 30)
 until `sunat.key_retry_until` (default 18:00, owner's timezone) of the next day, and then ends with BR-K05.
 
+**A PDF while it waits.** During those retries a PDF with no quoted message goes to the waiting key invoice, not to a
+new one. With another invoice also waiting for a file, the bot asks which one (BR-D14).
+
 **Admin notices.** Each is sent once per event to the admins, never to the sender:
 
 - **BR-F24:** the credits fell to `sunat.perunio_low_credits` (default 20) or below. Sent again only after the credits

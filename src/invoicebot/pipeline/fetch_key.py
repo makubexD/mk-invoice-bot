@@ -400,6 +400,7 @@ async def _fetch_and_store(pool: Pool, setup: KeyFetchSetup, job: Job) -> None:
     files = await asyncio.to_thread(load_paid, kept_dir, _PDF_KINDS, where)
     kept = bool(files)
     if not kept:
+        # shortcut: no lock is held over the port call, so a PDF the owner sends mid-purchase still pays once.
         files, kept = await _buy(setup.port, doc, kept_dir, where)
     pdf = next((file for file in files if file.kind == "pdf"), None)
     if pdf is None or not is_pdf(pdf.content) or len(pdf.content) > setup.max_bytes.pdf:
