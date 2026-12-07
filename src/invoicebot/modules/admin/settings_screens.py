@@ -10,13 +10,20 @@ from typing import Any
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
 from invoicebot.kernel.drive_links import folder_url, spreadsheet_url
 from invoicebot.kernel.live_settings import (
+    EXPENSES,
     FILES,
+    PURCHASES,
+    SALES,
+    SCHEDULES,
     FolderKind,
     LiveSection,
     NumberKind,
+    PercentKind,
     Setting,
     SettingKind,
     SheetKind,
+    TextKind,
+    TimeKind,
 )
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.admin import texts_es as texts
@@ -33,7 +40,13 @@ _TO_MENU = "ad_back"
 VIEW_STEP = "set_view"
 
 #: Each group's name, in the order the groups are listed.
-_GROUP_LABELS = {FILES: texts.FILES_GROUP}
+_GROUP_LABELS = {
+    FILES: texts.FILES_GROUP,
+    SCHEDULES: texts.SCHEDULES_GROUP,
+    SALES: texts.SALES_GROUP,
+    PURCHASES: texts.PURCHASES_GROUP,
+    EXPENSES: texts.EXPENSES_GROUP,
+}
 #: How many characters of a folder id tell two folders apart on a row.
 _FOLDER_END_CHARS = 6
 
@@ -47,15 +60,27 @@ def _sheet(ctx: ModuleContext, value: Any) -> tuple[str, str]:
     return tab, f"{tab}\n{spreadsheet_url(value['spreadsheet_id'])}"
 
 
-def _number(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+def _plain(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     return str(value), str(value)
+
+
+def _percent(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    return f"{value}%", f"{value}%"
+
+
+def _time(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    hour_and_minute = str(value)[:5]  # a model's time is dumped with its seconds
+    return hour_and_minute, hour_and_minute
 
 
 #: Each kind's value as ``(on a row, on a card)``.
 _SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any], tuple[str, str]]] = {
     FolderKind: _folder,
     SheetKind: _sheet,
-    NumberKind: _number,
+    NumberKind: _plain,
+    PercentKind: _percent,
+    TextKind: _plain,
+    TimeKind: _time,
 }
 
 

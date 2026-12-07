@@ -4,6 +4,7 @@ A pasted address gives only a file id, and the file is checked after the message
 (E-D205). Nothing is stored before "Guardar"; the module's own model checks every change.
 """
 
+import re
 from collections.abc import Awaitable, Callable
 from functools import partial
 from typing import Any
@@ -14,9 +15,12 @@ from invoicebot.kernel.live_settings import (
     FolderKind,
     LiveSection,
     NumberKind,
+    PercentKind,
     Setting,
     SettingKind,
     SheetKind,
+    TextKind,
+    TimeKind,
 )
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.setting_store import (
@@ -44,9 +48,23 @@ _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
 
+_TEXT_MAX_CHARS = 40
+_PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
+_TIME = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])")
+
 #: What each kind asks for, and says when the answer is not that.
-_ASK: dict[type[SettingKind], str] = {FolderKind: "AD-067", SheetKind: "AD-068", NumberKind: "AD-069"}
-_NOT_THAT: dict[type[SettingKind], str] = {FolderKind: "AD-070", SheetKind: "AD-071", NumberKind: "AD-069"}
+_ASK: dict[type[SettingKind], str] = {
+    FolderKind: "AD-067",
+    SheetKind: "AD-068",
+    NumberKind: "AD-069",
+    PercentKind: "AD-080",
+    TextKind: "AD-081",
+    TimeKind: "AD-082",
+}
+_NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
+#: What a saved and a restored value say; a time may already have passed today (E-D208).
+_APPLIES: dict[type[SettingKind], tuple[str, str]] = {TimeKind: ("AD-084", "AD-085")}
+_APPLIES_NOW = ("AD-077", "AD-079")
 
 
 def _cancel(ctx: ModuleContext, key: str) -> Button:
@@ -65,7 +83,7 @@ async def _ask(ctx: ModuleContext, key: str) -> None:
     """Ask for the new value, as the setting's kind takes it (AD-067 to AD-069)."""
     _section, setting = _of(ctx, key)
     await ctx.set_focus(_ASK_STEP, {"key": key})
-    await ctx.reply(_ASK[type(setting.kind)], buttons=(_cancel(ctx, key),))
+    await ctx.reply(_ASK[type(setting.kind)], buttons=(_cancel(ctx, key),), max=_TEXT_MAX_CHARS)
 
 
 def _of(ctx: ModuleContext, key: str) -> tuple[LiveSection[Any], Setting]:
@@ -96,7 +114,8 @@ async def _tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
 async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]) -> None:
     """Say what the setting expects; nothing is saved."""
     _section, setting = _of(ctx, key)
-    await ctx.reply(setting.refusal or _NOT_THAT[type(setting.kind)], buttons=buttons)
+    text_id = setting.refusal or _NOT_THAT[type(setting.kind)]
+    await ctx.reply(text_id, buttons=buttons, max=_TEXT_MAX_CHARS)
 
 
 async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | None = None) -> None:
@@ -135,10 +154,34 @@ async def _take_sheet(ctx: ModuleContext, key: str, text: str, msg: InboundMessa
     await _check_later(ctx, key, msg, partial(_check_sheet, key, new))
 
 
+async def _take_percent(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
+    if (found := _PERCENT.fullmatch(text)) is None:
+        await _say_refused(ctx, key, (_cancel(ctx, key),))
+        return
+    await _confirm(ctx, key, found[1].replace(",", "."))
+
+
+async def _take_text(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
+    if not (0 < len(text) <= _TEXT_MAX_CHARS and text.isprintable()):
+        await _say_refused(ctx, key, (_cancel(ctx, key),))
+        return
+    await _confirm(ctx, key, text)
+
+
+async def _take_time(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
+    if (found := _TIME.fullmatch(text)) is None:
+        await _say_refused(ctx, key, (_cancel(ctx, key),))
+        return
+    await _confirm(ctx, key, f"{int(found[1]):02}:{found[2]}")
+
+
 _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage], Awaitable[None]]] = {
     FolderKind: _take_folder,
     SheetKind: _take_sheet,
     NumberKind: _take_number,
+    PercentKind: _take_percent,
+    TextKind: _take_text,
+    TimeKind: _take_time,
 }
 
 
@@ -259,7 +302,8 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     original = await _tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
     await _store(ctx, key, row, "setting_changed", after)
-    await ctx.reply("AD-077", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    saved = _APPLIES.get(type(setting.kind), _APPLIES_NOW)[0]
+    await ctx.reply(saved, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
 
 
 async def _ask_restore(ctx: ModuleContext, key: str) -> None:
@@ -284,7 +328,8 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
         return
     _section, setting = _of(ctx, key)
     await _store(ctx, key, None, "setting_restored", after)
-    await ctx.reply("AD-079", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    restored = _APPLIES.get(type(setting.kind), _APPLIES_NOW)[1]
+    await ctx.reply(restored, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
 
 
 async def _store(ctx: ModuleContext, key: str, row: StoredSetting | None, action: str, after: object) -> None:

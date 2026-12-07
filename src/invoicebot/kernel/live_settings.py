@@ -17,8 +17,12 @@ from invoicebot.kernel.setting_store import StoredSetting
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 
-#: The group of the settings that point at files and folders (R-A19).
+#: The groups Ajustes lists (R-A19): files and folders, times of day, and each module's own.
 FILES = "files"
+SCHEDULES = "schedules"
+SALES = "sales"
+PURCHASES = "purchases"
+EXPENSES = "expenses"
 
 
 @dataclass(frozen=True)
@@ -40,7 +44,22 @@ class NumberKind:
     """A whole number."""
 
 
-type SettingKind = FolderKind | SheetKind | NumberKind
+@dataclass(frozen=True)
+class PercentKind:
+    """A percent, stored as text such as ``"12.5"`` (E-D207)."""
+
+
+@dataclass(frozen=True)
+class TextKind:
+    """A short line of text."""
+
+
+@dataclass(frozen=True)
+class TimeKind:
+    """A time of day, stored as ``"HH:MM"``."""
+
+
+type SettingKind = FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind
 
 
 @dataclass(frozen=True)
