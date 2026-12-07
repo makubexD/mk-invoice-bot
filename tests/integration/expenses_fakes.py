@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import hashlib
 from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
@@ -115,7 +116,8 @@ class FakeFolders:
         self.calls.append(("put_file", (folder_id, name, data, mime)))
         self._failures.check("put_file")
         file_id = self._new_id()
-        self._items[folder_id].append(DriveItem(file_id, name, is_folder=False))
+        checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()
+        self._items[folder_id].append(DriveItem(file_id, name, is_folder=False, md5=checksum))
         self._data[file_id] = data
         return file_id
 

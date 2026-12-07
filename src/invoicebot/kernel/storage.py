@@ -27,11 +27,12 @@ class StorageRefused(StorageUnavailable):
 
 @dataclass(frozen=True)
 class DriveItem:
-    """One entry of a Drive folder."""
+    """One entry of a Drive folder; ``md5`` is an uploaded file's content checksum, None for the rest."""
 
     id: str
     name: str
     is_folder: bool
+    md5: str | None = None
 
 
 class Folders(Protocol):

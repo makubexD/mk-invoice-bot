@@ -130,3 +130,18 @@ async def test_a_quote_and_a_backslash_in_a_name_are_escaped() -> None:
     await _folders(respond).child("p", "D'Acme \\ Sur")
 
     assert queries == ["'p' in parents and trashed = false and name = 'D\\'Acme \\\\ Sur'"]
+
+
+async def test_a_listed_file_carries_its_checksum() -> None:
+    """E-D122: the content is compared without downloading it."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        assert "md5Checksum" in request.url.params["fields"]
+        return httpx.Response(
+            200, json={"files": [{**_entry("synthetic-a1", "x.jpg"), "md5Checksum": "abc"}]}
+        )
+
+    found = await _folders(respond).child("parent", "x.jpg")
+
+    assert found is not None
+    assert found.md5 == "abc"

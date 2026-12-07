@@ -109,6 +109,13 @@ async def _fresh(tx: Tx, row_id: int, state: str) -> BookRow | None:
         return await cur.fetchone()
 
 
+def book_of(row: BookRow, book: BookSettings) -> BookSettings:
+    """Return where ``row``'s sheet row is: its own tab, or the configured book when it has none (E-D092)."""
+    if row.sheet_row is None or row.spreadsheet_id is None or row.tab is None:
+        return book
+    return book.model_copy(update={"spreadsheet_id": row.spreadsheet_id, "tab": row.tab})
+
+
 async def _read_row(sheets: SheetValues, book: BookSettings, sheet_row: int) -> list[Cell]:
     rows = await sheets.read(book.spreadsheet_id, book.tab, sheet_row, sheet_row, _FIRST_COL, _LAST_BOT_COL)
     return rows[0] if rows else []
@@ -163,7 +170,7 @@ async def _settle_earlier_attempt(
     """
     if row.sheet_row is None:
         return row, False
-    cells = await _read_row(sheets, book, row.sheet_row)
+    cells = await _read_row(sheets, book_of(row, book), row.sheet_row)
     async with tx() as conn:
         target = await target_concept(conn, row)
     if same_values(cells, row, {row.concept, target}):
@@ -177,13 +184,15 @@ async def _settle_earlier_attempt(
     return replace(row, sheet_row=None), False
 
 
-async def _choose_row(tx: Tx, row_id: int, sheet_row: int, now: datetime) -> BookRow | None:
+async def _choose_row(
+    tx: Tx, row_id: int, sheet_row: int, book: BookSettings, now: datetime
+) -> BookRow | None:
     """Store the chosen sheet row and return the row as stored now, whose concept is then frozen."""
     async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute(
-            "UPDATE expenses_book_rows SET sheet_row = %s "
+            "UPDATE expenses_book_rows SET sheet_row = %s, spreadsheet_id = %s, tab = %s "
             "WHERE id = %s AND state = 'pending' AND sheet_row IS NULL RETURNING *",
-            (sheet_row, row_id),
+            (sheet_row, book.spreadsheet_id, book.tab, row_id),
         )
         chosen = await cur.fetchone()
         if chosen is not None:
@@ -208,7 +217,7 @@ async def _append_one(
         return None, False, True
     if settled is None:
         return None, False, False
-    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book), now)
+    chosen_row = await _choose_row(tx, row.id, await _next_free_row(sheets, book), book, now)
     if chosen_row is None or chosen_row.sheet_row is None:
         return None, False, False
     target = chosen_row.sheet_row
@@ -306,6 +315,7 @@ async def _rewrite_one(
 ) -> tuple[int | None, list[int] | None]:
     """Rewrite one row; return the row written, or the candidates when it was not found uniquely."""
     concepts = {row.concept, target}
+    book = book_of(row, book)
     cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
     if row.sheet_row is None or not same_values(cells, row, concepts):
         found = await _candidates(sheets, book, row, concepts)
@@ -370,6 +380,7 @@ async def rewrite_at(
             return False
         async with tx() as conn:
             target = await target_concept(conn, row)
+        book = book_of(row, book)
         cells = await _read_row(sheets, book, sheet_row)
         if not same_values(cells, row, {row.concept, target}):
             return False

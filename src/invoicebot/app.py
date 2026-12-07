@@ -58,7 +58,14 @@ from invoicebot.config.models import (
     SunatSolSite,
     smtp_send_accounts,
 )
-from invoicebot.erp_seams import LateSeams, SeamInputs, expenses_settings, with_expenses
+from invoicebot.erp_seams import (
+    LateSeams,
+    SeamInputs,
+    bank_drive_account,
+    expenses_settings,
+    with_bank,
+    with_expenses,
+)
 from invoicebot.extract.fields import Reading, reading_from_json
 from invoicebot.fetchers.base import Fetcher, FetchInvoice
 from invoicebot.fetchers.email_inbox import EmailInboxFetcher, Mailbox
@@ -86,6 +93,7 @@ from invoicebot.ops.housekeeping import housekeep
 from invoicebot.ops.padron_refresh import PadronRefreshError, refresh_padron
 from invoicebot.ops.reset import BackgroundReset
 from invoicebot.ops.selfcheck import disk_used_pct, selfcheck_forever
+from invoicebot.pdfunlock.unlock import build_unlocker
 from invoicebot.pipeline.bounce_watch import BounceReader, make_bounce_check_handler
 from invoicebot.pipeline.captcha_timeout import make_captcha_timeout_handler
 from invoicebot.pipeline.chat_docs_post import make_send_documents_handler
@@ -145,7 +153,7 @@ from invoicebot.pipeline.sunat_recheck import make_sunat_recheck_handler, skip_r
 from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.outbox import OutboxSender, Transport
-from invoicebot.queue.worker import Handler, Worker
+from invoicebot.queue.worker import HEAVY, Handler, Worker
 from invoicebot.reload import reload_config
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.runtime_config import ConfigRejected, RuntimeConfig, load_runtime_config
@@ -254,6 +262,8 @@ OUTBOX_INTERVAL_S = 2.0
 SANDBOX_CHECK_TIMEOUT_S = 10.0
 #: Pause between two laptop sweeps: receipts first, then the overdue alerts (R-7.8, R-7.14).
 LAPTOP_SWEEP_S = 300.0
+#: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
+ERP_SETTLE_S = 45.0
 #: Pause before a background task that died is started again.
 RESTART_DELAY_S = 5.0
 #: How long shutdown waits for a running ``/reiniciar`` reset before the clients close (D229).
@@ -393,9 +403,10 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.config_path.parent,
             cfg,
             AVAILABLE_MODULES,
-            deps=with_expenses(
+            deps=_module_deps(
                 ModuleDeps(sunat_port, cfg.owner.ruc, media=late.media, data_dir=settings.data_dir),
                 SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
+                store,
             ),
         )
         intake_deps = _intake_deps(pool, cfg, reset, None if erp is None else erp.front_door)
@@ -516,6 +527,12 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             yield
 
 
+def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
+    """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
+    unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
+    return with_bank(with_expenses(bare, seams), seams, unlocker)
+
+
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
     for wiring in wirings:
         if wiring.router is not None:
@@ -540,13 +557,20 @@ def _key_fetch_handler(pool: Pool, cfg: Config, port: SunatPort, data_dir: Path)
 
 
 @asynccontextmanager
-async def _erp_settled(erp: ErpWiring | None) -> AsyncIterator[None]:
-    """Let the work the modules started after a commit finish before the pool closes."""
+async def _erp_settled(erp: ErpWiring | None, timeout_s: float = ERP_SETTLE_S) -> AsyncIterator[None]:
+    """Let the work the modules started after a commit finish before the pool closes.
+
+    Jobs still running after ``timeout_s`` are cancelled, so a stuck call cannot hold the shutdown.
+    """
     try:
         yield
     finally:
         if erp is not None:
-            await erp.front_door.settle()
+            try:
+                async with asyncio.timeout(timeout_s):
+                    await erp.front_door.settle()
+            except TimeoutError:
+                logger.error("ERP after-commit jobs abandoned at shutdown", extra={"timeout_s": timeout_s})
 
 
 @asynccontextmanager
@@ -984,7 +1008,9 @@ def _google_tokens(
 
 def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
     expenses = expenses_settings(settings.config_path.parent)
-    return () if expenses is None else (expenses.account, expenses.mailbox_account)
+    bank = bank_drive_account(settings.config_path.parent)
+    accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
+    return accounts if bank is None or bank in accounts else (*accounts, bank)
 
 
 def _google_deliver_handler(

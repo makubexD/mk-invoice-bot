@@ -21,7 +21,13 @@ def _item(raw: object) -> DriveItem:
     """Return one listed entry, refusing a shape or an id Google should never send."""
     if not isinstance(raw, dict) or not isinstance(name := raw.get("name"), str):
         raise GoogleError()
-    return DriveItem(read_id(raw), name, is_folder=raw.get("mimeType") == FOLDER_MIME)
+    md5 = raw.get("md5Checksum")
+    return DriveItem(
+        read_id(raw),
+        name,
+        is_folder=raw.get("mimeType") == FOLDER_MIME,
+        md5=md5 if isinstance(md5, str) else None,
+    )
 
 
 class GoogleFolders:
@@ -55,7 +61,7 @@ class GoogleFolders:
     async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:
         params = {
             "q": f"'{escape_query(parent_id)}' in parents and trashed = false{condition}",
-            "fields": "nextPageToken,files(id,name,mimeType)",
+            "fields": "nextPageToken,files(id,name,mimeType,md5Checksum)",
             "pageSize": _PAGE_SIZE,
             "spaces": "drive",
         }

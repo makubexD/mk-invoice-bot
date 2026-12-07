@@ -113,6 +113,18 @@ class _Search:
         await self.world.run(chat, lambda task: sync.run(self.env, task))
         return expense
 
+    async def capture(self, numero: int = 5, *, total: str | None = "1200.00", currency: str = "PEN") -> None:
+        """Have capture deliver the vendor's factura ``F001-<numero>`` with its PDF."""
+        padded = f"{numero:08}"
+        pdf = self.world.tmp_path / f"captured-{padded}.pdf"
+        pdf.write_bytes(f"%PDF-captured-{padded}".encode())
+        async with self.world.pool.connection() as conn:
+            await _invoice(conn, padded, pdf, fecha=_ARRIVED)
+            await conn.execute(
+                "UPDATE invoices SET total = %s, moneda = %s WHERE numero = %s",
+                (None if total is None else Decimal(total), currency, padded),
+            )
+
     async def get(self, expense: Expense) -> Expense:
         async with self.world.pool.connection() as conn:
             found = await expenses.get(conn, expense.id)
@@ -142,7 +154,7 @@ def _rules(sent: list[OutboundMessage]) -> list[str | None]:
 async def test_one_equal_candidate_is_filed_and_the_row_rewritten(search: _Search) -> None:
     """R-G20, R-G16: saved at the expense folder's level, the book row cleared, GA-019 once to the owner."""
     expense = await search.expense()
-    search.mail.deliver()
+    await search.capture()
 
     sent = await search.run_in()
 
@@ -154,11 +166,35 @@ async def test_one_equal_candidate_is_filed_and_the_row_rewritten(search: _Searc
     assert "-- F001-5" in str(search.world.sheet.writes[-1])
 
 
+async def test_a_mailed_invoice_is_offered_never_filed(search: _Search) -> None:
+    """R-G20, E-D093: even the one candidate with the paid total waits for a person."""
+    expense = await search.expense()
+    search.mail.deliver()
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
+    assert [b.title for b in sent[0].buttons] == ["F001-5", "Ninguno"]
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+async def test_a_number_capture_delivered_too_is_filed_from_capture(search: _Search) -> None:
+    """E-D093: the copy capture checked wins over the mailed one."""
+    expense = await search.expense()
+    search.mail.deliver()
+    await search.capture()
+
+    assert _rules(await search.run_in()) == ["GA-019"]
+    assert (await search.get(expense)).invoice_doc == "F001-5"
+    saved = [args[2] for call, args in search.world.folders.calls if call == "put_file"]
+    assert saved[-1] == b"%PDF-captured-00000005"
+
+
 async def test_the_creator_and_the_owner_are_both_told(search: _Search) -> None:
     """R-G20: GA-019 to the expense's creator and the admin."""
     person = await search.world.chat(DB_CHATTER).ready()
     await search.expense(creator=person)
-    search.mail.deliver()
+    await search.capture()
 
     sent = await search.run_in()
 
@@ -172,17 +208,15 @@ async def test_the_creator_and_the_owner_are_both_told(search: _Search) -> None:
         [{"total": "1199.99"}],
         [{"total": None}],
         [{"currency": "USD"}],
-        [{}, {"doc": "F001-6"}],
+        [{}, {"numero": 6}],
     ],
     ids=["other-total", "no-total", "other-currency", "two-candidates"],
 )
-async def test_any_doubt_asks_and_files_nothing(
-    search: _Search, deliveries: list[dict[str, str | None]]
-) -> None:
+async def test_any_doubt_asks_and_files_nothing(search: _Search, deliveries: list[dict[str, object]]) -> None:
     """R-G20: GA-020 with the candidates and "Ninguno"."""
     expense = await search.expense()
     for delivery in deliveries:
-        search.mail.deliver(**delivery)  # type: ignore[arg-type]  # the cases name real arguments
+        await search.capture(**delivery)  # type: ignore[arg-type]  # the cases name real arguments
 
     sent = await search.run_in()
 
@@ -195,7 +229,7 @@ async def test_any_doubt_asks_and_files_nothing(
 async def test_two_expenses_waiting_for_the_vendor_are_both_asked(search: _Search) -> None:
     """R-G20: one invoice, two expenses it could be of."""
     first, second = await search.expense(), await search.expense()
-    search.mail.deliver()
+    await search.capture()
 
     sent = await search.run_in()
 
@@ -228,7 +262,7 @@ async def test_nine_candidates_show_eight_then_more_and_none(search: _Search) ->
 
 async def test_a_number_already_filed_is_skipped(search: _Search) -> None:
     """R-G20: the vendor's invoice on one expense is no candidate for another."""
-    search.mail.deliver()
+    await search.capture()
     await search.expense()
     await search.run_in()
     await search.expense()
@@ -255,7 +289,7 @@ async def test_a_message_without_the_vendors_pdf_offers_nothing(
 async def test_what_a_person_does_during_the_search_stands(search: _Search, action: str) -> None:
     """R-G20: the expense is read again before filing."""
     expense = await search.expense()
-    search.mail.deliver()
+    await search.capture()
 
     async def act() -> None:
         async with search.world.pool.connection() as conn:
@@ -288,7 +322,7 @@ async def test_what_a_person_does_during_the_search_stands(search: _Search, acti
 async def test_a_second_payment_during_the_search_turns_it_into_a_question(search: _Search) -> None:
     """R-G20: the total is compared with the payments as they are when filing."""
     expense = await search.expense()
-    search.mail.deliver()
+    await search.capture()
 
     async def pay() -> None:
         async with search.world.pool.connection() as conn:
@@ -305,7 +339,7 @@ async def test_identical_rows_are_asked_of_every_holder(search: _Search) -> None
     """R-G16: the daily filing asks each profile holding ``gastos``."""
     person = await search.world.chat(DB_CHATTER).ready()
     await search.expense()
-    search.mail.deliver()
+    await search.capture()
     [grid] = [g for key, g in search.world.sheet.grid.items() if key[0] == "s"]
     last = max(grid)
     grid[last + 1] = list(grid[last])

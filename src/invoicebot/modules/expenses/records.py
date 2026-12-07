@@ -81,7 +81,7 @@ class Document:
 
 @dataclass(frozen=True)
 class BookRow:
-    """One row of ``expenses_book_rows``."""
+    """One row of ``expenses_book_rows``; ``spreadsheet_id`` and ``tab`` say where ``sheet_row`` is."""
 
     id: int
     origin: str
@@ -104,6 +104,8 @@ class BookRow:
     parsed_name: str | None
     parsed_doc: str | None
     synced_at: datetime | None
+    spreadsheet_id: str | None = None
+    tab: str | None = None
 
 
 @dataclass(frozen=True)

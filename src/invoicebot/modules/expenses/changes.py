@@ -183,9 +183,12 @@ async def set_folder(conn: Conn, expense_id: int, folder_id: str) -> None:
     await conn.execute("UPDATE expenses_expenses SET folder_id = %s WHERE id = %s", (folder_id, expense_id))
 
 
-async def set_document_file(conn: Conn, document_id: int, file_id: str) -> None:
-    """Record the Drive file of a document; Drive's own doing, so no audit row."""
-    await conn.execute("UPDATE expenses_documents SET file_id = %s WHERE id = %s", (file_id, document_id))
+async def set_document_file(conn: Conn, document_id: int, file_id: str, file_name: str) -> None:
+    """Record the Drive file of a document and its name there; Drive's own doing, so no audit row."""
+    await conn.execute(
+        "UPDATE expenses_documents SET file_id = %s, file_name = %s WHERE id = %s",
+        (file_id, file_name, document_id),
+    )
 
 
 def lacking(expense: Expense, documents: Iterable[Document]) -> tuple[str, ...]:
