@@ -543,6 +543,9 @@ Files: `docs/runbook.md`.
      server, never the `mk-exec` worker, and a header it does not read becomes a fixes plan (D14);
    - what BA-005 to BA-009 mean for the owner and what to do; the bank line of the monthly check (R-G34).
 
+2. Found in Steps 13–15: `bank.build` needs `ModuleDeps.media` too, and `app.py` and `cli.py` pass only the SUNAT port
+   and the RUC today. The composition-root text names `folders`, `media` and `pdf_unlocker`.
+
 Test: `uv run pytest -q tests/unit/test_docs.py && npx prettier --check docs/runbook.md`
 
 ## Finish
