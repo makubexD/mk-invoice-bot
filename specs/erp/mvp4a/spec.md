@@ -219,10 +219,13 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-009 | La moneda del PDF ({currency}) no es la de {account}.                                                                                                                              |
 | BA-010 | Carpeta de los estados de cuenta: {link}                                                                                                                                           |
 | BA-011 | {account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}.                                                                                   |
+| BA-012 | Carpeta de estados                                                                                                                                                                 |
 
 BA-010 and BA-011: E4b, decided while planning. BA-010 answers "Ver carpeta"; `{link}` is
 `https://drive.google.com/drive/folders/<statements_folder_id>`. BA-011 replaces BA-002 when the statement just filed
 was the last one missing.
+
+BA-012: admin A3, the name of the statements folder among the settings (admin spec R-A16).
 
 Values. `{file}` is "la foto" or "el archivo"; `{record}` is the record's name ("el gasto G-2026-11-14"). `{field}` is
 "el monto", "la fecha" or "a quién se pagó". `{action}` is "Quité la clave y lo guardé como" or "Lo guardé como".

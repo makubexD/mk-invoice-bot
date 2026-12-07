@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.bank import coverage, ids, intake
 from invoicebot.modules.bank.reminder import status_message
@@ -17,7 +18,7 @@ _FOLDER_LINK = "https://drive.google.com/drive/folders/{folder_id}"
 class BankHandler:
     """Answers the ``ban_`` buttons and what a person sends while the bank waits for statements."""
 
-    def __init__(self, settings: BankSettings, seams: intake.Seams) -> None:
+    def __init__(self, settings: LiveSection[BankSettings], seams: intake.Seams) -> None:
         self._settings = settings
         self._seams = seams
         self._reading = asyncio.Lock()
@@ -29,21 +30,22 @@ class BankHandler:
             StorageUnavailable: Drive failed while listing; the kernel answers K-001 (R-K14). A
                 statement's own Drive failure is answered by its after-commit job (D10).
         """
+        settings = self._settings.current  # E-D204: one message, one set of values
         if msg.button_id == ids.LATER:
             await intake.close_own_focus(ctx)  # D7: nothing is sent
         elif msg.button_id == ids.FOLDER:
-            link = _FOLDER_LINK.format(folder_id=self._settings.statements_folder_id)
+            link = _FOLDER_LINK.format(folder_id=settings.statements_folder_id)
             await ctx.reply("BA-010", record=ids.RECORD, link=link)
         elif msg.button_id is None and msg.attachments:
-            await intake.take_statement(ctx, msg, self._settings, self._seams, self._reading)
+            await intake.take_statement(ctx, msg, settings, self._seams, self._reading)
         else:
-            await self._status(ctx)
+            await self._status(ctx, settings)
 
-    async def _status(self, ctx: ModuleContext) -> None:
+    async def _status(self, ctx: ModuleContext, settings: BankSettings) -> None:
         """Say what is missing and, if anything is, wait for the PDFs (D8)."""
         last = coverage.last_closed(ctx.now, ctx.timezone)
-        gaps = await coverage.missing(ctx.conn, self._seams.folders, self._settings, last)
-        status = status_message(gaps, last, self._settings)
+        gaps = await coverage.missing(ctx.conn, self._seams.folders, settings, last)
+        status = status_message(gaps, last, settings)
         if gaps:
             await ctx.set_focus(ids.WAITING, {})
         else:

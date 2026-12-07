@@ -29,6 +29,7 @@ from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext
@@ -116,7 +117,7 @@ class _Owner:
             self.pool, module, services, merge([BANK]), OWNER, lambda: now, timedelta(minutes=120)
         )
         before = await self._outbox()
-        await reminder_task(BankSettings.model_validate(SETTINGS), self.folders).run(context)
+        await reminder_task(LiveSection(SETTINGS, BankSettings.model_validate, ()), self.folders).run(context)
         queued = (await self._outbox())[len(before) :]
         _check_limits(queued)
         return queued

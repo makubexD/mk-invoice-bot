@@ -19,6 +19,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext, Registry
@@ -71,11 +72,15 @@ def _settings(*accounts: dict[str, Any], day: int = 1) -> BankSettings:
     )
 
 
+def _live(settings: BankSettings) -> LiveSection[BankSettings]:
+    return LiveSection(settings.model_dump(mode="json"), BankSettings.model_validate, ())
+
+
 def _lima(day: int, hour: int = 9, month: int = 12) -> datetime:
     return datetime(2026, month, day, hour, tzinfo=UTC) + timedelta(hours=5)
 
 
-def _context(pool: Pool, now: datetime) -> KernelTaskContext:
+def reminder_context(pool: Pool, now: datetime) -> KernelTaskContext:
     module = Module("bank", "admin", "Estados de cuenta", (), ids.PREFIX, _ignore, BANK, ())
     registry = Registry.build([module], frozenset())
     senders = DbSenders()
@@ -92,7 +97,7 @@ def _context(pool: Pool, now: datetime) -> KernelTaskContext:
 
 
 async def _run(pool: Pool, settings: BankSettings, now: datetime, folders: FakeFolders | None = None) -> None:
-    await reminder_task(settings, folders or FakeFolders()).run(_context(pool, now))
+    await reminder_task(_live(settings), folders or FakeFolders()).run(reminder_context(pool, now))
 
 
 async def _sent(pool: Pool) -> list[dict[str, Any]]:
