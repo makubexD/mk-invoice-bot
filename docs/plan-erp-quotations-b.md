@@ -106,7 +106,7 @@ Test: `uv run pytest -q tests/integration/test_sales_records.py`
 
 ## Step 5: the proforma file `[inline: untrusted file input, judgment]`
 
-Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`, `tests/unit/test_sales_proforma.py`, `specs/erp/mvp2b/spec.md`, `src/invoicebot/kernel/storage.py`, `src/invoicebot/erp_google/drive.py`, `tests/unit/test_erp_google_drive.py`, `tests/integration/test_sales_proforma_lock.py`, `src/invoicebot/modules/sales/texts_es.py`, `tests/unit/test_sales_texts.py`.
+Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`, `tests/unit/test_sales_proforma.py`, `specs/erp/mvp2b/spec.md`, `src/invoicebot/kernel/storage.py`, `src/invoicebot/erp_google/drive.py`, `tests/unit/test_erp_google_drive.py`, `tests/integration/test_sales_proforma_lock.py`, `src/invoicebot/modules/sales/texts_es.py`, `tests/unit/test_sales_texts.py`, `tests/integration/expenses_fakes.py`, `tests/integration/test_bank_intake.py`, `src/invoicebot/sinks/google_drive.py`, `tests/unit/test_sinks_drive_files.py`.
 
 - Folder `<operations folder>/<number>_<customer short name>/1_Cotizacion/`, the name cleaned for Drive; copy the
   language's template as `<number>_proforma_v<n>` (R-Q30).
@@ -130,7 +130,7 @@ Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`
 - `Folders` can only create: add `replace_file(file_id, data, mime)`, for a file the bot created only (R-G10), and
   add it to every test double of the protocol. The preview and the send's export both replace the version's one PDF.
 
-Test: `uv run pytest -q tests/unit/test_erp_google_drive.py tests/integration/test_sales_proforma_lock.py tests/unit/test_sales_proforma.py`
+Test: `uv run pytest -q tests/unit/test_sales_texts.py tests/unit/test_sinks_drive_files.py tests/unit/test_erp_google_drive.py tests/integration/test_sales_proforma_lock.py tests/unit/test_sales_proforma.py`
 
 ## Step 6: the record's Gmail draft `[inline: outbound mail, judgment]`
 
@@ -164,7 +164,7 @@ Files: `src/invoicebot/modules/sales/screens_new.py`, `handler.py`, `tests/integ
 - `catalog.api.search` pages suppliers before customers, so a first page can hold no customer: add a customers-only
   search to the api (part of "the catalog lookups", amending R-Q18). Case: nine matching suppliers and one customer.
 
-Test: `uv run pytest -q tests/integration/test_sales_new.py`
+Test: `uv run pytest -q tests/unit/test_sales_texts.py tests/integration/test_sales_new.py`
 
 ## Step 8: the typed-line parser `[inline: owner rule, no worker]`
 
