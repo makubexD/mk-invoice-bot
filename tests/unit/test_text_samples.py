@@ -1,16 +1,26 @@
 """Every placeholder of every ERP catalog has a meaning and an example (admin spec R-A14)."""
 
+import importlib
+import pkgutil
+
 import pytest
 
-from invoicebot.kernel.text_check import fields
+from invoicebot import modules
+from invoicebot.kernel.text_check import LABEL, MESSAGE, check_edit, fields
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import KERNEL
-from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
-from invoicebot.modules.bank.texts_es import BANK
-from invoicebot.modules.catalog.texts_es import CATALOG
-from invoicebot.modules.expenses.texts_es import EXPENSES
 
-_CATALOGS = [KERNEL, ADMIN_CATALOG, BANK, CATALOG, EXPENSES]
+
+def _catalogs() -> list[Catalog]:
+    """The kernel's catalog and the one of every module that has texts."""
+    found = [KERNEL]
+    for module in pkgutil.iter_modules(modules.__path__):
+        texts = importlib.import_module(f"{modules.__name__}.{module.name}.texts_es")
+        found.extend(value for value in vars(texts).values() if isinstance(value, Catalog))
+    return list({catalog.prefix: catalog for catalog in found}.values())
+
+
+_CATALOGS = _catalogs()
 
 
 @pytest.mark.parametrize("catalog", _CATALOGS, ids=lambda catalog: catalog.prefix)
@@ -22,3 +32,18 @@ def test_every_placeholder_has_a_meaning_and_an_example(catalog: Catalog) -> Non
         samples = {name: texts.sample(text_id, name) for name in fields(text)}
         assert all(meaning and example for meaning, example in samples.values()), text_id
         text.format(**{name: example for name, (_, example) in samples.items()})
+
+
+@pytest.mark.parametrize("catalog", _CATALOGS, ids=lambda catalog: catalog.prefix)
+def test_every_default_passes_its_own_check(catalog: Catalog) -> None:
+    """R-A6: a default is trimmed and fits its kind, so typing it again is never refused."""
+    for text_id, text in catalog.entries.items():
+        assert text == text.strip(), text_id
+        assert check_edit(text, text, catalog.kinds.get(text_id, MESSAGE)) is None, text_id
+
+
+@pytest.mark.parametrize("catalog", _CATALOGS, ids=lambda catalog: catalog.prefix)
+def test_no_two_labels_of_a_catalog_say_the_same(catalog: Catalog) -> None:
+    """R-A6: two equal defaults would refuse each other's restore."""
+    labels = [catalog.entries[i].casefold() for i, kind in catalog.kinds.items() if kind is LABEL]
+    assert len(labels) == len(set(labels))

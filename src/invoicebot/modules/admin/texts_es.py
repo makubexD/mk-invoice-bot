@@ -62,6 +62,7 @@ ADMIN_CATALOG = Catalog(
         "AD-059": "Este texto va en un botón: una sola línea. Escríbelo otra vez.",
         "AD-061": "No repitas {repeated}: va como en el original. Escríbelo otra vez.",
         "AD-062": "Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.",
+        "AD-063": "Este texto va en una sola línea. Escríbelo otra vez.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",

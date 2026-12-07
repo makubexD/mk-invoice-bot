@@ -244,6 +244,8 @@ async def _refuse(ctx: ModuleContext, text_id: str, problem: Problem, new: str) 
     elif problem.kind is ProblemKind.LENGTH:
         refusal = "AD-058"
         values |= {"max": problem.limit, "length": problem.length}
+    elif problem.kind is ProblemKind.LINES and ctx.texts.kind(text_id) is not LABEL:
+        refusal = "AD-063"
     else:
         refusal = _PLAIN_REFUSALS[problem.kind]
         values["text"] = new
