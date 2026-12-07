@@ -39,3 +39,13 @@ def folder_id(text: str) -> str | None:
 def spreadsheet_id(text: str) -> str | None:
     """Return the id of the spreadsheet ``text`` addresses, or None when it addresses no spreadsheet."""
     return _file_id(text, "docs.google.com", _SHEET_PATH)
+
+
+def folder_url(folder: str) -> str:
+    """Return the address that opens the folder with this id."""
+    return f"https://drive.google.com/drive/folders/{folder}"
+
+
+def spreadsheet_url(spreadsheet: str) -> str:
+    """Return the address that opens the spreadsheet with this id."""
+    return f"https://docs.google.com/spreadsheets/d/{spreadsheet}"

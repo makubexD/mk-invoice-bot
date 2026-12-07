@@ -179,6 +179,10 @@ class TaskContext(Protocol):
     def texts(self) -> LiveTexts:
         """Every ERP text as it is sent now (admin spec R-A3)."""
 
+    @property
+    def settings(self) -> LiveSettings:
+        """Every enabled module's settings as they are now (admin spec R-A16)."""
+
     def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
         """Open a connection in a transaction that commits when the ``with`` body ends without error."""
 

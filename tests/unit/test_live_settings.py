@@ -90,6 +90,14 @@ def test_candidate_without_a_value_drops_the_stored_row() -> None:
     assert (found.book.tab, found.copy_tab) == ("2026", "other")
 
 
+def test_candidate_that_would_knock_out_another_change_is_refused() -> None:
+    """R-A17: "Original" is refused when another stored change only fits beside the current value."""
+    rows = (_row("shop.book", {"tab": "2027"}), _row("shop.copy_tab", "2026", 1))
+
+    with pytest.raises(ValueError, match="the copy is the book"):
+        _section().candidate(rows, "shop.book", None)
+
+
 def test_load_skips_a_row_the_model_no_longer_accepts_and_keeps_the_others() -> None:
     """R-A16: a stored value that no longer passes is not used (E-D203)."""
     section = _section()

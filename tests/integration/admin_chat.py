@@ -47,6 +47,11 @@ class Chat:
         await OutboxSender(self.pool, {self.channel: self.fake.transport()}).send_pending()
         return self.fake.sent[before:]
 
+    async def settle(self) -> None:
+        """Wait for the work the messages left for after their commit."""
+        assert self.front_door.after is not None
+        await self.front_door.after.settle()
+
     async def press(self, reply: OutboundMessage, title: str) -> list[OutboundMessage]:
         """Press the button of ``reply`` titled ``title``."""
         [button] = [b for b in reply.buttons if b.title == title]

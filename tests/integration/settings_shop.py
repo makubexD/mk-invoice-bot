@@ -1,5 +1,6 @@
 """A made-up module with one setting of every kind, for the settings tests (admin spec R-A16 on)."""
 
+import asyncio
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
@@ -84,8 +85,14 @@ class FakeDrive:
         default_factory=lambda: {SHEET_A: ["2026", "2027", "Copia"], SHEET_B: ["2027"]}
     )
     failure: Exception | None = None
+    #: Clear it to hold a check until the test sets it again.
+    answering: asyncio.Event = field(default_factory=asyncio.Event)
+
+    def __post_init__(self) -> None:
+        self.answering.set()
 
     async def name_of(self, folder_id: str) -> str | None:
+        await self.answering.wait()
         if self.failure is not None:
             raise self.failure
         if folder_id in self.sheets:

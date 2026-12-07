@@ -68,6 +68,10 @@ def _path(key: str) -> list[str]:
     return key.split(".")[1:]
 
 
+def _oldest_first(rows: Iterable[StoredSetting]) -> list[StoredSetting]:
+    return sorted(rows, key=lambda row: (row.changed_at, row.key))
+
+
 class LiveSection[M: BaseModel]:
     """One module's settings as they are now; one instance is shared by every reader."""
 
@@ -110,11 +114,17 @@ class LiveSection[M: BaseModel]:
     def candidate(self, stored: Iterable[StoredSetting], key: str, value: Any) -> M:  # JSON
         """Return the settings as they would be with ``value`` for ``key`` (None: the host's) (R-A17).
 
+        Every other change in use now stays: a value that would knock one out is refused.
+
         Raises:
             ValueError: the module's model refuses them.
         """
-        others = (row for row in stored if row.key in self.items and row.key != key)
-        data, _used = self._usable(others)
+        own = [row for row in stored if row.key in self.items]
+        used = self._usable(own)[1]
+        data = self._host
+        for row in _oldest_first(own):
+            if row.key in used and row.key != key:
+                data = _applied(data, _path(row.key), row.value)
         return self._parse(data if value is None else _applied(data, _path(key), value))
 
     def value(self, key: str, settings: M | None = None) -> Any:  # JSON
@@ -127,7 +137,7 @@ class LiveSection[M: BaseModel]:
     def _usable(self, rows: Iterable[StoredSetting]) -> tuple[dict[str, Any], set[str]]:
         """Apply ``rows`` oldest first, leaving out each one the model refuses; say which were used."""
         data, used = self._host, set[str]()
-        for row in sorted(rows, key=lambda kept: (kept.changed_at, kept.key)):
+        for row in _oldest_first(rows):
             tried = _applied(data, _path(row.key), row.value)
             try:
                 self._parse(tried)
