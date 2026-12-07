@@ -33,6 +33,7 @@ _BY_NAME = {name: number for number, name in enumerate(MONTHS, start=1)} | {
 _BY_NAME |= _ALIASES
 
 _TITLE_NAME_MAX = 14
+_LIST_NAME_MAX = 20
 _RUN_MIN = 4
 _CENTURY = 2000
 _STANDARD = re.compile(r"(\d{4})-(\d{2})_([A-Z0-9-]+)_(PEN|USD)_(\d{4})\.pdf", re.IGNORECASE)
@@ -94,7 +95,7 @@ def _legacy_match(name: str, accounts: Sequence[BankAccount]) -> tuple[str, int,
         if account.legacy_pattern is None:
             continue
         found = re.fullmatch(account.legacy_pattern, name)
-        if found is None:
+        if found is None or found["month"] is None or found["year"] is None:
             continue
         month, year = _legacy_month(found["month"]), _legacy_year(found["year"])
         if month is not None and year is not None and 1 <= month <= len(MONTHS):
@@ -119,6 +120,11 @@ def currency_word(account: BankAccount) -> str:
 def account_label(account: BankAccount) -> str:
     """``Banco A · soles``, as the texts show an account (BA texts)."""
     return f"{account.name} · {currency_word(account)}"
+
+
+def account_list_label(account: BankAccount) -> str:
+    """``account_label`` for a list line, the name cut to 20 characters (spec §4)."""
+    return f"{account.name[:_LIST_NAME_MAX]} · {currency_word(account)}"
 
 
 def account_title(account: BankAccount) -> str:
