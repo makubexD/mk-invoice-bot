@@ -4,11 +4,12 @@ from __future__ import annotations
 
 import asyncio
 import io
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pypdfium2
 import pytest
@@ -26,12 +27,16 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia
+from invoicebot.api.intake_route import persist
+from invoicebot.channels.base import Attachment, InboundMessage, OutboundMessage
 from invoicebot.kernel import store as kernel_store
+from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.registry import PARKED_STEP
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api, ids
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
+from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.queue.worker import HEAVY
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -78,18 +83,40 @@ def _usd(password: str | None = PASSWORD) -> bytes:
     return statement_pdf(lines, password=password)
 
 
+class _Unlocker:
+    """The real unlocker, which a test can hold at the door or make fail."""
+
+    def __init__(self) -> None:
+        self._real = HelperUnlocker(passwords=(PASSWORD,), slot=HEAVY)
+        self.release = asyncio.Event()
+        self.release.set()
+        self.began = asyncio.Event()
+        self.calls = 0
+        self.error: Exception | None = None
+
+    async def unlock(self, data: bytes) -> UnlockedPdf:
+        self.calls += 1
+        self.began.set()
+        await self.release.wait()
+        if self.error is not None:
+            raise self.error
+        return await self._real.unlock(data)
+
+
 class _Bank:
     """The owner in the bank's waiting step, with the Drive tree the intake writes to."""
 
     def __init__(self, pool: Pool, tmp_path: Path) -> None:
         self.pool = pool
         self.folders = FakeFolders("root")
+        self.media = FakeMedia()
+        self.unlocker = _Unlocker()
         deps = ModuleDeps(
             sunat=catalog_fake_sunat(),
             company_ruc=COMPANY_RUC,
             folders=self.folders,
-            media=FakeMedia(),
-            pdf_unlocker=HelperUnlocker(passwords=(PASSWORD,), slot=HEAVY),
+            media=self.media,
+            pdf_unlocker=self.unlocker,
         )
         self.chat = CatalogChat(
             pool, tmp_path, "telegram", factories={"bank": api.build}, deps=deps, sender=OWNER
@@ -103,6 +130,49 @@ class _Bank:
     async def send(self, data: bytes, mime: str = PDF, name: str = "estado.pdf") -> Replies:
         self.chat.at(NOW)
         return await self.chat.send_file(name, mime, data)
+
+    def message(self, data: bytes) -> InboundMessage:
+        """The owner's PDF as a channel delivers it, for a test that cannot wait for its answer."""
+        ref = f"m{uuid4().hex}"
+        self.media.put(ref, data, PDF, "estado.pdf")
+        return InboundMessage(
+            channel="telegram",
+            external_id=ref,
+            profile_id=OWNER,
+            sender_role="owner",
+            attachments=(Attachment(kind="pdf", media_ref=ref, mime=PDF, size=len(data)),),
+            received_at=NOW,
+        )
+
+    async def deliver(self, messages: Sequence[InboundMessage]) -> None:
+        """Run ``messages`` through the intake and return without waiting for their jobs."""
+        assert self.chat._intake is not None
+        async with asyncio.timeout(10):
+            await persist(self.chat._intake, list(messages))
+
+    async def settle(self) -> None:
+        assert self.chat._intake is not None
+        assert self.chat._intake.front_door is not None
+        await self.chat._intake.front_door.settle()
+
+    async def last_outbox_id(self) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT coalesce(max(id), 0) FROM outbox")
+            row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
+
+    async def queued_after(self, last_id: int) -> list[OutboundMessage]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", (last_id,))
+            return [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+
+    async def person_lock_is_free(self) -> bool:
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute("SELECT pg_try_advisory_xact_lock(hashtext(%s))", (LOCK_PREFIX + OWNER,))
+            row = await cur.fetchone()
+        assert row is not None
+        return bool(row[0])
 
     def uploads(self) -> list[tuple[Any, ...]]:
         """The ``(folder_id, name, data, mime)`` of every file put in Drive."""
@@ -355,3 +425,79 @@ async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) ->
     bank.chat.at(NOW)
     await bank.chat.press("k_fq_cap")
     assert await bank.copies_for_capture() == before + 1
+
+
+async def test_statements_waiting_to_be_read_hold_no_connection(bank: _Bank, db_pool: Pool) -> None:
+    """R-G33: more PDFs than the pool has connections wait their turn and leave the pool free."""
+    data = _pen()
+    messages = [bank.message(data) for _ in range(db_pool.max_size + 1)]
+    last_id = await bank.last_outbox_id()
+    bank.unlocker.release.clear()
+    try:
+        await bank.deliver(messages)
+        async with asyncio.timeout(2):
+            await bank.unlocker.began.wait()
+            async with db_pool.connection() as conn:
+                await conn.execute("SELECT 1")
+        assert (bank.unlocker.calls, bank.uploads()) == (1, [])
+    finally:
+        bank.unlocker.release.set()
+        await bank.settle()
+
+    rule_ids = sorted(str(m.rule_id) for m in await bank.queued_after(last_id))
+    assert rule_ids == ["BA-002"] + ["BA-008"] * db_pool.max_size
+    assert len(bank.uploads()) == 1
+    assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_a_slow_upload_leaves_the_persons_lock_free(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33: while Drive takes the file, the same person's next message is not held up."""
+    uploading, release = asyncio.Event(), asyncio.Event()
+    put_file = bank.folders.put_file
+
+    async def held(folder_id: str, name: str, data: bytes, mime: str) -> str:
+        uploading.set()
+        await release.wait()
+        return await put_file(folder_id, name, data, mime)
+
+    monkeypatch.setattr(bank.folders, "put_file", held)
+    sending = asyncio.create_task(bank.deliver([bank.message(_pen())]))
+    try:
+        async with asyncio.timeout(10):
+            await uploading.wait()
+        assert await bank.person_lock_is_free()
+    finally:
+        release.set()
+        await sending
+        await bank.settle()
+
+
+async def test_an_unlock_that_times_out_answers_k001_and_records_nothing(bank: _Bank) -> None:
+    """R-K14: a failure after the message committed is still answered."""
+    bank.unlocker.error = TimeoutError()
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_a_focus_closed_while_reading_is_not_taken_back(bank: _Bank) -> None:
+    """R-G33: the answer to a person who left the bank offers no button and opens no focus."""
+    last_id = await bank.last_outbox_id()
+    bank.unlocker.release.clear()
+    try:
+        await bank.deliver([bank.message(statement_pdf(["una carta cualquiera"]))])
+        async with asyncio.timeout(10):
+            await bank.unlocker.began.wait()
+        async with bank.pool.connection() as conn:
+            await kernel_store.close_focus(conn, OWNER)
+    finally:
+        bank.unlocker.release.set()
+        await bank.settle()
+
+    (reply,) = await bank.queued_after(last_id)
+    assert (reply.rule_id, tuple(reply.buttons)) == ("BA-006", ())
+    assert await bank.focus() is None
