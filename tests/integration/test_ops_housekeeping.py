@@ -205,11 +205,11 @@ async def test_housekeep_does_not_wait_for_a_running_invoice(
         await _delete_invoices(db_pool, [done_id, active_id])
 
 
-@pytest.mark.parametrize("name", ["\u00b2", "9" * 20])
+@pytest.mark.parametrize("name", ["\u00b2", "9" * 20, f"9000000000000001-{'a' * 32}"])
 async def test_housekeep_skips_a_name_that_is_not_an_invoice_id(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, name: str
 ) -> None:
-    """R-9.7: a non-ASCII digit or an id past bigint is left alone and does not stop housekeeping."""
+    """R-9.7: a non-ASCII digit, an id past bigint or a media download folder (D234) is left alone."""
     odd = tmp_path / "tmp" / name
     unknown_dir = tmp_path / "tmp" / str(UNKNOWN_ID)
     for folder in (odd, unknown_dir):

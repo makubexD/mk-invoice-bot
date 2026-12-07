@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import contextlib
 import hashlib
+import re
 import struct
 from collections.abc import AsyncIterator, Callable
 from pathlib import Path
@@ -20,7 +21,7 @@ from invoicebot.config.models import MediaLimits, MediaMaxBytes
 PHONE_NUMBER_ID = "123456789"
 GRAPH_VERSION = "v23.0"
 BEARER = "synthetic-bearer-value"
-MEDIA_ID = "MID"
+MEDIA_ID = "9000000000000001"  # Meta media ids are all digits
 MEDIA_URL = "https://mmg.whatsapp.net/v/t62/media"
 SECOND_MEDIA_URL = "https://mmg.whatsapp.net/v/t62/media-second"
 GRAPH_HOST = "graph.facebook.com"
@@ -96,7 +97,9 @@ async def test_download_media_writes_a_small_png_with_its_hash_and_size(tmp_path
     async with _make_client(handler) as client:
         media = await download_media(client, MEDIA_ID, "photo", tmp_path, _limits())
 
-    assert media.path == tmp_path / MEDIA_ID / "file"
+    assert media.path.parent.parent == tmp_path
+    assert media.path.name == "file"
+    assert re.fullmatch(f"{MEDIA_ID}-[0-9a-f]{{32}}", media.path.parent.name)
     assert media.path.read_bytes() == body
     assert media.size == len(body)
     assert media.sha256 == hashlib.sha256(body).hexdigest()
@@ -127,6 +130,8 @@ async def test_each_call_requests_fresh_media_info_and_uses_its_url(tmp_path: Pa
     assert info_requests == 2
     assert download_hosts == [MEDIA_URL, SECOND_MEDIA_URL]
     assert first_size == len(b"first-body")
+    assert first.path != second.path
+    assert first.path.read_bytes() == b"first-body"
     assert second.path.read_bytes() == b"second-body"
 
 
