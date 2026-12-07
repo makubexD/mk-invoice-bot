@@ -212,7 +212,7 @@ class FrontDoor:
                 _undo_after_commit_work(ctx)
             raise
         if ctx is not None:
-            _use_text_changes(ctx)
+            _use_changes(ctx)
             await self._refresh_menus(ctx)
             self._start_after_commit(ctx)
         return True
@@ -396,8 +396,10 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
     return True
 
 
-def _use_text_changes(ctx: KernelContext) -> None:
-    """Show the committed text changes to every reader, from the next message (E-D167)."""
+def _use_changes(ctx: KernelContext) -> None:
+    """Show the committed text and setting changes to every reader (E-D167, E-D172)."""
+    for key, setting in ctx.setting_changes.items():
+        ctx.settings.put(key, setting)
     for text_id, row in ctx.text_changes.items():
         if row is None:
             ctx.texts.drop(text_id)
@@ -411,5 +413,6 @@ def _undo_after_commit_work(ctx: KernelContext) -> None:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
     ctx.text_changes.clear()
+    ctx.setting_changes.clear()
     ctx.refresh_ids.clear()
     ctx.after_jobs.clear()

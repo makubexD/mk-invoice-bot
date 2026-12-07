@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING, Any, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
+from invoicebot.kernel.live_settings import LiveSection, LiveSettings
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
@@ -126,6 +128,13 @@ class ModuleContext(Protocol):
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
 
+    @property
+    def settings(self) -> LiveSettings:
+        """Every enabled module's settings as they are now (admin spec R-A16)."""
+
+    def setting_changed(self, key: str, row: StoredSetting | None) -> None:
+        """Use ``row`` (None: the host value) for ``key`` once this message commits (E-D172)."""
+
     def text_changed(self, text_id: str, row: StoredText | None) -> None:
         """Use ``row`` (None: the default) for ``text_id`` once this message commits (E-D167)."""
 
@@ -208,7 +217,7 @@ class TaskContext(Protocol):
         Takes the person's intake lock in ``conn`` and holds it to the commit, so call it after any
         slow work. ``focus`` is None unless it is still this module's; one that timed out while the job
         waited is still given. Only answer, audit and move the focus with it: ``after_commit``,
-        ``refresh_menu``, ``person_added`` and ``text_changed`` are not honored here.
+        ``refresh_menu``, ``person_added``, ``text_changed`` and ``setting_changed`` are not honored here.
         """
 
 
@@ -258,6 +267,7 @@ class Module:
     catalog: Catalog
     daily: tuple[ModuleTask, ...] = ()
     files: FileSteps | None = None
+    settings: LiveSection[Any] | None = None
     periodic: tuple[PeriodicTask, ...] = ()
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
@@ -347,6 +357,11 @@ class Registry:
     def texts(self) -> LiveTexts:
         """The one live mapping of every catalog; raise ``ValueError`` on a bad or repeated id."""
         return LiveTexts(self.catalogs())
+
+    @cached_property
+    def settings(self) -> LiveSettings:
+        """The settings the modules declare, as one view (admin spec R-A16)."""
+        return LiveSettings(module.settings for module in self.modules if module.settings is not None)
 
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""
