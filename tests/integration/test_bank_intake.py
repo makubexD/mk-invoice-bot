@@ -33,7 +33,7 @@ from invoicebot.kernel import store as kernel_store
 from invoicebot.kernel.pdf_unlock import UnlockedPdf
 from invoicebot.kernel.registry import PARKED_STEP
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.bank import api, coverage, ids
+from invoicebot.modules.bank import api, ids, intake
 from invoicebot.modules.bank import store as bank_store
 from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.intake import LOCK_PREFIX
@@ -519,11 +519,100 @@ async def test_a_failure_after_the_upload_records_nothing_and_says_so(
     """R-K14: the row of an upload whose answer cannot be built is rolled back; only K-001 goes."""
 
     async def broken(*args: object) -> None:
-        raise RuntimeError("listing failed")
+        raise RuntimeError("no answer")
 
-    monkeypatch.setattr(coverage, "missing", broken)
+    monkeypatch.setattr(intake, "_confirm", broken)
 
     replies = await bank.send(_pen())
 
     assert [reply.rule_id for reply in replies] == ["K-001"]
     assert (len(bank.uploads()), await bank.rows()) == (1, {})
+
+
+class _HeldUpload:
+    """``put_file`` that stores the file and then does not return until released."""
+
+    def __init__(self, bank: _Bank, monkeypatch: pytest.MonkeyPatch) -> None:
+        self.stored = asyncio.Event()
+        self.release = asyncio.Event()
+        self.cancelled = False
+        self._put = bank.folders.put_file
+        monkeypatch.setattr(bank.folders, "put_file", self.put_file)
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        file_id = await self._put(folder_id, name, data, mime)
+        self.stored.set()
+        try:
+            await self.release.wait()
+        except asyncio.CancelledError:
+            self.cancelled = True
+            raise
+        return file_id
+
+
+async def _shut_down(bank: _Bank) -> None:
+    """What a shutdown does to the jobs still running after its wait (E-D121)."""
+    with pytest.raises(TimeoutError):
+        async with asyncio.timeout(0.05):
+            await bank.settle()
+
+
+async def test_a_shutdown_during_the_upload_still_records_the_statement(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33, E-D123: a month whose file reached Drive never counts as filed without its totals row."""
+    upload = _HeldUpload(bank, monkeypatch)
+    last_id = await bank.last_outbox_id()
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+
+    stopping = asyncio.create_task(_shut_down(bank))
+    await asyncio.sleep(0.2)  # the cancel has reached the job
+    upload.release.set()
+    await stopping
+
+    assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
+    assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-002"]
+
+
+async def test_a_shutdown_before_the_upload_starts_none(bank: _Bank, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-D123: only an upload already started gets the extra time; before it, nothing reaches Drive."""
+    listing = asyncio.Event()
+
+    async def held(folder_id: str) -> list[object]:
+        listing.set()
+        await asyncio.Event().wait()
+        return []
+
+    monkeypatch.setattr(bank.folders, "children", held)
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(5):  # shorter than the extra time: none is given here
+        await listing.wait()
+        await _shut_down(bank)
+
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
+async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D121, E-D123: after its extra wait the filing is cancelled, records nothing and names the month."""
+    monkeypatch.setattr(intake, "_FINISH_S", 0.1)
+    upload = _HeldUpload(bank, monkeypatch)
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+        await _shut_down(bank)
+
+    assert upload.cancelled
+    assert await bank.rows() == {}
+    [cut] = [r for r in caplog.records if r.name == intake.__name__]
+    assert (cut.__dict__["account"], cut.__dict__["period"]) == ("BA-PEN", "2026-11")
+
+
+async def test_nothing_is_read_from_drive_after_the_upload(bank: _Bank) -> None:
+    """R-G33: what is still missing is read first, so a Drive failure cannot undo a stored file's row."""
+    await bank.send(_pen())
+
+    assert bank.folders.calls[-1][0] == "put_file"

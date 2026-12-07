@@ -10,10 +10,12 @@ connection and none while it reads. Lock order: the month, then the person, take
 from __future__ import annotations
 
 import asyncio
-from collections.abc import AsyncIterator
+import logging
+from collections.abc import AsyncIterator, Coroutine
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from functools import partial
+from typing import Any
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import Media, MediaRefused
@@ -25,7 +27,7 @@ from invoicebot.kernel.registry import (
     ModuleContext,
     TaskContext,
 )
-from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.storage import DriveItem, Folders
 from invoicebot.modules.bank import coverage, ids, statement, store
 from invoicebot.modules.bank.names import (
     account_label,
@@ -37,7 +39,11 @@ from invoicebot.modules.bank.names import (
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import ACTION_PLAIN, ACTION_UNLOCKED
 
+logger = logging.getLogger(__name__)
+
 _PDF_MIME = "application/pdf"
+#: The extra time an upload cut by the shutdown gets to be recorded (E-D123).
+_FINISH_S = 10.0
 
 
 @dataclass(frozen=True)
@@ -47,6 +53,14 @@ class Seams:
     folders: Folders
     unlocker: PdfUnlocker
     media: Media
+
+
+@dataclass
+class _Drive:
+    """The Drive of one filing, and whether its upload has started."""
+
+    folders: Folders
+    uploading: bool = False
 
 
 async def take_statement(
@@ -153,19 +167,62 @@ async def _file(
     settings: BankSettings,
     folders: Folders,
 ) -> None:
-    """Keep a matched statement, unless its month is already filed (D10, D11).
-
-    The person's lock comes with ``message_context``, after the last Drive call, so a slow upload never
-    holds up their next message.
-    """
-    account, year, month = found.account, found.year, found.month
-    last = coverage.last_closed(msg.received_at, task.timezone)
-    if (year, month) > last:
+    """Keep a matched statement of a closed month."""
+    year, month = found.year, found.month
+    if (year, month) > coverage.last_closed(msg.received_at, task.timezone):
         # Filed early, it would keep the whole month's statement out as already filed.
         period = f"{month_name(month)} {year}"
         async with _answering(task, msg) as ctx:
-            await ctx.reply("BA-007", record=ids.RECORD, account=account_label(account), period=period)
+            await ctx.reply("BA-007", record=ids.RECORD, account=account_label(found.account), period=period)
         return
+    drive = _Drive(folders)
+    await _to_the_end(_record(task, msg, found, unlocked, settings, drive), drive, found)
+
+
+async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: statement.Matched) -> None:
+    """Run ``filing``; a cancel that finds its upload started gives it ``_FINISH_S`` to commit (E-D123).
+
+    Cut between the upload and the commit, the month would count as filed by its file in Drive and have
+    no row (R-G31). A cancel before the upload stops the filing at once.
+    """
+    running = asyncio.create_task(filing)
+    try:
+        await asyncio.shield(running)
+    except asyncio.CancelledError:
+        try:
+            if drive.uploading:
+                await asyncio.wait({running}, timeout=_FINISH_S)
+        finally:
+            running.cancel()  # no effect once it is done
+            [outcome] = await asyncio.gather(running, return_exceptions=True)
+            if drive.uploading and isinstance(outcome, BaseException):
+                logger.error(
+                    "statement may be in Drive with no row; send it again",
+                    extra={
+                        "account": found.account.code,
+                        "period": f"{found.year}-{found.month:02d}",
+                        "error_type": type(outcome).__name__,
+                    },
+                )
+        raise
+
+
+async def _record(
+    task: TaskContext,
+    msg: InboundMessage,
+    found: statement.Matched,
+    unlocked: UnlockedPdf,
+    settings: BankSettings,
+    drive: _Drive,
+) -> None:
+    """Put the statement in Drive and record it, unless its month is already filed (D10, D11).
+
+    Nothing is read from Drive after the upload. The person's lock comes with ``message_context``, after
+    the last Drive call, so a slow upload never holds up their next message.
+    """
+    account, year, month = found.account, found.year, found.month
+    folders = drive.folders
+    last = coverage.last_closed(msg.received_at, task.timezone)
     async with task.transaction() as conn:
         await store.lock_month(conn, account.code, year, month)
         row = await store.get_statement(conn, account.code, year, month)
@@ -173,7 +230,15 @@ async def _file(
             ctx = await task.message_context(conn, msg)
             await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
             return
-        name, file_id, uploaded = await _keep_in_drive(found, unlocked, settings, folders)
+        folder_id, kept = await _find_in_drive(found, settings, folders)
+        gaps = None
+        if kept is None:
+            gaps = await _missing_besides(conn, folders, settings, found, last)
+            name = statement_file_name(account, year, month)
+            drive.uploading = True
+            file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
+        else:
+            name, file_id = kept.name, kept.id
         await store.record_statement(
             conn,
             account_code=account.code,
@@ -186,7 +251,6 @@ async def _file(
             closing_balance=found.closing,
             filed_by=msg.profile_id,
         )
-        gaps = await coverage.missing(conn, folders, settings, last) if uploaded else None
         ctx = await task.message_context(conn, msg)
         await ctx.audit(
             "statement_filed",
@@ -199,18 +263,32 @@ async def _file(
             await _confirm(ctx, found, name, unlocked.was_locked, gaps, last)
 
 
-async def _keep_in_drive(
-    found: statement.Matched, unlocked: UnlockedPdf, settings: BankSettings, folders: Folders
-) -> tuple[str, str, bool]:
-    """The month's file name and id in Drive, and whether this call uploaded it (D11)."""
+async def _find_in_drive(
+    found: statement.Matched, settings: BankSettings, folders: Folders
+) -> tuple[str, DriveItem | None]:
+    """The month's year folder, created if missing, and the file already there for it (D11)."""
     account, year, month = found.account, found.year, found.month
     folder_id = await coverage.year_folder(folders, settings, account, year, create=True)
     assert folder_id is not None  # noqa: S101  # nosec B101  # create=True always gives an id
     for item in await folders.children(folder_id):
         if not item.is_folder and parse_file_name(item.name, [account]) == (account.code, year, month):
-            return item.name, item.id, False
-    name = statement_file_name(account, year, month)
-    return name, await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME), True
+            return folder_id, item
+    return folder_id, None
+
+
+async def _missing_besides(
+    conn: store.Conn,
+    folders: Folders,
+    settings: BankSettings,
+    found: statement.Matched,
+    last: tuple[int, int],
+) -> dict[str, list[tuple[int, int]]]:
+    """What stays missing once the statement being filed is in."""
+    gaps = await coverage.missing(conn, folders, settings, last)
+    left = [month for month in gaps.pop(found.account.code, []) if month != (found.year, found.month)]
+    if left:
+        gaps[found.account.code] = left
+    return gaps
 
 
 async def _confirm(
