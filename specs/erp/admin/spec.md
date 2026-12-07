@@ -103,7 +103,7 @@ mvp2b §5; A1 builds it first. `AD-036` to `AD-038` and `AD-103` were first draf
 | AD-058 | Máximo {max} letras y el tuyo tiene {length}. Escríbelo otra vez.                     |
 | AD-059 | Este texto va en un botón: una sola línea. Escríbelo otra vez.                        |
 | AD-061 | No repitas {repeated}: va como en el original. Escríbelo otra vez.                    |
-| AD-062 | Ya hay otro botón que dice «{text}». Usa otras palabras.                              |
+| AD-062 | Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.         |
 | AD-105 | Mensajes                                                                              |
 | AD-106 | Cambiados                                                                             |
 | AD-107 | Por área                                                                              |

@@ -51,10 +51,11 @@ Files: `src/invoicebot/kernel/texts.py`, `tests/unit/test_kernel_texts.py`.
 - `LiveTexts(Mapping[str, str])`, built from the catalogs (through `merge`): `[id]` returns the stored body when in
   use, else the default. Methods: `default(id)`, `change_of(id) -> StoredText | None`, `changed() -> list[str]`,
   `load(rows)` (keeps only rows whose id exists and whose body passes `check_edit`; logs one line with the others' ids, never
-  bodies, R-A7), `put(row)`, `drop(id)`, `catalogs`, `kind(id)`, `sample(id, name)` (the `<id>.name` key first).
+  bodies, R-A7). Once those rows are applied, a stored label equal to another label of its catalog is dropped
+  the same way (`taken`), `put(row)`, `drop(id)`, `catalogs`, `kind(id)`, `sample(id, name)` (the `<id>.name` key first).
 - Cases: no rows → defaults; a valid row → its body; a row with an unknown id → ignored and logged; a row missing a
   placeholder → default and logged, `changed()` omits it; `put` then `drop` returns to the default; two catalogs'
-  ids both resolve; a duplicate id still raises.
+  ids both resolve; a duplicate id still raises; a stored label equal to another label's default → default, logged.
 
 Test: `uv run pytest -q tests/unit/test_kernel_texts.py`
 
@@ -130,10 +131,12 @@ Files: `src/invoicebot/kernel/texts_es.py`, `src/invoicebot/modules/admin/texts_
 `src/invoicebot/modules/bank/texts_es.py`, `src/invoicebot/modules/expenses/texts_es.py`,
 `tests/unit/test_text_samples.py`.
 
-- Each catalog gets its `title` (General, Admin, Estados de cuenta, Gastos) and `samples`: for every placeholder, a short Spanish meaning and a made-up example, with an
+- Each catalog gets its `title` and `samples`. The titles are imported, not retyped: `AREA_TITLES` of
+  `kernel/registry.py` for Admin and Gastos, `STATEMENTS` of the bank texts, and the literal "General" for the kernel
+  (which cannot import `registry`). For `samples`: for every placeholder, a short Spanish meaning and a made-up example, with an
   `<id>.name` entry wherever one text uses the name differently (a file, a supplier, a product). No real names,
   numbers or companies.
-- The test is parametrized over these four catalogs: every field of every entry has a sample, and the entry formats
+- The test is parametrized over these four catalogs: each catalog has a non-empty title, every field of every entry has a sample, and the entry formats
   with the examples.
 
 Test: `uv run pytest -q tests/unit/test_text_samples.py`
@@ -142,7 +145,7 @@ Test: `uv run pytest -q tests/unit/test_text_samples.py`
 
 Files: `src/invoicebot/modules/catalog/texts_es.py`, `tests/unit/test_text_samples.py`.
 
-- Same as step 8 for `CA-` (title Catálogo); add it to the parametrized list.
+- Same as step 8 for `CA-` (title from `AREA_TITLES`); add it to the parametrized list.
 
 Test: `uv run pytest -q tests/unit/test_text_samples.py tests/unit/test_catalog_texts.py`
 
