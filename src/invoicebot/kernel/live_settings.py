@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.kernel.setting_store import StoredSetting
@@ -69,7 +70,24 @@ class ChoiceKind:
     options: Callable[[Mapping[str, str]], Sequence[tuple[str, str]]]
 
 
-type SettingKind = FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind
+@dataclass(frozen=True)
+class PairsKind:
+    """A list of ``[first id, second id]`` pairs, changed one pair at a time (R-A21, E-D209).
+
+    ``first`` and ``second`` are the text ids that name the sides. ``search`` returns the
+    ``(id, title)`` matches of side 0 or 1, and ``names`` the title of each id it still knows.
+    Both only read through the caller's connection.
+    """
+
+    first: str
+    second: str
+    search: Callable[[AsyncConnection[Any], int, str], Awaitable[Sequence[tuple[str, str]]]]
+    names: Callable[[AsyncConnection[Any], Sequence[str]], Awaitable[Mapping[str, str]]]
+
+
+type SettingKind = (
+    FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+)
 
 
 @dataclass(frozen=True)
