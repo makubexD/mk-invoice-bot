@@ -184,8 +184,23 @@ async def test_non_library_error_from_fetch_is_blocked_changed(
         await _port().fetch_document(KEY, frozenset({"pdf"}))
 
     assert raised.value.kind == "changed"
+    assert raised.value.may_have_billed is True
+    assert raised.value.paid_files == ()
     assert "ValueError" in caplog.text
     assert "20000000001" not in caplog.text
+
+
+async def test_non_library_error_keeps_its_paid_files(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-S5: a file already paid for survives a failure that is not a SunatError."""
+    error = ValueError("x")
+    vars(error)["paid_files"] = (LIB_PDF,)
+    monkeypatch.setattr(mk_sunat, "fetch_document", _raising(error))
+
+    with pytest.raises(SunatBlocked) as raised:
+        await _port().fetch_document(KEY, frozenset({"pdf"}))
+
+    assert raised.value.may_have_billed is True
+    assert raised.value.paid_files == (DocFile("pdf", "a.pdf", LIB_PDF.content, "ab"),)
 
 
 @pytest.mark.parametrize("error", [ValueError("not iso"), psycopg.errors.UndefinedTable("gone")])

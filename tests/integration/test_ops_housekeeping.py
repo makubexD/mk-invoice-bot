@@ -424,3 +424,33 @@ async def test_housekeep_keeps_a_docs_folder_while_its_documents_wait_to_send(
         assert folder.exists()
     finally:
         await _cleanup_mail(db_pool, invoice_id)
+
+
+@pytest.mark.parametrize(
+    ("state", "age_days", "subfolder", "removed"),
+    [
+        (CANCELLED, 1, "perunio-paid", False),
+        (CANCELLED, 31, "perunio-paid", True),
+        (CANCELLED, 1, "other", True),
+        (DONE, 1, "perunio-paid", True),
+    ],
+    ids=["cancelled-recent-paid", "cancelled-old-paid", "cancelled-unpaid", "done-paid"],
+)
+async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    state: str,
+    age_days: int,
+    subfolder: str,
+    removed: bool,
+) -> None:
+    """E-D077: only a recently cancelled invoice's tmp folder with paid files stays."""
+    invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, state, age_days)
+    folder = tmp_path / "tmp" / str(invoice_id)
+    (folder / subfolder).mkdir(parents=True)
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+
+        assert folder.exists() is not removed
+    finally:
+        await _delete_invoices(db_pool, [invoice_id])

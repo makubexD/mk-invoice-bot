@@ -15,7 +15,6 @@ outbox row commit together.
 
 from __future__ import annotations
 
-import hashlib
 import logging
 import time
 from collections.abc import Mapping, Sequence
@@ -529,13 +528,12 @@ def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> G
 
 
 def _marker_part(num_doc_adq: str) -> str:
-    """Return the buyer number as it may appear in an issue marker: a RUC as is, a DNI hashed (D120, D232).
+    """Return the buyer part of the gap fingerprint: a RUC as is, else one shared constant (D120, D233).
 
-    A buyer DNI is personal data, so it never reaches a GitHub issue body (R-11.12).
+    A buyer DNI is personal data and a hash of eight digits is easy to reverse, so
+    neither reaches a GitHub issue (R-11.12).
     """
-    if len(num_doc_adq) == _RUC_LENGTH:
-        return num_doc_adq
-    return "h" + hashlib.sha256(num_doc_adq.encode()).hexdigest()[:12]
+    return num_doc_adq if _ruc_int(num_doc_adq) is not None else _PERSON_MARKER
 
 
 def _ruc_int(value: str | None) -> int | None:
@@ -594,6 +592,8 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
 #: from a URL host not in ``qr_url_hosts`` (D217).
 #: Digits in a RUC; any other buyer number is a DNI (R-11.12).
 _RUC_LENGTH = 11
+#: The fingerprint part every non-RUC buyer shares (D233).
+_PERSON_MARKER = "persona"
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 
