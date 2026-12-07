@@ -22,6 +22,7 @@ from invoicebot.kernel.context import KernelServices, address_taken_for, recipie
 from invoicebot.kernel.daily import DailySettings, module_daily_tasks
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
@@ -40,7 +41,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
-    """What a module needs from outside the ERP config to be built: the SUNAT port, RUC and file seams."""
+    """What a module needs from outside the ERP config: SUNAT, the RUC and the file and mail seams."""
 
     sunat: SunatPort
     company_ruc: str
@@ -50,6 +51,7 @@ class ModuleDeps:
     media: Media | None = None
     data_dir: Path | None = None
     slots: SlowSlots = field(default_factory=SlowSlots)
+    mail: MailSearch | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
