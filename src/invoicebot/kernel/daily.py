@@ -13,11 +13,11 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
-from invoicebot.kernel.context import KernelServices, heading
-from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext
+from invoicebot.kernel.context import KernelServices, context_for, heading
+from invoicebot.kernel.registry import Module, ModuleContext, PeriodicTask, Registry, TaskContext
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -100,6 +100,18 @@ class KernelTaskContext:
             for profile_id, granted in people
             if area in areas_for(roles.of(profile_id), frozenset({area}) if granted else frozenset())
         )
+
+    async def message_context(self, conn: AsyncConnection[Any], msg: InboundMessage) -> ModuleContext:
+        """Lock the person and return ``msg``'s context, with the focus only if still ours (R-K8)."""
+        await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+        focus = await store.get_focus(conn, msg.profile_id)
+        if focus is not None and focus.module != self.module.name:
+            focus = None
+        ctx = await context_for(conn, msg, self.module, focus, self.texts, self.services)
+        if focus is not None:
+            # A later message may have touched the focus: a job's write never moves the stamp back.
+            ctx.now = max(ctx.now, focus.last_activity_at)
+        return ctx
 
 
 def module_daily_tasks(

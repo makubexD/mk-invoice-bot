@@ -12,6 +12,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
+from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
@@ -69,6 +70,30 @@ def address_taken_for(cfg: Config, db_senders: DbSenders) -> Callable[[str, str]
         return db_senders.resolve(channel, sender_id) is not None
 
     return taken
+
+
+async def context_for(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    module: Module,
+    focus: Focus | None,
+    texts: Mapping[str, str],
+    services: KernelServices,
+) -> KernelContext:
+    """Build ``msg``'s context with the sender's areas as of its arrival; the caller holds their lock."""
+    granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+    return KernelContext(
+        conn=conn,
+        person=msg.profile_id,
+        role=msg.sender_role,
+        areas=areas_for(msg.sender_role, granted),
+        now=msg.received_at,
+        focus=focus,
+        module=module,
+        channel=msg.channel,
+        texts=texts,
+        services=services,
+    )
 
 
 @dataclass(eq=False)
