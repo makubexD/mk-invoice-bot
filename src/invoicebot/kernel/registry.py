@@ -174,6 +174,9 @@ class TaskContext(Protocol):
         Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
         """
 
+    async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
+        """Return the profile ids that hold ``area`` now, each once (R-K11)."""
+
 
 @dataclass(frozen=True)
 class ModuleTask:

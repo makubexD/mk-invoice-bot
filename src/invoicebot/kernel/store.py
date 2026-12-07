@@ -56,6 +56,17 @@ GRANTED_AREAS_SQL = """
     WHERE profile_id = %s AND (ends_at IS NULL OR ends_at > %s)
 """
 
+#: Every active person, with whether a grant or a cover still gives them the area.
+PEOPLE_WITH_GRANT_SQL = """
+    SELECT p.profile_id, EXISTS (
+        SELECT 1 FROM k_grants g
+        WHERE g.profile_id = p.profile_id AND g.area = %s AND (g.ends_at IS NULL OR g.ends_at > %s)
+    )
+    FROM k_people p
+    WHERE p.active
+    ORDER BY p.profile_id
+"""
+
 AUDIT_SQL = """
     INSERT INTO k_audit (at, actor_profile_id, module, action, subject, detail)
     VALUES (%s, %s, %s, %s, %s, %s)
@@ -252,6 +263,12 @@ async def granted_areas(conn: AsyncConnection[Any], profile_id: str, now: dateti
     """
     cur = await conn.execute(GRANTED_AREAS_SQL, (profile_id, now))
     return frozenset(row[0] for row in await cur.fetchall())
+
+
+async def people_with_grant(conn: AsyncConnection[Any], area: str, now: datetime) -> list[tuple[str, bool]]:
+    """Return each active profile id and whether it was granted ``area`` at ``now``. Does not commit."""
+    cur = await conn.execute(PEOPLE_WITH_GRANT_SQL, (area, now))
+    return [(row[0], row[1]) for row in await cur.fetchall()]
 
 
 #: Postgres's name for the unique constraint on ``k_people.whatsapp`` (migration 0024): the only

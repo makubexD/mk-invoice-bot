@@ -110,7 +110,7 @@ async def erp_wiring(
         _capture_for(cfg),
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
-    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout)
+    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))
     after = AfterCommit(pool, services, texts, settings)
     front_door = FrontDoor(registry, focus_timeout, texts, services, after)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)

@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, heading
 from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext
 from invoicebot.ops.daily import DailyTask
@@ -32,6 +33,7 @@ class DailySettings:
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
+    admins: frozenset[str] = frozenset()
 
 
 @dataclass(eq=False)
@@ -45,6 +47,7 @@ class KernelTaskContext:
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
+    admins: frozenset[str] = frozenset()
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
@@ -87,6 +90,16 @@ class KernelTaskContext:
             return False
         await store.set_focus(conn, profile_id, self.module.name, step, state, now)
         return True
+
+    async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
+        """Return the profile ids, config and database people, that hold ``area`` now (R-K11)."""
+        roles = Roles(self.owner, self.admins)
+        people = await store.people_with_grant(conn, area, await store.db_now(conn))
+        return tuple(
+            profile_id
+            for profile_id, granted in people
+            if area in areas_for(roles.of(profile_id), frozenset({area}) if granted else frozenset())
+        )
 
 
 def module_daily_tasks(
@@ -132,9 +145,8 @@ def _context(
     texts: Mapping[str, str],
     settings: DailySettings,
 ) -> KernelTaskContext:
-    return KernelTaskContext(
-        pool, module, services, texts, settings.owner, settings.clock, settings.focus_timeout
-    )
+    s = settings
+    return KernelTaskContext(pool, module, services, texts, s.owner, s.clock, s.focus_timeout, s.admins)
 
 
 async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -> None:
