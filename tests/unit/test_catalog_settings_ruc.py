@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+import yaml
 from pydantic import ValidationError
 
 from invoicebot.extract import validate
@@ -155,3 +156,98 @@ def test_ruc_problem(text: str, problem: str | None) -> None:
 def test_rucs_in_text(text: str, found: list[str]) -> None:
     """R-C5 a forwarded email gives its valid RUCs, once each and without the company's."""
     assert rucs_in_text(text, exclude=COMPANY_RUC) == found
+
+
+_SYNTHETIC_SHEET = {
+    "name": "compras",
+    "path": "Compras",
+    "kind": "sheet",
+    "columns": {"description": "Descripción", "amount": "Importe"},
+}
+
+
+def _load(section: dict[str, Any]) -> Any:
+    return _settings({"load": section}).load
+
+
+def test_load_missing_section_gives_the_defaults() -> None:
+    """R-C23: no load section means no account, no sources and the default category."""
+    load = _settings({}).load
+
+    assert (load.account, load.sources, load.mail_query, load.mail_limit) == (None, (), None, 500)
+    assert (load.category, load.category_group) == ("Por clasificar", "Alimentos y bebidas")
+
+
+def test_load_full_section_parses() -> None:
+    """R-C23: a full synthetic section keeps every value."""
+    load = _load(
+        {
+            "account": "demo",
+            "mail_query": "has:attachment filename:xml",
+            "mail_limit": 50,
+            "sources": [
+                {"name": "facturas", "path": "Facturas", "kind": "invoice_xml"},
+                {**_SYNTHETIC_SHEET, "currency": "PEN", "includes_igv": True, "category": "Insumos"},
+            ],
+        }
+    )
+
+    assert [source.name for source in load.sources] == ["facturas", "compras"]
+    assert load.sources[1].columns == {"description": "Descripción", "amount": "Importe"}
+    assert (load.sources[1].currency, load.sources[1].includes_igv) == ("PEN", True)
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        {"sources": [{"name": "a", "path": "A", "kind": "sheet"}]},
+        {"sources": [{"name": "a", "path": "A", "kind": "invoice_xml", "columns": {"description": "D"}}]},
+        {"sources": [{"name": "a", "path": "A", "kind": "sheet", "columns": {"amount": "Importe"}}]},
+        {"sources": [_SYNTHETIC_SHEET, _SYNTHETIC_SHEET]},
+        {"mail_limit": 0},
+        {"mail_limit": 5001},
+        {"unknown": 1},
+        {"sources": [{**_SYNTHETIC_SHEET, "currency": "GBP"}]},
+        {"sources": [{**_SYNTHETIC_SHEET, "columns": {"description": "D", "color": "C"}}]},
+    ],
+)
+def test_load_bad_section_is_refused(section: dict[str, Any]) -> None:
+    """R-C23: a sheet without columns, XML with columns, a repeated name or a stray key is refused."""
+    with pytest.raises(ValidationError):
+        _load(section)
+
+
+def test_example_file_load_block_uncommented_parses() -> None:
+    """R-C23: the commented load block of erp.example.yaml is a valid section."""
+    example = Path(__file__).resolve().parents[2] / "config" / "erp.example.yaml"
+    lines = example.read_text(encoding="utf-8").splitlines()
+    start = lines.index("  #   load:")
+    block = [line.removeprefix("  #   ") for line in lines[start:] if line.startswith("  #   ")]
+    section = yaml.safe_load("\n".join(block))["load"]
+
+    load = _load(section)
+
+    assert load.account == "ejemplo"
+    assert [source.kind for source in load.sources] == ["invoice_xml", "sheet"]
+
+
+def test_load_ruc_lists_default_to_empty() -> None:
+    """E-D076: without a setting no supplier is a service provider or ignored."""
+    load = _settings({}).load
+
+    assert (load.service_rucs, load.ignored_rucs) == (frozenset(), frozenset())
+
+
+@pytest.mark.parametrize("key", ["service_rucs", "ignored_rucs"])
+def test_load_ruc_list_refuses_a_value_that_is_not_eleven_digits(key: str) -> None:
+    """E-D076: a mistyped RUC is refused at start-up instead of matching nothing."""
+    with pytest.raises(ValidationError, match="pattern"):
+        _settings({"load": {key: ["2000000001"]}})
+
+
+def test_load_ruc_in_both_lists_is_refused() -> None:
+    """E-D076: a RUC is a service provider or ignored, not both."""
+    lists = {"service_rucs": [SUPPLIER_RUC], "ignored_rucs": [SUPPLIER_RUC]}
+
+    with pytest.raises(ValidationError, match="both"):
+        _settings({"load": lists})

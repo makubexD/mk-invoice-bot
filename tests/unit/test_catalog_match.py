@@ -272,3 +272,37 @@ def test_one_alias_with_own_words_blocks_the_product() -> None:
 
     assert result.kind == "new"
     assert [doubt.product_id for doubt in result.doubts] == [2]
+
+
+def test_first_load_alias_grade_candidate_is_a_new_product_with_a_first_load_doubt() -> None:
+    """R-C14, E-D051: with first_load a name an alias would absorb becomes a doubt, not an alias."""
+    result = match(_key("Kola Inglés 2.25 L x6"), _PRODUCTS, _DEFAULTS, first_load=True)
+
+    assert result == _doubt_only(DoubtCandidate(2, 0.9767, "first_load"))
+
+
+def test_alias_grade_candidate_without_first_load_is_still_an_alias() -> None:
+    """R-C14: typed text keeps the alias answer."""
+    assert _match("Kola Inglés 2.25 L x6") == Match("alias", 2, 0.9767, ())
+
+
+def test_first_load_exact_key_is_exact_without_a_doubt() -> None:
+    """R-C14: an exact key is unchanged by first_load."""
+    result = match(_key("Inca Kola 500 ml paquete x12"), _PRODUCTS, _DEFAULTS, first_load=True)
+
+    assert result == Match("exact", 1, 1.0, ())
+
+
+@pytest.mark.parametrize(
+    ("raw", "doubt"),
+    [
+        ("FANTA KOLA INGLESA X 2.25 LT X 6 UN", DoubtCandidate(2, 0.88, "similar")),
+        ("Panetón 1 kg caja x6", DoubtCandidate(5, 0.8387, "size")),
+    ],
+)
+def test_first_load_keeps_other_doubt_reasons(raw: str, doubt: DoubtCandidate) -> None:
+    """R-C14: a similar or other-size candidate gives the same doubt in both modes."""
+    expected = _doubt_only(doubt)
+
+    assert match(_key(raw), _PRODUCTS, _DEFAULTS, first_load=True) == expected
+    assert _match(raw) == expected

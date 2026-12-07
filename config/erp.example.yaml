@@ -30,3 +30,32 @@ modules: {}
   #       address: "AV. EJEMPLO 100, LIMA"
   #     - code: "0002"
   #       address: "JR. EJEMPLO 200, CALLAO"
+  #   # R-C23: the first load (`invoicebot catalog-load`). Real folder names, headers and query
+  #   # only in the live erp.yaml; these are synthetic.
+  #   load:
+  #     account: ejemplo          # the Google account (config name) with drive.readonly and gmail.readonly
+  #     category: "Por clasificar"
+  #     category_group: "Alimentos y bebidas"
+  #     mail_query: "has:attachment filename:xml"
+  #     mail_limit: 500
+  #     # E-D076: the supplier is saved, but what it bills is a service, not a product.
+  #     service_rucs: ["20000000001"]
+  #     # E-D076: nothing is saved (a bill that is not the company's purchase).
+  #     ignored_rucs: ["20000000044"]
+  #     sources:
+  #       - name: facturas
+  #         path: "Facturas"
+  #         kind: invoice_xml
+  #       - name: compras
+  #         path: "Compras/Hoja"
+  #         kind: sheet
+  #         includes_igv: false
+  #         currency: PEN
+  #         category: "Insumos"
+  #         columns:
+  #           ruc: "RUC"
+  #           supplier: "Proveedor"
+  #           description: "Descripción"
+  #           unit: "Unidad"
+  #           amount: "Importe"
+  #           date: "Fecha"

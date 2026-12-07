@@ -15,7 +15,7 @@ from rapidfuzz import fuzz
 from invoicebot.modules.catalog.normalize import MergeKey
 from invoicebot.modules.catalog.settings import CatalogSettings
 
-DoubtReason = Literal["size", "pack", "similar"]
+DoubtReason = Literal["size", "pack", "similar", "first_load"]
 
 _RATIO_SCALE: Final = 100
 _SCORE_PLACES: Final = 4
@@ -75,19 +75,31 @@ def similarity(a: MergeKey, b: MergeKey) -> float:
     return round(fuzz.token_sort_ratio(a.key, b.key, processor=None) / _RATIO_SCALE, _SCORE_PLACES)
 
 
-def match(key: MergeKey, candidates: Sequence[Candidate], settings: CatalogSettings) -> Match:
-    """Match ``key`` against the candidates; their order never changes the answer."""
+def match(
+    key: MergeKey,
+    candidates: Sequence[Candidate],
+    settings: CatalogSettings,
+    *,
+    first_load: bool = False,
+) -> Match:
+    """Match ``key`` against the candidates; their order never changes the answer.
+
+    With ``first_load`` a product that would be an alias is not one: the answer is ``new`` and that
+    product is a doubt with reason ``first_load``, so people decide whether two loaded names are one
+    product (R-C14, E-D051). An exact key is unchanged.
+    """
     if not key.tokens:
         return Match("new", None, 0.0, ())
     exact = [candidate.product_id for candidate in candidates if candidate.key.key == key.key]
     if exact:
         return Match("exact", min(exact), 1.0, ())
     ranked = _rank_products(key, candidates, settings.word_threshold)
-    for product in ranked:
-        if _can_be_alias(product, settings.alias_threshold):
-            return Match("alias", product.product_id, product.score, ())
+    if not first_load:
+        for product in ranked:
+            if _can_be_alias(product, settings.alias_threshold):
+                return Match("alias", product.product_id, product.score, ())
     best_score = ranked[0].score if ranked else 0.0
-    return Match("new", None, best_score, _doubts(ranked, settings.doubt_threshold))
+    return Match("new", None, best_score, _doubts(ranked, settings, first_load=first_load))
 
 
 def _rank_products(
@@ -144,11 +156,19 @@ def _can_be_alias(product: _ScoredProduct, threshold: float) -> bool:
     return product.same_size and product.same_pack and product.score >= threshold
 
 
-def _doubts(ranked: Sequence[_ScoredProduct], threshold: float) -> tuple[DoubtCandidate, ...]:
+def _doubts(
+    ranked: Sequence[_ScoredProduct], settings: CatalogSettings, *, first_load: bool
+) -> tuple[DoubtCandidate, ...]:
     doubts = [
-        DoubtCandidate(product.product_id, product.score, _reason(product))
+        DoubtCandidate(
+            product.product_id,
+            product.score,
+            "first_load"
+            if first_load and _can_be_alias(product, settings.alias_threshold)
+            else _reason(product),
+        )
         for product in ranked
-        if product.score >= threshold
+        if product.score >= settings.doubt_threshold
     ]
     return tuple(doubts[:_MAX_DOUBTS])
 

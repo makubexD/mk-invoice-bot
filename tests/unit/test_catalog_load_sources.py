@@ -1,0 +1,229 @@
+"""The walk over the configured Drive sources of the catalog's first load (R-C23, E-D073)."""
+
+from __future__ import annotations
+
+import io
+import zipfile
+
+import httpx
+import pytest
+
+from invoicebot.catalog_load.drive import FOLDER_MIME, DriveReader
+from invoicebot.catalog_load.sources import (
+    FOLDER_NOT_FOUND,
+    GOOGLE_SHEET_MIME,
+    UNREAD_FORMAT,
+    _csv_table,
+    drive_files,
+)
+from invoicebot.catalog_load.xlsx import MAX_COLUMNS, TooBig
+from invoicebot.modules.catalog.load import LoadFile
+from invoicebot.modules.catalog.settings import LoadSource
+from invoicebot.sinks.google_api import GoogleError
+
+ROOT = "root-folder-id"
+NAMESPACES = (
+    'xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2" '
+    'xmlns:cac="urn:oasis:names:specification:ubl:schema:xsd:CommonAggregateComponents-2" '
+    'xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2"'
+)
+INVOICE = (
+    f'<?xml version="1.0" encoding="UTF-8"?>\n<Invoice {NAMESPACES}>'
+    "<cbc:IssueDate>2026-01-05</cbc:IssueDate><cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>"
+    "<cac:AccountingSupplierParty><cac:Party>"
+    '<cac:PartyIdentification><cbc:ID schemeID="6">20000000001</cbc:ID></cac:PartyIdentification>'
+    "<cac:PartyLegalEntity>"
+    "<cbc:RegistrationName>Proveedor Demo SAC</cbc:RegistrationName>"
+    "</cac:PartyLegalEntity>"
+    "</cac:Party></cac:AccountingSupplierParty>"
+    '<cac:InvoiceLine><cbc:InvoicedQuantity unitCode="NIU">3</cbc:InvoicedQuantity>'
+    "<cac:Item><cbc:Description>Aceite Demo</cbc:Description></cac:Item>"
+    '<cac:Price><cbc:PriceAmount currencyID="PEN">10.50</cbc:PriceAmount></cac:Price></cac:InvoiceLine>'
+    "</Invoice>"
+).encode()
+MAIN = "http://schemas.openxmlformats.org/spreadsheetml/2006/main"
+REL = "http://schemas.openxmlformats.org/officeDocument/2006/relationships"
+PKG_REL = "http://schemas.openxmlformats.org/package/2006/relationships"
+XML_SOURCE = LoadSource(name="facturas", path="Facturas/XML", kind="invoice_xml")
+SHEET_SOURCE = LoadSource(
+    name="precios",
+    path="Precios",
+    kind="sheet",
+    columns={"description": "Producto", "amount": "Precio"},
+    currency="PEN",
+)
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "tok-demo"
+
+
+def _folder(drive_id: str, name: str) -> dict[str, str]:
+    return {"id": drive_id, "name": name, "mimeType": FOLDER_MIME}
+
+
+def _file(drive_id: str, name: str, mime: str = "application/octet-stream") -> dict[str, str]:
+    return {"id": drive_id, "name": name, "mimeType": mime, "size": "10"}
+
+
+def _xlsx(*rows: tuple[str, str]) -> bytes:
+    cells = "".join(
+        f'<row r="{n}"><c r="A{n}" t="inlineStr"><is><t>{a}</t></is></c>'
+        f'<c r="B{n}" t="inlineStr"><is><t>{b}</t></is></c></row>'
+        for n, (a, b) in enumerate(rows, start=1)
+    )
+    parts = {
+        "xl/workbook.xml": (
+            f'<workbook xmlns="{MAIN}" xmlns:r="{REL}"><sheets>'
+            '<sheet name="Hoja" sheetId="1" r:id="rId1"/></sheets></workbook>'
+        ),
+        "xl/_rels/workbook.xml.rels": (
+            f'<Relationships xmlns="{PKG_REL}">'
+            '<Relationship Id="rId1" Type="x" Target="worksheets/sheet1.xml"/></Relationships>'
+        ),
+        "xl/worksheets/sheet1.xml": f'<worksheet xmlns="{MAIN}"><sheetData>{cells}</sheetData></worksheet>',
+    }
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as package:
+        for name, content in parts.items():
+            package.writestr(name, content)
+    return buffer.getvalue()
+
+
+def _zip(**members: bytes) -> bytes:
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, content in members.items():
+            archive.writestr(name, content)
+    return buffer.getvalue()
+
+
+class _Drive:
+    """A scripted Drive: children by folder id, content by file id; an id without content answers 404."""
+
+    def __init__(
+        self, tree: dict[str, list[dict[str, str]]], contents: dict[str, bytes] | None = None
+    ) -> None:
+        self.tree = tree
+        self.contents = contents or {}
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        if "q" in request.url.params:
+            parent = request.url.params["q"].split("'")[1]
+            if parent not in self.tree:
+                return httpx.Response(403)
+            return httpx.Response(200, json={"files": self.tree[parent]})
+        file_id = request.url.path.split("/")[4]
+        if file_id not in self.contents:
+            return httpx.Response(404)
+        return httpx.Response(200, content=self.contents[file_id])
+
+    async def files(self, *sources: LoadSource) -> list[LoadFile]:
+        client = httpx.AsyncClient(transport=httpx.MockTransport(self.handler))
+        reader = DriveReader(client, _Tokens(), 5.0, account="demo")
+        async with client:
+            return [loaded async for loaded in drive_files(reader, ROOT, sources)]
+
+
+def _facturas(*entries: dict[str, str]) -> dict[str, list[dict[str, str]]]:
+    return {
+        ROOT: [_folder("folder-facturas", "Facturas")],
+        "folder-facturas": [_folder("folder-xml-0001", "XML")],
+        "folder-xml-0001": list(entries),
+    }
+
+
+async def test_an_xml_file_gives_rows_from_its_source() -> None:
+    """R-C23: an XML under an invoice_xml source is read as an invoice, keyed by its Drive id."""
+    drive = _Drive(_facturas(_file("file-id-0001", "a.xml")), {"file-id-0001": INVOICE})
+
+    (loaded,) = await drive.files(XML_SOURCE)
+
+    assert (loaded.source, loaded.file_ref, loaded.file_name) == ("facturas", "file-id-0001", "a.xml")
+    assert [row.description for row in loaded.rows] == ["Aceite Demo"]
+
+
+async def test_a_zip_gives_the_rows_of_its_xml_members() -> None:
+    """R-C23: the .xml members of a .zip are read as invoices."""
+    zipped = _zip(**{"a.xml": INVOICE, "leeme.txt": b"x"})
+    drive = _Drive(_facturas(_file("file-id-0001", "lote.zip")), {"file-id-0001": zipped})
+
+    (loaded,) = await drive.files(XML_SOURCE)
+
+    assert loaded.problem is None
+    assert len(loaded.rows) == 1
+
+
+async def test_a_google_sheet_and_a_csv_give_rows() -> None:
+    """R-C23: a Google Sheet (exported) and a ;-separated csv are read by the source's column map."""
+    book = _xlsx(("Producto", "Precio"), ("Aceite Demo", "10.50"))
+    csv_bytes = "Producto;Precio\nArroz Demo;22,90\n".encode("utf-8-sig")
+    tree = {
+        ROOT: [_folder("folder-precios", "Precios")],
+        "folder-precios": [
+            _file("file-id-csv1", "b.csv", "text/csv"),
+            _file("file-id-gsheet", "a hoja", GOOGLE_SHEET_MIME),
+        ],
+    }
+    drive = _Drive(tree, {"file-id-gsheet": book, "file-id-csv1": csv_bytes})
+
+    sheet, csv_file = await drive.files(SHEET_SOURCE)
+
+    assert [row.description for row in sheet.rows] == ["Aceite Demo"]
+    assert [row.description for row in csv_file.rows] == ["Arroz Demo"]
+
+
+async def test_a_notes_sheet_is_ignored() -> None:
+    """E-D073: a sheet without the mapped headers is ignored, not a problem."""
+    book = _xlsx(("Notas", "Texto"), ("hola", "mundo"))
+    tree = {ROOT: [_folder("folder-precios", "Precios")], "folder-precios": [_file("file-id-0001", "n.xlsx")]}
+    drive = _Drive(tree, {"file-id-0001": book})
+
+    (loaded,) = await drive.files(SHEET_SOURCE)
+
+    assert loaded.problem is None
+    assert loaded.ignored is not None
+
+
+async def test_a_pdf_in_a_sheet_source_is_skipped_and_named() -> None:
+    """E-D073: any other file is a problem that names the file."""
+    tree = {ROOT: [_folder("folder-precios", "Precios")], "folder-precios": [_file("file-id-0001", "x.pdf")]}
+
+    (loaded,) = await _Drive(tree).files(SHEET_SOURCE)
+
+    assert (loaded.file_name, loaded.problem, loaded.rows) == ("x.pdf", UNREAD_FORMAT, ())
+
+
+async def test_a_missing_folder_is_one_problem() -> None:
+    """E-D073: a source whose folder is not there reports it once and reads nothing."""
+    drive = _Drive({ROOT: [_folder("folder-otra-01", "Otra")]})
+
+    (loaded,) = await drive.files(XML_SOURCE)
+
+    assert (loaded.source, loaded.problem, loaded.rows) == ("facturas", FOLDER_NOT_FOUND, ())
+
+
+async def test_a_file_that_raises_gives_its_problem_and_the_next_is_read() -> None:
+    """E-D073: a failing download is that file's problem; the walk goes on."""
+    drive = _Drive(
+        _facturas(_file("file-id-0001", "a.xml"), _file("file-id-0002", "b.xml")),
+        {"file-id-0002": INVOICE},
+    )
+
+    first, second = await drive.files(XML_SOURCE)
+
+    assert (first.file_name, first.problem) == ("a.xml", "GoogleError")
+    assert (second.file_name, second.problem, len(second.rows)) == ("b.xml", None, 1)
+
+
+async def test_a_403_on_the_root_is_raised() -> None:
+    """R-9.16: a refused root listing raises, with the status only."""
+    with pytest.raises(GoogleError, match="status 403"):
+        await _Drive({}).files(XML_SOURCE)
+
+
+def test_a_csv_over_the_column_limit_is_too_big() -> None:
+    """R-C23: a CSV row wider than the column limit is refused, as an xlsx one is."""
+    with pytest.raises(TooBig, match="columns"):
+        _csv_table(",".join("x" * (MAX_COLUMNS + 1)).encode())

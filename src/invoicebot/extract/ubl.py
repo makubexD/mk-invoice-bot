@@ -88,6 +88,21 @@ def parse_invoice_xml(data: bytes) -> Reading:
     Raises:
         XmlRejected: with ``too_large``, ``doctype``, ``malformed`` or ``not_invoice``.
     """
+    root = parse_root(data)
+    if root.xpath("local-name(.)") != INVOICE_ROOT:
+        raise XmlRejected(XmlReason.NOT_INVOICE)
+    return Reading(fields=_read_fields(root), document_url=None)
+
+
+def parse_root(data: bytes) -> etree._Element:
+    """Return the root of an XML document, parsed with every hardening of R-2.12.
+
+    It checks the size, refuses a DOCTYPE and any non-UTF-8 byte order, and never expands an entity.
+    It does not check what kind of document the root is.
+
+    Raises:
+        XmlRejected: with ``too_large``, ``doctype`` or ``malformed``.
+    """
     if len(data) > MAX_XML_BYTES:
         raise XmlRejected(XmlReason.TOO_LARGE)
     if data.startswith(REJECTED_BOMS) or DOCTYPE_MARKER in data.lower():
@@ -106,9 +121,7 @@ def parse_invoice_xml(data: bytes) -> Reading:
     docinfo = root.getroottree().docinfo
     if docinfo.doctype or docinfo.internalDTD is not None:
         raise XmlRejected(XmlReason.DOCTYPE)
-    if root.xpath("local-name(.)") != INVOICE_ROOT:
-        raise XmlRejected(XmlReason.NOT_INVOICE)
-    return Reading(fields=_read_fields(root), document_url=None)
+    return root
 
 
 def _parse_root(data: bytes) -> etree._Element:
