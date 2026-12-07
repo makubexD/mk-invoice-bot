@@ -9,7 +9,7 @@ own `VmHWM` is 10 MB (measured 2026-12-07).
 
 ## Step 1: memprofile measures only its own work `[inline: coordinator forbids mk-exec]`
 
-Files: `scripts/memprofile.py`, `tests/unit/test_memprofile.py` (new), `tests/integration/test_memprofile.py`.
+Files: `scripts/memprofile.py`, `tests/unit/test_memprofile_peak.py` (new), `tests/integration/test_memprofile.py`.
 
 - `_peak_mb` reads the script's own peak from `VmHWM` in `/proc/self/status`; the largest helper still comes from
   `RUSAGE_CHILDREN`. `PEAK_LIMIT_MB` stays 800.
@@ -18,7 +18,7 @@ Files: `scripts/memprofile.py`, `tests/unit/test_memprofile.py` (new), `tests/in
 - The integration test runs the script as a subprocess (not blocking the loop, with a deadline under its 150 s mark),
   with `DATABASE_URL` set and `GITHUB_STEP_SUMMARY` removed, and asserts exit 0 and `invoices == 2`.
 
-Test: `uv run pytest -q tests/unit/test_memprofile.py tests/integration/test_memprofile.py`. Also run the
+Test: `uv run pytest -q tests/unit/test_memprofile_peak.py tests/integration/test_memprofile.py`. Also run the
 integration test once under an uncommitted plugin that touches 900 MB at session start: it fails on the old code and
 passes on the new.
 
@@ -30,4 +30,4 @@ Files: `specs/erp/mvp1/spec.md`, `src/invoicebot/ops/housekeeping.py` (docstring
   says "those 30 days", so it stays.
 - The same two phrases in `housekeeping.py` say the same.
 
-Test: `uv run pytest -q tests/integration/test_housekeeping.py`
+Test: `uv run pytest -q tests/integration/test_ops_housekeeping.py`
