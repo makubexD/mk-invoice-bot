@@ -17,7 +17,7 @@ Check all of these before Step 1. If one does not hold, stop and say which.
 | Admin A4 merged | `k_people.email`, nullable, edited in Personas (R-Q14)                                                                                 |
 | E3, E4a         | merged (done)                                                                                                                          |
 | E-D092, E-D093  | settled by the owner (R-Q16 writes in the same bank book)                                                                              |
-| Owner, Step 1   | a yes for the spike's three real mails; and P4: sign the company mailbox's account in for the new Gmail scopes                         |
+| Owner, Step 1   | asked inside Step 1, once its scope code is in: the sign-in of P4 and a yes for the spike's three real mails                           |
 
 Not needed to build E5a, needed before E5b goes live: a `mk-sunat-api` release with the exchange rate (Step 6), and
 P1 to P8 of the spec.
@@ -43,11 +43,13 @@ Files: `scripts/spike_gmail_message_id.py`, `src/invoicebot/kernel/config.py`, `
   scopes asked only when `mail` is set; an account shared with `expenses` gets both sets once.
 - Check too whether the saved, unsent draft already matches `rfc822msgid:` and `in:sent`, and which labels it has.
 - Write the script first and run it against `httpx.MockTransport` to prove the request shapes. A fake cannot answer
-  the question, so **stop and ask before any real send**, in one question for all three mails.
+  the question, so **stop and ask before any real send**: one question for the account's sign-in (P4) and all three
+  mails.
 - With a yes, from the company mailbox to an address the owner names: (1) draft with a bot-made `Message-ID` and an
   `X-Invoicebot-Send` header carrying the same value, send, read the sent message's headers; (2) a reply in that
   thread: `In-Reply-To`, `References`, `threadId` and both headers; (3) a mail to an address at a domain that does
-  not exist: the delivery report's sender, content type, thread and where it names the original.
+  not exist: the delivery report's sender, content type, thread and where it names the original. For mail (1) also
+  note whether the message id changes at `drafts.send` and which history records the send produces.
 - Record the result as decision E-D181 in §6, with header names and shapes only: no address, id or body.
 - **Kept:** the Sent lookup of R-Q9 searches `in:sent rfc822msgid:`.
 - **Replaced by Gmail:** the bot's value lives in `X-Invoicebot-Send`; the lookup lists `in:sent` since the row's
@@ -233,6 +235,8 @@ Files: `src/invoicebot/kernel/mail.py`, `src/invoicebot/erp_google/company_mail.
   (`kernel/mail.py` already has `MailMessage` and `MailSearch`); `ReadMail` carries its labels.
 - `find_sent` returns only a message labelled `SENT` and not `DRAFT`: the saved draft carries the same Message-ID.
   `send_draft` of a draft that no longer exists raises its own `DraftGone`, not `StorageRefused`.
+- `new_since` reports added messages and messages that gain the `SENT` label (a sent draft may only change its
+  label); `search_since` adds `-in:draft`.
 - Gmail adapter in its own module; capture's `fetchers/gmail.py` is not edited. It follows E-D181 for `find_sent`.
 - Everything read is untrusted: cap message and attachment bytes before reading them, take headers as data, refuse a
   line break in any header value the bot writes. An expired history id is its own error, so the watcher searches.
@@ -276,15 +280,18 @@ Files: `src/invoicebot/kernel/mail_watch.py`, `src/invoicebot/kernel/wiring.py`,
 `src/invoicebot/app.py`, `tests/integration/test_kernel_mail_watch.py`.
 
 - Periodic task every `mail.poll_minutes` (R-Q10): the send sweep, then what is new. A `DRAFT` message is skipped (a
-  saved draft shows up as new mail). By thread to the registering module; else recorded as seen. Routing a customer's
-  unthreaded mail to `sales` (R-Q24) is E5b's. `k_mail_seen` and the handler's writes in one transaction; the cursor moves only past recorded messages.
+  saved draft shows up as new mail): it is never written to `k_mail_seen`, since it may keep its id once sent, and
+  the cursor moves past it. By thread to the registering module; else recorded as seen. Routing a customer's
+  unthreaded mail to `sales` (R-Q24) is E5b's. `k_mail_seen` and the handler's writes in one transaction; the cursor moves only past recorded messages and
+  drafts.
 - No cursor yet: store the current one and route nothing. History refused: search from `checked_at`'s day.
 - The wiring builds `CompanyMail` only when `mail` is configured, on the ports in `ModuleDeps`; `app.py` gives the
   mail account a token source from the same list `cli.py` builds its scopes from.
 - The retry count of a mail that cannot be routed is in `k_mail_failures`.
 - Cases: threaded message routed once across two ticks; handler raises → not seen, cursor stays, retried; one bad
   message does not starve the others forever (after the retry limit it is recorded and logged by id only); expired
-  history; unknown sender left; a draft ignored; first run; Gmail down → next tick.
+  history; unknown sender left; a draft ignored and the cursor past it; a draft saved on one tick and sent from
+  Gmail on the next is routed once, as a send; first run; Gmail down → next tick.
 
 Test: `uv run pytest -q tests/integration/test_kernel_mail_watch.py`
 
@@ -307,8 +314,8 @@ Test: `uv run pytest -q tests/integration/test_kernel_mail_own.py`
 
 ## Step 15: expenses, money in and cash `[inline: money rows, judgment]`
 
-Files: `src/invoicebot/modules/expenses/api.py`, `book.py`, `settings.py`, `rights.py`,
-`tests/integration/test_expenses_income.py`.
+Files: `src/invoicebot/modules/expenses/api.py`, `book.py`, `book_owner.py`, `settings.py`,
+`rights.py`, `tests/integration/test_expenses_income.py`.
 
 - `add_income(account, date, amount, currency, concept, ref)` and `correct_income(row, ...)` (R-Q16): a row of kind
   `income` in the "in" column with R-G15's write-once and read-back; the correction by R-G16's unique match, audited;
@@ -341,7 +348,7 @@ Test: `uv run pytest -q tests/integration/test_expenses_refund.py`
 
 ## Step 17: expenses, the FACTURA PENDIENTE folder `[inline: renames real folders, judgment]`
 
-Files: `src/invoicebot/modules/expenses/names.py`, `drive.py`, `month_check.py`,
+Files: `src/invoicebot/modules/expenses/names.py`, `drive.py`, `api.py` (it creates a folder too), `month_check.py`,
 `tests/integration/test_expenses_pending_folder.py`.
 
 - A folder the bot creates for an expense that lacks its invoice is named `<NN>_<name> -- FACTURA PENDIENTE`; the
