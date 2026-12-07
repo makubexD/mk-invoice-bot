@@ -116,6 +116,14 @@ async def db_pool() -> AsyncIterator[AsyncConnectionPool[AsyncConnection[Any]]]:
         await pool.close()
 
 
+@pytest_asyncio.fixture(loop_scope="session")
+async def empty_texts(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """Remove the texts a test stored: the session database outlives it, and others expect the defaults."""
+    yield
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_texts")
+
+
 # --- A read conversation on the fake channel (S3.11) -------------------------------------
 
 #: From tests/synthetic_rucs.txt; no real RUC may appear here.
