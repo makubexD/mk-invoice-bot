@@ -1,8 +1,10 @@
 """Integration tests for starting an invoice from a typed key (R-S10, BR-K01, BR-E04, BR-S01)."""
 
+import asyncio
 import hashlib
 import logging
 import stat
+import threading
 from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
@@ -419,7 +421,7 @@ async def test_fetch_key_a_failed_commit_with_a_pdf_that_was_not_kept_ends_with_
     async def broken(*_args: Any, **_kwargs: Any) -> int:
         raise OperationalError("commit lost")
 
-    monkeypatch.setattr(fetch_key, "keep_paid", lambda *_args, **_kwargs: False)
+    monkeypatch.setattr("invoicebot.fetchers.perunio.keep_paid", lambda *_args, **_kwargs: False)
     monkeypatch.setattr(fetch_key, "add_file", broken)
 
     with caplog.at_level(logging.ERROR, logger="invoicebot.pipeline.fetch_key"):
@@ -1266,3 +1268,75 @@ async def test_fetch_key_never_reuses_the_pdf_of_an_invoice_still_open(
     await _fetch_new(db_pool, setup, "k2")
 
     assert len(port.calls) == 2
+
+
+class _EndsInAShutdown(FakeSunat):
+    """Waits to be cancelled, then carries ``paid`` as the adapter does; with ``returns`` it ends first.
+
+    With ``returns`` every worker thread is kept busy until ``free``, so the next write only queues.
+    """
+
+    def __init__(self, paid: tuple[DocFile, ...] = (), *, returns: bool = False) -> None:
+        super().__init__({}, {KEY_TEXT: {"pdf": PDF}}, credits=None)
+        self.reached = asyncio.Event()
+        self.free = threading.Event()
+        self._paid = paid
+        self._returns = returns
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        if self._returns:
+            fetched = await super().fetch_document(key, kinds)
+            for _ in range(32):  # the most threads a default executor has
+                asyncio.get_running_loop().run_in_executor(None, self.free.wait, 5)
+            self.reached.set()
+            return fetched
+        self.reached.set()
+        try:
+            return await asyncio.Future[Fetched]()
+        except asyncio.CancelledError as err:
+            vars(err)["paid_files"] = self._paid
+            raise
+
+
+async def _shut_down(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], port: _EndsInAShutdown, data_dir: Path, job: Job
+) -> None:
+    """Run the job and cancel it once the port is reached, as a shutdown does."""
+    run = asyncio.create_task(make_fetch_key_handler(db_pool, _setup(port, data_dir))(job))
+    async with asyncio.timeout(5):
+        await port.reached.wait()
+    run.cancel()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+    port.free.set()  # only now: a worker freed sooner could take the queued write before it is dropped
+
+
+_PAID_FILE = DocFile("pdf", "paid.pdf", PDF, hashlib.sha256(PDF).hexdigest())
+
+
+@pytest.mark.parametrize("returns", [False, True], ids=["mid-download", "write-queued"])
+async def test_fetch_key_shut_down_keeps_the_paid_pdf_and_the_next_run_files_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, returns: bool
+) -> None:
+    """R-S5, E-D055: a shutdown keeps what was paid for, and the next run does not buy it again."""
+    invoice_id, job = await _queued(db_pool)
+
+    await _shut_down(db_pool, _EndsInAShutdown((_PAID_FILE,), returns=returns), tmp_path, job)
+
+    assert _kept_pdf(tmp_path, invoice_id).read_bytes() == PDF
+    next_port = _port()
+    await make_fetch_key_handler(db_pool, _setup(next_port, tmp_path))(job)
+    assert next_port.calls == []
+    async with db_pool.connection() as conn:
+        assert [row[0] for row in await _files(conn)] == ["pdf"]
+
+
+async def test_fetch_key_shut_down_with_nothing_paid_keeps_no_folder(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S5, E-D055: a cancelled call that paid for nothing writes nothing."""
+    invoice_id, job = await _queued(db_pool)
+
+    await _shut_down(db_pool, _EndsInAShutdown(), tmp_path, job)
+
+    assert not _kept_pdf(tmp_path, invoice_id).parent.exists()
