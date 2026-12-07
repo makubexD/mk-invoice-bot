@@ -219,9 +219,9 @@ async def _recipient_window_open(pool: Pool, msg: OutboundMessage, recipient: st
 
 
 def _free_form_payload(to: str, msg: OutboundMessage) -> dict[str, Any]:
-    """Build the in-window payload: a list past Meta's button cap, reply buttons, else plain text."""
+    """Build the in-window payload: a list (many or described buttons), buttons, else text."""
     text = _caption(msg)
-    if len(msg.buttons) > BUTTONS_MAX_COUNT:
+    if len(msg.buttons) > BUTTONS_MAX_COUNT or any(button.description for button in msg.buttons):
         return list_payload(to, text, LIST_BUTTON, msg.buttons)
     if msg.buttons:
         return buttons_payload(to, text, msg.buttons)

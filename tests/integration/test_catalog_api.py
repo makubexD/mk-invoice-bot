@@ -2,7 +2,7 @@
 
 import unicodedata
 from collections.abc import AsyncIterator, Awaitable, Callable
-from dataclasses import replace
+from dataclasses import fields, replace
 from datetime import UTC, date, datetime
 from decimal import Decimal
 from itertools import count, islice
@@ -255,6 +255,28 @@ async def test_get_party_without_the_right_is_denied(conn: Conn, category_id: in
         await api.get_supplier(conn, {"ventas"}, supplier_id)
     with pytest.raises(CatalogDenied, match="view_customers"):
         await api.get_customer(conn, {"compras"}, customer_id)
+
+
+async def test_get_supplier_reduced_view_shows_only_the_listed_fields(conn: Conn, category_id: int) -> None:
+    """E-D048, R-G23: a gastos reader gets names, RUC and status; every other field is empty."""
+    supplier_id = await _supplier(conn, category_id, "20000000010", "Bebidas Ejemplo")
+    private = {
+        "address": "Av. Ejemplo 1",
+        "emails": ("a@example.com",),
+        "terms": "30 dias",
+        "bank": parties.Bank("Banco A", "123", "PEN"),
+    }
+    await parties.update_party(conn, supplier_id, private, actor="ana", now=NOW)
+
+    reduced = await api.get_supplier(conn, {"gastos"}, supplier_id)
+
+    assert reduced is not None
+    shown = {"id", "kind", "short_name", "legal_name", "ruc", "hidden_at", "verification"}
+    shown |= {"sunat_estado", "sunat_condicion", "sunat_checked_at"}
+    hidden = {f.name: getattr(reduced, f.name) for f in fields(reduced) if f.name not in shown}
+    assert (reduced.id, reduced.ruc) == (supplier_id, "20000000010")
+    assert hidden.pop("created_at") == datetime.min.replace(tzinfo=UTC)
+    assert all(value in (None, "", ()) for value in hidden.values()), hidden
 
 
 async def test_get_party_returns_only_its_own_kind(conn: Conn, category_id: int) -> None:

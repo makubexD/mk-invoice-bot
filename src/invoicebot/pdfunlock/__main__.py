@@ -5,22 +5,25 @@ object arrives on stdin, ``{"pdf": <base64>, "passwords": [<str>, ...]}``: a pas
 and the helper never opens a path. The PDF is opened with no password, then with each password in order, and
 exactly one JSON line is printed:
 
-* ``{"state": "plain", "text": ...}``: it opened with no password; no bytes come back, the caller keeps the
-  original.
+* ``{"state": "plain", "text": ...}``: it opened with no password. For a PDF that was never encrypted no bytes
+  come back and the caller keeps the original; for one that is encrypted all the same (an empty user password)
+  ``pdf`` is a copy saved without security, so an encrypted file is never kept as it came (R-G33).
 * ``{"state": "unlocked", "text": ..., "pdf": <base64>}``: a password opened it; ``pdf`` is a copy saved with
   ``FPDF_REMOVE_SECURITY``, which opens with no password.
 * ``{"state": "locked"}``: no password opened it.
-* ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, or input above the caps.
+* ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, too much text, or input
+  above the caps.
 
 ``text`` is every page's text joined by newlines. Nothing else is printed: no password, no sign of which one
-worked, no input. The process caps its address space, CPU time and file writes before it decodes anything
-(R-9.1, R-9.2), like the extract helper.
+worked, no input. The process caps its address space, CPU time, file writes and core dumps before it decodes
+anything (R-9.1, R-9.2).
 """
 
 from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
 import io
 import json
 import resource
@@ -34,15 +37,23 @@ from pypdfium2 import PdfDocument, PdfiumError
 EXIT_FAILURE = 1
 ARGUMENT_COUNT = 2
 #: Address space one run may use (R-9.1).
-MAX_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+MAX_ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 #: CPU seconds the helper may burn before the kernel ends it (R-9.2).
-MAX_CPU_SECONDS = 30
+MAX_CPU_SECONDS = 10
 #: The helper writes to stdout only; a file write means something is wrong (R-9.2).
 MAX_FILE_BYTES = 0
+#: A core dump would put the passwords on disk (R-9.2).
+MAX_CORE_BYTES = 0
+#: ``prctl`` option; a core limit of 0 does not stop a piped handler such as apport, this does (R-9.2).
+PR_SET_DUMPABLE = 4
+#: Characters of text one PDF may give: the caller scans it outside these limits (R-9.1).
+MAX_TEXT_CHARS = 1_000_000
 #: Room on stdin for the JSON around the base64 PDF: the passwords and the keys.
 JSON_ALLOWANCE_BYTES = 64 * 1024
 #: Base64 turns every 3 bytes into 4 characters.
 BASE64_RATIO = (4, 3)
+#: What ``FPDF_GetSecurityHandlerRevision`` returns for a PDF that is not encrypted.
+NO_SECURITY_HANDLER = -1
 
 PLAIN = "plain"
 UNLOCKED = "unlocked"
@@ -51,10 +62,13 @@ UNREADABLE = "unreadable"
 
 
 def _limit_resources() -> None:
-    """Cap address space, CPU time and file writes before any byte is decoded (R-9.1, R-9.2)."""
+    """Cap address space, CPU time, file writes and core dumps before any byte is decoded (R-9.1, R-9.2)."""
     resource.setrlimit(resource.RLIMIT_AS, (MAX_ADDRESS_SPACE_BYTES, MAX_ADDRESS_SPACE_BYTES))
     resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
+    resource.setrlimit(resource.RLIMIT_CORE, (MAX_CORE_BYTES, MAX_CORE_BYTES))
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "cannot mark the helper as not dumpable")
 
 
 def _parse_input(raw: bytes, max_bytes: int) -> tuple[bytes, list[str]] | None:
@@ -90,11 +104,18 @@ def _open(pdf: bytes, passwords: list[str]) -> tuple[PdfDocument, bool] | str:
 
 
 def _text_of(document: PdfDocument, max_pages: int) -> str | None:
-    """Every page's text joined by newlines; ``None`` for no pages or too many."""
+    """Every page's text joined by newlines; ``None`` for no pages, too many, or too much text."""
     try:
         if not 0 < len(document) <= max_pages:
             return None
-        return "\n".join(page.get_textpage().get_text_range() for page in document)
+        pages: list[str] = []
+        size = 0
+        for page in document:
+            pages.append(page.get_textpage().get_text_range())
+            size += len(pages[-1])
+            if size > MAX_TEXT_CHARS:
+                return None
+        return "\n".join(pages)
     except PdfiumError:
         return None
 
@@ -114,10 +135,10 @@ def _unlock(pdf: bytes, passwords: list[str], max_pages: int) -> dict[str, str]:
         text = _text_of(document, max_pages)
         if text is None:
             return {"state": UNREADABLE}
-        if not needed_password:
-            return {"state": PLAIN, "text": text}
-        copy = base64.b64encode(_saved_without_security(document)).decode("ascii")
-        return {"state": UNLOCKED, "text": text, "pdf": copy}
+        answer = {"state": UNLOCKED if needed_password else PLAIN, "text": text}
+        if pdfium_raw.FPDF_GetSecurityHandlerRevision(document.raw) != NO_SECURITY_HANDLER:
+            answer["pdf"] = base64.b64encode(_saved_without_security(document)).decode("ascii")
+        return answer
     except PdfiumError:
         return {"state": UNREADABLE}
     finally:

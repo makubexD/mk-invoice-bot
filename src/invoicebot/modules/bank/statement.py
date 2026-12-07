@@ -20,6 +20,7 @@ Currency = Literal["PEN", "USD"]
 
 _HEAD_LINES = 15
 _MIN_ACCOUNT_CHARS = 4
+_MIN_UNMASKED_CHARS = 8
 _ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
 _RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
 _YEAR = re.compile(r"\b(\d{4})\b")
@@ -75,20 +76,27 @@ def _lines(text: str) -> list[str]:
     return [line for line in text.splitlines() if line.strip()]
 
 
+def _is_account_alone(part: str) -> bool:
+    return "*" in part or len(part.replace("-", "")) >= _MIN_UNMASKED_CHARS
+
+
 def _account_tokens(lines: Sequence[str]) -> list[str]:
+    """Each run of digits, joined, and each of its parts that is an account alone (D14)."""
     tokens: list[str] = []
     for line in lines:
         if "cuenta" not in line.casefold():
             continue
         for found in _ACCOUNT_TOKEN.findall(line):
-            token = re.sub(r"[\s-]", "", found)
-            if len(token) >= _MIN_ACCOUNT_CHARS:
-                tokens.append(token)
+            parts = [part for part in found.split() if _is_account_alone(part)]
+            for run in (found, *parts):
+                token = re.sub(r"[\s-]", "", run)
+                if len(token) >= _MIN_ACCOUNT_CHARS:
+                    tokens.append(token)
     return tokens
 
 
 def _candidates(lines: Sequence[str], accounts: Sequence[BankAccount]) -> list[BankAccount]:
-    tokens = _account_tokens(lines)
+    tokens = _account_tokens(lines[:_HEAD_LINES])  # further down, "cuenta" lines are other people's
     return [a for a in accounts if a.active and any(token.endswith(a.last4) for token in tokens)]
 
 
@@ -151,9 +159,12 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
     currency = _read_currency(lines)
     if not candidates or currency is None:
         return NotStatement()
-    account = next((a for a in candidates if a.currency == currency), None)
-    if account is None:
+    same_currency = [a for a in candidates if a.currency == currency]
+    if not same_currency:
         return WrongCurrency(candidates[0], currency)
+    if len(same_currency) > 1:
+        return NotStatement()  # two accounts named in the header: filing under either could be wrong
+    account = same_currency[0]
     period = _range_period(lines) if account.format == "range" else _month_period(lines)
     if period is None:
         return NotStatement()

@@ -9,7 +9,14 @@ from pathlib import Path
 import pytest
 from pydantic import ValidationError
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Document, InboundMessage, Link, OutboundMessage
+from invoicebot.channels.base import (
+    INBOUND_TEXT_MAX_CHARS,
+    Button,
+    Document,
+    InboundMessage,
+    Link,
+    OutboundMessage,
+)
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
@@ -201,3 +208,19 @@ def test_inbound_text_over_the_cap_is_rejected() -> None:
     """R-1.9, D220: a message text of 4097 characters raises."""
     with pytest.raises(ValidationError, match="4096"):
         _inbound("a" * (INBOUND_TEXT_MAX_CHARS + 1))
+
+
+def test_button_description_is_dumped_only_when_set() -> None:
+    """R-G3, R-K16: a described button dumps its description; a plain one dumps exactly id and title."""
+    described = Button(id="x", title="G-2026-11-14", description="Grifo Sur")
+
+    assert described.model_dump(mode="json")["description"] == "Grifo Sur"
+    assert Button(id="x", title="T").model_dump(mode="json") == {"id": "x", "title": "T"}
+    assert Button.model_validate({"id": "x", "title": "T"}).description is None
+
+
+def test_button_description_is_capped_at_72_characters() -> None:
+    """R-G3: a 72-character description is valid and a 73-character one is a validation error."""
+    assert Button(id="x", title="T", description="d" * 72).description == "d" * 72
+    with pytest.raises(ValidationError):
+        Button(id="x", title="T", description="d" * 73)

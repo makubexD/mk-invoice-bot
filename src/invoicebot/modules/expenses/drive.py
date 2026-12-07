@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-import mimetypes
+import asyncio
+import logging
 import os
 from pathlib import Path
 
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.expenses import changes, expenses, names
-from invoicebot.modules.expenses.records import Expense, ExpensesEnv, Tx
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
 
 #: The expenses folder of a month, under ``<YYYY>/<MM>``.
 MONTH_FOLDER = "Compras - Pagos"
@@ -16,8 +17,26 @@ MONTH_FOLDER = "Compras - Pagos"
 #: The subfolder each document kind goes into; ``invoice`` and ``other`` sit in the expense folder itself.
 SUBFOLDERS = {"payment_proof": "Comprobantes", "quote": "Cotizaciones", "guia": "Guias"}
 
+logger = logging.getLogger(__name__)
+
+#: The file kinds an expense takes, with the mime each is saved under.
+EXTENSIONS = {
+    "pdf": "application/pdf",
+    "jpg": "image/jpeg",
+    "png": "image/png",
+    "xml": "application/xml",
+}
+
 _STAGED_FILE_MODE = 0o600
-_FALLBACK_MIME = "application/octet-stream"
+_STAGING_DIR_MODE = 0o700
+
+
+def mime_of(ext: str) -> str:
+    """Return the mime of an allowed extension; any other raises ``ValueError``."""
+    try:
+        return EXTENSIONS[ext]
+    except KeyError:
+        raise ValueError(f"extension {ext!r} is not one of {sorted(EXTENSIONS)}") from None
 
 
 def _month_path(year: int, month: int) -> tuple[str, str, str]:
@@ -32,7 +51,10 @@ async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> se
         if found is None:
             return set()
         parent_id = found.id
-    numbers = (names.nn_prefix(item.name) for item in await folders.children(parent_id))
+    children = await folders.children(parent_id)
+    if any(names.has_oversized_prefix(item.name) for item in children):
+        logger.warning("folders of %d-%02d have a number above 999; they are ignored", year, month)
+    numbers = (names.nn_prefix(item.name) for item in children)
     return {number for number in numbers if number is not None}
 
 
@@ -81,6 +103,7 @@ async def save_file(
 
     A file of that name already there is the one an earlier, unrecorded attempt saved, so it is reused.
     """
+    mime_of(Path(name).suffix.removeprefix("."))
     subfolder = SUBFOLDERS.get(kind)
     folder_id = (
         expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
@@ -91,18 +114,58 @@ async def save_file(
     return await folders.put_file(folder_id, name, data, mime)
 
 
+def _staging_dir(data_dir: Path) -> Path:
+    return data_dir / "expenses" / "staging"
+
+
 def stage_path(data_dir: Path, document_id: int, ext: str) -> Path:
-    """Return where a document's file waits until it can go to Drive."""
-    return data_dir / "expenses" / "staging" / f"{document_id}.{ext}"
+    """Return where a document's file waits until it can go to Drive; only allowed extensions have one."""
+    mime_of(ext)
+    return _staging_dir(data_dir) / f"{document_id}.{ext}"
 
 
-def stage(data_dir: Path, document_id: int, ext: str, data: bytes) -> None:
-    """Write a document's file to its staging path, readable by the bot only."""
-    path = stage_path(data_dir, document_id, ext)
-    path.parent.mkdir(parents=True, exist_ok=True)
-    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, _STAGED_FILE_MODE)
+def _write_staged(path: Path, data: bytes) -> None:
+    path.parent.mkdir(mode=_STAGING_DIR_MODE, parents=True, exist_ok=True)
+    path.parent.chmod(_STAGING_DIR_MODE)
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL | os.O_NOFOLLOW, _STAGED_FILE_MODE)
     with os.fdopen(fd, "wb") as handle:
         handle.write(data)
+
+
+def _read_staged(path: Path) -> bytes | None:
+    """Return a staged file's bytes, or None if it is not there; a symlink in its place raises OSError."""
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW)
+    except FileNotFoundError:
+        return None
+    with os.fdopen(fd, "rb") as handle:
+        return handle.read()
+
+
+def _staged_ids(data_dir: Path) -> dict[int, Path]:
+    """Return the staged files by document id; names that are not ``<id>.<ext>`` are ignored."""
+    directory = _staging_dir(data_dir)
+    if not directory.is_dir():
+        return {}
+    return {int(path.stem): path for path in directory.iterdir() if path.stem.isdecimal()}
+
+
+async def stage(data_dir: Path, staged: StagedFile) -> None:
+    """Write a document's file to its staging path, readable by the bot only; never over an existing file."""
+    path = stage_path(data_dir, staged.document_id, staged.ext)
+    await asyncio.to_thread(_write_staged, path, staged.data)
+
+
+async def _remove_orphans(tx: Tx, data_dir: Path) -> None:
+    """Delete staged files whose document row does not exist: their transaction was rolled back."""
+    staged = await asyncio.to_thread(_staged_ids, data_dir)
+    if not staged:
+        return
+    async with tx() as conn:
+        known = await expenses.existing_document_ids(conn, list(staged))
+    for document_id, path in staged.items():
+        if document_id not in known:
+            path.unlink(missing_ok=True)
 
 
 async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
@@ -121,20 +184,20 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
             await changes.set_folder(conn, expense_id, folder_id)
     async with tx() as conn:
         documents = await expenses.documents(conn, expense_id)
+    await _remove_orphans(tx, env.data_dir)
     saved: list[str] = []
     for document in documents:
         if document.file_id is not None or document.file_name is None:
             continue
         ext = Path(document.file_name).suffix.removeprefix(".")
         staged = stage_path(env.data_dir, document.id, ext)
-        if not staged.exists():
+        data = await asyncio.to_thread(_read_staged, staged)
+        if data is None:
             continue
-        mime = mimetypes.guess_type(document.file_name)[0] or _FALLBACK_MIME
-        file_id = await save_file(
-            env.folders, folder_id, document.kind, document.file_name, staged.read_bytes(), mime
-        )
+        mime = mime_of(ext)
+        file_id = await save_file(env.folders, folder_id, document.kind, document.file_name, data, mime)
         async with tx() as conn:
             await changes.set_document_file(conn, document.id, file_id)
-        staged.unlink()
+        await asyncio.to_thread(staged.unlink, missing_ok=True)
         saved.append(document.file_name)
     return saved

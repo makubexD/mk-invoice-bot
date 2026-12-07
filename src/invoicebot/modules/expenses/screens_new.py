@@ -1,0 +1,281 @@
+""" "Nuevo gasto": the payee, the category and the expense (R-G4 to R-G9, D6).
+
+The proof's fields and account are ``screens_proof``'s.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from typing import Final
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
+from invoicebot.modules.catalog import api as catalog
+from invoicebot.modules.expenses import after, api, drive, names, queries, reading, rights
+from invoicebot.modules.expenses.format import cut
+from invoicebot.modules.expenses.records import Expense, StagedFile
+from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
+from invoicebot.modules.expenses.screens_proof import (
+    FLOWS,
+    PAYEE_MAX,
+    REASK,
+    Draft,
+    Flow,
+    advance,
+    choose_account,
+    draft_of,
+    new_draft,
+    payment_of,
+    pressed,
+    stale,
+    take_proof,
+    with_currency,
+)
+from invoicebot.modules.expenses.texts_es import PIECES
+
+PROOF_STEP: Final = "nuevo_comprobante"
+PAYEE_STEP: Final = "nuevo_destinatario"
+_RUC_STEP: Final = "nuevo_ruc"
+_NAME_STEP: Final = "nuevo_nombre"
+_CATEGORY_STEP: Final = "nuevo_categoria"
+_PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
+_PAGE: Final = 9
+_PURPOSES: Final = ("catalog", "expenses")
+
+
+@screen("new")
+async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    """GA-002: ask for the proof, or the payee's name when nothing is paid yet."""
+    await ctx.set_focus(PROOF_STEP, new_draft("new"))
+    await ctx.reply("GA-002")
+
+
+@step(PROOF_STEP)
+async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """Take the proof, or the typed payee of an expense not yet paid."""
+    draft = draft_of(ctx)
+    if not msg.attachments:
+        name = text[:PAYEE_MAX].strip()
+        if not name:
+            await ctx.reply("GA-002")
+            return
+        await _find_payee(ctx, seams, {**draft, "payee": name})
+        return
+    taken = await take_proof(ctx, seams, msg, draft)
+    if taken is None:
+        await ctx.reply("GA-002")
+        return
+    await advance(ctx, seams, taken)
+
+
+# --- The payee (R-G5) ---
+
+
+def _plain(text: str) -> str:
+    return " ".join(reading.fold(text).split())
+
+
+async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """Take the one payee of that name, list the others that match, or offer to add it (GA-006)."""
+    text = draft["payee"]
+    found = await catalog.search(ctx.conn, ctx.areas, text)
+    hits = [hit for hit in found if hit.kind in _PAYEE_KINDS]
+    exact = [hit for hit in hits if _plain(hit.title) == _plain(text)]
+    if len(exact) == 1:
+        await _take_party(ctx, seams, draft, exact[0].id, exact[0].title)
+    elif hits:
+        await ctx.set_focus(PAYEE_STEP, draft)
+        rows = tuple(choice("payee", hit.id, draft["ask"], cut(hit.title)) for hit in hits)
+        await ctx.reply("GA-029", buttons=rows, text=text)
+    else:
+        await _offer_new(ctx, draft)
+
+
+async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
+    await ctx.set_focus(_RUC_STEP, draft)
+    without = choice("sinruc", "si", draft["ask"], PIECES["no_ruc"])
+    await ctx.reply("GA-006", buttons=(without,), text=draft["payee"])
+
+
+@step(PAYEE_STEP)
+async def _another_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _find_payee(ctx, seams, {**draft_of(ctx), "payee": text[:PAYEE_MAX].strip()})
+
+
+@screen("payee")
+async def _picked_payee(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    value = pressed(ctx, PAYEE_STEP, arg)
+    party = None
+    if value is not None and value.isdecimal():
+        party = await catalog.get_supplier(ctx.conn, ctx.areas, int(value))
+    if party is None:
+        await stale(ctx, seams, msg)
+        return
+    await _take_party(ctx, seams, draft_of(ctx), party.id, party.short_name)
+
+
+@step(_RUC_STEP)
+async def _typed_ruc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """Add the vendor with the RUC sent; anything but digits is another name to search."""
+    draft = draft_of(ctx)
+    if not text.isdecimal():
+        await _find_payee(ctx, seams, {**draft, "payee": text[:PAYEE_MAX].strip()})
+        return
+    name = names.clean_short_name(draft["payee"])
+    if name is None:
+        await _ask_name(ctx, {**draft, "ruc": text})
+        return
+    await _add_vendor(ctx, seams, draft, catalog.VendorRequest(name, text))
+
+
+@screen("sinruc")
+async def _without_ruc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if pressed(ctx, _RUC_STEP, arg) is None:
+        await stale(ctx, seams, msg)
+        return
+    await _ask_name(ctx, draft_of(ctx))
+
+
+async def _ask_name(ctx: ModuleContext, draft: Draft) -> None:
+    await ctx.set_focus(_NAME_STEP, draft)
+    await ctx.reply("GA-028")
+
+
+@step(_NAME_STEP)
+async def _typed_name(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    draft = draft_of(ctx)
+    name = names.clean_short_name(text)
+    if name is None:
+        await ctx.reply("GA-028")
+        return
+    request = catalog.VendorRequest(name, draft.get("ruc"))
+    await _add_vendor(ctx, seams, {**draft, "payee": name}, request)
+
+
+async def _add_vendor(ctx: ModuleContext, seams: Seams, draft: Draft, request: catalog.VendorRequest) -> None:
+    """Take the vendor the catalog adds or already has; a refused RUC asks again (E-D046)."""
+    result = await catalog.create_vendor(
+        ctx.conn, ctx.areas, seams.sunat, request, actor=ctx.person, now=ctx.now
+    )
+    if isinstance(result, catalog.VendorCreated | catalog.VendorExisting):
+        await _take_party(ctx, seams, draft, result.party.id, result.party.short_name)
+        return
+    await _offer_new(ctx, {key: value for key, value in draft.items() if key != "ruc"})
+
+
+async def _take_party(ctx: ModuleContext, seams: Seams, draft: Draft, party_id: int, short_name: str) -> None:
+    draft = {**draft, "party_id": party_id, "payee": short_name}
+    if draft["proof"] is None:
+        await _ask_category(ctx, seams, draft)
+        return
+    await choose_account(ctx, seams, draft)
+
+
+# --- The category and the expense (R-G6, R-G8, R-G9, D6) ---
+
+
+async def categories(ctx: ModuleContext) -> list[tuple[int, str, str]]:
+    """Return every category of both purposes as (id, name, group), by purpose, group and name."""
+    found = []
+    for purpose in _PURPOSES:
+        found += await catalog.categories(ctx.conn, ctx.areas, purpose)
+    return [(category.id, category.name, category.group_name) for category in found]
+
+
+async def category_page(
+    ctx: ModuleContext, start: int, token: int, pick: str, more: str
+) -> tuple[Button, ...]:
+    """Return the rows of one page of categories: ``pick`` chooses one, ``more`` opens the next page."""
+    found = await categories(ctx)
+    rows = [
+        choice(pick, category_id, token, cut(name), group)
+        for category_id, name, group in found[start : start + _PAGE]
+    ]
+    if len(found) > start + _PAGE:
+        rows.append(choice(more, start + _PAGE, token, PIECES["more"]))
+    return tuple(rows)
+
+
+async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
+    """GA-003 with a payment, else GA-007: the payee's last category first, then the others."""
+    if draft["proof"] is not None:
+        draft = with_currency(seams, draft)
+    await ctx.set_focus(_CATEGORY_STEP, draft)
+    rows: list[Button] = []
+    last = await queries.last_category(ctx.conn, draft["party_id"])
+    for category_id, name, _ in await categories(ctx):
+        if category_id == last:
+            rows.append(choice("cat", category_id, draft["ask"], cut(name)))
+    rows.append(choice("cats", 0, draft["ask"], PIECES["other_category"]))
+    if draft["proof"] is None:
+        await ctx.reply("GA-007", buttons=tuple(rows))
+        return
+    amount = names.money(Decimal(draft["amount"]), draft["currency"])
+    await ctx.reply("GA-003", buttons=tuple(rows), amount=amount, payee=draft["payee"])
+
+
+REASK[PAYEE_STEP] = _find_payee
+REASK[_CATEGORY_STEP] = _ask_category
+FLOWS["new"] = Flow(fields_done=_find_payee, account_done=_ask_category)
+
+
+@step(_CATEGORY_STEP)
+async def _typed_at_category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, _text: str) -> None:
+    await _ask_category(ctx, seams, draft_of(ctx))
+
+
+@screen("cats")
+async def _category_list(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    value = pressed(ctx, _CATEGORY_STEP, arg)
+    if value is None or not value.isdecimal():
+        await stale(ctx, seams, msg)
+        return
+    rows = await category_page(ctx, int(value), draft_of(ctx)["ask"], "cat", "cats")
+    await ctx.reply("GA-007", buttons=rows)
+
+
+@screen("cat")
+async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """The category press is the confirmation: it creates the expense (D6)."""
+    value = pressed(ctx, _CATEGORY_STEP, arg)
+    ids = {category_id for category_id, _, _ in await categories(ctx)}
+    if value is None or not value.isdecimal() or int(value) not in ids:
+        await stale(ctx, seams, msg)
+        return
+    await _create(ctx, seams, draft_of(ctx), int(value))
+
+
+async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
+    env = seams.env(ctx.timezone)
+    payment, proof = (None, None) if draft["proof"] is None else await payment_of(seams, draft)
+    name = draft["payee"].replace("(", "").replace(")", "")
+    try:
+        expense, staged = await api.create_expense(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            opened_at=ctx.now,
+            party_id=draft["party_id"],
+            short_name=names.clean_short_name(name) or name,
+            category_id=category_id,
+            payment=payment,
+            proof=proof,
+            now=ctx.now,
+        )
+    except rights.ExpensesDenied:
+        await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
+        return
+    files: list[StagedFile] = [] if staged is None else [staged]
+    ctx.after_commit(after.after_message(env, expense.id, files, person=ctx.person, rewrite=False))
+    await _confirm(ctx, expense, paid=payment is not None)
+    await ctx.close_focus()
+
+
+async def _confirm(ctx: ModuleContext, expense: Expense, *, paid: bool) -> None:
+    path = f"Facturas/{expense.year}/{expense.month:02d}/{drive.MONTH_FOLDER}/{expense.folder_name}"
+    if not paid:
+        await ctx.reply("GA-025", buttons=(button("home", PIECES["back"]),), path=path)
+        return
+    concept = names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
+    await ctx.reply("GA-008", buttons=(button("home", PIECES["back"]),), path=path, concept=concept)

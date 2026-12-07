@@ -1,0 +1,169 @@
+"""Finding an expense and its card: "Pendientes", "Buscar gasto" and GA-009 (R-G3, R-G12, R-G22, R-G23)."""
+
+from __future__ import annotations
+
+from collections.abc import Sequence
+from decimal import Decimal
+from typing import Final
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog
+from invoicebot.modules.expenses import changes, expenses, names, queries, rights
+from invoicebot.modules.expenses.format import invoice_text, missing_text, payments_text
+from invoicebot.modules.expenses.records import Expense, Payment
+from invoicebot.modules.expenses.screens import PREFIX, SCREENS, Seams, button, screen, step
+from invoicebot.modules.expenses.texts_es import PIECES
+
+CARD_STEP: Final = "ficha"
+_SEARCH_STEP: Final = "buscar"
+_PAGE: Final = 9
+_DESCRIPTION_MAX: Final = 72  # what a WhatsApp list row holds (R-G3)
+_QUERY_MAX: Final = 60
+_ID_DIGITS: Final = 18  # a bigger number is no database id; a button id comes from the channel
+# shortcut: the payees of a search are taken from the catalog's first hits only; a text that matches
+# more records than this is too vague to list anyway.
+_PAYEE_HITS: Final = 50
+_PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
+
+
+def row_id(arg: str) -> int | None:
+    return int(arg) if arg.isdecimal() and len(arg) <= _ID_DIGITS else None
+
+
+def _back() -> Button:
+    return button("home", PIECES["back"])
+
+
+async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: str) -> None:
+    """GA-034 with a row per expense; ``more`` opens the next page when there is one."""
+    rows = [
+        Button(
+            id=f"{PREFIX}card_{row.expense_id}",
+            title=row.number,
+            description=row.short_name[:_DESCRIPTION_MAX],
+        )
+        for row in found[:_PAGE]
+    ]
+    if len(found) > _PAGE:
+        rows.append(button(more, PIECES["more"]))
+    await ctx.reply("GA-034", buttons=tuple(rows))
+
+
+@screen("pending")
+async def _pending(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    offset = row_id(arg) or 0
+    scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
+    found = await queries.pending(ctx.conn, scope, offset=offset, limit=_PAGE + 1)
+    await ctx.set_focus("home", {})
+    if not found:
+        await ctx.reply("GA-035", buttons=(_back(),))
+        return
+    await _list(ctx, found, f"pending_{offset + _PAGE}")
+
+
+@screen("search")
+async def _ask_search(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    await ctx.set_focus(_SEARCH_STEP, {})
+    await ctx.reply("GA-033", buttons=(_back(),))
+
+
+@step(_SEARCH_STEP)
+async def _searched(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """Open the expense of a typed number, else list the matching payees' expenses (R-G22)."""
+    query = text[:_QUERY_MAX].strip()
+    if not query:
+        await ctx.reply("GA-033", buttons=(_back(),))
+        return
+    parts = names.number_query(query, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
+    if parts is None:
+        await _results(ctx, query, 0)
+        return
+    expense = await expenses.by_number(ctx.conn, *parts)
+    await show_card(ctx, None if expense is None else expense.id, query)
+
+
+@screen("found")
+async def _more_results(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    offset = row_id(arg)
+    if offset is None or ctx.focus is None or ctx.focus.step != _SEARCH_STEP or "q" not in ctx.focus.state:
+        await SCREENS["home"](ctx, seams, msg, "")
+        return
+    await _results(ctx, ctx.focus.state["q"], offset)
+
+
+async def _results(ctx: ModuleContext, query: str, offset: int) -> None:
+    hits = await catalog.search(ctx.conn, ctx.areas, query, limit=_PAYEE_HITS)
+    parties = [hit.id for hit in hits if hit.kind in _PAYEE_KINDS]
+    scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
+    found = await queries.of_parties(ctx.conn, scope, parties, offset=offset, limit=_PAGE + 1)
+    await ctx.set_focus(_SEARCH_STEP, {"q": query})
+    if not found:
+        await ctx.reply("GA-017", buttons=(_back(),), text=query)
+        return
+    await _list(ctx, found, f"found_{offset + _PAGE}")
+
+
+@screen("card")
+async def _picked(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await show_card(ctx, row_id(arg), arg[:_QUERY_MAX])
+
+
+async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> None:
+    """Show the card; an expense the person may not see answers like one that does not exist."""
+    scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
+    expense = None if expense_id is None else await queries.visible(ctx.conn, scope, expense_id)
+    if expense is None:
+        await ctx.reply("GA-017", buttons=(_back(),), text=asked)
+        return
+    paid = await expenses.payments(ctx.conn, expense.id)
+    vendor, category = await queries.labels(ctx.conn, expense)
+    await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
+    await ctx.reply(
+        "GA-009",
+        buttons=_actions(ctx, expense, scope, paid),
+        record=expense.number,
+        vendor=vendor,
+        category=category,
+        payments=payments_text(paid, await _state(ctx, expense)),
+        invoice=invoice_text(expense),
+        missing=PIECES["cancelled"]
+        if expense.state == "cancelled"
+        else missing_text(await changes.missing(ctx.conn, expense.id)),
+    )
+
+
+async def _state(ctx: ModuleContext, expense: Expense) -> str:
+    """Return R-G14's payment state; payments in another currency than the invoice's are only added up."""
+    sums: dict[str, Decimal] = await changes.paid(ctx.conn, expense.id)
+    total, currency = expense.invoice_total, expense.invoice_currency
+    if total is not None and currency is not None and set(sums) == {currency}:
+        return names.payment_state(sums[currency], currency, total)
+    return ", ".join(names.payment_state(amount, code, None) for code, amount in sorted(sums.items()))
+
+
+def may(ctx: ModuleContext, action: rights.Action, expense: Expense, scope: queries.Scope) -> bool:
+    """Say whether the person may do ``action`` on an expense of their ``scope`` (R-G23)."""
+    return rights.allowed(
+        ctx.areas, action, person=ctx.person, created_by=expense.created_by, covered=scope.creators
+    )
+
+
+def _actions(
+    ctx: ModuleContext, expense: Expense, scope: queries.Scope, paid: Sequence[Payment]
+) -> tuple[Button, ...]:
+    """Return the card's rows: what the person may still do with this expense (R-G12, R-G23)."""
+
+    offered = (
+        ("pay", "add_payment", may(ctx, "change", expense, scope)),
+        ("attach", "attach", may(ctx, "change", expense, scope)),
+        ("recat", "change_category", may(ctx, "change_category", expense, scope)),
+        ("noinv", "no_invoice", may(ctx, "change", expense, scope) and expense.invoice_state == "missing"),
+        ("void", "cancel", may(ctx, "cancel", expense, scope) and not paid),
+    )
+    open_ = expense.state != "cancelled"
+    rows = [
+        button(f"{name}_{expense.id}", PIECES[title]) for name, title, shown in offered if shown and open_
+    ]
+    return (*rows, _back())

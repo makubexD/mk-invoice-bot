@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Final, Literal
 
-from invoicebot.modules.expenses.names import doc_text
+from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
 _MONEY: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE
@@ -35,6 +35,11 @@ _PAYEE_LABEL: Final = re.compile(
     r"^\s*(?:destinatario|beneficiario|para|enviado a|a nombre de)\b\s*:?\s*(.*)$", re.IGNORECASE
 )
 _PAYEE_MAX: Final = 60
+# A typed amount: an optional currency, then thousands grouped by commas or not, cents after a point.
+_TYPED_AMOUNT: Final = re.compile(
+    r"(S/\.?|US\$|USD|\$)?\s*([0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,8})(\.[0-9]{1,2})?", re.IGNORECASE
+)
+_DAY_MONTH: Final = re.compile(r"[0-9]{1,2}/[0-9]{1,2}")
 _DOC: Final = re.compile(r"\b([FBE][A-Z0-9]{3})\s*-\s*0*(\d{1,8})\b")
 
 
@@ -48,7 +53,7 @@ class ProofReading:
     payee: str | None
 
 
-def _fold(text: str) -> str:
+def fold(text: str) -> str:
     """Lower-case a text and drop its accents."""
     decomposed = unicodedata.normalize("NFKD", text.casefold())
     return "".join(ch for ch in decomposed if not unicodedata.combining(ch))
@@ -67,7 +72,7 @@ def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
     """Return the money on or after a labelled line, else the only money in the text."""
     lines = text.splitlines()
     for index, line in enumerate(lines):
-        if any(label in _fold(line) for label in _AMOUNT_LABELS):
+        if any(label in fold(line) for label in _AMOUNT_LABELS):
             nearby = _money_of(line) or (_money_of(lines[index + 1]) if index + 1 < len(lines) else None)
             if nearby is not None:
                 return nearby
@@ -78,7 +83,7 @@ def _read_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"]] | None:
 
 def _read_date(text: str, today: date) -> date | None:
     """Return the first date of the text, None when it is in the future."""
-    for found in _DATE.finditer(_fold(text)):
+    for found in _DATE.finditer(fold(text)):
         day, month, year, day2, name, year2 = found.groups()
         try:
             paid_on = (
@@ -107,12 +112,39 @@ def _read_payee(text: str) -> str | None:
 def read_proof(text: str, today: date) -> ProofReading:
     """Read amount, currency, date and payee from a payment proof's text (R-G4)."""
     money = _read_amount(text)
+    if money is not None and typed_amount(str(money[0])) is None:
+        money = None  # an amount nobody could type cannot be stored either: it is asked (GA-004)
     return ProofReading(
         amount=money[0] if money else None,
         currency=money[1] if money else None,
         paid_on=_read_date(text, today),
         payee=_read_payee(text),
     )
+
+
+def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | None:
+    """Return a typed amount and its currency (None when no symbol), or None when it is not an amount."""
+    found = _TYPED_AMOUNT.fullmatch(text.strip())
+    if found is None:
+        return None
+    amount = Decimal(found[2].replace(",", "") + (found[3] or ""))
+    if amount <= 0:
+        return None
+    if found[1] is None:
+        return amount, None
+    return amount, "PEN" if found[1].upper().startswith("S/") else "USD"
+
+
+def typed_date(text: str, today: date) -> date | None:
+    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
+    bare = text.strip()
+    if not _DAY_MONTH.fullmatch(bare):
+        day = parse_date_text(bare)
+        return day if day is not None and day <= today else None
+    this_year = parse_date_text(f"{bare}/{today.year}")
+    if this_year is not None and this_year <= today:
+        return this_year
+    return parse_date_text(f"{bare}/{today.year - 1}")
 
 
 def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
