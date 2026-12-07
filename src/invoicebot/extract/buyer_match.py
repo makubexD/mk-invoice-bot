@@ -18,7 +18,7 @@ from invoicebot.extract.fields import (
     Source,
 )
 from invoicebot.extract.padron import MIN_BUYER_NAME_RATIO, squash_name
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.ruc import is_valid_ruc
 
 MAX_BUYER_RUC_DIGIT_DIFFS = 3
 #: How far the owner's name ratio must beat every padrón neighbour's to skip BR-R04 (D216).

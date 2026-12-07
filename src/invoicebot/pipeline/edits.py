@@ -23,7 +23,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
-from invoicebot.extract.validate import RULE_BAD_DATE, RULE_BAD_RUC, check_serie, is_valid_ruc
+from invoicebot.extract.validate import RULE_BAD_DATE, RULE_BAD_RUC, check_serie
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.fetch_key import correct_key
 from invoicebot.pipeline.key_data import awaiting_key
@@ -39,6 +39,7 @@ from invoicebot.pipeline.route import NATURAL_KEY_FIELDS
 from invoicebot.pipeline.unreadable import ALIASES, RULE_UNREADABLE, unreadable_text
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
+from invoicebot.ruc import is_valid_ruc
 from invoicebot.rules.messages_es import (
     EDIT_INVALID,
     EDIT_LATE,

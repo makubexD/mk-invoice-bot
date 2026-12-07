@@ -26,7 +26,7 @@ import cv2
 import numpy as np
 import zxingcpp
 
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.ruc import is_valid_ruc
 
 REPO_ROOT = Path(__file__).resolve().parents[1]
 RUCS_PATH = REPO_ROOT / "tests" / "synthetic_rucs.txt"

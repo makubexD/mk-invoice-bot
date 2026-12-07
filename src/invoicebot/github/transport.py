@@ -30,6 +30,7 @@ from invoicebot.github.issue_text import (
     CLOSE_COMMENT,
     IssueFields,
     issue_marker,
+    ref_marker,
     render_hint_comment,
     render_issue,
 )
@@ -120,8 +121,10 @@ async def _transport(client: _Client, row: OutboxRow) -> str | None:
         raise SendLater(BUDGET_DELAY, "budget")
     if op == "create_issue":
         fingerprint = _payload_text(row.payload, "fingerprint")
+        fields = _issue_fields(row.payload.get("fields"))
         token = await _access_token(client)
-        return await _create_issue(client, token, fingerprint, _issue_fields(row.payload.get("fields")))
+        ref = row.payload.get("ref")
+        return await _create_issue(client, token, fingerprint, fields, ref if isinstance(ref, str) else None)
     if op == "close_issue":
         number = _configured_issue_number(client, _payload_text(row.payload, "issue_url"))
         token = await _access_token(client)
@@ -230,21 +233,26 @@ async def _find_issue(client: _Client, token: str, marker: str) -> str | None:
     return None
 
 
-async def _create_issue(client: _Client, token: str, fingerprint: str, fields: IssueFields) -> str:
+async def _create_issue(
+    client: _Client, token: str, fingerprint: str, fields: IssueFields, ref: str | None
+) -> str:
     """Reuse or create the issue for ``fingerprint`` and report it to the caller (R-11.5).
 
-    A person's RUC is hidden from the marker, so the marker names no single gap and no
-    issue is reused by it (D235).
+    A person's RUC is hidden from the marker, so that marker names no single gap (D235).
+    Such an issue also holds the row's ``ref``, and only that finds it again (D236). A row
+    queued without one searches nothing.
     """
-    # shortcut: with no search, a retry after a POST whose answer was lost opens a second issue (D235).
-    existing = None
-    if not has_person_ruc(fingerprint):
-        existing = await _find_issue(client, token, issue_marker(fingerprint))
+    person = has_person_ruc(fingerprint)
+    row_marker = ref_marker(ref) if person and ref is not None else None
+    marker = row_marker if person else issue_marker(fingerprint)
+    existing = None if marker is None else await _find_issue(client, token, marker)
     if existing is not None:
         number = _issue_number(existing)
         await client.hooks.on_issue(fingerprint, existing)
         return number
     title, body = render_issue(fields)
+    if row_marker is not None:
+        body = f"{body}\n\n{row_marker}"
     response = await _send(
         client,
         token,
