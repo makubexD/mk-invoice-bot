@@ -110,7 +110,7 @@ class _Options:
     pdf_min_text_chars: int
 
 
-def _limit_resources() -> None:
+def limit_resources() -> None:
     """Cap address space, CPU time and file writes before any byte is decoded (R-9.1, R-9.2)."""
     resource.setrlimit(resource.RLIMIT_AS, (MAX_ADDRESS_SPACE_BYTES, MAX_ADDRESS_SPACE_BYTES))
     resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
@@ -122,7 +122,7 @@ def main(argv: list[str] | None = None) -> int:
     # Single-threaded cv2: a preexec_fn after fork must not meet a lock held by a cv2 worker
     # thread, or the child deadlocks (R-9.2).
     cv2.setNumThreads(0)
-    _limit_resources()
+    limit_resources()
     args = sys.argv[1:] if argv is None else argv
     options = _parse_arguments(args)
     if options is None:

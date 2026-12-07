@@ -157,6 +157,7 @@ source_modules =
     invoicebot.channels
     invoicebot.config
     invoicebot.events
+    invoicebot.filetext
     invoicebot.kernel
     invoicebot.logging
     invoicebot.modules
@@ -214,6 +215,7 @@ source_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
@@ -266,6 +268,7 @@ forbidden_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
@@ -358,6 +361,7 @@ source_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
