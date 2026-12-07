@@ -42,13 +42,16 @@ Files: `migrations/versions/<next>_purchases.py`, `tests/integration/test_schema
   `numeric`.
 - Additions, written into §4 and recorded in §6 as "the purchases schema additions":
   - `purchases_requests.currency` (the supplier card's, fixed at creation: R-Q64 compares with it);
-    `draft_id`, `sending_kind`, `send_started_at` and `bounced_at` (which mail is leaving: one live send a request);
+    `send_started_at` and `bounced_at` (one live send a request);
     `sent_at` (R-Q73).
   - Version 0 holds the asked lines, so `price`, `total_net`, `total_gross` and `reference` are nullable.
   - `purchases_versions.source_message_id` and `source_attachment` (where the PDF came from) and
     `expense_filed_at` (part 2 files the final PDF into the expense once).
   - `purchases_events.attachments` jsonb, as `sales_events` has.
   - `money_back` is the sum of the request's credit notes.
+- Also: unique (`request_id`, `doc`) on `purchases_credit_notes`; `purchases_merma.product_id` and `assembled`
+  nullable (a difference found by total has no product); the request's state codes (`draft`, `sent`, `accepted`,
+  `rejected`, `cancelled`) written into §4.
 - Cases: tables and columns exist; two versions with one number for a request are refused; a state, direction or
   replacement outside §4's values is refused.
 
@@ -57,7 +60,11 @@ Test: `uv run pytest -q tests/integration/test_schema.py tests/unit/test_migrati
 ## Step 2: what both sides share moves to the kernel `[inline: refactor across modules, judgment]`
 
 Files: `src/invoicebot/kernel/typed_lines.py`, `src/invoicebot/modules/sales/lines.py` (removed), its importers,
-`tests/unit/test_kernel_typed_lines.py`, `specs/erp/mvp2b/spec.md`.
+`tests/unit/test_kernel_typed_lines.py`, `specs/erp/mvp2b/spec.md`,
+`tests/unit/test_sales_lines.py`,
+`src/invoicebot/modules/sales/settings.py`,
+`src/invoicebot/kernel/mail_files.py`,
+`src/invoicebot/kernel/line_text.py`.
 
 - `purchases` may not import `sales` (R-Q20). Move the typed-line parser (R-Q25) to the kernel, tests with it, no
   behaviour change.
@@ -65,6 +72,8 @@ Files: `src/invoicebot/kernel/typed_lines.py`, `src/invoicebot/modules/sales/lin
   and the check and cleaned name of a mail attachment (by content, size and number caps). Move only those, here.
 - The number series prefix (`sales.number_prefix`) is also read by a request with no sale (R-Q51): declare it where
   both modules read it, the way "the IGV setting" was declared. Do not declare the IGV rate again.
+- `kernel/mail_files.py` and `kernel/line_text.py` are where those two go, if they are moved at all;
+  `test_sales_lines.py` moves with the parser.
 - Cases: the moved tests pass unchanged; the `sales` tests pass.
 
 Test: `uv run pytest -q tests/unit/test_kernel_typed_lines.py tests/integration/test_sales_match.py tests/integration/test_sales_replies.py`
@@ -138,18 +147,22 @@ Test: `uv run pytest -q tests/unit/test_purchases_money.py tests/integration/tes
 ## Step 7: the door `sales` knocks on `[inline: cross-module seam, judgment]`
 
 Files: `src/invoicebot/kernel/context.py`, `registry.py`, `src/invoicebot/modules/purchases/api.py`,
-`tests/integration/test_purchases_api.py`, `tests/integration/test_kernel_hand_over.py`, `specs/erp/mvp2b/spec.md`.
+`tests/integration/test_purchases_api.py`, `tests/integration/test_kernel_hand_over.py`, `specs/erp/mvp2b/spec.md`,
+`src/invoicebot/kernel/front_door.py`.
 
 - `ModuleContext.set_focus`, replies and audit belong to the module that got the message, so `sales` cannot open a
   `purchases` focus (R-Q52). Add one kernel way to get the same person's context as another registered module, with
   its heading, texts and focus. If E5a or E5b already built one, use it. Record it in §6 as "the hand-over".
 - `purchases.api` (R-Q78), nothing else exported: `start_request`, `costs(number)`, `sale_changed`,
-  `requests_of(number)`, `cancel(request)`, `open_request(id)`. Build here `start_request` (calls Step 8),
-  `costs`, `requests_of` and `open_request`; the other two come with Step 19 and part 2.
+  `requests_of(number)`, `cancel(request)`, `open_request(id)`. Build here `costs`, `requests_of` and `open_request`; `start_request` comes with Step 8, the other two with Step 19 and part 2.
 - `costs` returns, per product, the final version's price without IGV in the purchase unit, with currency and date,
   from requests "Aceptada" and not cancelled, the newest confirmation winning. It asks no `compras` right: a seller
   sees the cost inside their own quotation (R-Q49), and `sales` checks that.
-- Cases: costs of none, one and two requests; a draft or cancelled one gives nothing; the hand-over replies under
+- The front door stores `ctx.focus` again after a handler returns, so the hand-over must also drop or replace the
+  caller's focus, or the `sales` step overwrites the `purchases` one.
+- The hand-over has a second form for a `TaskContext` (mail hooks), so a notice goes out under "Compras".
+- `costs` is keyed on `asked_product_id`: an accepted REEMPLAZO still gives the sale's product its cost.
+- Cases: a `ven_` press through the front door leaves the stored focus on `purchases`; a replaced line's cost; costs of none, one and two requests; a draft or cancelled one gives nothing; the hand-over replies under
   "Compras" and audits as `purchases`.
 
 Test: `uv run pytest -q tests/integration/test_purchases_api.py tests/integration/test_kernel_hand_over.py`
@@ -157,7 +170,9 @@ Test: `uv run pytest -q tests/integration/test_purchases_api.py tests/integratio
 ## Step 8: choosing the supplier `[inline: screens, user-facing]`
 
 Files: `src/invoicebot/modules/purchases/screens_supplier.py`, `suggest.py`, `handler.py`, `api.py`,
-`tests/integration/test_purchases_supplier.py`, `specs/erp/mvp2b/spec.md`.
+`tests/integration/test_purchases_supplier.py`, `specs/erp/mvp2b/spec.md`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`.
 
 - Lines from the sale become purchase units: quantity × the product's factor (R-Q52). `purchases` itself leaves out
   products already in a live request of that number, and lines with no product. Nothing left to ask: a new text.
@@ -166,14 +181,18 @@ Files: `src/invoicebot/modules/purchases/screens_supplier.py`, `suggest.py`, `ha
   lines its supplier sells (`suppliers_for_product`); a supplier picked by search that sells none takes all: record
   in §6 as "an unknown supplier's lines".
 - "Añadir otro" queues suppliers in the focus; each gets its own request, one after the other (R-Q54).
-- Cases: each branch; a sale with drinks and boxes makes two requests over two presses (E-D146); more than 9
+- Build `api.start_request` here; it checks `compras` itself (Step 6's predicate), whatever button `sales` showed.
+- Cases: each branch; without `compras` refused; more than 9
   suppliers paged; a hidden supplier never offered.
 
 Test: `uv run pytest -q tests/integration/test_purchases_supplier.py`
 
 ## Step 9: a request with no sale `[inline: screens, user-facing]`
 
-Files: `src/invoicebot/modules/purchases/screens_new.py`, `handler.py`, `tests/integration/test_purchases_new.py`.
+Files: `src/invoicebot/modules/purchases/screens_new.py`, `handler.py`, `tests/integration/test_purchases_new.py`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - "Por producto" (CP-094, then CP-095), "Por categoría" (CP-096, CP-097, CP-095), "Cotización anterior" (CP-098:
   copies a past request's lines and supplier) (R-Q51). Lines through the kernel parser and the catalog matcher E5b
@@ -187,7 +206,10 @@ Test: `uv run pytest -q tests/integration/test_purchases_new.py`
 ## Step 10: place, date and the request ready to send `[inline: screens, user-facing]`
 
 Files: `src/invoicebot/modules/purchases/screens_place.py`, `drive.py`, `handler.py`,
-`tests/integration/test_purchases_place.py`.
+`tests/integration/test_purchases_place.py`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - CP-006: the supplier's last used place first, then its branches and the storage or loading branches, "Otra sede"
   (R-Q55); CP-007, CP-008 (`dd/mm`, the next such date in the owner's zone). The request is saved as "Borrador" with
@@ -195,34 +217,45 @@ Files: `src/invoicebot/modules/purchases/screens_place.py`, `drive.py`, `handler
 - Folder: the sale's; else `<number>_<supplier short>/` in the operations folder, name cleaned, made after commit and
   reused if there. The folder names for the number are read before the transaction; unreadable: no record, a new
   try-again text.
-- Cases: no place on record; a past date means next year; 29/02; double press makes one request; Drive down.
+- Cases: a sale with drinks and boxes makes two requests over two presses (E-D146); no place on record; a past date means next year; 29/02; double press makes one request; Drive down.
 
 Test: `uv run pytest -q tests/integration/test_purchases_place.py`
 
 ## Step 11: the request mail `[inline: outbound mail, never send twice]`
 
 Files: `src/invoicebot/modules/purchases/mails.py`, `send.py`, `module.py`, `handler.py`,
-`tests/integration/test_purchases_send.py`.
+`tests/integration/test_purchases_send.py`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - One function builds every purchase mail: subject CP-201, body CP-202 with the CP-203 table, signature CP-213,
   contact of role Ventas or "Hola,". The table's cells and every typed value are HTML-escaped (R-Q56).
-- One function sends any of them through the kernel send, new thread or reply in the request's thread, recording
-  `sending_kind` and `send_started_at` under the request's lock; a second tap while one is live sends nothing.
-- `sent` hook: by `sending_kind`; the request mail makes it "Enviada" with `sent_at`, CP-011, and `quote_sent`
+- One function sends any of them through the kernel send, new thread or reply in the request's thread, stamping
+  `send_started_at` under the request's lock; a second tap while one is live sends nothing.
+- The kernel `record` of a send is `<request id>:<kind>`, so a late `sent`, failure or bounce is known by its own
+  mail; a thread's record gives the request by its id part. If the kernel hands a hook the thread's record instead
+  of the send's, stop and say so.
+- As sales does: the send job runs under one `asyncio.timeout`, goes on only while its stamp is current, and a stamp
+  is stale only well after that, so a job that died never blocks the request.
+- `sent` hook: by the record's kind; the request mail makes it "Enviada" with `sent_at`, CP-011, and `quote_sent`
   (CP-086) to the admin when another sent. Every other tap mail answers CP-064. `failed`: state unchanged and the
   person told (a new text).
 - No quote e-mail: CP-012, "Escribir correo" (CP-013, CP-014, `set_quote_email`), "Precio a mano".
-- Cases: the mail's subject, body and recipients; markup in a product name stays text; two presses one mail; refused
+- Cases: a crash after the stamp, then a later tap sends once; the mail's subject, body and recipients; markup in a product name stays text; two presses one mail; refused
   by Gmail; no address then one added; creator in copy.
 
 Test: `uv run pytest -q tests/integration/test_purchases_send.py`
 
 ## Step 12: the card and the lists `[inline: screens, user-facing]`
 
-Files: `src/invoicebot/modules/purchases/screens_card.py`, `handler.py`, `tests/integration/test_purchases_card.py`.
+Files: `src/invoicebot/modules/purchases/screens_card.py`, `handler.py`, `tests/integration/test_purchases_card.py`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - CP-093 with the rows that fit its state (R-Q74); "Mis compras" CP-089, the admin CP-090, newest first, CP-503,
-  10 rows with "Más". "Ver hilo" answers with the thread's link; "Ver gasto" is `expenses.api.open_expense`.
+  10 rows with "Más". "Ver hilo" answers with the thread's link (a new text); "Ver gasto" is `expenses.api.open_expense`.
 - A card opens by a `com_` button id (`open_request`), with the rights check. Rows whose screen part 2 builds answer
   the card again.
 - Cases: the rows per state and per right; paging; another's request refused; titles within 20 characters.
@@ -232,13 +265,17 @@ Test: `uv run pytest -q tests/integration/test_purchases_card.py`
 ## Step 13: bounces `[inline: never send twice, judgment]`
 
 Files: `src/invoicebot/modules/purchases/mail_events.py`, `module.py`, `handler.py`,
-`tests/integration/test_purchases_bounce.py`, `specs/erp/mvp2b/spec.md`.
+`tests/integration/test_purchases_bounce.py`, `specs/erp/mvp2b/spec.md`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`.
 
-- A bounce of the request mail (R-Q76): back to "Borrador", `bounced_at`, `draft_id` cleared, a `bounce` event;
+- A bounce of the request mail (R-Q76): back to "Borrador", `bounced_at`, a `bounce` event;
   CP-085 (CP-519, CP-520) to the sender and the creator, once each, with CP-155 (CP-013, `set_quote_email`, the send
   step), CP-156, CP-131.
 - A bounce of any later mail changes no state and tells the same people with a new text, since CP-085 says
   "Borrador": record in §6 as "other bounces".
+- The bounced mail's kind comes from its own record, so a request mail that bounces after a later reminder still
+  puts the request back.
 - Cases: bounce, correct, send leaves one mail; routed once; a bounce of a cancelled request changes nothing.
 
 Test: `uv run pytest -q tests/integration/test_purchases_bounce.py`
@@ -246,7 +283,10 @@ Test: `uv run pytest -q tests/integration/test_purchases_bounce.py`
 ## Step 14: the supplier's reply `[inline: untrusted input, judgment]`
 
 Files: `src/invoicebot/modules/purchases/replies.py`, `mail_events.py`, `handler.py`, `module.py`,
-`tests/integration/test_purchases_replies.py`.
+`tests/integration/test_purchases_replies.py`,
+`src/invoicebot/modules/purchases/texts_es.py`,
+`tests/unit/test_purchases_texts.py`,
+`specs/erp/mvp2b/spec.md`.
 
 - R-Q57: a `reply` event with the attachments' ids and cleaned names, in the hook's transaction; a `reply` notice
   to the creator and the admin. PDF: CP-019, "Escribir precios", "No es cotización"; after an order "Es la factura",
@@ -256,6 +296,8 @@ Files: `src/invoicebot/modules/purchases/replies.py`, `mail_events.py`, `handler
   the XML branch and "Es la factura".
 - Attachments are read by content, capped in size and number, after the commit; the snippet is cut so the text fits
   1024 characters. The bot never decides that a PDF is a quotation (E-D147).
+- CP-019 or CP-020 is chosen in the hook from the declared type; each PDF gets its own CP-019, its attachment id in
+  the buttons. A file whose content is not what it declared is refused when read, with a new text.
 - Cases: each shape; two people answering; a zip ignored; a name with `/` and `..`; a reply to a cancelled request
   has no buttons.
 
@@ -334,7 +376,10 @@ Files: `src/invoicebot/modules/sales/` (`screens_lines.py`, `screens_send.py`, `
   from a confirmed purchase send its creator CP-047 with "Pedir cambio" (CP-048, mail CP-207 on "Enviar") and
   "Más tarde" (R-Q66). Nothing is sent by itself.
 - With `purchases` off, `sales` behaves exactly as before.
-- Cases: each of the three; a seller without `compras` sees no button but gets the purchase cost; same quantities
+- `sale_changed` compares by `asked_product_id`, with the sale's quantities times the product's factor (R-Q52).
+- R-Q78 also names the sale card for `requests_of`, but VE-051 has no place for it: show nothing there and say so in
+  the PR body.
+- Cases: a factor of 12 and a replaced line report no change; CP-047 from a version sent in Gmail is headed "Compras"; each of the three; a seller without `compras` sees no button but gets the purchase cost; same quantities
   send nothing; a removed and an added product; the module off.
 
 Test: `uv run pytest -q tests/unit/test_sales_texts.py tests/integration/test_sales_purchases.py tests/integration/test_sales_prices.py && uv run lint-imports`
