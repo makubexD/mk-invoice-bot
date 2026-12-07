@@ -63,7 +63,7 @@ class WrongCurrency:
 
 @dataclass(frozen=True)
 class NotOneMonth:
-    """The statement covers something other than one calendar month; ``period_text`` is what it says."""
+    """The statement covers something other than one calendar month; ``period_text`` is the period read."""
 
     account: BankAccount
     period_text: str
