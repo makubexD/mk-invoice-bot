@@ -123,6 +123,15 @@ class _Bank:
             focus = await kernel_store.get_focus(conn, OWNER)
             return None if focus is None else focus.step
 
+    async def copies_for_capture(self) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
+
     async def stored_text(self) -> str:
         """Everything the database keeps of a message: statements, audit and outbox."""
         found: list[str] = []
@@ -342,10 +351,7 @@ async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) ->
     assert list(await bank.chat.press("k_fq_att")) == []
     assert await bank.rows() == {}
     assert await bank.focus() == PARKED_STEP
+    before = await bank.copies_for_capture()
     bank.chat.at(NOW)
     await bank.chat.press("k_fq_cap")
-    async with bank.pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
-        )
-        assert await cur.fetchone() == (1,)
+    assert await bank.copies_for_capture() == before + 1
