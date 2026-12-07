@@ -205,11 +205,11 @@ async def test_housekeep_does_not_wait_for_a_running_invoice(
         await _delete_invoices(db_pool, [done_id, active_id])
 
 
-@pytest.mark.parametrize("name", ["\u00b2", "9" * 20])
+@pytest.mark.parametrize("name", ["\u00b2", "9" * 20, f"9000000000000001-{'a' * 32}"])
 async def test_housekeep_skips_a_name_that_is_not_an_invoice_id(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, name: str
 ) -> None:
-    """R-9.7: a non-ASCII digit or an id past bigint is left alone and does not stop housekeeping."""
+    """R-9.7: a non-ASCII digit, an id past bigint or a media download folder (D234) is left alone."""
     odd = tmp_path / "tmp" / name
     unknown_dir = tmp_path / "tmp" / str(UNKNOWN_ID)
     for folder in (odd, unknown_dir):
@@ -434,10 +434,21 @@ async def test_housekeep_keeps_a_docs_folder_while_its_documents_wait_to_send(
         (CANCELLED, 31, "perunio-paid", True),
         (CANCELLED, 1, "other", True),
         (DONE, 1, "perunio-paid", True),
+        (FAILED, 1, "perunio-paid", False),
+        (FAILED, 31, "perunio-paid", True),
+        (FAILED, 1, "other", True),
     ],
-    ids=["cancelled-recent-paid", "cancelled-old-paid", "cancelled-unpaid", "done-paid"],
+    ids=[
+        "cancelled-recent-paid",
+        "cancelled-old-paid",
+        "cancelled-unpaid",
+        "done-paid",
+        "failed-recent-paid",
+        "failed-old-paid",
+        "failed-unpaid",
+    ],
 )
-async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
+async def test_housekeep_keeps_an_ended_invoices_paid_files_for_30_days(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
     state: str,
@@ -445,7 +456,7 @@ async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
     subfolder: str,
     removed: bool,
 ) -> None:
-    """E-D077: only a recently cancelled invoice's tmp folder with paid files stays."""
+    """E-D077, E-D111: only a recently cancelled or failed invoice's tmp folder with paid files stays."""
     invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, state, age_days)
     folder = tmp_path / "tmp" / str(invoice_id)
     (folder / subfolder).mkdir(parents=True)
@@ -457,11 +468,12 @@ async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
         await _delete_invoices(db_pool, [invoice_id])
 
 
-async def test_housekeep_keeps_only_the_paid_files_of_a_cancelled_invoice(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+@pytest.mark.parametrize("state", [CANCELLED, FAILED])
+async def test_housekeep_keeps_only_the_paid_files_of_an_ended_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, state: str
 ) -> None:
-    """E-D110: uploads, run folders and links go; the paid file stays as it was."""
-    invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, CANCELLED, 1)
+    """E-D110, E-D111: uploads, run folders and links go; the paid file stays as it was."""
+    invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, state, 1)
     folder = tmp_path / "tmp" / str(invoice_id)
     kept = folder / PAID_DIRECTORY / "20000000001-01-F001-1" / "pdf"
     kept.parent.mkdir(parents=True)

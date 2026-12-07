@@ -94,7 +94,7 @@ class PerunioFetcher:
                 keep_paid(kept_dir, getattr(err, "paid_files", ()), where)
                 raise
             except SunatPortError as err:
-                kept = await asyncio.to_thread(keep_paid, kept_dir, err.paid_files, where)
+                kept = await keep_paid_through_cancel(kept_dir, err.paid_files, where)
                 reason = _reason_for(err)
                 files.extend(err.paid_files)
                 # a retry asks only for the kinds not kept, so only a kept timeout may be retried; paid
@@ -103,7 +103,7 @@ class PerunioFetcher:
                     return _failure(reason)
                 _log_delivered_despite(err, out_dir)
             else:
-                await asyncio.to_thread(keep_paid, kept_dir, fetched.files, where)
+                await keep_paid_through_cancel(kept_dir, fetched.files, where)
                 files.extend(fetched.files)
         files.sort(key=_kind_position)
         return _store(tuple(files), invoice, out_dir / doc_key_text(key), self._max_bytes)
@@ -216,6 +216,21 @@ def keep_paid(kept_dir: Path, files: tuple[DocFile, ...], where: Mapping[str, st
         logger.error("perunio: keeping a paid file failed: %s", type(err).__name__, extra=where)
         return False
     return True
+
+
+async def keep_paid_through_cancel(
+    kept_dir: Path, files: tuple[DocFile, ...], where: Mapping[str, str]
+) -> bool:
+    """Run :func:`keep_paid` in a thread, and still keep the files when cancelled (R-S5, E-D055).
+
+    A cancel, as at shutdown, drops a write no thread has started, so it is then made on the loop. A write
+    already running is only repeated.
+    """
+    try:
+        return await asyncio.to_thread(keep_paid, kept_dir, files, where)
+    except asyncio.CancelledError:
+        keep_paid(kept_dir, files, where)
+        raise
 
 
 def _write_atomically(folder_fd: int, file: DocFile) -> None:

@@ -259,7 +259,10 @@ async def test_valid_photo_stores_the_file_and_keeps_the_invoice_received(
     assert len(files) == 1
     kind, local_path, remote_ref, sha256, size = files[0]
     assert kind == "photo"
-    assert local_path == str(tmp_path / "tmp" / media_ref / "file")
+    stored = Path(local_path)
+    assert stored.parent.parent == tmp_path / "tmp"
+    assert stored.parent.name.startswith(f"{media_ref}-")
+    assert stored.name == "file"
     assert await asyncio.to_thread(Path(local_path).read_bytes) == body
     assert remote_ref == media_ref
     assert sha256 == hashlib.sha256(body).hexdigest()
