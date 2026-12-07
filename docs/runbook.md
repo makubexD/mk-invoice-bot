@@ -554,6 +554,15 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
      that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
 
+### Mensajes (admin spec R-A1 to R-A15)
+
+The texts the ERP modules send are changed in the chat: `/admin` → Mensajes. Only a person with the `admin` area
+sees it. A change applies from the next message, with no restart; "Original" goes back to the text in the code. Only
+changed texts are stored, in `k_texts`, and each change has an audit row.
+
+After a deploy that changes a default's placeholders, the stored text is no longer used (the row stays) and the log
+line `stored_texts_unused` names its id. Open the message in Mensajes and change it again.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command

@@ -3,10 +3,11 @@
 import itertools
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any, Literal
 
+import httpx
 import pytest
 import pytest_asyncio
 from psycopg import AsyncConnection
@@ -14,12 +15,16 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.channels.fake import FakeChannel
+from invoicebot.channels.whatsapp.client import WhatsAppClient
+from invoicebot.channels.whatsapp.transport import make_transport
 from invoicebot.config.loader import load_config
+from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.store import Cover, add_cover
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
 from invoicebot.kernel.wiring import erp_wiring
 from invoicebot.modules import AVAILABLE
-from invoicebot.queue.outbox import OutboxSender
+from invoicebot.queue.outbox import OutboxRow, OutboxSender
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_texts")]
 
@@ -28,6 +33,8 @@ type Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 OWNER = "yo"
+OTHER = "luis"
+BEARER = "synthetic-bearer-value"
 _NEXT_ID = itertools.count(1)
 
 
@@ -38,6 +45,7 @@ class Chat:
     pool: Pool
     front_door: FrontDoor
     channel: Channel
+    person: str = OWNER
     fake: FakeChannel = field(default_factory=FakeChannel)
 
     async def send(self, text: str = "", button_id: str | None = None) -> list[OutboundMessage]:
@@ -45,8 +53,8 @@ class Chat:
         msg = InboundMessage(
             channel=self.channel,
             external_id=f"msgs-{next(_NEXT_ID)}",
-            profile_id=OWNER,
-            sender_role="owner",
+            profile_id=self.person,
+            sender_role="owner" if self.person == OWNER else "sender",
             text=text,
             button_id=button_id,
             received_at=datetime.now(UTC),
@@ -359,3 +367,86 @@ async def test_a_label_another_button_took_cannot_be_restored(db_pool: Pool, tmp
 
     assert refused.rule_id == "AD-062"
     assert (await _stored(db_pool))["AD-111"] == "Cambiar texto"
+
+
+async def _send_on_whatsapp(pool: Pool, data_dir: Path, messages: list[OutboundMessage]) -> int:
+    """Build and post each message with the real WhatsApp transport, which refuses what Meta would."""
+    posted: list[httpx.Request] = []
+
+    def accept(request: httpx.Request) -> httpx.Response:
+        posted.append(request)
+        return httpx.Response(200, json={"messages": [{"id": f"wamid.{len(posted)}"}]})
+
+    async def no_alert() -> None:
+        raise AssertionError("the token was not rejected")
+
+    names = ("completion", "manual_required", "resume_notice", "pending_user_reminder", "batch_preview")
+    channel = WhatsAppChannel(
+        kind="whatsapp_cloud",
+        phone_number_id="123456789",
+        graph_api_version="v23.0",
+        templates=ChannelTemplates(admin_alert="a", **dict.fromkeys(names, "b")),
+    )
+    async with httpx.AsyncClient(transport=httpx.MockTransport(accept)) as http:
+        client = WhatsAppClient(http, phone_number_id="123456789", graph_api_version="v23.0", token=BEARER)
+        transport = make_transport(
+            client,
+            pool,
+            numbers={OWNER: "51900000000"},
+            data_dir=data_dir,
+            channel=channel,
+            on_token_rejected=no_alert,
+        )
+        for number, message in enumerate(messages, start=1):
+            payload = message.model_dump(mode="json")
+            await transport(OutboxRow(number, "whatsapp", OWNER, payload, None, 0, "pending"))
+    return len(posted)
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_the_whole_flow_can_be_sent_on_both_channels(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-A15, R-K16: find, change, save and restore, every screen within the channel's limits."""
+    chat = await _start(db_pool, tmp_path, channel)
+    home = await chat.mensajes()
+    [areas] = await chat.press(home, "Por área")
+    await chat.press(areas, "Admin")
+    [found] = await chat.send("enlace")
+    assert found.rule_id == "AD-040"
+    _, card = await chat.send("AD-012")
+    [asked] = await chat.press(card, "Cambiar")
+    [preview] = await chat.send("Pásale a {name} este enlace: {link}")
+    [saved] = await chat.press(preview, "Guardar")
+    _, changed_card = await chat.send("AD-012")
+    [ask] = await chat.press(changed_card, "Original")
+    [done] = await chat.press(ask, "Sí, volver")
+
+    assert [asked.rule_id, saved.rule_id, done.rule_id] == ["AD-048", "AD-051", "AD-053"]
+    sent = chat.fake.sent
+    assert all(len(b.title) <= 20 and len(b.id.encode()) <= 64 for m in sent for b in m.buttons)
+    assert all(len(m.buttons) <= 10 and len(m.text) <= (1024 if m.buttons else 4096) for m in sent)
+    if channel == "whatsapp":
+        assert await _send_on_whatsapp(db_pool, tmp_path, sent) == len(sent)
+
+
+@pytest.mark.parametrize("covering", [False, True])
+async def test_only_the_admin_area_reaches_mensajes(db_pool: Pool, tmp_path: Path, covering: bool) -> None:
+    """R-A1: without ``admin``, a command or an old button gets K-002, also while covering the admin."""
+    chat = await _start(db_pool, tmp_path, "telegram")
+    now = datetime.now(UTC)
+    if covering:
+        cover = Cover(OTHER, OWNER, frozenset({"gastos", "ventas"}), now + timedelta(days=1))
+        async with db_pool.connection() as conn:
+            await add_cover(conn, cover, OWNER, now)
+    chat.person = OTHER
+
+    replies = [
+        *await chat.send("/admin"),
+        *await chat.send(button_id="ad_m_home"),
+        *await chat.send(button_id="ad_m_save_AD-039"),
+    ]
+
+    assert [reply.rule_id for reply in replies] == ["K-002", "K-002", "K-002"]
+    assert await _stored(db_pool) == {}
+    assert await _audits(db_pool) == []
