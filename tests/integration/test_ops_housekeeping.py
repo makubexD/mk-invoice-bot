@@ -124,6 +124,38 @@ async def test_housekeep_removes_tmp_folders_of_terminal_and_unknown_invoices(
         await _delete_invoices(db_pool, [done_id, active_id])
 
 
+async def test_housekeep_keeps_the_folders_of_a_failed_key_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """E-D075: a FAILED key invoice keeps its paid PDF; DONE, CANCELLED and other FAILED ones do not."""
+    clave = json.dumps({"clave": {"ruc": "20000000001"}})
+    async with db_pool.connection() as conn, conn.transaction():
+        kept_id = await _insert_invoice(conn, FAILED)
+        done_id = await _insert_invoice(conn, DONE)
+        cancelled_id = await _insert_invoice(conn, CANCELLED)
+        plain_id = await _insert_invoice(conn, FAILED)
+        await conn.execute(
+            "UPDATE invoices SET flow_data_json = %s::jsonb WHERE id = ANY(%s)",
+            (clave, [kept_id, done_id, cancelled_id]),
+        )
+    paid = tmp_path / "tmp" / str(kept_id) / "perunio-paid" / "paid.pdf"
+    typed = tmp_path / "tmp" / str(kept_id) / "clave" / "typed.pdf"
+    for file in (paid, typed):
+        file.parent.mkdir(parents=True)
+        file.write_bytes(b"%PDF-")
+    gone = [tmp_path / "tmp" / str(invoice_id) for invoice_id in (done_id, cancelled_id, plain_id)]
+    for folder in gone:
+        folder.mkdir()
+    try:
+        await housekeep(db_pool, tmp_path, RETENTION_DAYS)
+
+        assert paid.is_file()
+        assert typed.is_file()
+        assert [folder for folder in gone if folder.exists()] == []
+    finally:
+        await _delete_invoices(db_pool, [kept_id, done_id, cancelled_id, plain_id])
+
+
 async def test_housekeep_removes_the_captcha_folder_of_a_cancelled_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:

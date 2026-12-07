@@ -35,6 +35,7 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
+from invoicebot.pipeline.key_data import awaiting_key, has_official_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
     RULE_BRAND,
@@ -142,6 +143,7 @@ class _Decision:
     directory: StoreDirectory
     today: date
     menu: int
+    official_pdf: bool
 
 
 def make_route_handler(
@@ -165,6 +167,7 @@ def make_route_handler(
             reading = await load_reading(conn, job.invoice_id)
             flow_data = await load_flow_data(conn, job.invoice_id)
             today = await owner_today(conn, cfg.owner.timezone)
+            official_pdf = await has_official_pdf(conn, job.invoice_id)
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         profile = cfg.profiles.get(invoice.profile_id)
@@ -194,6 +197,7 @@ def make_route_handler(
                         directory=directory,
                         today=today,
                         menu=menu,
+                        official_pdf=official_pdf,
                     )
                 )
                 await _write(conn, invoice, job.invoice_id, step)
@@ -225,6 +229,7 @@ def _decide(decision: _Decision) -> _Step:
         flow_line(resolved.flow, resolved.rule_id),
         decision.today,
         decision.cfg.extraction,
+        official_pdf=decision.official_pdf,
     )
     cap = _cap_check(decision.reading, resolved, decision.answers, decision.invoice_id, summary)
     if cap is not None:
@@ -404,7 +409,8 @@ async def _claim(
 
     The key is scoped to the invoice's profile (D93), so the same invoice may be read by
     two profiles. An incomplete key is not claimed: without all four parts it cannot
-    identify an invoice, so the checks run as before.
+    identify an invoice, so the checks run as before. A holder that is a key invoice with no
+    file gives the key up, so a PDF the sender sends is no duplicate of its own key (R-S12).
     """
     held = await file_holder(conn, invoice_id, profile_id)
     if held is not None:
@@ -412,7 +418,20 @@ async def _claim(
     key = natural_key(profile_id, reading)
     if key is None:
         return None
+    holder = await claim_natural_key(conn, invoice_id, key)
+    if holder is None or not await _cancel_waiting_key(conn, holder.invoice_id):
+        return holder
     return await claim_natural_key(conn, invoice_id, key)
+
+
+async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:
+    """Cancel the holder with BR-E04, without a message, when it still waits for its file (R-S12)."""
+    # shortcut: a fetch mid-purchase may still pay; the port call is outside any lock.
+    await lock_invoice(conn, holder_id)  # its fetch may be storing the PDF right now
+    if await awaiting_key(conn, holder_id) is None:
+        return False
+    await set_state(conn, holder_id, CANCELLED, rule_id=RULE_DUPLICATE)
+    return True
 
 
 def natural_key(profile_id: str, reading: Reading) -> str | None:

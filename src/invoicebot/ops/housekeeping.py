@@ -8,6 +8,8 @@ except while a review document row still waits in the outbox (D195); the
 The kept chat documents in ``<data_dir>/docs/<invoice_id>/`` go too, but a terminal
 invoice's folder stays until its last state change (``updated_at``) is older than
 the chat-documents retention, so the user can still ask for them (D206).
+A ``FAILED`` invoice started from a typed key keeps all its folders, since they hold
+the PDF that was paid for (E-D075).
 Jobs left behind by an invoice that can no longer move are deleted too. The
 daily loop schedules this; the module never runs on its own.
 """
@@ -24,10 +26,11 @@ from invoicebot.pipeline.captcha import CAPTCHA_DIRECTORY
 from invoicebot.pipeline.chat_docs import DOCS_DIRECTORY
 from invoicebot.pipeline.chat_docs_post import RULE_SENT
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
+from invoicebot.pipeline.key_data import KEY_DATA
 from invoicebot.pipeline.review import RULE_REVIEW
 from invoicebot.queue.outbox import has_pending_document
 from invoicebot.sinks.mailer import MAIL_DIRECTORY
-from invoicebot.states import TERMINAL
+from invoicebot.states import FAILED, TERMINAL
 from invoicebot.store.db import Pool
 from invoicebot.store.retention import delete_stale_jobs
 
@@ -40,8 +43,8 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     The jobs are deleted in one transaction. A folder is removed only when its
     name is an invoice id in a terminal state or one no invoice has; any other
     name is left alone, and a mail folder stays while a review document row is
-    pending. A docs folder stays while a BR-D24 document row is pending, and one of a
-    terminal invoice also waits until the invoice's last
+    pending. A ``FAILED`` key invoice's folders stay (E-D075). A docs folder stays while a
+    BR-D24 document row is pending, and one of a terminal invoice also waits until the invoice's last
     state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
     invoice's captcha images go with its folder (D228). Logs one INFO line with the counts.
     """
@@ -138,17 +141,19 @@ async def _lock_terminal(
     ends, so a state change on one of them waits for that transaction; an invoice
     that left its terminal state since it was read is not returned. With
     ``min_age_days``, one whose ``updated_at`` is newer than that many days by the
-    database clock is not returned either.
+    database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075).
     """
     if not invoice_ids:
         return []
+    # shortcut: a FAILED key invoice's folders stay until it is cancelled or forgotten, with no age limit.
     cur = await conn.execute(
         """
         SELECT id FROM invoices
         WHERE id = ANY(%s) AND state = ANY(%s)
           AND (%s::int IS NULL OR updated_at < now() - make_interval(days => %s::int))
+          AND NOT (state = %s AND flow_data_json->%s::text IS NOT NULL)
         ORDER BY id FOR SHARE
         """,
-        (invoice_ids, sorted(TERMINAL), min_age_days, min_age_days),
+        (invoice_ids, sorted(TERMINAL), min_age_days, min_age_days, FAILED, KEY_DATA),
     )
     return [int(row[0]) for row in await cur.fetchall()]

@@ -32,3 +32,5 @@ RESEND_LAPTOP_STEP = "resend_laptop"
 RESEND_EML_STEP = "resend_eml"
 #: Job step that looks for a bounce of an smtp send in the inbox (D207).
 BOUNCE_CHECK_STEP = "bounce_check"
+#: Job step that fetches the document a typed key names, with no photo to read (R-S10).
+FETCH_KEY_STEP = "fetch_key"

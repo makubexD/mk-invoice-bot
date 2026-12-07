@@ -19,6 +19,7 @@ from invoicebot.fetchers.base import TECHNICAL_REASONS, FetchReason
 from invoicebot.fetchers.chain import Attempt
 from invoicebot.rules.messages_es import (
     FETCH_AUTH_LINE,
+    FETCH_BLOCKED_LINE,
     FETCH_NO_PORTAL_LINE,
     FETCH_NOT_FOUND_LINE,
     FETCH_PORTAL_TODO_LINE,
@@ -185,6 +186,8 @@ def _fetcher_line(fetcher: str, reason: FetchReason) -> str:
     """Return a BR-F07 bullet that names the fetcher or its rule (BR-F07)."""
     if reason in TECHNICAL_REASONS:
         return FETCH_TECHNICAL_LINE.format(fetcher=fetcher_desc(fetcher))
+    if reason is FetchReason.PROVIDER_BLOCKED:
+        return FETCH_BLOCKED_LINE.format(fetcher=fetcher_desc(fetcher))
     fixed = _FIXED_LINES.get(reason)
     if fixed is not None:
         return fixed

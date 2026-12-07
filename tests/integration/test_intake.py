@@ -25,10 +25,10 @@ from invoicebot.net.guard import Resolver
 from invoicebot.pipeline.edits import error_text, parse_field
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
-from invoicebot.pipeline.intake import IntakeRoles, handle_inbound
+from invoicebot.pipeline.intake import IntakeResult, IntakeRoles, handle_inbound
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.route import make_route_handler
-from invoicebot.pipeline.steps import ATTACH_STEP
+from invoicebot.pipeline.steps import ATTACH_STEP, DOWNLOAD_STEP
 from invoicebot.pipeline.teach import TeachSetup
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
 from invoicebot.queue.jobs import Job, claim
@@ -44,7 +44,15 @@ from invoicebot.rules.messages_es import (
 )
 from invoicebot.store import portal_candidates, taught_links
 from invoicebot.store.flow_b import merge_flow_data
-from invoicebot.store.invoices import create_invoice, lock_invoice, mark_editing, save_reading, set_state
+from invoicebot.store.invoices import (
+    FileRecord,
+    add_file,
+    create_invoice,
+    lock_invoice,
+    mark_editing,
+    save_reading,
+    set_state,
+)
 from invoicebot.store.messages import link_message_to_invoice, store_inbound
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -1283,6 +1291,249 @@ async def test_xml_upload_links_the_newest_manual_required_invoice(
     assert jobs == [ATTACH_STEP]
 
 
+async def _key_invoice_waiting(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
+    """Return a key invoice parked in MANUAL_REQUIRED, as BR-K03 leaves it (R-S12)."""
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-K03")
+    async with db_pool.connection() as conn:
+        await merge_flow_data(
+            conn,
+            invoice_id,
+            {"clave": {"ruc": "20000000001", "tipo": "01", "serie": "E001", "numero": "40", "fixing": True}},
+        )
+    return invoice_id
+
+
+async def test_pdf_for_a_waiting_key_invoice_continues_it_as_a_download(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12, BR-S09: a PDF for a BR-K03 invoice links to it, makes it RECEIVED and queues download_media."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    async with db_pool.connection() as conn:
+        result = await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        cur = await conn.execute(
+            "SELECT invoice_id FROM messages WHERE channel = %s AND external_id = %s",
+            (msg.channel, msg.external_id),
+        )
+        linked = await cur.fetchone()
+        jobs = await _jobs(conn, invoice_id)
+        cur = await conn.execute(
+            "SELECT state, flow_data_json->'clave'->>'fixing' FROM invoices WHERE id = %s", (invoice_id,)
+        )
+        state = await cur.fetchone()
+        replies = await _replies(conn, profile_id)
+
+    assert result.invoice_id == invoice_id
+    assert linked == (invoice_id,)
+    assert jobs == [DOWNLOAD_STEP]
+    assert state == ("RECEIVED", "false")
+    assert [rule_id for _text, rule_id in replies] == ["BR-S09"]
+
+
+async def test_xml_for_a_waiting_key_invoice_asks_for_the_pdf_and_queues_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12: only a PDF continues a key invoice; an XML is answered with the ask for the PDF."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_waiting(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
+
+    assert jobs == []
+    assert [text for text, _rule_id in replies] == [MESSAGES["BR-F13_upload"]]
+
+
+async def _key_invoice_retrying(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, **changes: Any
+) -> int:
+    """Return a RECEIVED key invoice whose retry is queued, as BR-K04 leaves it (R-S12)."""
+    invoice_id = await _invoice_in(db_pool, profile_id, "RECEIVED", None)
+    clave = {"ruc": "20000000001", "tipo": "01", "serie": "E001", "numero": "40"}
+    clave |= {"retry_until": "2099-01-01T18:00:00-05:00"} | changes
+    async with db_pool.connection() as conn:
+        await merge_flow_data(conn, invoice_id, {"clave": clave})
+    return invoice_id
+
+
+async def _send(db_pool: AsyncConnectionPool[AsyncConnection[Any]], msg: InboundMessage) -> IntakeResult:
+    """Run intake for ``msg`` on its own connection."""
+    async with db_pool.connection() as conn:
+        return await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+
+
+async def _linked_invoice(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
+    """Return the invoice ``msg`` was linked to."""
+    cur = await conn.execute(
+        "SELECT invoice_id FROM messages WHERE channel = %s AND external_id = %s",
+        (msg.channel, msg.external_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None
+    return None if row[0] is None else int(row[0])
+
+
+async def test_lone_pdf_for_the_only_retrying_key_invoice_becomes_its_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12, BR-S09: while a retry is queued, a PDF is taken as in MANUAL_REQUIRED, not a new invoice."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_retrying(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    result = await _send(db_pool, msg)
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) == invoice_id
+        assert await _jobs(conn, invoice_id) == [DOWNLOAD_STEP]
+        assert [rule_id for _text, rule_id in await _replies(conn, profile_id)] == ["BR-S09"]
+        cur = await conn.execute(
+            "SELECT state, flow_data_json->'clave'->>'pdf_taken' FROM invoices WHERE profile_id = %s",
+            (profile_id,),
+        )
+        assert await cur.fetchall() == [("RECEIVED", "true")]
+    assert result.invoice_id == invoice_id
+
+
+@pytest.mark.parametrize("quoted", ["inbound", "bot"])
+async def test_pdf_quoting_a_retrying_key_invoice_becomes_its_file(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], quoted: str
+) -> None:
+    """R-S12, R-1.5, D102: the quote picks the retrying key invoice among several waiting ones."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_retrying(db_pool, profile_id)
+    await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07")
+    quote = _external_id()
+    async with db_pool.connection() as conn:
+        if quoted == "inbound":
+            await store_inbound(conn, _message(profile_id, external_id=quote))
+            await link_message_to_invoice(conn, "whatsapp", quote, invoice_id)
+        else:
+            await queue_message(
+                conn, Addressee("whatsapp", profile_id), "x", invoice_id=invoice_id, rule_id="BR-K04"
+            )
+            await conn.execute(
+                "UPDATE outbox SET channel_message_id = %s WHERE invoice_id = %s", (quote, invoice_id)
+            )
+    msg = _message(
+        profile_id, external_id=_external_id(), attachments=[_upload("pdf")], reply_to_external_id=quote
+    )
+
+    await _send(db_pool, msg)
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) == invoice_id
+        assert await _jobs(conn, invoice_id) == [DOWNLOAD_STEP]
+
+
+async def test_pdf_with_a_manual_and_a_retrying_invoice_waiting_lists_both(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12, BR-D14: with several waiting and no quote, all are listed and nothing is linked."""
+    profile_id = _profile()
+    retrying = await _key_invoice_retrying(db_pool, profile_id)
+    manual = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07")
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    await _send(db_pool, msg)
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) is None
+        assert await _jobs(conn, retrying) + await _jobs(conn, manual) == []
+        [(text, rule_id)] = await _replies(conn, profile_id)
+    assert rule_id == "BR-D14"
+    assert f"#{retrying}" in text
+    assert f"#{manual}" in text
+
+
+@pytest.mark.parametrize("case", ["ordinary", "no_retry", "has_file", "pdf_taken"])
+async def test_lone_pdf_ignores_a_received_invoice_that_does_not_wait(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], case: str
+) -> None:
+    """R-S12, D121: only a key invoice with a queued retry and no file takes the PDF."""
+    profile_id = _profile()
+    if case == "ordinary":
+        other = await _invoice_in(db_pool, profile_id, "RECEIVED", None)
+    elif case == "no_retry":
+        other = await _key_invoice_retrying(db_pool, profile_id, retry_until=None)
+    elif case == "pdf_taken":
+        other = await _key_invoice_retrying(db_pool, profile_id, pdf_taken=True)
+    else:
+        other = await _key_invoice_retrying(db_pool, profile_id)
+        async with db_pool.connection() as conn:
+            await add_file(conn, other, FileRecord("pdf", "/nowhere.pdf", None, "0" * 64, 1))
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    result = await _send(db_pool, msg)
+
+    assert result.status == "queued"
+    assert result.invoice_id != other
+
+
+async def test_xml_for_a_retrying_key_invoice_asks_for_the_pdf_and_links_nothing(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12: an XML alone is answered with the ask for the PDF while the retry is queued too."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_retrying(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
+
+    await _send(db_pool, msg)
+
+    async with db_pool.connection() as conn:
+        assert await _linked_invoice(conn, msg) is None
+        assert await _jobs(conn, invoice_id) == []
+        assert [text for text, _rule_id in await _replies(conn, profile_id)] == [MESSAGES["BR-F13_upload"]]
+
+
+async def test_pdf_waits_for_a_provider_file_that_is_being_stored(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S12: intake waits for the fetch's lock, then sees the invoice no longer waits for a PDF."""
+    profile_id = _profile()
+    invoice_id = await _key_invoice_retrying(db_pool, profile_id)
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    async with db_pool.connection() as conn, conn.transaction():
+        await lock_invoice(conn, invoice_id)
+        await add_file(conn, invoice_id, FileRecord("pdf", "/nowhere.pdf", None, "0" * 64, 1))
+        sending = asyncio.create_task(_send(db_pool, msg))
+        done, _pending = await asyncio.wait({sending}, timeout=0.5)
+        assert not done
+    result = await sending
+
+    assert result.status == "queued"
+    assert result.invoice_id != invoice_id
+
+
+async def test_pdf_for_an_ordinary_manual_required_invoice_still_attaches(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-1.5: an invoice with no key keeps the attach_upload path for a PDF."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(db_pool, profile_id, "MANUAL_REQUIRED", None, rule_id="BR-F07")
+    msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("pdf")])
+
+    async with db_pool.connection() as conn:
+        await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+        jobs = await _jobs(conn, invoice_id)
+
+    assert jobs == [ATTACH_STEP]
+
+
 async def test_upload_quoting_an_older_invoice_wins_over_the_newest(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -2216,3 +2467,112 @@ async def test_text_is_not_a_pinned_answer_once_the_invoice_left_editable(
     assert result.invoice_id is None
     assert total == ("49.90", "qr")
     assert [rule_id for _, rule_id in replies] == ["BR-E09"]
+
+
+async def _inbound(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str, text: str) -> Any:
+    """Handle one text message from ``profile_id`` and return its result."""
+    msg = _message(profile_id, external_id=_external_id(), text=text)
+    async with db_pool.connection() as conn:
+        return await handle_inbound(
+            conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
+        )
+
+
+async def _invoice_count(db_pool: AsyncConnectionPool[AsyncConnection[Any]], profile_id: str) -> int:
+    """Return how many invoices ``profile_id`` has."""
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM invoices WHERE profile_id = %s", (profile_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+async def test_a_typed_key_queues_a_fetch_by_key(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-S8, R-S9: a text that is wholly a key starts an invoice and a fetch_key job."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert result.status == "queued"
+    async with db_pool.connection() as conn:
+        assert await _jobs(conn, result.invoice_id) == ["fetch_key"]
+        assert [rule for _, rule in await _replies(conn, profile_id)] == ["BR-K01"]
+
+
+async def test_a_key_with_a_short_ruc_is_refused_with_br_k02(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-S8: a RUC of ten digits answers BR-K02 with the length reason and creates nothing."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "2000000002 E001-40")
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 0
+    async with db_pool.connection() as conn:
+        [(text, rule)] = await _replies(conn, profile_id)
+    assert rule == "BR-K02"
+    assert "tiene 10 dígitos; debe tener 11" in text
+
+
+async def test_a_key_followed_by_other_words_is_not_a_key(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """E-D019: a key with trailing words is stored as before, with no invoice and no BR-K02."""
+    profile_id = _profile()
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40 gracias")
+
+    assert (result.status, result.invoice_id) == ("stored", None)
+    assert await _invoice_count(db_pool, profile_id) == 0
+    async with db_pool.connection() as conn:
+        assert await _replies(conn, profile_id) == []
+
+
+async def test_a_captcha_ask_takes_a_key_text_before_the_key_does(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D209, R-S8: while a captcha ask is open its answer handler takes the text; no invoice is made."""
+    profile_id = _profile()
+    waiting = await _invoice_in(db_pool, profile_id, "WAITING_CAPTCHA", None, rule_id="BR-F18")
+    async with db_pool.connection() as conn, conn.transaction():
+        await queue_message(
+            conn, Addressee("whatsapp", profile_id), "captcha", invoice_id=waiting, rule_id="BR-F18"
+        )
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert result.status == "stored"
+    assert await _invoice_count(db_pool, profile_id) == 1
+    async with db_pool.connection() as conn:
+        assert "BR-K01" not in [rule for _, rule in await _replies(conn, profile_id)]
+
+
+async def test_a_pinned_field_takes_a_key_text_before_the_key_does(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D215, R-S8: a text typed while a field is pinned is that field's answer, not a key."""
+    profile_id = _profile()
+    pinned = await _pinned_invoice(db_pool, profile_id, "total")
+
+    result = await _inbound(db_pool, profile_id, "20000000001 E001-40")
+
+    assert (result.status, result.invoice_id) == ("stored", pinned)
+    assert await _invoice_count(db_pool, profile_id) == 1
+
+
+async def test_a_command_and_an_edit_are_still_what_they_were(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-10.1, R-3.5: /estado stays a command and serie=E001 stays an edit, neither a key."""
+    profile_id = _profile()
+    invoice_id = await _invoice_in(
+        db_pool, profile_id, "CONFIRMING", _reading(await _today(db_pool)), rule_id="BR-R03"
+    )
+
+    command = await _inbound(db_pool, profile_id, "/estado")
+    edit = await _inbound(db_pool, profile_id, "serie=E001")
+
+    assert command.invoice_id is None
+    assert edit.invoice_id == invoice_id
+    assert await _invoice_count(db_pool, profile_id) == 1

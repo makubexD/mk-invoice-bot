@@ -429,6 +429,42 @@ def test_example_config_has_sunat_port_defaults() -> None:
     assert cfg.sunat.timeout_seconds == 20
 
 
+def test_sunat_key_fetch_defaults(tmp_path: Path) -> None:
+    """R-S12, R-S13: the example states the retry and low-credit keys, and they default the same."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    keys = ("key_retry_minutes", "key_retry_until", "perunio_low_credits")
+    assert all(key in document["sunat"] for key in keys)
+    for key in keys:
+        del document["sunat"][key]
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    for cfg in (load_config(EXAMPLE), load_config(path)):
+        assert cfg.sunat.key_retry_minutes == 30
+        assert cfg.sunat.key_retry_until == time(18, 0)
+        assert cfg.sunat.perunio_low_credits == 20
+
+
+@pytest.mark.parametrize(
+    ("key", "bad"),
+    [
+        ("key_retry_until", "25:00"),
+        ("key_retry_until", "tarde"),
+        ("key_retry_until", 1080),  # an unquoted 18:00 in YAML
+        ("key_retry_minutes", 0),
+        ("key_retry_minutes", 721),
+        ("perunio_low_credits", -1),
+    ],
+)
+def test_sunat_key_fetch_bad_value_fails(tmp_path: Path, key: str, bad: object) -> None:
+    """R-S12, R-S13: a value outside its range, or a time that is not one, fails at load."""
+    document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))
+    document["sunat"][key] = bad
+    path = _write_yaml(tmp_path / "example.yaml", document)
+
+    with pytest.raises(ValidationError, match=rf"sunat\.{key}"):
+        load_config(path)
+
+
 def test_sunat_port_mk_sunat_loads(tmp_path: Path) -> None:
     """R-S4: sunat.port accepts mk_sunat."""
     document = yaml.safe_load(EXAMPLE.read_text(encoding="utf-8"))

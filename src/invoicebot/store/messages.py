@@ -51,30 +51,30 @@ async def link_message_to_invoice(
 async def find_open_invoice_for_attachment(
     conn: AsyncConnection[Any], profile_id: str, reply_to: tuple[ChannelName, str] | None
 ) -> int | None:
-    """Find the invoice a document from profile_id belongs to (R-1.5, D102).
+    """Find the invoice a document from profile_id belongs to (R-1.5, D102, R-S12).
 
-    The quoted invoice wins when it is still open and belongs to the same
-    profile, on any channel. The quote may be of an inbound message or of a bot
-    message stored in the outbox (D102). Without a resolved quote, the profile's
-    open invoice matches only when it is the only one: with several open
-    invoices nothing is guessed and ``None`` is returned so the sender can be
-    asked.
+    Only an invoice :func:`list_open_invoices` returns can match. The quoted
+    invoice wins when it is one of them and belongs to the same profile, on any
+    channel. The quote may be of an inbound message or of a bot message stored in
+    the outbox (D102). Without a resolved quote, the profile's open invoice
+    matches only when it is the only one: with several open invoices nothing is
+    guessed and ``None`` is returned so the sender can be asked.
     """
+    waiting = [invoice_id for invoice_id, _, _ in await list_open_invoices(conn, profile_id)]
     if reply_to is not None:
         channel, external_id = reply_to
-        invoice_id = await _find_open_invoice_for_inbound(conn, profile_id, channel, external_id)
-        if invoice_id is None:
-            invoice_id = await _find_open_invoice_for_outbox(conn, profile_id, channel, external_id)
-        if invoice_id is not None:
-            return invoice_id
-    invoices = await list_open_invoices(conn, profile_id)
-    return invoices[0][0] if len(invoices) == 1 else None
+        quoted = await _quoted_inbound_invoice(conn, profile_id, channel, external_id)
+        if quoted not in waiting:
+            quoted = await _quoted_outbox_invoice(conn, profile_id, channel, external_id)
+        if quoted in waiting:
+            return quoted
+    return waiting[0] if len(waiting) == 1 else None
 
 
-async def _find_open_invoice_for_inbound(
+async def _quoted_inbound_invoice(
     conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, external_id: str
 ) -> int | None:
-    """Return the open invoice an inbound message was linked to, if any (R-1.5, D102)."""
+    """Return the profile's invoice an inbound message was linked to, if any (R-1.5, D102)."""
     cur = await conn.execute(
         """
         SELECT i.id
@@ -83,18 +83,17 @@ async def _find_open_invoice_for_inbound(
         WHERE m.channel = %s
           AND m.external_id = %s
           AND i.profile_id = %s
-          AND i.state = ANY(%s)
         """,
-        (channel, external_id, profile_id, list(OPEN_STATES)),
+        (channel, external_id, profile_id),
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])
 
 
-async def _find_open_invoice_for_outbox(
+async def _quoted_outbox_invoice(
     conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, external_id: str
 ) -> int | None:
-    """Return the open invoice a bot message was about, if any (R-1.5, D102)."""
+    """Return the profile's invoice a bot message was about, if any (R-1.5, D102)."""
     cur = await conn.execute(
         """
         SELECT i.id
@@ -103,19 +102,37 @@ async def _find_open_invoice_for_outbox(
         WHERE o.channel = %s
           AND o.channel_message_id = %s
           AND i.profile_id = %s
-          AND i.state = ANY(%s)
         """,
-        (channel, external_id, profile_id, list(OPEN_STATES)),
+        (channel, external_id, profile_id),
     )
     row = await cur.fetchone()
     return None if row is None else int(row[0])
 
 
+async def lock_retrying_keys(conn: AsyncConnection[Any], profile_id: str) -> None:
+    """Lock the profile's key invoices with a queued retry for the caller's transaction (R-S12).
+
+    A fetch files its PDF under the same row lock, so an upload matched after this
+    call cannot cross it. Does not commit.
+    """
+    await conn.execute(
+        """
+        SELECT 1 FROM invoices
+        WHERE profile_id = %s AND state = 'RECEIVED'
+          AND flow_data_json->'clave'->>'retry_until' IS NOT NULL
+        ORDER BY id FOR UPDATE
+        """,
+        (profile_id,),
+    )
+
+
 async def list_open_invoices(
     conn: AsyncConnection[Any], profile_id: str
 ) -> list[tuple[int, str | None, str | None]]:
-    """Return the profile's open invoices as ``(id, serie, numero)``, newest first (D102).
+    """Return the invoices an upload can go to as ``(id, serie, numero)``, newest first (D102, R-S12).
 
+    They are the profile's invoices in :data:`OPEN_STATES`, and its key invoices still in
+    ``RECEIVED`` with a queued retry, no file and no PDF taken from the sender.
     ``serie`` and ``numero`` come from each invoice's stored reading and are
     ``None`` when the invoice has no reading or the reading lacks that field.
     The caller owns the transaction; this function never commits.
@@ -123,8 +140,13 @@ async def list_open_invoices(
     cur = await conn.execute(
         """
         SELECT id, fields_json
-        FROM invoices
-        WHERE profile_id = %s AND state = ANY(%s)
+        FROM invoices AS i
+        WHERE profile_id = %s
+          AND (state = ANY(%s)
+               OR (state = 'RECEIVED'
+                   AND flow_data_json->'clave'->>'retry_until' IS NOT NULL
+                   AND flow_data_json->'clave'->>'pdf_taken' IS DISTINCT FROM 'true'
+                   AND NOT EXISTS (SELECT 1 FROM files AS f WHERE f.invoice_id = i.id)))
         ORDER BY created_at DESC, id DESC
         """,
         (profile_id, list(OPEN_STATES)),
