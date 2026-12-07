@@ -419,6 +419,40 @@ async def test_a_note_keeps_its_tipo_when_its_serie_is_corrected(bot: Bot) -> No
     assert (key.tipo, key.serie) == ("07", "FC02")
 
 
+@pytest.mark.parametrize(
+    ("edit", "expected"),
+    [
+        ("serie=FC02 tipo=01", ("01", "FC02")),
+        ("tipo=01\nserie=FC02", ("01", "FC02")),
+        ("tipo=01", ("01", "FC01")),
+    ],
+)
+async def test_a_typed_tipo_wins_over_a_notes_own(bot: Bot, edit: str, expected: tuple[str, str]) -> None:
+    """R-S9: an explicit tipo wins, on a credit note too."""
+    bot.fake.fail(f"{RUC}-07-FC01-5", SunatNotFound())
+    await bot.say(f"{RUC} 07 FC01 5")
+    await bot.run(FETCH_KEY_STEP)
+
+    await bot.say(edit)
+
+    async with bot.pool.connection() as conn:
+        key = await key_of(conn, await bot.invoice())
+    assert key is not None
+    assert (key.tipo, key.serie) == expected
+
+
+async def test_an_invoices_corrected_b_serie_makes_it_a_boleta(bot: Bot) -> None:
+    """R-S9: with no tipo typed, a B serie implies 03."""
+    invoice_id = await _not_found_invoice(bot)
+
+    await bot.say("serie=B002")
+
+    async with bot.pool.connection() as conn:
+        key = await key_of(conn, invoice_id)
+    assert key is not None
+    assert (key.tipo, key.serie) == ("03", "B002")
+
+
 async def test_another_field_on_a_key_invoice_is_refused(bot: Bot) -> None:
     """R-S12: there is nothing to route yet, so a total is answered with EDIT_LATE and changes nothing."""
     invoice_id = await _not_found_invoice(bot)

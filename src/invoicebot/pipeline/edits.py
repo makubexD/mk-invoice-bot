@@ -95,10 +95,14 @@ class EditError:
 
 @dataclass(frozen=True)
 class Edits:
-    """The canonical fields and the rejected lines of one edit message (R-3.5, D97)."""
+    """The canonical fields and the rejected lines of one edit message (R-3.5, D97).
+
+    ``tipo_inferred`` says ``fields["tipo"]`` came from the serie's first letter, not the sender.
+    """
 
     fields: Mapping[str, str]
     errors: tuple[EditError, ...]
+    tipo_inferred: bool = False
 
 
 @dataclass(frozen=True)
@@ -151,8 +155,8 @@ def parse_edits(text: str) -> Edits:
                 errors.append(EditError(None, line, None, value))
             else:
                 _apply(fields, errors, name, line, value)
-    _infer_tipo(fields)
-    return Edits(MappingProxyType(fields), tuple(errors))
+    inferred = _infer_tipo(fields)
+    return Edits(MappingProxyType(fields), tuple(errors), inferred)
 
 
 def parse_field(name: str, value: str) -> Edits:
@@ -170,8 +174,8 @@ def parse_field(name: str, value: str) -> Edits:
         errors.append(EditError(None, text, name, text))
     else:
         _apply(fields, errors, name, text, text)
-    _infer_tipo(fields)
-    return Edits(MappingProxyType(fields), tuple(errors))
+    inferred = _infer_tipo(fields)
+    return Edits(MappingProxyType(fields), tuple(errors), inferred)
 
 
 def _split_pairs(line: str) -> list[str]:
@@ -221,7 +225,7 @@ async def apply_edits(
     if edits.errors:
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return invoice_id
-    return await apply_fields(conn, msg, invoice_id, edits.fields, timezone=timezone)
+    return await apply_fields(conn, msg, invoice_id, edits, timezone=timezone)
 
 
 async def answer_field(
@@ -239,18 +243,18 @@ async def answer_field(
     if edits.errors:
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return
-    await apply_fields(conn, msg, invoice_id, edits.fields)
+    await apply_fields(conn, msg, invoice_id, edits)
 
 
 async def apply_fields(
     conn: AsyncConnection[Any],
     msg: InboundMessage,
     invoice_id: int,
-    fields: Mapping[str, str],
+    edits: Edits,
     *,
     timezone: str | None = None,
 ) -> int:
-    """Store already validated ``fields`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
+    """Store the validated fields of ``edits`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
 
     The state rules are those of :func:`apply_edits`. Outside ``EXTRACT_FAILED``, fields that
     all equal the stored reading's values are only confirmed: they are saved with source
@@ -262,9 +266,10 @@ async def apply_fields(
     if editable is None:
         return invoice_id
     state, parked_rule = editable
+    fields = edits.fields
     key = await awaiting_key(conn, invoice_id)
     if key is not None:
-        await _edit_key(conn, msg, _KeyEdit(invoice_id, state, key, timezone), fields)
+        await _edit_key(conn, msg, _KeyEdit(invoice_id, state, key, timezone), edits)
         return invoice_id
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
@@ -296,23 +301,22 @@ async def apply_fields(
     return invoice_id
 
 
-async def _edit_key(
-    conn: AsyncConnection[Any], msg: InboundMessage, target: _KeyEdit, fields: Mapping[str, str]
-) -> None:
+async def _edit_key(conn: AsyncConnection[Any], msg: InboundMessage, target: _KeyEdit, edits: Edits) -> None:
     """Correct the key of an invoice that waits for the sender, or answer ``EDIT_LATE`` (R-S12).
 
     Only the four key fields can change, and only in ``MANUAL_REQUIRED``. ``timezone`` dates the
     duplicate answer; only a typed edit carries it, the one way to edit an invoice with no summary.
     A credit or debit note keeps its tipo when the serie changes, since the tipo a serie implies is
-    an invoice's or a boleta's and would buy another document.
+    an invoice's or a boleta's and would buy another document. A typed tipo wins (R-S9).
     """
+    fields = edits.fields
     other = set(fields) - set(NATURAL_KEY_FIELDS)
     if target.timezone is None or target.state != MANUAL_REQUIRED or other:
         text = EDIT_LATE.format(id=target.invoice_id, state_desc=state_desc(target.state))
         await _reply(conn, msg, target.invoice_id, text)
         return
     old = target.key
-    keeps_tipo = old.tipo in NOTE_TIPOS and "serie" in fields
+    keeps_tipo = old.tipo in NOTE_TIPOS and edits.tipo_inferred
     key = KeyText(
         ruc=fields.get("ruc_emisor", old.ruc),
         tipo=old.tipo if keeps_tipo else fields.get("tipo", old.tipo),
@@ -450,14 +454,16 @@ def _apply(
         fields[name] = normalized
 
 
-def _infer_tipo(fields: dict[str, str]) -> None:
-    """Add ``tipo`` from the serie's first letter when the sender did not give one (D97)."""
+def _infer_tipo(fields: dict[str, str]) -> bool:
+    """Add ``tipo`` from the serie's first letter when the sender gave none (D97); report if added."""
     serie = fields.get("serie")
     if serie is None or "tipo" in fields:
-        return
+        return False
     tipo = TIPO_BY_SERIE_PREFIX.get(serie[0])
-    if tipo is not None:
-        fields["tipo"] = tipo
+    if tipo is None:
+        return False
+    fields["tipo"] = tipo
+    return True
 
 
 def _canonical_key(key: str) -> str | None:
