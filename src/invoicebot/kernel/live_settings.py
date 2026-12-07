@@ -59,7 +59,17 @@ class TimeKind:
     """A time of day, stored as ``"HH:MM"``."""
 
 
-type SettingKind = FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind
+@dataclass(frozen=True)
+class ChoiceKind:
+    """One of a few values, an account among them (E-D206).
+
+    ``options`` returns ``(value, title)`` pairs; it gets the texts in use, for titles that are texts.
+    """
+
+    options: Callable[[Mapping[str, str]], Sequence[tuple[str, str]]]
+
+
+type SettingKind = FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind
 
 
 @dataclass(frozen=True)

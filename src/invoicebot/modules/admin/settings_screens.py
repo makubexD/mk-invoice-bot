@@ -15,6 +15,7 @@ from invoicebot.kernel.live_settings import (
     PURCHASES,
     SALES,
     SCHEDULES,
+    ChoiceKind,
     FolderKind,
     LiveSection,
     NumberKind,
@@ -51,42 +52,48 @@ _GROUP_LABELS = {
 _FOLDER_END_CHARS = 6
 
 
-def _folder(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # one signature per kind
+def _folder(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     return ctx.texts["AD-508"].format(end=str(value)[-_FOLDER_END_CHARS:]), folder_url(str(value))
 
 
-def _sheet(ctx: ModuleContext, value: Any) -> tuple[str, str]:
+def _sheet(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     tab = ctx.texts["AD-507"].format(tab=value["tab"])
     return tab, f"{tab}\n{spreadsheet_url(value['spreadsheet_id'])}"
 
 
-def _plain(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+def _plain(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     return str(value), str(value)
 
 
-def _percent(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+def _percent(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     return f"{value}%", f"{value}%"
 
 
-def _time(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+def _time(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     hour_and_minute = str(value)[:5]  # a model's time is dumped with its seconds
     return hour_and_minute, hour_and_minute
 
 
+def _choice(ctx: ModuleContext, kind: ChoiceKind, value: Any) -> tuple[str, str]:
+    title = ctx.texts["AD-509"] if value is None else dict(kind.options(ctx.texts)).get(value, str(value))
+    return title, title
+
+
 #: Each kind's value as ``(on a row, on a card)``.
-_SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any], tuple[str, str]]] = {
+_SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any, Any], tuple[str, str]]] = {
     FolderKind: _folder,
     SheetKind: _sheet,
     NumberKind: _plain,
     PercentKind: _percent,
     TextKind: _plain,
     TimeKind: _time,
+    ChoiceKind: _choice,
 }
 
 
 def shown(ctx: ModuleContext, setting: Setting, value: object) -> str:
     """``value`` of ``setting`` in full, as a card or a confirmation shows it."""
-    return _SHOWN[type(setting.kind)](ctx, value)[1]
+    return _SHOWN[type(setting.kind)](ctx, setting.kind, value)[1]
 
 
 def back(ctx: ModuleContext, to: str = HOME) -> Button:
@@ -124,7 +131,7 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
     for setting in ctx.settings.items():
         if setting.group != group or (section := ctx.settings.section(setting.key)) is None:
             continue
-        short = _SHOWN[type(setting.kind)](ctx, section.value(setting.key))[0]
+        short = _SHOWN[type(setting.kind)](ctx, setting.kind, section.value(setting.key))[0]
         rows.append(
             Button(
                 id=f"{CARD}{setting.key}",

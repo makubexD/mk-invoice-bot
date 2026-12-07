@@ -12,6 +12,7 @@ from typing import Any
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
 from invoicebot.kernel.live_settings import (
+    ChoiceKind,
     FolderKind,
     LiveSection,
     NumberKind,
@@ -37,13 +38,13 @@ from invoicebot.modules.admin import texts_es as texts
 
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
-_TAB_STEP = "set_tab"
+_PICK_STEP = "set_pick"
 _CONFIRM_STEP = "set_confirm"
 _RESTORE_STEP = "set_restore"
 #: The steps where typed text is the answer, even "gastos" (R-A23).
-TEXT_STEPS = frozenset({_ASK_STEP, _TAB_STEP})
+TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP})
 
-_TAB_PAGE_ROWS = 8
+_PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
@@ -60,11 +61,14 @@ _ASK: dict[type[SettingKind], str] = {
     PercentKind: "AD-080",
     TextKind: "AD-081",
     TimeKind: "AD-082",
+    ChoiceKind: "AD-083",
 }
 _NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
 #: What a saved and a restored value say; a time may already have passed today (E-D208).
 _APPLIES: dict[type[SettingKind], tuple[str, str]] = {TimeKind: ("AD-084", "AD-085")}
 _APPLIES_NOW = ("AD-077", "AD-079")
+#: What :func:`_tried` returns for a refused value; None is a value a choice may hold.
+_REFUSED = object()
 
 
 def _cancel(ctx: ModuleContext, key: str) -> Button:
@@ -82,6 +86,11 @@ def _waiting(ctx: ModuleContext, step: str, key: str) -> dict[str, Any] | None:
 async def _ask(ctx: ModuleContext, key: str) -> None:
     """Ask for the new value, as the setting's kind takes it (AD-067 to AD-069)."""
     _section, setting = _of(ctx, key)
+    if isinstance(setting.kind, ChoiceKind):
+        options = setting.kind.options(ctx.texts)
+        values, titles = [value for value, _ in options], [title for _, title in options]
+        await _show_options(ctx, {"key": key, "values": values, "titles": titles, "page": 0})
+        return
     await ctx.set_focus(_ASK_STEP, {"key": key})
     await ctx.reply(_ASK[type(setting.kind)], buttons=(_cancel(ctx, key),), max=_TEXT_MAX_CHARS)
 
@@ -102,12 +111,12 @@ def _kind_of[K: SettingKind](task: TaskContext, key: str, wanted: type[K]) -> K:
 
 
 async def _tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
-    """The value of ``key`` with ``value`` saved (None: the original), or None when refused (R-A17)."""
+    """The value of ``key`` with ``value`` saved (None: the original), or _REFUSED (R-A17)."""
     section, _setting = _of(ctx, key)
     try:
         settings = section.candidate(await stored_settings(ctx.conn), key, value)
     except ValueError:
-        return None
+        return _REFUSED
     return section.value(key, settings)
 
 
@@ -120,7 +129,7 @@ async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]
 
 async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | None = None) -> None:
     """Preview a value the model accepts (AD-076); a refused one keeps the step."""
-    if (tried := await _tried(ctx, key, value)) is None:
+    if (tried := await _tried(ctx, key, value)) is _REFUSED:
         await _say_refused(ctx, key, (_cancel(ctx, key),))
         return
     _section, setting = _of(ctx, key)
@@ -244,35 +253,45 @@ async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
-        await _show_tabs(ctx, {"key": key, "id": new, "tabs": tabs, "page": 0})
+        await _show_options(ctx, {"key": key, "id": new, "titles": tabs, "page": 0})
 
     return answer
 
 
-async def _show_tabs(ctx: ModuleContext, state: dict[str, Any]) -> None:
-    """List one page of the file's tabs (AD-074); typing a name picks it too."""
-    key, tabs, page = str(state["key"]), list(state["tabs"]), int(state["page"])
-    if page * _TAB_PAGE_ROWS >= len(tabs):
+async def _show_options(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """List one page of a choice's options or a file's tabs; typing one's name picks it too."""
+    key, titles, page = str(state["key"]), list(state["titles"]), int(state["page"])
+    if page * _PICK_PAGE_ROWS >= len(titles):
         page = 0
-    await ctx.set_focus(_TAB_STEP, {**state, "page": page})
-    start = page * _TAB_PAGE_ROWS
+    await ctx.set_focus(_PICK_STEP, {**state, "page": page})
+    start = page * _PICK_PAGE_ROWS
     rows = [
-        Button(id=f"{PREFIX}tab_{index}", title=tabs[index])
-        for index in range(start, min(start + _TAB_PAGE_ROWS, len(tabs)))
+        Button(id=f"{PREFIX}pick_{index}", title=titles[index])
+        for index in range(start, min(start + _PICK_PAGE_ROWS, len(titles)))
     ]
-    if len(tabs) > _TAB_PAGE_ROWS:
+    if len(titles) > _PICK_PAGE_ROWS:
         rows.append(Button(id=f"{PREFIX}more", title=ctx.texts[texts.MORE]))
-    await ctx.reply("AD-074", buttons=(*rows, _cancel(ctx, key)))
+    text_id = "AD-083" if "values" in state else "AD-074"
+    await ctx.reply(text_id, buttons=(*rows, _cancel(ctx, key)))
 
 
-async def _take_tab(ctx: ModuleContext, state: dict[str, Any], name: str) -> None:
-    """Confirm the tab called ``name``, whatever its case, or say the file has none (AD-075)."""
+async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int) -> None:
+    """Preview the option or the tab at ``index``."""
     key = str(state["key"])
-    tab = next((title for title in state["tabs"] if title.casefold() == name.casefold()), None)
-    if tab is None:
-        await ctx.reply("AD-075", buttons=(_cancel(ctx, key),), tab=name[:40])
+    if "values" in state:
+        await _confirm(ctx, key, state["values"][index])
         return
-    await _confirm(ctx, key, {"spreadsheet_id": state["id"], "tab": tab})
+    await _confirm(ctx, key, {"spreadsheet_id": state["id"], "tab": state["titles"][index]})
+
+
+async def _take_title(ctx: ModuleContext, state: dict[str, Any], name: str) -> None:
+    """Take a typed option or tab name, ignoring case."""
+    titles = [str(title).casefold() for title in state["titles"]]
+    if name.casefold() in titles:
+        await _take_option(ctx, state, titles.index(name.casefold()))
+        return
+    text_id = "AD-083" if "values" in state else "AD-075"
+    await ctx.reply(text_id, buttons=(_cancel(ctx, str(state["key"])),), tab=name[:40])
 
 
 async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
@@ -282,8 +301,8 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
     if focus is None or (pair := screens.found(ctx, key)) is None:
         await screens.home(ctx)
         return
-    if focus.step == _TAB_STEP:
-        await _take_tab(ctx, focus.state, text.strip())
+    if focus.step == _PICK_STEP:
+        await _take_title(ctx, focus.state, text.strip())
         return
     await _TAKE[type(pair[1].kind)](ctx, key, text.strip(), msg)
 
@@ -295,7 +314,7 @@ async def _save(ctx: ModuleContext, key: str) -> None:
         return
     await lock_settings(ctx.conn)
     value = state["value"]
-    if (after := await _tried(ctx, key, value)) is None:
+    if (after := await _tried(ctx, key, value)) is _REFUSED:
         await _say_refused(ctx, key, (_cancel(ctx, key),))
         return
     _section, setting = _of(ctx, key)
@@ -323,7 +342,7 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
         await screens.card(ctx, key)
         return
     await lock_settings(ctx.conn)
-    if (after := await _tried(ctx, key, None)) is None:
+    if (after := await _tried(ctx, key, None)) is _REFUSED:
         await _say_refused(ctx, key, (screens.back(ctx),))
         return
     _section, setting = _of(ctx, key)
@@ -360,12 +379,12 @@ async def press(ctx: ModuleContext, button: str) -> None:
         await action(ctx, subject)
         return
     focus = ctx.focus
-    if focus is not None and focus.step == _TAB_STEP and screens.found(ctx, str(focus.state["key"])):
+    if focus is not None and focus.step == _PICK_STEP and screens.found(ctx, str(focus.state["key"])):
         state = focus.state
         if verb == "more":
-            await _show_tabs(ctx, {**state, "page": state["page"] + 1})
+            await _show_options(ctx, {**state, "page": state["page"] + 1})
             return
-        if verb == "tab" and subject.isdigit() and int(subject) < len(state["tabs"]):
-            await _take_tab(ctx, state, state["tabs"][int(subject)])
+        if verb == "pick" and subject.isdigit() and int(subject) < len(state["titles"]):
+            await _take_option(ctx, state, int(subject))
             return
     await screens.show(ctx, button)

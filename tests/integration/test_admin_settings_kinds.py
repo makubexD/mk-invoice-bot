@@ -1,7 +1,7 @@
 """Admin → Ajustes: the percent, text, time and choice kinds (admin spec R-A17 to R-A19)."""
 
-from collections.abc import AsyncIterator
-from datetime import time
+from collections.abc import AsyncIterator, Mapping, Sequence
+from datetime import UTC, datetime, time
 from decimal import Decimal
 from pathlib import Path
 
@@ -20,6 +20,7 @@ from invoicebot.kernel.live_settings import (
     PURCHASES,
     SALES,
     SCHEDULES,
+    ChoiceKind,
     LiveSection,
     PercentKind,
     Setting,
@@ -27,6 +28,7 @@ from invoicebot.kernel.live_settings import (
     TimeKind,
 )
 from invoicebot.kernel.registry import Module
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps
@@ -55,6 +57,15 @@ class TradeSettings(BaseModel):
     prefix: str = "COT"
     summary_at: time = time(8, 0)
     cash_code: str = "Efectivo"
+    account: str | None = None
+
+
+#: Ten made-up accounts, so the list needs a second page.
+ACCOUNTS = tuple((f"ACC{n}", f"Cuenta {n}") for n in range(1, 11))
+
+
+def _accounts(_texts: Mapping[str, str]) -> Sequence[tuple[str, str]]:
+    return ACCOUNTS
 
 
 def _items() -> tuple[Setting, ...]:
@@ -63,6 +74,7 @@ def _items() -> tuple[Setting, ...]:
         Setting("shop.prefix", PURCHASES, "SH-2", TextKind()),
         Setting("shop.summary_at", SCHEDULES, "SH-3", TimeKind()),
         Setting("shop.cash_code", EXPENSES, "SH-4", TextKind()),
+        Setting("shop.account", SALES, "SH-5", ChoiceKind(_accounts)),
     )
 
 
@@ -172,3 +184,70 @@ async def test_ajustes_lists_the_groups_that_hold_a_setting_in_order(owner: Owne
     assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "Volver"]
     [sales] = await owner.press(home, "Ventas")
     assert [b.description for b in sales.buttons][:1] == ["10%"]
+
+
+async def test_a_choice_is_picked_by_button_saved_and_audited(owner: Owner) -> None:
+    """R-A17, R-A18, E-D206: the options come from the module; no value shows "ninguno"."""
+    [card] = await owner.say(button_id="ad_s_card_shop.account")
+    assert card.text.endswith("ninguno")
+    [options] = await owner.press(card, "Cambiar")
+    assert options.rule_id == "AD-083"
+    assert titles(options)[-3:] == ["Cuenta 8", "Más", "Cancelar"]
+
+    [second] = await owner.press(options, "Más")
+    assert titles(second) == ["Cuenta 9", "Cuenta 10", "Más", "Cancelar"]
+    [preview] = await owner.press(second, "Cuenta 10")
+    assert preview.text.endswith("Cuenta 10")
+    [done] = await owner.press(preview, "Guardar")
+
+    assert done.rule_id == "AD-077"
+    assert await owner.rows() == {"shop.account": "ACC10"}
+    assert await owner.audits() == [("setting_changed", "shop.account", {"before": None, "after": "ACC10"})]
+
+
+async def test_a_choice_is_picked_by_its_typed_name(owner: Owner) -> None:
+    """R-A17: a typed title picks the option; an unknown one keeps the step."""
+    await owner.change("shop.account")
+    [unknown] = await owner.say("Cuenta 99")
+    assert unknown.rule_id == "AD-083"
+
+    [preview] = await owner.say("cuenta 3")
+    await owner.press(preview, "Guardar")
+
+    assert await owner.rows() == {"shop.account": "ACC3"}
+
+
+async def test_a_choice_with_no_original_value_can_be_restored(owner: Owner) -> None:
+    """R-A16: restoring to no value is not a refusal."""
+    await owner.change("shop.account")
+    [preview] = await owner.say("Cuenta 3")
+    await owner.press(preview, "Guardar")
+    [card] = await owner.say(button_id="ad_s_card_shop.account")
+    [question] = await owner.press(card, "Original")
+
+    [restored] = await owner.press(question, "Sí, volver")
+
+    assert restored.rule_id == "AD-079"
+    assert await owner.rows() == {}
+
+
+async def test_an_old_option_button_after_cancel_changes_nothing(owner: Owner) -> None:
+    """R-A18: a list left behind only shows a screen."""
+    options = await owner.change("shop.account")
+    await owner.press(options, "Cancelar")
+
+    await owner.press(options, "Cuenta 1")
+
+    assert await owner.rows() == {}
+
+
+async def test_a_value_no_longer_offered_shows_as_itself(owner: Owner) -> None:
+    """R-A19: an account taken out of the list is still named on the card."""
+    async with owner.chat.pool.connection() as conn:
+        await save_setting(conn, StoredSetting("shop.account", "OLD", "ana", datetime.now(UTC)))
+    assert owner.shop.section is not None
+    owner.shop.section.load([StoredSetting("shop.account", "OLD", "ana", datetime.now(UTC))])
+
+    [card] = await owner.say(button_id="ad_s_card_shop.account")
+
+    assert card.text.endswith("OLD")
