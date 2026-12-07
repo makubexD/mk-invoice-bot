@@ -124,3 +124,9 @@ def test_a_mail_body_and_a_signature_take_line_breaks(kind: TextKind) -> None:
     """R-A6: only these two kinds, and a message, run over several lines."""
     assert check_edit("a", "a\nb", kind) is None
     assert check_edit("a", "a\nb", SHEET_ROW) == Problem(ProblemKind.LINES)
+
+
+def test_text_kinds_with_equal_limits_stay_different() -> None:
+    """R-A6: a list title is not a label, so it never clashes with one."""
+    assert LIST_TITLE != LABEL
+    assert ROW_DESCRIPTION != MENU_DESCRIPTION

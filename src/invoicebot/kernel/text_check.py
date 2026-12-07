@@ -6,14 +6,13 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 
-from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX
-from invoicebot.channels.whatsapp.payloads import BUTTONS_LABEL_MAX_CHARS
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, BUTTONS_LABEL_MAX_CHARS
 
 #: The only way a text may use braces: ``{name}``.
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_]\w*)\}")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class TextKind:
     """The limits of one kind of text."""
 
@@ -21,7 +20,7 @@ class TextKind:
     one_line: bool
 
 
-# One object per kind: kinds with equal limits are still told apart with ``is``.
+# One object per kind, equal only to itself: two kinds may share their limits.
 MESSAGE = TextKind(600, False)
 LABEL = TextKind(BUTTONS_LABEL_MAX_CHARS, True)
 LIST_TITLE = TextKind(BUTTONS_LABEL_MAX_CHARS, True)

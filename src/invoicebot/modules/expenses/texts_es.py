@@ -229,9 +229,6 @@ PIECES = {
     "field_payee": "GA-521",
     # What the Menú says beside the command.
     "menu_title": "GA-501",
-    # The headings are the area's name, which is not a text (E-D201): words here, not ids.
-    "heading": AREA_TITLES["gastos"],
-    "heading_expense": f"{AREA_TITLES['gastos']} · {{number}}",
     "record": "GA-522",
     "no_payments": "GA-523",
     "payments_state": "GA-524",

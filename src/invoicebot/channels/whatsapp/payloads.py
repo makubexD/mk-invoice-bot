@@ -10,16 +10,16 @@ from __future__ import annotations
 from collections.abc import Sequence
 from typing import Any
 
+from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS as BUTTONS_LABEL_MAX_CHARS
+from invoicebot.channels.base import INTERACTIVE_BODY_MAX_CHARS as INTERACTIVE_BODY_MAX_CHARS
+from invoicebot.channels.base import TEXT_MAX_CHARS as TEXT_MAX_CHARS
 from invoicebot.channels.base import Button
 from invoicebot.channels.buttons import ACTION_MAX_CHARS as ACTION_MAX_CHARS
 from invoicebot.channels.buttons import button_id as button_id
 from invoicebot.channels.buttons import parse_button_id as parse_button_id
 
 PRODUCT = "whatsapp"
-TEXT_MAX_CHARS = 4096
-INTERACTIVE_BODY_MAX_CHARS = 1024
 BUTTONS_MAX_COUNT = 3
-BUTTONS_LABEL_MAX_CHARS = 20
 BUTTON_ID_MAX_CHARS = 256
 LIST_ROWS_MAX_COUNT = 10
 LIST_ROW_TITLE_MAX_CHARS = 24

@@ -103,19 +103,24 @@ class TelegramMenuRefresher:
     async def __call__(self, profile_ids: Iterable[str]) -> None:
         """Publish each Menú (``EVERYONE`` is every person), skipping those with no Telegram id."""
         profile_ids = list(profile_ids)
+        everyone = EVERYONE in profile_ids
         chat_ids = self._db_senders.telegram_ids
-        if EVERYONE in profile_ids:
+        if everyone:
             profile_ids = list(dict.fromkeys([*self._telegram_ids, *chat_ids]))
         targets = [(p, chat_ids[p] if p in chat_ids else self._telegram_ids.get(p)) for p in profile_ids]
         async with self._pool.connection() as conn, conn.transaction():
             await conn.execute("SET TRANSACTION READ ONLY")
             now = await db_now(conn)
             menus = [
-                (chat_id, await self._entries(conn, profile_id, now))
+                (profile_id, chat_id, await self._entries(conn, profile_id, now))
                 for profile_id, chat_id in targets
                 if chat_id is not None
             ]
-        for chat_id, entries in menus:
+        if everyone:
+            # A config person with nothing of their own stays on the default Menú, as at startup (D187):
+            # a chat Menú would stop following it.
+            menus = [m for m in menus if m[2] != self._ports.base_entries(m[0])]
+        for _, chat_id, entries in menus:
             try:
                 await self._ports.publish(chat_id, entries)
             except Exception as err:  # top-level boundary: one failed chat must not stop the others

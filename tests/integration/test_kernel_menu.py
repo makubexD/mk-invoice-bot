@@ -205,11 +205,15 @@ async def test_a_stored_description_is_what_the_menu_says() -> None:
 async def test_refresher_with_everyone_publishes_each_telegram_person(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-A3: a changed description reaches every Menú."""
+    """R-A3: a changed description reaches every Menú that has one of its own (D187)."""
     async with db_pool.connection() as conn:
-        await sync_config_people(conn, {"o": "Olga", "s": "Sam"}, NOW)
+        await sync_config_people(conn, {"o": "Olga", "s": "Sam", "t": "Tito"}, NOW)
+        await grant(conn, "s", "ventas", "o", NOW)
+        person = await add_db_person(conn, "Pia", telegram_user_id=55, now=NOW)
+    senders = DbSenders()
+    senders.add(person)
     published: Published = []
 
-    await _refresher(db_pool, {"o": 76, "s": 77}, DbSenders(), published)([EVERYONE])
+    await _refresher(db_pool, {"o": 76, "s": 77, "t": 78}, senders, published)([EVERYONE])
 
-    assert sorted(chat_id for chat_id, _ in published) == [76, 77]
+    assert sorted(chat_id for chat_id, _ in published) == [55, 76, 77]

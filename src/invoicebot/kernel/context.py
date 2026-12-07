@@ -9,11 +9,14 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
-from invoicebot.channels.whatsapp.payloads import (
+from invoicebot.channels.base import (
     BUTTONS_LABEL_MAX_CHARS,
     INTERACTIVE_BODY_MAX_CHARS,
     TEXT_MAX_CHARS,
+    Button,
+    ChannelName,
+    InboundMessage,
+    SenderRole,
 )
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
