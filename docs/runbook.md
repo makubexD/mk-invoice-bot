@@ -801,19 +801,20 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   (`bank password secret missing`), and that account's locked PDFs answer BA-005.
 - **Accepted limits** (E-D126). Each one needs `admin`, so give it only to a person who may know the statement
   passwords and file statements.
-  - Every configured password is tried on every PDF sent to this step, so a person can learn whether a guess is one of
-    them. Each guess is a message they have to build and send, one is read at a time, and no answer says which password
-    worked, so searching for a password this way is not practical.
-  - The unlock helper's sandbox is the image's: live runs the image, which turns it on and does not start without it.
-    Never turn `bank` on in a run with `HELPER_SANDBOX` off. Under it `/tmp` and the app's home stay writable; the
-    helper cannot write a byte to a file, though a helper taken over by a bad PDF could delete or empty temporary files.
-    It has no network and does not see the data, config or secrets folders.
+  - Every configured password is tried on every PDF sent to this step, so a person can learn, one message per guess,
+    whether a guess is one of them. No answer says which password worked. A script could try many, so what limits this
+    is who holds `admin`.
+  - The unlock helper's sandbox is the image's: live runs the image, which turns it on. Without `HELPER_SANDBOX` the app
+    does not start `bank`, and logs why (E-D127). Under it `/tmp` and the app's home stay writable: the helper cannot
+    grow a file, but one taken over by a bad PDF could delete, empty or change temporary files. It has no network and
+    does not see the data, config or secrets folders.
   - The copy without security of some PDFs keeps a leftover `/Encrypt` entry. It does nothing: other readers open the
     copy as a PDF that is not encrypted.
   - A PDF with no password is accepted for an account that has one, because that is the way out of BA-005. So a
     hand-made statement can be filed; the audit records who filed it and whether it was locked.
-  - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included. The bot only reads its
-    text. Cleaning it would change the bank's document and could not be relied on to remove every script.
+  - A statement is filed with whatever its PDF holds, scripts and attachments included: one that was never encrypted
+    exactly as sent, a locked one as a copy that only drops the security. The bot only reads its text. Cleaning it would
+    change the bank's document and could not be relied on to remove every script.
   - When the month's file is already in Drive, only the row is added, with the totals of the PDF just sent, which had to
     read as that account and month. Two copies of one statement differ byte for byte once their password is removed, so
     the bot cannot compare them. If the monthly check disagrees with the book, open the file in Drive.

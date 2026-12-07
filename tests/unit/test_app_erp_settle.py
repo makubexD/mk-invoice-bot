@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import re
+from collections.abc import Coroutine
 from pathlib import Path
 from typing import Any, cast
 
@@ -12,6 +13,7 @@ import pytest
 
 from invoicebot import app as app_module
 from invoicebot.modules.bank import intake
+from invoicebot.sunat.credits import RecordingPort
 
 _COMPOSE = Path(__file__).parents[2] / "deploy" / "compose.live.yml"
 
@@ -57,34 +59,33 @@ async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture
     assert [r.message for r in caplog.records] == ["ERP after-commit jobs abandoned at shutdown"]
 
 
-class _Port:
-    """A recording port with one record still being written, as ``settle`` sees it."""
-
-    def __init__(self, record: asyncio.Task[Any]) -> None:
-        self._record = record
-
-    async def settle(self) -> None:
-        await asyncio.gather(self._record)
+def _port_writing(record: Coroutine[Any, Any, Any]) -> tuple[RecordingPort, asyncio.Task[Any]]:
+    """The real port with one record still being written; neither its inner port nor its pool is used."""
+    port = RecordingPort(cast(Any, None), cast(Any, None))
+    port._spawn(record)
+    [task] = port._pending
+    return port, task
 
 
 async def test_shutdown_waits_for_a_sunat_record(caplog: pytest.LogCaptureFixture) -> None:
     """R-S7, E-D124: a record that ends is written before the pool closes."""
-    record = asyncio.create_task(asyncio.sleep(0.01))
+    port, record = _port_writing(asyncio.sleep(0.01))
 
     with caplog.at_level(logging.ERROR):
-        async with app_module._settled(cast(Any, _Port(record))):
+        async with app_module._settled(port):
             pass
 
     assert record.done()
+    assert not record.cancelled()
     assert caplog.records == []
 
 
 async def test_shutdown_gives_up_on_a_stuck_sunat_record(caplog: pytest.LogCaptureFixture) -> None:
     """E-D124: a record that never ends is cancelled and logged once."""
-    record = asyncio.create_task(asyncio.Event().wait())
+    port, record = _port_writing(asyncio.Event().wait())
 
     with caplog.at_level(logging.ERROR):
-        async with app_module._settled(cast(Any, _Port(record)), timeout_s=0.01):
+        async with app_module._settled(port, timeout_s=0.01):
             pass
 
     assert record.cancelled()
