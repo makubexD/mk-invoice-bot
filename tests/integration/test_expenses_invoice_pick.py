@@ -131,6 +131,31 @@ async def test_a_pick_without_a_total_asks_it_first(db_pool: Pool, tmp_path: Pat
     assert (filed.invoice_total, filed.invoice_currency) == (Decimal("1200"), "PEN")
 
 
+@pytest.mark.parametrize(
+    ("offered", "later"),
+    [("1200.00", "1000.00"), (None, "1000.00")],
+    ids=["total-changed", "total-appeared"],
+)
+async def test_a_number_that_changed_since_it_was_offered_is_asked_again(
+    db_pool: Pool, tmp_path: Path, offered: str | None, later: str
+) -> None:
+    """E-D093: a later mail under the same number is shown before it can be filed."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    asked.mail.deliver(total=offered)
+    await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
+    asked.mail.messages.clear()
+    asked.mail.deliver(total=later)
+
+    first = list(await asked.chat.press(asked.button()))
+    waiting = await asked.get()
+    second = list(await asked.chat.press(asked.button()))
+
+    assert _rules(first) == ["GA-020"]
+    assert waiting.invoice_state == "missing"
+    assert _rules(second) == ["GA-019"]
+    assert (await asked.get()).invoice_total == Decimal(later)
+
+
 async def test_a_person_without_the_right_is_refused(db_pool: Pool, tmp_path: Path) -> None:
     """R-G23: answered as the other screens answer, and nothing is filed."""
     asked = await _asked(db_pool, tmp_path, "telegram", sender=DB_CHATTER)

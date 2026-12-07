@@ -61,4 +61,5 @@ def test_the_live_container_outlasts_the_wait() -> None:
     found = re.search(r"^\s*stop_grace_period: (\d+)s$", _COMPOSE.read_text(encoding="utf-8"), re.M)
 
     assert found is not None
-    assert int(found[1]) > app_module.ERP_SETTLE_S
+    # The reset's drain runs first, then the ERP's wait; neither shares the other's time.
+    assert int(found[1]) > app_module.RESET_DRAIN_S + app_module.ERP_SETTLE_S

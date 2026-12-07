@@ -6,8 +6,8 @@ services:
   app:
     # podman-restart.service starts only `always` containers after a reboot.
     restart: always
-    # Longer than the wait for the ERP's after-commit jobs (ERP_SETTLE_S, E-D121).
-    stop_grace_period: 60s
+    # Longer than a shutdown's waits together: RESET_DRAIN_S, then ERP_SETTLE_S (E-D121).
+    stop_grace_period: 90s
     environment:
       DATABASE_URL: postgresql://invoicebot@postgres:5432/invoicebot?passfile=/run/invoicebot/pgpass
     volumes:

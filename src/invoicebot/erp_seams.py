@@ -144,14 +144,19 @@ def with_bank(
     """
     try:
         erp = load_erp_config(inputs.config_dir)
+        if "bank" not in erp.enabled:
+            return deps
         account = drive_account(erp)
         if account is None:
+            logger.error("bank needs modules.expenses.account: its module cannot start")
             return deps
-        BankSettings.from_erp(erp)
-    except (ValueError, yaml.YAMLError, OSError):
+        section = BankSettings.from_erp(erp).model_dump()
+    except (ValueError, yaml.YAMLError, OSError) as error:
+        # The type only: a validation message can echo the values of the file.
+        logger.error("bank's config is invalid: its module cannot start (%s)", type(error).__name__)
         return deps
     if inputs.cfg.google is None:
         logger.error("bank needs the google config: its module cannot start")
         return deps
     folders = deps.folders or GoogleFolders(inputs.http, inputs.tokens(account), account=account)
-    return replace(deps, folders=folders, pdf_unlocker=unlocker(erp.modules["bank"]))
+    return replace(deps, folders=folders, pdf_unlocker=unlocker(section))

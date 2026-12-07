@@ -7,6 +7,7 @@ locked, because a person may have acted meanwhile.
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass, replace
@@ -48,6 +49,7 @@ _DAYS_BEFORE = 15
 _PAGE = 8
 _ACTOR = "bot"
 _ASKED = "invoice_asked"
+_OFFERED = "invoice_offered"
 _DECLINED = "invoice_declined"
 #: The filing is the owner's, with the owner's right to change any expense.
 _OWNER_AREAS = frozenset({"admin"})
@@ -158,6 +160,12 @@ def pick(
         if expense is None:
             return
         candidate = next((c for c in found if c.doc == doc), None)
+        if candidate is not None and await _changed(task, expense, candidate):
+            # Show what the number holds now; that question's rows can then be picked.
+            offset = found.index(candidate) // _PAGE * _PAGE
+            async with task.transaction() as conn:
+                await _send_question(task, conn, person, expense, found, offset)
+            return
         if candidate is not None and candidate.total is None and typed is not None:
             candidate = replace(candidate, total=typed[0], currency=typed[1])
         if candidate is None or candidate.total is None:
@@ -172,6 +180,28 @@ def pick(
             await _say_not_filed(task, person, doc)
 
     return job
+
+
+async def _fingerprint(candidate: Candidate) -> dict[str, str | None]:
+    """Return what a person is shown of ``candidate`` and the file behind it."""
+    try:
+        digest = hashlib.sha256(await _data(candidate)).hexdigest()
+    except OSError:
+        digest = None
+    total = None if candidate.total is None else str(candidate.total)
+    return {"sha256": digest, "total": total, "currency": candidate.currency}
+
+
+async def _changed(task: TaskContext, expense: _Waiting, candidate: Candidate) -> bool:
+    """Whether the number no longer holds what the latest question offered under it (E-D093)."""
+    async with task.transaction() as conn:
+        cur = await conn.execute(
+            "SELECT detail - 'doc' FROM k_audit WHERE module = 'expenses' AND action = %s "
+            "AND subject = %s AND detail->>'doc' = %s ORDER BY id DESC LIMIT 1",
+            (_OFFERED, f"expense:{expense.number}", candidate.doc),
+        )
+        offered = await cur.fetchone()
+    return offered is not None and offered[0] != await _fingerprint(candidate)
 
 
 async def _say_not_filed(task: TaskContext, person: str, doc: str) -> None:
@@ -364,6 +394,9 @@ async def _send_question(
     found: Sequence[Candidate],
     offset: int = 0,
 ) -> None:
+    for candidate in found[offset : offset + _PAGE]:
+        detail = {"doc": candidate.doc, **await _fingerprint(candidate)}
+        await audit_change(conn, task.now(), _ACTOR, _OFFERED, expense.number, detail)
     paid = await changes.paid(conn, expense.expense_id)
     await task.notify(
         conn,

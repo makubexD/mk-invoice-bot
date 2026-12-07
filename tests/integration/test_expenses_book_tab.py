@@ -115,3 +115,29 @@ async def test_a_new_payment_goes_to_the_new_tab(db_pool: Pool) -> None:
 
     assert [write[:2] for write in sheet.writes] == [("s", "2027")]
     assert [r.tab for r in await _rows(db_pool)] == ["2027"]
+
+
+async def test_a_row_recorded_without_a_tab_takes_the_configured_one(db_pool: Pool) -> None:
+    """E-D092: rows from before the tab was kept belong to the configured book."""
+    sheet = FakeSheet()
+    await _held(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET spreadsheet_id = NULL, tab = NULL")
+
+    result = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
+
+    assert (result.added, result.gone) == (0, [])
+    assert [(r.state, r.tab) for r in await _rows(db_pool)] == [("present", "2026"), ("present", "2026")]
+
+
+async def test_a_tab_written_in_another_case_is_the_same_tab(db_pool: Pool) -> None:
+    """E-D092, R-G17: Sheets tab names ignore case, so a deletion is still seen."""
+    sheet = FakeSheet()
+    await _held(db_pool, sheet)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET tab = 'gastos'")
+
+    renamed = BOOK.model_copy(update={"tab": "Gastos"})
+    result = await book_owner.sync_owner_rows(db_pool.connection, sheet, renamed, NOW)
+
+    assert "ITF" in [r.concept for r in result.gone]

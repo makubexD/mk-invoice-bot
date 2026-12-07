@@ -60,12 +60,14 @@ async def http() -> AsyncIterator[httpx.AsyncClient]:
         yield client
 
 
-def _write_erp(config_dir: Path, *enabled: str, account: str | None = "owner") -> None:
+def _write_erp(
+    config_dir: Path, *enabled: str, account: str | None = "owner", bank: Mapping[str, Any] = _BANK
+) -> None:
     expenses = {**SETTINGS, "mailbox_account": "invoices_a"}
     expenses.pop("account", None)
     if account is not None:
         expenses["account"] = account
-    document = {"enabled": list(enabled), "modules": {"bank": _BANK, "expenses": expenses}}
+    document = {"enabled": list(enabled), "modules": {"bank": bank, "expenses": expenses}}
     (config_dir / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")  # JSON is YAML
 
 
@@ -97,7 +99,8 @@ async def test_bank_alone_gets_drive_and_the_unlocker(
 
     assert isinstance(deps.folders, GoogleFolders)
     assert deps.pdf_unlocker is not None
-    assert unlockers.sections == [_BANK]
+    [section] = unlockers.sections
+    assert [a["password_secret"] for a in section["accounts"]] == ["bank_ba_pen"]
     built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)
     assert built is not None
     assert built[0].by_name("bank").daily
@@ -115,6 +118,48 @@ async def test_bank_off_or_without_an_account_builds_nothing(
 
     assert with_bank(deps, _inputs(cfg, tmp_path, http), unlockers) is deps
     assert unlockers.sections == []
+
+
+async def test_the_unlocker_gets_the_validated_section(
+    cfg: Config, tmp_path: Path, http: httpx.AsyncClient
+) -> None:
+    """E-D120: an account switched off with a quoted "false" is off for the passwords too."""
+    bank = {**_BANK, "accounts": [{**_BANK["accounts"][0], "active": "false"}]}
+    _write_erp(tmp_path, "bank", bank=bank)
+    unlockers = _Unlockers()
+
+    with_bank(_deps(tmp_path), _inputs(cfg, tmp_path, http), unlockers)
+
+    assert [a["active"] for a in unlockers.sections[0]["accounts"]] == [False]
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        (None, _BANK, True, "modules.expenses.account"),
+        ("owner", {}, True, "config is invalid"),
+        ("owner", _BANK, False, "google config"),
+    ],
+    ids=["no-account", "bad-section", "no-google"],
+)
+async def test_a_bank_that_cannot_start_says_why(
+    cfg: Config,
+    tmp_path: Path,
+    http: httpx.AsyncClient,
+    caplog: pytest.LogCaptureFixture,
+    case: tuple[str | None, dict[str, Any], bool, str],
+) -> None:
+    """E-D120: the log names what is missing, and no password is read."""
+    account, bank, google, said = case
+    _write_erp(tmp_path, "bank", account=account, bank=bank)
+    if not google:
+        cfg = cfg.model_copy(update={"google": None})
+    unlockers = _Unlockers()
+    deps = _deps(tmp_path)
+
+    assert with_bank(deps, _inputs(cfg, tmp_path, http), unlockers) is deps
+    assert unlockers.sections == []
+    assert [said in record.getMessage() for record in caplog.records] == [True]
 
 
 async def test_bank_and_expenses_share_one_drive(

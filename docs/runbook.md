@@ -49,7 +49,7 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    ```sh
    podman cp /tmp/gauth/tokens/. "$APP":/data/tokens/
    podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
-   podman restart -t 60 "$APP"
+   podman restart -t 90 "$APP"
    rm -rf /tmp/gauth
    ```
 
@@ -187,7 +187,7 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    [details](../deploy/README.md#postgres-down-the-webhook-answers-503-r-915)).
 3. Check the database: `podman ps --filter label=com.docker.compose.project=invoicebot-live`, and
    `podman logs <postgres id>`.
-4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart -t 60 "$APP"`.
+4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart -t 90 "$APP"`.
 5. Messages Meta retried in the meantime are stored once. Jobs that were running are picked up again after their
    lease expires.
 
@@ -501,7 +501,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
-   podman restart -t 60 "$APP"
+   podman restart -t 90 "$APP"
    ```
 
    The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
@@ -754,7 +754,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
   - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
-    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093).
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again.
     Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
 - **Turn it off.** Remove `expenses` from `enabled`, check and restart. Folders, files, rows and the database stay;
   nothing more is written, so the accountants' copy goes stale: run the macro again meanwhile. To drop the full Drive
