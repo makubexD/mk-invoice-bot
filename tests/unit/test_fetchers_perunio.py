@@ -895,9 +895,9 @@ async def test_fetch_cancelled_with_the_write_still_queued_keeps_the_paid_files(
     async with asyncio.timeout(5):
         await port.ended.wait()
     run.cancel()
-    port.free.set()
     with pytest.raises(asyncio.CancelledError):
         await run
+    port.free.set()  # only now: a worker freed sooner could take the queued write before it is dropped
 
     folder = paid_dir(out_dir.parent, DocKey("20000000001", "01", "E001", 40, "recibido"))
     assert sorted(file.name for file in folder.glob("*")) == kept

@@ -48,10 +48,10 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     name is left alone, and a mail folder stays while a review document row is
     pending. A ``FAILED`` key invoice's folders stay (E-D075). A ``CANCELLED`` or other ``FAILED``
     invoice's tmp folder with paid files loses everything else, and goes once it is 30 days old
-    (E-D110, E-D111). A docs
-    folder stays while a BR-D24 document row is pending, and one of a terminal invoice also waits until
-    the invoice's last state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
-    invoice's captcha images go with its folder (D228). Logs one INFO line with the counts.
+    (E-D110, E-D111). A docs folder stays while a BR-D24 document row is pending, and one of a terminal
+    invoice also waits until the invoice's last state change is ``docs_retention_days`` old by the
+    database clock (D206). A cancelled invoice's captcha images go with its folder (D228). Logs one INFO
+    line with the counts.
     """
     async with pool.connection() as conn, conn.transaction():
         jobs = await delete_stale_jobs(conn)

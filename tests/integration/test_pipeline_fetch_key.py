@@ -1306,9 +1306,9 @@ async def _shut_down(
     async with asyncio.timeout(5):
         await port.reached.wait()
     run.cancel()
-    port.free.set()
     with pytest.raises(asyncio.CancelledError):
         await run
+    port.free.set()  # only now: a worker freed sooner could take the queued write before it is dropped
 
 
 _PAID_FILE = DocFile("pdf", "paid.pdf", PDF, hashlib.sha256(PDF).hexdigest())
@@ -1324,7 +1324,9 @@ async def test_fetch_key_shut_down_keeps_the_paid_pdf_and_the_next_run_files_it(
     await _shut_down(db_pool, _EndsInAShutdown((_PAID_FILE,), returns=returns), tmp_path, job)
 
     assert _kept_pdf(tmp_path, invoice_id).read_bytes() == PDF
-    await make_fetch_key_handler(db_pool, _setup(FakeSunat({}, {}, credits=None), tmp_path))(job)
+    next_port = _port()
+    await make_fetch_key_handler(db_pool, _setup(next_port, tmp_path))(job)
+    assert next_port.calls == []
     async with db_pool.connection() as conn:
         assert [row[0] for row in await _files(conn)] == ["pdf"]
 
