@@ -27,6 +27,7 @@ from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeMedia
 from invoicebot.kernel import store as kernel_store
+from invoicebot.kernel.registry import PARKED_STEP
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api, ids
 from invoicebot.modules.bank import store as bank_store
@@ -121,6 +122,15 @@ class _Bank:
         async with self.pool.connection() as conn:
             focus = await kernel_store.get_focus(conn, OWNER)
             return None if focus is None else focus.step
+
+    async def copies_for_capture(self) -> int:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(
+                "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
+            )
+            row = await cur.fetchone()
+        assert row is not None
+        return int(row[0])
 
     async def stored_text(self) -> str:
         """Everything the database keeps of a message: statements, audit and outbox."""
@@ -320,10 +330,28 @@ async def test_pdf_waits_while_another_sender_files_that_month(bank: _Bank) -> N
 
 
 async def test_last_statement_keeps_a_file_still_waiting_for_an_answer(bank: _Bank) -> None:
-    """R-G26, R-G33 after BA-011 the step stays while "Es una factura" is still on offer."""
+    """R-G26, R-G32 after BA-011 only "Es una factura" stays; the bank takes no more files."""
     await bank.send(b"not a pdf", mime="image/jpeg", name="foto.jpg")
     await bank.send(_pen())
     replies = await bank.send(_usd())
 
     assert [r.rule_id for r in replies] == ["BA-011"]
-    assert await bank.focus() == ids.WAITING
+    assert await bank.focus() == PARKED_STEP
+    assert [r.rule_id for r in await bank.send(_pen())] == ["BR-S09"]  # capture's, not BA-008
+
+
+async def test_later_with_a_file_waiting_stops_taking_statements(bank: _Bank) -> None:
+    """R-G32, R-G26 "Recordarme mañana" ends the wait; an "Adjuntar" never offered here does nothing."""
+    await bank.send(b"not a pdf", mime="image/jpeg", name="foto.jpg")
+    bank.chat.at(NOW)
+    await bank.chat.press(ids.LATER)
+
+    assert [r.rule_id for r in await bank.send(_pen())] == ["BR-S09"]
+    bank.chat.at(NOW)
+    assert list(await bank.chat.press("k_fq_att")) == []
+    assert await bank.rows() == {}
+    assert await bank.focus() == PARKED_STEP
+    before = await bank.copies_for_capture()
+    bank.chat.at(NOW)
+    await bank.chat.press("k_fq_cap")
+    assert await bank.copies_for_capture() == before + 1

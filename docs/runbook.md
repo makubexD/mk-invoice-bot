@@ -683,8 +683,9 @@ Then, with the id of the Drive root folder (the end of its URL):
 1. Dry run: `podman exec "$APP" invoicebot catalog-load --drive <root id> --dry-run`. It writes nothing.
 2. Load: the same command without `--dry-run`. Its counts equal the dry run's, and the owner gets CA-030 in the chat.
 3. Run it once more: every "nuevos" and "nuevas" count must be 0.
-4. Read the skipped files in the terminal. `formato no leído` is a type the load does not read (a PDF, an image): add
-   what matters from the chat. For any other reason, fix the file and run again; a repeat adds nothing twice.
+4. Read the skipped files in the terminal. PDFs and images are only counted: add what matters from the chat.
+   `formato no leído` is another type the load does not read. For any other reason, fix the file and run again; a
+   repeat adds nothing twice.
 5. When the load is done, remove the app's access in the Google account's security page, then sign in again without
    `--catalog-load` (§1) for every account name of that address. Otherwise the old token with read access stays valid.
 

@@ -533,17 +533,18 @@ async def test_failed_file_is_rolled_back_named_and_the_next_file_loads(
 async def test_file_with_a_problem_is_counted_not_fatal_and_ignored_files_are_apart(
     live_conn: Conn,
 ) -> None:
-    """E-D073: an unreadable file is skipped by name; an ignored one is counted apart."""
-    unreadable = _file("broken.pdf", problem="formato no leído")
+    """E-D073, E-D077: an unreadable file is skipped by name; ignored files and scans are counted apart."""
+    unreadable = _file("broken.doc", problem="formato no leído")
+    scan = LoadFile("facturas", "ref-s", "foto.jpg", (), is_scan=True)
     note = LoadFile("facturas", "ref-n", "nota.xml", (), None, "NotAnInvoice")
 
     report = await first_load(
-        live_conn, catalog_fake_sunat(), _files(unreadable, note, _file("ok.xml", _line("Arroz Demo"))),
+        live_conn, catalog_fake_sunat(), _files(unreadable, scan, note, _file("ok.xml", _line("Arroz Demo"))),
         _context(), dry_run=False,
     )  # fmt: skip
 
-    assert report.files_skipped == [("broken.pdf", "formato no leído")]
-    assert (report.files_ignored, report.files_read, report.products_new) == (1, 1, 1)
+    assert report.files_skipped == [("broken.doc", "formato no leído")]
+    assert (report.files_scans, report.files_ignored, report.files_read, report.products_new) == (1, 1, 1, 1)
 
 
 async def test_log_line_holds_counts_only(live_conn: Conn, caplog: pytest.LogCaptureFixture) -> None:

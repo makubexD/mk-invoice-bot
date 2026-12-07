@@ -30,6 +30,8 @@ GOOGLE_SHEET_MIME: Final = "application/vnd.google-apps.spreadsheet"
 FOLDER_NOT_FOUND: Final = "carpeta no encontrada"
 UNREAD_FORMAT: Final = "formato no leído"
 NOT_A_PRICE_SHEET: Final = "no es una hoja de precios"
+_PDF_MIME: Final = "application/pdf"
+_IMAGE_MIME_PREFIX: Final = "image/"
 _MAX_FILE_BYTES: Final = 25 * 1024 * 1024
 _ZIP_MAX_BYTES: Final = 4 * MAX_XML_BYTES
 _XLSX_SUFFIX: Final = ".xlsx"
@@ -81,6 +83,8 @@ async def _files(reader: DriveReader, source: LoadSource, entry: DriveEntry) -> 
     if source.kind == "sheet" and name.endswith(_CSV_SUFFIX):
         data = await reader.download(entry.id, _MAX_FILE_BYTES)
         return [_sheet_file(source, entry, _csv_table(data))]
+    if entry.mime_type == _PDF_MIME or entry.mime_type.startswith(_IMAGE_MIME_PREFIX):
+        return [LoadFile(source.name, entry.id, entry.name, (), is_scan=True)]
     return [LoadFile(source.name, entry.id, entry.name, (), problem=UNREAD_FORMAT)]
 
 

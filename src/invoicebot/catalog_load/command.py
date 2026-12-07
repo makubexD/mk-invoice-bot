@@ -112,6 +112,7 @@ def report_lines(report: LoadReport, *, dry_run: bool) -> list[str]:
         f"archivos leídos: {report.files_read}",
         f"archivos omitidos: {len(report.files_skipped)}",
         f"archivos ignorados: {report.files_ignored}",
+        f"PDF e imágenes sin leer: {report.files_scans}",
         f"filas: {report.rows}",
         f"proveedores nuevos: {report.suppliers_new} (verificados: {report.suppliers_verified})",
         f"productos nuevos: {report.products_new}",
