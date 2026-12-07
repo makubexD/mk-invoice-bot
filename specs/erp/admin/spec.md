@@ -190,6 +190,7 @@ Texts of A4, e-mail per person (R-A22):
 | E-D203 | 2026-12-07. A setting key is `<module>.<path>` under `modules`. A sheet setting is the file and the tab together, picked from the file's own tabs, so a new file and its new tab change in one step. A stored value that no longer passes the model is not used and its key is logged (as R-A7). |
 | E-D204 | 2026-12-07. A3's settings apply from now. A message or task keeps the values it started with.                                                                                                                                                                                                    |
 | E-D205 | 2026-12-07. Only the file id is taken from an https Drive or Docs address; the file is checked after the message commits.                                                                                                                                                                        |
+| E-D210 | 2026-12-07. A format with no Spanish word, a month name and a date phrase built from month names are not texts.                                                                                                                                                                                  |
 
 ## 6. Capture (A7)
 
