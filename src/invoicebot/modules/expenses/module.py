@@ -43,7 +43,14 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         button_prefix=screens.PREFIX,
         handle=handler.ExpensesHandler(
             screens.Seams(
-                deps.folders, deps.sheets, settings, deps.data_dir, deps.media, deps.reader, deps.sunat
+                deps.folders,
+                deps.sheets,
+                settings,
+                deps.data_dir,
+                deps.media,
+                deps.reader,
+                deps.sunat,
+                deps.slots,
             )
         ),
         catalog=EXPENSES,

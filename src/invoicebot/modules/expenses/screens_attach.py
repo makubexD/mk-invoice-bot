@@ -106,17 +106,26 @@ def _without_file(state: State) -> State:
 
 async def _take(ctx: ModuleContext, seams: Seams, state: State) -> None:
     """File the kept file as its kind; one that cannot be that kind asks for another (GA-011)."""
-    file = await _read(seams, state)
+    async with seams.slots.hold():
+        file = await _read(seams, state)
+        fields = {} if file is None or state["kind"] != "invoice" else await _fields(seams, state, file)
     if file is None:
         await _ask_file(ctx, _without_file(state))
     elif state["kind"] != "invoice":
         await _file_other(ctx, seams, state, file)
-    elif _EXTENSION_OF[file.mime] == "xml":
-        await _ask_file(ctx, {**_without_file(state), **await _xml_fields(seams, file)})
-    elif _EXTENSION_OF[file.mime] != "pdf":
-        await _ask_file(ctx, _without_file(state))
+    elif _EXTENSION_OF[file.mime] == "pdf":
+        await _invoice(ctx, seams, {**state, **fields})
     else:
-        await _invoice(ctx, seams, await _with_document(seams, state, file))
+        await _ask_file(ctx, {**_without_file(state), **fields})
+
+
+async def _fields(seams: Seams, state: State, file: MediaFile) -> State:
+    """Return what an invoice file says of its document; nothing for a type that is no invoice."""
+    if _EXTENSION_OF[file.mime] == "xml":
+        return await _xml_fields(seams, file)
+    if _EXTENSION_OF[file.mime] == "pdf":
+        return await _document_fields(seams, state, file)
+    return {}
 
 
 async def _xml_fields(seams: Seams, file: MediaFile) -> State:
@@ -134,14 +143,14 @@ async def _xml_fields(seams: Seams, file: MediaFile) -> State:
     return values
 
 
-async def _with_document(seams: Seams, state: State, file: MediaFile) -> State:
-    """Return the state with the invoice's number from the XML, the file's name or its text layer."""
+async def _document_fields(seams: Seams, state: State, file: MediaFile) -> State:
+    """Return the number from the file's name or its text layer; nothing when the XML already gave one."""
     if "doc" in state:
-        return state
+        return {}
     found = reading.doc_from_name(file.name)
     if found is None and seams.reader is not None:
         found = reading.doc_from_text((await seams.reader.read(file)).text)
-    return state if found is None else {**state, "doc_kind": found[0], "doc": found[1]}
+    return {} if found is None else {"doc_kind": found[0], "doc": found[1]}
 
 
 async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
@@ -190,20 +199,21 @@ async def _save(
     invoice: tuple[str, str, Decimal | None, str | None] | None = None,
 ) -> None:
     """Save the file on Drive and record it; an unreachable Drive fails the message and records nothing."""
-    await api.file_document(
-        ctx.conn,
-        ctx.areas,
-        seams.env(ctx.timezone),
-        person=ctx.person,
-        expense_id=state["expense_id"],
-        kind=state["kind"],
-        label=label,
-        data=file.data,
-        ext=_EXTENSION_OF[file.mime],
-        mime=file.mime,
-        invoice=invoice,
-        now=ctx.now,
-    )
+    async with seams.slots.hold():
+        await api.file_document(
+            ctx.conn,
+            ctx.areas,
+            seams.env(ctx.timezone),
+            person=ctx.person,
+            expense_id=state["expense_id"],
+            kind=state["kind"],
+            label=label,
+            data=file.data,
+            ext=_EXTENSION_OF[file.mime],
+            mime=file.mime,
+            invoice=invoice,
+            now=ctx.now,
+        )
 
 
 async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> None:
@@ -221,7 +231,8 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
-    file = await _read(seams, state)
+    async with seams.slots.hold():
+        file = await _read(seams, state)
     if file is None:
         await _ask_file(ctx, _without_file(state))
         return

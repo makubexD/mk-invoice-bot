@@ -8,7 +8,7 @@ from pathlib import Path
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.files import FileReader, Media
+from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -29,6 +29,7 @@ class Seams:
     media: Media
     reader: FileReader | None
     sunat: SunatPort
+    slots: SlowSlots
 
     def env(self, timezone: str) -> ExpensesEnv:
         """Return what the Drive and sheet functions take, in the owner's time zone."""

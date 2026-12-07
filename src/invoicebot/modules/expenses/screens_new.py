@@ -250,19 +250,20 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
     payment, proof = (None, None) if draft["proof"] is None else await payment_of(seams, draft)
     name = draft["payee"].replace("(", "").replace(")", "")
     try:
-        expense, staged = await api.create_expense(
-            ctx.conn,
-            ctx.areas,
-            env,
-            person=ctx.person,
-            opened_at=ctx.now,
-            party_id=draft["party_id"],
-            short_name=names.clean_short_name(name) or name,
-            category_id=category_id,
-            payment=payment,
-            proof=proof,
-            now=ctx.now,
-        )
+        async with seams.slots.hold():
+            expense, staged = await api.create_expense(
+                ctx.conn,
+                ctx.areas,
+                env,
+                person=ctx.person,
+                opened_at=ctx.now,
+                party_id=draft["party_id"],
+                short_name=names.clean_short_name(name) or name,
+                category_id=category_id,
+                payment=payment,
+                proof=proof,
+                now=ctx.now,
+            )
     except rights.ExpensesDenied:
         await ctx.reply("K-002", area=AREA_TITLES[rights.AREA])
         return

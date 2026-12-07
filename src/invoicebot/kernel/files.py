@@ -10,7 +10,8 @@ import asyncio
 import logging
 import shutil
 import tempfile
-from collections.abc import Mapping
+from collections.abc import AsyncIterator, Mapping
+from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
@@ -31,6 +32,8 @@ logger = logging.getLogger(__name__)
 
 PHOTO_FALLBACK_NAME = "foto.jpg"
 _WORK_DIR_MODE = 0o700
+#: Messages that may wait on a download, OCR or Drive at once: each holds one of the pool's 5 connections.
+_SLOW_SLOTS = 2
 
 
 @dataclass(frozen=True)
@@ -74,6 +77,28 @@ class FileReader(Protocol):
     async def read(self, file: MediaFile) -> FileText:
         """Return the text of ``file``."""
         ...
+
+
+class SlowSlots:
+    """The few places for slow outside work done inside a message's transaction, shared by every module."""
+
+    def __init__(self) -> None:
+        self._free = _SLOW_SLOTS
+
+    @asynccontextmanager
+    async def hold(self) -> AsyncIterator[None]:
+        """Take a slot for the block; it never waits and never nests.
+
+        Raises:
+            MediaUnavailable: every slot is taken.
+        """
+        if self._free == 0:
+            raise MediaUnavailable("every slow slot is taken")
+        self._free -= 1
+        try:
+            yield
+        finally:
+            self._free += 1
 
 
 class MediaSlot:

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -20,7 +20,7 @@ from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import DailySettings, module_daily_tasks
-from invoicebot.kernel.files import FileReader, Media
+from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
@@ -49,6 +49,7 @@ class ModuleDeps:
     reader: FileReader | None = None
     media: Media | None = None
     data_dir: Path | None = None
+    slots: SlowSlots = field(default_factory=SlowSlots)
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
