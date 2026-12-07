@@ -36,10 +36,6 @@ from invoicebot.store.messages import store_inbound
 
 logger = logging.getLogger(__name__)
 
-#: The per-sender lock capture takes too, so a module and capture never interleave (R-K7).
-#: It must stay the same statement and key as ``pipeline.intake``'s lock.
-_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
-
 #: The step a focus starts at when another module's command takes it over (R-K8).
 FOCUS_START = "start"
 
@@ -186,7 +182,7 @@ class FrontDoor:
 
     async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
         """Reply to a database person's message no module claimed (R-K21)."""
-        await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+        await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
         if not await store_inbound(conn, msg):
             return
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
@@ -213,7 +209,7 @@ class FrontDoor:
 
         Return the context the handler runs in, or None when the message stops here.
         """
-        await conn.execute(_LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+        await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
         if not await store_inbound(conn, msg):
             return None
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)

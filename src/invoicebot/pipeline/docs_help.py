@@ -84,7 +84,7 @@ async def teach_portal(
     """
     if not await _still_asks_docs(conn, invoice_id, msg):
         return ()
-    if await _asked_portal(conn, invoice_id):
+    if await asked_portal(conn, invoice_id):
         await _stale(conn, invoice_id, msg)
         return ()
     reading = await load_reading(conn, invoice_id)
@@ -105,7 +105,7 @@ async def _still_asks_docs(conn: AsyncConnection[Any], invoice_id: int, msg: Inb
     return False
 
 
-async def _asked_portal(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+async def asked_portal(conn: AsyncConnection[Any], invoice_id: int) -> bool:
     """Return whether the invoice already got BR-F14_checking, BR-F14 or BR-F02 (BR-F14, BR-F02, D215)."""
     for rule_id in (RULE_PORTAL_CHECKING, RULE_PORTAL_OFFER, RULE_ASK_PORTAL):
         if await last_text(conn, invoice_id, rule_id) is not None:

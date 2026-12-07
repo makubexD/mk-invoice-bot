@@ -1,0 +1,93 @@
+"""Which monthly statements are still missing: the closed months against the filed ones (R-G31).
+
+A month counts as filed when ``bank_statements`` holds it or the account's year folder in Drive holds a
+file whose name reads as that account and month, by the standard name or the legacy pattern.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime
+from zoneinfo import ZoneInfo
+
+from invoicebot.kernel.storage import DriveItem, Folders
+from invoicebot.modules.bank import store
+from invoicebot.modules.bank.names import parse_file_name
+from invoicebot.modules.bank.settings import BankAccount, BankSettings
+
+_MONTHS_IN_YEAR = 12
+
+
+def last_closed(now: datetime, tz: str) -> tuple[int, int]:
+    """The month before the month ``now`` falls in, in the owner's time zone."""
+    local = now.astimezone(ZoneInfo(tz))
+    return (local.year - 1, _MONTHS_IN_YEAR) if local.month == 1 else (local.year, local.month - 1)
+
+
+def _months(first: tuple[int, int], last: tuple[int, int]) -> list[tuple[int, int]]:
+    """Every ``(year, month)`` from ``first`` to ``last``, both included; empty when ``first`` is later."""
+    months: list[tuple[int, int]] = []
+    year, month = first
+    while (year, month) <= last:
+        months.append((year, month))
+        year, month = (year + 1, 1) if month == _MONTHS_IN_YEAR else (year, month + 1)
+    return months
+
+
+async def year_folder(
+    folders: Folders, settings: BankSettings, account: BankAccount, year: int, *, create: bool
+) -> str | None:
+    """The id of ``<statements>/<bank_folder>/<currency_folder>/<year>``.
+
+    Without ``create`` a missing level gives ``None`` and nothing is created; with it each missing level is
+    created once.
+    """
+    parent = settings.statements_folder_id
+    for name in (account.bank_folder, account.currency_folder, str(year)):
+        if create:
+            parent = await folders.ensure_folder(parent, name)
+            continue
+        entry = await folders.child(parent, name)
+        if entry is None or not entry.is_folder:
+            return None
+        parent = entry.id
+    return parent
+
+
+def _files_reading_as(account: BankAccount, items: list[DriveItem]) -> set[tuple[int, int]]:
+    """The ``(year, month)`` pairs of the files in ``items`` whose names read as ``account``."""
+    months: set[tuple[int, int]] = set()
+    for item in items:
+        parsed = None if item.is_folder else parse_file_name(item.name, [account])
+        if parsed is not None:
+            months.add((parsed[1], parsed[2]))
+    return months
+
+
+async def missing(
+    conn: store.Conn, folders: Folders, settings: BankSettings, last: tuple[int, int]
+) -> dict[str, list[tuple[int, int]]]:
+    """Per active account, the months from its first to ``last`` that nothing shows as filed.
+
+    Each year folder is listed once and never created; an account with nothing missing is left out.
+
+    Raises:
+        StorageUnavailable: Drive failed in a way a retry may fix.
+    """
+    accounts = settings.active_accounts
+    filed = await store.filed_months(conn, [account.code for account in accounts])
+    listings: dict[str, list[DriveItem]] = {}
+    gaps: dict[str, list[tuple[int, int]]] = {}
+    for account in accounts:
+        wanted = [month for month in _months(account.first, last) if month not in filed[account.code]]
+        in_drive: set[tuple[int, int]] = set()
+        for year in sorted({year for year, _ in wanted}):
+            folder_id = await year_folder(folders, settings, account, year, create=False)
+            if folder_id is None:
+                continue
+            if folder_id not in listings:
+                listings[folder_id] = await folders.children(folder_id)
+            in_drive |= _files_reading_as(account, listings[folder_id])
+        left = [month for month in wanted if month not in in_drive]
+        if left:
+            gaps[account.code] = left
+    return gaps

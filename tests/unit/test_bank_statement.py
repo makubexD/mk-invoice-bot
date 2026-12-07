@@ -1,0 +1,195 @@
+"""R-G33, D14: a statement's account, currency, month and totals are read from its text."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+from typing import Any
+
+import pypdfium2 as pdfium
+import pytest
+
+from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from invoicebot.modules.bank.settings import BankAccount
+from invoicebot.modules.bank.statement import Matched, NotOneMonth, NotStatement, WrongCurrency, match
+
+BA_PEN = BankAccount.model_validate(
+    {
+        "code": "BA-PEN",
+        "name": "Banco A",
+        "currency": "PEN",
+        "last4": "1234",
+        "bank_folder": "Banco A",
+        "currency_folder": "Soles",
+        "format": "range",
+        "first_month": "2026-01",
+        "sheet_code": "BA",
+    }
+)
+BB_USD = BankAccount.model_validate(
+    {
+        **BA_PEN.model_dump(),
+        "code": "BB-USD",
+        "name": "Banco B",
+        "currency": "USD",
+        "last4": "5678",
+        "format": "month",
+    }
+)
+ACCOUNTS = [BA_PEN, BB_USD]
+NOV = (date(2026, 11, 1), date(2026, 11, 30))
+
+
+def _text(lines: list[str]) -> str:
+    return "\n".join(lines)
+
+
+def _range(**change: Any) -> str:
+    args: dict[str, Any] = {
+        "last4": "1234",
+        "currency_word": "SOLES",
+        "start": NOV[0],
+        "end": NOV[1],
+    } | change
+    return _text(
+        range_lines(args.pop("last4"), args.pop("currency_word"), args.pop("start"), args.pop("end"), **args)
+    )
+
+
+def test_match_range_statement_reads_month_and_totals() -> None:
+    """R-G33: a range statement for November reads BA-PEN, 2026-11 and the three totals."""
+    assert match(_range(), ACCOUNTS) == Matched(
+        BA_PEN, 2026, 11, Decimal("1200.00"), Decimal("800.00"), Decimal("5000.00")
+    )
+
+
+def test_match_through_pdfium_text_gives_the_same_result() -> None:
+    """R-G33: the text pdfium extracts from the PDF reads the same as the source lines."""
+    lines = range_lines("1234", "SOLES", *NOV)
+    document = pdfium.PdfDocument(statement_pdf(lines))
+    try:
+        text = "\n".join(page.get_textpage().get_text_range() for page in document)
+    finally:
+        document.close()
+    assert match(text, ACCOUNTS) == match(_text(lines), ACCOUNTS)
+    assert isinstance(match(text, ACCOUNTS), Matched)
+
+
+@pytest.mark.parametrize(("month_name", "month"), [("NOVIEMBRE", 11), ("SETIEMBRE", 9), ("Septiembre", 9)])
+def test_match_month_statement_reads_the_month_name(month_name: str, month: int) -> None:
+    """R-G33: a month statement reads BB-USD and the month from ``Mes:``."""
+    text = _text(month_lines_of("5678", "USD", month_name, 2026))
+    result = match(text, ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert (result.account.code, result.year, result.month) == ("BB-USD", 2026, month)
+
+
+@pytest.mark.parametrize(
+    ("start", "end", "period_text"),
+    [
+        (date(2026, 11, 1), date(2026, 11, 15), "01/11/2026 al 15/11/2026"),
+        (date(2026, 10, 15), date(2026, 11, 14), "15/10/2026 al 14/11/2026"),
+    ],
+)
+def test_match_range_that_is_not_one_month(start: date, end: date, period_text: str) -> None:
+    """R-G33: a range that is not a calendar month keeps its text for the owner."""
+    assert match(_range(start=start, end=end), ACCOUNTS) == NotOneMonth(BA_PEN, period_text)
+
+
+def test_match_month_statement_with_two_months_is_not_one_month() -> None:
+    """R-G33: two month names are not one month."""
+    lines = month_lines_of("5678", "USD", "OCTUBRE - NOVIEMBRE", 2026)
+    result = match(_text(lines), ACCOUNTS)
+    assert isinstance(result, NotOneMonth)
+    assert result.account == BB_USD
+    assert "OCTUBRE" in result.period_text
+
+
+@pytest.mark.parametrize(
+    "account_line",
+    [
+        "Cuenta: 191-****1234 - 01/12/2026",
+        "Cuenta: 191-****1234 1 de 2",
+        "Cuenta: 191-1234561234 - 01/12/2026",
+        "Cuenta: 191-1234561234 1 de 2",
+        "Cuenta: **** **** 1234",
+    ],
+)
+def test_match_a_number_after_the_account_does_not_hide_it(account_line: str) -> None:
+    """D14: a date or page number after the account number leaves it readable."""
+    result = match(f"{account_line}\nMoneda: SOLES\nPeriodo: 01/11/2026 al 30/11/2026", ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.account.last4 == "1234"
+
+
+def test_match_a_line_of_another_account_is_not_this_one() -> None:
+    """D14: ``191-****5678`` followed by a date is not the account ending in 1234."""
+    text = "Cuenta: 191-****5678 - 01/12/2026\nMoneda: SOLES\nPeriodo: 01/11/2026 al 30/11/2026"
+    result = match(text, [account for account in ACCOUNTS if account.last4 == "1234"])
+    assert result == NotStatement()
+
+
+def test_match_a_transfer_line_to_another_account_does_not_take_the_statement() -> None:
+    """D14: a ``cuenta`` line below the header names someone else's account."""
+    other = ACCOUNTS[0].model_copy(update={"code": "BC-PEN", "last4": "9999"})
+    movements = ["01/11 MOVIMIENTO 1.00"] * 20 + ["TRANSF. A CUENTA 191-****9999 15,000.00"]
+    result = match(_range() + "\n" + "\n".join(movements), [other, *ACCOUNTS])
+    assert isinstance(result, Matched)
+    assert result.account.last4 == "1234"
+
+
+def test_match_a_header_naming_two_accounts_is_not_a_statement() -> None:
+    """D14: with two accounts of the currency in the header, neither is guessed."""
+    other = ACCOUNTS[0].model_copy(update={"code": "BC-PEN", "last4": "9999"})
+    assert match("Cuenta destino: 191-****9999\n" + _range(), [other, *ACCOUNTS]) == NotStatement()
+
+
+def test_match_unknown_last4_is_not_a_statement() -> None:
+    """R-G33: a last4 no account has is not a statement."""
+    assert match(_range(last4="9999"), ACCOUNTS) == NotStatement()
+
+
+def test_match_no_currency_is_not_a_statement() -> None:
+    """R-G33: no currency word is not a statement."""
+    assert match(_range(currency_word="---"), ACCOUNTS) == NotStatement()
+
+
+def test_match_both_currencies_is_not_a_statement() -> None:
+    """R-G33: soles and dollars on the currency line leave no currency."""
+    assert match(_range(currency_word="SOLES Y DOLARES"), ACCOUNTS) == NotStatement()
+
+
+def test_match_inactive_account_is_not_a_statement() -> None:
+    """R-G33: an inactive account's last4 is not a candidate."""
+    inactive = BA_PEN.model_copy(update={"active": False})
+    assert match(_range(), [inactive, BB_USD]) == NotStatement()
+
+
+def test_match_other_currency_than_the_account_is_wrong_currency() -> None:
+    """R-G33: 1234 with DOLARES and no USD account ending 1234 is a wrong currency."""
+    assert match(_range(currency_word="DOLARES"), ACCOUNTS) == WrongCurrency(BA_PEN, "USD")
+
+
+def test_match_without_total_lines_gives_none_totals() -> None:
+    """R-G33: unreadable totals are None."""
+    lines = range_lines("1234", "SOLES", *NOV, total_in=None, total_out=None, closing=None)
+    assert match(_text(lines), ACCOUNTS) == Matched(BA_PEN, 2026, 11, None, None, None)
+
+
+def test_match_thousands_separators_are_read() -> None:
+    """R-G33: ``12,345,678.90`` is a Decimal."""
+    lines = range_lines("1234", "SOLES", *NOV, total_in=12345678.9)
+    result = match(_text(lines), ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.total_in == Decimal("12345678.90")
+
+
+def test_match_no_period_is_not_a_statement() -> None:
+    """R-G33: an account and a currency without a period is not a statement."""
+    assert match("Cuenta: 191-****1234\nMoneda: SOLES\nSaldo final 5,000.00", ACCOUNTS) == NotStatement()
+
+
+def test_match_invoice_text_is_not_a_statement() -> None:
+    """R-G33: an invoice is not a statement."""
+    text = "FACTURA ELECTRONICA\nRUC 20123456786\nF001-00000001\nTOTAL 118.00"
+    assert match(text, ACCOUNTS) == NotStatement()

@@ -22,12 +22,19 @@ Action = Literal[
     "hide",
     "categories",
     "doubts",
+    "add_vendor",
+    "view_payees",
+    "pick_categories",
 ]
+
+#: What only ``gastos`` and the admin do: the expenses module's way into the catalog (E-D046).
+_EXPENSES_ONLY: frozenset[Action] = frozenset({"add_vendor", "view_payees", "pick_categories"})
 
 _RIGHTS: dict[str, frozenset[Action]] = {
     "admin": frozenset(get_args(Action)),
     # Everything the cleanup needs; the bank account stays the admin's (R-C18).
-    "catalogo": frozenset(get_args(Action)) - {"edit_bank"},
+    "catalogo": frozenset(get_args(Action)) - {"edit_bank"} - _EXPENSES_ONLY,
+    "gastos": _EXPENSES_ONLY,
     "compras": frozenset(
         {
             "view_suppliers",

@@ -25,6 +25,15 @@ PUT_SQL = """
     SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
 """
 
+#: The insert that only takes an absent or expired key, so exactly one caller wins (R-4.3).
+PUT_NEW_SQL = """
+    INSERT INTO kv (key, value, expires_at)
+    VALUES (%s, %s, now() + %s)
+    ON CONFLICT (key) DO UPDATE
+    SET value = EXCLUDED.value, expires_at = EXCLUDED.expires_at
+    WHERE kv.expires_at IS NOT NULL AND kv.expires_at <= now()
+"""
+
 #: The delete that drops a cached value, whether or not it was there (R-4.3).
 DELETE_SQL = """
     DELETE FROM kv
@@ -55,6 +64,16 @@ async def put(conn: AsyncConnection[Any], key: str, value: str, ttl: timedelta |
     database clock. Does not commit.
     """
     await conn.execute(PUT_SQL, (key, value, ttl))
+
+
+async def put_new(conn: AsyncConnection[Any], key: str, value: str, ttl: timedelta | None) -> bool:
+    """Store ``value`` under ``key`` only when it is absent or expired, and say whether it did (R-4.3).
+
+    One statement, so of several callers racing for one event exactly one gets True. A live
+    value stays untouched. Does not commit.
+    """
+    cur = await conn.execute(PUT_NEW_SQL, (key, value, ttl))
+    return cur.rowcount == 1
 
 
 async def delete(conn: AsyncConnection[Any], key: str) -> None:

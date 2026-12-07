@@ -26,10 +26,20 @@ from invoicebot.pipeline.commands import (
     parse_command,
 )
 from invoicebot.pipeline.edits import answer_field, apply_edits, parse_edits
-from invoicebot.pipeline.handlers import MEGABYTE, RULE_MEDIA_REJECTED
+from invoicebot.pipeline.fetch_key import RULE_BACK_PRESSURE as RULE_BACK_PRESSURE
+from invoicebot.pipeline.fetch_key import (
+    correct_key,
+    handle_key_press,
+    is_key_button,
+    key_invoice_fixing,
+    start_key_fetch,
+    take_key_upload,
+)
+from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import apply_overrides, edit_target, parse_overrides
 from invoicebot.pipeline.payments import PAYMENT_BUTTON_PREFIX, handle_payment_press
+from invoicebot.pipeline.perunio_admin import handle_perunio_press, is_perunio_button
 from invoicebot.pipeline.portal_offer import OFFER_BUTTON_PREFIX, RULE_WRITE_PORTAL, answer
 from invoicebot.pipeline.portal_offer import handle_press as handle_offer_press
 from invoicebot.pipeline.steps import ATTACH_STEP
@@ -43,7 +53,7 @@ from invoicebot.pipeline.teach import (
 )
 from invoicebot.queue.jobs import enqueue
 from invoicebot.queue.outbox import newest_id
-from invoicebot.rules.messages_es import MESSAGES, REJECTION_DESC
+from invoicebot.rules.messages_es import KEY_RUC_CHECK, KEY_RUC_LENGTH, MESSAGES
 from invoicebot.states import EDITABLE
 from invoicebot.store.flow_b import merge_flow_data
 from invoicebot.store.invoices import (
@@ -57,13 +67,18 @@ from invoicebot.store.messages import (
     find_open_invoice_for_attachment,
     link_message_to_invoice,
     list_open_invoices,
+    lock_retrying_keys,
     store_inbound,
 )
+from invoicebot.sunat.key_text import BadRuc, parse_key_text
 
 logger = logging.getLogger(__name__)
 
-#: Rule that tells a sender their queue is full (BR-S01).
-RULE_BACK_PRESSURE = "BR-S01"
+#: The answer to an XML sent with no invoice to take it (D121, D232).
+RULE_LONE_XML = "BR-E10"
+
+#: BR-K02: the typed key's RUC is wrong (R-S8).
+RULE_BAD_KEY_RUC = "BR-K02"
 #: Rule that acknowledges a queued invoice (BR-S09).
 RULE_ACK = "BR-S09"
 #: Rule that asks which open invoice an ambiguous upload belongs to (BR-D14).
@@ -159,8 +174,8 @@ async def handle_inbound(
     sender already has ``max_queued_per_sender`` active jobs, in which case it is
     answered with BR-S01 and ``back_pressure`` (BR-S01). A pdf or xml with an open
     invoice is ``stored`` as an upload for it (R-1.5); an xml with no open invoice is
-    refused with BR-E07, naming the photo and PDF size caps from
-    ``media_max_bytes``, and creates nothing (D58, D121). A text-only message may also
+    refused with BR-E10, naming the photo and PDF size caps from
+    ``media_max_bytes``, and creates nothing (D58, D121, D232). A text-only message may also
     run a command (R-10.1), answer a BR-F15 or BR-F02 portal question (R-11.4, D191),
     apply its edits (D97) and store its overrides (D70). ``timezone`` is the owner's zone for the dates
     a command prints (S11.4), and ``roles`` carries the admins, the payment flow and
@@ -204,8 +219,7 @@ async def _handle_press(
             else:
                 logger.info("ignored command button", extra={"profile_id": msg.profile_id})
         return None
-    if button_id.startswith(PAYMENT_BUTTON_PREFIX):
-        await handle_payment_press(conn, msg)
+    if await _handle_own_flow_press(conn, msg, button_id, roles):
         return None
     if button_id.startswith(TEACH_BUTTON_PREFIX) and roles.teach is not None:
         await handle_teach_press(conn, msg, roles.teach)
@@ -214,6 +228,21 @@ async def _handle_press(
         await handle_offer_press(conn, msg, roles.teach)
         return None
     return await handle_press(conn, msg, roles.laptop_flows, roles.field_ask, answer_field)
+
+
+async def _handle_own_flow_press(
+    conn: AsyncConnection[Any], msg: InboundMessage, button_id: str, roles: IntakeRoles
+) -> bool:
+    """Run a payment, Perunio admin or key flow press; return False for any other button."""
+    if button_id.startswith(PAYMENT_BUTTON_PREFIX):
+        await handle_payment_press(conn, msg)
+    elif is_perunio_button(button_id):
+        await handle_perunio_press(conn, msg, button_id, roles.admins)
+    elif is_key_button(button_id):
+        await handle_key_press(conn, msg, button_id)
+    else:
+        return False
+    return True
 
 
 async def _handle_non_press(
@@ -231,7 +260,7 @@ async def _handle_non_press(
         if any(attachment.kind == PDF_KIND for attachment in msg.attachments):
             return await _queue_or_back_pressure(conn, msg, max_queued_per_sender)
         return await _refuse_lone_xml(conn, msg, media_max_bytes)
-    return await _store_with_overrides(conn, msg, roles, timezone)
+    return await _store_with_overrides(conn, msg, roles, timezone, max_queued_per_sender)
 
 
 async def _lock_profile(conn: AsyncConnection[Any], profile_id: str) -> None:
@@ -271,26 +300,27 @@ async def _upload_without_open_invoice(conn: AsyncConnection[Any], msg: InboundM
 
     With no open invoice there is no quote that could resolve to one, so the
     PDF starts a new invoice and the XML is refused. With an open invoice the
-    upload stays an upload for it (R-1.5).
+    upload stays an upload for it (R-1.5). The key invoices with a queued retry
+    are locked first, so their fetch cannot file a PDF while this one is matched (R-S12).
     """
     if not any(attachment.kind in UPLOAD_KINDS for attachment in msg.attachments):
         return False
+    await lock_retrying_keys(conn, msg.profile_id)
     return not await list_open_invoices(conn, msg.profile_id)
 
 
 async def _refuse_lone_xml(
     conn: AsyncConnection[Any], msg: InboundMessage, media_max_bytes: MediaMaxBytes
 ) -> IntakeResult:
-    """Answer BR-E07 for an XML sent on its own and create nothing (D58, D121).
+    """Answer BR-E10 for an XML sent on its own and create nothing (D58, D121, D232).
 
     The text quotes the photo and PDF size caps from ``media_max_bytes``.
     """
-    text = MESSAGES[RULE_MEDIA_REJECTED].format(
-        reason_desc=REJECTION_DESC["unsupported_type"],
+    text = MESSAGES[RULE_LONE_XML].format(
         image_mb=media_max_bytes.image // MEGABYTE,
         pdf_mb=media_max_bytes.pdf // MEGABYTE,
     )
-    await _add_outbox(conn, msg, RULE_MEDIA_REJECTED, text)
+    await _add_outbox(conn, msg, RULE_LONE_XML, text)
     return IntakeResult(status="stored", invoice_id=None)
 
 
@@ -312,6 +342,7 @@ async def _store_with_overrides(
     msg: InboundMessage,
     roles: IntakeRoles,
     timezone: str,
+    max_queued_per_sender: int,
 ) -> IntakeResult:
     """Store a non-photo text, running its command or applying its edits and overrides.
 
@@ -324,7 +355,9 @@ async def _store_with_overrides(
     edit and still reaches the portal answer. Each edit and override is applied
     independently to the invoice it targets, and the result names the invoice the edits
     first touched. A pdf/xml upload is linked to the stuck invoice it belongs to
-    (R-1.5); another attachment kind, or a text with neither, changes nothing.
+    (R-1.5); another attachment kind, or a text with neither, changes nothing. A text that is
+    wholly a document key, with no edit or override in it, starts a fetch by key, after the
+    answers above and before the edits (R-S8, R-S9, E-D019).
     """
     if msg.attachments:
         return IntakeResult(status="stored", invoice_id=await _link_upload(conn, msg))
@@ -335,6 +368,25 @@ async def _store_with_overrides(
     edits = parse_edits(msg.text)
     overrides = parse_overrides(msg.text)
     is_edit = bool(edits.fields or overrides) or any(error.field is not None for error in edits.errors)
+    answered = await _answer_open_question(conn, msg, roles, is_edit=is_edit)
+    if answered is not None:
+        return answered
+    if not (edits.fields or edits.errors or overrides):
+        keyed = await _answer_key_text(conn, msg, max_queued_per_sender, timezone)
+        if keyed is not None:
+            return keyed
+    invoice_id = None
+    if edits.fields or edits.errors:
+        invoice_id = await apply_edits(conn, msg, edits, timezone=timezone)
+    if overrides:
+        invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
+    return IntakeResult(status="stored", invoice_id=invoice_id)
+
+
+async def _answer_open_question(
+    conn: AsyncConnection[Any], msg: InboundMessage, roles: IntakeRoles, *, is_edit: bool
+) -> IntakeResult | None:
+    """Let a pending captcha ask, a pinned field or a teach question take the text, else return None."""
     if not is_edit and await answer_captcha(conn, msg.profile_id, msg):
         return IntakeResult(status="stored", invoice_id=None)
     pinned = await _answer_pinned_field(conn, msg)
@@ -342,12 +394,29 @@ async def _store_with_overrides(
         return IntakeResult(status="stored", invoice_id=pinned)
     if roles.teach is not None and not is_edit and await answer(conn, roles.teach, msg):
         return IntakeResult(status="stored", invoice_id=None)
-    invoice_id = None
-    if edits.fields or edits.errors:
-        invoice_id = await apply_edits(conn, msg, edits)
-    if overrides:
-        invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
-    return IntakeResult(status="stored", invoice_id=invoice_id)
+    return None
+
+
+async def _answer_key_text(
+    conn: AsyncConnection[Any], msg: InboundMessage, max_queued_per_sender: int, timezone: str
+) -> IntakeResult | None:
+    """Answer a text that is a document key: BR-K02 for a bad RUC, else start the fetch (R-S8, R-S9).
+
+    Returns None when the text is not wholly a key, so it is handled as before (E-D019).
+    """
+    key = parse_key_text(msg.text)
+    if key is None:
+        return None
+    if isinstance(key, BadRuc):
+        reason = KEY_RUC_CHECK if key.check_digit else KEY_RUC_LENGTH.format(n=key.digits)
+        await _add_outbox(conn, msg, RULE_BAD_KEY_RUC, MESSAGES[RULE_BAD_KEY_RUC].format(reason=reason))
+        return IntakeResult(status="stored", invoice_id=None)
+    fixing = await key_invoice_fixing(conn, msg.profile_id)
+    if fixing is not None:
+        await correct_key(conn, msg, fixing, key, timezone)
+        return IntakeResult(status="stored", invoice_id=fixing)
+    started = await start_key_fetch(conn, msg, key, max_queued_per_sender, timezone)
+    return IntakeResult(status=started.status, invoice_id=started.invoice_id)
 
 
 async def _answer_pinned_field(conn: AsyncConnection[Any], msg: InboundMessage) -> int | None:
@@ -403,6 +472,8 @@ async def _link_upload(conn: AsyncConnection[Any], msg: InboundMessage) -> int |
     if invoice_id is None:
         await _ask_which_invoice(conn, msg)
         return None
+    if await take_key_upload(conn, msg, invoice_id):
+        return invoice_id
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
     await enqueue(conn, invoice_id, ATTACH_STEP)
     return invoice_id

@@ -6,7 +6,7 @@ import pytest
 
 from invoicebot.channels.base import SenderRole
 from invoicebot.kernel.access import areas_for, may_revoke
-from invoicebot.kernel.registry import AREAS
+from invoicebot.kernel.registry import AREA_TITLES, AREAS
 
 
 @pytest.mark.parametrize("role", ["owner", "admin"])
@@ -30,6 +30,8 @@ def test_areas_for_sender_gets_only_granted(granted: frozenset[str]) -> None:
         ("admin", "ventas", False),
         ("sender", "admin", True),
         ("sender", "ventas", True),
+        ("admin", "gastos", False),
+        ("sender", "gastos", True),
     ],
 )
 def test_may_revoke_protects_every_area_of_owner_and_admins(
@@ -37,3 +39,17 @@ def test_may_revoke_protects_every_area_of_owner_and_admins(
 ) -> None:
     """R-K11 the owner and config admins always hold every area; a sender's grants can be revoked."""
     assert may_revoke(target_role, area) is expected
+
+
+def test_gastos_is_a_business_area_everyone_in_charge_holds() -> None:
+    """R-G1 the owner and admins hold gastos, a sender holds it when granted, and it is titled "Gastos"."""
+    assert "gastos" in areas_for("owner", frozenset())
+    assert "gastos" in areas_for("admin", frozenset())
+    assert areas_for("sender", frozenset({"gastos"})) == frozenset({"gastos"})
+    assert AREA_TITLES["gastos"] == "Gastos"
+    assert [a for a in AREAS if a not in {"admin", "catalogo"}] == [
+        "ventas",
+        "compras",
+        "embarques",
+        "gastos",
+    ]

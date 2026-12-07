@@ -1,0 +1,130 @@
+"""R-G30: the ``modules.bank`` section of ``erp.yaml`` is validated at the boundary."""
+
+from __future__ import annotations
+
+from typing import Any
+
+import pytest
+from pydantic import ValidationError
+
+from invoicebot import secrets
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.modules.bank import settings as bank_settings
+from invoicebot.modules.bank.settings import BankSettings
+
+BA: dict[str, Any] = {
+    "code": "BA-PEN",
+    "name": "Banco A",
+    "currency": "PEN",
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-01",
+    "legacy_pattern": r"(?P<year>\d{4})-(?P<month>\d{2})",
+    "sheet_code": "BA",
+    "password_secret": "bank_ba_pen",
+}
+BB: dict[str, Any] = {
+    "code": "BB-USD",
+    "name": "Banco B",
+    "currency": "USD",
+    "last4": "5678",
+    "bank_folder": "Banco B",
+    "currency_folder": "Dolares",
+    "format": "month",
+    "first_month": "2026-03",
+    "sheet_code": "BB",
+}
+
+
+def _erp(*accounts: dict[str, Any], **extra: Any) -> ErpConfig:
+    section = {"statements_folder_id": "folder-1", "accounts": list(accounts), **extra}
+    return ErpConfig(modules={"bank": section})
+
+
+def test_from_erp_two_accounts_are_read() -> None:
+    """R-G30: two accounts load; ``first`` is the parsed first month."""
+    settings = BankSettings.from_erp(_erp(BA, BB))
+    assert [a.code for a in settings.accounts] == ["BA-PEN", "BB-USD"]
+    account = settings.account("BA-PEN")
+    assert account is not None
+    assert account.first == (2026, 1)
+    assert settings.account("nope") is None
+    assert settings.reminder_day == 1
+
+
+def test_from_erp_missing_section_raises_value_error() -> None:
+    """R-G30: no ``modules.bank`` section is a ValueError."""
+    with pytest.raises(ValueError, match=r"modules\.bank is missing"):
+        BankSettings.from_erp(ErpConfig())
+
+
+def test_unknown_key_is_rejected() -> None:
+    """R-G30: an unknown key is a ValidationError."""
+    with pytest.raises(ValidationError):
+        BankSettings.from_erp(_erp(BA, extra_key=1))
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        {"last4": "12a4"},
+        {"currency": "EUR"},
+        {"format": "week"},
+        {"first_month": "2026-13"},
+        {"bank_folder": "A/B"},
+        {"currency_folder": ""},
+        {"password_secret": "sol_clave"},
+        {"legacy_pattern": "("},
+        {"legacy_pattern": r"(?P<year>\d{4})"},
+        {"name": ""},
+        {"code": "ba pen"},
+    ],
+)
+def test_bad_account_value_is_rejected(change: dict[str, Any]) -> None:
+    """R-G30: each bad account field is a ValidationError."""
+    with pytest.raises(ValidationError):
+        BankSettings.from_erp(_erp({**BA, **change}))
+
+
+def test_reminder_day_above_28_is_rejected() -> None:
+    """R-G30: a reminder day past 28 is a ValidationError."""
+    with pytest.raises(ValidationError):
+        BankSettings.from_erp(_erp(BA, reminder_day=29))
+
+
+def test_no_accounts_is_rejected() -> None:
+    """R-G30: the section needs at least one account."""
+    with pytest.raises(ValidationError):
+        BankSettings.from_erp(_erp())
+
+
+def test_repeated_code_is_rejected_by_name() -> None:
+    """R-G30: two accounts with the same code give an error naming it."""
+    with pytest.raises(ValidationError, match="BA-PEN"):
+        BankSettings.from_erp(_erp(BA, {**BA, "last4": "9999"}))
+
+
+def test_two_active_accounts_with_same_last4_and_currency_are_rejected() -> None:
+    """R-G30: two active accounts never share ``(last4, currency)``."""
+    with pytest.raises(ValidationError, match="1234 PEN"):
+        BankSettings.from_erp(_erp(BA, {**BA, "code": "BA-2"}))
+
+
+def test_same_pair_with_one_inactive_is_valid() -> None:
+    """R-G30: an inactive account may share the pair."""
+    settings = BankSettings.from_erp(_erp(BA, {**BA, "code": "BA-2", "active": False}))
+    assert [a.code for a in settings.active_accounts] == ["BA-PEN"]
+
+
+def test_sol_prefix_matches_the_secrets_module() -> None:
+    """R-9.10: the module's copy of the SOL prefix is the one ``secrets`` enforces."""
+    assert bank_settings.SOL_KEY_PREFIX == secrets.SOL_KEY_PREFIX
+
+
+def test_two_active_accounts_with_same_sheet_code_and_currency_are_rejected() -> None:
+    """R-G34: the book is looked up by sheet code and currency, so two active accounts cannot share them."""
+    twin = {**BA, "code": "BA-2", "last4": "9999"}
+    with pytest.raises(ValueError, match="share sheet code BA PEN"):
+        BankSettings.from_erp(_erp(BA, twin))

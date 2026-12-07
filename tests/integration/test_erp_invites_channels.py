@@ -435,3 +435,29 @@ async def test_without_a_bot_username_only_whatsapp_is_offered(world: _World) ->
     question = await world.to_channel_question()
 
     assert [button.title for button in question.buttons] == ["WhatsApp"]
+
+
+async def test_the_invite_area_choice_lists_gastos_after_embarques(world: _World) -> None:
+    """R-G1, R-K22: the invite's area buttons end Ventas, Compras, Embarques, Gastos."""
+    menu = await world.send(text="/admin")
+    people = await world.press(menu, "Personas")
+    await world.press(people, "Invitar")
+
+    areas = await world.send(text=INVITED_NAME)
+
+    titles = [b.title for b in areas.buttons]
+    assert titles[titles.index("Embarques") + 1] == "Gastos"
+
+
+async def test_an_invite_for_gastos_gives_the_new_person_gastos(world: _World) -> None:
+    """R-G1, R-K22: an invite that chose only Gastos, added by number, leaves p-1 holding {"gastos"}."""
+    menu = await world.send(text="/admin")
+    people = await world.press(menu, "Personas")
+    await world.press(people, "Invitar")
+    areas = await world.press(await world.send(text=INVITED_NAME), "Gastos")
+    asked = await world.press(await world.press(areas, "Listo"), "WhatsApp")
+    assert asked.rule_id == "AD-013"
+    assert (await world.send(text=TYPED_NUMBER)).rule_id == "AD-016"
+
+    async with world.pool.connection() as conn:
+        assert await store.own_areas(conn, FIRST_PERSON) == frozenset({"gastos"})

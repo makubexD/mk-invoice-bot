@@ -15,7 +15,7 @@ from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
-from invoicebot.kernel.daily import module_daily_tasks
+from invoicebot.kernel.daily import DailySettings, module_daily_tasks
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
@@ -92,9 +92,14 @@ async def erp_wiring(
         cfg.owner.timezone,
         MenuSlot(),
     )
-    front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services)
+    focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
+    front_door = FrontDoor(registry, focus_timeout, texts, services)
     daily_tasks = module_daily_tasks(
-        registry, pool, services, texts, cfg.owner.profile, lambda: datetime.now(UTC)
+        registry,
+        pool,
+        services,
+        texts,
+        DailySettings(cfg.owner.profile, lambda: datetime.now(UTC), focus_timeout),
     )
     return ErpWiring(front_door, services, daily_tasks)
 

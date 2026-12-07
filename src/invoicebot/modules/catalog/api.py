@@ -5,10 +5,10 @@ Every function takes the caller's areas and checks their rights before it reads 
 """
 
 from collections.abc import Set as AbstractSet
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any, Final
+from typing import Any, Final, Literal, assert_never
 
 import yaml
 from psycopg import AsyncConnection
@@ -67,13 +67,23 @@ from invoicebot.modules.catalog.load import (
 )
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary
-from invoicebot.modules.catalog.parties import Party
+from invoicebot.modules.catalog.parties import NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
-from invoicebot.modules.catalog.suppliers import recheck_task
+from invoicebot.modules.catalog.suppliers import (
+    Existing,
+    Found,
+    Invalid,
+    NoAnswer,
+    NotInPadron,
+    Unknown,
+    lookup_supplier,
+    recheck_task,
+    verification_for,
+)
 from invoicebot.modules.catalog.texts_es import (
     CATALOG,
     LATER,
@@ -81,6 +91,7 @@ from invoicebot.modules.catalog.texts_es import (
     LOAD_SUMMARY,
     PIECES,
 )
+from invoicebot.sunat.port import SunatPort
 
 __all__ = [
     "LOAD_ACTOR",
@@ -98,9 +109,16 @@ __all__ = [
     "PriceLine",
     "PriceRequest",
     "ProductRequest",
+    "VendorCreated",
+    "VendorExisting",
+    "VendorInvalid",
+    "VendorNotFound",
+    "VendorRequest",
     "add_price",
     "build",
+    "categories",
     "create_product",
+    "create_vendor",
     "first_load",
     "get_customer",
     "get_product",
@@ -122,6 +140,8 @@ _NO_PERIOD: Final = "\u2014"
 # The right it takes to find each kind of record.
 _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
     ("supplier", "view_suppliers"),
+    ("supplier", "view_payees"),
+    ("vendor", "view_payees"),
     ("customer", "view_customers"),
     ("product", "view_products"),
     ("category", "view_products"),
@@ -197,21 +217,35 @@ async def search(
     """Return one page of the records the areas may view that match ``text`` (R-C4).
 
     Raises:
-        CatalogDenied: the areas may view nothing; every area of the catalog views products.
+        CatalogDenied: the areas may view no kind of record.
     """
-    require(areas, "view_products")
-    kinds = [kind for kind, action in _SEARCH_RIGHTS if allowed(areas, action)]
+    kinds = {kind for kind, action in _SEARCH_RIGHTS if allowed(areas, action)}
+    if not kinds:
+        raise CatalogDenied("view_products")
     return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
 
 
 async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
-    """Return the supplier, hidden or not, or None when ``party_id`` is not one.
+    """Return the supplier, or a vendor for a payee viewer, hidden or not; None for any other party.
+
+    Someone who may view only payees gets the reduced view (least privilege, E-D048, coordinator decision
+    2026-12-01): names, RUC and status fields, with no bank account, e-mails, quote e-mail, terms, address
+    or tax id.
 
     Raises:
-        CatalogDenied: the areas may not view suppliers.
+        CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor
+            without ``view_payees``.
     """
-    require(areas, "view_suppliers")
-    return await _party_of_kind(conn, party_id, "supplier")
+    if not (allowed(areas, "view_suppliers") or allowed(areas, "view_payees")):
+        raise CatalogDenied("view_suppliers")
+    party = await parties.get_party(conn, party_id)
+    if party is None or party.kind not in {"supplier", "vendor"}:
+        return None
+    if party.kind == "vendor":
+        require(areas, "view_payees")
+    if allowed(areas, "view_suppliers"):
+        return party
+    return replace(party, tax_id=None, address=None, terms=None, quote_email=None, emails=(), bank=None)
 
 
 async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
@@ -344,6 +378,103 @@ async def add_price(
         corrects_id=request.corrects_id,
     )
     return await prices.add_price(conn, price, actor=actor, now=now)
+
+
+@dataclass(frozen=True)
+class VendorInvalid:
+    """The text is not a RUC; ``reason`` says why."""
+
+    reason: str
+
+
+@dataclass(frozen=True)
+class VendorExisting:
+    """A supplier or vendor already has the RUC; nothing was written."""
+
+    party: Party
+
+
+@dataclass(frozen=True)
+class VendorNotFound:
+    """The port refused the RUC as invalid; nothing was written."""
+
+
+@dataclass(frozen=True)
+class VendorCreated:
+    """The vendor that was added."""
+
+    party: Party
+
+
+@dataclass(frozen=True)
+class VendorRequest:
+    """A vendor to add: its short name and, when it has one, the RUC the person typed."""
+
+    short_name: str
+    ruc: str | None
+
+
+VendorResult = VendorInvalid | VendorExisting | VendorNotFound | VendorCreated
+
+
+async def create_vendor(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    port: SunatPort,
+    request: VendorRequest,
+    *,
+    actor: str,
+    now: datetime,
+) -> VendorResult:
+    """Add a vendor, checking its RUC with SUNAT when it has one (E-D046, R-C5, R-C6).
+
+    Without a RUC only the short name is saved. When SUNAT cannot answer the vendor is saved
+    ``unverified`` and the daily recheck completes it (R-C21).
+
+    Raises:
+        CatalogDenied: the areas may not add vendors.
+    """
+    require(areas, "add_vendor")
+    name = request.short_name
+    if request.ruc is None:
+        return VendorCreated(await parties.add_vendor(conn, NewVendor(name), actor=actor, now=now))
+    outcome = await lookup_supplier(conn, port, request.ruc)
+    match outcome:
+        case Invalid(reason=reason):
+            return VendorInvalid(reason)
+        case Existing(party=party):
+            return VendorExisting(party)
+        case Unknown():
+            return VendorNotFound()
+        case Found(facts=facts):
+            new = NewVendor(
+                name,
+                ruc=facts.ruc,
+                legal_name=facts.legal_name,
+                estado=facts.estado,
+                condicion=facts.condicion,
+                address=facts.address,
+                verification=verification_for(facts),
+                checked_at=now,
+            )
+        case NotInPadron() | NoAnswer():
+            digits = "".join(char for char in request.ruc if char.isdigit())
+            new = NewVendor(name, ruc=digits, verification=verification_for(None))
+        case _:
+            assert_never(outcome)
+    return VendorCreated(await parties.add_vendor(conn, new, actor=actor, now=now))
+
+
+async def categories(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], purpose: Literal["catalog", "expenses"]
+) -> list[parties.Category]:
+    """Return the visible categories of the visible groups of ``purpose``, by group then name (E-D046).
+
+    Raises:
+        CatalogDenied: the areas may not pick categories.
+    """
+    require(areas, "pick_categories")
+    return await parties.categories(conn, purpose=purpose)
 
 
 def open_catalog(areas: AbstractSet[str]) -> Button | None:

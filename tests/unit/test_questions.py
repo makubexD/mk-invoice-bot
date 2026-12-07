@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from invoicebot.channels.buttons import button_id
 from invoicebot.config.models import Brand, Flow, Store
 from invoicebot.extract.fields import REQUIRED, Field, Reading, Source
@@ -81,6 +83,22 @@ def test_buyer_question_offers_yes_change_and_cancel() -> None:
     assert [button.title for button in buttons] == ["Sí", "Cambiar", "Cancelar"]
     assert "20000000002" in text
     assert "Trabajo" in text
+
+
+@pytest.mark.parametrize(("tipo", "label"), [("1", "DNI"), ("6", "RUC")])
+def test_buyer_question_names_the_document_type(tipo: str, label: str) -> None:
+    """BR-R04, D232: the question calls a DNI a DNI and a RUC a RUC."""
+    reading = Reading(
+        fields={
+            "tipo_doc_adq": Field(value=tipo, source="ocr", confidence=0.9, flag="inferred"),
+            "num_doc_adq": Field(value="40382716", source="ocr", confidence=0.9, flag="inferred"),
+        },
+        document_url=None,
+    )
+
+    text, _ = buyer_question(7, reading, _flow("Trabajo", ["01"]), 3)
+
+    assert f"leer bien el {label} del cliente (40382716?)" in text
 
 
 def test_buyer_question_buttons_carry_the_menu_number() -> None:

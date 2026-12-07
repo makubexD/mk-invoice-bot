@@ -15,6 +15,7 @@ outbox row commit together.
 
 from __future__ import annotations
 
+import hashlib
 import logging
 import time
 from collections.abc import Mapping, Sequence
@@ -34,6 +35,7 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
+from invoicebot.pipeline.key_data import awaiting_key, has_official_pdf
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.questions import (
     RULE_BRAND,
@@ -64,6 +66,8 @@ from invoicebot.routing.router import (
 )
 from invoicebot.rules.messages_es import (
     BUTTON_STATUS,
+    BUYER_DOC_LABEL,
+    DEFAULT_BUYER_DOC_LABEL,
     KIND_SUBJECT,
     MESSAGES,
     SUMMARY_DATE_FORMAT,
@@ -139,6 +143,7 @@ class _Decision:
     directory: StoreDirectory
     today: date
     menu: int
+    official_pdf: bool
 
 
 def make_route_handler(
@@ -162,6 +167,7 @@ def make_route_handler(
             reading = await load_reading(conn, job.invoice_id)
             flow_data = await load_flow_data(conn, job.invoice_id)
             today = await owner_today(conn, cfg.owner.timezone)
+            official_pdf = await has_official_pdf(conn, job.invoice_id)
         if reading is None:
             raise RuntimeError(f"invoice {job.invoice_id} has no reading")
         profile = cfg.profiles.get(invoice.profile_id)
@@ -191,6 +197,7 @@ def make_route_handler(
                         directory=directory,
                         today=today,
                         menu=menu,
+                        official_pdf=official_pdf,
                     )
                 )
                 await _write(conn, invoice, job.invoice_id, step)
@@ -222,6 +229,7 @@ def _decide(decision: _Decision) -> _Step:
         flow_line(resolved.flow, resolved.rule_id),
         decision.today,
         decision.cfg.extraction,
+        official_pdf=decision.official_pdf,
     )
     cap = _cap_check(decision.reading, resolved, decision.answers, decision.invoice_id, summary)
     if cap is not None:
@@ -401,7 +409,8 @@ async def _claim(
 
     The key is scoped to the invoice's profile (D93), so the same invoice may be read by
     two profiles. An incomplete key is not claimed: without all four parts it cannot
-    identify an invoice, so the checks run as before.
+    identify an invoice, so the checks run as before. A holder that is a key invoice with no
+    file gives the key up, so a PDF the sender sends is no duplicate of its own key (R-S12).
     """
     held = await file_holder(conn, invoice_id, profile_id)
     if held is not None:
@@ -409,7 +418,20 @@ async def _claim(
     key = natural_key(profile_id, reading)
     if key is None:
         return None
+    holder = await claim_natural_key(conn, invoice_id, key)
+    if holder is None or not await _cancel_waiting_key(conn, holder.invoice_id):
+        return holder
     return await claim_natural_key(conn, invoice_id, key)
+
+
+async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:
+    """Cancel the holder with BR-E04, without a message, when it still waits for its file (R-S12)."""
+    # shortcut: a fetch mid-purchase may still pay; the port call is outside any lock.
+    await lock_invoice(conn, holder_id)  # its fetch may be storing the PDF right now
+    if await awaiting_key(conn, holder_id) is None:
+        return False
+    await set_state(conn, holder_id, CANCELLED, rule_id=RULE_DUPLICATE)
+    return True
 
 
 def natural_key(profile_id: str, reading: Reading) -> str | None:
@@ -482,15 +504,20 @@ async def _raise_unrouted(
 
 
 def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> GapSighting:
-    """Build one UNROUTED_BUYER sighting from the buyer document (BR-R06, R-11.12, D120)."""
+    """Build one UNROUTED_BUYER sighting from the buyer document (BR-R06, R-11.12, D120).
+
+    The subject names the document type, ``DNI`` or ``RUC`` (D232).
+    """
+    doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
+    part = _marker_part(num_doc_adq)
     return GapSighting(
         kind=UNROUTED_BUYER,
-        parts=(num_doc_adq,),
-        subject=KIND_SUBJECT[UNROUTED_BUYER].format(num_doc_adq=num_doc_adq),
+        parts=(part,),
+        subject=KIND_SUBJECT[UNROUTED_BUYER].format(doc_label=doc_label, num_doc_adq=num_doc_adq),
         invoice_id=invoice_id,
         fields=IssueFields(
             kind=UNROUTED_BUYER,
-            fingerprint=fingerprint(UNROUTED_BUYER, num_doc_adq),
+            fingerprint=fingerprint(UNROUTED_BUYER, part),
             ruc_emisor=_ruc_int(reading.value("ruc_emisor")),
             razon_social=reading.value("razon_social"),
             tipo=reading.value("tipo"),
@@ -501,9 +528,19 @@ def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> G
     )
 
 
+def _marker_part(num_doc_adq: str) -> str:
+    """Return the buyer number as it may appear in an issue marker: a RUC as is, a DNI hashed (D120, D232).
+
+    A buyer DNI is personal data, so it never reaches a GitHub issue body (R-11.12).
+    """
+    if len(num_doc_adq) == _RUC_LENGTH:
+        return num_doc_adq
+    return "h" + hashlib.sha256(num_doc_adq.encode()).hexdigest()[:12]
+
+
 def _ruc_int(value: str | None) -> int | None:
     """Return ``value`` as an int when it is 11 digits, else None (R-11.12)."""
-    if value is None or len(value) != 11 or not value.isdecimal():
+    if value is None or len(value) != _RUC_LENGTH or not value.isdecimal():
         return None
     return int(value)
 
@@ -555,6 +592,8 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
 
 #: The readers whose buyer D212 repairs or D213 matches from text: an OCR read or a PDF text layer, or a QR
 #: from a URL host not in ``qr_url_hosts`` (D217).
+#: Digits in a RUC; any other buyer number is a DNI (R-11.12).
+_RUC_LENGTH = 11
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 

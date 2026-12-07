@@ -275,6 +275,7 @@ forbidden_modules =
     invoicebot.net
     invoicebot.ops
     invoicebot.padron
+    invoicebot.pdfunlock
     invoicebot.pipeline
     invoicebot.queue
     invoicebot.rehearse
@@ -318,6 +319,44 @@ forbidden_modules =
     invoicebot.modules.catalog
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.catalog.api
+
+[importlinter:contract:expenses-internals-private]
+name = Admin and the catalog do not import expenses (R-G24)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.catalog
+forbidden_modules =
+    invoicebot.modules.expenses
+
+[importlinter:contract:expenses-uses-catalog-api]
+name = Expenses imports only the catalog's api (R-G24)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.expenses
+forbidden_modules =
+    invoicebot.modules.catalog
+ignore_imports =
+    invoicebot.modules.expenses.** -> invoicebot.modules.catalog.api
+# Nothing in expenses imports the catalog yet (part 2's screens will).
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:bank-internals-private]
+name = Admin and the catalog reach the bank only through its api (R-G2)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.catalog
+forbidden_modules =
+    invoicebot.modules.bank
+ignore_imports =
+    invoicebot.modules.admin.** -> invoicebot.modules.bank.api
+    invoicebot.modules.catalog.** -> invoicebot.modules.bank.api
+# Nothing imports the bank's api yet (E4a's monthly check and the Admin screen will).
+unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)

@@ -35,6 +35,7 @@ flowchart LR
         routing["routing: buyer → flow"]
         rules["rules: BR-* catalog, es-PE texts"]
         extract["extract: QR, OCR, PDF, XML"]
+        pdfunlock["pdfunlock: remove a statement's password"]
         store[("store: Postgres SQL functions")]
     end
 
@@ -62,7 +63,7 @@ flowchart LR
 
     app["app.py: startup wiring"]
     cli["cli.py: operator commands"]
-    helpers[["helper subprocesses: extract, browser (sandbox.py)"]]
+    helpers[["helper subprocesses: extract, pdfunlock, browser (sandbox.py)"]]
     events["events (v1.1)"]
 
     meta -- webhook --> api
@@ -90,6 +91,7 @@ flowchart LR
     channels --> meta
     telegram_channel --> telegram
     extract -. heavy work .-> helpers
+    pdfunlock -. heavy work .-> helpers
     fetchers -. browser .-> helpers
     fetchers --> net
     fetchers --> auth
@@ -120,6 +122,7 @@ flowchart LR
 | `routing`      | Picks the flow for an invoice from its buyer and the configured rules (R-3.1).                 |
 | `rules`        | Business-rule catalog and es-PE user messages (spec 06).                                       |
 | `extract`      | Pure reading and checking of invoice data: QR payloads, images, PDF and XML.                   |
+| `pdfunlock`    | Helper process that removes a bank statement's password (E-D037).                              |
 | `store`        | Postgres: the connection pool and one module of SQL functions per table group.                 |
 | `fetchers`     | Get an invoice's official PDF and XML (R-5.1).                                                 |
 | `sinks`        | Where a filed invoice goes: OneDrive folder, Excel, mail, Drive, Sheets.                       |

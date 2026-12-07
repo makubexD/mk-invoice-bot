@@ -15,6 +15,7 @@ from dataclasses import dataclass
 
 from invoicebot.extract.fields import (
     BUYER_NAME,
+    DNI_DOCUMENT_TYPE,
     ISSUER_NAME,
     MAX_PRINTED_URL_CHARS,
     PRINTED_URL_PATH_CHARS,
@@ -215,6 +216,33 @@ def _add_rucs(
         fields["tipo_doc_adq"] = _ocr_field(RUC_DOCUMENT_TYPE, buyer.confidence, flag="inferred")
     else:
         fields.update(_buyer_hints(searched, spans, rules))
+        _add_buyer_dni(fields, searched, spans, rules)
+
+
+def _add_buyer_dni(
+    fields: dict[str, Field],
+    searched: str,
+    spans: tuple[_WordSpan, ...],
+    rules: ParsingRules,
+) -> None:
+    """Set the buyer's document to the DNI read after a DNI keyword, flagged ``inferred`` (D232)."""
+    dni = _read_buyer_dni(searched, spans, rules)
+    if dni is not None:
+        fields["num_doc_adq"] = dni
+        fields["tipo_doc_adq"] = _ocr_field(DNI_DOCUMENT_TYPE, dni.confidence, flag="inferred")
+
+
+def _read_buyer_dni(
+    searched: str,
+    spans: tuple[_WordSpan, ...],
+    rules: ParsingRules,
+) -> Field | None:
+    """Return the first DNI the ``dni`` rules match, flagged ``inferred``, or None (D232)."""
+    for pattern in rules.dni:
+        for match in _matches(pattern, searched):
+            confidence = _confidence(spans, *match.span("value"))
+            return _ocr_field(match.group("value"), confidence, flag="inferred")
+    return None
 
 
 def _read_issuer_name(

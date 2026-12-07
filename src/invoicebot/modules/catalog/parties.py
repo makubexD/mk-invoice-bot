@@ -155,6 +155,20 @@ class NewSupplier:
 
 
 @dataclass(frozen=True)
+class NewVendor:
+    """The facts of a vendor to add; only the short name is required (E-D046)."""
+
+    short_name: str
+    ruc: str | None = None
+    legal_name: str | None = None
+    estado: str | None = None
+    condicion: str | None = None
+    address: str | None = None
+    verification: str | None = None
+    checked_at: datetime | None = None
+
+
+@dataclass(frozen=True)
 class NewCustomer:
     """The facts of a customer to add (R-C10)."""
 
@@ -220,6 +234,36 @@ async def add_supplier(
     await _link_categories(conn, party_id, category_ids)
     detail = {**asdict(supplier), "category_ids": category_ids}
     await _audit(conn, now, actor, "supplier_added", subject_of("supplier", party_id), detail)
+    return await _stored_party(conn, party_id)
+
+
+async def add_vendor(conn: AsyncConnection[Any], vendor: NewVendor, *, actor: str, now: datetime) -> Party:
+    """Add a vendor in PEN, with no category, for whoever a business expense is paid to (E-D046).
+
+    Raises:
+        psycopg.errors.UniqueViolation: the RUC is already in the catalog.
+    """
+    cur = await conn.execute(
+        "INSERT INTO catalog_parties (kind, short_name, legal_name, ruc, address, currency, "
+        "sunat_estado, sunat_condicion, sunat_checked_at, verification, created_by, created_at) "
+        "VALUES ('vendor', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING id",
+        (
+            vendor.short_name,
+            vendor.legal_name,
+            vendor.ruc,
+            vendor.address,
+            _SUPPLIER_CURRENCY,
+            vendor.estado,
+            vendor.condicion,
+            vendor.checked_at,
+            vendor.verification,
+            actor,
+            now,
+        ),
+    )
+    party_id = _new_id(await cur.fetchone())
+    detail = asdict(vendor)
+    await _audit(conn, now, actor, "vendor_added", subject_of("vendor", party_id), detail)
     return await _stored_party(conn, party_id)
 
 
@@ -310,8 +354,8 @@ async def count_parties(conn: AsyncConnection[Any], kind: str) -> int:
 
 
 async def unverified_suppliers(conn: AsyncConnection[Any]) -> list[Party]:
-    """Return every unverified supplier, hidden ones included, oldest id first (R-C21)."""
-    clause = sql.SQL("WHERE kind = 'supplier' AND verification = 'unverified' ORDER BY id")
+    """Return every unverified supplier or vendor, hidden ones included, oldest id first (R-C21)."""
+    clause = sql.SQL("WHERE kind IN ('supplier', 'vendor') AND verification = 'unverified' ORDER BY id")
     return await _parties(conn, clause, ())
 
 

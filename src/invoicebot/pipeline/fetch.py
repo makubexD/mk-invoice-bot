@@ -65,6 +65,7 @@ from invoicebot.gaps.kinds import fingerprint
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.captcha import AskContext, AskedInvoice, CaptchaResumer, ask, drop_image
 from invoicebot.pipeline.deliver import AUTH_PROVIDER_SLUGS, RULE_AUTH_ADMIN
+from invoicebot.pipeline.docs_help import asked_portal
 from invoicebot.pipeline.gaps import GapContext, GapSighting, close_if_fixed, raise_gap
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.manual_message import PORTAL_FETCHER as PORTAL_FETCHER
@@ -80,6 +81,7 @@ from invoicebot.pipeline.outgoing import Addressee, outbound, queue_admin_alert,
 from invoicebot.pipeline.portal_link import portal_offer
 from invoicebot.pipeline.questions import (
     RULE_DOCS_NEEDED,
+    RULE_REPROCESS,
     ask_portal_buttons,
     docs_needed_buttons,
     retry_button,
@@ -89,7 +91,7 @@ from invoicebot.pipeline.steps import FETCH_STEP as FETCH_STEP
 from invoicebot.pipeline.summary import review_fields
 from invoicebot.pipeline.summary_post import post_summary
 from invoicebot.queue.jobs import Job, enqueue, is_superseded
-from invoicebot.queue.outbox import last_text
+from invoicebot.queue.outbox import newest_rule
 from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import (
     BUTTON_VOID,
@@ -663,12 +665,16 @@ async def _wait_notice(
     fetcher: str,
     next_at: datetime,
 ) -> None:
-    """Queue the first wait's message: BR-F13 once per invoice for the inbox, else the portal line (D215)."""
+    """Queue the first wait's message: the inbox's BR-F13, else the portal line (D215, D232).
+
+    BR-F13 goes once per invoice, so an edit's new round sends nothing (D215); a round
+    after ``/reprocesar`` sends it again (D232).
+    """
     invoice_id = inputs.job.invoice_id
     if fetcher != EMAIL_INBOX_FETCHER:
         await _notify(conn, inputs, None, FETCH_WAITING.format(id=invoice_id))
         return
-    if await last_text(conn, invoice_id, RULE_DOCS_NEEDED) is not None:
+    if await newest_rule(conn, invoice_id, (RULE_DOCS_NEEDED, RULE_REPROCESS)) == RULE_DOCS_NEEDED:
         return
     owner_timezone = ZoneInfo(inputs.cfg.owner.timezone)
     inbox_schedule = _schedule_entries(EMAIL_INBOX_FETCHER, inputs.flow, inputs.invoice, inputs.schedules)
@@ -708,9 +714,15 @@ def _portal_links(
 
 
 async def _offer_portal(conn: AsyncConnection[Any], inputs: _Inputs, reading: Reading) -> bool:
-    """Return True when BR-F13 offers [🔗]: teaching is on and the issuer has no portal or link (D189)."""
+    """Return True when BR-F13 offers [🔗] (D189, D232).
+
+    Teaching is on, the issuer has no portal or link, and the invoice was not asked about its
+    portal yet, so a BR-F13 after ``/reprocesar`` never carries a stale button.
+    """
     ruc_emisor = reading.value("ruc_emisor")
     if not inputs.cfg.gaps.teach_via_chat or ruc_emisor is None:
+        return False
+    if await asked_portal(conn, inputs.job.invoice_id):
         return False
     if portal_for(ruc_emisor, inputs.directory) is not None:
         return False

@@ -1,0 +1,67 @@
+"""Reading a payment proof and an invoice number (R-G4, R-G13, E-D045)."""
+
+from __future__ import annotations
+
+from datetime import date
+from decimal import Decimal
+
+from invoicebot.modules.expenses.reading import (
+    ProofReading,
+    doc_from_name,
+    doc_from_text,
+    read_proof,
+)
+
+TODAY = date(2026, 11, 30)
+
+
+def test_transfer_receipt_with_labels_on_their_own_lines() -> None:
+    """R-G4: amount after a label line, spanish month date, payee on the next line."""
+    text = (
+        "Constancia de transferencia\nMonto transferido\nS/ 1,200.00\n"
+        "Fecha\n14 nov 2026 10:32\nDestinatario\nGrifo Sur SAC"
+    )
+    assert read_proof(text, TODAY) == ProofReading(
+        Decimal("1200.00"), "PEN", date(2026, 11, 14), "Grifo Sur SAC"
+    )
+
+
+def test_dollar_amount_slash_date_and_inline_payee() -> None:
+    """R-G4: US$ means USD, dd/mm/yyyy date, payee after a colon."""
+    text = "Importe: US$ 350.50\nFecha: 03/11/2026\nBeneficiario: Peaje Norte"
+    assert read_proof(text, TODAY) == ProofReading(Decimal("350.50"), "USD", date(2026, 11, 3), "Peaje Norte")
+
+
+def test_several_unlabelled_amounts_give_none() -> None:
+    """E-D045: two amounts and no label is not guessed."""
+    found = read_proof("S/ 20.00\nS/ 5.00", TODAY)
+    assert found.amount is None
+    assert found.currency is None
+
+
+def test_only_money_without_label_and_set_month() -> None:
+    """R-G4: the only money counts; `set` is September."""
+    text = "Yape\nS/ 45\n12 set 2026\nPara: Ana"
+    assert read_proof(text, TODAY) == ProofReading(Decimal(45), "PEN", date(2026, 9, 12), "Ana")
+
+
+def test_future_date_gives_none() -> None:
+    """R-G4: a date after today is not read."""
+    assert read_proof("Fecha 01/12/2026", TODAY).paid_on is None
+
+
+def test_no_payee_label_gives_none() -> None:
+    """R-G4: without a label there is no payee."""
+    assert read_proof("S/ 10.00", TODAY).payee is None
+
+
+def test_doc_from_name() -> None:
+    """R-G13: series and number from a file name, zeros dropped, case ignored."""
+    assert doc_from_name("F001-00000123.pdf") == ("factura", "F001-123")
+    assert doc_from_name("b001-9 boleta.pdf") == ("boleta", "B001-9")
+    assert doc_from_name("scan.pdf") is None
+
+
+def test_doc_from_text() -> None:
+    """R-G13: series and number from the PDF text, spaces around the dash allowed."""
+    assert doc_from_text("FACTURA ELECTRÓNICA\nE001 - 45") == ("factura", "E001-45")

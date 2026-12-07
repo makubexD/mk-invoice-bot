@@ -63,6 +63,9 @@ sunat:
   port: fake                            # fake | mk_sunat (R-S4)
   fake_data: null                       # the fake's YAML; null = an empty fake
   timeout_seconds: 20
+  key_retry_minutes: 30                 # fetch by key: ask again this often while Perunio does not answer (R-S12)
+  key_retry_until: "18:00"              # ... until this time of the next day, local to owner.timezone; keep the quotes
+  perunio_low_credits: 20               # tell the admin at this many Perunio credits or fewer (R-S13)
 
 extraction:
   max_image_px: 2000
