@@ -14,8 +14,8 @@ exactly one JSON line is printed:
 * ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, or input above the caps.
 
 ``text`` is every page's text joined by newlines. Nothing else is printed: no password, no sign of which one
-worked, no input. The process caps its address space, CPU time and file writes before it decodes anything
-(R-9.1, R-9.2), like the extract helper.
+worked, no input. The process caps its address space, CPU time, file writes and core dumps before it decodes
+anything (R-9.1, R-9.2).
 """
 
 from __future__ import annotations
@@ -35,11 +35,13 @@ from pypdfium2 import PdfDocument, PdfiumError
 EXIT_FAILURE = 1
 ARGUMENT_COUNT = 2
 #: Address space one run may use (R-9.1).
-MAX_ADDRESS_SPACE_BYTES = 1024 * 1024 * 1024
+MAX_ADDRESS_SPACE_BYTES = 512 * 1024 * 1024
 #: CPU seconds the helper may burn before the kernel ends it (R-9.2).
-MAX_CPU_SECONDS = 30
+MAX_CPU_SECONDS = 10
 #: The helper writes to stdout only; a file write means something is wrong (R-9.2).
 MAX_FILE_BYTES = 0
+#: A core dump would put the passwords on disk (R-9.2).
+MAX_CORE_BYTES = 0
 #: Room on stdin for the JSON around the base64 PDF: the passwords and the keys.
 JSON_ALLOWANCE_BYTES = 64 * 1024
 #: Base64 turns every 3 bytes into 4 characters.
@@ -54,10 +56,11 @@ UNREADABLE = "unreadable"
 
 
 def _limit_resources() -> None:
-    """Cap address space, CPU time and file writes before any byte is decoded (R-9.1, R-9.2)."""
+    """Cap address space, CPU time, file writes and core dumps before any byte is decoded (R-9.1, R-9.2)."""
     resource.setrlimit(resource.RLIMIT_AS, (MAX_ADDRESS_SPACE_BYTES, MAX_ADDRESS_SPACE_BYTES))
     resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
+    resource.setrlimit(resource.RLIMIT_CORE, (MAX_CORE_BYTES, MAX_CORE_BYTES))
 
 
 def _parse_input(raw: bytes, max_bytes: int) -> tuple[bytes, list[str]] | None:

@@ -3,15 +3,20 @@
 from __future__ import annotations
 
 import base64
+import io
 import json
+import os
 import subprocess
 import sys
+import zlib
 from datetime import date
 
 import pypdfium2 as pdfium
 import pytest
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from invoicebot.kernel.pdf_unlock import PdfUnreadable
+from invoicebot.pdfunlock.unlock import DEFAULT_MAX_BYTES, DEFAULT_MAX_PAGES, HelperUnlocker
 
 PASSWORD = "right"  # noqa: S105 - synthetic test password
 MAX_BYTES = 1_000_000
@@ -122,3 +127,68 @@ def test_bad_arguments_exit_non_zero() -> None:
     """E-D037: a missing or non-numeric argument is an exit code 1."""
     done = _helper(["x"], b"")
     assert done.returncode == 1
+
+
+def _saved(document: pdfium.PdfDocument) -> bytes:
+    buffer = io.BytesIO()
+    document.save(buffer)
+    document.close()
+    return buffer.getvalue()
+
+
+def _flate_bomb() -> bytes:
+    """A small PDF whose one content stream draws text millions of times."""
+    stream = zlib.compress(b"BT /F1 12 Tf " + b"(a) Tj\n" * 5_000_000 + b"ET", 9)
+    head = (
+        b"%PDF-1.4\n"
+        b"1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n"
+        b"2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n"
+        b"3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 595 842] /Contents 4 0 R"
+        b" /Resources << /Font << /F1 5 0 R >> >> >> endobj\n"
+        b"5 0 obj << /Type /Font /Subtype /Type1 /BaseFont /Helvetica >> endobj\n"
+    )
+    contents = b"4 0 obj << /Length %d /Filter /FlateDecode >>\nstream\n" % len(stream)
+    return head + contents + stream + b"\nendstream endobj\ntrailer << /Root 1 0 R >>\n%%EOF\n"
+
+
+def test_helper_process_sets_the_core_limit_with_the_others() -> None:
+    """R-9.2: the helper holds the passwords, so it may not dump core; memory and CPU are capped too."""
+    code = (
+        "import resource as r; from invoicebot.pdfunlock.__main__ import _limit_resources as limit; limit();"
+        "print([r.getrlimit(n)[1] for n in (r.RLIMIT_AS, r.RLIMIT_CPU, r.RLIMIT_FSIZE, r.RLIMIT_CORE)])"
+    )
+    done = subprocess.run(  # noqa: S603 - fixed argv: this interpreter running our own code
+        [sys.executable, "-c", code], capture_output=True, check=True, timeout=60
+    )
+    assert json.loads(done.stdout) == [512 * 1024 * 1024, 10, 0, 0]
+
+
+def test_statement_with_the_most_pages_still_opens() -> None:
+    """R-9.1: the limits leave room for a statement of ``DEFAULT_MAX_PAGES`` pages."""
+    source = pdfium.PdfDocument(_month_pdf())
+    document = pdfium.PdfDocument.new()
+    document.import_pages(source, [0] * DEFAULT_MAX_PAGES)
+    pdf = _saved(document)
+    source.close()
+    result, _ = _run(pdf, [], max_pages=DEFAULT_MAX_PAGES)
+    assert result["state"] == "plain"
+    assert result["text"].count("Moneda") == DEFAULT_MAX_PAGES
+
+
+def test_pdf_near_max_bytes_still_opens() -> None:
+    """R-9.1: the limits leave room for a PDF just under the size cap."""
+    document = pdfium.PdfDocument.new()
+    document.new_page(595, 842)
+    document.new_attachment("padding").set_data(os.urandom(DEFAULT_MAX_BYTES - 100_000))
+    pdf = _saved(document)
+    assert DEFAULT_MAX_BYTES - 100_000 < len(pdf) <= DEFAULT_MAX_BYTES
+    result, _ = _run(pdf, [], max_bytes=DEFAULT_MAX_BYTES)
+    assert result["state"] == "plain"
+
+
+async def test_flate_bomb_is_ended_by_the_limits_not_by_the_timeout() -> None:
+    """R-9.2: a small PDF that expands enormously dies in the helper before the caller's timeout."""
+    pdf = _flate_bomb()
+    assert len(pdf) < 200_000
+    with pytest.raises((RuntimeError, PdfUnreadable)):
+        await HelperUnlocker(passwords=()).unlock(pdf)
