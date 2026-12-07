@@ -26,7 +26,7 @@ class BankHandler:
             StorageUnavailable: Drive failed; the kernel answers K-001 (R-K14, D10).
         """
         if msg.button_id == ids.LATER:
-            await _close_own_focus(ctx)  # D7: nothing is sent
+            await intake.close_own_focus(ctx)  # D7: nothing is sent
         elif msg.button_id == ids.FOLDER:
             link = _FOLDER_LINK.format(folder_id=self._settings.statements_folder_id)
             await ctx.reply("BA-010", record=ids.RECORD, link=link)
@@ -43,12 +43,6 @@ class BankHandler:
         if gaps:
             await ctx.set_focus(ids.WAITING, {})
         else:
-            await _close_own_focus(ctx)
+            await intake.close_own_focus(ctx)
         buttons = (Button(id=ids.FOLDER, title=FOLDER),)
         await ctx.reply(status.text_id, buttons=buttons, record=status.record, **status.values)
-
-
-async def _close_own_focus(ctx: ModuleContext) -> None:
-    """End the focus only when it is the bank's; another module's conversation stays (D7)."""
-    if ctx.focus is not None and ctx.focus.module == ids.NAME:
-        await ctx.close_focus()

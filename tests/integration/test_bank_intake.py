@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import io
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
@@ -295,3 +296,34 @@ async def test_drive_failure_records_nothing_and_a_resend_files_it(bank: _Bank) 
     again = await bank.send(_pen())
     assert [r.rule_id for r in again] == ["BA-002"]
     assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_month_not_over_is_not_filed(bank: _Bank) -> None:
+    """R-G33 a statement of the month still running gets BA-007 and nothing is kept."""
+    replies = await bank.send(statement_pdf(month_lines_of("5678", "USD", "DICIEMBRE", 2026)))
+
+    assert [r.rule_id for r in replies] == ["BA-007"]
+    assert bank.uploads() == []
+
+
+async def test_pdf_waits_while_another_sender_files_that_month(bank: _Bank) -> None:
+    """R-G33 the month is locked before it is looked up, so two senders cannot both upload it."""
+    async with bank.pool.connection() as conn:
+        await bank_store.lock_month(conn, "BA-PEN", 2026, 11)
+        sending = asyncio.create_task(bank.send(_pen()))
+        done, _ = await asyncio.wait({sending}, timeout=3)
+        assert not done
+        assert bank.uploads() == []
+    await sending
+
+    assert len(bank.uploads()) == 1
+
+
+async def test_last_statement_keeps_a_file_still_waiting_for_an_answer(bank: _Bank) -> None:
+    """R-G26, R-G33 after BA-011 the step stays while "Es una factura" is still on offer."""
+    await bank.send(b"not a pdf", mime="image/jpeg", name="foto.jpg")
+    await bank.send(_pen())
+    replies = await bank.send(_usd())
+
+    assert [r.rule_id for r in replies] == ["BA-011"]
+    assert await bank.focus() == ids.WAITING

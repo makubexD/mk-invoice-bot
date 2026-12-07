@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import Media, MediaRefused
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnlocker, PdfUnreadable, UnlockedPdf
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import K_FILE, ModuleContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids, statement, store
 from invoicebot.modules.bank.names import (
@@ -45,6 +45,8 @@ async def take_statement(
     Raises:
         StorageUnavailable: Drive failed; nothing is recorded and sending it again works (D10).
         MediaUnavailable: the channel could not give the file now.
+        TimeoutError: the unlock helper ran out of time.
+        RuntimeError: the unlock helper failed.
     """
     unlocked = await _open_pdf(ctx, msg, seams)
     if unlocked is None:
@@ -100,6 +102,12 @@ async def _file(
 ) -> None:
     """Keep a matched statement, unless its month is already filed (D10, D11)."""
     account, year, month = found.account, found.year, found.month
+    if (year, month) > coverage.last_closed(ctx.now, ctx.timezone):
+        # Filed early, it would keep the whole month's statement out as already filed.
+        period = f"{month_name(month)} {year}"
+        await ctx.reply("BA-007", record=ids.RECORD, account=account_label(account), period=period)
+        return
+    await store.lock_month(ctx.conn, account.code, year, month)
     row = await store.get_statement(ctx.conn, account.code, year, month)
     if row is not None:
         await ctx.reply("BA-008", record=ids.RECORD, name=row.file_name)
@@ -165,4 +173,14 @@ async def _confirm(
         await ctx.reply("BA-002", buttons=(), record=ids.RECORD, n=count, **values)
         return
     await ctx.reply("BA-011", buttons=(), record=ids.RECORD, last=month_name(last[1]), **values)
-    await ctx.close_focus()
+    await close_own_focus(ctx)
+
+
+async def close_own_focus(ctx: ModuleContext) -> None:
+    """End the bank's focus; another module's conversation stays (D7).
+
+    A focus that still holds a file stays too: closing it would leave "Es una factura" unanswered.
+    """
+    focus = ctx.focus
+    if focus is not None and focus.module == ids.NAME and K_FILE not in focus.state:
+        await ctx.close_focus()

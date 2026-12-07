@@ -687,7 +687,8 @@ see "Turn it on" below.
   | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
 
   Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when there are no older files.
-  A month whose old name does not match is asked for again. Check the file with
+  A month whose old name does not match is asked for again. Two accounts that share a folder need patterns that
+  cannot match each other's files. Check the file with
   `uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"`.
 
 - **Passwords.** Add each `password_secret` name and its value to the secrets file with `scripts/secrets_edit.py`
@@ -700,15 +701,19 @@ see "Turn it on" below.
   - The copy without security can be larger than the client's output cap, as can accented text once JSON-escaped.
     For an xref-stream PDF the copy keeps an inert `/Encrypt` entry.
   - The client does not check the types of the helper's answer.
-- **Turn it on**, only after all three. Enabling `bank` before the second one turns **every** ERP module off.
+- **Also before turning it on:** move the intake out of the webhook request. Today the download, the unlock and the
+  Drive calls run inside the message's transaction, and the wait for the shared heavy slot has no deadline. Several
+  PDFs sent at once can use up the database pool and stall capture.
+- **Turn it on**, only after that and all three. Enabling `bank` before the second one turns **every** ERP module off.
   1. E4a part 3's Drive adapter is in place, with the full Drive scope (E-D049).
   2. The composition-root change, for the coordinator. `app.py` and `cli.py` build
-     `ModuleDeps(<SUNAT port>, <RUC>)` today; both must also pass `folders` (that Drive adapter), `media` (a
-     `ChannelMedia` over the channels) and
-     `pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY)`, where
-     `bank_section` is `modules.bank` of `erp.yaml`. In `app.py`, `prefixes` and the channels are built after the
-     ERP wiring today, so the order changes too. `cli.py` has no `prefixes`: it only builds the Menús and opens no
-     PDF.
+     `ModuleDeps(<SUNAT port>, <RUC>)` today; both must also pass `folders`, `media` and `pdf_unlocker`.
+     - `app.py`: `folders` is that Drive adapter; `media` is the `MediaSlot` filled after the channels exist;
+       `pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY)`, where
+       `bank_section` is `modules.bank` of `erp.yaml`. `prefixes` is built after the ERP wiring today, so it moves up.
+     - `cli.py` only builds the Menús. It passes the same `folders`, an empty `MediaSlot()` and
+       `HelperUnlocker(passwords=(), slot=HEAVY)`, so it loads no password. Left out, publishing the Menús drops every
+       ERP command.
   3. `bank` is added to `enabled`, and the app is restarted.
 - **First run.** Months older than the last closed one are listed together (BA-003). The owner's first real statement
   is checked in a Claude session on the server, never by the `mk-exec` worker; a header it does not read becomes a

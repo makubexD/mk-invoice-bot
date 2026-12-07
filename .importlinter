@@ -342,9 +342,6 @@ forbidden_modules =
     invoicebot.modules.bank
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.bank.api
-    invoicebot.modules.catalog.** -> invoicebot.modules.bank.api
-# The catalog does not import the bank's api.
-unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
