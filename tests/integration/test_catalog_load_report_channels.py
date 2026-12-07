@@ -24,6 +24,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api
@@ -102,7 +103,7 @@ async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
         last_date=date(2026, 11, 20),
     )
 
-    text, buttons = api.report_message(report)
+    text, buttons = api.report_message(report, ())
 
     assert text == (
         "Catálogo\nTerminé de leer tu Drive (01/2026 – 11/2026):\n"
@@ -115,7 +116,7 @@ async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
 
 async def test_a_load_without_dates_shows_a_dash_for_its_period() -> None:
     """R-C24: no dated row, no period."""
-    text, _ = api.report_message(replace(LoadReport(), rows=1))
+    text, _ = api.report_message(replace(LoadReport(), rows=1), ())
 
     assert "Terminé de leer tu Drive (—):" in text
 
@@ -165,3 +166,15 @@ async def test_ver_resumen_needs_the_doubts_right(db_pool: Pool, tmp_path: Path,
     replies = await _chat(db_pool, tmp_path, channel, SENDER).press("cat_loadsum")
 
     assert _rules(replies) == ["K-002"]
+
+
+async def test_report_message_uses_the_changed_text() -> None:
+    """R-A3: the load report queued from the command line is the CA-030 the admin left."""
+    default, _ = api.report_message(LoadReport(), ())
+    counts = "{suppliers} {verified} {descriptions} {products} {prices} {doubts} {skipped} {scans}"
+    body = "Cargado {period}: " + counts
+
+    changed, _ = api.report_message(LoadReport(), [StoredText("CA-030", body, "admin", NOW)])
+
+    assert changed != default
+    assert "Cargado " in changed

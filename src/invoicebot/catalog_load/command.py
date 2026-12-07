@@ -23,6 +23,7 @@ from invoicebot.config.models import Config
 from invoicebot.kernel.context import recipient_channel_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.store import db_now, db_people
+from invoicebot.kernel.text_store import stored_texts
 from invoicebot.modules.catalog.api import (
     LOAD_ACTOR,
     CatalogSettings,
@@ -178,9 +179,9 @@ async def run_load(
 
 async def _queue_report(pool: Pool, cfg: Config, report: LoadReport) -> None:
     """Queue the load report (CA-030) to the owner, in a transaction of its own."""
-    text, buttons = report_message(report)
     owner = cfg.owner.profile
     async with pool.connection() as conn, conn.transaction():
+        text, buttons = report_message(report, await stored_texts(conn))
         senders = DbSenders()
         senders.load(await db_people(conn))
         to = Addressee(recipient_channel_for(cfg, senders)(owner), owner)

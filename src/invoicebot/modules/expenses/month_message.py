@@ -17,7 +17,7 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import month_check, rights, screens
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
-from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
+from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
@@ -60,7 +60,7 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
                 title = PIECES["see_all"].format(n=len(items))
                 buttons = (screens.button(f"check_{check_id}_0", title),)
             record = _record(last.month)
-            values = text_values(found, record)
+            values = text_values(found, record, task.texts["GA-023"])
             for person in await task.holders(conn, rights.AREA):
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
     except StorageUnavailable:
@@ -106,8 +106,8 @@ def _other_findings(found: month_check.Findings) -> list[str]:
     return shared + pending + [PIECES["overpaid"].format(number=number) for number in found.overpaid]
 
 
-def text_values(found: month_check.Findings, record: str) -> dict[str, str]:
-    """Return what fills GA-023; other findings give way so the message stays within its limit."""
+def text_values(found: month_check.Findings, record: str, template: str) -> dict[str, str]:
+    """Return what fills ``template``, the GA-023 in use; other findings give way to its length."""
     values = {
         "ok": PIECES["ok_one" if found.ok == 1 else "ok_many"].format(n=found.ok),
         "count_lines": _counted("unpaid", len(found.unpaid))
@@ -115,7 +115,7 @@ def text_values(found: month_check.Findings, record: str) -> dict[str, str]:
         + _counted("invoices", len(found.missing_invoices), vendors=_vendors(found)),
         "bank_lines": "".join(line.text for line in found.bank),
     }
-    bare = EXPENSES.text("GA-023", other_lines="", **values)
+    bare = template.format(other_lines="", **values)
     room = _MESSAGE_MAX - len(f"{heading(rights.AREA, record)}\n{bare}")
     return {**values, "other_lines": _fitted(_other_findings(found), room)}
 
