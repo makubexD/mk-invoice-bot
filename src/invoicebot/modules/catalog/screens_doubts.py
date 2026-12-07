@@ -95,7 +95,7 @@ async def _ask(
         ctx,
         "CA-020",
         rows,
-        record=texts_es.PIECES["doubt_heading"].format(position=position, total=review["total"]),
+        record=ctx.texts[texts_es.PIECES["doubt_heading"]].format(position=position, total=review["total"]),
         a=clip(a),
         a_source=a_source,
         b=clip(b),
@@ -107,8 +107,8 @@ async def _first_name(ctx: CatalogContext, product_id: int) -> tuple[str, str]:
     """Return the text a product was first known by, and where and when it came from."""
     first = (await products.aliases(ctx.conn, product_id))[0]
     seen = first.created_at.astimezone(ZoneInfo(ctx.timezone))
-    source = texts_es.PIECES["alias_source"].format(
-        label=texts_es.ALIAS_SOURCES[first.source], month=month(seen)
+    source = texts_es.FORMATS["alias_source"].format(
+        label=ctx.texts[texts_es.ALIAS_SOURCES[first.source]], month=month(seen)
     )
     return first.raw, source
 

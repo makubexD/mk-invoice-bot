@@ -211,7 +211,7 @@ async def _add(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
         button(ids.button_id("customers"), ctx.texts[texts_es.DONE]),
     ]
-    missing = texts_es.PIECES["new_customer_missing"]
+    missing = ctx.texts[texts_es.PIECES["new_customer_missing"]]
     await show(ctx, "CA-156", rows, record=party.short_name, missing=missing)
 
 
@@ -260,11 +260,11 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         rows,
         record=party.short_name,
         name=clip(party.short_name.upper()),
-        country=party.country or texts_es.PIECES["empty"],
+        country=party.country or texts_es.FORMATS["empty"],
         tax=_tax_clause(party),
-        address=clip(party.address or texts_es.PIECES["empty"]),
+        address=clip(party.address or texts_es.FORMATS["empty"]),
         currency=party.currency,
-        emails=clip(", ".join(party.emails)) or texts_es.PIECES["empty"],
+        emails=clip(", ".join(party.emails)) or texts_es.FORMATS["empty"],
         reps=await _reps_line(ctx, party.id),
     )
 
@@ -273,13 +273,13 @@ def _tax_clause(party: parties.Party) -> str:
     if party.tax_id is None:
         return ""
     label = texts_es.TAX_LABELS["nif" if party.country == texts_es.NIF_COUNTRY else "vat"]
-    return texts_es.PIECES["tax_clause"].format(label=label, tax_id=party.tax_id)
+    return texts_es.FORMATS["tax_clause"].format(label=label, tax_id=party.tax_id)
 
 
 async def _reps_line(ctx: CatalogContext, party_id: int) -> str:
     linked = set(await parties.reps(ctx.conn, party_id))
     names = [p.display_name for p in await list_people(ctx.conn) if p.profile_id in linked]
-    return clip(", ".join(names)) or texts_es.PIECES["empty"]
+    return clip(", ".join(names)) or texts_es.FORMATS["empty"]
 
 
 async def _saved(ctx: CatalogContext, party_id: int) -> None:
@@ -335,7 +335,7 @@ async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
         button(ids.button_id("cusaddemail", record=party.id), ctx.texts[texts_es.ADD_EMAIL]),
         back(ctx, ids.button_id("customer", record=party.id)),
     ]
-    lines = [clip(email) for email in party.emails[:_LISTED]] or [texts_es.PIECES["no_emails"]]
+    lines = [clip(email) for email in party.emails[:_LISTED]] or [ctx.texts[texts_es.PIECES["no_emails"]]]
     await show(ctx, "CA-158", rows, record=party.short_name, lines="\n".join(lines))
 
 

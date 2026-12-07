@@ -65,7 +65,7 @@ async def _group_lines(ctx: CatalogContext) -> list[str]:
             of_group = [category for category in categories if category.group_id == group.id]
             if purpose == "catalog":
                 names = [
-                    texts_es.PIECES["category_count"].format(
+                    texts_es.FORMATS["category_count"].format(
                         name=category.name, count=counts.get(category.id, 0)
                     )
                     for category in of_group
@@ -73,7 +73,7 @@ async def _group_lines(ctx: CatalogContext) -> list[str]:
                 title = group.name
             else:
                 names = [category.name for category in of_group]
-                title = texts_es.PIECES["expenses_group"].format(group=group.name)
+                title = ctx.texts[texts_es.PIECES["expenses_group"]].format(group=group.name)
             pieces.extend(_group_pieces(title, names))
     return _blocks(pieces) or [""]
 
@@ -83,7 +83,7 @@ def _group_pieces(title: str, names: list[str]) -> list[str]:
 
     A line is only broken between two names.
     """
-    line = f"{title}: {', '.join(names) or texts_es.PIECES['empty']}"
+    line = f"{title}: {', '.join(names) or texts_es.FORMATS['empty']}"
     if len(line) <= _LIST_MAX_CHARS:
         return [line]
     pieces: list[str] = []
@@ -189,7 +189,7 @@ async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     """Say the group already has the name; the focus stays, so another can be typed or chosen."""
     hidden = await parties.hidden_categories(ctx.conn)
     taken_by_hidden = any((c.name, c.group_name) == (name, group) for c in hidden)
-    note = texts_es.PIECES["name_hidden"] if taken_by_hidden else ""
+    note = f" {ctx.texts[texts_es.PIECES['name_hidden']]}" if taken_by_hidden else ""
     rows = [back(ctx, ids.button_id(_SCREEN))]
     await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)
 
@@ -366,7 +366,7 @@ async def _hidden(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     if page * _CATEGORY_ROWS >= len(hidden):
         page = 0
     shown = hidden[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
-    names = [texts_es.PIECES["category_in_group"].format(name=c.name, group=c.group_name) for c in shown]
+    names = [texts_es.FORMATS["category_in_group"].format(name=c.name, group=c.group_name) for c in shown]
     rows = [button(ids.button_id("catshow", record=c.id), name) for c, name in zip(shown, names, strict=True)]
     if len(hidden) > _CATEGORY_ROWS:
         rows.append(button(ids.button_id("cathidden", record=page + 1), ctx.texts[texts_es.MORE]))

@@ -25,8 +25,8 @@ _CONTACTS: Final[row_edit.RowKind[parties.Contact]] = row_edit.RowKind(
     confirm_text="CA-213",
     removed_text="CA-214",
     rows=parties.contacts,
-    title=contact_title,
-    line=contact_line,
+    title=lambda _, contact: contact_title(contact),
+    line=lambda _, contact: contact_line(contact),
     hide=parties.hide_contact,
     show_sublist=show_contacts,
 )
@@ -47,7 +47,7 @@ async def _edit(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     pressed = await row_edit.pressed_row(ctx, msg, _CONTACTS, arg)
     if pressed is not None:
         party, contact = pressed
-        reach = texts_es.PIECES["detail_separator"].join(
+        reach = texts_es.FORMATS["detail_separator"].join(
             part for part in (contact.email, contact.phone) if part
         )
         await ask(ctx, "con_name", "CA-131", party, {"contact_id": contact.id, "current": reach or None})

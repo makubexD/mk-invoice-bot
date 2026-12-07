@@ -12,7 +12,7 @@ from pydantic import ValidationError
 
 from invoicebot.extract import validate
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.catalog.ruc import is_valid_ruc, ruc_problem, rucs_in_text
+from invoicebot.modules.catalog.ruc import RucProblem, is_valid_ruc, ruc_problem, rucs_in_text
 from invoicebot.modules.catalog.settings import CatalogSettings
 
 ALLOWLIST = Path(__file__).resolve().parents[1] / "synthetic_rucs.txt"
@@ -129,14 +129,14 @@ def test_is_valid_ruc_agrees_with_extract(ruc: str) -> None:
 @pytest.mark.parametrize(
     ("text", "problem"),
     [
-        ("2000000001", "tiene 10 dígitos; debe tener 11"),
-        (BAD_CHECK_DIGIT_RUC, "el dígito verificador no cuadra"),
-        ("2000000000A", "solo debe tener números"),
+        ("2000000001", RucProblem("length", 10)),
+        (BAD_CHECK_DIGIT_RUC, RucProblem("check_digit")),
+        ("2000000000A", RucProblem("not_digits")),
         (SUPPLIER_RUC, None),
         ("200-0000-0001", None),
     ],
 )
-def test_ruc_problem(text: str, problem: str | None) -> None:
+def test_ruc_problem(text: str, problem: RucProblem | None) -> None:
     """R-C5 the RUC's characters, length and check digit are checked, each with its reason."""
     assert ruc_problem(text) == problem
 

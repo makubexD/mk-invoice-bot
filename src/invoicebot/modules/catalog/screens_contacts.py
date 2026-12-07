@@ -6,7 +6,7 @@ A new one lives in the focus draft until its last answer, which saves it with it
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -105,13 +105,13 @@ async def show_contacts(ctx: CatalogContext, party: parties.Party) -> None:
     lines = [contact_line(contact) for contact in await parties.contacts(ctx.conn, party.id)]
     picker = "conlist" if lines else None
     actions = _sublist_actions(ctx, party, "newcontact", ctx.texts[texts_es.ADD_CONTACT], picker)
-    await _show_sublist(ctx, party, "CA-130", lines or [texts_es.PIECES["no_contacts"]], actions)
+    await _show_sublist(ctx, party, "CA-130", lines or [ctx.texts[texts_es.PIECES["no_contacts"]]], actions)
 
 
 def contact_line(contact: parties.Contact) -> str:
     """Return a contact's title with whatever reaches them."""
     parts = (contact_title(contact), contact.email, contact.phone)
-    return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
+    return texts_es.FORMATS["detail_separator"].join(part for part in parts if part)
 
 
 @screen("newcontact", "add_contact")
@@ -223,17 +223,17 @@ async def _branches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 
 async def show_branches(ctx: CatalogContext, party: parties.Party) -> None:
     """Show a supplier's branches and what can be done with them."""
-    lines = [branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
+    lines = [branch_line(ctx.texts, branch) for branch in await parties.branches(ctx.conn, party.id)]
     actions = _sublist_actions(
         ctx, party, "newbranch", ctx.texts[texts_es.ADD_BRANCH], "brlist" if lines else None
     )
-    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], actions)
+    await _show_sublist(ctx, party, "CA-137", lines or [ctx.texts[texts_es.PIECES["no_branches"]]], actions)
 
 
-def branch_line(branch: parties.Branch) -> str:
+def branch_line(texts: Mapping[str, str], branch: parties.Branch) -> str:
     """Return a branch's title with its services."""
-    parts = (branch_title(branch), ", ".join(branch.services))
-    return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
+    parts = (branch_title(texts, branch), ", ".join(branch.services))
+    return texts_es.FORMATS["detail_separator"].join(part for part in parts if part)
 
 
 @screen("newbranch", "add_branch")
@@ -320,7 +320,7 @@ async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str,
 async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     # The draft keeps the setting's list the buttons were built from.
     lines = [
-        texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
+        texts_es.FORMATS["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
     # An edit marks the branch's anexo, or offers to keep it when the list does not hold it.
     kept = draft.get("anexo")

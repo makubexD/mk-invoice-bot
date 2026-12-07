@@ -158,7 +158,9 @@ async def _ask(ctx: CatalogContext, kind: _Kind, record: _Record) -> None:
     await ctx.set_focus(_STEP, focus_state(kind.list_screen, record=record.id))
     count = await kind.history(ctx, record.id)
     history = (
-        texts_es.PIECES["history_prices"].format(count=count) if count else texts_es.PIECES["no_history"]
+        ctx.texts[texts_es.PIECES["history_prices"]].format(count=count)
+        if count
+        else ctx.texts[texts_es.PIECES["no_history"]]
     )
     rows = [
         button(ids.button_id(kind.hide_screen, "yes", record.id), ctx.texts[texts_es.HIDE]),
@@ -215,7 +217,7 @@ async def _hidden_list(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
         ctx,
         "CA-198",
         rows,
-        record=texts_es.PIECES["hidden_title"].format(title=ctx.texts[kind.list_title]),
+        record=ctx.texts[texts_es.PIECES["hidden_title"]].format(title=ctx.texts[kind.list_title]),
         count=len(records),
         lines=lines,
     )

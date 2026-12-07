@@ -8,7 +8,7 @@ card keeps its id in the focus ``record``, and the draft holds the answers not s
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Mapping, Sequence
 from dataclasses import asdict
 from functools import partial
 from typing import Any, Final
@@ -20,7 +20,7 @@ from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
 from invoicebot.modules.catalog.handler import CatalogContext, focus_state, screen, step
 from invoicebot.modules.catalog.rights import Action, allowed
-from invoicebot.modules.catalog.ruc import rucs_in_text
+from invoicebot.modules.catalog.ruc import RUC_LENGTH, rucs_in_text
 from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
@@ -129,7 +129,8 @@ async def _look_up(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     """Ask the catalog and SUNAT about a RUC and say what comes next (R-C6, R-C7)."""
     outcome = await lookup_supplier(ctx.conn, ctx.catalog.deps.sunat, text)
     if isinstance(outcome, Invalid):
-        await show(ctx, "CA-003", reason=outcome.reason)
+        why = ctx.texts[texts_es.RUC_PROBLEMS[outcome.reason.kind]]
+        await show(ctx, "CA-003", reason=why.format(length=outcome.reason.length, needed=RUC_LENGTH))
     elif isinstance(outcome, Existing):
         await _already_there(ctx, msg, outcome.party)
     elif isinstance(outcome, Unknown):
@@ -233,7 +234,7 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
         legal_name=draft["legal_name"],
         estado=draft["estado"].lower(),
         condicion=draft["condicion"].lower(),
-        address=draft["address"] or texts_es.NO_ADDRESS,
+        address=draft["address"] or ctx.texts[texts_es.NO_ADDRESS],
     )
 
 
@@ -397,7 +398,7 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
         rows,
         record=party.short_name,
         categories=", ".join(category.name for category in chosen),
-        missing=", ".join(texts_es.MISSING[lack] for lack in lacks),
+        missing=", ".join(ctx.texts[texts_es.MISSING[lack]] for lack in lacks),
     )
     mark = None if facts is None else flagged(facts.estado, facts.condicion)
     if mark is not None:
@@ -441,14 +442,14 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
         "CA-120",
         [*rows, back(ctx, ids.button_id("suppliers"))],
         record=party.short_name,
-        flag="" if mark is None else texts_es.PIECES["flag_line"].format(mark=mark),
+        flag="" if mark is None else texts_es.FORMATS["flag_line"].format(mark=mark),
         identity=_identity(party),
         sunat=_sunat_line(ctx, party),
         categories=_listed([c.name for c in await parties.party_categories(ctx.conn, party.id)]),
-        quote_email=clip(party.quote_email or texts_es.PIECES["empty"]),
-        currency_word=currency_word(party.currency),
-        terms=clip(party.terms or texts_es.PIECES["empty"]),
-        bank=_bank_line(party.bank),
+        quote_email=clip(party.quote_email or texts_es.FORMATS["empty"]),
+        currency_word=currency_word(ctx.texts, party.currency),
+        terms=clip(party.terms or texts_es.FORMATS["empty"]),
+        bank=_bank_line(ctx.texts, party.bank),
         contacts=await _contacts_line(ctx, party.id),
         branches=await _branches_line(ctx, party.id),
         products=await _products_line(ctx, party.id),
@@ -463,30 +464,30 @@ def _mark(party: parties.Party) -> str | None:
 
 def _identity(party: parties.Party) -> str:
     if party.legal_name is None:
-        return texts_es.PIECES["bare_ruc"].format(ruc=party.ruc)
-    return texts_es.PIECES["named_ruc"].format(legal_name=clip(party.legal_name), ruc=party.ruc)
+        return texts_es.FORMATS["bare_ruc"].format(ruc=party.ruc)
+    return texts_es.FORMATS["named_ruc"].format(legal_name=clip(party.legal_name), ruc=party.ruc)
 
 
 def _sunat_line(ctx: CatalogContext, party: parties.Party) -> str:
     """Say what SUNAT answered and when; the padrón's facts alone do not verify a supplier."""
     facts = [value.lower() for value in (party.sunat_estado, party.sunat_condicion) if value]
     if party.verification != "verified":
-        return ", ".join([texts_es.PIECES["sunat_unverified"], *facts])
-    line = ", ".join(facts) or texts_es.PIECES["empty"]
+        return ", ".join([ctx.texts[texts_es.PIECES["sunat_unverified"]], *facts])
+    line = ", ".join(facts) or texts_es.FORMATS["empty"]
     if party.sunat_checked_at is None:
         return line
     checked = day(party.sunat_checked_at.astimezone(ZoneInfo(ctx.timezone)).date())
-    return texts_es.PIECES["sunat_checked"].format(facts=line, checked=checked)
+    return ctx.texts[texts_es.PIECES["sunat_checked"]].format(facts=line, checked=checked)
 
 
 def _listed(names: Sequence[str]) -> str:
-    return clip(", ".join(names)) or texts_es.PIECES["empty"]
+    return clip(", ".join(names)) or texts_es.FORMATS["empty"]
 
 
-def _bank_line(bank: parties.Bank | None) -> str:
+def _bank_line(texts: Mapping[str, str], bank: parties.Bank | None) -> str:
     if bank is None:
-        return texts_es.PIECES["no_bank"]
-    return texts_es.PIECES["bank_line"].format(
+        return texts[texts_es.PIECES["no_bank"]]
+    return texts_es.FORMATS["bank_line"].format(
         bank=clip(bank.bank), last=bank.account[-parties.ACCOUNT_SHOWN :]
     )
 
@@ -496,28 +497,30 @@ async def _contacts_line(ctx: CatalogContext, party_id: int) -> str:
 
 
 async def _branches_line(ctx: CatalogContext, party_id: int) -> str:
-    return _listed([branch_title(branch) for branch in await parties.branches(ctx.conn, party_id)])
+    return _listed([branch_title(ctx.texts, branch) for branch in await parties.branches(ctx.conn, party_id)])
 
 
 def contact_title(contact: parties.Contact) -> str:
     """Return ``Eva (ventas)``, or the name alone without a role."""
     if contact.role is None:
         return contact.name
-    return texts_es.PIECES["contact_with_role"].format(name=contact.name, role=contact.role.lower())
+    return texts_es.FORMATS["contact_with_role"].format(name=contact.name, role=contact.role.lower())
 
 
-def branch_title(branch: parties.Branch) -> str:
+def branch_title(texts: Mapping[str, str], branch: parties.Branch) -> str:
     """Return the branch's name with its anexo code, or saying it has none."""
     if branch.anexo_code is None:
-        return texts_es.PIECES["branch_no_anexo"].format(name=branch.name)
-    return texts_es.PIECES["branch_with_anexo"].format(name=branch.name, anexo=branch.anexo_code)
+        return texts[texts_es.PIECES["branch_no_anexo"]].format(name=branch.name)
+    return texts[texts_es.PIECES["branch_with_anexo"]].format(name=branch.name, anexo=branch.anexo_code)
 
 
 async def _products_line(ctx: CatalogContext, party_id: int) -> str:
     priced = await prices.supplier_products(ctx.conn, party_id)
     if not priced:
         return "0"
-    return texts_es.PIECES["last_price"].format(count=len(priced), month=month(priced[0].priced_on))
+    return ctx.texts[texts_es.PIECES["last_price"]].format(
+        count=len(priced), month=month(priced[0].priced_on)
+    )
 
 
 # --- The card's fields -------------------------------------------------------------------
@@ -569,9 +572,9 @@ async def _saved(ctx: CatalogContext, party_id: int) -> None:
     await _show_card(ctx, party)
 
 
-def _currency_rows(name: str, draft: dict[str, Any]) -> list[Button]:
+def _currency_rows(name: str, ctx: CatalogContext, draft: dict[str, Any]) -> list[Button]:
     return [
-        button(choice_id(name, code.lower(), draft), currency_word(code).capitalize())
+        button(choice_id(name, code.lower(), draft), currency_word(ctx.texts, code).capitalize())
         for code in CURRENCY_CODES
     ]
 
@@ -586,7 +589,7 @@ def _asks(
     needs: Action,
     focus_step: str,
     text_id: str,
-    rows_for: Callable[[dict[str, Any]], Sequence[Button]] | None = None,
+    rows_for: Callable[[CatalogContext, dict[str, Any]], Sequence[Button]] | None = None,
 ) -> None:
     """Register the card row ``name``: it asks ``text_id`` and waits at ``focus_step``.
 
@@ -602,7 +605,7 @@ def _asks(
             await ask(ctx, focus_step, text_id, party)
             return
         draft = stamped({})
-        await ask(ctx, focus_step, text_id, party, draft, rows_for(draft))
+        await ask(ctx, focus_step, text_id, party, draft, rows_for(ctx, draft))
 
     screen(name, needs)(open_question)
 
@@ -650,7 +653,7 @@ async def _pick_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     party, draft = asked
     code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", draft))
+        await ask(ctx, "sup_currency", "CA-124", party, draft, _currency_rows("supcur", ctx, draft))
         return
     await tell_current(ctx, party, party.terms)
     await ask(ctx, "sup_terms", "CA-125", party, {"currency": code})
@@ -685,7 +688,7 @@ async def _bank_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> Non
         await ask(ctx, "sup_bank_name", "CA-126", party)
         return
     draft = stamped({"bank": text})
-    await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
+    await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft))
 
 
 @screen("supbankcur", "edit_bank")
@@ -696,7 +699,7 @@ async def _bank_currency(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
     party, draft = asked
     code = _currency_of(choice_of(arg, draft) or "")
     if code is None:
-        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", draft))
+        await ask(ctx, "sup_bank_currency", "CA-128", party, draft, _currency_rows("supbankcur", ctx, draft))
         return
     await ask(ctx, "sup_bank_account", "CA-127", party, {**draft, "currency": code})
 

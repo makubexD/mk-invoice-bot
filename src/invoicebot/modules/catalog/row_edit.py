@@ -6,7 +6,7 @@ confirmation on screen removes it. Each kind's own module registers the screens.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
@@ -64,8 +64,8 @@ class RowKind[R: Row]:
     confirm_text: str
     removed_text: str
     rows: Callable[[AsyncConnection[Any], int], Awaitable[Sequence[R]]]
-    title: Callable[[R], str]
-    line: Callable[[R], str]
+    title: Callable[[Mapping[str, str], R], str]
+    line: Callable[[Mapping[str, str], R], str]
     hide: Hide
     show_sublist: Callable[[CatalogContext, parties.Party], Awaitable[None]]
 
@@ -100,7 +100,7 @@ async def pick[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKind[R
     if page * _PAGE_ROWS >= len(found):
         page = 0
     rows = [
-        button(ids.button_id(kind.one, str(party.id), row.id), kind.title(row))
+        button(ids.button_id(kind.one, str(party.id), row.id), kind.title(ctx.texts, row))
         for row in found[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS]
     ]
     if len(found) > _PAGE_ROWS:
@@ -125,7 +125,7 @@ async def show_one[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKi
         rows.append(button(ids.button_id(kind.remove, str(party.id), row.id), ctx.texts[texts_es.REMOVE]))
     rows.append(back(ctx, ids.button_id(kind.pick_list, record=party.id)))
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
-    await show(ctx, "CA-212", rows, record=party.short_name, line=kind.line(row))
+    await show(ctx, "CA-212", rows, record=party.short_name, line=kind.line(ctx.texts, row))
 
 
 async def ask_to_remove[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKind[R], arg: str) -> None:

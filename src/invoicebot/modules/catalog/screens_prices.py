@@ -77,7 +77,7 @@ async def _show_history(ctx: CatalogContext, product: products.Product) -> None:
     history = await prices.prices_for(ctx.conn, product.id)
     add = button(ids.button_id("pricenew", record=product.id), ctx.texts[texts_es.ADD_PRICE])
     to_card = back(ctx, ids.button_id("product", record=product.id))
-    record = _heading(product)
+    record = _heading(ctx, product)
     if not history:
         await show(ctx, "CA-181", [add, to_card], record=record)
         return
@@ -100,10 +100,10 @@ async def _history_lines(ctx: CatalogContext, history: Sequence[prices.Price], *
         added.append(_history_line(ctx, price, names))
         left = len(history) - position - 1
         # While rows follow, the closing line that would count them must still fit.
-        closing = [texts_es.PIECES["more_rows"].format(count=left)] if left else []
+        closing = [ctx.texts[texts_es.PIECES["more_rows"]].format(count=left)] if left else []
         too_long = len("\n".join([*shown, *added, *closing])) > room
         if too_long or len(shown) + len(added) > _HISTORY_LINES:
-            shown.append(texts_es.PIECES["more_rows"].format(count=left + 1))
+            shown.append(ctx.texts[texts_es.PIECES["more_rows"]].format(count=left + 1))
             break
         shown += added
         party_id = price.party_id
@@ -114,16 +114,16 @@ def _history_line(ctx: CatalogContext, price: prices.Price, names: dict[str, str
     amount = money(price.amount, price.currency)
     when = month(price.priced_on)
     if price.corrected_at is not None:
-        return texts_es.PIECES["corrected_price"].format(
+        return ctx.texts[texts_es.PIECES["corrected_price"]].format(
             amount=strike(amount),
             month=when,
             name=_name(names, price.corrected_by_person),
             day=day(price.corrected_at.astimezone(ZoneInfo(ctx.timezone)).date()),
         )
-    source = texts_es.PRICE_SOURCES[price.source].format(
-        ref=price.source_ref or texts_es.PIECES["empty"], name=_name(names, price.created_by)
+    source = ctx.texts[texts_es.PRICE_SOURCES[price.source]].format(
+        ref=price.source_ref or texts_es.FORMATS["empty"], name=_name(names, price.created_by)
     )
-    return texts_es.PIECES["history_price"].format(amount=amount, month=when, source=source)
+    return texts_es.FORMATS["history_price"].format(amount=amount, month=when, source=source)
 
 
 @screen("pricenew", "add_price")
@@ -159,7 +159,7 @@ async def _show_suppliers(
     cut = [clip(name) for _, name in offered if row_title(name) != name]
     lines = "".join(f"\n{line}" for line in cut)
     to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
-    await show(ctx, "CA-182", [*rows, *extra, to_prices], record=_heading(product), lines=lines)
+    await show(ctx, "CA-182", [*rows, *extra, to_prices], record=_heading(ctx, product), lines=lines)
 
 
 @screen("pricesearch", "add_price")
@@ -173,7 +173,7 @@ async def _other_supplier(ctx: CatalogContext, msg: InboundMessage, _arg: str) -
 
 async def _ask_which_supplier(ctx: CatalogContext, product: products.Product) -> None:
     await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
-    await show(ctx, "CA-183", record=_heading(product))
+    await show(ctx, "CA-183", record=_heading(ctx, product))
 
 
 @step("price_supplier", "add_price")
@@ -190,7 +190,7 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
     await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
     if not hits:
         to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
-        await show(ctx, "CA-103", [to_prices], record=_heading(product))
+        await show(ctx, "CA-103", [to_prices], record=_heading(ctx, product))
         return
     await _show_suppliers(ctx, product, [(hit.id, hit.title) for hit in hits], [])
 
@@ -213,9 +213,9 @@ async def _ask_amount(ctx: CatalogContext, product: products.Product, supplier: 
     await show(
         ctx,
         "CA-184",
-        record=_heading(product),
-        unit=product.purchase_unit or texts_es.UNKNOWN_UNIT,
-        currency_word=currency_word(supplier.currency),
+        record=_heading(ctx, product),
+        unit=product.purchase_unit or ctx.texts[texts_es.UNKNOWN_UNIT],
+        currency_word=currency_word(ctx.texts, supplier.currency),
     )
 
 
@@ -228,7 +228,7 @@ async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
         return
     amount = parse_amount(text)
     if amount is None:
-        await show(ctx, "CA-185", record=_heading(product))
+        await show(ctx, "CA-185", record=_heading(ctx, product))
         return
     today = ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
     new = prices.NewPrice(
@@ -239,11 +239,11 @@ async def _typed_amount(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
     await show(
         ctx,
         "CA-016",
-        record=_heading(product),
+        record=_heading(ctx, product),
         supplier=supplier.short_name,
         amount=money(amount, new.currency),
         month=month(today),
-        source=texts_es.PRICE_SOURCES[_SOURCE].format(name=_name(names, ctx.person)),
+        source=ctx.texts[texts_es.PRICE_SOURCES[_SOURCE]].format(name=_name(names, ctx.person)),
     )
     await _show_history(ctx, product)
 
@@ -281,7 +281,7 @@ async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: i
     suppliers = await _supplier_names(ctx, shown)
     rows = []
     for price in shown:
-        title = texts_es.PIECES["price_row"].format(
+        title = texts_es.FORMATS["price_row"].format(
             supplier=suppliers[price.party_id], amount=money(price.amount, price.currency)
         )
         rows.append(button(ids.button_id("pricerow", record=price.id), title))
@@ -291,7 +291,7 @@ async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: i
     # A row cuts the amount of a long name, so every choice is written out.
     lines = numbered(
         [
-            texts_es.PIECES["price_choice"].format(
+            texts_es.FORMATS["price_choice"].format(
                 supplier=suppliers[price.party_id],
                 amount=money(price.amount, price.currency),
                 month=month(price.priced_on),
@@ -299,7 +299,7 @@ async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: i
             for price in shown
         ]
     )
-    await show(ctx, "CA-186", rows, record=_heading(product), lines=lines)
+    await show(ctx, "CA-186", rows, record=_heading(ctx, product), lines=lines)
 
 
 @step("price_fix_pick", "add_price")
@@ -323,9 +323,9 @@ async def _ask_correct_amount(ctx: CatalogContext, product: products.Product, pr
     await show(
         ctx,
         "CA-187",
-        record=_heading(product),
-        unit=product.purchase_unit or texts_es.UNKNOWN_UNIT,
-        currency_word=currency_word(price.currency),
+        record=_heading(ctx, product),
+        unit=product.purchase_unit or ctx.texts[texts_es.UNKNOWN_UNIT],
+        currency_word=currency_word(ctx.texts, price.currency),
     )
 
 
@@ -342,7 +342,7 @@ async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str)
         return
     amount = parse_amount(text)
     if amount is None:
-        await show(ctx, "CA-185", record=_heading(product))
+        await show(ctx, "CA-185", record=_heading(ctx, product))
         return
     # The correction is of the same quote: its supplier, currency and date stay.
     new = prices.NewPrice(
@@ -361,7 +361,7 @@ async def _typed_correction(ctx: CatalogContext, msg: InboundMessage, text: str)
     await show(
         ctx,
         "CA-188",
-        record=_heading(product),
+        record=_heading(ctx, product),
         supplier=suppliers[old.party_id],
         amount=money(amount, old.currency),
         month=month(old.priced_on),
@@ -392,7 +392,7 @@ async def _names(ctx: CatalogContext) -> dict[str, str]:
 def _name(names: dict[str, str], profile_id: str | None) -> str:
     # Someone no longer active is not listed; their id is all there is.
     if profile_id is None:
-        return texts_es.PIECES["empty"]
+        return texts_es.FORMATS["empty"]
     return names.get(profile_id, profile_id)
 
 
@@ -406,8 +406,8 @@ async def _supplier_names(ctx: CatalogContext, priced: Sequence[prices.Price]) -
     return found
 
 
-def _heading(product: products.Product) -> str:
-    return texts_es.PIECES["prices_heading"].format(name=clip(product.name))
+def _heading(ctx: CatalogContext, product: products.Product) -> str:
+    return ctx.texts[texts_es.PIECES["prices_heading"]].format(name=clip(product.name))
 
 
 def _record(ctx: CatalogContext) -> int | None:

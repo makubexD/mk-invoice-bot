@@ -102,3 +102,36 @@ async def test_card_says_the_stored_rows(db_pool: Pool, chat: CatalogChat, suppl
     titles = [button.title for button in replies[-1].buttons]
     assert "Esconder" in titles
     assert "Atrás" in titles
+
+
+async def test_card_says_the_stored_value_word(db_pool: Pool, chat: CatalogChat, supplier_id: int) -> None:
+    """R-A3: a supplier card says the stored word for "sin verificar"."""
+    await _store(db_pool, CA_504="por revisar")
+    await chat.press("cat_open")
+
+    replies = await chat.press(ids.button_id("supplier", record=supplier_id))
+
+    assert "SUNAT: por revisar" in replies[-1].text
+
+
+async def test_refused_ruc_says_the_stored_reason(db_pool: Pool, chat: CatalogChat, supplier_id: int) -> None:
+    """R-A3, R-C5: CA-003 is filled with the stored reason, its numbers kept."""
+    await _store(db_pool, CA_549="van {length} de {needed}")
+    await chat.press("cat_open")
+    await chat.press(ids.button_id("newsupplier"))
+
+    replies = await chat.send("2000000001")
+
+    assert "(van 10 de 11)" in replies[-1].text
+
+
+async def test_price_prompt_says_the_stored_currency(
+    db_pool: Pool, chat: CatalogChat, supplier_id: int
+) -> None:
+    """R-A3: the currency is named with the stored word, on its buttons too."""
+    await _store(db_pool, CA_546="verdes")
+    await chat.press("cat_open")
+
+    replies = await chat.press(ids.button_id("supterms", record=supplier_id))
+
+    assert "Verdes" in [button.title for button in replies[-1].buttons]

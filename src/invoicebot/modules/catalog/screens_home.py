@@ -254,7 +254,10 @@ async def _show_hits(
         back(ctx, ids.HOME_BUTTON),
     ]
     lines = numbered(
-        [texts_es.HIT_LINES[hit.kind].format(title=clip(hit.title), detail=hit.detail) for hit in shown]
+        [
+            ctx.texts[texts_es.HIT_LINES[hit.kind]].format(title=clip(hit.title), detail=hit.detail)
+            for hit in shown
+        ]
     )
     await show(ctx, "CA-101", rows, lines=lines)
 

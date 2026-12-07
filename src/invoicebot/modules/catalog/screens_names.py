@@ -57,12 +57,16 @@ def _name_key(ctx: CatalogContext, product: products.Product) -> str:
 async def _entries(ctx: CatalogContext, product: products.Product) -> list[tuple[str, str, str]]:
     """Return ``(button id, name, where it came from)``: merged products, then removable names."""
     merged = [
-        (ids.button_id("prodpart", record=member.id), member.name, texts_es.ALIAS_SOURCES["merge"])
+        (ids.button_id("prodpart", record=member.id), member.name, ctx.texts[texts_es.ALIAS_SOURCES["merge"]])
         for member in await products.merged_members(ctx.conn, product.id)
     ]
     removable = await products.removable_aliases(ctx.conn, product.id, _name_key(ctx, product))
     return merged + [
-        (ids.button_id("prodalias", str(product.id), a.id), a.raw, texts_es.ALIAS_SOURCES[a.source])
+        (
+            ids.button_id("prodalias", str(product.id), a.id),
+            a.raw,
+            ctx.texts[texts_es.ALIAS_SOURCES[a.source]],
+        )
         for a in removable
     ]
 
@@ -85,7 +89,7 @@ async def _show_names(ctx: CatalogContext, product: products.Product, page: int 
     rows.append(to_card)
     # A row cuts a long name, so the message writes each one out.
     lines = numbered(
-        [texts_es.PIECES["other_name"].format(name=_cut(name), source=source) for _, name, source in shown]
+        [texts_es.FORMATS["other_name"].format(name=_cut(name), source=source) for _, name, source in shown]
     )
     await show(ctx, "CA-231", rows, record=product.name, lines=lines)
 
@@ -180,7 +184,7 @@ async def _offer(ctx: CatalogContext, product: products.Product, alias: products
         button(ids.button_id("aliasdel", pair, alias.id), ctx.texts[texts_es.REMOVE]),
         button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]),
     ]
-    source = texts_es.ALIAS_SOURCES[alias.source]
+    source = ctx.texts[texts_es.ALIAS_SOURCES[alias.source]]
     await show(ctx, "CA-234", rows, record=product.name, name=clip(alias.raw), source=source)
 
 

@@ -74,6 +74,7 @@ from invoicebot.modules.catalog.parties import NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
+from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
 from invoicebot.modules.catalog.suppliers import (
@@ -401,7 +402,7 @@ async def add_price(
 class VendorInvalid:
     """The text is not a RUC; ``reason`` says why."""
 
-    reason: str
+    reason: RucProblem
 
 
 @dataclass(frozen=True)
