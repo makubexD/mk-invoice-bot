@@ -348,7 +348,7 @@ async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: st
 async def test_a_file_already_in_drive_keeps_its_row_when_the_answer_fails(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-G33, E-D181: also when this filing uploaded nothing."""
+    """R-G33, E-D200: also when this filing uploaded nothing."""
     folder_id = await bank.year_folder("Banco A", "Soles")
     file_id = await bank.folders.put_file(folder_id, NAME_PEN, b"synthetic", PDF)
 
@@ -535,7 +535,7 @@ async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, mo
 async def test_a_failure_answering_keeps_the_uploaded_statements_row(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-K14, E-D181: an upload whose answer cannot be built still gets its row; only K-001 goes."""
+    """R-K14, E-D200: an upload whose answer cannot be built still gets its row; only K-001 goes."""
 
     async def broken(*args: object) -> None:
         raise RuntimeError("no answer")
@@ -553,7 +553,7 @@ async def test_a_failure_answering_keeps_the_uploaded_statements_row(
 async def test_a_row_that_fails_to_save_once_is_saved_again(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-G33, E-D181: a passing database failure after the upload does not lose the row."""
+    """R-G33, E-D200: a passing database failure after the upload does not lose the row."""
     save = bank_store.record_statement
     calls: list[None] = []
 
@@ -574,7 +574,7 @@ async def test_a_row_that_fails_to_save_once_is_saved_again(
 async def test_a_row_that_never_saves_is_named_in_the_log(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D181: when the row cannot be saved either, the log names the month to send again."""
+    """E-D200: when the row cannot be saved either, the log names the month to send again."""
 
     async def broken(*args: object, **kwargs: object) -> None:
         raise RuntimeError("database away")
@@ -593,7 +593,7 @@ async def test_a_row_that_never_saves_is_named_in_the_log(
 async def test_a_row_kept_during_a_shutdown_is_not_reported_missing(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D123, E-D181: a filing that fails in its extra time but keeps the row claims no loss."""
+    """E-D123, E-D200: a filing that fails in its extra time but keeps the row claims no loss."""
 
     async def broken(*args: object) -> None:
         raise RuntimeError("no answer")

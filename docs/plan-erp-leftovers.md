@@ -9,7 +9,7 @@ Files: `src/invoicebot/modules/bank/intake.py`, `tests/integration/test_bank_int
 `specs/erp/mvp4a/spec.md`.
 
 Once the month's file is in Drive, any failure of the filing transaction saves the row alone in a second
-transaction, then fails as before (K-001, R-K14). Resending then answers "already filed". E-D181.
+transaction, then fails as before (K-001, R-K14). Resending then answers "already filed". E-D200.
 
 Test: `uv run pytest -q tests/integration/test_bank_intake.py`
 
@@ -41,3 +41,10 @@ The plain `10` + 9 digits rule stays as it is. A RUC with `-`, `.`, `_` or a spa
 that ends a longer run of digits, is also hidden, only when its check digit is right.
 
 Test: `uv run pytest -q tests/unit/test_gaps_privacy.py tests/unit/test_github_issue_text.py`
+
+## As run
+
+- E-D181 in the commit messages is E-D200: the admin lane took E-D181 first.
+- Review fixes touched files no step names: the check digit moved to `src/invoicebot/ruc.py` (`gaps` may not
+  import `extract`), with its importers and `.importlinter`; `tests/integration/test_pipeline_gaps.py` and
+  `tests/synthetic_rucs.txt` too.

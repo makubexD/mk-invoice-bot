@@ -189,7 +189,7 @@ async def _record_or_keep_row(
     settings: BankSettings,
     drive: _Drive,
 ) -> None:
-    """:func:`_record`; if it fails once the file is in Drive, save the row alone (E-D181).
+    """:func:`_record`; if it fails once the file is in Drive, save the row alone (E-D200).
 
     Without its row the month would count as filed and show no totals (R-G31).
     """
