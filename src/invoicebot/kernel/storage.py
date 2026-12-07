@@ -18,6 +18,13 @@ class StorageUnavailable(Exception):
     """A Google call failed in a way a retry may fix."""
 
 
+class StorageRefused(StorageUnavailable):
+    """A failure no retry fixes, such as a 403 or a 404.
+
+    A subclass, so a caller that only answers a person treats both alike; a job that retries catches it first.
+    """
+
+
 @dataclass(frozen=True)
 class DriveItem:
     """One entry of a Drive folder."""
