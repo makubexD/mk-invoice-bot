@@ -87,7 +87,7 @@ PIECES = {
     "hidden_title": "CA-522",
     "doubt_heading": "CA-523",
 }
-#: Formats with no Spanish word, so not texts (E-D206).
+#: Formats with no Spanish word, so not texts (E-D210).
 FORMATS = {
     "category_in_group": "{name} ({group})",
     "other_name": "{name} ({source})",

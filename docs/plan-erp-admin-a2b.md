@@ -1,7 +1,7 @@
 # Plan: ERP /admin labels and words (A2, part b)
 
 Spec: `specs/erp/admin/spec.md`, phase A2, for the catalog module. The text kinds of E5 shipped in part a. Bank's
-labels stay for later (E-D202): A3 (PR #151) is changing that module.
+labels (E-D202) are step 3, since PR #151 merged.
 
 Rules for every step: never use `mk-exec`. Until PR #151 is merged and `origin/main` is merged here, touch only
 `src/invoicebot/modules/catalog/`, its tests, `specs/erp/mvp2a/spec.md` and this plan. ERP code never edits
@@ -50,14 +50,28 @@ Files: `src/invoicebot/modules/catalog/texts_es.py`, `format.py`, `ruc.py`, `vie
 
 Test: `uv run pytest -q tests/unit/test_catalog_texts.py tests/unit/test_catalog_format.py tests/unit/test_catalog_settings_ruc.py tests/unit/test_text_samples.py tests/integration/test_catalog_*.py`
 
-## Step 3: Mensajes and docs `[inline: owner rule, no worker]`
+## Step 3: the bank module's labels and words `[inline: user-facing copy]`
 
-After PR #151 is merged: merge `origin/main` first.
+PR #151 is merged and A4 does not touch `modules/bank/`, so E-D202's wait is over. Merge `origin/main` first.
+
+Files: `src/invoicebot/modules/bank/texts_es.py`, `names.py`, `checks.py`, `reminder.py`, `intake.py`, `handler.py`,
+`src/invoicebot/modules/expenses/month_message.py`, `specs/erp/mvp4a/spec.md`, and their tests.
+
+- Buttons get `BA-101` up; the action words, check lines, "y {n} más" and the currency words `BA-501` up. Both sides
+  of a difference are joined with the kernel's "y".
+- A check line carries its text ids and values, and Gastos renders it with the effective texts (R-A3).
+- Stay in code: "Estados de cuenta" (the area name), month names and the date phrases built from them.
+- Cases: a stored "Ver carpeta" is the button; a stored "falta el estado de cuenta" line shows in the month message; a
+  stored "dólares" names the account.
+
+Test: `uv run pytest -q tests/unit/test_bank_*.py tests/unit/test_expenses_texts.py tests/integration/test_bank_*.py tests/integration/test_expenses_month_*.py`
+
+## Step 4: Mensajes and docs `[inline: owner rule, no worker]`
 
 Files: `specs/erp/admin/spec.md`, `tests/integration/test_erp_admin_messages.py`, `docs/plan-erp.md`.
 
-- Decision: formats with no Spanish word are not texts (next free `E-D` id).
+- Decision E-D210: formats with no Spanish word, month names and the date phrases built from them are not texts.
 - Cases: a catalog label found in Mensajes, changed and restored, on Telegram and WhatsApp payloads.
-- `docs/plan-erp.md`: A2 done except bank's labels (E-D202).
+- `docs/plan-erp.md`: A2 done.
 
 Test: `uv run pytest -q tests/integration/test_erp_admin_messages.py`
