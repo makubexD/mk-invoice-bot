@@ -137,7 +137,9 @@ async def test_a_listed_file_carries_its_checksum() -> None:
 
     def respond(request: httpx.Request) -> httpx.Response:
         assert "md5Checksum" in request.url.params["fields"]
-        return httpx.Response(200, json={"files": [{**_entry("synthetic-a1", "x.jpg"), "md5Checksum": "abc"}]})
+        return httpx.Response(
+            200, json={"files": [{**_entry("synthetic-a1", "x.jpg"), "md5Checksum": "abc"}]}
+        )
 
     found = await _folders(respond).child("parent", "x.jpg")
 
