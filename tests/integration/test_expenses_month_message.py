@@ -18,7 +18,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import clear_expenses
+from integration.expenses_db import change_text, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import FACTORIES, _expense
@@ -107,6 +107,17 @@ async def test_the_check_is_sent_once_from_its_day(db_pool: Pool, tmp_path: Path
     assert [button.title for button in sent.buttons] == ["Ver los 2"]
 
 
+async def test_a_stored_line_is_in_the_check_on_its_own_line(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A3: a stored month-check line shows in the month message with its line break."""
+    chat = _chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT))
+    await _expense(db_pool)
+    await change_text(chat, "GA-506", "✗ 1 gasto por pagar")
+
+    [sent] = await _daily(chat, 3)
+
+    assert "✓ 0 gastos con su fila\n✗ 1 gasto por pagar\n✗ 1 factura" in sent.text
+
+
 async def test_a_late_run_still_checks(db_pool: Pool, tmp_path: Path) -> None:
     """D7: a bot stopped on day 3 catches up on day 5; nothing wrong means no button."""
     [sent] = await _daily(_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT)), 5)
@@ -177,7 +188,7 @@ async def test_the_counts_take_their_plural() -> None:
             missing_invoices=(("G-1", "Grifo Sur"), ("G-2", "Grifo Sur")),
         ),
         "cierre de noviembre",
-        _GA_023,
+        EXPENSES.entries,
     )
 
     assert values["ok"] == "1 gasto con su fila"
@@ -189,7 +200,7 @@ async def test_a_long_message_gives_up_other_lines() -> None:
     bank = tuple(bank_api.BankLine(str(n), False, f"\n✗ Banco {n}: {'x' * 90}") for n in range(6))
     found = _findings(pending_with_pdf=tuple(f"{n}_{'Proveedor ' * 8}" for n in range(12)), bank=bank)
 
-    values = month_message.text_values(found, "cierre de noviembre", _GA_023)
+    values = month_message.text_values(found, "cierre de noviembre", EXPENSES.entries)
     text = "Gastos · cierre de noviembre\nCarpeta y libro de bancos:\n✓ " + "".join(
         values[name] for name in ("ok", "count_lines", "other_lines", "bank_lines")
     )
@@ -198,7 +209,7 @@ async def test_a_long_message_gives_up_other_lines() -> None:
     hidden = 12 - values["other_lines"].count("\n✗ ")
     assert hidden > 3
     assert values["other_lines"].endswith(f"\ny {hidden} más")
-    assert len(month_message.item_lines(found)) == 18
+    assert len(month_message.item_lines(found, EXPENSES.entries)) == 18
 
 
 async def test_a_longer_changed_text_takes_the_room_from_the_other_lines() -> None:
@@ -207,8 +218,9 @@ async def test_a_longer_changed_text_takes_the_room_from_the_other_lines() -> No
     found = _findings(pending_with_pdf=tuple(f"{n}_{'Proveedor ' * 8}" for n in range(12)), bank=bank)
     longer = "Revisa esto: " + "x" * 200 + _GA_023
 
-    values = month_message.text_values(found, "cierre de noviembre", longer)
+    changed = {**EXPENSES.entries, "GA-023": longer}
+    values = month_message.text_values(found, "cierre de noviembre", changed)
 
-    usual = month_message.text_values(found, "cierre de noviembre", _GA_023)
+    usual = month_message.text_values(found, "cierre de noviembre", EXPENSES.entries)
     assert len("Gastos · cierre de noviembre\n" + longer.format(**values)) <= 1024
     assert len(values["other_lines"]) < len(usual["other_lines"])

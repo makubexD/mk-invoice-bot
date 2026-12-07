@@ -130,7 +130,7 @@ async def advance(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     for field, word in _FIELDS:
         if draft[field] is None:
             await ctx.set_focus(FIELD_STEP, {**draft, "field": field})
-            await ctx.reply("GA-004", field=PIECES[word])
+            await ctx.reply("GA-004", field=ctx.texts[PIECES[word]])
             return
     await FLOWS[draft["flow"]].fields_done(ctx, seams, draft)
 

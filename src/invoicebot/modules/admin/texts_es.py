@@ -1,8 +1,31 @@
 """The admin module's Spanish texts: its ``AD-`` catalog and its button labels (R-K5, R-K18)."""
 
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import LABEL
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION
 from invoicebot.kernel.texts import Catalog
+
+#: What the Menú says beside ``/admin``.
+MENU_TITLE = "AD-504"
+#: The buttons, rows and lines of ``/admin``; "Más" and "Cambiar" are the ones Mensajes uses.
+PEOPLE = "AD-115"
+PERMISSIONS = "AD-116"
+EXIT = "AD-117"
+INVITE = "AD-118"
+GIVE = "AD-119"
+TAKE = "AD-120"
+CHOSEN = "AD-121"
+DONE = "AD-122"
+VIEW_PERMISSIONS = "AD-123"
+LEAVE_IN_CHARGE = "AD-124"
+CONFIRM = "AD-125"
+END_COVER = "AD-126"
+COVER_LINE = "AD-505"
+MORE_PEOPLE = "AD-506"
+MORE = "AD-109"
+CHANGE = "AD-110"
+#: Channel names, which are not texts (E-D201).
+TELEGRAM = "Telegram"
+WHATSAPP = "WhatsApp"
 
 ADMIN_CATALOG = Catalog(
     "AD-",
@@ -62,6 +85,7 @@ ADMIN_CATALOG = Catalog(
         "AD-059": "Este texto va en un botón: una sola línea. Escríbelo otra vez.",
         "AD-061": "No repitas {repeated}: va como en el original. Escríbelo otra vez.",
         "AD-062": "Ya hay otro botón que dice «{text}». Cambia ese primero o usa otras palabras.",
+        "AD-063": "Este texto va en una sola línea. Escríbelo otra vez.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -75,12 +99,58 @@ ADMIN_CATALOG = Catalog(
         "AD-501": "original",
         "AD-502": "cambiado el {date} por {name}",
         "AD-503": "El bot llena: {list}.",
+        PEOPLE: "Personas",
+        PERMISSIONS: "Permisos",
+        EXIT: "Salir",
+        INVITE: "Invitar",
+        GIVE: "Dar {area}",
+        TAKE: "Quitar {area}",
+        CHOSEN: "✓ {area}",
+        DONE: "Listo",
+        VIEW_PERMISSIONS: "Ver permisos",
+        LEAVE_IN_CHARGE: "Dejar a cargo",
+        CONFIRM: "Confirmar",
+        END_COVER: "Terminar encargo",
+        COVER_LINE: "A cargo de {name} hasta el {date}.",
+        MORE_PEOPLE: "…y {count} más.",
+        MENU_TITLE: "Personas y permisos",
     },
     title=AREA_TITLES["admin"],
-    kinds=dict.fromkeys(
-        ("AD-104", "AD-105", "AD-106", "AD-107", "AD-109", "AD-110", "AD-111", "AD-112", "AD-113", "AD-114"),
-        LABEL,
-    ),
+    kinds={
+        **dict.fromkeys(
+            (
+                "AD-104",
+                "AD-105",
+                "AD-106",
+                "AD-107",
+                "AD-109",
+                "AD-110",
+                "AD-111",
+                "AD-112",
+                "AD-113",
+                "AD-114",
+            ),
+            LABEL,
+        ),
+        **dict.fromkeys(
+            (
+                PEOPLE,
+                PERMISSIONS,
+                EXIT,
+                INVITE,
+                GIVE,
+                TAKE,
+                CHOSEN,
+                DONE,
+                VIEW_PERMISSIONS,
+                LEAVE_IN_CHARGE,
+                CONFIRM,
+                END_COVER,
+            ),
+            LABEL,
+        ),
+        MENU_TITLE: MENU_DESCRIPTION,
+    },
     samples={
         "code": ("el código del mensaje", "AD-012"),
         "count": ("cuántos son", "3"),
@@ -113,23 +183,3 @@ ADMIN_CATALOG = Catalog(
         "AD-502.name": ("quien lo cambió", "Ana"),
     },
 )
-
-MENU_TITLE = "Personas y permisos"
-PEOPLE = "Personas"
-PERMISSIONS = "Permisos"
-EXIT = "Salir"
-MORE = "Más"
-GIVE = "Dar {area}"
-TAKE = "Quitar {area}"
-INVITE = "Invitar"
-TELEGRAM = "Telegram"
-WHATSAPP = "WhatsApp"
-CHOSEN = "✓ {area}"
-DONE = "Listo"
-VIEW_PERMISSIONS = "Ver permisos"
-LEAVE_IN_CHARGE = "Dejar a cargo"
-CONFIRM = "Confirmar"
-CHANGE = "Cambiar"
-END_COVER = "Terminar encargo"
-COVER_LINE = "\nA cargo de {name} hasta el {date}."
-MORE_PEOPLE = "\n…y {count} más."

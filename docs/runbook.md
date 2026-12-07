@@ -563,6 +563,10 @@ changed texts are stored, in `k_texts`, and each change has an audit row.
 After a deploy that changes a default's placeholders, the stored text is no longer used (the row stays) and the log
 line `stored_texts_unused` names its id. Open the message in Mensajes and change it again.
 
+Buttons, list rows, the words the messages are filled with and the descriptions in Telegram's Menú are changed
+there too, except those of Estados de cuenta and Catálogo (still fixed). A changed Menú description is published
+again at once.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command

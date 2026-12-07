@@ -25,7 +25,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_db import add_party, category_id, change_text, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.wiring import ModuleDeps
@@ -308,6 +308,19 @@ async def test_a_database_person_is_asked_to_attach_to_the_expense(db_pool: Pool
     replies = await _pdf(chat, "F001-123.pdf")
 
     assert replies.texts_with("K-011") == ["Gastos\n¿Adjunto el archivo a el gasto G-2026-11-01?"]
+
+
+async def test_the_question_names_the_record_with_the_stored_words(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A3: a changed record name is in K-011, and "Adjuntar" still reaches that expense."""
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    expense = await _expense(db_pool, creator=await chat.ready())
+    await change_text(chat, "GA-522", "la compra {number}")
+    await chat.press(f"gas_card_{expense.id}")
+
+    replies = await _pdf(chat, "F001-123.pdf")
+
+    assert replies.texts_with("K-011") == ["Gastos\n¿Adjunto el archivo a la compra G-2026-11-01?"]
+    assert list(await chat.press("k_fq_att")) != []
 
 
 async def _copies_for_capture(pool: Pool) -> int:

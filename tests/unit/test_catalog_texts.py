@@ -14,7 +14,7 @@ BUTTON_TITLE_LIMIT = 20
 
 
 def _spec_texts() -> dict[str, str]:
-    return spec_rows(SPEC, "CA-0")
+    return spec_rows(SPEC, "CA-")
 
 
 def test_every_spec_row_equals_its_catalog_entry() -> None:

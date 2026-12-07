@@ -13,6 +13,7 @@ from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.menu import (
+    EVERYONE,
     MenuPorts,
     TelegramMenuRefresher,
     menu_extras,
@@ -21,6 +22,7 @@ from invoicebot.kernel.menu import (
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, Registry
 from invoicebot.kernel.store import add_db_person, grant, sync_config_people
+from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog
 from invoicebot.modules.admin.api import build as build_admin
 
@@ -180,3 +182,38 @@ async def test_refresher_continues_after_a_failed_publish(
     await _refresher(db_pool, {"a": 1, "b": 2}, DbSenders(), published, fail_for=1)(["a", "b"])
 
     assert published == [(2, [USER_ENTRY])]
+
+
+async def test_a_stored_description_is_what_the_menu_says() -> None:
+    """R-A3: a changed Menú description is in the next Menú built."""
+    module = Module(
+        "demo",
+        "ventas",
+        "Demo",
+        (MenuEntry("demo", "VE-001"),),
+        "ve_",
+        _ignore,
+        Catalog("VE-", {"VE-001": "De siempre"}),
+    )
+    registry = Registry((module,), frozenset())
+
+    assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De siempre")]
+    registry.texts.put(StoredText("VE-001", "De ahora", "admin", datetime(2026, 12, 7, tzinfo=UTC)))
+    assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De ahora")]
+
+
+async def test_refresher_with_everyone_publishes_each_telegram_person(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A3: a changed description reaches every Menú that has one of its own (D187)."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga", "s": "Sam", "t": "Tito"}, NOW)
+        await grant(conn, "s", "ventas", "o", NOW)
+        person = await add_db_person(conn, "Pia", telegram_user_id=55, now=NOW)
+    senders = DbSenders()
+    senders.add(person)
+    published: Published = []
+
+    await _refresher(db_pool, {"o": 76, "s": 77, "t": 78}, senders, published)([EVERYONE])
+
+    assert sorted(chat_id for chat_id, _ in published) == [55, 76, 77]

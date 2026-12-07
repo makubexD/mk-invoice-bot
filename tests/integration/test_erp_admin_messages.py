@@ -1,7 +1,7 @@
 """Admin → Mensajes over the front door: find, read, change and restore a text (admin spec R-A9 on)."""
 
 import itertools
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Iterable
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -350,6 +350,8 @@ async def test_saving_the_default_leaves_no_row(chat: Chat, db_pool: Pool) -> No
         ("AD-105", "dos\nlíneas", "AD-059"),
         ("AD-017", "{name} y {name}", "AD-061"),
         ("AD-111", "volver", "AD-062"),
+        ("AD-110", "salir", "AD-062"),
+        ("AD-504", "dos\nlíneas", "AD-063"),
         ("AD-039", "   ", "AD-049"),
     ],
 )
@@ -395,7 +397,7 @@ async def test_a_label_another_button_took_cannot_be_restored(db_pool: Pool, tmp
     await _store(db_pool, "AD-110", "Editar")
     await _store(db_pool, "AD-111", "Cambiar texto")
     chat = await _start(db_pool, tmp_path, "whatsapp")
-    chat.front_door.texts.put(StoredText("AD-110", "Original", OWNER, datetime.now(UTC)))
+    await _store(db_pool, "AD-110", "Original")  # another admin's save this process has not read
     await chat.send("/admin")
     await chat.send(button_id="ad_m_home")
     _, card = await chat.send("AD-111")
@@ -405,6 +407,37 @@ async def test_a_label_another_button_took_cannot_be_restored(db_pool: Pool, tmp
 
     assert refused.rule_id == "AD-062"
     assert (await _stored(db_pool))["AD-111"] == "Cambiar texto"
+
+
+async def test_stored_labels_are_what_the_admin_list_says(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A3: a changed button or row is used like a changed message."""
+    await _store(db_pool, "AD-115", "Equipo")
+    await _store(db_pool, "AD-117", "Cerrar")
+    chat = await _start(db_pool, tmp_path, "telegram")
+
+    [menu] = await chat.send("/admin")
+
+    assert {"Equipo", "Cerrar"} <= set(titles(menu))
+    assert "Personas" not in titles(menu)
+
+
+@pytest.mark.parametrize(("text_id", "refreshed"), [("AD-504", [["*"]]), ("AD-039", [])])
+async def test_only_a_changed_menu_description_republishes_the_menus(
+    chat: Chat, text_id: str, refreshed: list[list[str]]
+) -> None:
+    """R-A3: the Menú is not a message, so it is published again when its words change."""
+    asked: list[list[str]] = []
+
+    async def refresher(profile_ids: Iterable[str]) -> None:
+        asked.append(list(profile_ids))
+
+    chat.front_door.services.menu_slot.refresher = refresher
+    await _ask_to_change(chat, text_id)
+    [preview] = await chat.send("Otra frase")
+
+    await chat.press(preview, "Guardar")
+
+    assert asked == refreshed
 
 
 async def _send_on_whatsapp(pool: Pool, data_dir: Path, messages: list[OutboundMessage]) -> int:
@@ -459,6 +492,19 @@ async def test_the_whole_flow_can_be_sent_on_both_channels(
     _, changed_card = await chat.send("AD-012")
     [ask] = await chat.press(changed_card, "Original")
     [done] = await chat.press(ask, "Sí, volver")
+    # A button is changed and restored the same way, and the new word is on the next screen.
+    _, label = await chat.send("AD-117")
+    await chat.press(label, "Cambiar")
+    [label_preview] = await chat.send("Cerrar")
+    await chat.press(label_preview, "Guardar")
+    [menu] = await chat.send("/admin")
+    assert "Cerrar" in titles(menu)
+    await chat.press(menu, "Mensajes")
+    _, label = await chat.send("AD-117")
+    [ask_label] = await chat.press(label, "Original")
+    await chat.press(ask_label, "Sí, volver")
+    [menu_again] = await chat.send("/admin")
+    assert "Salir" in titles(menu_again)
 
     assert [asked.rule_id, saved.rule_id, done.rule_id] == ["AD-048", "AD-051", "AD-053"]
     sent = chat.fake.sent

@@ -9,7 +9,7 @@ from __future__ import annotations
 import asyncio
 import hashlib
 import logging
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
 from decimal import Decimal
@@ -350,7 +350,9 @@ async def _short_name(conn: Conn, expense: Expense) -> str:
     return "" if row is None else str(row[0])
 
 
-def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[Button, ...]:
+def rows(
+    expense_id: int, found: Sequence[Candidate], texts: Mapping[str, str], offset: int = 0
+) -> tuple[Button, ...]:
     """Return one page of GA-020's list: documents, "Más" when others follow, and "Ninguno"."""
     page = [
         Button(
@@ -362,8 +364,8 @@ def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[
         for c in found[offset : offset + _PAGE]
     ]
     if len(found) > offset + _PAGE:
-        page.append(screens.button(f"invmore_{expense_id}_{offset + _PAGE}", PIECES["more"]))
-    page.append(screens.button(f"invnone_{expense_id}", PIECES["none_of_these"]))
+        page.append(screens.button(f"invmore_{expense_id}_{offset + _PAGE}", texts[PIECES["more"]]))
+    page.append(screens.button(f"invnone_{expense_id}", texts[PIECES["none_of_these"]]))
     return tuple(page)
 
 
@@ -402,8 +404,8 @@ async def _send_question(
         conn,
         person,
         "GA-020",
-        buttons=rows(expense.expense_id, found, offset),
+        buttons=rows(expense.expense_id, found, task.texts, offset),
         vendor=expense.short_name,
         number=expense.number,
-        paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or PIECES["no_payments"],
+        paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or task.texts[PIECES["no_payments"]],
     )

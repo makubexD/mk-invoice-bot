@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -35,14 +35,14 @@ AREA_TITLES = {
 }
 
 
-def area_list(areas: frozenset[str] | Sequence[str]) -> str:
+def area_list(areas: frozenset[str] | Sequence[str], texts: Mapping[str, str]) -> str:
     """The area titles in their fixed order joined "Ventas, Compras y Embarques", or "sin áreas"."""
     titles = [AREA_TITLES[area] for area in AREAS if area in areas]
     if not titles:
-        return NO_AREAS
+        return texts[NO_AREAS]
     if len(titles) == 1:
         return titles[0]
-    return f"{', '.join(titles[:-1])}{AND}{titles[-1]}"
+    return f"{', '.join(titles[:-1])} {texts[AND]} {titles[-1]}"
 
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")
@@ -64,7 +64,11 @@ _TASK_KEY = re.compile(r"[a-z_]{1,30}")
 
 @dataclass(frozen=True)
 class MenuEntry:
-    """One command of a module: its name (no slash) and the description shown in the Menú."""
+    """One command of a module: its name (no slash) and what the Menú says beside it.
+
+    ``description`` is the id of a catalog text, so the admin can change it; words that are no id are shown
+    as they are.
+    """
 
     name: str
     description: str
@@ -112,6 +116,9 @@ class ModuleContext(Protocol):
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
+
+    def refresh_all_menus(self) -> None:
+        """Republish every person's Menú after the commit (R-A3)."""
 
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
@@ -227,14 +234,15 @@ class PeriodicTask:
 class FileSteps:
     """The focus steps of a module that take a file (R-G26).
 
-    ``record`` names the record a file at another step would join ("el gasto G-2026-11-14"), or None when
-    the focus has none; ``attach_step`` is the step that attaches such a file. Focus state keys starting
-    with ``k_`` belong to the kernel.
+    ``record`` identifies the record a file at another step would join, or None when the focus has none;
+    ``named`` words it for the question with the texts in use ("el gasto G-2026-11-14"); ``attach_step`` is
+    the step that attaches such a file. Focus state keys starting with ``k_`` belong to the kernel.
     """
 
     steps: frozenset[str]
     record: Callable[[Focus], str | None]
     attach_step: str
+    named: Callable[[str, Mapping[str, str]], str] | None = None
 
 
 @dataclass(frozen=True)

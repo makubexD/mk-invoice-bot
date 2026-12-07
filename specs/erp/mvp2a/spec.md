@@ -95,6 +95,7 @@ Out of scope:
 | CA-141 | ¿Qué anexo de tu Ficha RUC es?\n{lines}                                                                                                                                                                                                                                     |
 | CA-241 | No encuentro el RUC {ruc} en el padrón de SUNAT de esta semana; puede ser nuevo. ¿Cómo se llama? Lo guardo como "sin verificar" y lo reviso cuando llegue el padrón nuevo.                                                                                                  |
 | CA-242 | Ahora: {value}                                                                                                                                                                                                                                                              |
+| CA-501 | Catálogo de proveedores, clientes y productos |
 
 Field prompts, button labels and card layouts are the mock-up page's, part A; the plan's inline copy steps take them
 from there. CA-141's `{lines}` are the setting's anexos, one `{code} · {address}` per line (R-C9).

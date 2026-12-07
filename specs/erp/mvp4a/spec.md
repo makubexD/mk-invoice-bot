@@ -155,6 +155,59 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-030 | Libro antiguo y libro nuevo: {state}                                                                                                                                               |
 | GA-031 | Desde ahora el libro nuevo es el que vale: dejo de escribir en el antiguo y lo renombro "(archivo)". La copia de los contadores sale del libro nuevo, en el mismo enlace. ¿Cambio? |
 | GA-032 | Aún no: el cierre de {month} no coincidió entre los dos libros.                                                                                                                    |
+| GA-101 | Nuevo gasto                                                                                                                                                                        |
+| GA-102 | Pendientes ({n})                                                                                                                                                                   |
+| GA-103 | Buscar gasto                                                                                                                                                                       |
+| GA-104 | Salir                                                                                                                                                                              |
+| GA-105 | Otra categoría                                                                                                                                                                     |
+| GA-106 | Sin RUC                                                                                                                                                                            |
+| GA-107 | Registrar pago                                                                                                                                                                     |
+| GA-108 | Adjuntar                                                                                                                                                                           |
+| GA-109 | Cambiar categoría                                                                                                                                                                  |
+| GA-110 | Marcar sin factura                                                                                                                                                                 |
+| GA-111 | Anular                                                                                                                                                                             |
+| GA-112 | Volver                                                                                                                                                                             |
+| GA-113 | Factura                                                                                                                                                                            |
+| GA-114 | Guía                                                                                                                                                                               |
+| GA-115 | Cotización                                                                                                                                                                         |
+| GA-116 | Constancia de pago                                                                                                                                                                 |
+| GA-117 | Otro documento                                                                                                                                                                     |
+| GA-118 | Más                                                                                                                                                                                |
+| GA-119 | Fila {n}                                                                                                                                                                           |
+| GA-120 | Ver pendientes                                                                                                                                                                     |
+| GA-121 | Ninguno                                                                                                                                                                            |
+| GA-122 | Ver los {n}                                                                                                                                                                        |
+| GA-501 | Gastos y libro de bancos                                                                                                                                                           |
+| GA-502 | {number} · {vendor} · falta {documents}                                                                                                                                            |
+| GA-503 | y {n} más                                                                                                                                                                          |
+| GA-504 | 1 gasto con su fila                                                                                                                                                                |
+| GA-505 | {n} gastos con su fila                                                                                                                                                             |
+| GA-506 | ✗ 1 gasto sin pago registrado                                                                                                                                                      |
+| GA-507 | ✗ {n} gastos sin pago registrado                                                                                                                                                   |
+| GA-508 | ✗ 1 pago sin carpeta                                                                                                                                                               |
+| GA-509 | ✗ {n} pagos sin carpeta                                                                                                                                                            |
+| GA-510 | ✗ 1 factura pendiente ({vendors})                                                                                                                                                  |
+| GA-511 | ✗ {n} facturas pendientes ({vendors})                                                                                                                                              |
+| GA-512 | {nn}: dos nombres ({names})                                                                                                                                                        |
+| GA-513 | {folder}: dice PENDIENTE y tiene PDF                                                                                                                                               |
+| GA-514 | {number}: pagado más que la factura                                                                                                                                                |
+| GA-515 | cierre de {month}                                                                                                                                                                  |
+| GA-516 | sin pago: {name}                                                                                                                                                                   |
+| GA-517 | pago sin carpeta: {concept}                                                                                                                                                        |
+| GA-518 | factura pendiente: {number} · {vendor}                                                                                                                                             |
+| GA-519 | el monto                                                                                                                                                                           |
+| GA-520 | la fecha                                                                                                                                                                           |
+| GA-521 | a quién se pagó                                                                                                                                                                    |
+| GA-522 | el gasto {number}                                                                                                                                                                  |
+| GA-523 | ninguno                                                                                                                                                                            |
+| GA-524 | {payments} ({state})                                                                                                                                                               |
+| GA-525 | falta                                                                                                                                                                              |
+| GA-526 | sin factura                                                                                                                                                                        |
+| GA-527 | Falta: {documents}                                                                                                                                                                 |
+| GA-528 | Anulado                                                                                                                                                                            |
+| GA-529 | factura                                                                                                                                                                            |
+| GA-530 | guía                                                                                                                                                                               |
+| GA-531 | cotización                                                                                                                                                                         |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |

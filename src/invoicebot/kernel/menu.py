@@ -24,6 +24,10 @@ BaseEntries = Callable[[str], list[tuple[str, str]]]
 PublishCommands = Callable[[int, list[tuple[str, str]]], Awaitable[None]]
 
 
+#: Stands for every person in a list of profile ids to refresh.
+EVERYONE = "*"
+
+
 class MenuRefresher(Protocol):
     """Republishes the Telegram Menú of the given people, after the message's transaction commits (R-K15)."""
 
@@ -40,16 +44,21 @@ class MenuSlot:
 
 def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str, str]]:
     """Return ``(name, description)`` of each command whose module area is in ``areas``, in registry order."""
-    return [(c.name, c.description) for m in registry.modules if m.area in areas for c in m.commands]
+    return [
+        (c.name, registry.texts.get(c.description, c.description))
+        for m in registry.modules
+        if m.area in areas
+        for c in m.commands
+    ]
 
 
-def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def db_person_menu(entries: list[tuple[str, str]], texts: Mapping[str, str]) -> list[tuple[str, str]]:
     """Return a database person's Menú: ``entries``, or one ``ayuda`` entry when there are none.
 
     It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
     counts as set, and if it does not, the chat shows capture's default Menú.
     """
-    return entries or [("ayuda", AYUDA_MENU_DESCRIPTION)]
+    return entries or [("ayuda", texts[AYUDA_MENU_DESCRIPTION])]
 
 
 async def menu_extras(
@@ -92,18 +101,26 @@ class TelegramMenuRefresher:
         self._ports = ports
 
     async def __call__(self, profile_ids: Iterable[str]) -> None:
-        """Publish each person's Menú; skip people without a Telegram id; log a failed publish."""
+        """Publish each Menú (``EVERYONE`` is every person), skipping those with no Telegram id."""
+        profile_ids = list(profile_ids)
+        everyone = EVERYONE in profile_ids
         chat_ids = self._db_senders.telegram_ids
+        if everyone:
+            profile_ids = list(dict.fromkeys([*self._telegram_ids, *chat_ids]))
         targets = [(p, chat_ids[p] if p in chat_ids else self._telegram_ids.get(p)) for p in profile_ids]
         async with self._pool.connection() as conn, conn.transaction():
             await conn.execute("SET TRANSACTION READ ONLY")
             now = await db_now(conn)
             menus = [
-                (chat_id, await self._entries(conn, profile_id, now))
+                (profile_id, chat_id, await self._entries(conn, profile_id, now))
                 for profile_id, chat_id in targets
                 if chat_id is not None
             ]
-        for chat_id, entries in menus:
+        if everyone:
+            # A config person with nothing of their own stays on the default Menú, as at startup (D187):
+            # a chat Menú would stop following it.
+            menus = [m for m in menus if m[2] != self._ports.base_entries(m[0])]
+        for _, chat_id, entries in menus:
             try:
                 await self._ports.publish(chat_id, entries)
             except Exception as err:  # top-level boundary: one failed chat must not stop the others
@@ -116,5 +133,5 @@ class TelegramMenuRefresher:
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
         entries = module_entries(self._registry, areas)
         if self._db_senders.is_db(profile_id):
-            return db_person_menu(entries)
+            return db_person_menu(entries, self._registry.texts)
         return [*self._ports.base_entries(profile_id), *entries]

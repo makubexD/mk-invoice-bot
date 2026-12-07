@@ -6,11 +6,13 @@ from collections.abc import Collection
 from dataclasses import dataclass
 from enum import StrEnum
 
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, BUTTONS_LABEL_MAX_CHARS
+
 #: The only way a text may use braces: ``{name}``.
 _PLACEHOLDER = re.compile(r"\{([A-Za-z_]\w*)\}")
 
 
-@dataclass(frozen=True, slots=True)
+@dataclass(frozen=True, slots=True, eq=False)
 class TextKind:
     """The limits of one kind of text."""
 
@@ -18,8 +20,18 @@ class TextKind:
     one_line: bool
 
 
+# One object per kind, equal only to itself: two kinds may share their limits.
 MESSAGE = TextKind(600, False)
-LABEL = TextKind(20, True)
+LABEL = TextKind(BUTTONS_LABEL_MAX_CHARS, True)
+LIST_TITLE = TextKind(BUTTONS_LABEL_MAX_CHARS, True)
+ROW_DESCRIPTION = TextKind(BUTTON_DESCRIPTION_MAX, True)
+MENU_DESCRIPTION = TextKind(BUTTON_DESCRIPTION_MAX, True)
+VALUE_WORD = TextKind(40, True)
+SUMMARY_LINE = TextKind(200, True)
+EMAIL_SUBJECT = TextKind(120, True)
+EMAIL_BODY = TextKind(2000, False)
+SIGNATURE = TextKind(300, False)
+SHEET_ROW = TextKind(120, True)
 
 
 class ProblemKind(StrEnum):

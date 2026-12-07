@@ -22,7 +22,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_db import add_party, category_id, change_text, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
@@ -103,6 +103,16 @@ async def test_the_home_counts_the_pending_expenses(db_pool: Pool, tmp_path: Pat
     assert "Pendientes (2)" in _titles(await chat.send("/gastos"))
 
 
+async def test_the_home_buttons_are_the_stored_titles(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A3: a stored "Nuevo gasto" is the button; a stored "Pendientes ({n})" keeps its number."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _open_expenses(db_pool, OWNER, 2)
+    await change_text(chat, "GA-101", "Gasto nuevo")
+    await change_text(chat, "GA-102", "Por cerrar ({n})")
+
+    assert _titles(await chat.send("/gastos"))[:2] == ["Gasto nuevo", "Por cerrar (2)"]
+
+
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_gastos_without_the_area_is_refused(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-G1, R-K9: a person who holds only compras gets K-002."""
@@ -160,4 +170,4 @@ async def test_build_without_deps_is_refused() -> None:
 async def test_build_puts_gastos_in_the_menu_of_its_area(tmp_path: Path) -> None:
     """R-G1: the command a gastos holder's Menú lists."""
     built = module.build(_erp(), ROLES, _deps(tmp_path))
-    assert (built.area, built.commands) == ("gastos", (MenuEntry("gastos", "Gastos y libro de bancos"),))
+    assert (built.area, built.commands) == ("gastos", (MenuEntry("gastos", "GA-501"),))

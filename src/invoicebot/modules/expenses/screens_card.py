@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from typing import Final
 from zoneinfo import ZoneInfo
@@ -32,8 +32,8 @@ def row_id(arg: str) -> int | None:
     return int(arg) if arg.isdecimal() and len(arg) <= _ID_DIGITS else None
 
 
-def _back() -> Button:
-    return button("home", PIECES["back"])
+def _back(texts: Mapping[str, str]) -> Button:
+    return button("home", texts[PIECES["back"]])
 
 
 async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: str) -> None:
@@ -47,7 +47,7 @@ async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: s
         for row in found[:_PAGE]
     ]
     if len(found) > _PAGE:
-        rows.append(button(more, PIECES["more"]))
+        rows.append(button(more, ctx.texts[PIECES["more"]]))
     await ctx.reply("GA-034", buttons=tuple(rows))
 
 
@@ -58,7 +58,7 @@ async def _pending(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
     found = await queries.pending(ctx.conn, scope, offset=offset, limit=_PAGE + 1)
     await ctx.set_focus("home", {})
     if not found:
-        await ctx.reply("GA-035", buttons=(_back(),))
+        await ctx.reply("GA-035", buttons=(_back(ctx.texts),))
         return
     await _list(ctx, found, f"pending_{offset + _PAGE}")
 
@@ -66,7 +66,7 @@ async def _pending(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
 @screen("search")
 async def _ask_search(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
     await ctx.set_focus(_SEARCH_STEP, {})
-    await ctx.reply("GA-033", buttons=(_back(),))
+    await ctx.reply("GA-033", buttons=(_back(ctx.texts),))
 
 
 @step(_SEARCH_STEP)
@@ -74,7 +74,7 @@ async def _searched(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, tex
     """Open the expense of a typed number, else list the matching payees' expenses (R-G22)."""
     query = text[:_QUERY_MAX].strip()
     if not query:
-        await ctx.reply("GA-033", buttons=(_back(),))
+        await ctx.reply("GA-033", buttons=(_back(ctx.texts),))
         return
     parts = names.number_query(query, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
     if parts is None:
@@ -100,7 +100,7 @@ async def _results(ctx: ModuleContext, query: str, offset: int) -> None:
     found = await queries.of_parties(ctx.conn, scope, parties, offset=offset, limit=_PAGE + 1)
     await ctx.set_focus(_SEARCH_STEP, {"q": query})
     if not found:
-        await ctx.reply("GA-017", buttons=(_back(),), text=query)
+        await ctx.reply("GA-017", buttons=(_back(ctx.texts),), text=query)
         return
     await _list(ctx, found, f"found_{offset + _PAGE}")
 
@@ -115,7 +115,7 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
     scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
     expense = None if expense_id is None else await queries.visible(ctx.conn, scope, expense_id)
     if expense is None:
-        await ctx.reply("GA-017", buttons=(_back(),), text=asked)
+        await ctx.reply("GA-017", buttons=(_back(ctx.texts),), text=asked)
         return
     paid = await expenses.payments(ctx.conn, expense.id)
     vendor, category = await queries.labels(ctx.conn, expense)
@@ -126,11 +126,11 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         record=expense.number,
         vendor=vendor,
         category=category,
-        payments=payments_text(paid, await _state(ctx, expense)),
-        invoice=invoice_text(expense),
-        missing=PIECES["cancelled"]
+        payments=payments_text(paid, await _state(ctx, expense), ctx.texts),
+        invoice=invoice_text(expense, ctx.texts),
+        missing="\n" + ctx.texts[PIECES["cancelled"]]
         if expense.state == "cancelled"
-        else missing_text(await changes.missing(ctx.conn, expense.id)),
+        else missing_text(await changes.missing(ctx.conn, expense.id), ctx.texts),
     )
 
 
@@ -164,6 +164,8 @@ def _actions(
     )
     open_ = expense.state != "cancelled"
     rows = [
-        button(f"{name}_{expense.id}", PIECES[title]) for name, title, shown in offered if shown and open_
+        button(f"{name}_{expense.id}", ctx.texts[PIECES[title]])
+        for name, title, shown in offered
+        if shown and open_
     ]
-    return (*rows, _back())
+    return (*rows, _back(ctx.texts))
