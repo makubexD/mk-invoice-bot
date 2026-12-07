@@ -59,22 +59,20 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     _check_ext(payment.proof_ext if payment is not None else None)
 
 
-async def _covered(conn: Conn, person: str, areas: Collection[str], now: datetime) -> frozenset[str]:
-    return (await queries.scope(conn, person, areas, now)).creators
+async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:
+    return (await queries.scope(conn, person, areas)).creators
 
 
-async def _require_change(
-    conn: Conn, areas: Collection[str], person: str, expense_id: int, now: datetime
-) -> Expense:
+async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
     expense = await expenses.get(conn, expense_id)
     if expense is None:
-        raise ValueError(f"no expense {expense_id}")
+        raise ExpensesDenied("change")  # a missing id answers like an unseen one
     rights.require(
         areas,
         "change",
         person=person,
         created_by=expense.created_by,
-        covered=await _covered(conn, person, areas, now),
+        covered=await _covered(conn, person, areas),
     )
     return expense
 
@@ -126,7 +124,7 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
 ) -> tuple[Payment, StagedFile | None]:
     """Add a payment the person may change; return it and the proof to stage after commit (R-G11)."""
     _check_proof(payment, proof)
-    await _require_change(conn, areas, person, expense_id, now)
+    await _require_change(conn, areas, person, expense_id)
     added = await changes.add_payment(conn, expense_id, payment, actor=person, now=now)
     return added, _staged_proof(added.proof_document_id, payment.proof_ext, proof)
 
@@ -181,7 +179,7 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     _check_ext(ext)
     if kind not in _DOCUMENT_KINDS:
         raise ValueError(f"unknown document kind {kind!r}")
-    expense = await _require_change(conn, areas, person, expense_id, now)
+    expense = await _require_change(conn, areas, person, expense_id)
     if expense.state == "cancelled":
         raise ValueError(f"expense {expense.number} is cancelled")
     fields = _invoice_fields(invoice) if kind == "invoice" else None
@@ -200,13 +198,11 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     return next(d for d in documents if d.kind == "invoice" and d.file_id == file_id)
 
 
-async def get_expense(
-    conn: Conn, areas: Collection[str], *, person: str, expense_id: int, now: datetime
-) -> Expense | None:
-    """Return the expense when the person may view it (``now`` tells whom they cover), else None."""
+async def get_expense(conn: Conn, areas: Collection[str], *, person: str, expense_id: int) -> Expense | None:
+    """Return the expense when the person may view it, else None."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return None
-    scope = await queries.scope(conn, person, areas, now)
+    scope = await queries.scope(conn, person, areas)
     return await queries.visible(conn, scope, expense_id)
 
 
@@ -215,12 +211,11 @@ async def open_expenses(
     areas: Collection[str],
     *,
     person: str,
-    now: datetime,
     offset: int = 0,
     limit: int = 9,
 ) -> list[PendingRow]:
     """Return a page of the open expenses the person sees that still lack something."""
     if not rights.allowed(areas, "view", person=person, created_by=person):
         return []
-    scope = await queries.scope(conn, person, areas, now)
+    scope = await queries.scope(conn, person, areas)
     return await queries.pending(conn, scope, offset=offset, limit=limit)

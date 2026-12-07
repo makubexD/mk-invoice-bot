@@ -181,11 +181,19 @@ async def test_file_document_guia_goes_under_guias(
     assert folders.files_in(guias.id) == {"Guia_01.pdf": b"g"}
 
 
+async def test_add_payment_on_a_missing_expense_is_denied(conn: Conn, env: ExpensesEnv) -> None:
+    """R-G23: a missing id answers like one the person may not see."""
+    with pytest.raises(api.ExpensesDenied, match="change"):
+        await api.add_payment(
+            conn, GASTOS, env, person="ana", expense_id=999999, payment=_payment(None), proof=None, now=NOW
+        )
+
+
 async def test_get_expense_hides_other_creators(conn: Conn, env: ExpensesEnv) -> None:
     """R-G23: another gastos person sees none; the owner sees it."""
     expense = await _create(conn, env)
-    assert await api.get_expense(conn, GASTOS, person="luis", expense_id=expense.id, now=NOW) is None
-    seen = await api.get_expense(conn, {"admin"}, person="yo", expense_id=expense.id, now=NOW)
+    assert await api.get_expense(conn, GASTOS, person="luis", expense_id=expense.id) is None
+    seen = await api.get_expense(conn, {"admin"}, person="yo", expense_id=expense.id)
     assert seen is not None
     assert seen.id == expense.id
 
@@ -194,15 +202,15 @@ async def test_open_expenses_lists_only_the_persons_own(conn: Conn, env: Expense
     """R-G3, R-G23: ana's list holds her pending expenses, not luis's."""
     mine = await _create(conn, env)
     await _create(conn, env, person="luis")
-    rows = await api.open_expenses(conn, GASTOS, person="ana", now=NOW)
+    rows = await api.open_expenses(conn, GASTOS, person="ana")
     assert [row.expense_id for row in rows] == [mine.id]
 
 
 async def test_get_expense_and_lists_need_the_gastos_area(conn: Conn, env: ExpensesEnv) -> None:
     """R-G23: a person who holds neither gastos nor admin sees nothing, even their own old expenses."""
     expense = await _create(conn, env)
-    assert await api.get_expense(conn, {"ventas"}, person="ana", expense_id=expense.id, now=NOW) is None
-    assert await api.open_expenses(conn, {"ventas"}, person="ana", now=NOW) == []
+    assert await api.get_expense(conn, {"ventas"}, person="ana", expense_id=expense.id) is None
+    assert await api.open_expenses(conn, {"ventas"}, person="ana") == []
 
 
 @pytest.mark.parametrize("ext", ["jpg/../../x", "JPG", "", "toolongext"])
