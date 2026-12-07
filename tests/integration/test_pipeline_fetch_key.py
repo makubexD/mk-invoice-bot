@@ -1243,7 +1243,7 @@ async def test_fetch_key_a_retyped_key_reuses_the_pdf_a_failed_invoice_paid(
     setup = _setup(port, tmp_path)
     first = await _fetch_new(db_pool, setup, "k1")
     async with db_pool.connection() as conn:
-        await set_state(conn, first, FAILED, rule_id="BR-S01")
+        await set_state(conn, first, FAILED, rule_id="BR-S03")
 
     again = await _fetch_new(db_pool, setup, "k2")
 
