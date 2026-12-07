@@ -1,0 +1,143 @@
+"""The Admin → Ajustes screens that show settings: the groups, a group and a card (R-A19).
+
+Admin reads only what a module declares about a setting, never the module's model (E-D172).
+Changing and restoring one is ``settings_change``.
+"""
+
+from collections.abc import Callable
+from typing import Any
+
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
+from invoicebot.kernel.drive_links import folder_url, spreadsheet_url
+from invoicebot.kernel.live_settings import (
+    FILES,
+    FolderKind,
+    LiveSection,
+    NumberKind,
+    Setting,
+    SettingKind,
+    SheetKind,
+)
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.origin import origin
+
+PREFIX = "ad_s_"
+HOME = f"{PREFIX}home"
+_GROUP = f"{PREFIX}group_"
+CARD = f"{PREFIX}card_"
+#: Any ``ad_`` id the handler does not know shows the admin menu.
+_TO_MENU = "ad_back"
+
+#: A screen that asks for nothing: a command word is the command.
+VIEW_STEP = "set_view"
+
+#: Each group's name, in the order the groups are listed.
+_GROUP_LABELS = {FILES: texts.FILES_GROUP}
+#: How many characters of a folder id tell two folders apart on a row.
+_FOLDER_END_CHARS = 6
+
+
+def _folder(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # one signature per kind
+    return ctx.texts["AD-508"].format(end=str(value)[-_FOLDER_END_CHARS:]), folder_url(str(value))
+
+
+def _sheet(ctx: ModuleContext, value: Any) -> tuple[str, str]:
+    tab = ctx.texts["AD-507"].format(tab=value["tab"])
+    return tab, f"{tab}\n{spreadsheet_url(value['spreadsheet_id'])}"
+
+
+def _number(ctx: ModuleContext, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    return str(value), str(value)
+
+
+#: Each kind's value as ``(on a row, on a card)``.
+_SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any], tuple[str, str]]] = {
+    FolderKind: _folder,
+    SheetKind: _sheet,
+    NumberKind: _number,
+}
+
+
+def shown(ctx: ModuleContext, setting: Setting, value: object) -> str:
+    """``value`` of ``setting`` in full, as a card or a confirmation shows it."""
+    return _SHOWN[type(setting.kind)](ctx, value)[1]
+
+
+def back(ctx: ModuleContext, to: str = HOME) -> Button:
+    """The "Volver" button that goes to ``to``."""
+    return Button(id=to, title=ctx.texts["AD-104"])
+
+
+def found(ctx: ModuleContext, key: str) -> tuple[LiveSection[Any], Setting] | None:
+    """The setting called ``key`` and its section, or None when no module declares it now."""
+    section = ctx.settings.section(key)
+    return None if section is None else (section, section.items[key])
+
+
+def settings_button(ctx: ModuleContext) -> Button | None:
+    """The "Ajustes" row of the admin menu, or None when no module declares a setting (R-A2)."""
+    return Button(id=HOME, title=ctx.texts[texts.SETTINGS]) if ctx.settings.items() else None
+
+
+async def home(ctx: ModuleContext) -> None:
+    """List the groups that hold a setting (AD-064)."""
+    await ctx.set_focus(VIEW_STEP, {})
+    present = {setting.group for setting in ctx.settings.items()}
+    rows = tuple(
+        Button(id=f"{_GROUP}{group}", title=ctx.texts[label])
+        for group, label in _GROUP_LABELS.items()
+        if group in present
+    )
+    await ctx.reply("AD-064", buttons=(*rows, back(ctx, _TO_MENU)))
+
+
+async def group_screen(ctx: ModuleContext, group: str) -> None:
+    """List a group's settings, each with its current value (AD-065, R-A19)."""
+    await ctx.set_focus(VIEW_STEP, {})
+    rows = []
+    for setting in ctx.settings.items():
+        if setting.group != group or (section := ctx.settings.section(setting.key)) is None:
+            continue
+        short = _SHOWN[type(setting.kind)](ctx, section.value(setting.key))[0]
+        rows.append(
+            Button(
+                id=f"{CARD}{setting.key}",
+                title=ctx.texts[setting.label],
+                description=short[:BUTTON_DESCRIPTION_MAX],
+            )
+        )
+    await ctx.reply("AD-065", buttons=(*rows, back(ctx)), group=ctx.texts[_GROUP_LABELS[group]])
+
+
+async def card(ctx: ModuleContext, key: str) -> None:
+    """Show one setting: its value and whether it is the original (AD-066)."""
+    if (pair := found(ctx, key)) is None:
+        await home(ctx)
+        return
+    section, setting = pair
+    await ctx.set_focus(VIEW_STEP, {})
+    change = section.change(key)
+    buttons = [Button(id=f"{PREFIX}edit_{key}", title=ctx.texts[texts.CHANGE])]
+    if change is not None:
+        buttons.append(Button(id=f"{PREFIX}orig_{key}", title=ctx.texts["AD-111"]))
+    state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
+    await ctx.reply(
+        "AD-066",
+        buttons=(*buttons, back(ctx, f"{_GROUP}{setting.group}")),
+        setting=ctx.texts[setting.label],
+        state=state,
+        value=shown(ctx, setting, section.value(key)),
+    )
+
+
+async def show(ctx: ModuleContext, button: str) -> None:
+    """Answer a button that shows something; one for something that is gone shows the groups."""
+    if button.startswith(CARD):
+        await card(ctx, button.removeprefix(CARD))
+        return
+    group = button.removeprefix(_GROUP)
+    if button.startswith(_GROUP) and any(item.group == group for item in ctx.settings.items()):
+        await group_screen(ctx, group)
+        return
+    await home(ctx)

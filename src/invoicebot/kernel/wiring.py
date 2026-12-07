@@ -27,6 +27,7 @@ from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.text_store import stored_texts
@@ -85,7 +86,7 @@ async def erp_wiring(
 
     Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
     loads the database people into the one ``DbSenders`` the channels share (R-K19) and the
-    changed texts into the registry's live mapping (admin spec R-A3).
+    changed texts and settings into the registry's live views (admin spec R-A3, R-A16).
     ``deps`` is handed to every module factory.
     """
     built = erp_registry(config_dir, cfg, available, deps=deps)
@@ -102,6 +103,8 @@ async def erp_wiring(
         await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
         people = await db_people(conn)
         texts.load(await stored_texts(conn))
+        for key in registry.settings.load(await stored_settings(conn)):
+            logger.warning("ERP setting %s is stored but not in use", key)
     _log_shadowed_people(cfg, people)
     senders = DbSenders()
     senders.load(people)
@@ -112,6 +115,7 @@ async def erp_wiring(
         cfg.owner.timezone,
         MenuSlot(),
         _capture_for(cfg),
+        registry.settings,
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
     settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))

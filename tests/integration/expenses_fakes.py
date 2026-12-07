@@ -78,6 +78,10 @@ class FakeFolders:
         self._items[folder_id] = []
         return folder_id
 
+    def add_top_folder(self, folder_id: str) -> None:
+        """Seed an empty folder with a chosen id, outside the root."""
+        self._items[folder_id] = []
+
     def mkdir(self, path: str) -> str:
         """Seed the folders of ``path`` (it starts with the root id) and return the last one's id."""
         root, *names = path.split("/")
@@ -92,6 +96,15 @@ class FakeFolders:
         return {
             item.name: self._data[item.id] for item in self._items.get(folder_id, []) if not item.is_folder
         }
+
+    async def folder_name(self, folder_id: str) -> str | None:
+        """Return the name of the folder, or ``None`` when the id is no folder."""
+        self.calls.append(("folder_name", (folder_id,)))
+        self._failures.check("folder_name")
+        if folder_id == self.root_id:
+            return folder_id
+        folders = (item for items in self._items.values() for item in items if item.is_folder)
+        return next((item.name for item in folders if item.id == folder_id), None)
 
     async def child(self, parent_id: str, name: str) -> DriveItem | None:
         """Return the entry called ``name`` in ``parent_id``, or ``None``."""
@@ -139,6 +152,11 @@ class FakeSheet:
     def seed(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
         """Set ``row`` of the tab to ``values`` from column A."""
         self.grid.setdefault((spreadsheet_id, tab), {})[row] = list(values)
+
+    async def tabs(self, spreadsheet_id: str) -> list[str]:
+        """Return the tabs of the spreadsheet that hold something here."""
+        self._failures.check("tabs")
+        return [tab for sheet, tab in self.grid if sheet == spreadsheet_id]
 
     async def read(
         self,

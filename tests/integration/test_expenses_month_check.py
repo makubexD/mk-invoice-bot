@@ -52,7 +52,7 @@ async def _row(pool: Pool, concept: str, day: date, *, state: str = "present", o
 
 async def _check(pool: Pool, folders: FakeFolders, erp: ErpConfig = _ERP) -> month_check.Findings:
     async with pool.connection() as conn:
-        return await month_check.run(conn, erp, folders.children, 2026, 11)
+        return await month_check.run(conn, erp, _ROOT, folders.children, 2026, 11)
 
 
 def _concept(expense: Expense) -> str:
@@ -149,7 +149,7 @@ async def test_the_bank_lines_sum_the_months_present_rows(db_pool: Pool, folders
     await _row(db_pool, "c", date(2026, 12, 1), out="7.00")
     async with db_pool.connection() as conn, conn.transaction(force_rollback=True):
         await _file(conn, "BA-PEN", "0.00", "10.00")
-        found = await month_check.run(conn, _ERP, folders.children, 2026, 11)
+        found = await month_check.run(conn, _ERP, _ROOT, folders.children, 2026, 11)
 
     assert [line.ok for line in found.bank] == [True]
 

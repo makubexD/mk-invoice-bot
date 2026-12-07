@@ -109,7 +109,7 @@ def sheet_id_of(body: Mapping[str, object], tab: str) -> int:
     raise GoogleError()
 
 
-def _titles(body: Mapping[str, object]) -> list[str]:
+def tab_titles(body: Mapping[str, object]) -> list[str]:
     """Return every tab's title, refusing a body that is not shaped like one (D145)."""
     sheets = body.get("sheets")
     if not isinstance(sheets, list):
@@ -327,7 +327,7 @@ class GoogleSheets:
     async def _tab_titles(self, spreadsheet_id: str) -> list[str]:
         """Return the spreadsheet's tab titles (D145)."""
         body = await self._get(f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": _TITLES_FIELDS})
-        return _titles(body)
+        return tab_titles(body)
 
     async def _read_first_row(self, spreadsheet_id: str, tab: str) -> list[str]:
         """Return the text cells of ``tab``'s first row, empty when it has none (D145)."""

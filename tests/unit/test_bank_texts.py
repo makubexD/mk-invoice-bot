@@ -29,10 +29,10 @@ def _placeholders(text: str) -> set[str]:
 
 
 def test_every_spec_row_equals_its_catalog_entry() -> None:
-    """R-K5: BA-001 to BA-011 are worded exactly as in spec §4, and the catalog has no other id."""
+    """R-K5: BA-001 to BA-012 are worded exactly as in spec §4, and the catalog has no other id."""
     spec = spec_rows(SPEC, "BA-")
 
-    assert set(spec) == {f"BA-{n:03d}" for n in range(1, 12)}
+    assert set(spec) == {f"BA-{n:03d}" for n in range(1, 13)}
     assert dict(BANK.entries) == spec
 
 

@@ -115,24 +115,49 @@ mvp2b §5; A1 builds it first. `AD-036` to `AD-038` and `AD-103` were first draf
 | AD-112 | Guardar                                                                               |
 | AD-113 | Cancelar                                                                              |
 | AD-114 | Sí, volver                                                                            |
-| AD-115 | Personas |
-| AD-116 | Permisos |
-| AD-117 | Salir |
-| AD-118 | Invitar |
-| AD-119 | Dar {area} |
-| AD-120 | Quitar {area} |
-| AD-121 | ✓ {area} |
-| AD-122 | Listo |
-| AD-123 | Ver permisos |
-| AD-124 | Dejar a cargo |
-| AD-125 | Confirmar |
-| AD-126 | Terminar encargo |
+| AD-115 | Personas                                                                              |
+| AD-116 | Permisos                                                                              |
+| AD-117 | Salir                                                                                 |
+| AD-118 | Invitar                                                                               |
+| AD-119 | Dar {area}                                                                            |
+| AD-120 | Quitar {area}                                                                         |
+| AD-121 | ✓ {area}                                                                              |
+| AD-122 | Listo                                                                                 |
+| AD-123 | Ver permisos                                                                          |
+| AD-124 | Dejar a cargo                                                                         |
+| AD-125 | Confirmar                                                                             |
+| AD-126 | Terminar encargo                                                                      |
 | AD-501 | original                                                                              |
 | AD-502 | cambiado el {date} por {name}                                                         |
 | AD-503 | El bot llena: {list}.                                                                 |
-| AD-504 | Personas y permisos |
-| AD-505 | A cargo de {name} hasta el {date}. |
-| AD-506 | …y {count} más. |
+| AD-504 | Personas y permisos                                                                   |
+| AD-505 | A cargo de {name} hasta el {date}.                                                    |
+| AD-506 | …y {count} más.                                                                       |
+
+Texts of A3, Ajustes (R-A16 to R-A20):
+
+| Id     | Text                                                                                   |
+| ------ | -------------------------------------------------------------------------------------- |
+| AD-064 | ¿Qué ajustes quieres ver?                                                              |
+| AD-065 | {group}. Toca uno para verlo o cambiarlo.                                              |
+| AD-066 | {setting} ({state}):\n{value}                                                          |
+| AD-067 | Pega el enlace de la carpeta de Drive.                                                 |
+| AD-068 | Pega el enlace de la hoja de cálculo, o escribe - para seguir con la misma.            |
+| AD-069 | Escribe el número.                                                                     |
+| AD-070 | Eso no es un enlace de carpeta de Drive. Cópialo desde Drive y pégalo aquí.            |
+| AD-071 | Eso no es un enlace de hoja de cálculo. Cópialo desde Drive y pégalo aquí.             |
+| AD-072 | No puedo abrirlo. Revisa que la cuenta del bot tenga acceso y pega el enlace otra vez. |
+| AD-073 | Ahora no pude revisarlo. Intenta otra vez en un momento.                               |
+| AD-074 | ¿Qué pestaña? Tócala o escribe su nombre.                                              |
+| AD-075 | Esa hoja no tiene la pestaña «{tab}». Escribe otra.                                    |
+| AD-076 | {setting} quedará así:\n{value}                                                        |
+| AD-077 | Listo: cambié {setting}. Se usa desde ahora.                                           |
+| AD-078 | ¿Vuelvo al original de {setting}?                                                      |
+| AD-079 | Listo: {setting} vuelve al original. Se usa desde ahora.                               |
+| AD-127 | Ajustes                                                                                |
+| AD-128 | Archivos                                                                               |
+| AD-507 | Pestaña «{tab}»                                                                        |
+| AD-508 | Carpeta …{end}                                                                         |
 
 Texts of A4, e-mail per person (R-A22):
 
@@ -146,22 +171,25 @@ Texts of A4, e-mail per person (R-A22):
 
 ## 5. Decisions
 
-| Id     | Decision                                                                                                                                                                                                                                                                               |
-| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D162 | 2026-12-07 (owner). /admin is the source of truth for messages and settings; code and host files hold defaults. Only the admin edits (R-A1).                                                                                                                                           |
-| E-D163 | 2026-12-07 (owner). Placeholders stay as `{name}`; the preview shows the result, so they are not translated.                                                                                                                                                                           |
-| E-D164 | 2026-12-07 (owner). The sheet columns and the Excel template stay on the host: they must match files the bot does not own.                                                                                                                                                             |
-| E-D165 | 2026-12-07 (owner). Among settings, the yearly book tab and the folder links go first (A3). The book tab needs E-D092 settled and its row-keeps-its-tab change merged.                                                                                                                 |
-| E-D166 | 2026-12-07 (owner). One small web page comes later, only if the chat proves awkward (§7).                                                                                                                                                                                              |
-| E-D167 | 2026-12-07. The seam is the merged catalog: one live mapping of defaults plus stored texts, shared by every reader, loaded at startup and updated after the commit. This holds because the bot runs one worker (E-D009). The command line, a separate process, reads the table itself. |
-| E-D168 | 2026-12-07. A message is capped at 600 characters, not the mock-up's 4,000: WhatsApp refuses a message with buttons over 1,024, and the heading and filled values need the rest. 600 is twice today's longest default. R-A8 covers what a cap cannot (long filled values).             |
-| E-D169 | 2026-12-07. A catalog names its labels explicitly. Id ranges cannot tell them apart: `CA-` chat texts already run past `CA-200`.                                                                                                                                                       |
-| E-D170 | 2026-12-07. The spec tables stay the record of the defaults: the parity tests compare defaults, never stored texts.                                                                                                                                                                    |
-| E-D171 | 2026-12-07 (coordinator). The editor builds the list setting and the e-mail per person that E5 needs (R-A21, R-A22), before E5a.                                                                                                                                                       |
-| E-D172 | 2026-12-07. Settings use the same seam as texts: a module declares its settings (key, kind and the model that checks them), and reads them through one live view loaded at startup and updated right after the commit, so admin imports no module's model.                             |
-| E-D173 | 2026-12-07 (coordinator). The e-mail per person is built once, in A4. The E5 spec uses it and defines no column, screen or text for it.                                                                                                                                                |
-| E-D201 | 2026-12-07. Not texts, so never edited: folder and file-name patterns, parsing words, area and channel names, and values that are stored as data or typed by the person (countries, units, roles).                                                                                     |
-| E-D202 | 2026-12-07. The bank module's labels and fragments get their ids after the work another lane is doing there is merged.                                                                                                                                                                 |
+| Id     | Decision                                                                                                                                                                                                                                                                                         |
+| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| E-D162 | 2026-12-07 (owner). /admin is the source of truth for messages and settings; code and host files hold defaults. Only the admin edits (R-A1).                                                                                                                                                     |
+| E-D163 | 2026-12-07 (owner). Placeholders stay as `{name}`; the preview shows the result, so they are not translated.                                                                                                                                                                                     |
+| E-D164 | 2026-12-07 (owner). The sheet columns and the Excel template stay on the host: they must match files the bot does not own.                                                                                                                                                                       |
+| E-D165 | 2026-12-07 (owner). Among settings, the yearly book tab and the folder links go first (A3). The book tab needs E-D092 settled and its row-keeps-its-tab change merged.                                                                                                                           |
+| E-D166 | 2026-12-07 (owner). One small web page comes later, only if the chat proves awkward (§7).                                                                                                                                                                                                        |
+| E-D167 | 2026-12-07. The seam is the merged catalog: one live mapping of defaults plus stored texts, shared by every reader, loaded at startup and updated after the commit. This holds because the bot runs one worker (E-D009). The command line, a separate process, reads the table itself.           |
+| E-D168 | 2026-12-07. A message is capped at 600 characters, not the mock-up's 4,000: WhatsApp refuses a message with buttons over 1,024, and the heading and filled values need the rest. 600 is twice today's longest default. R-A8 covers what a cap cannot (long filled values).                       |
+| E-D169 | 2026-12-07. A catalog names its labels explicitly. Id ranges cannot tell them apart: `CA-` chat texts already run past `CA-200`.                                                                                                                                                                 |
+| E-D170 | 2026-12-07. The spec tables stay the record of the defaults: the parity tests compare defaults, never stored texts.                                                                                                                                                                              |
+| E-D171 | 2026-12-07 (coordinator). The editor builds the list setting and the e-mail per person that E5 needs (R-A21, R-A22), before E5a.                                                                                                                                                                 |
+| E-D172 | 2026-12-07. Settings use the same seam as texts: a module declares its settings (key, kind and the model that checks them), and reads them through one live view loaded at startup and updated right after the commit, so admin imports no module's model.                                       |
+| E-D173 | 2026-12-07 (coordinator). The e-mail per person is built once, in A4. The E5 spec uses it and defines no column, screen or text for it.                                                                                                                                                          |
+| E-D201 | 2026-12-07. Not texts, so never edited: folder and file-name patterns, parsing words, area and channel names, and values that are stored as data or typed by the person (countries, units, roles).                                                                                               |
+| E-D202 | 2026-12-07. The bank module's labels and fragments get their ids after the work another lane is doing there is merged.                                                                                                                                                                           |
+| E-D203 | 2026-12-07. A setting key is `<module>.<path>` under `modules`. A sheet setting is the file and the tab together, picked from the file's own tabs, so a new file and its new tab change in one step. A stored value that no longer passes the model is not used and its key is logged (as R-A7). |
+| E-D204 | 2026-12-07. A3's settings apply from now. A message or task keeps the values it started with.                                                                                                                                                                                                    |
+| E-D205 | 2026-12-07. Only the file id is taken from an https Drive or Docs address; the file is checked after the message commits.                                                                                                                                                                        |
 
 ## 6. Capture (A7)
 
