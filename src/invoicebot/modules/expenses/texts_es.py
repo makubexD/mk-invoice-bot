@@ -80,4 +80,5 @@ PIECES = {
     "invoice_missing": "falta",
     "invoice_not_applicable": "sin factura",
     "missing": "\nFalta: {documents}",
+    "cancelled": "\nAnulado",
 }

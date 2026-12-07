@@ -6,7 +6,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import handler, rights, screens, screens_new
+from invoicebot.modules.expenses import handler, rights, screens, screens_actions, screens_new
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
 
@@ -40,5 +40,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
             )
         ),
         catalog=EXPENSES,
-        files=FileSteps(frozenset({screens_new.PROOF_STEP}), lambda _focus: None, screens_new.PROOF_STEP),
+        files=FileSteps(
+            frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP}),
+            lambda _focus: None,
+            screens_new.PROOF_STEP,
+        ),
     )

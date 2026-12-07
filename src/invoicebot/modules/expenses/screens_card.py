@@ -28,7 +28,7 @@ _PAYEE_HITS: Final = 50
 _PAYEE_KINDS: Final = frozenset({"supplier", "vendor"})
 
 
-def _number(arg: str) -> int | None:
+def row_id(arg: str) -> int | None:
     return int(arg) if arg.isdecimal() and len(arg) <= _ID_DIGITS else None
 
 
@@ -53,7 +53,7 @@ async def _list(ctx: ModuleContext, found: Sequence[queries.PendingRow], more: s
 
 @screen("pending")
 async def _pending(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    offset = _number(arg) or 0
+    offset = row_id(arg) or 0
     scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
     found = await queries.pending(ctx.conn, scope, offset=offset, limit=_PAGE + 1)
     await ctx.set_focus("home", {})
@@ -81,12 +81,12 @@ async def _searched(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, tex
         await _results(ctx, query, 0)
         return
     expense = await expenses.by_number(ctx.conn, *parts)
-    await _open(ctx, None if expense is None else expense.id, query)
+    await show_card(ctx, None if expense is None else expense.id, query)
 
 
 @screen("found")
 async def _more_results(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    offset = _number(arg)
+    offset = row_id(arg)
     if offset is None or ctx.focus is None or ctx.focus.step != _SEARCH_STEP or "q" not in ctx.focus.state:
         await SCREENS["home"](ctx, seams, msg, "")
         return
@@ -107,10 +107,10 @@ async def _results(ctx: ModuleContext, query: str, offset: int) -> None:
 
 @screen("card")
 async def _picked(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    await _open(ctx, _number(arg), arg[:_QUERY_MAX])
+    await show_card(ctx, row_id(arg), arg[:_QUERY_MAX])
 
 
-async def _open(ctx: ModuleContext, expense_id: int | None, asked: str) -> None:
+async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> None:
     """Show the card; an expense the person may not see answers like one that does not exist."""
     scope = await queries.scope(ctx.conn, ctx.person, ctx.areas)
     expense = None if expense_id is None else await queries.visible(ctx.conn, scope, expense_id)
@@ -128,7 +128,9 @@ async def _open(ctx: ModuleContext, expense_id: int | None, asked: str) -> None:
         category=category,
         payments=payments_text(paid, await _state(ctx, expense)),
         invoice=invoice_text(expense),
-        missing=missing_text(await changes.missing(ctx.conn, expense.id)),
+        missing=PIECES["cancelled"]
+        if expense.state == "cancelled"
+        else missing_text(await changes.missing(ctx.conn, expense.id)),
     )
 
 
@@ -141,22 +143,24 @@ async def _state(ctx: ModuleContext, expense: Expense) -> str:
     return ", ".join(names.payment_state(amount, code, None) for code, amount in sorted(sums.items()))
 
 
+def may(ctx: ModuleContext, action: rights.Action, expense: Expense, scope: queries.Scope) -> bool:
+    """Say whether the person may do ``action`` on an expense of their ``scope`` (R-G23)."""
+    return rights.allowed(
+        ctx.areas, action, person=ctx.person, created_by=expense.created_by, covered=scope.creators
+    )
+
+
 def _actions(
     ctx: ModuleContext, expense: Expense, scope: queries.Scope, paid: Sequence[Payment]
 ) -> tuple[Button, ...]:
     """Return the card's rows: what the person may still do with this expense (R-G12, R-G23)."""
 
-    def may(action: rights.Action) -> bool:
-        return rights.allowed(
-            ctx.areas, action, person=ctx.person, created_by=expense.created_by, covered=scope.creators
-        )
-
     offered = (
-        ("pay", "add_payment", may("change")),
-        ("attach", "attach", may("change")),
-        ("recat", "change_category", may("change_category")),
-        ("noinv", "no_invoice", may("change") and expense.invoice_state == "missing"),
-        ("void", "cancel", may("cancel") and not paid),
+        ("pay", "add_payment", may(ctx, "change", expense, scope)),
+        ("attach", "attach", may(ctx, "change", expense, scope)),
+        ("recat", "change_category", may(ctx, "change_category", expense, scope)),
+        ("noinv", "no_invoice", may(ctx, "change", expense, scope) and expense.invoice_state == "missing"),
+        ("void", "cancel", may(ctx, "cancel", expense, scope) and not paid),
     )
     open_ = expense.state != "cancelled"
     rows = [
