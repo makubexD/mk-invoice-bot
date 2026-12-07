@@ -71,7 +71,7 @@ class WhatsAppBuilder:
         if channel is None:
             # Not configured: WhatsApp is optional since D174, so this is not an error.
             return None
-        secrets, shared = _whatsapp_secrets(store), channel_secrets(store)
+        secrets, shared = whatsapp_secrets(store), channel_secrets(store)
         if not secrets.enabled or not shared.enabled:
             # Fail closed: a configured channel without its secrets is not mounted.
             logger.error("whatsapp channel disabled: missing %s", sorted(secrets.missing | shared.missing))
@@ -103,7 +103,7 @@ class WhatsAppBuilder:
         """Return the code of the first secret a configured WhatsApp channel lacks (R-9.6)."""
         if not self.configured(cfg):
             return None
-        if not _whatsapp_secrets(store).enabled:
+        if not whatsapp_secrets(store).enabled:
             return "secrets:whatsapp"
         if not channel_secrets(store).enabled:
             return "secrets:channels"
@@ -153,6 +153,6 @@ def _whatsapp_channel(cfg: Config) -> WhatsAppChannel | None:
     return next((channel for channel in cfg.channels if isinstance(channel, WhatsAppChannel)), None)
 
 
-def _whatsapp_secrets(store: SecretStore) -> Secrets:
+def whatsapp_secrets(store: SecretStore) -> Secrets:
     """Return the age-store view the WhatsApp channel reads its secrets through (R-9.10)."""
     return store.scoped(WHATSAPP_ADAPTER, set(WHATSAPP_SECRETS))

@@ -60,7 +60,7 @@ def _error_message(status: int, code: int | None, message: str | None) -> str:
     return ": ".join(parts)
 
 
-def _json_body(response: httpx.Response) -> object:
+def json_body(response: httpx.Response) -> object:
     """Return the decoded JSON body, or None when the body is not JSON."""
     try:
         return response.json()
@@ -68,9 +68,9 @@ def _json_body(response: httpx.Response) -> object:
         return None
 
 
-def _meta_error(response: httpx.Response) -> tuple[int | None, str | None]:
+def meta_error(response: httpx.Response) -> tuple[int | None, str | None]:
     """Read ``error.code`` and ``error.message`` from a JSON body, when both are usable."""
-    body = _json_body(response)
+    body = json_body(response)
     if not isinstance(body, dict):
         return None, None
     error = body.get("error")
@@ -87,7 +87,7 @@ def _meta_error(response: httpx.Response) -> tuple[int | None, str | None]:
 
 def _error_for(response: httpx.Response) -> WhatsAppError:
     """Turn a non-2xx response into the matching error class."""
-    code, message = _meta_error(response)
+    code, message = meta_error(response)
     error_class = WindowExpired if code == WINDOW_EXPIRED_CODE else WhatsAppError
     return error_class(status=response.status_code, code=code, message=message)
 
@@ -176,7 +176,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        return _sent_message_id(_json_body(response))
+        return _sent_message_id(json_body(response))
 
     async def upload_media(self, data: bytes, filename: str, mime: str) -> str:
         """Upload a file as multipart and return Meta's media id (D194, R-3.2).
@@ -193,7 +193,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        body = _json_body(response)
+        body = json_body(response)
         media_id = body.get("id") if isinstance(body, dict) else None
         if not isinstance(media_id, str) or not media_id:
             raise WhatsAppError(status=response.status_code, message="media upload answer has no id")
@@ -214,7 +214,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        info = _media_info(_json_body(response))
+        info = _media_info(json_body(response))
         if info is None:
             raise WhatsAppError(status=response.status_code)
         return info
