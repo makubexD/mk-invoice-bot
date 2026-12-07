@@ -138,9 +138,17 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
-    """Name a non-invoice file after its place among the expense's filed documents of that kind."""
-    filed = [d for d in await expenses.documents(conn, expense_id) if d.kind == kind and not d.expected]
-    return drive.file_name_for(kind, ext=ext, n=len(filed) + 1, label=label)
+    """Name a non-invoice file after its place among its kind, never as a recorded one (R-G10).
+
+    A name already on Drive is taken for an earlier attempt's file and not uploaded again.
+    """
+    await expenses.lock_for_naming(conn, expense_id)
+    documents = await expenses.documents(conn, expense_id)
+    used = {d.file_name for d in documents}
+    place = 1 if kind == "other" else 1 + sum(d.kind == kind and not d.expected for d in documents)
+    while (name := drive.file_name_for(kind, ext=ext, n=place, label=label)) in used:
+        place += 1
+    return name
 
 
 def _invoice_fields(

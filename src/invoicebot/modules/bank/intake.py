@@ -12,7 +12,7 @@ from dataclasses import dataclass
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import Media, MediaRefused
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnlocker, PdfUnreadable, UnlockedPdf
-from invoicebot.kernel.registry import K_FILE, ModuleContext
+from invoicebot.kernel.registry import K_FILE, PARKED_STEP, ModuleContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.bank import coverage, ids, statement, store
 from invoicebot.modules.bank.names import (
@@ -179,8 +179,12 @@ async def _confirm(
 async def close_own_focus(ctx: ModuleContext) -> None:
     """End the bank's focus; another module's conversation stays (D7).
 
-    A focus that still holds a file stays too: closing it would leave "Es una factura" unanswered.
+    A focus that still holds a file is parked instead: closing it would leave "Es una factura" unanswered.
     """
     focus = ctx.focus
-    if focus is not None and focus.module == ids.NAME and K_FILE not in focus.state:
+    if focus is None or focus.module != ids.NAME:
+        return
+    if K_FILE in focus.state:
+        await ctx.set_focus(PARKED_STEP, {})  # the kernel keeps the file
+    else:
         await ctx.close_focus()

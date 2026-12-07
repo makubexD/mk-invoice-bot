@@ -186,13 +186,24 @@ async def test_a_notes_sheet_is_ignored() -> None:
     assert loaded.ignored is not None
 
 
-async def test_a_pdf_in_a_sheet_source_is_skipped_and_named() -> None:
+async def test_an_unread_type_in_a_sheet_source_is_skipped_and_named() -> None:
     """E-D073: any other file is a problem that names the file."""
-    tree = {ROOT: [_folder("folder-precios", "Precios")], "folder-precios": [_file("file-id-0001", "x.pdf")]}
+    tree = {ROOT: [_folder("folder-precios", "Precios")], "folder-precios": [_file("file-id-0001", "x.doc")]}
 
     (loaded,) = await _Drive(tree).files(SHEET_SOURCE)
 
-    assert (loaded.file_name, loaded.problem, loaded.rows) == ("x.pdf", UNREAD_FORMAT, ())
+    assert (loaded.file_name, loaded.problem, loaded.rows) == ("x.doc", UNREAD_FORMAT, ())
+
+
+@pytest.mark.parametrize("mime", ["application/pdf", "image/jpeg"])
+async def test_a_pdf_or_an_image_is_a_scan_not_a_problem(mime: str) -> None:
+    """E-D077: PDFs and images are counted apart from unreadable files."""
+    entry = _file("file-id-0001", "scan", mime)
+    tree = {ROOT: [_folder("folder-precios", "Precios")], "folder-precios": [entry]}
+
+    (loaded,) = await _Drive(tree).files(SHEET_SOURCE)
+
+    assert (loaded.is_scan, loaded.problem, loaded.rows) == (True, None, ())
 
 
 async def test_a_missing_folder_is_one_problem() -> None:

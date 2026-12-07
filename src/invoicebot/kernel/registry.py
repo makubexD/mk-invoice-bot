@@ -47,6 +47,9 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
+
+#: The step of a focus that only keeps the pending file: no text or new file goes to its module (R-G26).
+PARKED_STEP = "k_parked"
 #: R-G26: the ids of the file question's answer buttons.
 PRESS_PREFIX = "k_fq_"
 PRESS_ATTACH = "k_fq_att"

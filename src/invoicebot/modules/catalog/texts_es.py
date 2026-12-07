@@ -250,7 +250,8 @@ CATALOG = Catalog(
             "· {descriptions} descripciones → {products} productos\n"
             "· {prices} precios con su origen\n"
             "· {doubts} dudas: ¿son el mismo producto?\n"
-            "· {skipped} archivos que no pude leer"
+            "· {skipped} archivos que no pude leer\n"
+            "· {scans} PDF o imágenes, que no leo"
         ),
         "CA-031": (
             "Carga inicial de tu Drive:\n"

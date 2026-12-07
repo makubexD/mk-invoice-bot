@@ -83,7 +83,7 @@ class LoadRow:
 @dataclass(frozen=True)
 class LoadFile:
     """The rows of one source file; ``problem`` says why it could not be read, ``ignored`` why it is not an
-    invoice at all (E-D073)."""
+    invoice at all (E-D073). ``is_scan`` marks a PDF or an image, which the load does not read (E-D077)."""
 
     source: str
     file_ref: str
@@ -91,6 +91,7 @@ class LoadFile:
     rows: tuple[LoadRow, ...]
     problem: str | None = None
     ignored: str | None = None
+    is_scan: bool = False
 
 
 @dataclass
@@ -100,6 +101,7 @@ class LoadReport:
     files_read: int = 0
     files_skipped: list[tuple[str, str]] = field(default_factory=list)
     files_ignored: int = 0
+    files_scans: int = 0
     rows: int = 0
     suppliers_new: int = 0
     suppliers_verified: int = 0
@@ -416,6 +418,7 @@ async def _run(
             "files_read": report.files_read,
             "files_skipped": len(report.files_skipped),
             "files_ignored": report.files_ignored,
+            "files_scans": report.files_scans,
             "rows": report.rows,
             "suppliers_new": report.suppliers_new,
             "products_new": report.products_new,
@@ -434,6 +437,9 @@ async def _load_file(loader: Loader, file: LoadFile, pool: CandidatePool) -> Can
         return pool
     if file.ignored is not None:
         report.files_ignored += 1
+        return pool
+    if file.is_scan:
+        report.files_scans += 1
         return pool
     saved_report = copy.deepcopy(report)
     saved_suppliers = dict(loader.suppliers_by_ruc)

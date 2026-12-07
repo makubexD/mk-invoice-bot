@@ -93,7 +93,8 @@ def file_name_for(
             raise ValueError(f"a {kind} name needs its number")
         prefix = "Cotizacion" if kind == "quote" else "Guia"
         return f"{prefix}_{names.nn_text(n)}.{ext}"
-    return f"{(label or kind).replace('/', '-')}.{ext}"
+    place = "" if n is None or n == 1 else f"_{names.nn_text(n)}"
+    return f"{(label or kind).replace('/', '-')}{place}.{ext}"
 
 
 async def save_file(
