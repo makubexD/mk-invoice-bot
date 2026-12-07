@@ -341,7 +341,7 @@ Anything bigger gets split before work starts.
   - `printed_urls` are offered as a suggestion.
   - A taught link is stored as `proposed` and used only after the owner taps [Aprobar] (BR-S06).
 
-**S8.3 · GitHub issue in the ops repo (idempotent)** · M · Reqs R-11.5, R-11.10 · Rules BR-D05 · Deps S1.5, S8.1, S0.10 · Phase 6e (D112; D116, D117)
+**S8.3 · GitHub issue in the ops repo (idempotent, except for a natural person's RUC, D235)** · M · Reqs R-11.5, R-11.10 · Rules BR-D05 · Deps S1.5, S8.1, S0.10 · Phase 6e (D112; D116, D117)
 - **AC:**
   - Created through the outbox in `gaps.github.repo` from `gaps/templates/gap_issue.md`, with labels `gap` and `gap:<kind>`, using a GitHub App installation token.
   - A hidden `<!-- gap:fp -->` marker prevents duplicates even after a DB loss.

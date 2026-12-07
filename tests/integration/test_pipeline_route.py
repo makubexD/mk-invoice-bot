@@ -480,12 +480,13 @@ async def _forget_person_gap(db_pool: AsyncConnectionPool[AsyncConnection[Any]])
     [
         (THRICE_BUYER_RUC, "6", f"RUC {THRICE_BUYER_RUC}"),
         (THRICE_BUYER_DNI, "1", f"DNI {THRICE_BUYER_DNI}"),
+        ("10000000001", "6", "RUC 10000000001"),
     ],
 )
 async def test_unrouted_buyer_gap_subject_names_the_document_type(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], buyer: str, buyer_type: str, subject: str
 ) -> None:
-    """BR-R06, D232: the UNROUTED_BUYER subject says DNI for a DNI buyer and RUC for a RUC buyer."""
+    """BR-R06, D232, D235: the subject names the document; only a company's RUC enters the fingerprint."""
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
     today = await _today(db_pool)
@@ -500,8 +501,8 @@ async def test_unrouted_buyer_gap_subject_names_the_document_type(
 
     assert row is not None
     assert row[0] == subject
-    # D233: only a RUC stays in the fingerprint; every other buyer shares one.
-    assert row[1] == fingerprint("UNROUTED_BUYER", buyer if buyer_type == "6" else "persona")
+    # D233, D235: only a company's RUC stays in the fingerprint; every person shares one.
+    assert row[1] == fingerprint("UNROUTED_BUYER", buyer if buyer == THRICE_BUYER_RUC else "persona")
 
 
 async def test_unrouted_dni_buyers_share_one_gap_without_the_dni(

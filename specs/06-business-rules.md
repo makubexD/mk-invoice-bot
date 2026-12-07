@@ -251,7 +251,7 @@ If a re-enqueued invoice fails again at the same step, the gap goes back to REPO
 
 Only typed **public or technical** data (R-11.12):
 
-- issuer RUC (11 digits) and razón social from the padrón;
+- issuer RUC (11 digits) and razón social from the padrón, neither for a RUC that starts with `10`;
 - CPE type;
 - fetcher reason codes;
 - the portal URL, reduced to `https://host/path`, in a code fence, and only once the owner approved it.
@@ -259,6 +259,7 @@ Only typed **public or technical** data (R-11.12):
 **Never:**
 
 - buyer RUC or DNI, serie or número, totals, phone numbers, photos (one exception: an `UNROUTED_BUYER` issue names its buyer RUC in the title and marker, D120);
+- a RUC that starts with `10`: it holds the person's DNI. It is replaced by `persona` in titles, bodies, markers, comments and probe reports, for an issuer as for a buyer. Such an issuer's razón social, the person's own name, is left out (D235);
 - counts, dates or anything else that reveals spending habits (they stay in the bot's database);
 - raw OCR text, LLM text, or any text the user typed.
 

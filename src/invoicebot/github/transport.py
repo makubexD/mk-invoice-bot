@@ -24,6 +24,7 @@ from pydantic import ValidationError
 
 from invoicebot.fetchers.base import FetchReason
 from invoicebot.fetchers.browser.probe_protocol import ProbeReport
+from invoicebot.gaps.privacy import has_person_ruc
 from invoicebot.github.app_token import GITHUB_API_BASE_URL, GitHubTokenError
 from invoicebot.github.issue_text import (
     CLOSE_COMMENT,
@@ -230,8 +231,15 @@ async def _find_issue(client: _Client, token: str, marker: str) -> str | None:
 
 
 async def _create_issue(client: _Client, token: str, fingerprint: str, fields: IssueFields) -> str:
-    """Reuse or create the issue for ``fingerprint`` and report it to the caller (R-11.5)."""
-    existing = await _find_issue(client, token, issue_marker(fingerprint))
+    """Reuse or create the issue for ``fingerprint`` and report it to the caller (R-11.5).
+
+    A person's RUC is hidden from the marker, so the marker names no single gap and no
+    issue is reused by it (D235).
+    """
+    # shortcut: with no search, a retry after a POST whose answer was lost opens a second issue (D235).
+    existing = None
+    if not has_person_ruc(fingerprint):
+        existing = await _find_issue(client, token, issue_marker(fingerprint))
     if existing is not None:
         number = _issue_number(existing)
         await client.hooks.on_issue(fingerprint, existing)

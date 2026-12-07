@@ -177,6 +177,25 @@ async def test_existing_issue_with_the_marker_is_reused_without_a_write() -> Non
     assert recorder.issues == [(FINGERPRINT, f"{ISSUE_URL}/9")]
 
 
+async def test_a_person_ruc_gap_creates_its_own_issue_without_a_marker_search() -> None:
+    """R-11.12, D235: a hidden marker is shared by every person, so no issue is reused by it."""
+    person = "portal_missing:10000000001"
+    payload = _create_payload() | {"fingerprint": person}
+    payload["fields"] |= {"fingerprint": person, "ruc_emisor": 10000000001}
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        return httpx.Response(201, json={"html_url": f"{ISSUE_URL}/7", "number": 7})
+
+    recorder = Recorder()
+    await _run(handler, payload, recorder)
+
+    assert [request.method for request in requests] == ["POST"]
+    assert b"10000000001" not in requests[0].content
+    assert recorder.issues == [(person, f"{ISSUE_URL}/7")]
+
+
 async def test_budget_reached_reschedules_without_a_request() -> None:
     """R-11.10: a row over the daily budget raises SendLater before any request is sent."""
 
