@@ -160,3 +160,63 @@ def test_the_examples_commented_block_is_valid() -> None:
     section = yaml.safe_load("\n".join(line.replace("# ", "", 1) for line in block))
 
     ExpenseSettings.from_erp(_erp(section))
+
+
+_PAYING = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BCA"}]}
+_RETIRED = {"accounts": [{**_PAYING["accounts"][0], "active": False}]}
+
+
+def _run_check(
+    tmp_path: Path, modules: dict[str, Any], config: dict[str, Any] | None, *, enabled: str = "expenses"
+) -> int:
+    path = tmp_path / "erp.yaml"
+    path.write_text(yaml.safe_dump({"enabled": [enabled], "modules": modules}), encoding="utf-8")
+    if config is not None:
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    return int(_check_script().main([str(path)]))
+
+
+def _google(*names: str) -> dict[str, Any]:
+    return {"google": {"accounts": dict.fromkeys(names, "someone@example.com")}}
+
+
+_KNOWN = _google(SECTION["account"], SECTION["mailbox_account"])
+
+
+@pytest.mark.parametrize(
+    ("modules", "config"),
+    [
+        ({"bank": _PAYING}, None),
+        ({"expenses": SECTION}, None),
+        ({"expenses": SECTION, "bank": _RETIRED}, None),
+        ({"expenses": SECTION, "bank": _PAYING}, _google(SECTION["mailbox_account"])),
+        ({"expenses": SECTION, "bank": _PAYING}, _google(SECTION["account"])),
+        ({"expenses": SECTION, "bank": _PAYING}, {"owner": {}}),
+    ],
+    ids=["no-section", "no-accounts", "only-retired", "no-account", "no-mailbox", "no-google"],
+)
+def test_the_check_script_refuses_an_enabled_expenses_that_cannot_work(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    modules: dict[str, Any],
+    config: dict[str, Any] | None,
+) -> None:
+    """R-G27: what would only fail after the restart is refused before it."""
+    assert _run_check(tmp_path, modules, config) == 1
+    assert capsys.readouterr().out.startswith("modules.expenses:")
+
+
+@pytest.mark.parametrize(
+    ("modules", "config", "enabled"),
+    [
+        ({"expenses": SECTION, "bank": _PAYING}, _KNOWN, "expenses"),
+        ({"expenses": SECTION, "bank": _PAYING}, None, "expenses"),
+        ({"expenses": SECTION}, _google(), "admin"),
+    ],
+    ids=["complete", "no-config-beside-it", "not-enabled"],
+)
+def test_the_check_script_accepts_a_setup_that_can_work(
+    tmp_path: Path, modules: dict[str, Any], config: dict[str, Any] | None, enabled: str
+) -> None:
+    """R-G27: a complete setup passes, and a module that is off needs no accounts."""
+    assert _run_check(tmp_path, modules, config, enabled=enabled) == 0
