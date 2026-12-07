@@ -237,12 +237,18 @@ class Loader:
     async def load_row(self, row: LoadRow, pool: CandidatePool) -> None:
         """Add the row's supplier, product and price; a row adds nothing a second time (E-D065).
 
-        A blank description is dropped; a service line (``ZZ``) is counted as ignored (E-D063).
+        A blank description is dropped. A line of an ignored RUC, of a service provider (which is still
+        saved, E-D076) or with the service unit ``ZZ`` (E-D063) is counted as ignored.
         """
         description = row.description.strip()
         if not description:
             return
-        if row.unit_code == SERVICE_UNIT:
+        ruc = _digits(row.supplier_ruc or "")
+        if ruc in self.settings.load.service_rucs:
+            await self.supplier_for(row)
+        if ruc in self.settings.load.ignored_rucs | self.settings.load.service_rucs or (
+            row.unit_code == SERVICE_UNIT
+        ):
             self.report.lines_ignored += 1
             return
         self.report.rows += 1

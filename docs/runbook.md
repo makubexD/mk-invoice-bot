@@ -661,7 +661,9 @@ Before the first run, on the server:
    load before the port works: suppliers would be saved unverified (E-D072). Keep the load out of the padrón refresh
    window.
 2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
-   (see `config/erp.example.yaml`). Real folder names and queries stay out of the repo.
+   (see `config/erp.example.yaml`). Real folder names, queries and RUCs stay out of the repo.
+   List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
+   whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
 3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed
    because the age identity belongs to the container's user.
 

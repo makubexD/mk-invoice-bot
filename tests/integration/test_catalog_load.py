@@ -619,3 +619,36 @@ async def test_two_runs_never_interleave(db_pool: Pool, live_conn: Conn) -> None
 
     assert first_report.products_new == 1
     assert (second_report.products_new, second_report.prices_new) == (0, 0)
+
+
+def _listed(key: str, ruc: str) -> CatalogSettings:
+    return CatalogSettings.model_validate({"load": {key: [ruc]}})
+
+
+async def _supplier_count(conn: Conn) -> int:
+    cur = await conn.execute("SELECT count(*) FROM catalog_parties WHERE kind = 'supplier'")
+    row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+@pytest.mark.parametrize("unit_code", ["NIU", "ZZ"])
+async def test_service_provider_is_saved_without_products(conn: Conn, unit_code: str) -> None:
+    """E-D076: a service provider's lines add the supplier once, and no product or price."""
+    loader = _loader(conn, settings=_listed("service_rucs", KNOWN_RUC))
+    line = _line("Almacenaje Demo", unit_code=unit_code)
+
+    await _load(loader, line, line)
+
+    assert (await _supplier_count(conn), await _product_names(conn), await _price_count(conn)) == (1, [], 0)
+    assert (loader.report.suppliers_new, loader.report.lines_ignored, loader.report.rows) == (1, 2, 0)
+
+
+async def test_ignored_ruc_saves_nothing(conn: Conn) -> None:
+    """E-D076: an ignored RUC, spaces around it or not, adds no supplier, product or price."""
+    loader = _loader(conn, settings=_listed("ignored_rucs", KNOWN_RUC))
+
+    await _load(loader, _line("Consulta Demo", ruc=f" {KNOWN_RUC} "))
+
+    assert (await _supplier_count(conn), await _product_names(conn), await _price_count(conn)) == (0, [], 0)
+    assert (loader.report.lines_ignored, loader.report.rows) == (1, 0)

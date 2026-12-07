@@ -229,3 +229,25 @@ def test_example_file_load_block_uncommented_parses() -> None:
 
     assert load.account == "ejemplo"
     assert [source.kind for source in load.sources] == ["invoice_xml", "sheet"]
+
+
+def test_load_ruc_lists_default_to_empty() -> None:
+    """E-D076: without a setting no supplier is a service provider or ignored."""
+    load = _settings({}).load
+
+    assert (load.service_rucs, load.ignored_rucs) == (frozenset(), frozenset())
+
+
+@pytest.mark.parametrize("key", ["service_rucs", "ignored_rucs"])
+def test_load_ruc_list_refuses_a_value_that_is_not_eleven_digits(key: str) -> None:
+    """E-D076: a mistyped RUC is refused at start-up instead of matching nothing."""
+    with pytest.raises(ValidationError, match="pattern"):
+        _settings({"load": {key: ["2000000001"]}})
+
+
+def test_load_ruc_in_both_lists_is_refused() -> None:
+    """E-D076: a RUC is a service provider or ignored, not both."""
+    lists = {"service_rucs": [SUPPLIER_RUC], "ignored_rucs": [SUPPLIER_RUC]}
+
+    with pytest.raises(ValidationError, match="both"):
+        _settings({"load": lists})

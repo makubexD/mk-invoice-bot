@@ -17,6 +17,9 @@ ANEXO_ADDRESS_MAX: Final = 120
 SOURCE_NAME_MAX: Final = 40
 SOURCE_PATH_MAX: Final = 200
 MAIL_LIMIT_MAX: Final = 5000
+RUC_PATTERN: Final = r"^[0-9]{11}$"
+
+type ListedRuc = Annotated[str, StringConstraints(pattern=RUC_PATTERN)]
 
 
 class CompanyAnexo(BaseModel):
@@ -60,7 +63,8 @@ class LoadSettings(BaseModel):
     """The first load's section, ``modules.catalog.load`` (R-C23, E-D062).
 
     ``account`` names the Google account holding the read scopes; ``category`` and ``category_group`` are
-    where loaded suppliers and products go unless a source names its own category.
+    where loaded suppliers and products go unless a source names its own category. A ``service_rucs`` supplier
+    is saved but its lines are no products; nothing of an ``ignored_rucs`` one is saved (E-D076).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -71,6 +75,14 @@ class LoadSettings(BaseModel):
     mail_limit: Annotated[int, Field(ge=1, le=MAIL_LIMIT_MAX)] = 500
     category: str = "Por clasificar"
     category_group: str = "Alimentos y bebidas"
+    service_rucs: frozenset[ListedRuc] = frozenset()
+    ignored_rucs: frozenset[ListedRuc] = frozenset()
+
+    @model_validator(mode="after")
+    def _a_ruc_is_in_one_list(self) -> Self:
+        if self.service_rucs & self.ignored_rucs:
+            raise ValueError("a RUC cannot be in both service_rucs and ignored_rucs")
+        return self
 
     @model_validator(mode="after")
     def _source_names_are_unique(self) -> Self:
