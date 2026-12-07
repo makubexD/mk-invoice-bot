@@ -47,7 +47,7 @@ async def test_shutdown_waits_for_a_running_job() -> None:
 
 
 async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture) -> None:
-    """E-D121: a call that never returns is cancelled and logged once."""
+    """E-D121: a call that never returns is cancelled and logged once, claiming no loss."""
     task = asyncio.create_task(asyncio.Event().wait())
     stuck = cast("asyncio.Task[None]", task)
 
@@ -56,7 +56,8 @@ async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture
             pass
 
     assert task.cancelled()
-    assert [r.message for r in caplog.records] == ["ERP after-commit jobs abandoned at shutdown"]
+    [message] = [r.message for r in caplog.records]
+    assert message == "ERP after-commit jobs still running when the shutdown wait ended"
 
 
 def _port_writing(record: Coroutine[Any, Any, Any]) -> tuple[RecordingPort, asyncio.Task[Any]]:

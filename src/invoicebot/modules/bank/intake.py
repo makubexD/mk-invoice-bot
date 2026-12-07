@@ -242,6 +242,8 @@ async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: s
             [outcome] = await asyncio.gather(running, return_exceptions=True)
             if drive.uploading and isinstance(outcome, BaseException):
                 _log_no_row(found, outcome)
+            elif drive.uploading:
+                logger.info("statement saved in the shutdown's extra time")
         raise
 
 

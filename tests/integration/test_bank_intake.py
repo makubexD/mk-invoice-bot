@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -597,9 +598,10 @@ async def _shut_down(bank: _Bank) -> None:
 
 
 async def test_a_shutdown_during_the_upload_still_records_the_statement(
-    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-G33, E-D123: a month whose file reached Drive never counts as filed without its totals row."""
+    caplog.set_level(logging.INFO, logger=intake.__name__)
     upload = _HeldUpload(bank, monkeypatch)
     last_id = await bank.last_outbox_id()
     await bank.deliver([bank.message(_pen())])
@@ -613,6 +615,7 @@ async def test_a_shutdown_during_the_upload_still_records_the_statement(
 
     assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
     assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-002"]
+    assert "statement saved in the shutdown's extra time" in caplog.messages
 
 
 async def test_a_shutdown_before_the_upload_starts_none(bank: _Bank, monkeypatch: pytest.MonkeyPatch) -> None:
