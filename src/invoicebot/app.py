@@ -262,6 +262,8 @@ OUTBOX_INTERVAL_S = 2.0
 SANDBOX_CHECK_TIMEOUT_S = 10.0
 #: Pause between two laptop sweeps: receipts first, then the overdue alerts (R-7.8, R-7.14).
 LAPTOP_SWEEP_S = 300.0
+#: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
+ERP_SETTLE_S = 45.0
 #: Pause before a background task that died is started again.
 RESTART_DELAY_S = 5.0
 #: How long shutdown waits for a running ``/reiniciar`` reset before the clients close (D229).
@@ -555,13 +557,20 @@ def _key_fetch_handler(pool: Pool, cfg: Config, port: SunatPort, data_dir: Path)
 
 
 @asynccontextmanager
-async def _erp_settled(erp: ErpWiring | None) -> AsyncIterator[None]:
-    """Let the work the modules started after a commit finish before the pool closes."""
+async def _erp_settled(erp: ErpWiring | None, timeout_s: float = ERP_SETTLE_S) -> AsyncIterator[None]:
+    """Let the work the modules started after a commit finish before the pool closes.
+
+    Jobs still running after ``timeout_s`` are cancelled, so a stuck call cannot hold the shutdown.
+    """
     try:
         yield
     finally:
         if erp is not None:
-            await erp.front_door.settle()
+            try:
+                async with asyncio.timeout(timeout_s):
+                    await erp.front_door.settle()
+            except TimeoutError:
+                logger.error("ERP after-commit jobs abandoned at shutdown", extra={"timeout_s": timeout_s})
 
 
 @asynccontextmanager
