@@ -3,7 +3,7 @@
 import hashlib
 import logging
 import stat
-from collections.abc import AsyncIterator
+from collections.abc import AsyncIterator, Callable
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -1093,3 +1093,135 @@ async def test_a_refetch_the_sender_asked_for_is_announced_once(
     async with db_pool.connection() as conn:
         texts = [text for _rule, text in await _replies(conn)]
     assert texts[1:] == [REPROCESS_STARTED.format(id=invoice_id)]
+
+
+OTHER_KEY = KeyText("20000000001", "01", "E001", "41")
+
+
+def _two_documents() -> FakeSunat:
+    return FakeSunat({}, {KEY_TEXT: {"pdf": PDF}, "20000000001-01-E001-41": {"pdf": PDF}}, credits=None)
+
+
+async def _fetch_new(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    setup: KeyFetchSetup,
+    external_id: str,
+    key: KeyText = KEY,
+    profile_id: str = PROFILE,
+) -> int:
+    """Send ``key`` as a new message, run its fetch job and return the invoice id."""
+    async with db_pool.connection() as conn:
+        msg = _message(external_id, profile_id)
+        assert await store_inbound(conn, msg)
+        started = await start_key_fetch(conn, msg, key, MAX_QUEUED, TIMEZONE)
+        assert started.invoice_id is not None
+        job = await _job_of(conn, started.invoice_id)
+    await make_fetch_key_handler(db_pool, setup)(job)
+    return started.invoice_id
+
+
+async def _cancel(db_pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> None:
+    async with db_pool.connection() as conn:
+        await set_state(conn, invoice_id, CANCELLED, rule_id="BR-S01")
+
+
+async def _files_of(db_pool: AsyncConnectionPool[AsyncConnection[Any]], invoice_id: int) -> list[str]:
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT sha256 FROM files WHERE invoice_id = %s", (invoice_id,))
+        return [str(row[0]) for row in await cur.fetchall()]
+
+
+async def test_fetch_key_a_retyped_key_reuses_the_pdf_a_cancelled_invoice_paid(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S11, E-D077: send, pay, cancel, send again: one port call and the new invoice has the file."""
+    port = _port()
+    setup = _setup(port, tmp_path)
+    await _cancel(db_pool, await _fetch_new(db_pool, setup, "k1"))
+
+    again = await _fetch_new(db_pool, setup, "k2")
+
+    assert len(port.calls) == 1
+    assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
+    assert _kept_pdf(tmp_path, again).read_bytes() == PDF
+
+
+class _CancelledMeanwhile(FakeSunat):
+    """A port during whose first purchase the invoice is cancelled."""
+
+    def __init__(self, pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+        super().__init__({}, {KEY_TEXT: {"pdf": PDF}}, credits=None)
+        self._pool = pool
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        if not self.calls:
+            async with self._pool.connection() as conn:
+                cur = await conn.execute("SELECT max(id) FROM invoices")
+                row = await cur.fetchone()
+            assert row is not None
+            await _cancel(self._pool, int(row[0]))
+        return await super().fetch_document(key, kinds)
+
+
+async def test_fetch_key_a_cancel_during_the_purchase_still_pays_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S12, E-D077: the PDF paid for a cancelled invoice serves the same key sent again."""
+    port = _CancelledMeanwhile(db_pool)
+    setup = _setup(port, tmp_path)
+    first = await _fetch_new(db_pool, setup, "k1")
+    assert await _files_of(db_pool, first) == []
+
+    again = await _fetch_new(db_pool, setup, "k2")
+
+    assert len(port.calls) == 1
+    assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
+
+
+@pytest.mark.parametrize(
+    ("key", "profile_id"),
+    [(KEY, "key-other"), (OTHER_KEY, PROFILE)],
+    ids=["another-profile", "another-key"],
+)
+async def test_fetch_key_never_reuses_another_profiles_or_keys_pdf(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, key: KeyText, profile_id: str
+) -> None:
+    """R-S11: only the same profile's PDF of the same key is reused."""
+    port = _two_documents()
+    setup = _setup(port, tmp_path)
+    await _cancel(db_pool, await _fetch_new(db_pool, setup, "k1"))
+
+    await _fetch_new(db_pool, setup, "k2", key, profile_id)
+
+    assert len(port.calls) == 2
+
+
+def _delete(kept: Path) -> None:
+    kept.unlink()
+
+
+def _link(kept: Path) -> None:
+    target = kept.with_name("target")
+    kept.rename(target)
+    kept.symlink_to(target)
+
+
+def _spoil(kept: Path) -> None:
+    kept.write_bytes(b"not a pdf")
+
+
+@pytest.mark.parametrize("damage", [_delete, _link, _spoil], ids=["missing", "symlink", "not-a-pdf"])
+async def test_fetch_key_a_kept_file_that_cannot_be_used_is_bought_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, damage: Callable[[Path], None]
+) -> None:
+    """E-D055: a missing or unreadable kept PDF is paid for again."""
+    port = _port()
+    setup = _setup(port, tmp_path)
+    first = await _fetch_new(db_pool, setup, "k1")
+    await _cancel(db_pool, first)
+    damage(_kept_pdf(tmp_path, first))
+
+    again = await _fetch_new(db_pool, setup, "k2")
+
+    assert len(port.calls) == 2
+    assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
