@@ -44,6 +44,7 @@ from invoicebot.rules.messages_es import (
     MESSAGES,
     REPROCESS_STARTED,
 )
+from invoicebot.states import FAILED
 from invoicebot.store.invoices import CANCELLED, create_invoice, load_reading, save_reading, set_state
 from invoicebot.store.messages import store_inbound
 from invoicebot.sunat.fake import FakeSunat
@@ -1191,9 +1192,10 @@ async def test_fetch_key_never_reuses_another_profiles_or_keys_pdf(
     setup = _setup(port, tmp_path)
     await _cancel(db_pool, await _fetch_new(db_pool, setup, "k1"))
 
-    await _fetch_new(db_pool, setup, "k2", key, profile_id)
+    again = await _fetch_new(db_pool, setup, "k2", key, profile_id)
 
     assert len(port.calls) == 2
+    assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
 
 
 def _delete(kept: Path) -> None:
@@ -1210,7 +1212,13 @@ def _spoil(kept: Path) -> None:
     kept.write_bytes(b"not a pdf")
 
 
-@pytest.mark.parametrize("damage", [_delete, _link, _spoil], ids=["missing", "symlink", "not-a-pdf"])
+def _oversize(kept: Path) -> None:
+    kept.write_bytes(PDF + b"x" * PDF_CAP)
+
+
+@pytest.mark.parametrize(
+    "damage", [_delete, _link, _spoil, _oversize], ids=["missing", "symlink", "not-a-pdf", "too-big"]
+)
 async def test_fetch_key_a_kept_file_that_cannot_be_used_is_bought_again(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, damage: Callable[[Path], None]
 ) -> None:
@@ -1225,3 +1233,36 @@ async def test_fetch_key_a_kept_file_that_cannot_be_used_is_bought_again(
 
     assert len(port.calls) == 2
     assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
+
+
+async def test_fetch_key_a_retyped_key_reuses_the_pdf_a_failed_invoice_paid(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S11, E-D075: a FAILED invoice frees its key, and its paid PDF serves the next one."""
+    port = _port()
+    setup = _setup(port, tmp_path)
+    first = await _fetch_new(db_pool, setup, "k1")
+    async with db_pool.connection() as conn:
+        await set_state(conn, first, FAILED, rule_id="BR-S01")
+
+    again = await _fetch_new(db_pool, setup, "k2")
+
+    assert again != first
+    assert len(port.calls) == 1
+    assert await _files_of(db_pool, again) == [hashlib.sha256(PDF).hexdigest()]
+
+
+async def test_fetch_key_never_reuses_the_pdf_of_an_invoice_still_open(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-S11: only a cancelled or failed invoice's kept PDF is reused."""
+    port = _two_documents()
+    setup = _setup(port, tmp_path)
+    still_open = await _fetch_new(db_pool, setup, "k1", OTHER_KEY)
+    planted = _kept_pdf(tmp_path, still_open)
+    planted.parent.mkdir(parents=True)
+    planted.write_bytes(PDF)
+
+    await _fetch_new(db_pool, setup, "k2")
+
+    assert len(port.calls) == 2

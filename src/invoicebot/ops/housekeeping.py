@@ -102,6 +102,8 @@ async def _remove_stale(
     folders = await asyncio.to_thread(_invoice_folders, root)
     if not folders:
         return 0
+    # shortcut: the disk is read before the rows are locked, so a purchase still running for a
+    # just-cancelled invoice can write after this check and lose its folder.
     paid = await asyncio.to_thread(_with_paid_files, folders) if keep_paid else []
     removed = failed = 0
     async with pool.connection() as conn, conn.transaction():

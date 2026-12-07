@@ -57,5 +57,7 @@ Files: `src/invoicebot/pipeline/fetch_key.py`, `tests/integration/test_pipeline_
 ## Not in this plan
 
 - Old buyer DNIs: checked 2026-12-07, the ops repo is private and no issue holds one. The live `gaps` table was not read.
-- `paid_files` on a `CancelledError`: the key flow asks for the PDF only, so a cancelled call has no earlier file.
+- `paid_files` on a `CancelledError`: still lost. The key flow asks for the PDF only, but the photo flow
+  (`PerunioFetcher`) can ask for several kinds, so a shutdown mid-call can pay again for the PDF.
+- A natural person's RUC (prefix 10, it holds the DNI) still reaches a gap issue under D120: the owner's call.
 - The Low findings of #122 about BR-K05 wording and "Reintentar".

@@ -513,7 +513,7 @@ async def test_unrouted_dni_buyers_share_one_gap_without_the_dni(
     github = cfg.gaps.github.model_copy(update={"enabled": True})
     cfg = cfg.model_copy(update={"gaps": cfg.gaps.model_copy(update={"github": github})})
     today = await _today(db_pool)
-    buyers = (DNI_BUYER, THRICE_BUYER_DNI, DNI_BUYER)
+    buyers = (DNI_BUYER, DNI_BUYER, THRICE_BUYER_DNI)
     shared = fingerprint("UNROUTED_BUYER", "persona")
     await _forget_person_gap(db_pool)
     for buyer in buyers:
@@ -521,7 +521,7 @@ async def test_unrouted_dni_buyers_share_one_gap_without_the_dni(
         await _run(db_pool, cfg, await _routing_invoice(db_pool, profile_id, reading))
 
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT count FROM gaps WHERE fingerprint = %s", (shared,))
+        cur = await conn.execute("SELECT count, subject FROM gaps WHERE fingerprint = %s", (shared,))
         counts = await cur.fetchall()
         cur = await conn.execute(
             "SELECT payload_json FROM outbox WHERE channel = 'github' AND payload_json->>'fingerprint' = %s",
@@ -529,7 +529,7 @@ async def test_unrouted_dni_buyers_share_one_gap_without_the_dni(
         )
         payloads = [row[0] for row in await cur.fetchall()]
 
-    assert counts == [(len(buyers),)]
+    assert counts == [(len(buyers), f"DNI {THRICE_BUYER_DNI}")]
     assert len(payloads) == 1
     names = [item.name for item in dataclasses.fields(IssueFields)]
     fields = IssueFields(**{name: payloads[0]["fields"][name] for name in names} | {"reasons": ()})
