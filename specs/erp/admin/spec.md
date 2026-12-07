@@ -160,8 +160,8 @@ Texts of A4, e-mail per person (R-A22):
 | E-D171 | 2026-12-07 (coordinator). The editor builds the list setting and the e-mail per person that E5 needs (R-A21, R-A22), before E5a.                                                                                                                                                       |
 | E-D172 | 2026-12-07. Settings use the same seam as texts: a module declares its settings (key, kind and the model that checks them), and reads them through one live view loaded at startup and updated right after the commit, so admin imports no module's model.                             |
 | E-D173 | 2026-12-07 (coordinator). The e-mail per person is built once, in A4. The E5 spec uses it and defines no column, screen or text for it.                                                                                                                                                |
-| E-D181 | 2026-12-07. Not texts, so never edited: folder and file-name patterns, parsing words, area and channel names, and values that are stored as data or typed by the person (countries, units, roles).                                                                                     |
-| E-D182 | 2026-12-07. The bank module's labels and fragments get their ids after the work another lane is doing there is merged.                                                                                                                                                                 |
+| E-D201 | 2026-12-07. Not texts, so never edited: folder and file-name patterns, parsing words, area and channel names, and values that are stored as data or typed by the person (countries, units, roles).                                                                                     |
+| E-D202 | 2026-12-07. The bank module's labels and fragments get their ids after the work another lane is doing there is merged.                                                                                                                                                                 |
 
 ## 6. Capture (A7)
 

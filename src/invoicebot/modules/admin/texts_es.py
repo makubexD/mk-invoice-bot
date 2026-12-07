@@ -23,7 +23,7 @@ COVER_LINE = "AD-505"
 MORE_PEOPLE = "AD-506"
 MORE = "AD-109"
 CHANGE = "AD-110"
-#: Channel names, which are not texts (E-D181).
+#: Channel names, which are not texts (E-D201).
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
 

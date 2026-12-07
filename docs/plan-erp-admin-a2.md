@@ -24,7 +24,7 @@ Files: `specs/erp/admin/spec.md`, `src/invoicebot/kernel/text_check.py`, `src/in
 `src/invoicebot/modules/admin/texts_es.py`, `tests/unit/test_text_check.py`, `tests/unit/test_text_samples.py`.
 
 - Spec: R-A6 names each kind's limits; add R-A24 (two buttons of one screen never leave with the same title, and a
-  title is cut to 20), E-D181 (what is not a text, as above) and E-D182 (bank's labels move after the other lane
+  title is cut to 20), E-D201 (what is not a text, as above) and E-D202 (bank's labels move after the other lane
   merges). Add `AD-063` "Este texto va en una sola línea. Escríbelo otra vez.".
 - Kinds: `ROW_DESCRIPTION` (`BUTTON_DESCRIPTION_MAX`), `LIST_TITLE` (20), `MENU_DESCRIPTION` (as a row description),
   `VALUE_WORD` (40), `SUMMARY_LINE` (200), `EMAIL_SUBJECT` (120), `SHEET_ROW` (120), all one line; `EMAIL_BODY`
