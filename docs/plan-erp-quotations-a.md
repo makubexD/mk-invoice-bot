@@ -28,7 +28,9 @@ names before writing a step that uses them; this plan names behaviour, not their
 `TEST_DATABASE_URL`. Every test docstring starts with its requirement id. Public repo: only invented data,
 `example.com` or `.invalid` addresses, no real ids. A new text goes in its module's catalog with its default from §5
 (R-Q1), with its sample, and labels marked as labels. A new setting is declared with §3's default (R-Q2). Every
-change writes an audit row (R-Q20). No new import between modules.
+change writes an audit row (R-Q20). No new import between modules. A new decision takes the next free `E-D` id when
+its step runs (check every `specs/erp/*/spec.md` on a fresh `origin/main`); this plan calls the three it adds "the
+spike decision", "the schema additions" and "hold-at-send".
 
 ## Step 1: spike, does Gmail keep the bot's Message-ID `[inline: needs the owner's yes and a real mailbox]`
 
@@ -49,7 +51,7 @@ Files: `scripts/spike_gmail_message_id.py`, `src/invoicebot/kernel/config.py`, `
   thread: `In-Reply-To`, `References`, `threadId` and both headers; (3) a mail to an address at a domain that does
   not exist: the delivery report's sender, content type, thread and where it names the original. For mail (1) also
   note whether the message id changes at `drafts.send` and which history records the send produces.
-- Record the result as decision E-D181 in §6, with header names and shapes only: no address, id or body.
+- Record the result in §6 as the spike decision, with header names and shapes only: no address, id or body.
 - **Kept:** the Sent lookup of R-Q9 searches `in:sent rfc822msgid:`.
 - **Replaced by Gmail:** the bot's value lives in `X-Invoicebot-Send`; the lookup lists `in:sent` since the row's
   `created_at` and compares that header. Amend R-Q9, R-Q11 and §4 in the same commit. Only the Gmail adapter
@@ -67,7 +69,7 @@ Files: `migrations/versions/<next>_quotations_seams.py`, `tests/integration/test
 
 - The revision follows the head when this step runs (`uv run alembic heads`). One migration for the phase, plain SQL.
 - Tables of §4: `k_notice_sent`, `k_held_messages`, `k_held_template`, `k_mail_threads`, `k_mail_seen`,
-  `k_mail_cursor`, `k_mail_sends`, `k_numbers`. Additions, written into §4 and recorded in §6 as E-D182:
+  `k_mail_cursor`, `k_mail_sends`, `k_numbers`. Additions, written into §4 and recorded in §6 as the schema additions:
   `k_held_messages.outbox_id` bigint UNIQUE (a retried outbox row is held once); on `k_mail_sends`, `attempts`,
   `next_try_at` (the retries of R-Q9 survive a restart), `thread_id`, a nullable `draft_id` and a unique index on
   (`module`, `record`) where `state = 'sending'` (one live send per record); `k_mail_failures` (`message_id`
@@ -160,8 +162,8 @@ Files: `src/invoicebot/kernel/held.py`, `src/invoicebot/channels/whatsapp/transp
 `src/invoicebot/kernel/front_door.py`, `src/invoicebot/wiring/whatsapp.py`,
 `src/invoicebot/channels/whatsapp/parse.py`, `payloads.py`, tests, `specs/erp/mvp2b/spec.md`.
 
-- Hold when the message is sent, not when it is queued, so a window that closes in between is covered (E-D183, write
-  it in §6). The transport gets an optional holder port (a `Protocol` beside it; `channels/` imports nothing from
+- Hold when the message is sent, not when it is queued, so a window that closes in between is covered (record it
+  in §6 as hold-at-send). The transport gets an optional holder port (a `Protocol` beside it; `channels/` imports nothing from
   `kernel`). A module message is one whose `rule_id` is an id of the ERP text catalogs; the outbox payload does not
   change, since `OutboundMessage` forbids unknown fields and an older image must read it.
 - Window closed (or Meta answers `WindowExpired`) for a module message: store body and buttons in
@@ -236,7 +238,7 @@ Files: `src/invoicebot/kernel/mail.py`, `src/invoicebot/erp_google/company_mail.
   `send_draft` of a draft that no longer exists raises its own `DraftGone`, not `StorageRefused`.
 - `new_since` reports added messages and messages that gain the `SENT` label (a sent draft may only change its
   label); `search_since` adds `-in:draft`.
-- Gmail adapter in its own module; capture's `fetchers/gmail.py` is not edited. It follows E-D181 for `find_sent`.
+- Gmail adapter in its own module; capture's `fetchers/gmail.py` is not edited. It follows the spike decision for `find_sent`.
 - Everything read is untrusted: cap message and attachment bytes before reading them, take headers as data, refuse a
   line break in any header value the bot writes. An expired history id is its own error, so the watcher searches.
 - Cases: MIME of a new draft and of a reply; header injection refused; send; Sent lookup found and not found;
