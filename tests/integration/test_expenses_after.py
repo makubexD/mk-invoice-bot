@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -23,12 +24,13 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import add_party, category_id, clear_expenses
-from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.storage import DriveItem
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import after, api, changes
-from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewPayment, StagedFile
+from invoicebot.modules.expenses import after, api, changes, drive
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -36,7 +38,6 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
-SETTINGS = {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
 ACCOUNT = Account(code="BA-PEN", name="Banco A", currency="PEN", sheet_code="BCP S/")
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 FIRST_ROW = 7
@@ -110,12 +111,43 @@ class _World:
             return [(found[0], found[1]) for found in await cur.fetchall()]
 
 
+class _RacyFolders(FakeFolders):
+    """Drive as it really is: looking a name up and creating it are two calls, so two writers can both."""
+
+    def __init__(self) -> None:
+        super().__init__("root")
+        self.entered = asyncio.Event()
+        self.gate = asyncio.Event()
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        existing = self._find(parent_id, name)
+        self.entered.set()
+        await self.gate.wait()
+        await asyncio.sleep(0.01)
+        if existing is not None:
+            return existing.id
+        folder_id = self._new_id()
+        self._items[parent_id].append(DriveItem(folder_id, name, is_folder=True))
+        self._items[folder_id] = []
+        return folder_id
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        found = await super().child(parent_id, name)
+        await asyncio.sleep(0.01)
+        return found
+
+    def named(self, name: str) -> int:
+        """Count the folders and files called ``name`` anywhere in the tree."""
+        return sum(item.name == name for items in self._items.values() for item in items)
+
+
 @pytest.fixture
 def world(db_pool: Pool, tmp_path: Path) -> _World:
     return _World(db_pool, tmp_path, FakeFolders("root"), FakeSheet())
 
 
-async def _paid_expense(world: _World, env: ExpensesEnv) -> tuple[Expense, StagedFile]:
+async def _paid_expense(world: _World, env: ExpensesEnv) -> Expense:
+    """A paid expense with its proof staged, as the screen leaves it."""
     async with world.pool.connection() as conn:
         party = await add_party(conn, "Grifo Sur")
         expense, staged = await api.create_expense(
@@ -132,14 +164,15 @@ async def _paid_expense(world: _World, env: ExpensesEnv) -> tuple[Expense, Stage
             now=NOW,
         )
     assert staged is not None
-    return expense, staged
+    await drive.stage(env.data_dir, staged)
+    return expense
 
 
 async def _appended(world: _World, chat: CatalogChat) -> tuple[ExpensesEnv, Expense]:
     """A paid expense whose row is already in the book at the first row."""
     env = await world.env(chat)
-    expense, staged = await _paid_expense(world, env)
-    await world.run(chat, after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False))
+    expense = await _paid_expense(world, env)
+    await world.run(chat, after.after_message(env, expense.id, person=OWNER, rewrite=False))
     return env, expense
 
 
@@ -159,7 +192,7 @@ async def _asked_about_twins(
     for number in TWINS:
         grid[number] = list(values)
     await _file_invoice(world, expense.id)
-    sent = await world.run(chat, after.after_message(env, expense.id, [], person=person, rewrite=True))
+    sent = await world.run(chat, after.after_message(env, expense.id, person=person, rewrite=True))
     return sent, sent[0].buttons[1].id
 
 
@@ -183,8 +216,8 @@ async def test_the_job_run_twice_writes_the_sheet_once(world: _World) -> None:
     """R-G15: the book row's idempotency key leaves one sheet write."""
     chat = world.chat()
     env = await world.env(chat)
-    expense, staged = await _paid_expense(world, env)
-    job = after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False)
+    expense = await _paid_expense(world, env)
+    job = after.after_message(env, expense.id, person=OWNER, rewrite=False)
 
     await world.run(chat, job)
     await world.run(chat, job)
@@ -198,13 +231,11 @@ async def test_an_unreachable_sheet_leaves_the_row_pending(
     """R-G9, D5: a warning, no message, and the row waits for the next run."""
     chat = world.chat()
     env = await world.env(chat)
-    expense, staged = await _paid_expense(world, env)
+    expense = await _paid_expense(world, env)
     world.sheet.fail("write")
 
     with caplog.at_level(logging.WARNING, logger=after.logger.name):
-        sent = await world.run(
-            chat, after.after_message(env, expense.id, [staged], person=OWNER, rewrite=False)
-        )
+        sent = await world.run(chat, after.after_message(env, expense.id, person=OWNER, rewrite=False))
 
     assert sent == []
     assert world.sheet.writes == []
@@ -218,7 +249,7 @@ async def test_a_deleted_row_is_reported_to_the_owner_once(world: _World) -> Non
     env, expense = await _appended(world, chat)
     del world.sheet.grid[("s", "2026")][FIRST_ROW]
     await _file_invoice(world, expense.id)
-    job = after.after_message(env, expense.id, [], person=OWNER, rewrite=True)
+    job = after.after_message(env, expense.id, person=OWNER, rewrite=True)
 
     first = await world.run(chat, job)
     second = await world.run(chat, job)
@@ -283,3 +314,51 @@ async def test_another_gastos_person_may_not_press(world: _World) -> None:
 
     assert [r.rule_id for r in replies] == ["K-002"]
     assert world.sheet.writes == []
+
+
+async def test_two_jobs_on_one_new_expense_make_one_folder(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G9, D2: run together they leave one folder, the proof once and one book row."""
+    folders = _RacyFolders()
+    folders.gate.set()
+    world = _World(db_pool, tmp_path, folders, FakeSheet())
+    chat = world.chat()
+    env = await world.env(chat)
+    expense = await _paid_expense(world, env)
+    door = chat._intake.front_door  # type: ignore[union-attr]  # env() built the intake
+    assert door is not None
+    assert door.after is not None
+    module = door.registry.by_name("expenses")
+
+    for _ in range(2):
+        door.after.start(module, [after.after_message(env, expense.id, person=OWNER, rewrite=False)])
+    await door.settle()
+
+    assert folders.named(expense.folder_name) == 1
+    assert folders.named("Pago_01.jpg") == 1
+    assert len(world.sheet.writes) == 1
+
+
+async def test_attaching_while_the_creation_job_runs_makes_one_folder(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G9, D2: "Adjuntar" waits for the job that is creating the folder."""
+    folders = _RacyFolders()
+    world = _World(db_pool, tmp_path, folders, FakeSheet())
+    chat = world.chat()
+    env = await world.env(chat)
+    expense = await _paid_expense(world, env)
+    await chat.press(f"gas_attach_{expense.id}")
+    await chat.choose("gas_kind_quote")
+    door = chat._intake.front_door  # type: ignore[union-attr]  # env() built the intake
+    assert door is not None
+    assert door.after is not None
+    job = after.after_message(env, expense.id, person=OWNER, rewrite=False)
+    door.after.start(door.registry.by_name("expenses"), [job])
+    async with asyncio.timeout(5):
+        await folders.entered.wait()
+        attached = asyncio.create_task(chat.send_file("cotizacion.pdf", "application/pdf", b"quote"))
+        await asyncio.sleep(0.3)  # long enough for the message to reach Drive if nothing held it
+        folders.gate.set()
+        await attached
+
+    assert folders.named(expense.folder_name) == 1
+    assert folders.named("Cotizacion_01.pdf") == 1
+    assert folders.named("Pago_01.jpg") == 1

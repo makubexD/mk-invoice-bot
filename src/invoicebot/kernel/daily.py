@@ -1,8 +1,10 @@
-"""Run the modules' daily tasks: their ``TaskContext`` and the ops loop's tasks (R-C21)."""
+"""Run the modules' tasks: their ``TaskContext``, the ops loop's daily ones and the periodic loops (R-C21)."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -13,12 +15,15 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, heading
-from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -28,11 +33,12 @@ class DailySettings:
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
+    admins: frozenset[str] = frozenset()
 
 
 @dataclass(eq=False)
 class KernelTaskContext:
-    """The context one module's daily tasks get; each ``transaction()`` commits on its own."""
+    """The context one module's tasks get; each ``transaction()`` commits on its own."""
 
     pool: Pool
     module: Module
@@ -41,6 +47,7 @@ class KernelTaskContext:
     owner: str
     clock: Callable[[], datetime]
     focus_timeout: timedelta
+    admins: frozenset[str] = frozenset()
 
     @asynccontextmanager
     async def transaction(self) -> AsyncIterator[AsyncConnection[Any]]:
@@ -84,6 +91,16 @@ class KernelTaskContext:
         await store.set_focus(conn, profile_id, self.module.name, step, state, now)
         return True
 
+    async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
+        """Return the profile ids, config and database people, that hold ``area`` now (R-K11)."""
+        roles = Roles(self.owner, self.admins)
+        people = await store.people_with_grant(conn, area, await store.db_now(conn))
+        return tuple(
+            profile_id
+            for profile_id, granted in people
+            if area in areas_for(roles.of(profile_id), frozenset({area}) if granted else frozenset())
+        )
+
 
 def module_daily_tasks(
     registry: Registry,
@@ -98,11 +115,45 @@ def module_daily_tasks(
     """
     tasks: list[DailyTask] = []
     for module in registry.modules:
-        context = KernelTaskContext(
-            pool, module, services, texts, settings.owner, settings.clock, settings.focus_timeout
-        )
+        context = _context(module, pool, services, texts, settings)
         tasks.extend(
             DailyTask(f"erp_{module.name}_{task.key}", task.at, partial(task.run, context))
             for task in module.daily
         )
     return tuple(tasks)
+
+
+def module_periodic_loops(
+    registry: Registry,
+    pool: Pool,
+    services: KernelServices,
+    texts: Mapping[str, str],
+    settings: DailySettings,
+) -> tuple[Callable[[], Awaitable[None]], ...]:
+    """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
+    return tuple(
+        partial(_forever, module.name, task, _context(module, pool, services, texts, settings))
+        for module in registry.modules
+        for task in module.periodic
+    )
+
+
+def _context(
+    module: Module,
+    pool: Pool,
+    services: KernelServices,
+    texts: Mapping[str, str],
+    settings: DailySettings,
+) -> KernelTaskContext:
+    s = settings
+    return KernelTaskContext(pool, module, services, texts, s.owner, s.clock, s.focus_timeout, s.admins)
+
+
+async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -> None:
+    """Wait ``task.every``, run, and repeat; only cancellation ends it."""
+    while True:
+        await asyncio.sleep(task.every.total_seconds())
+        try:
+            await task.run(context)
+        except Exception as err:  # the job runner's boundary: one failure must not end the loop
+            logger.error("periodic task %s_%s failed: %s", module_name, task.key, type(err).__name__)

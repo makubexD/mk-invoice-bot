@@ -1,0 +1,196 @@
+"""GA-023 and "Ver los {n}", on both channels, with a fake Drive and sheet (R-G19, R-G23)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    DB_CHATTER,
+    OWNER,
+    CatalogChat,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.test_expenses_after import Pool, _World
+from integration.test_expenses_channels import FACTORIES, _expense
+from invoicebot.channels.base import Channel, OutboundMessage
+from invoicebot.kernel.store import revoke
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.expenses import month_check, month_message
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_ROOT = SETTINGS["facturas_folder_id"]
+_MONTH = f"{_ROOT}/2026/11/Compras - Pagos"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+class _OnDay:
+    """The kernel's task context, with the clock on a chosen day of December 2026."""
+
+    def __init__(self, task: Any, day: int) -> None:
+        self._task = task
+        self._now = datetime(2026, 12, day, 15, 0, tzinfo=UTC)
+
+    def now(self) -> datetime:
+        return self._now
+
+    def __getattr__(self, name: str) -> Any:
+        return getattr(self._task, name)
+
+
+def _chat(
+    pool: Pool, tmp_path: Path, channel: Channel, folders: FakeFolders, sender: str = OWNER
+) -> CatalogChat:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=folders,
+        sheets=FakeSheet(),
+        reader=FakeReader({}),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {"expenses": SETTINGS}
+    return chat
+
+
+async def _daily(chat: CatalogChat, day: int) -> list[OutboundMessage]:
+    """Run the module's own daily task on ``day`` and return the GA-023 it queued."""
+    await chat.ready()
+    door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
+    assert door is not None
+    [of_the_day] = door.registry.by_name("expenses").daily
+    world = _World(chat._pool, Path(), FakeFolders(_ROOT), FakeSheet())
+    sent = await world.run(chat, lambda task: of_the_day.run(_OnDay(task, day)))
+    return [message for message in sent if message.rule_id == "GA-023"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_check_is_sent_once_from_its_day(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G19, D7: nothing on day 2; once on day 3, with singular lines and no zero counts."""
+    chat = _chat(db_pool, tmp_path, channel, FakeFolders(_ROOT))
+    await _expense(db_pool)
+
+    early = await _daily(chat, 2)
+    [sent] = await _daily(chat, 3)
+    later = await _daily(chat, 5)
+
+    assert early == later == []
+    assert sent.text == (
+        "Gastos · cierre de noviembre\n"
+        "Carpeta y libro de bancos:\n"
+        "✓ 0 gastos con su fila\n"
+        "✗ 1 gasto sin pago registrado\n"
+        "✗ 1 factura pendiente (Grifo Sur)"
+    )
+    assert [button.title for button in sent.buttons] == ["Ver los 2"]
+
+
+async def test_a_late_run_still_checks(db_pool: Pool, tmp_path: Path) -> None:
+    """D7: a bot stopped on day 3 catches up on day 5; nothing wrong means no button."""
+    [sent] = await _daily(_chat(db_pool, tmp_path, "telegram", FakeFolders(_ROOT)), 5)
+
+    assert not sent.buttons
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_see_all_pages_every_item(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G19, R-K16: nine items, then "Más" and the rest, with no focus."""
+    folders = FakeFolders(_ROOT)
+    chat = _chat(db_pool, tmp_path, channel, folders)
+    for number in range(10, 21):
+        folders.mkdir(f"{_MONTH}/{number}_Taller")
+    [sent] = await _daily(chat, 3)
+    [see_all] = sent.buttons
+
+    [first] = await chat.press(see_all.id)
+    [more] = first.buttons
+    [second] = await chat.press(more.id)
+
+    assert "✗ 11 gastos sin pago registrado" in sent.text
+    assert first.text.count("✗ sin pago: ") == 9
+    assert more.title == "Más"
+    assert second.text.count("✗ sin pago: ") == 2
+    assert not second.buttons
+
+
+async def test_see_all_gives_a_person_without_the_area_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G23: the items are for whoever holds ``gastos``."""
+    folders = FakeFolders(_ROOT)
+    folders.mkdir(f"{_MONTH}/10_Taller")
+    [sent] = await _daily(_chat(db_pool, tmp_path, "telegram", folders), 3)
+    outsider = _chat(db_pool, tmp_path, "telegram", folders, sender=DB_CHATTER)
+    person = await outsider.ready()
+    async with db_pool.connection() as conn:
+        await revoke(conn, person, "gastos")
+
+    replies = await outsider.press(sent.buttons[0].id)
+
+    assert [message for message in replies if message.rule_id == "GA-037"] == []
+
+
+def _findings(**changed: Any) -> month_check.Findings:
+    empty: dict[str, Any] = dict.fromkeys(
+        (
+            "unpaid",
+            "rows_without_folder",
+            "missing_invoices",
+            "shared_numbers",
+            "pending_with_pdf",
+            "overpaid",
+            "bank",
+        ),
+        (),
+    )
+    return month_check.Findings(ok=1, **{**empty, **changed})
+
+
+async def test_the_counts_take_their_plural() -> None:
+    """R-G19, spec §4: plural lines, and each vendor named once."""
+    values = month_message.text_values(
+        _findings(
+            rows_without_folder=("(01_A)", "(02_B)"),
+            missing_invoices=(("G-1", "Grifo Sur"), ("G-2", "Grifo Sur")),
+        ),
+        "cierre de noviembre",
+    )
+
+    assert values["ok"] == "1 gasto con su fila"
+    assert values["count_lines"] == "\n✗ 2 pagos sin carpeta\n✗ 2 facturas pendientes (Grifo Sur)"
+
+
+async def test_a_long_message_gives_up_other_lines() -> None:
+    """R-G19, R-K16: at most 1024 characters, ending the other lines in "y {n} más"; every item stays."""
+    bank = tuple(bank_api.BankLine(str(n), False, f"\n✗ Banco {n}: {'x' * 90}") for n in range(6))
+    found = _findings(pending_with_pdf=tuple(f"{n}_{'Proveedor ' * 8}" for n in range(12)), bank=bank)
+
+    values = month_message.text_values(found, "cierre de noviembre")
+    text = "Gastos · cierre de noviembre\nCarpeta y libro de bancos:\n✓ " + "".join(
+        values[name] for name in ("ok", "count_lines", "other_lines", "bank_lines")
+    )
+
+    assert len(text) <= 1024
+    hidden = 12 - values["other_lines"].count("\n✗ ")
+    assert hidden > 3
+    assert values["other_lines"].endswith(f"\ny {hidden} más")
+    assert len(month_message.item_lines(found)) == 18

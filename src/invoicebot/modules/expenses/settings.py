@@ -1,8 +1,9 @@
-"""The expenses section of ``erp.yaml``: the invoices folder, the book and the bank accounts (R-G27)."""
+"""The expenses section of ``erp.yaml``: Drive, the books, the mailbox, the tasks and accounts (R-G27)."""
 
 from __future__ import annotations
 
 from collections.abc import Sequence
+from datetime import time
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -21,6 +22,15 @@ class BookSettings(BaseModel):
     spreadsheet_id: str
     tab: str
     first_row: int = Field(FIRST_BOOK_ROW, ge=FIRST_BOOK_ROW)
+
+
+class CopySettings(BaseModel):
+    """Where the accountants' copy of the book is written: a spreadsheet and a tab."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    spreadsheet_id: str
+    tab: str
 
 
 class Account(BaseModel):
@@ -42,13 +52,27 @@ def account_for(accounts: Sequence[Account], currency: str) -> Account | None:
 
 
 class ExpenseSettings(BaseModel):
-    """Expenses settings; the later parts add the other R-G27 keys with the steps that read them."""
+    """Expenses settings; ``account`` is the Google account whose Drive and Sheets the bot uses (E-D049)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     facturas_folder_id: str
     book: BookSettings
+    account: str
+    mailbox_account: str
+    accountants_copy: CopySettings
+    daily_at: time = time(8, 0)
+    month_check_day: int = Field(3, ge=1, le=28)
+    copy_delay_minutes: int = Field(5, ge=1, le=1440)
     accounts: tuple[Account, ...] = ()
+
+    @model_validator(mode="after")
+    def _copy_is_not_the_book(self) -> Self:
+        # Sheets matches a tab's name whatever its case.
+        copy = (self.accountants_copy.spreadsheet_id, self.accountants_copy.tab.casefold())
+        if copy == (self.book.spreadsheet_id, self.book.tab.casefold()):
+            raise ValueError("accountants_copy must not be the book's own spreadsheet and tab")
+        return self
 
     @model_validator(mode="after")
     def _codes_are_unique(self) -> Self:

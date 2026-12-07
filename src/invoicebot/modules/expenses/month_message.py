@@ -1,0 +1,146 @@
+"""The month's check as it is saved, sent as GA-023 and listed by "Ver los {n}" (R-G19, D7)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Sequence
+from datetime import timedelta
+
+from psycopg.types.json import Jsonb
+
+from invoicebot.channels.base import Button
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.context import heading
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.expenses import month_check, rights, screens
+from invoicebot.modules.expenses.format import cut
+from invoicebot.modules.expenses.records import ExpensesEnv
+from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
+
+logger = logging.getLogger(__name__)
+
+#: What one message may hold (R-K16).
+_MESSAGE_MAX = 1024
+#: Entries a list inside GA-023 shows, and the length of each other finding (spec §4).
+_ENTRIES = 9
+_OTHER_MAX = 60
+#: A page of "Ver los {n}"; a line is cut so that nine and the heading fit one message.
+_PAGE = 9
+_ITEM_MAX = 105
+
+
+async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
+    """Check the month before, once, on the first run on or after ``month_check_day`` (D7).
+
+    An unreachable Drive saves nothing, so the next day's run tries again.
+    """
+    today = task.now().astimezone(env.tz).date()
+    if today.day < env.settings.month_check_day:
+        return
+    last = today.replace(day=1) - timedelta(days=1)
+    try:
+        async with task.transaction() as conn:
+            done = await conn.execute(
+                "SELECT 1 FROM expenses_checks WHERE year = %s AND month = %s", (last.year, last.month)
+            )
+            if await done.fetchone() is not None:
+                return
+            found = await month_check.run(conn, erp, env.folders.children, last.year, last.month)
+            items = item_lines(found)
+            saved = await conn.execute(
+                "INSERT INTO expenses_checks (year, month, ran_at, result) "
+                "VALUES (%s, %s, now(), %s) RETURNING id",
+                (last.year, last.month, Jsonb({"items": items})),
+            )
+            [(check_id,)] = await saved.fetchall()
+            buttons: tuple[Button, ...] = ()
+            if items:
+                title = PIECES["see_all"].format(n=len(items))
+                buttons = (screens.button(f"check_{check_id}_0", title),)
+            record = _record(last.month)
+            values = text_values(found, record)
+            for person in await task.holders(conn, rights.AREA):
+                await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
+    except StorageUnavailable:
+        logger.warning("expenses month check: Drive could not be listed")
+
+
+async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:
+    """Send the items of a saved check from ``offset``, with "Más" while some are left."""
+    cur = await ctx.conn.execute("SELECT month, result FROM expenses_checks WHERE id = %s", (check_id,))
+    row = await cur.fetchone()
+    if row is None:
+        return
+    month, items = row[0], row[1]["items"]
+    page = items[offset : offset + _PAGE]
+    if not page:
+        return
+    buttons: tuple[Button, ...] = ()
+    if len(items) > offset + _PAGE:
+        buttons = (screens.button(f"check_{check_id}_{offset + _PAGE}", PIECES["more"]),)
+    await ctx.reply("GA-037", record=_record(month), buttons=buttons, lines="\n".join(page))
+
+
+def _record(month: int) -> str:
+    return PIECES["closing"].format(month=bank_api.month_name(month))
+
+
+def item_lines(found: month_check.Findings) -> list[str]:
+    """Return one line per thing that does not agree, the bank's included."""
+    items = [PIECES["item_unpaid"].format(name=name) for name in found.unpaid]
+    items += [PIECES["item_no_folder"].format(concept=c) for c in found.rows_without_folder]
+    items += [PIECES["item_invoice"].format(number=n, vendor=v) for n, v in found.missing_invoices]
+    items += _other_findings(found)
+    items += [line.text.strip().removeprefix("✗ ") for line in found.bank if not line.ok]
+    return [cut(f"✗ {item}", _ITEM_MAX) for item in items]
+
+
+def _other_findings(found: month_check.Findings) -> list[str]:
+    shared = [
+        PIECES["shared_number"].format(nn=f"{number:02d}", names=", ".join(names))
+        for number, names in found.shared_numbers
+    ]
+    pending = [PIECES["pending_with_pdf"].format(folder=name) for name in found.pending_with_pdf]
+    return shared + pending + [PIECES["overpaid"].format(number=number) for number in found.overpaid]
+
+
+def text_values(found: month_check.Findings, record: str) -> dict[str, str]:
+    """Return what fills GA-023; other findings give way so the message stays within its limit."""
+    values = {
+        "ok": PIECES["ok_one" if found.ok == 1 else "ok_many"].format(n=found.ok),
+        "count_lines": _counted("unpaid", len(found.unpaid))
+        + _counted("no_folder", len(found.rows_without_folder))
+        + _counted("invoices", len(found.missing_invoices), vendors=_vendors(found)),
+        "bank_lines": "".join(line.text for line in found.bank),
+    }
+    bare = EXPENSES.text("GA-023", other_lines="", **values)
+    room = _MESSAGE_MAX - len(f"{heading(rights.AREA, record)}\n{bare}")
+    return {**values, "other_lines": _fitted(_other_findings(found), room)}
+
+
+def _counted(name: str, n: int, **values: str) -> str:
+    if n == 0:
+        return ""
+    return PIECES[f"{name}_{'one' if n == 1 else 'many'}"].format(n=n, **values)
+
+
+def _vendors(found: month_check.Findings) -> str:
+    vendors = list(dict.fromkeys(cut(vendor) for _, vendor in found.missing_invoices))
+    shown = ", ".join(vendors[:_ENTRIES])
+    if len(vendors) <= _ENTRIES:
+        return shown
+    return f"{shown} {PIECES['and_more'].format(n=len(vendors) - _ENTRIES)}"
+
+
+def _fitted(findings: Sequence[str], room: int) -> str:
+    """Return as many ``✗`` lines as fit ``room``, at most nine, then ``y {n} más`` for the rest."""
+    shown = min(len(findings), _ENTRIES)
+    while True:
+        text = "".join(f"\n✗ {cut(finding, _OTHER_MAX)}" for finding in findings[:shown])
+        if len(findings) > shown:
+            text += "\n" + PIECES["and_more"].format(n=len(findings) - shown)
+        if len(text) <= room or shown == 0:
+            return text
+        shown -= 1

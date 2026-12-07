@@ -1,0 +1,132 @@
+"""R-G2, R-G9: the ERP's Drive adapter and its two errors, on a mock transport."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+
+import httpx
+import pytest
+
+from invoicebot.erp_google.drive import GoogleFolders
+from invoicebot.kernel.storage import DriveItem, StorageRefused, StorageUnavailable
+from invoicebot.sinks.google_drive import FOLDER_MIME
+
+pytestmark = pytest.mark.asyncio
+
+Respond = Callable[[httpx.Request], httpx.Response]
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "synthetic-token"
+
+
+def _folders(respond: Respond) -> GoogleFolders:
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    return GoogleFolders(http, _Tokens(), account="synthetic-google")
+
+
+def _entry(file_id: str, name: str, mime: str = "image/jpeg") -> dict[str, str]:
+    return {"id": file_id, "name": name, "mimeType": mime}
+
+
+@pytest.mark.parametrize(
+    ("listed", "expected"),
+    [
+        (
+            [_entry("synthetic-a1", "grifo sur"), _entry("synthetic-a2", "Grifo Sur", FOLDER_MIME)],
+            "synthetic-a2",
+        ),
+        ([_entry("synthetic-a1", "grifo sur")], None),
+    ],
+    ids=["exact name", "only another case"],
+)
+async def test_child_returns_the_exact_name_or_none(
+    listed: list[dict[str, str]], expected: str | None
+) -> None:
+    """R-G9: a name that differs in case is another entry."""
+    found = await _folders(lambda _: httpx.Response(200, json={"files": listed})).child("p", "Grifo Sur")
+
+    assert (None if found is None else found.id) == expected
+
+
+async def test_children_follows_the_next_page() -> None:
+    """R-G8: every folder of a month counts, however many pages Drive uses."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if "pageToken" not in request.url.params:
+            return httpx.Response(200, json={"files": [_entry("synthetic-a1", "x")], "nextPageToken": "2"})
+        return httpx.Response(200, json={"files": [_entry("synthetic-a2", "y", FOLDER_MIME)]})
+
+    found = await _folders(respond).children("p")
+
+    assert found == [
+        DriveItem("synthetic-a1", "x", is_folder=False),
+        DriveItem("synthetic-a2", "y", is_folder=True),
+    ]
+
+
+@pytest.mark.parametrize("exists", [True, False], ids=["existing", "missing"])
+async def test_ensure_folder_creates_only_a_missing_folder(exists: bool) -> None:
+    """R-G9: an existing folder is reused."""
+    posts: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts.append(request)
+            return httpx.Response(200, json={"id": "synthetic-new1"})
+        return httpx.Response(200, json={"files": [{"id": "synthetic-old1"}] if exists else []})
+
+    folder_id = await _folders(respond).ensure_folder("p", "Compras - Pagos")
+
+    assert (folder_id, len(posts)) == (("synthetic-old1", 0) if exists else ("synthetic-new1", 1))
+
+
+async def test_put_file_returns_the_new_id() -> None:
+    """R-G10: the upload's id is what the document records."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"id": "synthetic-f1", "webViewLink": "https://drive.example/f1"})
+        return httpx.Response(200, json={"files": []})
+
+    assert await _folders(respond).put_file("p", "Pago_01.jpg", b"x", "image/jpeg") == "synthetic-f1"
+
+
+@pytest.mark.parametrize(
+    ("status", "error"),
+    [(429, StorageUnavailable), (500, StorageUnavailable), (403, StorageRefused), (404, StorageRefused)],
+)
+async def test_a_failed_call_raises_the_ports_error(status: int, error: type[Exception]) -> None:
+    """R-G9: a retry may fix a rate limit or a server error, never a refusal."""
+    folders = _folders(lambda _: httpx.Response(status))
+
+    with pytest.raises(StorageUnavailable) as raised:
+        await folders.children("p")
+
+    assert type(raised.value) is error
+
+
+async def test_a_timeout_is_unavailable() -> None:
+    """R-G9: a timeout is worth a retry."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("slow", request=request)
+
+    with pytest.raises(StorageUnavailable) as raised:
+        await _folders(respond).ensure_folder("p", "x")
+
+    assert type(raised.value) is StorageUnavailable
+
+
+async def test_a_quote_and_a_backslash_in_a_name_are_escaped() -> None:
+    """R-G9: a payee's name cannot change the query; trashed entries are excluded."""
+    queries: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        queries.append(request.url.params["q"])
+        return httpx.Response(200, json={"files": []})
+
+    await _folders(respond).child("p", "D'Acme \\ Sur")
+
+    assert queries == ["'p' in parents and trashed = false and name = 'D\\'Acme \\\\ Sur'"]

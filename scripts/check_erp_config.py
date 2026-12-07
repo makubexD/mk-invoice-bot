@@ -2,8 +2,8 @@
 """Validate the ERP module config file (R-K17).
 
 Usage: ``check_erp_config.py [path]``. Prints ``ok`` and exits 0, or prints the
-validation message and exits 1. The section of an enabled catalog or bank is checked too,
-on one line that names ``modules.catalog`` or ``modules.bank``.
+validation message and exits 1. The section of an enabled catalog or bank and a present
+``modules.expenses`` are checked too, on one line that names the section.
 """
 
 from __future__ import annotations
@@ -20,6 +20,7 @@ from invoicebot.kernel.config import ErpConfig, read_erp_config
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.modules.expenses.settings import ExpenseSettings
 
 DEFAULT_CONFIG_PATH = "config/erp.example.yaml"
 
@@ -65,6 +66,12 @@ def main(argv: list[str] | None = None) -> int:
             check(erp)
         except (ValueError, yaml.YAMLError, OSError) as exc:
             print(f"modules.{name}:", " ".join(str(exc).split()))
+            return 1
+    if "expenses" in erp.modules:
+        try:
+            ExpenseSettings.from_erp(erp)
+        except ValueError as exc:
+            print("modules.expenses:", " ".join(str(exc).split()))
             return 1
     print("ok")
     return 0

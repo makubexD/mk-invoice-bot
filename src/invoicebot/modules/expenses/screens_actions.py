@@ -6,7 +6,7 @@ from typing import Final
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
-from invoicebot.modules.expenses import after, api, changes, expenses, names, queries, rights
+from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, queries, rights
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
@@ -99,8 +99,9 @@ async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> Non
         proof=proof,
         now=ctx.now,
     )
-    files = [] if staged is None else [staged]
-    ctx.after_commit(after.after_message(env, expense.id, files, person=ctx.person, rewrite=False))
+    if staged is not None:
+        await drive.stage(env.data_dir, staged)
+    ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await ctx.reply(
         "GA-015",
         record=expense.number,

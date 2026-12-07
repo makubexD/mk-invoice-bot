@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Iterable, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
 from typing import Any
@@ -19,9 +19,10 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
-from invoicebot.kernel.daily import DailySettings, module_daily_tasks
-from invoicebot.kernel.files import FileReader, Media
+from invoicebot.kernel.daily import DailySettings, module_daily_tasks, module_periodic_loops
+from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
@@ -41,7 +42,7 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
-    """What a module needs from outside the ERP config to be built: the SUNAT port, RUC and file seams."""
+    """What a module needs from outside the ERP config: SUNAT, the RUC and the file and mail seams."""
 
     sunat: SunatPort
     company_ruc: str
@@ -50,6 +51,8 @@ class ModuleDeps:
     reader: FileReader | None = None
     media: Media | None = None
     data_dir: Path | None = None
+    slots: SlowSlots = field(default_factory=SlowSlots)
+    mail: MailSearch | None = None
     pdf_unlocker: PdfUnlocker | None = None
 
 
@@ -62,11 +65,12 @@ _MODULES_OFF = "every ERP module stays off"
 
 @dataclass(frozen=True, slots=True)
 class ErpWiring:
-    """The front door, the services shared with the channel builders (R-K19) and the modules' daily tasks."""
+    """The front door, the services shared with the channel builders (R-K19) and the modules' tasks."""
 
     front_door: FrontDoor
     services: KernelServices
     daily_tasks: tuple[DailyTask, ...] = ()
+    periodic: tuple[Callable[[], Awaitable[None]], ...] = ()
 
 
 async def erp_wiring(
@@ -108,11 +112,12 @@ async def erp_wiring(
         _capture_for(cfg),
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
-    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout)
+    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))
     after = AfterCommit(pool, services, texts, settings)
     front_door = FrontDoor(registry, focus_timeout, texts, services, after)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
-    return ErpWiring(front_door, services, daily_tasks)
+    periodic = module_periodic_loops(registry, pool, services, texts, settings)
+    return ErpWiring(front_door, services, daily_tasks, periodic)
 
 
 def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:
