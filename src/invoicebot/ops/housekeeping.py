@@ -7,7 +7,7 @@ Review files live in ``<data_dir>/mail/<invoice_id>/`` and follow the same rule,
 except while a review document row still waits in the outbox (D195); the
 ``mail/<id>.eml`` dry-run drafts are files and are never touched.
 The kept chat documents in ``<data_dir>/docs/<invoice_id>/`` go too, but a terminal
-invoice's folder stays until its last state change (``updated_at``) is older than
+invoice's folder stays until its last update (``updated_at``) is older than
 the chat-documents retention, so the user can still ask for them (D206).
 A ``FAILED`` invoice started from a typed key keeps all its folders, since they hold
 the PDF that was paid for (E-D075). A ``CANCELLED`` invoice's tmp folder with paid files
@@ -49,7 +49,7 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     pending. A ``FAILED`` key invoice's folders stay (E-D075). A ``CANCELLED`` or other ``FAILED``
     invoice's tmp folder with paid files loses everything else, and goes once it is 30 days old
     (E-D110, E-D111). A docs folder stays while a BR-D24 document row is pending, and one of a terminal
-    invoice also waits until the invoice's last state change is ``docs_retention_days`` old by the
+    invoice also waits until the invoice's last update is ``docs_retention_days`` old by the
     database clock (D206). A cancelled invoice's captcha images go with its folder (D228). Logs one INFO
     line with the counts.
     """
@@ -75,7 +75,7 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
 
 #: The largest invoice id Postgres can hold (``bigint``); a longer name is not an invoice's folder.
 _MAX_INVOICE_ID = 2**63 - 1
-#: How long an ended invoice's paid files are kept after its last state change (E-D077, E-D111).
+#: How long an ended invoice's paid files are kept after its last update (E-D077, E-D111).
 _ENDED_PAID_DAYS = 30
 
 
@@ -189,7 +189,7 @@ async def _lock_terminal(
     that left its terminal state since it was read is not returned. With
     ``min_age_days``, one whose ``updated_at`` is newer than that many days by the
     database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075).
-    The flag is True for a ``CANCELLED`` or ``FAILED`` one among ``paid_ids`` changed within 30 days
+    The flag is True for a ``CANCELLED`` or ``FAILED`` one among ``paid_ids`` updated within 30 days
     (E-D110, E-D111).
     """
     if not invoice_ids:
