@@ -1,4 +1,4 @@
-"""The periodic retry of what a message's own job could not finish (R-G9, R-G15 to R-G17).
+"""The periodic retry of what a message's own job could not finish (R-G9, R-G15 to R-G18).
 
 Each function it calls commits step by step and skips what is already done, so a run writes nothing twice.
 """
@@ -11,7 +11,7 @@ from contextlib import contextmanager
 
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
-from invoicebot.modules.expenses import after, book, book_owner, drive, expenses, rights
+from invoicebot.modules.expenses import after, book, book_owner, copy, drive, expenses, rights
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
 
 logger = logging.getLogger(__name__)
@@ -33,7 +33,7 @@ _PRESENT_SQL = """
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> None:
-    """File what is staged, bring the book up to date and send the questions that follow.
+    """File what is staged, bring the book and its copy up to date and send the questions that follow.
 
     Unreachable storage leaves the rest for the next run; a refusal skips only what was refused.
     """
@@ -42,6 +42,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await _file_staged(env, task)
             await _sync_book(env, task)
             await _rewrite_stale(env, task)
+            await _copy_book(env, task)
         except StorageUnavailable:
             logger.warning("expenses sync: Drive or the sheet is unavailable; left for the next run")
         await after.report_gone(task)
@@ -68,6 +69,13 @@ async def _sync_book(env: ExpensesEnv, task: TaskContext) -> None:
         await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
     with _skipping_refused("the book read"):
         await book_owner.sync_owner_rows(task.transaction, env.sheets, env.settings.book, task.now())
+
+
+async def _copy_book(env: ExpensesEnv, task: TaskContext) -> None:
+    with _skipping_refused("the accountants' copy"):
+        await copy.refresh(
+            task.transaction, env.sheets, env.settings.book, env.settings.accountants_copy, task.now()
+        )
 
 
 async def _stale(task: TaskContext) -> list[Expense]:
