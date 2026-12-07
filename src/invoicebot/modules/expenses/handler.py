@@ -9,20 +9,30 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.modules.expenses import (
     after,
+    invoices,
     queries,
+    reading,
     rights,
     screens_actions,  # noqa: F401  importing it registers its screens
     screens_attach,  # noqa: F401  importing it registers its screens
     screens_card,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
 )
-from invoicebot.modules.expenses.screens import PREFIX, SCREENS, STEPS, Seams, button, screen
+from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.screens import PREFIX, SCREENS, STEPS, Seams, button, screen, step
+from invoicebot.modules.expenses.screens_actions import allowed_expense
+from invoicebot.modules.expenses.screens_attach import typed_currency
 from invoicebot.modules.expenses.texts_es import PIECES
 
 COMMAND = "gastos"
 HOME = "home"
 #: ``<book row id>_<sheet row>``, bounded: the id of a button comes from the channel.
 _ROW_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,7})")
+#: ``<expense id>_<document number>`` of a GA-020 row, as strict.
+_DOC_ARG = re.compile(r"([0-9]{1,18})_([FBE][A-Z0-9]{3}-[0-9]{1,8})")
+_EXPENSE_ARG = re.compile(r"([0-9]{1,18})")
+_PAGE_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,4})")
+_TOTAL_STEP = "invtotal"
 
 
 @dataclass(frozen=True)
@@ -83,3 +93,63 @@ async def _row(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
         return
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.pick_row(env, book_row, sheet_row, person=ctx.person))
+
+
+# --- GA-020's answers; none needs a focus (R-G20) ---
+
+
+async def _waiting_expense(ctx: ModuleContext, found: re.Match[str] | None) -> Expense | None:
+    """Return the expense of a well-formed answer the person may act on and that still lacks its invoice."""
+    if found is None:
+        return None
+    expense = await allowed_expense(ctx, int(found[1]), "change")
+    return expense if expense is not None and expense.invoice_state == "missing" else None
+
+
+@screen("inv")
+async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    found = _DOC_ARG.fullmatch(arg)
+    expense = await _waiting_expense(ctx, found)
+    if expense is not None and found is not None:
+        ctx.after_commit(invoices.pick(seams.env(ctx.timezone), expense.id, found[2], person=ctx.person))
+
+
+@screen("invt")
+async def _picked_without_total(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    found = _DOC_ARG.fullmatch(arg)
+    expense = await _waiting_expense(ctx, found)
+    if expense is not None and found is not None:
+        await ctx.set_focus(_TOTAL_STEP, {"expense_id": expense.id, "doc": found[2]})
+        await ctx.reply("GA-013", record=expense.number)
+
+
+@step(_TOTAL_STEP)
+async def _picked_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    state = {} if ctx.focus is None else ctx.focus.state
+    expense = await allowed_expense(ctx, state.get("expense_id"), "change")
+    if expense is None or expense.invoice_state != "missing":
+        return
+    money = reading.typed_amount(text)
+    if money is None:
+        await ctx.reply("GA-013", record=expense.number)
+        return
+    typed = (money[0], money[1] or await typed_currency(ctx, expense.id))
+    await ctx.set_focus(HOME, {})
+    env = seams.env(ctx.timezone)
+    ctx.after_commit(invoices.pick(env, expense.id, state["doc"], person=ctx.person, typed=typed))
+
+
+@screen("invmore")
+async def _more_invoices(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    found = _PAGE_ARG.fullmatch(arg)
+    expense = await _waiting_expense(ctx, found)
+    if expense is not None and found is not None:
+        env = seams.env(ctx.timezone)
+        ctx.after_commit(invoices.next_page(env, expense.id, int(found[2]), person=ctx.person))
+
+
+@screen("invnone")
+async def _no_invoice_of_these(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    expense = await _waiting_expense(ctx, _EXPENSE_ARG.fullmatch(arg))
+    if expense is not None:
+        await invoices.decline(ctx.conn, expense, person=ctx.person, now=ctx.now)

@@ -183,7 +183,7 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, t
     await _invoice(ctx, seams, state)
 
 
-async def _currency(ctx: ModuleContext, expense_id: int) -> str:
+async def typed_currency(ctx: ModuleContext, expense_id: int) -> str:
     """Return the currency of a total that names none: the first payment's, else soles."""
     paid = await expenses.payments(ctx.conn, expense_id)
     return paid[0].currency if paid else _DEFAULT_CURRENCY
@@ -238,7 +238,7 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
     if file is None:
         await _ask_file(ctx, _without_file(state))
         return
-    currency = state.get("currency") or await _currency(ctx, expense.id)
+    currency = state.get("currency") or await typed_currency(ctx, expense.id)
     invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)
     await _save(ctx, seams, state, file, invoice=invoice)
     await _rewrite_after(ctx, seams, expense)

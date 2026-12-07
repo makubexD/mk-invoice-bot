@@ -9,8 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -47,6 +48,7 @@ _DAYS_BEFORE = 15
 _PAGE = 8
 _ACTOR = "bot"
 _ASKED = "invoice_asked"
+_DECLINED = "invoice_declined"
 #: The filing is the owner's, with the owner's right to change any expense.
 _OWNER_AREAS = frozenset({"admin"})
 
@@ -54,6 +56,7 @@ _WAITING_SQL = """
     SELECT e.id AS expense_id, e.number, e.created_by, e.created_at, e.party_id, p.ruc, p.short_name
     FROM expenses_expenses e JOIN catalog_parties p ON p.id = e.party_id
     WHERE e.state = 'open' AND e.invoice_state = 'missing' AND p.ruc IS NOT NULL
+      AND (%(only)s::bigint IS NULL OR e.id = %(only)s)
     ORDER BY e.id
 """
 _LOCK_SQL = (
@@ -80,11 +83,8 @@ class _Waiting:
 
 async def run(env: ExpensesEnv, task: TaskContext) -> None:
     """Search for every open expense whose invoice is missing and whose vendor has a RUC."""
-    async with task.transaction() as conn, conn.cursor(row_factory=class_row(_Waiting)) as cur:
-        await cur.execute(_WAITING_SQL)
-        waiting = await cur.fetchall()
     by_ruc: dict[str, list[_Waiting]] = {}
-    for expense in waiting:
+    for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
         mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group))
@@ -93,6 +93,12 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
                 await _search(env, task, expense, mail)
             except StorageUnavailable:
                 logger.warning("expenses invoices: %s left for the next run", expense.number)
+
+
+async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]:
+    async with task.transaction() as conn, conn.cursor(row_factory=class_row(_Waiting)) as cur:
+        await cur.execute(_WAITING_SQL, {"only": only})
+        return await cur.fetchall()
 
 
 async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed]:
@@ -107,18 +113,71 @@ async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed]:
 
 
 async def _search(env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]) -> None:
+    found = await _found(env, task, expense, mail)
+    if not found:
+        return
+    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
+        return
+    await _ask(task, expense, found)
+
+
+async def _found(
+    env: ExpensesEnv, task: TaskContext, expense: _Waiting, mail: Sequence[Mailed]
+) -> list[Candidate]:
+    """Return the candidates of ``expense``: one per number, none already on an expense."""
     since = expense.since(env)
     async with task.transaction() as conn:
         delivered = await capture_lookup.delivered(conn, expense.ruc, since)
         merged = candidates.merge(
             candidates.captured(delivered), [m.candidate for m in mail if m.received >= since]
         )
-        found = [c for c in merged if not await _filed(conn, expense.party_id, c.doc)]
-    if not found:
-        return
-    if len(found) == 1 and await file_candidate(env, task, expense.expense_id, found[0], only_if=_certain):
-        return
-    await _ask(task, expense, found)
+        return [c for c in merged if not await _filed(conn, expense.party_id, c.doc)]
+
+
+async def _again(
+    env: ExpensesEnv, task: TaskContext, expense_id: int
+) -> tuple[_Waiting | None, list[Candidate]]:
+    """Search once more for one expense, if it still waits for its invoice (D5)."""
+    for expense in await _waiting(task, expense_id):
+        mail = await _from_mail(env, expense.ruc, expense.since(env))
+        return expense, await _found(env, task, expense, mail)
+    return None, []
+
+
+def pick(
+    env: ExpensesEnv, expense_id: int, doc: str, *, person: str, typed: tuple[Decimal, str] | None = None
+) -> after.Job:
+    """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none."""
+
+    async def job(task: TaskContext) -> None:
+        _expense, found = await _again(env, task, expense_id)
+        candidate = next((c for c in found if c.doc == doc), None)
+        if candidate is not None and candidate.total is None and typed is not None:
+            candidate = replace(candidate, total=typed[0], currency=typed[1])
+        if candidate is None or candidate.total is None:
+            logger.info("expenses invoices: the chosen invoice is no longer there to file")
+            return
+        await file_candidate(env, task, expense_id, candidate, person=person)
+
+    return job
+
+
+def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) -> after.Job:
+    """Return the job that sends ``person`` the rows of GA-020 from ``offset``."""
+
+    async def job(task: TaskContext) -> None:
+        expense, found = await _again(env, task, expense_id)
+        if expense is None or len(found) <= offset:
+            return
+        async with task.transaction() as conn:
+            await _send_question(task, conn, person, expense, found, offset)
+
+    return job
+
+
+async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:
+    """Record that none of the offered invoices is the expense's; their numbers are not offered again."""
+    await audit_change(conn, now, person, _DECLINED, expense.number, {})
 
 
 async def _filed(conn: Conn, party_id: int, doc: str) -> bool:
@@ -150,8 +209,11 @@ async def file_candidate(
     candidate: Candidate,
     *,
     only_if: Check | None = None,
+    person: str | None = None,
 ) -> bool:
     """File ``candidate`` on the expense, rewrite its book rows and say so (GA-019).
+
+    ``person`` is whoever chose it; without one the filing is the bot's own, in the owner's name.
 
     Returns False, with nothing written, when the expense no longer waits for an invoice, the number is
     already filed, ``only_if`` refuses or the PDF is gone.
@@ -175,7 +237,7 @@ async def file_candidate(
                 conn,
                 _OWNER_AREAS,
                 env,
-                person=task.owner,
+                person=person or task.owner,
                 expense_id=expense_id,
                 kind="invoice",
                 label=None,
@@ -185,8 +247,8 @@ async def file_candidate(
                 invoice=(candidate.kind, candidate.doc, candidate.total, candidate.currency),
                 now=task.now(),
             )
-        await _rewrite(env, task, expense_id)
-    await _tell_filed(task, expense_id, candidate)
+        await _rewrite(env, task, expense_id, person)
+    await _tell_filed(task, expense_id, candidate, person)
     return True
 
 
@@ -196,8 +258,8 @@ async def _data(candidate: Candidate) -> bytes:
     return candidate.pdf
 
 
-async def _rewrite(env: ExpensesEnv, task: TaskContext, expense_id: int) -> None:
-    """Rewrite the rows now; several identical ones are asked of every holder (R-G16)."""
+async def _rewrite(env: ExpensesEnv, task: TaskContext, expense_id: int, person: str | None) -> None:
+    """Rewrite the rows now; identical ones are asked of ``person``, else of every holder (R-G16)."""
     try:
         result = await book.rewrite_expense(
             task.transaction, env.sheets, env.settings.book, expense_id, task.now()
@@ -207,13 +269,13 @@ async def _rewrite(env: ExpensesEnv, task: TaskContext, expense_id: int) -> None
         return
     for row, found in result.ambiguous:
         async with task.transaction() as conn:
-            holders = await task.holders(conn, rights.AREA)
-            unasked = [p for p in sorted(holders) if not await after.was_asked(conn, row.id, p)]
-        for person in unasked:
-            await after.ask_which(task, row, found, person)
+            people = [person] if person else sorted(await task.holders(conn, rights.AREA))
+            unasked = [p for p in people if not await after.was_asked(conn, row.id, p)]
+        for asked in unasked:
+            await after.ask_which(task, row, found, asked)
 
 
-async def _tell_filed(task: TaskContext, expense_id: int, candidate: Candidate) -> None:
+async def _tell_filed(task: TaskContext, expense_id: int, candidate: Candidate, chooser: str | None) -> None:
     async with task.transaction() as conn:
         expense = await expenses.get(conn, expense_id)
         if expense is None or candidate.total is None or candidate.currency is None:
@@ -221,7 +283,7 @@ async def _tell_filed(task: TaskContext, expense_id: int, candidate: Candidate) 
         holders = await task.holders(conn, rights.AREA)
         short_name = await _short_name(conn, expense)
         creator = {expense.created_by} if expense.created_by in holders else set()
-        for person in sorted(creator | {task.owner}):
+        for person in sorted(creator | {task.owner, chooser or task.owner}):
             await task.notify(
                 conn,
                 person,
@@ -244,7 +306,8 @@ def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[
     """Return one page of GA-020's list: documents, "Más" when others follow, and "Ninguno"."""
     page = [
         Button(
-            id=f"{screens.PREFIX}inv_{expense_id}_{c.doc}",
+            # A row with no total leads to the question of its total first.
+            id=f"{screens.PREFIX}{'invt' if c.total is None else 'inv'}_{expense_id}_{c.doc}",
             title=c.doc,
             description=None if c.total is None or c.currency is None else names.money(c.total, c.currency),
         )
@@ -270,14 +333,26 @@ async def _ask(task: TaskContext, expense: _Waiting, found: Sequence[Candidate])
         if asked.issuperset(docs):
             return
         holders = await task.holders(conn, rights.AREA)
-        paid = await changes.paid(conn, expense.expense_id)
         await audit_change(conn, task.now(), _ACTOR, _ASKED, expense.number, {"docs": docs})
-        await task.notify(
-            conn,
-            expense.created_by if expense.created_by in holders else task.owner,
-            "GA-020",
-            buttons=rows(expense.expense_id, found),
-            vendor=expense.short_name,
-            number=expense.number,
-            paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or PIECES["no_payments"],
-        )
+        person = expense.created_by if expense.created_by in holders else task.owner
+        await _send_question(task, conn, person, expense, found)
+
+
+async def _send_question(
+    task: TaskContext,
+    conn: Conn,
+    person: str,
+    expense: _Waiting,
+    found: Sequence[Candidate],
+    offset: int = 0,
+) -> None:
+    paid = await changes.paid(conn, expense.expense_id)
+    await task.notify(
+        conn,
+        person,
+        "GA-020",
+        buttons=rows(expense.expense_id, found, offset),
+        vendor=expense.short_name,
+        number=expense.number,
+        paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or PIECES["no_payments"],
+    )

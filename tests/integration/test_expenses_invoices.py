@@ -188,7 +188,7 @@ async def test_any_doubt_asks_and_files_nothing(
 
     assert _rules(sent) == ["GA-020"]
     assert [b.title for b in sent[0].buttons] == [*["F001-5", "F001-6"][: len(deliveries)], "Ninguno"]
-    assert sent[0].buttons[0].id == f"gas_inv_{expense.id}_F001-5"
+    assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")
     assert (await search.get(expense)).invoice_state == "missing"
 
 
