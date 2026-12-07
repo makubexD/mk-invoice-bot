@@ -5,7 +5,7 @@ which a screen reads from ``ctx.texts``.
 """
 
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 SUPPLIERS = "CA-301"
@@ -518,7 +518,7 @@ CATALOG = Catalog(
         "CA-524": "Proveedor · {title}",
         "CA-525": "Cliente · {title}",
         "CA-526": "Producto · {title}",
-        "CA-527": "Categoría · {title} ({detail})",
+        "CA-527": "Categoría · {title} ({detail} productos)",
         "CA-528": "verificación en SUNAT",
         "CA-529": "correo de cotizaciones",
         "CA-530": "contactos",
@@ -614,6 +614,19 @@ CATALOG = Catalog(
         "CA-367": LABEL,
         "CA-368": LABEL,
         "CA-501": MENU_DESCRIPTION,
+        "CA-503": VALUE_WORD,
+        "CA-504": VALUE_WORD,
+        "CA-506": SUMMARY_LINE,
+        "CA-507": SUMMARY_LINE,
+        "CA-511": VALUE_WORD,
+        "CA-516": SUMMARY_LINE,
+        "CA-521": VALUE_WORD,
+        "CA-522": SUMMARY_LINE,
+        "CA-523": SUMMARY_LINE,
+        "CA-524": SUMMARY_LINE,
+        "CA-525": SUMMARY_LINE,
+        "CA-526": SUMMARY_LINE,
+        "CA-527": SUMMARY_LINE,
         "CA-528": VALUE_WORD,
         "CA-529": VALUE_WORD,
         "CA-530": VALUE_WORD,
@@ -623,6 +636,9 @@ CATALOG = Catalog(
         "CA-537": VALUE_WORD,
         "CA-538": VALUE_WORD,
         "CA-539": VALUE_WORD,
+        "CA-540": SUMMARY_LINE,
+        "CA-541": SUMMARY_LINE,
+        "CA-542": SUMMARY_LINE,
         "CA-543": VALUE_WORD,
         "CA-544": VALUE_WORD,
         "CA-545": VALUE_WORD,
@@ -706,12 +722,16 @@ CATALOG = Catalog(
         "anexo": ("el código del anexo", "0001"),
         "checked": ("cuándo se revisó", "28/11"),
         "day": ("qué día", "28/11"),
-        "detail": ("lo que cuenta la categoría", "2 productos"),
+        "detail": ("cuántos productos tiene", "2"),
         "facts": ("lo que dice SUNAT", "activo, habido"),
         "length": ("cuántos dígitos tiene", "10"),
         "needed": ("cuántos debe tener", "11"),
         "position": ("qué número de duda", "1"),
         "ref": ("el documento", "F001-12"),
+        "CA-506.name": ("el nombre de la sede", "Almacén Norte"),
+        "CA-507.name": ("el nombre de la sede", "Almacén Norte"),
+        "CA-517.name": ("quién lo corrigió", "Rosa Díaz"),
+        "CA-542.name": ("quién lo escribió", "Rosa Díaz"),
         "CA-513.names": ("los otros nombres", '"gaseosa 2L"'),
         "CA-524.title": ("el proveedor", "Mayorista Ejemplo"),
         "CA-525.title": ("el cliente", "Importadora Ejemplo"),

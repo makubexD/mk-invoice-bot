@@ -573,10 +573,9 @@ async def _saved(ctx: CatalogContext, party_id: int) -> None:
 
 
 def _currency_rows(name: str, ctx: CatalogContext, draft: dict[str, Any]) -> list[Button]:
-    return [
-        button(choice_id(name, code.lower(), draft), currency_word(ctx.texts, code).capitalize())
-        for code in CURRENCY_CODES
-    ]
+    words = {code: currency_word(ctx.texts, code) for code in CURRENCY_CODES}
+    # Only the first letter: str.capitalize would lower the rest of a changed word.
+    return [button(choice_id(name, c.lower(), draft), w[:1].upper() + w[1:]) for c, w in words.items()]
 
 
 def _currency_of(arg: str) -> str | None:

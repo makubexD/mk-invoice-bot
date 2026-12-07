@@ -1,6 +1,6 @@
 """The bank module's Spanish texts: its ``BA-`` catalog and the pieces around it (R-K5, spec §4)."""
 
-from invoicebot.kernel.text_check import LABEL, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 #: The area's name, on the button /admin opens it with (E-D201: not a text).
@@ -62,6 +62,10 @@ BANK = Catalog(
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,
+        "BA-503": SUMMARY_LINE,
+        "BA-504": SUMMARY_LINE,
+        "BA-505": SUMMARY_LINE,
+        "BA-506": SUMMARY_LINE,
         "BA-510": VALUE_WORD,
         "BA-511": VALUE_WORD,
     },
@@ -81,6 +85,7 @@ BANK = Catalog(
         "month": ("el mes del estado", "noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),
+        "BA-509.n": ("cuántas líneas más hay", "2"),
         "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
         "year": ("el año", "2026"),
     },

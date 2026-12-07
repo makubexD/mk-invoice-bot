@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -21,7 +22,7 @@ from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS, catalog_fake_suna
 from invoicebot.kernel.text_store import StoredText, save_text
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.catalog import api, doubts, ids, parties, products
+from invoicebot.modules.catalog import api, doubts, ids, parties, prices, products
 from invoicebot.modules.catalog.match import DoubtCandidate
 from invoicebot.modules.catalog.normalize import load_dictionary, normalize
 
@@ -135,3 +136,42 @@ async def test_price_prompt_says_the_stored_currency(
     replies = await chat.press(ids.button_id("supterms", record=supplier_id))
 
     assert "Verdes" in [button.title for button in replies[-1].buttons]
+
+
+async def _priced(pool: Pool, supplier_id: int) -> int:
+    """Give one product a price in dollars, read from a synthetic invoice."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT min(id) FROM catalog_products")
+        [product] = await cur.fetchone() or [0]
+        price = prices.NewPrice(
+            product, supplier_id, Decimal("25.00"), "USD", "caja", NOW.date(), "invoice", "F001-12"
+        )
+        await prices.add_price(conn, price, actor=OWNER, now=NOW)
+    return int(product)
+
+
+async def test_price_line_says_the_stored_source(db_pool: Pool, chat: CatalogChat, supplier_id: int) -> None:
+    """R-A3: a price line names its source with the stored words, the number kept."""
+    await _store(db_pool, CA_541="comprobante {ref}")
+    product = await _priced(db_pool, supplier_id)
+    await chat.press("cat_open")
+
+    replies = await chat.press(f"cat_prices_{product}")
+
+    assert "comprobante F001-12" in replies[-1].text
+
+
+async def test_amount_prompt_asks_in_the_stored_currency(
+    db_pool: Pool, chat: CatalogChat, supplier_id: int
+) -> None:
+    """R-A3: the amount is asked with the stored word for the supplier's currency."""
+    await _store(db_pool, CA_545="soles peruanos", CA_546="verdes")
+    product = await _priced(db_pool, supplier_id)
+    await chat.press("cat_open")
+    await chat.press(f"cat_prices_{product}")
+    await chat.press(f"cat_pricenew_{product}")
+
+    replies = await chat.press(f"cat_pricesup_{product}_{supplier_id}")
+
+    assert replies[-1].rule_id == "CA-184"
+    assert "soles peruanos" in replies[-1].text
