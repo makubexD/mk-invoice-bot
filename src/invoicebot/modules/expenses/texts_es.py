@@ -47,6 +47,7 @@ EXPENSES = Catalog(
         "GA-035": "No hay gastos pendientes.",
         "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
         "GA-037": "{lines}",
+        "GA-038": "No pude guardar la factura {doc} ahora. Vuelve a tocarla en un rato.",
     },
 )
 

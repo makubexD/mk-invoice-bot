@@ -71,7 +71,7 @@ class _Mail:
         """Put one message with a PDF and, when ``total`` is given, its XML."""
         files = []
         if pdf:
-            data = f"pdf {doc}".encode()
+            data = f"%PDF-{doc}".encode()
             files.append(MediaFile(data=data, mime="application/pdf", name=f"{issuer}-{doc}.pdf"))
         if total is not None:
             data = f"xml {doc}".encode()
@@ -343,3 +343,25 @@ async def test_the_same_candidates_are_not_asked_again_until_a_new_one(search: _
     search.mail.deliver(doc="F001-6", total=None)
 
     assert _rules(await search.run_in()) == ["GA-020"]
+
+
+async def test_a_pick_with_the_mailbox_down_says_so(search: _Search) -> None:
+    """R-G20: a chosen invoice that cannot be fetched is not dropped silently (GA-038)."""
+    expense = await search.expense()
+    search.mail.down = True
+    job = invoices.pick(search.env, expense.id, "F001-5", person=OWNER)
+
+    sent = await search.world.run(search.world.chat(), job)
+
+    assert _rules(sent) == ["GA-038"]
+    assert (await search.get(expense)).invoice_doc is None
+
+
+async def test_a_mailed_file_that_is_no_pdf_is_not_offered(search: _Search) -> None:
+    """R-G10: only real PDF bytes can become the invoice."""
+    await search.expense()
+    name = f"{_RUC}-F001-5.pdf"
+    fake = MediaFile(data=b"<html>", mime="application/pdf", name=name)
+    search.mail.messages.append(MailMessage(_ARRIVED, (fake,)))
+
+    assert await search.run_in() == []

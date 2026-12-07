@@ -18,6 +18,7 @@ from invoicebot.modules.expenses import reading
 
 _CURRENCIES = frozenset({"PEN", "USD"})
 #: Without an XML, only a number starting with these says what the document is.
+_PDF_MAGIC = b"%PDF-"
 _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
 
 
@@ -79,7 +80,12 @@ def _is_pdf(file: MediaFile) -> bool:
 
 
 async def _of_message(files: Sequence[MediaFile], reader: FileReader | None, ruc: str) -> list[Candidate]:
-    pdfs = [(file, await _read(reader, file)) for file in files if _is_pdf(file)]
+    # A mailed file is anyone's: only real PDF bytes are saved as an invoice.
+    pdfs = [
+        (file, await _read(reader, file))
+        for file in files
+        if _is_pdf(file) and file.data.startswith(_PDF_MAGIC)
+    ]
     xmls = [await _read(reader, file) for file in files if not _is_pdf(file)]
     belongs = any(xml.issuer == ruc for xml in xmls) or any(
         ruc in file.name or ruc in read.text for file, read in pdfs
@@ -127,14 +133,16 @@ def merge(first: Sequence[Candidate], then: Sequence[Candidate]) -> list[Candida
     ``first`` wins over ``then``. Within ``then`` a total beats none, and two different totals leave none.
     """
     later: dict[str, Candidate] = {}
+    conflicting: set[str] = set()
     for candidate in then:
         kept = later.get(candidate.doc)
-        if kept is None or kept.total is None:
+        if kept is None or (kept.total is None and candidate.doc not in conflicting):
             later[candidate.doc] = candidate
-        elif candidate.total is not None and (candidate.total, candidate.currency) != (
+        elif None not in (kept.total, candidate.total) and (candidate.total, candidate.currency) != (
             kept.total,
             kept.currency,
         ):
+            conflicting.add(candidate.doc)
             later[candidate.doc] = replace(kept, total=None, currency=None)
     found = later | {candidate.doc: candidate for candidate in first}
     return [found[doc] for doc in sorted(found)]

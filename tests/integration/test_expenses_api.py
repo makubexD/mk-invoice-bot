@@ -328,3 +328,18 @@ async def test_proofs_are_numbered_from_one_count(conn: Conn, env: ExpensesEnv) 
         "Pago_02.jpg",
         "Pago_03.jpg",
     ]
+
+
+async def test_file_document_twice_under_one_label_keeps_both_files(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """R-G10: every channel photo is "foto", so a second one gets its own name."""
+    expense = await _create(conn, env)
+    saved = []
+    for data in (b"first", b"second"):
+        document = await api.file_document(
+            conn, GASTOS, env, person="ana", expense_id=expense.id, kind="other", label="foto",
+            data=data, ext="jpg", mime="image/jpeg", invoice=None, now=NOW,
+        )  # fmt: skip
+        saved.append(document.file_name)
+    assert len(set(saved)) == 2

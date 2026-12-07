@@ -87,3 +87,34 @@ async def test_an_unavailable_service_raises_the_ports_error() -> None:
 
     with pytest.raises(StorageUnavailable):
         await sheet.rows.read("s", "2026", 7, None, "A", "C")
+
+
+@pytest.mark.parametrize(("rows", "added"), [(6, 1), (7, 0)])
+async def test_a_write_past_the_grid_adds_the_missing_rows(rows: int, added: int) -> None:
+    """R-G15: a full tab grows; a refusal for any other reason is still a refusal."""
+    posted: list[dict[str, Any]] = []
+    puts = 0
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        nonlocal puts
+        if request.method == "GET":
+            grid = {"sheetId": 3, "title": "2026", "gridProperties": {"rowCount": rows}}
+            return httpx.Response(200, json={"sheets": [{"properties": grid}]})
+        if request.method == "POST":
+            posted.append(json.loads(request.content))
+            return httpx.Response(200, json={})
+        puts += 1
+        return httpx.Response(200 if posted else 400, json={})
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    sheet = GoogleSheetRows(http, _Tokens(), account="synthetic-google")
+
+    if added:
+        await sheet.write("s", "2026", 7, "A", ["x"])
+        grown = {"sheetId": 3, "dimension": "ROWS", "length": added}
+        assert posted == [{"requests": [{"appendDimension": grown}]}]
+        assert puts == 2
+    else:
+        with pytest.raises(StorageUnavailable):
+            await sheet.write("s", "2026", 7, "A", ["x"])
+        assert posted == []

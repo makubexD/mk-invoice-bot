@@ -87,7 +87,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
-        mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group))
+        mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
         for expense in group:
             try:
                 await _search(env, task, expense, mail)
@@ -101,14 +101,15 @@ async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]
         return await cur.fetchall()
 
 
-async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed]:
+async def _from_mail(env: ExpensesEnv, ruc: str, since: date) -> list[Mailed] | None:
+    """Return what the mailbox holds for ``ruc``, or None when it could not be read."""
     if env.mail is None:
         return []
     try:
         messages = await env.mail.find(ruc, since)
     except StorageUnavailable:
         logger.warning("expenses invoices: the mailbox could not be read")
-        return []
+        return None
     return await candidates.mailed(messages, env.reader, ruc)
 
 
@@ -136,12 +137,15 @@ async def _found(
 
 async def _again(
     env: ExpensesEnv, task: TaskContext, expense_id: int
-) -> tuple[_Waiting | None, list[Candidate]]:
-    """Search once more for one expense, if it still waits for its invoice (D5)."""
+) -> tuple[_Waiting | None, list[Candidate], bool]:
+    """Search once more for one expense, if it still waits for its invoice (D5).
+
+    The last value tells that the mailbox could not be read, so what is missing may still be there.
+    """
     for expense in await _waiting(task, expense_id):
         mail = await _from_mail(env, expense.ruc, expense.since(env))
-        return expense, await _found(env, task, expense, mail)
-    return None, []
+        return expense, await _found(env, task, expense, mail or []), mail is None
+    return None, [], False
 
 
 def pick(
@@ -150,23 +154,37 @@ def pick(
     """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none."""
 
     async def job(task: TaskContext) -> None:
-        _expense, found = await _again(env, task, expense_id)
+        expense, found, mail_down = await _again(env, task, expense_id)
+        if expense is None:
+            return
         candidate = next((c for c in found if c.doc == doc), None)
         if candidate is not None and candidate.total is None and typed is not None:
             candidate = replace(candidate, total=typed[0], currency=typed[1])
         if candidate is None or candidate.total is None:
-            logger.info("expenses invoices: the chosen invoice is no longer there to file")
+            logger.info("expenses invoices: the chosen invoice is not there to file")
+            if mail_down:
+                await _say_not_filed(task, person, doc)
             return
-        await file_candidate(env, task, expense_id, candidate, person=person)
+        try:
+            await file_candidate(env, task, expense_id, candidate, person=person)
+        except StorageUnavailable:
+            logger.warning("expenses invoices: Drive is unavailable; the chosen invoice was not filed")
+            await _say_not_filed(task, person, doc)
 
     return job
+
+
+async def _say_not_filed(task: TaskContext, person: str, doc: str) -> None:
+    """Tell ``person`` their pick did not land: GA-020's buttons still work, and it is not asked twice."""
+    async with task.transaction() as conn:
+        await task.notify(conn, person, "GA-038", doc=doc)
 
 
 def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) -> after.Job:
     """Return the job that sends ``person`` the rows of GA-020 from ``offset``."""
 
     async def job(task: TaskContext) -> None:
-        expense, found = await _again(env, task, expense_id)
+        expense, found, _mail_down = await _again(env, task, expense_id)
         if expense is None or len(found) <= offset:
             return
         async with task.transaction() as conn:

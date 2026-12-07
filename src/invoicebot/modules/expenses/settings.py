@@ -68,8 +68,9 @@ class ExpenseSettings(BaseModel):
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:
-        copy = (self.accountants_copy.spreadsheet_id, self.accountants_copy.tab)
-        if copy == (self.book.spreadsheet_id, self.book.tab):
+        # Sheets matches a tab's name whatever its case.
+        copy = (self.accountants_copy.spreadsheet_id, self.accountants_copy.tab.casefold())
+        if copy == (self.book.spreadsheet_id, self.book.tab.casefold()):
             raise ValueError("accountants_copy must not be the book's own spreadsheet and tab")
         return self
 

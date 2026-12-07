@@ -140,7 +140,11 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
     """Name a non-invoice file after its place among the expense's filed documents of that kind."""
     filed = [d for d in await expenses.documents(conn, expense_id) if d.kind == kind and not d.expected]
-    return drive.file_name_for(kind, ext=ext, n=len(filed) + 1, label=label)
+    name = drive.file_name_for(kind, ext=ext, n=len(filed) + 1, label=label)
+    if any(d.file_name == name for d in filed):  # "other" is named by its label: every photo is "foto"
+        stem, _, suffix = name.rpartition(".")
+        name = f"{stem}_{len(filed) + 1}.{suffix}"
+    return name
 
 
 def _invoice_fields(

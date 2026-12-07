@@ -732,6 +732,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
   4. Restart the app and publish the Menú (steps 1 and 2).
 
+- **Before it reads real mail**, settle E-D093 in the spec: an emailed invoice is not checked with SUNAT or by sender.
 - **First run, on copies.** Do this before the real book, with a separate test bot, database and `erp.yaml`: the
   database remembers every row it has seen, so it must not be moved from a copy to the real book.
   1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
@@ -739,7 +740,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   2. Create an expense with a payment proof. Check the folder number follows the hand-made one, the proof is in
      `Comprobantes/`, and one row was added at the end of the book.
   3. Attach its invoice. The row's concept changes to the invoice number; no other row changes.
-  4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden).
+  4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden). Real date cells and checkboxes arrive as text (E-D094).
   5. Delete a row the bot wrote. The bot says so once (GA-021) and writes nothing.
   6. Only then delete the test database and set the real ids on the live bot.
 - **Retire the macro (R-G18).** Once the live accountants' copy matches the book, stop running the macro that copied
@@ -747,10 +748,10 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 - **Never change `book` to another tab or file** while the bot holds rows: it would report every one of them as gone.
   Moving to another tab (a new year's, say) needs a code change first.
 - **While it runs:**
-  - Drive or the sheet being down loses nothing: the pending folder, file and row are retried every
-    `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log).
+  - When Drive or the sheet is down, a pending folder, proof or row is retried every
+    `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
-  - A supplier invoice is filed alone only when it is the one candidate and its total equals what was paid; otherwise the bot asks. Capture deletes a PDF once delivered, so most finds come from the mailbox.
+  - A supplier invoice is filed alone only when it is the one candidate, its total equals what was paid and no other expense of that supplier waits for an invoice; otherwise the bot asks. Capture deletes a PDF once delivered, so most finds come from the mailbox.
 - **Turn it off.** Remove `expenses` from `enabled`, check and restart. Folders, files, rows and the database stay;
   nothing more is written, so the accountants' copy goes stale: run the macro again meanwhile. To drop the full Drive
   access too, remove the app in the Google account's security page, then sign in again (§1) for what capture needs.
