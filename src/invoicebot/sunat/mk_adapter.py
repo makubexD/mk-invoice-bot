@@ -2,9 +2,10 @@
 
 It maps the port's types to the library's and the library's errors to the port's.
 The library's ``timeout_seconds`` bounds the whole call, so no timeout is added
-around it: a cancelled call would lose ``paid_files``.
+around it. A cancellation from outside keeps its type and carries ``paid_files``.
 """
 
+import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable
@@ -52,6 +53,11 @@ SECRETS = frozenset({"perunio_api_key"})
 def _port_file(file: mk_sunat.DocFile) -> DocFile:
     """Return the port's ``DocFile`` for the library's."""
     return DocFile(kind=file.kind.value, filename=file.filename, content=file.content, sha256=file.sha256)
+
+
+def _paid_files(err: BaseException) -> tuple[DocFile, ...]:
+    """Return the port files of what the library had paid for when ``err`` escaped it."""
+    return tuple(_port_file(f) for f in getattr(err, "paid_files", ()))
 
 
 def _billing(err: mk_sunat.SunatError) -> _Billing:
@@ -182,13 +188,16 @@ class MkSunatPort:
                 frozenset(mk_sunat.FileKind(kind) for kind in kinds),
                 client=self._client,
             )
+        except asyncio.CancelledError as err:
+            # the same cancellation goes on, with the paid files as port types
+            vars(err)["paid_files"] = _paid_files(err)
+            raise
         except mk_sunat.SunatError as err:
             raise _port_error(err) from None
         except Exception as err:
             logger.error("sunat: unexpected library failure: %s", type(err).__name__)
             # v0.2.1 attaches the files already paid for to whatever escapes it
-            paid = tuple(_port_file(f) for f in getattr(err, "paid_files", ()))
-            raise SunatBlocked("changed", may_have_billed=True, paid_files=paid) from None
+            raise SunatBlocked("changed", may_have_billed=True, paid_files=_paid_files(err)) from None
         return Fetched(
             key=key,
             files=tuple(_port_file(f) for f in fetched.files),

@@ -188,6 +188,9 @@ class SunatPort(Protocol):
             A ``Fetched`` with one ``DocFile`` per kind asked; ``credits_left`` is None
             when the provider is not metered.
 
+        A cancelled call stays a ``CancelledError`` and may carry ``paid_files``, a tuple of
+        ``DocFile`` already charged, which the caller keeps before it re-raises.
+
         Raises:
             SunatInvalid: a kind outside ``FILE_KINDS``.
             SunatNotFound: the document, or one of the kinds asked, does not exist.
