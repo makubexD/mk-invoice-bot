@@ -105,6 +105,7 @@ from invoicebot.pipeline.extract import (
 )
 from invoicebot.pipeline.failed import notify_dead
 from invoicebot.pipeline.fetch import FETCH_STEP, PORTAL_FETCHER, Schedule, make_fetch_handler
+from invoicebot.pipeline.fetch_key import KeyFetchSetup, KeyRetry, make_fetch_key_handler
 from invoicebot.pipeline.fetch_progress import make_fetch_progress_handler
 from invoicebot.pipeline.folder_status import make_folder_status_handler
 from invoicebot.pipeline.gaps import GapContext, daily_digest, issue_opened, writes_today
@@ -120,6 +121,7 @@ from invoicebot.pipeline.laptop import check_overdue, poll_receipts
 from invoicebot.pipeline.manual_message import portal_for
 from invoicebot.pipeline.outgoing import queue_message, queue_rate_limited_alert, queue_token_error_alert
 from invoicebot.pipeline.park import PARK_SWEEP_S, park_stale_questions
+from invoicebot.pipeline.perunio_admin import queue_perunio_notice
 from invoicebot.pipeline.portal_check import make_portal_check_handler
 from invoicebot.pipeline.portal_probe import ProbeDeps, make_portal_probe_handler
 from invoicebot.pipeline.probe_files import PdfReader
@@ -129,6 +131,7 @@ from invoicebot.pipeline.steps import (
     ATTACH_STEP,
     BOUNCE_CHECK_STEP,
     CAPTCHA_TIMEOUT_STEP,
+    FETCH_KEY_STEP,
     FETCH_PROGRESS_STEP,
     FOLDER_STATUS_STEP,
     PORTAL_CHECK_STEP,
@@ -169,7 +172,9 @@ from invoicebot.store.db import Pool, create_pool, ping
 from invoicebot.store.gaps import get_gap
 from invoicebot.store.retention import prune
 from invoicebot.sunat import token as sunat
+from invoicebot.sunat.credits import RecordingPort
 from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring.channels import ChannelBuilder, ChannelWiring
@@ -363,7 +368,10 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     ):
         drive = personal_drive(settings, cfg, graph_http)
         reset = BackgroundReset(pool, settings.data_dir, drive, queue_message)
-        sunat_port = build_port(cfg, store, pool)
+        notices = PerunioNotices(
+            partial(queue_perunio_notice, profiles=cfg.profiles), cfg.sunat.perunio_low_credits
+        )
+        sunat_port = build_port(cfg, store, pool, notices)
         erp = await erp_wiring(
             pool,
             settings.config_path.parent,
@@ -456,6 +464,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             ),
             SEND_DOCUMENTS_STEP: make_send_documents_handler(pool, settings.data_dir),
             CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(pool, settings.data_dir),
+            FETCH_KEY_STEP: _key_fetch_handler(pool, cfg, sunat_port, settings.data_dir),
         }
         handlers.update(_validation_handlers(cfg, pool, http, sunat_secrets))
         deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
@@ -493,8 +502,29 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         }
         if deliver is not None and deliver.laptop is not None:
             background["laptop"] = deliver.laptop
-        async with _drained(reset), _reload_ready(app, settings, pool, cfg), _background(background):
+        async with (
+            _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
+            _drained(reset),
+            _reload_ready(app, settings, pool, cfg),
+            _background(background),
+        ):
             yield
+
+
+def _key_fetch_handler(pool: Pool, cfg: Config, port: SunatPort, data_dir: Path) -> Handler:
+    """Return the ``fetch_key`` handler with the config's PDF cap and retry policy (R-S11, R-S12)."""
+    retry = KeyRetry(cfg.sunat.key_retry_minutes, cfg.sunat.key_retry_until)
+    setup = KeyFetchSetup(port, data_dir, cfg.limits.media.max_bytes, retry, cfg.owner.timezone)
+    return make_fetch_key_handler(pool, setup)
+
+
+@asynccontextmanager
+async def _settled(port: RecordingPort) -> AsyncIterator[None]:
+    """On exit, wait for the Perunio records still being written, while the pool is open (R-S7)."""
+    try:
+        yield
+    finally:
+        await port.settle()
 
 
 async def _reevaluate_at_start(pool: Pool, cfg: Config, directory: StoreDirectory) -> None:

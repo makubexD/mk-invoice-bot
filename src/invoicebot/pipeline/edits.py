@@ -25,6 +25,8 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, RULE_BAD_RUC, check_serie, is_valid_ruc
 from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.fetch_key import correct_key
+from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.overrides import (
     MAX_OVERRIDE_CHARS,
@@ -33,6 +35,7 @@ from invoicebot.pipeline.overrides import (
     without_accents,
 )
 from invoicebot.pipeline.questions import unreadable_buttons
+from invoicebot.pipeline.route import NATURAL_KEY_FIELDS
 from invoicebot.pipeline.unreadable import ALIASES, RULE_UNREADABLE, unreadable_text
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
@@ -43,7 +46,7 @@ from invoicebot.rules.messages_es import (
     fields_desc,
     state_desc,
 )
-from invoicebot.states import EDITABLE, EXTRACT_FAILED, PENDING_USER, ROUTING
+from invoicebot.states import EDITABLE, EXTRACT_FAILED, MANUAL_REQUIRED, PENDING_USER, ROUTING
 from invoicebot.store.flow_b import load_flow_data, merge_flow_data
 from invoicebot.store.invoices import (
     clear_editing,
@@ -54,6 +57,7 @@ from invoicebot.store.invoices import (
     set_state,
     unpark,
 )
+from invoicebot.sunat.key_text import KeyText
 from invoicebot.text import replace_unsafe_chars
 
 #: The most edit lines one message may carry; later lines each get an error.
@@ -97,6 +101,18 @@ class Edits:
     errors: tuple[EditError, ...]
 
 
+@dataclass(frozen=True)
+class _KeyEdit:
+    """The key invoice an edit targets, as :func:`apply_fields` found it."""
+
+    invoice_id: int
+    state: str
+    key: KeyText
+    timezone: str | None
+
+
+#: The document types a serie's first letter never implies: credit and debit notes.
+NOTE_TIPOS = frozenset({"07", "08"})
 #: BR-E09_ok: one field's answer matched the reading and is confirmed (D215).
 RULE_FIELD_CONFIRMED = "BR-E09_ok"
 
@@ -184,6 +200,8 @@ async def apply_edits(
     conn: AsyncConnection[Any],
     msg: InboundMessage,
     edits: Edits,
+    *,
+    timezone: str | None = None,
 ) -> int | None:
     """Store accepted edits on their target invoice and send it back to routing (R-3.5, D97).
 
@@ -203,7 +221,7 @@ async def apply_edits(
     if edits.errors:
         await _reply_error(conn, msg, invoice_id, edits.errors[0])
         return invoice_id
-    return await apply_fields(conn, msg, invoice_id, edits.fields)
+    return await apply_fields(conn, msg, invoice_id, edits.fields, timezone=timezone)
 
 
 async def answer_field(
@@ -229,6 +247,8 @@ async def apply_fields(
     msg: InboundMessage,
     invoice_id: int,
     fields: Mapping[str, str],
+    *,
+    timezone: str | None = None,
 ) -> int:
     """Store already validated ``fields`` on ``invoice_id``, route again or confirm them (R-3.5, D215).
 
@@ -236,12 +256,16 @@ async def apply_fields(
     all equal the stored reading's values are only confirmed: they are saved with source
     ``user``, the pin is cleared and ``BR-E09_ok`` is sent; answers, state and jobs stay.
     A parked invoice then asks its stored question again, so the chat does not end on the
-    confirmation (D226).
+    confirmation (D226). A key invoice with no file has nothing to route: see :func:`_edit_key`.
     """
     editable = await _editable_state(conn, msg, invoice_id)
     if editable is None:
         return invoice_id
     state, parked_rule = editable
+    key = await awaiting_key(conn, invoice_id)
+    if key is not None:
+        await _edit_key(conn, msg, _KeyEdit(invoice_id, state, key, timezone), fields)
+        return invoice_id
     stored = await load_reading(conn, invoice_id)
     reading = _edited_reading(stored, fields)
     await save_reading(conn, invoice_id, reading)
@@ -270,6 +294,33 @@ async def apply_fields(
     await set_state(conn, invoice_id, ROUTING, expected=state)
     await enqueue(conn, invoice_id, ROUTE_STEP)
     return invoice_id
+
+
+async def _edit_key(
+    conn: AsyncConnection[Any], msg: InboundMessage, target: _KeyEdit, fields: Mapping[str, str]
+) -> None:
+    """Correct the key of an invoice that waits for the sender, or answer ``EDIT_LATE`` (R-S12).
+
+    Only the four key fields can change, and only in ``MANUAL_REQUIRED``. ``timezone`` dates the
+    duplicate answer; only a typed edit carries it, the one way to edit an invoice with no summary.
+    A credit or debit note keeps its tipo when the serie changes, since the tipo a serie implies is
+    an invoice's or a boleta's and would buy another document.
+    """
+    other = set(fields) - set(NATURAL_KEY_FIELDS)
+    if target.timezone is None or target.state != MANUAL_REQUIRED or other:
+        text = EDIT_LATE.format(id=target.invoice_id, state_desc=state_desc(target.state))
+        await _reply(conn, msg, target.invoice_id, text)
+        return
+    old = target.key
+    keeps_tipo = old.tipo in NOTE_TIPOS and "serie" in fields
+    key = KeyText(
+        ruc=fields.get("ruc_emisor", old.ruc),
+        tipo=old.tipo if keeps_tipo else fields.get("tipo", old.tipo),
+        serie=fields.get("serie", old.serie),
+        numero=fields.get("numero", old.numero),
+    )
+    await clear_editing(conn, target.invoice_id)
+    await correct_key(conn, msg, target.invoice_id, key, target.timezone)
 
 
 async def _editable_state(

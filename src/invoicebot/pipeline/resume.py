@@ -8,6 +8,9 @@ from psycopg import AsyncConnection
 
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.fetch import FETCH_STEP
+from invoicebot.pipeline.fetch_key import retry_key_fetch
+from invoicebot.pipeline.handlers import document_message
+from invoicebot.pipeline.key_data import awaiting_key
 from invoicebot.pipeline.steps import DOWNLOAD_STEP, EXTRACT_STEP
 from invoicebot.queue.jobs import enqueue
 from invoicebot.states import BATCHED, DELIVERING, FAILED, FETCHING_DOCS, MANUAL_REQUIRED, RECEIVED
@@ -18,8 +21,11 @@ from invoicebot.store.invoices import has_file, load_flow, set_state, start_fetc
 async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
     """Send a failed, manual or fetching invoice back to its fetch step in a new round, if it has a flow.
 
+    A key invoice with no file has nothing to fetch documents for: its key is fetched again (R-S12).
     S4.9, D96, D166, D226.
     """
+    if await awaiting_key(conn, invoice_id) is not None:
+        return await retry_key_fetch(conn, invoice_id, state)
     if state == FAILED and await load_flow(conn, invoice_id) is None:
         return False
     await set_state(conn, invoice_id, FETCHING_DOCS, expected=state)
@@ -29,7 +35,13 @@ async def retry_documents(conn: AsyncConnection[Any], invoice_id: int, state: st
 
 
 async def retry_reading(conn: AsyncConnection[Any], invoice_id: int) -> None:
-    """Send a failed invoice that never got a flow back to its download or extract step (BR-S03, D190)."""
+    """Send a failed invoice that never got a flow back to its download or extract step (BR-S03, D190).
+
+    A key invoice with no file and no PDF from the sender fetches its key again instead (R-S12).
+    """
+    if await awaiting_key(conn, invoice_id) is not None and await document_message(conn, invoice_id) is None:
+        await retry_key_fetch(conn, invoice_id, FAILED)
+        return
     await set_state(conn, invoice_id, RECEIVED, expected=FAILED)
     step = EXTRACT_STEP if await has_file(conn, invoice_id) else DOWNLOAD_STEP
     await enqueue(conn, invoice_id, step)

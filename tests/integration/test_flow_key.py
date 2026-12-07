@@ -163,8 +163,7 @@ async def _never_dead(conn: AsyncConnection[Any], invoice_id: int, step: str) ->
 async def clean_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test with no invoices, jobs, messages or Perunio state."""
     async with db_pool.connection() as conn:
-        for table in ("jobs", "outbox", "messages", "files", "invoice_gaps", "invoices"):
-            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed names from this file
+        await conn.execute("TRUNCATE jobs, outbox, messages, invoices CASCADE")
         await conn.execute("DELETE FROM kv WHERE key LIKE 'perunio.%'")
     yield
 

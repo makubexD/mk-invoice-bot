@@ -66,12 +66,7 @@ MAX_QUEUED = 10
 async def clean_tables(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test with no invoices, jobs or outbox rows."""
     async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM jobs")
-        await conn.execute("DELETE FROM outbox")
-        await conn.execute("DELETE FROM messages")
-        await conn.execute("DELETE FROM files")
-        await conn.execute("DELETE FROM invoice_gaps")
-        await conn.execute("DELETE FROM invoices")
+        await conn.execute("TRUNCATE jobs, outbox, messages, invoices CASCADE")
     yield
 
 

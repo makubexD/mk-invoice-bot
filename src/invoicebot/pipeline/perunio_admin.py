@@ -14,7 +14,8 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.config.models import Profile
-from invoicebot.pipeline.fetch_key import KEY_DATA, retry_key_fetch
+from invoicebot.pipeline.fetch_key import retry_key_fetch
+from invoicebot.pipeline.key_data import KEY_DATA
 from invoicebot.pipeline.outgoing import Addressee, queue_admin_alert, queue_message
 from invoicebot.rules.messages_es import BUTTON_PROBE, BUTTON_RECHARGED, MESSAGES
 from invoicebot.states import MANUAL_REQUIRED

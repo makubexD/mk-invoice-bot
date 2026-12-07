@@ -374,7 +374,7 @@ async def _store_with_overrides(
             return keyed
     invoice_id = None
     if edits.fields or edits.errors:
-        invoice_id = await apply_edits(conn, msg, edits)
+        invoice_id = await apply_edits(conn, msg, edits, timezone=timezone)
     if overrides:
         invoice_id = await apply_overrides(conn, msg, overrides) or invoice_id
     return IntakeResult(status="stored", invoice_id=invoice_id)

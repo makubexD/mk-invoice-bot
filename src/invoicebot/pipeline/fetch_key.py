@@ -34,8 +34,8 @@ from invoicebot.config.models import MediaMaxBytes
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.fetchers.base import is_pdf
 from invoicebot.fetchers.perunio import FILE_MODE, keep_paid, load_paid, paid_dir
-from invoicebot.pipeline.edits import parse_field
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
+from invoicebot.pipeline.key_data import KEY_DATA, REMOTE_REF_PREFIX, awaiting_key, key_of
 from invoicebot.pipeline.outgoing import Addressee, queue_message, queue_stale
 from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS, STATUS_ACTION
 from invoicebot.pipeline.route import NATURAL_KEY_FIELDS, RULE_DUPLICATE, natural_key
@@ -94,8 +94,6 @@ from invoicebot.sunat.port import (
 
 logger = logging.getLogger(__name__)
 
-#: The flow-data entry that holds the key an invoice without a file is waiting on (R-S10).
-KEY_DATA: Final = "clave"
 #: BR-S01: the sender already has ``max_queued`` active jobs.
 RULE_BACK_PRESSURE: Final = "BR-S01"
 #: BR-K01: the key was taken and the document is being looked up.
@@ -124,8 +122,6 @@ _KEY_PRESS: Final = re.compile(rf"{KEY_BUTTON_PREFIX}([0-9]{{1,9}}):([a-z]+)")
 CLAVE_DIRECTORY: Final = "clave"
 #: The only kind a key fetch asks for.
 _PDF_KINDS: Final = frozenset({"pdf"})
-#: ``remote_ref`` of a file the SUNAT port fetched: provider and document key text.
-_REMOTE_REF_PREFIX: Final = "perunio:"
 #: The reading's confidence for a field the owner typed.
 TYPED_CONFIDENCE: Final = 1.0
 
@@ -136,17 +132,6 @@ class KeyStart:
 
     status: Literal["queued", "duplicate", "back_pressure"]
     invoice_id: int | None
-
-
-async def key_of(conn: AsyncConnection[Any], invoice_id: int) -> KeyText | None:
-    """Return the key an invoice without a file is waiting on, or None when it holds none (R-S10)."""
-    entry = (await load_flow_data(conn, invoice_id)).get(KEY_DATA)
-    if not isinstance(entry, dict):
-        return None
-    try:
-        return KeyText(entry["ruc"], entry["tipo"], entry["serie"], entry["numero"])
-    except KeyError:
-        return None
 
 
 async def start_key_fetch(
@@ -201,17 +186,11 @@ async def start_key_fetch(
 
 
 def _reading(key: KeyText) -> Reading:
-    """Return the reading the key spells: four ``clave`` fields, canonical as an edit gives them."""
-    typed = {"ruc_emisor": key.ruc, "tipo": key.tipo, "serie": key.serie, "numero": key.numero}
-    fields = {
-        name: Field(_canonical(name, typed[name]), "clave", TYPED_CONFIDENCE) for name in NATURAL_KEY_FIELDS
-    }
+    """Return the reading the key spells: four ``clave`` fields, canonical as an edit stores them."""
+    numero = key.numero.lstrip("0") or "0"
+    typed = {"ruc_emisor": key.ruc, "tipo": key.tipo, "serie": key.serie.upper(), "numero": numero}
+    fields = {name: Field(typed[name], "clave", TYPED_CONFIDENCE) for name in NATURAL_KEY_FIELDS}
     return Reading(fields, None)
-
-
-def _canonical(name: str, value: str) -> str:
-    """Return ``value`` as an edit would store it; a value the edit rules refuse (tipo 07, 08) stays."""
-    return parse_field(name, value).fields.get(name, value)
 
 
 async def _answer_duplicate(
@@ -487,7 +466,7 @@ async def _store_pdf(pool: Pool, invoice_id: int, invoice_dir: Path, doc: DocKey
     record = FileRecord(
         kind="pdf",
         local_path=str(path),
-        remote_ref=f"{_REMOTE_REF_PREFIX}{doc_key_text(doc)}",
+        remote_ref=f"{REMOTE_REF_PREFIX}{doc_key_text(doc)}",
         sha256=hashlib.sha256(pdf.content).hexdigest(),
         size=len(pdf.content),
     )
@@ -526,13 +505,11 @@ def is_key_button(button_id: str) -> bool:
 async def retry_key_fetch(conn: AsyncConnection[Any], invoice_id: int, state: str) -> bool:
     """Send a key invoice that waits for the person back to ``RECEIVED`` with a new ``fetch_key`` job (R-S12).
 
-    Only an invoice in ``MANUAL_REQUIRED``, or ``FAILED`` with no file, that still holds its key
+    Only an invoice in ``MANUAL_REQUIRED`` or ``FAILED`` that holds its key and has no file
     goes back; anything else returns False and changes nothing. ``state`` is the invoice's current
     state, and the move is guarded by it. The caller owns the transaction.
     """
-    if state not in (MANUAL_REQUIRED, FAILED) or await key_of(conn, invoice_id) is None:
-        return False
-    if state == FAILED and await has_file(conn, invoice_id):
+    if state not in (MANUAL_REQUIRED, FAILED) or await awaiting_key(conn, invoice_id) is None:
         return False
     await set_state(conn, invoice_id, RECEIVED, expected=state)
     await _update_key_data(conn, invoice_id, retry_until=None, blocked=None, fixing=False)
@@ -602,7 +579,7 @@ async def handle_key_press(conn: AsyncConnection[Any], msg: InboundMessage, butt
         return False
     invoice_id = int(match.group(1))
     addressee = Addressee(msg.channel, msg.profile_id)
-    if head.state != MANUAL_REQUIRED or await key_of(conn, invoice_id) is None:
+    if head.state != MANUAL_REQUIRED or await awaiting_key(conn, invoice_id) is None:
         await queue_stale(conn, addressee, invoice_id, head.state)
         return True
     action = match.group(2)
@@ -643,17 +620,17 @@ async def take_key_pdf(conn: AsyncConnection[Any], msg: InboundMessage, invoice_
     """Continue a waiting key invoice as a PDF the owner sent: download it, then extract (R-S12).
 
     Returns False, changing nothing, unless the message carries a pdf and the invoice is a
-    ``MANUAL_REQUIRED`` one that holds a key; the caller then treats the upload as an ordinary one.
+    ``MANUAL_REQUIRED`` key invoice with no file; the caller then treats the upload as an ordinary one.
     The caller owns the transaction.
     """
     if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
         return False
     head = await load_invoice_head(conn, invoice_id)
-    if head is None or head.state != MANUAL_REQUIRED or await key_of(conn, invoice_id) is None:
+    if head is None or head.state != MANUAL_REQUIRED or await awaiting_key(conn, invoice_id) is None:
         return False
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
     await set_state(conn, invoice_id, RECEIVED, rule_id=RULE_PDF_TAKEN, expected=MANUAL_REQUIRED)
-    await _update_key_data(conn, invoice_id, fixing=False)
+    await _update_key_data(conn, invoice_id, fixing=False, blocked=None)
     await enqueue(conn, invoice_id, DOWNLOAD_STEP)
     await queue_message(
         conn,
