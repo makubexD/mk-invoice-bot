@@ -345,6 +345,24 @@ async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: st
     assert (row.file_id, row.file_name, row.total_in) == (file_id, name, Decimal("1200.00"))
 
 
+async def test_a_file_already_in_drive_keeps_its_row_when_the_answer_fails(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33, E-D181: also when this filing uploaded nothing."""
+    folder_id = await bank.year_folder("Banco A", "Soles")
+    file_id = await bank.folders.put_file(folder_id, NAME_PEN, b"synthetic", PDF)
+
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("no audit")
+
+    monkeypatch.setattr(kernel_store, "audit", broken)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert (await bank.rows())["BA-PEN"].file_id == file_id
+
+
 async def test_statement_without_totals_is_filed(bank: _Bank) -> None:
     """R-G33: unreadable totals stay null."""
     await bank.send(_pen(total_in=None, total_out=None, closing=None))
