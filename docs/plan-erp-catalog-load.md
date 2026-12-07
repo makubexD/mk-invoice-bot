@@ -537,5 +537,11 @@ Files: `docs/runbook.md`, `docs/plan-erp-catalog-load.md` (§ Rehearsal).
    run that must add nothing, CA-030 in the chat, what to do with skipped files, and that a later `auth-google`
    without the flag drops the read scopes.
 6. Cases: the runbook links resolve; § Rehearsal holds no real value.
+7. Added after the first rehearsal (E-D076, owner 2026-12-07), inline: `LoadSettings.service_rucs` and
+   `ignored_rucs` (11-digit RUCs, none in both) in `settings.py`, applied in `load.py` `load_row` before the `ZZ`
+   check; `config/erp.example.yaml`, the runbook section and the spec say so. Tests: a service RUC saves the supplier
+   and no product or price; an ignored RUC saves nothing; a repeat adds nothing; a bad RUC or one in both lists is
+   refused. Then run the rehearsal again; this session may run read-only queries on the rehearsal database (owner).
+   Test: `uv run pytest -q tests/integration/test_catalog_load.py tests/unit/test_catalog_settings_ruc.py`
 
 Test: `uv run pytest -q tests/unit/test_docs.py`
