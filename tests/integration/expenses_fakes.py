@@ -11,6 +11,14 @@ from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnav
 from invoicebot.kernel.storage import Cell, DriveItem, StorageUnavailable
 
 ALPHABET_SIZE = 26
+#: The ``modules.expenses`` section every expenses test uses; its Drive root is ``FakeFolders("root")``.
+SETTINGS: dict[str, Any] = {
+    "facturas_folder_id": "root",
+    "book": {"spreadsheet_id": "s", "tab": "2026"},
+    "account": "synthetic-google",
+    "mailbox_account": "synthetic-mailbox",
+    "accountants_copy": {"spreadsheet_id": "copy", "tab": "2026"},
+}
 
 
 def column_index(letters: str) -> int:

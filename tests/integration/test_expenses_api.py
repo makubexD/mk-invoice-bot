@@ -15,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import SETTINGS as SECTION
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.modules.expenses import api, changes, drive, expenses
 from invoicebot.modules.expenses.records import ExpensesEnv, NewPayment
@@ -27,9 +28,7 @@ Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
-SETTINGS = ExpenseSettings.model_validate(
-    {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
-)
+SETTINGS = ExpenseSettings.model_validate(SECTION)
 GASTOS = {"gastos"}
 INVOICE = ("factura", "F001-123", Decimal("1200.00"), "PEN")
 

@@ -30,3 +30,21 @@ modules: {}
   #       address: "AV. EJEMPLO 100, LIMA"
   #     - code: "0002"
   #       address: "JR. EJEMPLO 200, CALLAO"
+  # expenses:
+  #   # R-G27: the ids are invented; put the real ones in the live erp.yaml only, never in the repo.
+  #   facturas_folder_id: "example-facturas-folder-id"
+  #   book:
+  #     spreadsheet_id: "example-book-id"
+  #     tab: "2026"
+  #     first_row: 7
+  #   accountants_copy:
+  #     spreadsheet_id: "example-copy-id"
+  #     tab: "2026"
+  #   # E-D049: the Google account whose Drive and Sheets the bot uses, and the mailbox it searches.
+  #   account: "example-google-account"
+  #   mailbox_account: "example-mailbox-account"
+  #   # Time of day of the daily tasks, and the day of the month the month before is checked (1-28).
+  #   daily_at: "08:00"
+  #   month_check_day: 3
+  #   # Minutes between two writes of the accountants' copy (1-1440).
+  #   copy_delay_minutes: 5

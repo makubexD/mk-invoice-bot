@@ -22,7 +22,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
-from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText, MediaFile
@@ -34,7 +34,6 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
-SETTINGS = {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
 ACCOUNT = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
 PROOF = b"proof"
 PROOF_TEXT = "Monto: S/ 1,200.00\nPara: GRIFO SUR"
