@@ -1,5 +1,6 @@
 """The admin module's Spanish texts: its ``AD-`` catalog and its button labels (R-K5, R-K18)."""
 
+from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.kernel.texts import Catalog
 
 ADMIN_CATALOG = Catalog(
@@ -37,6 +38,18 @@ ADMIN_CATALOG = Catalog(
         "AD-027": "{holder} queda a cargo de tu trabajo hasta el {date}.",
         "AD-028": "Listo: terminó el encargo de {holder}.",
         "AD-029": "Terminó tu encargo del trabajo de {name}.",
+    },
+    title=AREA_TITLES["admin"],
+    samples={
+        "area": ("el área que cambia", "Gastos"),
+        "areas": ("las áreas", "Ventas y Compras"),
+        "covers": ("los encargos que tiene, si hay", "\nA cargo de Luis hasta el 20/12."),
+        "date": ("la fecha en que termina", "20/12"),
+        "holder": ("quien queda a cargo", "Luis"),
+        "lines": ("la lista de personas", "Ana, Luis"),
+        "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
+        "name": ("el nombre de la persona", "Ana"),
+        "number": ("su número de WhatsApp", "51987654321"),
     },
 )
 
