@@ -186,7 +186,7 @@ async def _lock_terminal(
     that left its terminal state since it was read is not returned. With
     ``min_age_days``, one whose ``updated_at`` is newer than that many days by the
     database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075).
-    Only the paid files stay of a ``CANCELLED`` one among ``paid_ids`` for its first 30 days (E-D093).
+    The flag is True for a ``CANCELLED`` one among ``paid_ids`` changed within 30 days (E-D093).
     """
     if not invoice_ids:
         return {}

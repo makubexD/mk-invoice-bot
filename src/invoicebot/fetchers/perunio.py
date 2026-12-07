@@ -90,7 +90,7 @@ class PerunioFetcher:
             try:
                 fetched = await self._port.fetch_document(key, frozenset(missing))
             except asyncio.CancelledError as err:
-                # no thread: a second cancel at shutdown would drop an awaited write
+                # no thread: a second cancel at shutdown could drop a write still queued for one
                 keep_paid(kept_dir, getattr(err, "paid_files", ()), where)
                 raise
             except SunatPortError as err:
