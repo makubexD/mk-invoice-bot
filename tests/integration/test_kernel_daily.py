@@ -24,6 +24,7 @@ from invoicebot.kernel.registry import Module, ModuleContext, ModuleTask, Regist
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.ops.daily import DailyTask, run_due
+from invoicebot.pipeline.intake import LOCK_PREFIX
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -252,3 +253,107 @@ async def test_open_focus_replaces_a_timed_out_focus(db_pool: Db) -> None:
     assert await _open(db_pool, "ask", {"n": 1}) == [True]
 
     assert await _focus_row(db_pool) == ("demo", "ask", {"n": 1})
+
+
+def _answered() -> InboundMessage:
+    """The owner's message a job answers; it arrived at ``CLOCK_TIME``."""
+    return InboundMessage(
+        channel="telegram",
+        external_id="daily-job",
+        profile_id=OWNER,
+        sender_role="owner",
+        text="hola",
+        received_at=CLOCK_TIME,
+    )
+
+
+async def _put_focus(pool: Db, module: str, at: datetime = CLOCK_TIME) -> None:
+    async with pool.connection() as conn:
+        await store.set_focus(conn, OWNER, module, "pick", {"x": 1}, at)
+
+
+async def _in_job(pool: Db, work: Callable[[ModuleContext], Awaitable[None]]) -> None:
+    """Run ``work`` with the context a job gets for ``_answered()``, then commit."""
+
+    async def run(task: TaskContext) -> None:
+        async with task.transaction() as conn:
+            await work(await task.message_context(conn, _answered()))
+
+    (task,) = _tasks(pool, run)
+    await task.run()
+
+
+async def test_message_context_reply_queues_to_the_message_channel(db_pool: Db) -> None:
+    """R-K10 a job's reply is one outbox row to the message's channel, under its rule id."""
+    await _put_focus(db_pool, "demo")
+
+    async def work(ctx: ModuleContext) -> None:
+        await ctx.reply(TEXT_ID, name="Ana")
+
+    await _in_job(db_pool, work)
+
+    ((to, payload),) = await _sent(db_pool)
+    assert (to, payload["rule_id"]) == (OWNER, TEXT_ID)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT channel FROM outbox WHERE payload_json->>'rule_id' = %s", (TEXT_ID,))
+        assert await cur.fetchall() == [("telegram",)]
+
+
+async def test_message_context_keeps_the_focus_of_its_module(db_pool: Db) -> None:
+    """R-K8 the job sees the step and state of its module's focus."""
+    await _put_focus(db_pool, "demo")
+    seen: list[tuple[str, dict[str, Any]] | None] = []
+
+    async def work(ctx: ModuleContext) -> None:
+        seen.append(None if ctx.focus is None else (ctx.focus.step, ctx.focus.state))
+
+    await _in_job(db_pool, work)
+
+    assert seen == [("pick", {"x": 1})]
+
+
+async def test_message_context_hides_another_modules_focus(db_pool: Db) -> None:
+    """R-K8 a focus that moved to another module is not the job's, and stays as it was."""
+    await _put_focus(db_pool, "catalog")
+    seen: list[object] = []
+
+    async def work(ctx: ModuleContext) -> None:
+        seen.append(ctx.focus)
+
+    await _in_job(db_pool, work)
+
+    assert seen == [None]
+    assert await _focus_row(db_pool) == ("catalog", "pick", {"x": 1})
+
+
+async def test_message_context_never_moves_the_focus_stamp_back(db_pool: Db) -> None:
+    """R-K8 a focus touched after the message keeps its newer activity time when the job writes."""
+    later = CLOCK_TIME + timedelta(minutes=5)
+    await _put_focus(db_pool, "demo", later)
+
+    async def work(ctx: ModuleContext) -> None:
+        await ctx.set_focus("done", {})
+
+    await _in_job(db_pool, work)
+
+    async with db_pool.connection() as conn:
+        focus = await store.get_focus(conn, OWNER)
+    assert focus is not None
+    assert (focus.step, focus.last_activity_at) == ("done", later)
+
+
+async def test_message_context_holds_the_persons_lock_to_the_commit(db_pool: Db) -> None:
+    """R-K8 while a job answers, no message of that person can be handled."""
+    free: list[bool] = []
+
+    async def work(ctx: ModuleContext) -> None:
+        async with db_pool.connection() as other, other.transaction():
+            cur = await other.execute(
+                "SELECT pg_try_advisory_xact_lock(hashtext(%s))", (LOCK_PREFIX + OWNER,)
+            )
+            row = await cur.fetchone()
+            free.append(bool(row and row[0]))
+
+    await _in_job(db_pool, work)
+
+    assert free == [False]

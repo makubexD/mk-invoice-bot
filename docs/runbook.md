@@ -811,15 +811,18 @@ see "Turn it on" below.
   - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included.
   - When the month's file is already in Drive, the totals recorded are those of the PDF just sent, not of that file.
   - `password_secret` may name any secret except a `sol_` one, so a config mistake tries another secret as a password.
-- **Also before turning it on:** move the intake out of the webhook request. Today the download, the unlock and the
-  Drive calls run inside the message's transaction, and the wait for the shared heavy slot has no deadline. Several
-  PDFs sent at once can use up the database pool and stall capture.
-- **Turn it on**, only after that and the open items above.
+  - Nothing limits how many PDFs wait to be read. Many sent at once keep the OCR slot busy, and a shutdown cancels
+    the ones not yet answered after 45 s (E-D121).
+  - Taking `admin` from a person does not stop the statements they already sent from being filed.
+- **Turn it on**, only after the open items above.
   1. In `erp.yaml`, `modules.expenses.account` names the Google account whose Drive holds `EECC`, also when
      `expenses` is off (E-D120). Without it, enabling `bank` turns **every** ERP module off.
   2. Add `bank` to `enabled`, check the file, then sign in for that account (§1, `auth-google --account <name>`): it
      asks for the full Drive (E-D049).
   3. Restart the app and publish the Menú.
+- **A slow or missing answer.** Statements are read one at a time and wait for the same slot as OCR, so an answer can
+  take a while. A PDF with no answer after a few minutes (for example after a restart) has to be sent again by the
+  person; the month is never filed twice.
 - **First run.** Months older than the last closed one are listed together (BA-003). The owner's first real statement
   is checked in a Claude session on the server, never by the `mk-exec` worker; a header it does not read becomes a
   fixes plan.

@@ -47,6 +47,8 @@ _PREFIX = re.compile(r"[a-z]{2,10}_")
 _KERNEL_PREFIX = "k_"
 #: R-G26: the focus state key holding the file a person sent at a step that takes none.
 K_FILE = "k_file"
+#: The text a person gets when a module fails (R-K14).
+K_MODULE_FAILED = "K-001"
 
 #: The step of a focus that only keeps the pending file: no text or new file goes to its module (R-G26).
 PARKED_STEP = "k_parked"
@@ -179,6 +181,15 @@ class TaskContext(Protocol):
 
     async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
         """Return the profile ids that hold ``area`` now, each once (R-K11)."""
+
+    async def message_context(self, conn: AsyncConnection[Any], msg: InboundMessage) -> ModuleContext:
+        """Return a context to answer ``msg`` in ``conn``, for a job it left with ``after_commit``.
+
+        Takes the person's intake lock in ``conn`` and holds it to the commit, so call it after any
+        slow work. ``focus`` is None unless it is still this module's; one that timed out while the job
+        waited is still given. Only answer, audit and move the focus with it: ``after_commit``,
+        ``refresh_menu`` and ``person_added`` are not honored here.
+        """
 
 
 @dataclass(frozen=True)
