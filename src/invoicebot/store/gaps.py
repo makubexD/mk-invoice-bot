@@ -98,6 +98,7 @@ async def upsert_gap(
                 ELSE g.first_seen
             END,
             last_seen = now(),
+            subject = %(subject)s,
             raised_with = %(raised_with)s,
             state = CASE
                 WHEN g.state IN ('fixed', 'closed') AND g.issue_url IS NOT NULL THEN 'reported'

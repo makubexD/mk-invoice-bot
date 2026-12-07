@@ -186,7 +186,9 @@ class MkSunatPort:
             raise _port_error(err) from None
         except Exception as err:
             logger.error("sunat: unexpected library failure: %s", type(err).__name__)
-            raise SunatBlocked("changed", may_have_billed=True) from None
+            # v0.2.1 attaches the files already paid for to whatever escapes it
+            paid = tuple(_port_file(f) for f in getattr(err, "paid_files", ()))
+            raise SunatBlocked("changed", may_have_billed=True, paid_files=paid) from None
         return Fetched(
             key=key,
             files=tuple(_port_file(f) for f in fetched.files),

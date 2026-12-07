@@ -27,6 +27,7 @@ _YEAR = re.compile(r"\b(\d{4})\b")
 _WORD = re.compile(r"[a-z]+")
 _AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
 _PERIOD_TEXT_MAX = 60
+_AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
 _FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
@@ -148,7 +149,8 @@ def _read_total(lines: Sequence[str], labels: tuple[str, ...]) -> Decimal | None
     for line in lines:
         if fold(line).startswith(labels):
             amounts = _AMOUNT.findall(line)
-            return Decimal(amounts[-1].replace(",", "")) if amounts else None
+            amount = Decimal(amounts[-1].replace(",", "")) if amounts else None
+            return amount if amount is not None and amount < _AMOUNT_LIMIT else None
     return None
 
 

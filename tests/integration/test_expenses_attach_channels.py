@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, field
 from datetime import UTC, date, datetime
@@ -291,8 +292,11 @@ async def test_an_old_adjuntar_never_files_on_another_expense(db_pool: Pool, tmp
     await chat.press(f"gas_card_{first.id}")
     await _pdf(chat, "F001-123.pdf")
     await chat.press(f"gas_card_{second.id}")
+    before = await _copies_for_capture(db_pool)
 
     assert list(await chat.press("k_fq_att")) == []
+    await chat.press("k_fq_cap")
+    assert await _copies_for_capture(db_pool) == before + 1  # the file was still waiting
 
 
 async def test_a_database_person_is_asked_to_attach_to_the_expense(db_pool: Pool, tmp_path: Path) -> None:
@@ -349,3 +353,37 @@ async def test_marking_no_invoice_rewrites_the_row_and_leaves_pending(
         assert [row.concept for row in await expenses.book_rows(conn, expense.id)] == [
             "(01_Grifo Sur) -- SIN FACTURA"
         ]
+
+
+async def test_a_second_other_document_of_the_same_name_is_saved_too(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G10: two photos are both named "foto"; the second never reuses the first one's file."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
+
+    for data in (b"first", b"second"):
+        await _choose_kind(chat, expense, "other")
+        await _pdf(chat, "scan.pdf", data)
+
+    saved = fakes.folders.files_in(fakes.folders.mkdir(FOLDER))
+    assert (saved["scan.pdf"], saved["scan_02.pdf"]) == (b"first", b"second")
+
+
+async def test_a_payment_proof_waits_for_another_one_being_named(db_pool: Pool) -> None:
+    """R-G10: the expense is locked before its proofs are counted."""
+    expense = await _expense(db_pool)
+
+    async def pay() -> None:
+        async with db_pool.connection() as conn:
+            await expenses.record_payment(conn, expense, PAID, actor=OWNER, now=OPENED)
+
+    async with db_pool.connection() as conn:
+        await expenses.record_payment(conn, expense, PAID, actor=OWNER, now=OPENED)
+        other = asyncio.create_task(pay())
+        done, _ = await asyncio.wait({other}, timeout=1)
+        assert not done
+    await other
+
+    async with db_pool.connection() as conn:
+        names = [d.file_name for d in await expenses.documents(conn, expense.id) if d.file_name]
+    assert len(names) == len(set(names)) == 2
