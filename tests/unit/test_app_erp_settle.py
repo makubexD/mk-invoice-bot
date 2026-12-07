@@ -1,4 +1,4 @@
-"""The shutdown wait for the modules' after-commit jobs (D5, E-D121)."""
+"""The shutdown waits: the modules' after-commit jobs and the SUNAT records (D5, E-D121, E-D124)."""
 
 from __future__ import annotations
 
@@ -57,11 +57,46 @@ async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture
     assert [r.message for r in caplog.records] == ["ERP after-commit jobs abandoned at shutdown"]
 
 
+class _Port:
+    """A recording port with one record still being written, as ``settle`` sees it."""
+
+    def __init__(self, record: asyncio.Task[Any]) -> None:
+        self._record = record
+
+    async def settle(self) -> None:
+        await asyncio.gather(self._record)
+
+
+async def test_shutdown_waits_for_a_sunat_record(caplog: pytest.LogCaptureFixture) -> None:
+    """R-S7, E-D124: a record that ends is written before the pool closes."""
+    record = asyncio.create_task(asyncio.sleep(0.01))
+
+    with caplog.at_level(logging.ERROR):
+        async with app_module._settled(cast(Any, _Port(record))):
+            pass
+
+    assert record.done()
+    assert caplog.records == []
+
+
+async def test_shutdown_gives_up_on_a_stuck_sunat_record(caplog: pytest.LogCaptureFixture) -> None:
+    """E-D124: a record that never ends is cancelled and logged once."""
+    record = asyncio.create_task(asyncio.Event().wait())
+
+    with caplog.at_level(logging.ERROR):
+        async with app_module._settled(cast(Any, _Port(record)), timeout_s=0.01):
+            pass
+
+    assert record.cancelled()
+    assert [r.message for r in caplog.records] == ["SUNAT records abandoned at shutdown"]
+
+
 def test_the_live_container_outlasts_the_wait() -> None:
     """E-D121, E-D123: podman must not kill the app while it still waits."""
     found = re.search(r"^\s*stop_grace_period: (\d+)s$", _COMPOSE.read_text(encoding="utf-8"), re.M)
 
     assert found is not None
-    # The reset's drain runs first, then the ERP's wait; neither shares the other's time.
+    # The reset's drain runs first, then the ERP's wait, then SUNAT's records; none shares another's time.
     # A statement being uploaded when the ERP's wait ends gets its own extra time.
-    assert int(found[1]) > app_module.RESET_DRAIN_S + app_module.ERP_SETTLE_S + intake._FINISH_S
+    waits = (app_module.RESET_DRAIN_S, app_module.ERP_SETTLE_S, intake._FINISH_S, app_module.SUNAT_SETTLE_S)
+    assert int(found[1]) > sum(waits)

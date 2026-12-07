@@ -264,6 +264,8 @@ SANDBOX_CHECK_TIMEOUT_S = 10.0
 LAPTOP_SWEEP_S = 300.0
 #: The longest a shutdown waits for the modules' after-commit jobs; the live container gets more (E-D121).
 ERP_SETTLE_S = 45.0
+#: The longest a shutdown waits for the SUNAT records still being written (E-D124).
+SUNAT_SETTLE_S = 10.0
 #: Pause before a background task that died is started again.
 RESTART_DELAY_S = 5.0
 #: How long shutdown waits for a running ``/reiniciar`` reset before the clients close (D229).
@@ -574,12 +576,19 @@ async def _erp_settled(erp: ErpWiring | None, timeout_s: float = ERP_SETTLE_S) -
 
 
 @asynccontextmanager
-async def _settled(port: RecordingPort) -> AsyncIterator[None]:
-    """On exit, wait for the Perunio records still being written, while the pool is open (R-S7)."""
+async def _settled(port: RecordingPort, timeout_s: float = SUNAT_SETTLE_S) -> AsyncIterator[None]:
+    """On exit, wait for the Perunio records still being written, while the pool is open (R-S7).
+
+    Records still unwritten after ``timeout_s`` are cancelled, so a stuck query cannot hold the shutdown.
+    """
     try:
         yield
     finally:
-        await port.settle()
+        try:
+            async with asyncio.timeout(timeout_s):
+                await port.settle()
+        except TimeoutError:
+            logger.error("SUNAT records abandoned at shutdown", extra={"timeout_s": timeout_s})
 
 
 async def _reevaluate_at_start(pool: Pool, cfg: Config, directory: StoreDirectory) -> None:
