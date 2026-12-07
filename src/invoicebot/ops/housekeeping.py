@@ -10,7 +10,7 @@ invoice's folder stays until its last state change (``updated_at``) is older tha
 the chat-documents retention, so the user can still ask for them (D206).
 A ``FAILED`` invoice started from a typed key keeps all its folders, since they hold
 the PDF that was paid for (E-D075). A ``CANCELLED`` invoice's tmp folder with paid files
-keeps only those files for 30 days (E-D077, E-D093).
+keeps only those files for 30 days (E-D077, E-D110).
 Jobs left behind by an invoice that can no longer move are deleted too. The
 daily loop schedules this; the module never runs on its own.
 """
@@ -46,7 +46,7 @@ async def housekeep(pool: Pool, data_dir: Path, docs_retention_days: int) -> Non
     name is an invoice id in a terminal state or one no invoice has; any other
     name is left alone, and a mail folder stays while a review document row is
     pending. A ``FAILED`` key invoice's folders stay (E-D075). A ``CANCELLED`` invoice's tmp
-    folder with paid files loses everything else, and goes once it is 30 days old (E-D093). A docs
+    folder with paid files loses everything else, and goes once it is 30 days old (E-D110). A docs
     folder stays while a BR-D24 document row is pending, and one of a terminal invoice also waits until
     the invoice's last state change is ``docs_retention_days`` old by the database clock (D206). A cancelled
     invoice's captcha images go with its folder (D228). Logs one INFO line with the counts.
@@ -91,7 +91,7 @@ async def _remove_stale(
     pending document of ``pending_rule`` is kept, checked in the same transaction.
     With ``min_age_days``, a terminal invoice's folder is kept until its last state
     change is that many days old; a folder with no invoice always goes. With
-    ``keep_paid``, a recently cancelled invoice's folder keeps its paid files and nothing else (E-D093).
+    ``keep_paid``, a recently cancelled invoice's folder keeps its paid files and nothing else (E-D110).
 
     Only the terminal invoices' rows are locked, in id order, while their folders
     are removed, so a concurrent retry cannot move one of them into a download
@@ -143,7 +143,7 @@ def _with_paid_files(folders: dict[int, Path]) -> list[int]:
 
 
 def _remove_all_but_paid(folder: Path) -> None:
-    """Remove every entry of ``folder`` except its paid files (E-D093).
+    """Remove every entry of ``folder`` except its paid files (E-D110).
 
     Raises:
         OSError: an entry could not be removed; the others are removed first.
@@ -186,7 +186,7 @@ async def _lock_terminal(
     that left its terminal state since it was read is not returned. With
     ``min_age_days``, one whose ``updated_at`` is newer than that many days by the
     database clock is not returned either. A ``FAILED`` key invoice is never returned (E-D075).
-    The flag is True for a ``CANCELLED`` one among ``paid_ids`` changed within 30 days (E-D093).
+    The flag is True for a ``CANCELLED`` one among ``paid_ids`` changed within 30 days (E-D110).
     """
     if not invoice_ids:
         return {}

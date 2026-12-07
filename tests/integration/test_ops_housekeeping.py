@@ -460,7 +460,7 @@ async def test_housekeep_keeps_a_cancelled_invoices_paid_files_for_30_days(
 async def test_housekeep_keeps_only_the_paid_files_of_a_cancelled_invoice(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
 ) -> None:
-    """E-D093: uploads, run folders and links go; the paid file stays as it was."""
+    """E-D110: uploads, run folders and links go; the paid file stays as it was."""
     invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, CANCELLED, 1)
     folder = tmp_path / "tmp" / str(invoice_id)
     kept = folder / PAID_DIRECTORY / "20000000001-01-F001-1" / "pdf"
@@ -486,7 +486,7 @@ async def test_housekeep_keeps_only_the_paid_files_of_a_cancelled_invoice(
 async def test_housekeep_counts_an_entry_it_cannot_remove(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D093: one entry that cannot go is warned about, and the others still go."""
+    """E-D110: one entry that cannot go is warned about, and the others still go."""
     invoice_id, _docs = await _docs_folder_of(db_pool, tmp_path, CANCELLED, 1)
     folder = tmp_path / "tmp" / str(invoice_id)
     (folder / PAID_DIRECTORY).mkdir(parents=True)

@@ -35,7 +35,7 @@ Files: `src/invoicebot/ops/housekeeping.py`, `tests/integration/test_ops_houseke
 - A `CANCELLED` invoice with paid files, changed within 30 days, loses every entry of `tmp/<id>/` except
   `perunio-paid`: files and symlinks are unlinked, only real folders are removed as trees. Its row is locked
   `FOR SHARE` like the others, and a failure counts in the same warning. After 30 days the whole folder goes.
-- Add decision E-D093, amending E-D077 (numbers up to E-D092 are taken on open branches). Update the module and
+- Add decision E-D110, amending E-D077 (a high number, clear of the open expenses-3 branch). Update the module and
   function docstrings.
 - Cases: the sender uploads, run folders and a symlink (not its target) are gone and the paid file is byte-identical;
   an older cancelled invoice and one with no paid files still lose the whole folder; an entry that cannot be removed
