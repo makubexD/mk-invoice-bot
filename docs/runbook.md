@@ -365,7 +365,7 @@ those files was kept at completion. The press posts each kept file as a document
    (the default) means no button. **Reload**; the change applies to invoices completed afterwards.
 2. **Where they are.** `/data/docs/<invoice_id>/` inside the app container (`podman exec "$APP" ls /data/docs/<id>`), written when
    the invoice completes.
-3. **How long they stay.** Housekeeping removes a finished invoice's folder once its last state change is
+3. **How long they stay.** Housekeeping removes a finished invoice's folder once its last update (`updated_at`) is
    `ops.retention_days.chat_documents` days old (default 30). A press after that answers BR-D25 with the folder link.
    `invoice forget --purge` (§13) removes the folder at once.
 

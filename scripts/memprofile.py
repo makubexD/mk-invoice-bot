@@ -492,7 +492,8 @@ def _peak_mb() -> float:
     """Return own max RSS plus the largest helper's, in megabytes (R-9.1, D160).
 
     The own peak is ``VmHWM``: ``ru_maxrss`` survives ``exec``, so it would report a larger
-    parent's memory as this script's.
+    parent's memory as this script's. A helper's figure is still ``ru_maxrss``, so it includes
+    this script's size when it started the helper: the sum can overstate, never understate.
     """
     status = Path("/proc/self/status").read_text(encoding="utf-8")
     own = int(status.split("VmHWM:", 1)[1].split()[0])  # kB, like ru_maxrss

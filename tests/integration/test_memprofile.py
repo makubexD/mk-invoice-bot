@@ -21,6 +21,7 @@ SCRIPT = ROOT / "scripts" / "memprofile.py"
 async def test_memprofile_reports_two_invoices(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     test_database_url: str,
+    tmp_path: Path,
 ) -> None:
     """R-9.1: two synthetic invoices go through the pipeline and the report exits 0.
 
@@ -28,23 +29,24 @@ async def test_memprofile_reports_two_invoices(
     """
     env = {**os.environ, "DATABASE_URL": test_database_url}
     env.pop("GITHUB_STEP_SUMMARY", None)
-    process = await asyncio.create_subprocess_exec(
-        sys.executable,
-        str(SCRIPT),
-        "--invoices",
-        "2",
-        env=env,
-        stdout=asyncio.subprocess.PIPE,
-        stderr=asyncio.subprocess.PIPE,
-    )
+    out, err = tmp_path / "out", tmp_path / "err"  # files, so a timeout keeps the output
+    with out.open("wb") as out_file, err.open("wb") as err_file:
+        process = await asyncio.create_subprocess_exec(
+            sys.executable,
+            str(SCRIPT),
+            "--invoices",
+            "2",
+            env=env,
+            stdout=out_file,
+            stderr=err_file,
+        )
 
     try:
         async with asyncio.timeout(120):
-            out, err = await process.communicate()
-    finally:
-        if process.returncode is None:
-            process.kill()
             await process.wait()
+    except TimeoutError:
+        process.kill()  # the assert below then shows what the script had written
+        await process.wait()
 
-    assert process.returncode == 0, out.decode() + err.decode()
-    assert json.loads(out)["invoices"] == 2
+    assert process.returncode == 0, out.read_text() + err.read_text()
+    assert json.loads(out.read_text())["invoices"] == 2
