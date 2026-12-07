@@ -97,10 +97,8 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
     await ctx.set_focus(VIEW_STEP, {})
     rows = []
     for setting in ctx.settings.items():
-        if setting.group != group:
+        if setting.group != group or (section := ctx.settings.section(setting.key)) is None:
             continue
-        section = ctx.settings.section(setting.key)
-        assert section is not None  # noqa: S101  # items() lists only declared keys
         short = _SHOWN[type(setting.kind)](ctx, section.value(setting.key))[0]
         rows.append(
             Button(

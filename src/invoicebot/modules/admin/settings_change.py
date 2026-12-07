@@ -69,9 +69,18 @@ async def _ask(ctx: ModuleContext, key: str) -> None:
 
 
 def _of(ctx: ModuleContext, key: str) -> tuple[LiveSection[Any], Setting]:
-    pair = screens.found(ctx, key)
-    assert pair is not None  # noqa: S101  # every caller checked the key
+    if (pair := screens.found(ctx, key)) is None:
+        raise LookupError(f"no module declares the setting {key}")
     return pair
+
+
+def _kind_of[K: SettingKind](task: TaskContext, key: str, wanted: type[K]) -> K:
+    """The kind of ``key``, which the message that started the check already matched."""
+    section = task.settings.section(key)
+    kind = None if section is None else section.items[key].kind
+    if not isinstance(kind, wanted):
+        raise TypeError(f"the setting {key} is not a {wanted.__name__}")
+    return kind
 
 
 async def _tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
@@ -168,10 +177,7 @@ def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
 
 
 async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
-    pair = task.settings.section(key)
-    assert pair is not None  # noqa: S101  # declared when the message was taken
-    kind = pair.items[key].kind
-    assert isinstance(kind, FolderKind)  # noqa: S101  # chosen by the kind
+    kind = _kind_of(task, key, FolderKind)
     try:
         name = await kind.name_of(new)
     except StorageUnavailable as error:
@@ -188,10 +194,7 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
 
 
 async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
-    pair = task.settings.section(key)
-    assert pair is not None  # noqa: S101  # declared when the message was taken
-    kind = pair.items[key].kind
-    assert isinstance(kind, SheetKind)  # noqa: S101  # chosen by the kind
+    kind = _kind_of(task, key, SheetKind)
     try:
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
