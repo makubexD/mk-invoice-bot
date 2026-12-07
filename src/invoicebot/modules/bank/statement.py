@@ -1,0 +1,170 @@
+"""Reads a statement's header from the text of its PDF: account, currency, month and totals (D14, R-G33).
+
+Pure functions over text; the PDF itself is opened elsewhere.
+"""
+
+from __future__ import annotations
+
+import calendar
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Literal
+
+from invoicebot.modules.bank.names import MONTHS, fold
+from invoicebot.modules.bank.settings import BankAccount
+
+Currency = Literal["PEN", "USD"]
+
+_HEAD_LINES = 15
+_MIN_ACCOUNT_CHARS = 4
+_ACCOUNT_TOKEN = re.compile(r"[\d*][\d*\- ]*")
+_RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2})/(\d{4})", re.IGNORECASE)
+_YEAR = re.compile(r"\b(\d{4})\b")
+_WORD = re.compile(r"[a-z]+")
+_AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
+_PERIOD_TEXT_MAX = 60
+_PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
+_USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
+_FULL_MONTHS = {name: number for number, name in enumerate(MONTHS, start=1)} | {"septiembre": 9}
+
+_IN_LABELS = ("total abonos", "abonos", "total depositos", "depositos", "entradas", "creditos")
+_OUT_LABELS = ("total cargos", "cargos", "total retiros", "retiros", "salidas", "debitos")
+_CLOSING_LABELS = ("saldo final", "saldo al cierre")
+
+
+@dataclass(frozen=True)
+class Matched:
+    """A statement of one account for one calendar month; a total is ``None`` when unreadable."""
+
+    account: BankAccount
+    year: int
+    month: int
+    total_in: Decimal | None
+    total_out: Decimal | None
+    closing: Decimal | None
+
+
+@dataclass(frozen=True)
+class NotStatement:
+    """The text is not a statement of any active account."""
+
+
+@dataclass(frozen=True)
+class WrongCurrency:
+    """The account's last four digits match, but no account with them has the currency read."""
+
+    account: BankAccount
+    currency: Currency
+
+
+@dataclass(frozen=True)
+class NotOneMonth:
+    """The statement covers something other than one calendar month; ``period_text`` is what it says."""
+
+    account: BankAccount
+    period_text: str
+
+
+Result = Matched | NotStatement | WrongCurrency | NotOneMonth
+
+
+def _lines(text: str) -> list[str]:
+    return [line for line in text.splitlines() if line.strip()]
+
+
+def _account_tokens(lines: Sequence[str]) -> list[str]:
+    tokens: list[str] = []
+    for line in lines:
+        if "cuenta" not in line.casefold():
+            continue
+        for found in _ACCOUNT_TOKEN.findall(line):
+            token = re.sub(r"[\s-]", "", found)
+            if len(token) >= _MIN_ACCOUNT_CHARS:
+                tokens.append(token)
+    return tokens
+
+
+def _candidates(lines: Sequence[str], accounts: Sequence[BankAccount]) -> list[BankAccount]:
+    tokens = _account_tokens(lines)
+    return [a for a in accounts if a.active and any(token.endswith(a.last4) for token in tokens)]
+
+
+def _read_currency(lines: Sequence[str]) -> Currency | None:
+    scope = next((line for line in lines if "moneda" in fold(line)), None)
+    text = fold(scope).upper() if scope is not None else fold("\n".join(lines[:_HEAD_LINES])).upper()
+    pen, usd = _PEN_WORDS.search(text) is not None, _USD_WORDS.search(text) is not None
+    if pen == usd:
+        return None
+    return "PEN" if pen else "USD"
+
+
+def _range_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
+    """``(year, month, text)`` for one calendar month, ``(None, None, text)`` for another range."""
+    for line in lines:
+        folded = fold(line)
+        found = _RANGE.search(line)
+        if found is None or not ("periodo" in folded or re.search(r"\bdel\b", folded)):
+            continue
+        d1, m1, y1, d2, m2, y2 = (int(part) for part in found.groups())
+        try:
+            start, end = date(y1, m1, d1), date(y2, m2, d2)
+        except ValueError:
+            return None, None, found.group(0)
+        last_day = calendar.monthrange(start.year, start.month)[1]
+        if start.day == 1 and end == date(start.year, start.month, last_day):
+            return start.year, start.month, found.group(0)
+        return None, None, found.group(0)
+    return None
+
+
+def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, None, str] | None:
+    for line in lines:
+        folded = fold(line)
+        if not re.search(r"\bmes\b|periodo", folded):
+            continue
+        months = {_FULL_MONTHS[word] for word in _WORD.findall(folded) if word in _FULL_MONTHS}
+        year = _YEAR.search(line)
+        if not months or year is None:
+            continue
+        words = " ".join(line.split(":", 1)[-1].split())[:_PERIOD_TEXT_MAX]
+        if len(months) != 1:
+            return None, None, words
+        return int(year.group(1)), months.pop(), words
+    return None
+
+
+def _read_total(lines: Sequence[str], labels: tuple[str, ...]) -> Decimal | None:
+    for line in lines:
+        if fold(line).startswith(labels):
+            amounts = _AMOUNT.findall(line)
+            return Decimal(amounts[-1].replace(",", "")) if amounts else None
+    return None
+
+
+def match(text: str, accounts: Sequence[BankAccount]) -> Result:
+    """Decide which account and month a statement's text belongs to (D14)."""
+    lines = _lines(text)
+    candidates = _candidates(lines, accounts)
+    currency = _read_currency(lines)
+    if not candidates or currency is None:
+        return NotStatement()
+    account = next((a for a in candidates if a.currency == currency), None)
+    if account is None:
+        return WrongCurrency(candidates[0], currency)
+    period = _range_period(lines) if account.format == "range" else _month_period(lines)
+    if period is None:
+        return NotStatement()
+    year, month, period_text = period
+    if year is None or month is None:
+        return NotOneMonth(account, period_text)
+    return Matched(
+        account,
+        year,
+        month,
+        _read_total(lines, _IN_LABELS),
+        _read_total(lines, _OUT_LABELS),
+        _read_total(lines, _CLOSING_LABELS),
+    )

@@ -19,7 +19,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
-from invoicebot.kernel.daily import module_daily_tasks
+from invoicebot.kernel.daily import DailySettings, module_daily_tasks
 from invoicebot.kernel.files import FileReader, Media
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
@@ -105,10 +105,11 @@ async def erp_wiring(
         MenuSlot(),
         _capture_for(cfg),
     )
-    clock = _utc_now
-    after = AfterCommit(pool, services, texts, cfg.owner.profile, clock)
-    front_door = FrontDoor(registry, timedelta(minutes=erp.focus_timeout_minutes), texts, services, after)
-    daily_tasks = module_daily_tasks(registry, pool, services, texts, cfg.owner.profile, clock)
+    focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
+    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout)
+    after = AfterCommit(pool, services, texts, settings)
+    front_door = FrontDoor(registry, focus_timeout, texts, services, after)
+    daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     return ErpWiring(front_door, services, daily_tasks)
 
 

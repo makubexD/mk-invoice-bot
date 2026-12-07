@@ -9,6 +9,7 @@ import pytest
 from invoicebot.kernel.texts import merge, spec_rows
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
+from invoicebot.modules.bank.texts_es import BANK
 from invoicebot.modules.catalog.texts_es import CATALOG
 from invoicebot.modules.expenses import format as fmt
 from invoicebot.modules.expenses.names import InvoiceState
@@ -40,7 +41,7 @@ def test_each_title_fits_a_button(key: str) -> None:
 
 def test_the_catalogs_merge() -> None:
     """R-K5: no id is used twice across the modules."""
-    assert "GA-001" in merge([KERNEL, ADMIN_CATALOG, CATALOG, EXPENSES])
+    assert "GA-001" in merge([KERNEL, ADMIN_CATALOG, CATALOG, BANK, EXPENSES])
 
 
 def _payment(amount: str, day: int) -> Payment:

@@ -18,6 +18,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
+from invoicebot.kernel.daily import DailySettings
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
@@ -556,7 +557,7 @@ def _job_door(pool: AsyncConnectionPool[AsyncConnection[Any]], handler: JobHandl
     registry = Registry.build([module], frozenset({"pendientes"}))
     texts = merge([*registry.catalogs(), Catalog("AD-", {GREETING: "Hola."})])
     services = _services()
-    after = AfterCommit(pool, services, texts, PERSON, lambda: NOW)
+    after = AfterCommit(pool, services, texts, DailySettings(PERSON, lambda: NOW, timedelta(minutes=30)))
     return FrontDoor(registry, timedelta(minutes=120), texts, services, after)
 
 

@@ -43,6 +43,8 @@ class FakeSmtp:
     """Records the calls; answers AUTH with ``auth_code``."""
 
     auth_code = 235
+    auth_reply: bytes = b"reply"
+    send_error: smtplib.SMTPResponseException | None = None
     refuse: dict[str, tuple[int, bytes]] | None = None
     connect_error: OSError | None = None
     quit_error: OSError | None = None
@@ -72,10 +74,12 @@ class FakeSmtp:
 
     def docmd(self, cmd: str, args: str) -> tuple[int, bytes]:
         self.calls.append(("docmd", (cmd, args)))
-        return self.auth_code, b"reply"
+        return self.auth_code, self.auth_reply
 
     def sendmail(self, sender: str, recipients: list[str], data: bytes) -> dict[str, tuple[int, bytes]]:
         self.calls.append(("sendmail", (sender, recipients, data)))
+        if self.send_error is not None:
+            raise self.send_error
         if self.refuse is not None:
             raise smtplib.SMTPRecipientsRefused(self.refuse)
         return self.partial or {}
@@ -168,16 +172,48 @@ async def test_auth_other_code_raises_smtp_error() -> None:
     assert "sendmail" not in fake.last.names()
 
 
-async def test_refused_recipient_raises_smtp_error_without_address() -> None:
-    """D205: a refused recipient maps to its code and the message holds no address."""
-    fake = _fake(refuse={"owner@example.com": (550, b"no such user")})
+async def test_refused_recipient_raises_smtp_error_with_its_text_and_no_address() -> None:
+    """D232: a refused recipient maps to its code and masked text; no address, no cause."""
+    fake = _fake(refuse={"owner@example.com": (550, b"5.1.1 <owner@example.com>: no such user")})
     with pytest.raises(SmtpError) as info:
         await _mailer(fake).send(MAIL)
     assert info.value.code == 550
-    assert "example.com" not in str(info.value)
-    assert "no such user" not in str(info.value)
+    assert str(info.value) == "smtp error 550: 5.1.1 <<address>>: no such user"
+    assert "owner@example.com" not in str(info.value)
     assert info.value.__cause__ is None
     assert info.value.__suppress_context__
+
+
+async def test_response_exception_carries_the_server_text() -> None:
+    """D232: an SMTPResponseException keeps its code and text in the SmtpError."""
+    fake = _fake(send_error=smtplib.SMTPResponseException(554, b"5.7.1 Message rejected as spam"))
+    with pytest.raises(SmtpError) as info:
+        await _mailer(fake).send(MAIL)
+    assert str(info.value) == "smtp error 554: 5.7.1 Message rejected as spam"
+
+
+async def test_auth_reply_text_is_collapsed_into_the_error() -> None:
+    """D232: the AUTH reply text has whitespace runs collapsed."""
+    fake = _fake(auth_code=454, auth_reply=b"4.7.0 Temporary   failure\r\n try later")
+    with pytest.raises(SmtpError) as info:
+        await _mailer(fake).send(MAIL)
+    assert str(info.value) == "smtp error 454: 4.7.0 Temporary failure try later"
+
+
+async def test_long_reply_is_cut_to_the_reason_limit() -> None:
+    """D232: a 600-character reply keeps 200 characters of reason."""
+    fake = _fake(auth_code=454, auth_reply=b"x" * 600)
+    with pytest.raises(SmtpError) as info:
+        await _mailer(fake).send(MAIL)
+    assert info.value.reason == "x" * 200
+
+
+async def test_invalid_utf8_reply_still_raises_only_smtp_error() -> None:
+    """D232: undecodable bytes in the reply are replaced, not raised."""
+    fake = _fake(auth_code=454, auth_reply=b"\xff 5.7.1 blocked")
+    with pytest.raises(SmtpError) as info:
+        await _mailer(fake).send(MAIL)
+    assert info.value.reason.endswith("5.7.1 blocked")
 
 
 async def test_connection_error_raises_smtp_error_zero() -> None:
@@ -186,6 +222,7 @@ async def test_connection_error_raises_smtp_error_zero() -> None:
     with pytest.raises(SmtpError) as info:
         await _mailer(fake).send(MAIL)
     assert info.value.code == 0
+    assert str(info.value) == "smtp error 0"
     assert isinstance(info.value.__cause__, ConnectionRefusedError)
 
 

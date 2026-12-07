@@ -31,7 +31,7 @@ from invoicebot.pipeline.outgoing import (
     queue_admin_alert,
     queue_message,
 )
-from invoicebot.pipeline.questions import RULE_DOCS_NEEDED
+from invoicebot.pipeline.questions import RULE_DOCS_NEEDED, RULE_REPROCESS
 from invoicebot.pipeline.steps import PORTAL_PROBE_STEP
 from invoicebot.queue import outbox
 from invoicebot.queue.jobs import enqueue
@@ -60,9 +60,9 @@ MESSAGE_DONT_KNOW_MANUAL = "BR-F02_dont_know_manual"
 #: state, so a BR-F13 sent for another invoice must not hide a pending BR-F02 (D189).
 #: BR-F02's "no sé" answer and BR-S03's notice ask nothing either, so a URL typed after
 #: them still answers the pending BR-F02 (D190). BR-F14's checking notice asks nothing
-#: either: the portal check answers it (D192).
+#: either: the portal check answers it (D192), nor does /reprocesar's reply (D232).
 NOT_QUESTIONS = frozenset(
-    {RULE_STALE_BUTTON, RULE_DOCS_NEEDED, RULE_DONT_KNOW, RULE_DEAD, RULE_PORTAL_CHECKING}
+    {RULE_STALE_BUTTON, RULE_DOCS_NEEDED, RULE_DONT_KNOW, RULE_DEAD, RULE_PORTAL_CHECKING, RULE_REPROCESS}
 )
 #: The admin's answer after [Aprobar] (BR-S06, D118).
 RULE_APPROVED = "BR-S06_approved"

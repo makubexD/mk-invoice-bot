@@ -48,6 +48,8 @@ DNI_BUYER = "40382716"
 #: Buyer RUCs used only by the BR-R06 tests, each failing its check digit (synthetic).
 THRICE_BUYER_RUC = "20000000006"
 TWICE_BUYER_RUC = "20000000007"
+#: A buyer DNI used only by the BR-R06 DNI subject test (synthetic).
+THRICE_BUYER_DNI = "40382799"
 OWNER_FLOW = "personal_google"
 WORK_FLOW = "work_microsoft"
 FULL_PROFILE = "yo"
@@ -459,6 +461,34 @@ async def test_three_unrouted_invoices_raise_one_unrouted_buyer_gap(
     assert len(questions) == 3
     assert all(THRICE_BUYER_RUC in text for text in questions)
     assert admins == []
+
+
+@pytest.mark.parametrize(
+    ("buyer", "buyer_type", "subject"),
+    [
+        (THRICE_BUYER_RUC, "6", f"RUC {THRICE_BUYER_RUC}"),
+        (THRICE_BUYER_DNI, "1", f"DNI {THRICE_BUYER_DNI}"),
+    ],
+)
+async def test_unrouted_buyer_gap_subject_names_the_document_type(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], buyer: str, buyer_type: str, subject: str
+) -> None:
+    """BR-R06, D232: the UNROUTED_BUYER subject says DNI for a DNI buyer and RUC for a RUC buyer."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    today = await _today(db_pool)
+    for _ in range(3):
+        reading = _reading(today, buyer=buyer, buyer_type=buyer_type, tipo=BOLETA)
+        await _run(db_pool, cfg, await _routing_invoice(db_pool, profile_id, reading))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT subject, fingerprint FROM gaps WHERE subject = %s", (subject,))
+        row = await cur.fetchone()
+
+    assert row is not None
+    assert row[0] == subject
+    # D232: a buyer DNI is personal data, so only a RUC stays readable in the fingerprint.
+    assert (buyer in row[1]) == (buyer_type == "6")
 
 
 async def test_two_unrouted_invoices_do_not_raise_the_gap(

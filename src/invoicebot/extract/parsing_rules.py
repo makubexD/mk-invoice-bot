@@ -64,6 +64,7 @@ class ParsingRules(BaseModel):
     model_config = ConfigDict(frozen=True, extra="forbid")
 
     ruc: tuple[ValuePattern, ...]
+    dni: tuple[ValuePattern, ...]
     tipo: dict[str, tuple[KeywordPattern, ...]]
     serie_numero: SerieNumeroPattern
     date: ValuePattern

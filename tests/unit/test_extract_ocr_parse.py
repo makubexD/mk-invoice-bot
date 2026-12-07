@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 import yaml
 
+from invoicebot.extract.fields import Field
 from invoicebot.extract.ocr import OcrText, OcrWord
 from invoicebot.extract.ocr_parse import MAX_BUYER_NAME_CHARS, MAX_ISSUER_NAME_CHARS, parse_ocr
 from invoicebot.extract.parsing_rules import ParsingRules, load_rules
@@ -923,3 +924,47 @@ def test_parse_ocr_sub_total_line_does_not_become_total(rules: ParsingRules) -> 
 
     assert fields["total"] == "100.00"
     assert fields["sub_total"] == "84.75"
+
+
+def _dni_fields(rules: ParsingRules, *lines: str) -> dict[str, Field]:
+    """Return the fields the OCR parser reads from ``lines``, flags included."""
+    return dict(parse_ocr(_ocr(*lines), rules).reading.fields)
+
+
+def test_parse_ocr_reads_a_buyer_dni_as_inferred(rules: ParsingRules) -> None:
+    """D232: a DNI on a boleta with no buyer RUC is the buyer's document, type 1, flagged inferred."""
+    fields = _dni_fields(rules, f"RUC: {SYNTHETIC_RUC}", "BOLETA ELECTRONICA", "DNI: 12345678")
+
+    assert fields["ruc_emisor"].value == SYNTHETIC_RUC
+    assert fields["num_doc_adq"].value == "12345678"
+    assert fields["num_doc_adq"].flag == "inferred"
+    assert fields["tipo_doc_adq"].value == "1"
+    assert fields["tipo_doc_adq"].flag == "inferred"
+
+
+@pytest.mark.parametrize("line", ["DNI 12345678", "D.N.I.: 12345678", "D.N.I. N° 12345678", "dni:12345678"])
+def test_parse_ocr_reads_a_buyer_dni_keyword_forms(rules: ParsingRules, line: str) -> None:
+    """D232: each DNI keyword form reads the same eight digits."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", line), rules)
+
+    assert fields["num_doc_adq"] == "12345678"
+    assert fields["tipo_doc_adq"] == "1"
+
+
+def test_parse_ocr_buyer_ruc_wins_over_a_dni(rules: ParsingRules) -> None:
+    """D232: a buyer RUC on a buyer label line is the buyer's document and the DNI is not read."""
+    fields = _fields(
+        _ocr(f"RUC: {SYNTHETIC_RUC}", "CLIENTE: EMPRESA SAC", f"RUC: {SYNTHETIC_RUC_OTHER}", "DNI: 12345678"),
+        rules,
+    )
+
+    assert fields["num_doc_adq"] == SYNTHETIC_RUC_OTHER
+    assert fields["tipo_doc_adq"] == "6"
+
+
+@pytest.mark.parametrize("line", ["DNI: 123456789", "DNI: 1234567", "12345678"])
+def test_parse_ocr_ignores_a_dni_of_the_wrong_shape(rules: ParsingRules, line: str) -> None:
+    """D232: a 9-digit or 7-digit DNI, or eight bare digits without the keyword, is not read."""
+    fields = _fields(_ocr(f"RUC: {SYNTHETIC_RUC}", line), rules)
+
+    assert "num_doc_adq" not in fields

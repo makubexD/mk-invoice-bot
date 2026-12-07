@@ -49,7 +49,8 @@ MESSAGES: dict[str, str] = {
     "BR-R02": "➡️ {flow.label}",
     "BR-R03": ("Este comprobante está a nombre {buyer_desc}. ¿En qué flujo lo registro?"),
     "BR-R04": (
-        "No pude leer bien el RUC del cliente ({num_doc_adq}?). Lo registro en {flow.label}. ¿Correcto?"
+        "No pude leer bien el {doc_label} del cliente ({num_doc_adq}?). "
+        "Lo registro en {flow.label}. ¿Correcto?"
     ),
     "BR-R05": (
         "No tienes permiso para registrar comprobantes de {flow.label}. "
@@ -84,6 +85,11 @@ MESSAGES: dict[str, str] = {
         "si no, escríbeme el valor correcto."
     ),
     "BR-E09_ok": "✅ Listo, queda confirmado: {fields_desc}.",
+    "BR-E10": (
+        "Recibí un XML, pero primero necesito la foto (JPG o PNG, hasta {image_mb} MB) o el PDF "
+        "(hasta {pdf_mb} MB) de su comprobante. "
+        "Envíame eso; si luego me falta el XML, te lo pediré."
+    ),
     "BR-E08": (
         "No pude leer este comprobante. Envíame una foto más cerca y con buena luz, "
         "o escribe los datos así:\n"
@@ -336,7 +342,7 @@ KIND_DESC: dict[str, str] = {
     "PORTAL_BROKEN": "portal con fallas",
     "TEMPLATE_INVALID": "plantilla inválida",
     "PARSER_MISS": "no puedo leer los comprobantes de un emisor",
-    "UNROUTED_BUYER": "RUC comprador sin flujo",
+    "UNROUTED_BUYER": "comprador sin flujo",
 }
 
 #: Spec 06 §3 subject format of each gap kind, keyed by kind.
@@ -345,8 +351,13 @@ KIND_SUBJECT: dict[str, str] = {
     "PORTAL_BROKEN": "{portal_key}",
     "TEMPLATE_INVALID": "{flow}/{sink}",
     "PARSER_MISS": "RUC {ruc_emisor}",
-    "UNROUTED_BUYER": "RUC {num_doc_adq}",
+    "UNROUTED_BUYER": "{doc_label} {num_doc_adq}",
 }
+
+#: UNROUTED_BUYER's ``{doc_label}`` by the buyer's ``tipo_doc_adq`` (D232); any other type is a RUC.
+BUYER_DOC_LABEL: dict[str, str] = {"1": "DNI"}
+#: ``{doc_label}`` for a buyer whose type is not in :data:`BUYER_DOC_LABEL` (D232).
+DEFAULT_BUYER_DOC_LABEL = "RUC"
 
 #: ``{outcome_desc}`` in BR-S06's probe answers, by ``ProbeOutcome`` value (D193).
 PROBE_OUTCOME_DESC: dict[str, str] = {

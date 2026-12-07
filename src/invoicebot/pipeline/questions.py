@@ -34,6 +34,8 @@ from invoicebot.rules.messages_es import (
     BUTTON_VOID,
     BUTTON_WRITE_PORTAL,
     BUTTON_YES,
+    BUYER_DOC_LABEL,
+    DEFAULT_BUYER_DOC_LABEL,
     MESSAGES,
     buyer_desc,
 )
@@ -61,6 +63,8 @@ TEACH_PORTAL_ACTION = "teach_portal"
 WAIT_MAIL_ACTION = "wait_mail"
 #: BR-F13: the question asking the sender for the documents no fetcher could get.
 RULE_DOCS_NEEDED = "BR-F13"
+#: /reprocesar's reply, kept on the invoice: a later fetch round sends BR-F13 again (D232).
+RULE_REPROCESS = "REPROCESS_STARTED"
 #: The rule ids of the questions only routing asks.
 RULE_BUYER = "BR-R04"
 RULE_BRAND = "BR-R09"
@@ -122,7 +126,10 @@ def buyer_question(invoice_id: int, reading: Reading, flow: Flow, menu: int) -> 
     [Sí] and [Cambiar] carry menu number ``menu``, so a press on an older ask is told apart
     and never confirms a buyer number this question did not show (D220, D226).
     """
-    text = MESSAGES[RULE_BUYER].format(num_doc_adq=reading.value("num_doc_adq") or "", flow=flow)
+    doc_label = BUYER_DOC_LABEL.get(reading.value("tipo_doc_adq") or "", DEFAULT_BUYER_DOC_LABEL)
+    text = MESSAGES[RULE_BUYER].format(
+        doc_label=doc_label, num_doc_adq=reading.value("num_doc_adq") or "", flow=flow
+    )
     buttons = [
         Button(id=button_id(invoice_id, YES_ACTION, 0, menu), title=BUTTON_YES),
         Button(id=button_id(invoice_id, CHANGE_ACTION, 0, menu), title=BUTTON_CHANGE),

@@ -141,6 +141,10 @@ class TaskContext(Protocol):
 
     owner: str
 
+    @property
+    def timezone(self) -> str:
+        """The owner's time zone, for the dates a task reads."""
+
     def transaction(self) -> AbstractAsyncContextManager[AsyncConnection[Any]]:
         """Open a connection in a transaction that commits when the ``with`` body ends without error."""
 
@@ -153,11 +157,22 @@ class TaskContext(Protocol):
         profile_id: str,
         text_id: str,
         *,
-        buttons: tuple[Button, ...] = (),
         record: str | None = None,
+        buttons: tuple[Button, ...] = (),
         **values: object,
     ) -> None:
-        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel.
+
+        ``buttons`` travel with the message (R-G20).
+        """
+
+    async def open_focus(
+        self, conn: AsyncConnection[Any], profile_id: str, step: str, state: dict[str, Any]
+    ) -> bool:
+        """Put ``profile_id`` in this module's focus at ``step`` unless a live one is open; say if it did.
+
+        Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
+        """
 
 
 @dataclass(frozen=True)

@@ -1,0 +1,79 @@
+"""The monthly statements reminder: what is missing, said as a BA text and a daily task (R-G32, D5)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import time
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button
+from invoicebot.kernel.registry import ModuleTask, TaskContext
+from invoicebot.kernel.storage import Folders
+from invoicebot.modules.bank import coverage, ids
+from invoicebot.modules.bank.names import account_label, capped, month_name, month_runs
+from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.texts_es import FOLDER, LATER, SEND
+
+REMINDER_AT = time(9, 0)
+
+_ALL_FILED = "BA-004"
+_LAST_MONTH_MISSING = "BA-001"
+_OLDER_MISSING = "BA-003"
+
+
+@dataclass(frozen=True)
+class Status:
+    """The text to send for the current coverage: its id, the values it takes and its heading record."""
+
+    text_id: str
+    values: dict[str, object]
+    record: str
+
+
+def status_message(
+    missing: dict[str, list[tuple[int, int]]], last: tuple[int, int], settings: BankSettings
+) -> Status:
+    """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3)."""
+    month = month_name(last[1])
+    if not missing:
+        return Status(_ALL_FILED, {"month": month}, ids.RECORD)
+    accounts = [account for account in settings.active_accounts if account.code in missing]
+    older = {account.code: [m for m in missing[account.code] if m < last] for account in accounts}
+    if any(older.values()):
+        lines = [
+            f"{account_label(account)}: {month_runs(older[account.code], last[0])}"
+            for account in accounts
+            if older[account.code]
+        ]
+        count = sum(len(months) for months in older.values())
+        values: dict[str, object] = {"n": count, "month": month, "lines": "\n".join(capped(lines))}
+        return Status(_OLDER_MISSING, values, ids.RECORD)
+    lines = [account_label(account) for account in accounts]
+    values = {"n": len(lines), "lines": "\n".join(capped(lines))}
+    return Status(_LAST_MONTH_MISSING, values, f"{ids.RECORD} · {month}")
+
+
+def reminder_task(settings: BankSettings, folders: Folders) -> ModuleTask:
+    """The daily task that reminds the owner of missing statements from ``reminder_day`` on (D5)."""
+
+    async def run(ctx: TaskContext) -> None:
+        now = ctx.now()
+        local = now.astimezone(ZoneInfo(ctx.timezone))
+        if local.day < settings.reminder_day:
+            return
+        last = coverage.last_closed(now, ctx.timezone)
+        async with ctx.transaction() as conn:
+            gaps = await coverage.missing(conn, folders, settings, last)
+        if not gaps:
+            return
+        status = status_message(gaps, last, settings)
+        later = Button(id=ids.LATER, title=LATER)
+        folder = Button(id=ids.FOLDER, title=FOLDER)
+        async with ctx.transaction() as conn:
+            opened = await ctx.open_focus(conn, ctx.owner, ids.WAITING, {})
+            buttons = (later, folder) if opened else (Button(id=ids.SEND, title=SEND), later, folder)
+            await ctx.notify(
+                conn, ctx.owner, status.text_id, record=status.record, buttons=buttons, **status.values
+            )
+
+    return ModuleTask(ids.TASK, REMINDER_AT, run)

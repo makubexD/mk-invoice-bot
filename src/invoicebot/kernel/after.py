@@ -9,10 +9,9 @@ from __future__ import annotations
 import asyncio
 import logging
 from collections.abc import Awaitable, Callable, Mapping, Sequence
-from datetime import datetime
 
 from invoicebot.kernel.context import KernelServices
-from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.daily import DailySettings, KernelTaskContext
 from invoicebot.kernel.registry import Module, TaskContext
 from invoicebot.store.db import Pool
 
@@ -29,21 +28,22 @@ class AfterCommit:
         pool: Pool,
         services: KernelServices,
         texts: Mapping[str, str],
-        owner: str,
-        clock: Callable[[], datetime],
+        settings: DailySettings,
     ) -> None:
         self._pool = pool
         self._services = services
         self._texts = texts
-        self._owner = owner
-        self._clock = clock
+        self._settings = settings
         self._running: set[asyncio.Task[None]] = set()
 
     def start(self, module: Module, jobs: Sequence[AfterJob]) -> None:
         """Run ``jobs`` one after the other in a new task; a job's failure never stops the next."""
         if not jobs:
             return
-        context = KernelTaskContext(self._pool, module, self._services, self._texts, self._owner, self._clock)
+        s = self._settings
+        context = KernelTaskContext(
+            self._pool, module, self._services, self._texts, s.owner, s.clock, s.focus_timeout
+        )
         task = asyncio.create_task(self._run(module, context, tuple(jobs)))
         self._running.add(task)
         task.add_done_callback(self._running.discard)

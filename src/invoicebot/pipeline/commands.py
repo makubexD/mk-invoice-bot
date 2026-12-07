@@ -25,6 +25,7 @@ from invoicebot.pipeline.actions import cancel_invoice
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.payments import pagado
+from invoicebot.pipeline.questions import RULE_REPROCESS
 from invoicebot.pipeline.resume import retry_delivery, retry_documents, retry_reading
 from invoicebot.pipeline.status import status_text
 from invoicebot.pipeline.teach import TeachContext, TeachSetup, teach
@@ -378,7 +379,8 @@ async def _reprocesar(
         await _reply(conn, msg, None, REPROCESS_TOO_SOON.format(id=invoice_id))
         return
     if await _requeue(conn, invoice_id, head.state):
-        await _reply(conn, msg, None, REPROCESS_STARTED.format(id=invoice_id))
+        text = REPROCESS_STARTED.format(id=invoice_id)
+        await _reply(conn, msg, RULE_REPROCESS, text, invoice_id=invoice_id)
         return
     text = REPROCESS_NOT_ALLOWED.format(id=invoice_id, state_desc=state_desc(head.state))
     await _reply(conn, msg, None, text)
@@ -642,9 +644,11 @@ async def _reply(
     text: str,
     *,
     buttons: Sequence[Button] = (),
+    invoice_id: int | None = None,
 ) -> None:
-    """Queue ``text`` for the command's sender in the caller's transaction."""
-    await queue_message(conn, Addressee(msg.channel, msg.profile_id), text, rule_id=rule_id, buttons=buttons)
+    """Queue ``text`` for the command's sender in the caller's transaction, on ``invoice_id`` if given."""
+    to = Addressee(msg.channel, msg.profile_id)
+    await queue_message(conn, to, text, invoice_id=invoice_id, rule_id=rule_id, buttons=buttons)
 
 
 async def _revisar(
