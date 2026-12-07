@@ -103,3 +103,50 @@ def test_script_skips_the_section_of_an_off_catalog(tmp_path: Path) -> None:
     off = tmp_path / "erp.yaml"
     off.write_text("enabled: [admin]\nmodules:\n  catalog:\n    doubt_threshold: 0.95\n")
     assert check_erp_config.main([str(off)]) == 0
+
+
+def _example_with_the_bank() -> str:
+    """The example file with its ``bank`` block uncommented and the module enabled."""
+    text = (EXAMPLE_DIR / "erp.example.yaml").read_text(encoding="utf-8")
+    head, block = text.split("  # bank:\n")
+    head = head.replace("  # - bank\n", "  - bank\n").replace("modules: {}\n", "modules:\n")
+    return f"{head}  bank:\n{block.replace('  # ', '  ')}"
+
+
+@pytest.mark.parametrize(
+    ("old", "new", "message"),
+    [
+        ("", "", "ok"),
+        ('last4: "1234"', 'last4: "12a4"', "modules.bank:"),
+    ],
+    ids=["as-written", "bad-last4"],
+)
+def test_script_checks_the_example_bank_section(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], old: str, new: str, message: str
+) -> None:
+    """R-G30: the example's bank block is valid, and a bad account is named on one line."""
+    path = tmp_path / "erp.yaml"
+    path.write_text(_example_with_the_bank().replace(old, new), encoding="utf-8")
+
+    assert check_erp_config.main([str(path)]) == (0 if message == "ok" else 1)
+    [line] = capsys.readouterr().out.splitlines()
+    assert line.startswith(message)
+
+
+def test_script_rejects_an_enabled_bank_without_its_section(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-G30: ``bank`` enabled with nothing to read exits 1."""
+    bad = tmp_path / "erp.yaml"
+    bad.write_text("enabled: [bank]\n")
+
+    assert check_erp_config.main([str(bad)]) == 1
+    assert capsys.readouterr().out.strip() == "modules.bank: modules.bank is missing"
+
+
+def test_script_skips_the_section_of_an_off_bank(tmp_path: Path) -> None:
+    """R-G30: a bank that is not enabled is not checked."""
+    off = tmp_path / "erp.yaml"
+    off.write_text("enabled: [admin]\nmodules:\n  bank:\n    reminder_day: 99\n")
+
+    assert check_erp_config.main([str(off)]) == 0
