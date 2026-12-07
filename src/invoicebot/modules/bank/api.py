@@ -11,9 +11,10 @@ from collections.abc import Mapping
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.modules.bank import store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
+from invoicebot.modules.bank.names import month_name
 from invoicebot.modules.bank.settings import BankSettings
 
-__all__ = ["BankLine", "BookTotals", "month_lines"]
+__all__ = ["BankLine", "BookTotals", "month_lines", "month_name"]
 
 
 async def month_lines(

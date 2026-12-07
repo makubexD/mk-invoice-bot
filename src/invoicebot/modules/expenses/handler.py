@@ -10,6 +10,7 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.modules.expenses import (
     after,
     invoices,
+    month_message,
     queries,
     reading,
     rights,
@@ -93,6 +94,14 @@ async def _row(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
         return
     env = seams.env(ctx.timezone)
     ctx.after_commit(after.pick_row(env, book_row, sheet_row, person=ctx.person))
+
+
+@screen("check")
+async def _check_items(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Ver los {n}" of the month's check, for whoever holds the area; it needs no focus (R-G19)."""
+    found = _PAGE_ARG.fullmatch(arg)
+    if found is not None and rights.allowed(ctx.areas, "create", person=ctx.person):
+        await month_message.show(ctx, int(found[1]), int(found[2]))
 
 
 # --- GA-020's answers; none needs a focus (R-G20) ---

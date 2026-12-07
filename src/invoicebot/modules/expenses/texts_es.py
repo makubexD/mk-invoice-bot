@@ -46,6 +46,7 @@ EXPENSES = Catalog(
         "GA-034": "¿Cuál gasto?",
         "GA-035": "No hay gastos pendientes.",
         "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
+        "GA-037": "{lines}",
     },
 )
 
@@ -72,6 +73,7 @@ TITLES = {
     "sheet_row": "Fila {n}",
     "see_pending": "Ver pendientes",
     "none_of_these": "Ninguno",
+    "see_all": "Ver los {n}",
 }
 
 #: The parts the texts above are filled with, and the headings (R-K10).
@@ -91,6 +93,11 @@ PIECES = {
     "shared_number": "{nn}: dos nombres ({names})",
     "pending_with_pdf": "{folder}: dice PENDIENTE y tiene PDF",
     "overpaid": "{number}: pagado más que la factura",
+    # The lines of "Ver los {n}" and its heading.
+    "closing": "cierre de {month}",
+    "item_unpaid": "sin pago: {name}",
+    "item_no_folder": "pago sin carpeta: {concept}",
+    "item_invoice": "factura pendiente: {number} · {vendor}",
     "field_amount": "el monto",
     "field_date": "la fecha",
     "field_payee": "a quién se pagó",

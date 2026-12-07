@@ -149,6 +149,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-034 | ¿Cuál gasto? |
 | GA-035 | No hay gastos pendientes. |
 | GA-036 | No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos. |
+| GA-037 | {lines} |
 | GA-026 | Libro de bancos nuevo, en paralelo con el antiguo.\nÚltimo cierre comparado: {last} |
 | GA-030 | Libro antiguo y libro nuevo: {state} |
 | GA-031 | Desde ahora el libro nuevo es el que vale: dejo de escribir en el antiguo y lo renombro "(archivo)". La copia de los contadores sale del libro nuevo, en el mismo enlace. ¿Cambio? |
