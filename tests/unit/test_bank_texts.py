@@ -7,6 +7,7 @@ from pathlib import Path
 
 import pytest
 
+from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import merge, spec_rows
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
@@ -16,12 +17,6 @@ from invoicebot.modules.catalog.texts_es import CATALOG
 
 SPEC = Path(__file__).resolve().parents[2] / "specs/erp/mvp4a/spec.md"
 BUTTON_TITLE_LIMIT = 20
-BANK_LINES = (
-    texts_es.BANK_LINE_SAME,
-    texts_es.BANK_LINE_DIFFERS,
-    texts_es.BANK_LINE_MISSING,
-    texts_es.BANK_LINE_UNREADABLE,
-)
 
 
 def _placeholders(text: str) -> set[str]:
@@ -29,10 +24,10 @@ def _placeholders(text: str) -> set[str]:
 
 
 def test_every_spec_row_equals_its_catalog_entry() -> None:
-    """R-K5: BA-001 to BA-012 are worded exactly as in spec §4, and the catalog has no other id."""
+    """R-K5: every BA id is worded exactly as in spec §4, and the catalog has no other id."""
     spec = spec_rows(SPEC, "BA-")
 
-    assert set(spec) == {f"BA-{n:03d}" for n in range(1, 13)}
+    assert set(spec) == {f"BA-{n:03d}" for n in (*range(1, 13), *range(101, 104), *range(501, 512))}
     assert dict(BANK.entries) == spec
 
 
@@ -46,37 +41,18 @@ def test_every_text_formats_with_its_placeholders(text_id: str) -> None:
 
 def test_every_title_fits_a_channel_button() -> None:
     """R-K16: each title is at most 20 characters."""
-    titles = (texts_es.STATEMENTS, texts_es.SEND, texts_es.LATER, texts_es.FOLDER)
+    titles = (
+        texts_es.STATEMENTS,
+        *(BANK.entries[text_id] for text_id, kind in BANK.kinds.items() if kind == LABEL),
+    )
 
     assert [title for title in titles if len(title) > BUTTON_TITLE_LIMIT] == []
 
 
-def test_bank_lines_format_over_their_pieces() -> None:
-    """R-G34, D12: the bank lines fill from title, amounts and diffs; both diffs join with ``y``."""
-    both = texts_es.DIFF_JOINER.join(
-        (texts_es.DIFF_IN.format(amount="S/ 10.00"), texts_es.DIFF_OUT.format(amount="S/ 12.50"))
-    )
-
-    assert both == "entradas S/ 10.00 y salidas S/ 12.50"
-    assert texts_es.BANK_LINE_SAME.format(
-        title="Banco A · PEN", amount_in="S/ 1,200.00", amount_out="S/ 800.00"
-    ) == ("\nBanco A · PEN: entradas S/ 1,200.00 y salidas S/ 800.00, igual que el estado de cuenta.")
-    assert texts_es.BANK_LINE_DIFFERS.format(title="Banco A · PEN", diffs="salidas S/ 12.50") == (
-        "\n✗ Banco A · PEN: el libro difiere del estado de cuenta en salidas S/ 12.50."
-    )
-    assert texts_es.BANK_LINE_MISSING.format(title="Banco A · PEN") == (
-        "\n✗ Banco A · PEN: falta el estado de cuenta."
-    )
-    assert texts_es.BANK_LINE_UNREADABLE.format(title="Banco A · PEN") == (
-        "\n✗ Banco A · PEN: no pude leer los totales."
-    )
-    assert all(line.startswith("\n") for line in BANK_LINES)
-
-
 def test_actions_are_the_two_spec_values() -> None:
     """R-K5: the ``{action}`` values are the spec's."""
-    assert texts_es.ACTION_UNLOCKED == "Quité la clave y lo guardé como"
-    assert texts_es.ACTION_PLAIN == "Lo guardé como"
+    assert BANK.entries[texts_es.ACTION_UNLOCKED] == "Quité la clave y lo guardé como"
+    assert BANK.entries[texts_es.ACTION_PLAIN] == "Lo guardé como"
 
 
 def test_merge_with_the_other_catalogs_raises_nothing() -> None:

@@ -24,8 +24,11 @@ from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import FACTORIES, _expense
 from invoicebot.channels.base import Channel, OutboundMessage
 from invoicebot.kernel.store import revoke
+from invoicebot.kernel.texts import merge
+from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.bank.texts_es import BANK, BANK_LINE_MISSING
 from invoicebot.modules.expenses import month_check, month_message
 from invoicebot.modules.expenses.texts_es import EXPENSES
 
@@ -161,7 +164,16 @@ async def test_see_all_gives_a_person_without_the_area_nothing(db_pool: Pool, tm
     assert [message for message in replies if message.rule_id == "GA-037"] == []
 
 
-_GA_023 = EXPENSES.entries["GA-023"]
+_TEXTS = merge([KERNEL, BANK, EXPENSES])
+_GA_023 = _TEXTS["GA-023"]
+
+
+def _long_bank_lines(count: int) -> tuple[bank_api.BankLine, ...]:
+    """Bank lines of about 100 characters, to fill the message."""
+    return tuple(
+        bank_api.BankLine(str(n), False, BANK_LINE_MISSING, {"title": f"Banco {n}: {'x' * 62}"})
+        for n in range(count)
+    )
 
 
 def _findings(**changed: Any) -> month_check.Findings:
@@ -188,7 +200,7 @@ async def test_the_counts_take_their_plural() -> None:
             missing_invoices=(("G-1", "Grifo Sur"), ("G-2", "Grifo Sur")),
         ),
         "cierre de noviembre",
-        EXPENSES.entries,
+        _TEXTS,
     )
 
     assert values["ok"] == "1 gasto con su fila"
@@ -197,10 +209,10 @@ async def test_the_counts_take_their_plural() -> None:
 
 async def test_a_long_message_gives_up_other_lines() -> None:
     """R-G19, R-K16: at most 1024 characters, ending the other lines in "y {n} más"; every item stays."""
-    bank = tuple(bank_api.BankLine(str(n), False, f"\n✗ Banco {n}: {'x' * 90}") for n in range(6))
+    bank = _long_bank_lines(6)
     found = _findings(pending_with_pdf=tuple(f"{n}_{'Proveedor ' * 8}" for n in range(12)), bank=bank)
 
-    values = month_message.text_values(found, "cierre de noviembre", EXPENSES.entries)
+    values = month_message.text_values(found, "cierre de noviembre", _TEXTS)
     text = "Gastos · cierre de noviembre\nCarpeta y libro de bancos:\n✓ " + "".join(
         values[name] for name in ("ok", "count_lines", "other_lines", "bank_lines")
     )
@@ -209,18 +221,28 @@ async def test_a_long_message_gives_up_other_lines() -> None:
     hidden = 12 - values["other_lines"].count("\n✗ ")
     assert hidden > 3
     assert values["other_lines"].endswith(f"\ny {hidden} más")
-    assert len(month_message.item_lines(found, EXPENSES.entries)) == 18
+    assert len(month_message.item_lines(found, _TEXTS)) == 18
 
 
 async def test_a_longer_changed_text_takes_the_room_from_the_other_lines() -> None:
     """R-A3, R-A8: the room is measured on the GA-023 in use, so the message still fits."""
-    bank = tuple(bank_api.BankLine(str(n), False, f"\n✗ Banco {n}: {'x' * 90}") for n in range(5))
+    bank = _long_bank_lines(5)
     found = _findings(pending_with_pdf=tuple(f"{n}_{'Proveedor ' * 8}" for n in range(12)), bank=bank)
     longer = "Revisa esto: " + "x" * 200 + _GA_023
 
-    changed = {**EXPENSES.entries, "GA-023": longer}
+    changed = {**_TEXTS, "GA-023": longer}
     values = month_message.text_values(found, "cierre de noviembre", changed)
 
-    usual = month_message.text_values(found, "cierre de noviembre", EXPENSES.entries)
+    usual = month_message.text_values(found, "cierre de noviembre", _TEXTS)
     assert len("Gastos · cierre de noviembre\n" + longer.format(**values)) <= 1024
     assert len(values["other_lines"]) < len(usual["other_lines"])
+
+
+def test_a_changed_bank_line_shows_in_the_month_message() -> None:
+    """R-A3, R-G34: Gastos renders the bank's line with the effective text."""
+    line = bank_api.BankLine("BA-PEN", False, BANK_LINE_MISSING, {"title": "Banco A · PEN"})
+    changed = {**_TEXTS, BANK_LINE_MISSING: "✗ {title}: sin estado."}
+
+    values = month_message.text_values(_findings(bank=(line,)), "cierre de noviembre", changed)
+
+    assert values["bank_lines"] == "\n✗ Banco A · PEN: sin estado."

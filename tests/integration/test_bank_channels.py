@@ -33,6 +33,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.text_store import StoredText, save_text
 from invoicebot.kernel.texts import merge
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -239,3 +240,18 @@ async def test_pdf_without_a_bank_focus_goes_to_capture(owner: _Owner) -> None:
 
     assert replies.texts_with("BA-002") == []
     assert await owner.invoices() == before + 1
+
+
+async def test_the_folder_button_and_currency_say_the_stored_words(owner: _Owner) -> None:
+    """R-A3: the stored button label and currency word are what the bank module sends."""
+    async with owner.pool.connection() as conn:
+        for text_id, body in (("BA-103", "Abrir carpeta"), ("BA-511", "verdes")):
+            await save_text(conn, StoredText(text_id, body, OWNER, NOW))
+    try:
+        replies = await owner.press(ids.SEND)
+    finally:
+        async with owner.pool.connection() as conn:
+            await conn.execute("DELETE FROM k_texts")
+
+    assert [b.title for b in replies[0].buttons] == ["Abrir carpeta"]
+    assert "· verdes" in replies[0].text
