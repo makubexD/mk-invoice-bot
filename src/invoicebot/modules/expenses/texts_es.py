@@ -26,6 +26,7 @@ EXPENSES = Catalog(
             "{number} queda anulado: conserva su número y su carpeta, y no pediré más documentos. ¿Anulo?"
         ),
         "GA-017": 'No encontré gastos con "{text}".',
+        "GA-018": "Faltan documentos en {n} gastos:\n{lines}",
         "GA-021": (
             "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
             "No escribí nada. Si la borraste a mano, no hace falta hacer más."
@@ -63,11 +64,14 @@ TITLES = {
     "other_document": "Otro documento",
     "more": "Más",
     "sheet_row": "Fila {n}",
+    "see_pending": "Ver pendientes",
 }
 
 #: The parts the texts above are filled with, and the headings (R-K10).
 PIECES = {
     **TITLES,
+    "missing_line": "{number} · {vendor} · falta {documents}",
+    "and_more": "y {n} más",
     "field_amount": "el monto",
     "field_date": "la fecha",
     "field_payee": "a quién se pagó",

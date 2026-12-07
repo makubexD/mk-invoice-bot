@@ -380,30 +380,8 @@ async def test_a_cover_shows_only_what_its_area_grants(
         assert [b.title for b in card[0].buttons] == titles
 
 
-async def test_a_row_question_outside_the_window_fails_and_changes_nothing(
-    db_pool: Pool, tmp_path: Path
-) -> None:
-    """R-G28: GA-022 has no template, so a closed window fails the send; the expense stays as written."""
-    expense = await _expense(db_pool, paid=True)
-    run = _run(db_pool, tmp_path, "whatsapp")
-    await run.press(f"gas_card_{expense.id}")
-    await run.press(f"gas_pay_{expense.id}")
-    await run.file("proof.jpg", "image/jpeg", PROOF)  # puts both payments' rows on the sheet
-    grid = run.sheet.grid[("s", "2026")]
-    values, after_last = grid.pop(min(grid)), max(grid) + 1
-    for number in (after_last, after_last + 1):  # moved, and now there twice
-        grid[number] = list(values)
-
-    await run.press(f"gas_noinv_{expense.id}")
-
-    async with db_pool.connection() as conn:
-        cur = await conn.execute(
-            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'GA-022' ORDER BY id DESC"
-        )
-        found = await cur.fetchone()
-        before = await expenses.get(conn, expense.id)
-    assert found is not None
-    question = OutboundMessage.model_validate(found[0])
+async def send_outside_window(pool: Pool, data_dir: Path, message: OutboundMessage) -> None:
+    """Send ``message`` on WhatsApp after the 24 h window closed: it fails for good, with no template."""
 
     def closed(request: httpx.Request) -> httpx.Response:
         assert json.loads(request.content)["type"] != "template"
@@ -429,23 +407,51 @@ async def test_a_row_question_outside_the_window_fails_and_changes_nothing(
         client = WhatsAppClient(http, phone_number_id="123456789", graph_api_version="v23.0", token=BEARER)
         transport = make_transport(
             client,
-            db_pool,
-            numbers={question.recipient: "51900000000"},
-            data_dir=tmp_path,
+            pool,
+            numbers={message.recipient: "51900000000"},
+            data_dir=data_dir,
             channel=channel,
             on_token_rejected=no_alert,
         )
         row = OutboxRow(
             id=1,
             channel="whatsapp",
-            to=question.recipient,
-            payload=question.model_dump(mode="json"),
+            to=message.recipient,
+            payload=message.model_dump(mode="json"),
             template=None,
             attempts=0,
             state="pending",
         )
-        with pytest.raises(PermanentSendError, match="GA-022"):
+        with pytest.raises(PermanentSendError, match=message.rule_id):
             await transport(row)
+
+
+async def test_a_row_question_outside_the_window_fails_and_changes_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-G28: GA-022 has no template, so a closed window fails the send; the expense stays as written."""
+    expense = await _expense(db_pool, paid=True)
+    run = _run(db_pool, tmp_path, "whatsapp")
+    await run.press(f"gas_card_{expense.id}")
+    await run.press(f"gas_pay_{expense.id}")
+    await run.file("proof.jpg", "image/jpeg", PROOF)  # puts both payments' rows on the sheet
+    grid = run.sheet.grid[("s", "2026")]
+    values, after_last = grid.pop(min(grid)), max(grid) + 1
+    for number in (after_last, after_last + 1):  # moved, and now there twice
+        grid[number] = list(values)
+
+    await run.press(f"gas_noinv_{expense.id}")
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE payload_json->>'rule_id' = 'GA-022' ORDER BY id DESC"
+        )
+        found = await cur.fetchone()
+        before = await expenses.get(conn, expense.id)
+    assert found is not None
+    question = OutboundMessage.model_validate(found[0])
+
+    await send_outside_window(db_pool, tmp_path, question)
 
     async with db_pool.connection() as conn:
         assert await expenses.get(conn, expense.id) == before

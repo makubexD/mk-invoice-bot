@@ -14,11 +14,13 @@ from invoicebot.kernel.registry import (
     Focus,
     MenuEntry,
     Module,
+    ModuleTask,
     PeriodicTask,
     TaskContext,
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import (
+    daily,
     handler,
     rights,
     screens,
@@ -42,6 +44,10 @@ def _record(focus: Focus) -> str | None:
 
 async def _sync(seams: screens.Seams, task: TaskContext) -> None:
     await sync.run(seams.env(task.timezone), task)
+
+
+async def _daily(seams: screens.Seams, task: TaskContext) -> None:
+    await daily.run(seams.env(task.timezone), task)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
@@ -84,5 +90,6 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
             _record,
             screens_attach.ATTACH_STEP,
         ),
+        daily=(ModuleTask("daily", settings.daily_at, partial(_daily, seams)),),
         periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
     )
