@@ -49,7 +49,7 @@ The bot asks for this with BR-D01: a revoked or expired token parks the invoice 
    ```sh
    podman cp /tmp/gauth/tokens/. "$APP":/data/tokens/
    podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
-   podman restart "$APP"
+   podman restart -t 60 "$APP"
    rm -rf /tmp/gauth
    ```
 
@@ -187,7 +187,7 @@ The bot opens one issue per gap in the ops repo and sends a daily digest. `/gaps
    [details](../deploy/README.md#postgres-down-the-webhook-answers-503-r-915)).
 3. Check the database: `podman ps --filter label=com.docker.compose.project=invoicebot-live`, and
    `podman logs <postgres id>`.
-4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart "$APP"`.
+4. Start it again: `podman start <postgres id>`. If the app is unhealthy after that, run `podman restart -t 60 "$APP"`.
 5. Messages Meta retried in the meantime are stored once. Jobs that were running are picked up again after their
    lease expires.
 
@@ -501,7 +501,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
-   podman restart "$APP"
+   podman restart -t 60 "$APP"
    ```
 
    The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
@@ -733,7 +733,6 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
   4. Restart the app and publish the Menú (steps 1 and 2).
 
-- **Before it reads real mail**, settle E-D093 in the spec: an emailed invoice is not checked with SUNAT or by sender.
 - **First run, on copies.** Do this before the real book, with a separate test bot, database and `erp.yaml`: the
   database remembers every row it has seen, so it must not be moved from a copy to the real book.
   1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
@@ -746,13 +745,17 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   6. Only then delete the test database and set the real ids on the live bot.
 - **Retire the macro (R-G18).** Once the live accountants' copy matches the book, stop running the macro that copied
   it by hand and hide its button, so nobody overwrites the bot's copy with a stale one.
-- **Never change `book` to another tab or file** while the bot holds rows: it would report every one of them as gone.
-  Moving to another tab (a new year's, say) needs a code change first.
+- **New year's tab (E-D092).** Make the new tab, change `book.tab` and `accountants_copy.tab` in `erp.yaml`, check
+  the file and restart. Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
+  late invoice still rewrites its row there. Rows typed in the old tab after the switch are not read, and old rows
+  copied into the new tab count twice in the monthly check.
 - **While it runs:**
   - When Drive or the sheet is down, a pending folder, proof or row is retried every
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
-  - A supplier invoice is filed alone only when it is the one candidate, its total equals what was paid and no other expense of that supplier waits for an invoice; otherwise the bot asks. Capture deletes a PDF once delivered, so most finds come from the mailbox.
+  - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093).
+    Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
 - **Turn it off.** Remove `expenses` from `enabled`, check and restart. Folders, files, rows and the database stay;
   nothing more is written, so the accountants' copy goes stale: run the macro again meanwhile. To drop the full Drive
   access too, remove the app in the Google account's security page, then sign in again (§1) for what capture needs.
@@ -811,15 +814,12 @@ see "Turn it on" below.
 - **Also before turning it on:** move the intake out of the webhook request. Today the download, the unlock and the
   Drive calls run inside the message's transaction, and the wait for the shared heavy slot has no deadline. Several
   PDFs sent at once can use up the database pool and stall capture.
-- **Turn it on**, only after that and all three. Enabling `bank` before the second one turns **every** ERP module off.
-  1. Drive is wired for `bank`, with the full Drive scope (E-D049). Today `erp_seams.py` builds the Drive adapter only
-     when `expenses` is enabled, from its `account`.
-  2. The composition-root change, for the coordinator. `app.py` and `cli.py` pass `media` but no `pdf_unlocker`.
-     - `app.py`: `pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY)`, where
-       `bank_section` is `modules.bank` of `erp.yaml`.
-     - `cli.py` only builds the Menús. It passes `HelperUnlocker(passwords=(), slot=HEAVY)`, so it loads no
-       password. Left out, publishing the Menús drops every ERP command.
-  3. `bank` is added to `enabled`, and the app is restarted.
+- **Turn it on**, only after that and the open items above.
+  1. In `erp.yaml`, `modules.expenses.account` names the Google account whose Drive holds `EECC`, also when
+     `expenses` is off (E-D120). Without it, enabling `bank` turns **every** ERP module off.
+  2. Add `bank` to `enabled`, check the file, then sign in for that account (§1, `auth-google --account <name>`): it
+     asks for the full Drive (E-D049).
+  3. Restart the app and publish the Menú.
 - **First run.** Months older than the last closed one are listed together (BA-003). The owner's first real statement
   is checked in a Claude session on the server, never by the `mk-exec` worker; a header it does not read becomes a
   fixes plan.
