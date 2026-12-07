@@ -24,6 +24,7 @@ from invoicebot.kernel.store import Cover, add_cover
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
 from invoicebot.kernel.wiring import erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.messages import TEXT_STEPS
 from invoicebot.queue.outbox import OutboxRow, OutboxSender
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_texts")]
@@ -219,6 +220,31 @@ async def test_the_longest_changed_text_can_still_be_shown(db_pool: Pool, tmp_pa
 
     assert len(preview.text) <= 4096
     assert len(card.text) <= 1024
+
+
+async def _step(pool: Pool) -> str:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT step FROM k_focus")
+        [row] = await cur.fetchall()
+        return str(row[0])
+
+
+async def test_only_the_screens_that_ask_for_typing_take_command_words(chat: Chat, db_pool: Pool) -> None:
+    """R-A23: the search and the new text are free-text steps; a card and "Listo" are not."""
+    await chat.mensajes()
+    at_home = await _step(db_pool)
+    _, card = await chat.send("AD-039")
+    at_card = await _step(db_pool)
+    await chat.press(card, "Cambiar")
+    at_edit = await _step(db_pool)
+    [preview] = await chat.send("Otra frase.")
+    await chat.press(preview, "Guardar")
+    at_done = await _step(db_pool)
+    [searched] = await chat.send("enlace")
+
+    assert {at_home, at_edit} <= TEXT_STEPS
+    assert not {at_card, at_done} & TEXT_STEPS
+    assert searched.rule_id == "AD-040"
 
 
 async def test_a_button_for_a_text_that_no_longer_exists_shows_the_home(chat: Chat) -> None:

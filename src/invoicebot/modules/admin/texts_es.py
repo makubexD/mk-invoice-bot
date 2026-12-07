@@ -105,6 +105,12 @@ ADMIN_CATALOG = Catalog(
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),
         "number": ("su número de WhatsApp", "51987654321"),
+        "AD-046.area": ("el área de los mensajes", "Gastos"),
+        "AD-047.area": ("el área del mensaje", "Gastos"),
+        "AD-052.text": ("el texto original", "Listo: {name} ya está en el bot."),
+        "AD-062.text": ("lo que dice el botón", "Cambiar"),
+        "AD-502.date": ("la fecha del cambio", "20/12"),
+        "AD-502.name": ("quien lo cambió", "Ana"),
     },
 )
 

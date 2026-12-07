@@ -211,14 +211,14 @@ class AdminHandler:
 
     async def _typed(self, ctx: ModuleContext, text: str) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""
-        step = None if ctx.focus is None or text.startswith("/") else ctx.focus.step
+        step = None if ctx.focus is None or text.lstrip().startswith("/") else ctx.focus.step
         if step == INVITE_NAME_STEP:
             await _take_name(ctx, text)
         elif step == INVITE_NUMBER_STEP:
             await _take_number(ctx, text, menu=self._menu)
         elif step == DATE_STEP:
             await _take_date(ctx, text, menu=self._menu)
-        elif step in messages.TEXT_STEPS:
+        elif step in messages.STEPS:
             await messages.typed(ctx, text)
         else:
             await self._menu(ctx)

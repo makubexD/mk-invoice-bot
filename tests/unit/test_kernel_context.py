@@ -214,3 +214,10 @@ def test_fit_cuts_only_what_cannot_be_sent(length: int, buttons: tuple[Button, .
 
     assert len(fitted) == sent
     assert fitted == body if length == sent else fitted.endswith("…")
+
+
+def test_fit_counts_an_emoji_as_two_and_never_halves_it() -> None:
+    """R-A8: Telegram counts UTF-16 units, so 600 emoji are over what a message with buttons carries."""
+    fitted = fit("📄" * 600, _BUTTONS)
+
+    assert fitted == "📄" * 511 + "…"

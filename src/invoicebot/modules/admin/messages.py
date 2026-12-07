@@ -30,8 +30,12 @@ SEARCH_STEP = "msg_search"
 _EDIT_STEP = "msg_edit"
 _CONFIRM_STEP = "msg_confirm"
 _RESTORE_STEP = "msg_restore"
+#: A screen that asks for nothing: typed text still searches, but a command word is the command.
+_VIEW_STEP = "msg_view"
 #: The steps where typed text is the answer, even "gastos" (R-A23).
-TEXT_STEPS = frozenset({SEARCH_STEP, _EDIT_STEP, _CONFIRM_STEP, _RESTORE_STEP})
+TEXT_STEPS = frozenset({SEARCH_STEP, _EDIT_STEP, _CONFIRM_STEP})
+#: Every Mensajes step.
+STEPS = TEXT_STEPS | {_RESTORE_STEP, _VIEW_STEP}
 
 _PAGE_ROWS = 8
 _TITLE_MAX_CHARS = 20
@@ -89,7 +93,7 @@ async def typed(ctx: ModuleContext, text: str) -> None:
 
 async def _show_areas(ctx: ModuleContext) -> None:
     """List the catalogs of the enabled modules by area name (AD-045)."""
-    await ctx.set_focus(SEARCH_STEP, {})
+    await ctx.set_focus(_VIEW_STEP, {})
     rows = [Button(id=f"{_AREA}{c.prefix}", title=c.title) for c in ctx.texts.catalogs]
     await ctx.reply("AD-045", buttons=(*rows, _back(ctx)))
 
@@ -116,7 +120,8 @@ async def _show_list(ctx: ModuleContext, state: dict[str, object]) -> None:
     page = int(str(state.get("page", 0)))
     if page * _PAGE_ROWS >= len(found):
         page = 0
-    await ctx.set_focus(SEARCH_STEP, {**state, "page": page})
+    step = SEARCH_STEP if state["list"] == "search" else _VIEW_STEP
+    await ctx.set_focus(step, {**state, "page": page})
     rows = [_row(ctx, found_id) for found_id in found[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS]]
     if len(found) > (page + 1) * _PAGE_ROWS:
         rows.append(_button(ctx, _MORE, "AD-109"))
@@ -137,7 +142,7 @@ def _preview(ctx: ModuleContext, text_id: str, template: str) -> str:
 
 async def _show_card(ctx: ModuleContext, text_id: str) -> None:
     """Send the text as it looks (AD-041), then its card (AD-047)."""
-    await ctx.set_focus(SEARCH_STEP, {})
+    await ctx.set_focus(_VIEW_STEP, {})
     template = ctx.texts[text_id]
     await ctx.reply("AD-041", preview=_preview(ctx, text_id, template))
     catalog = next(c for c in ctx.texts.catalogs if text_id in c.entries)
@@ -280,7 +285,6 @@ async def _restore(ctx: ModuleContext, text_id: str) -> None:
         return
     default = ctx.texts.default(text_id)
     if (problem := _check(ctx, text_id, default)) is not None:
-        await ctx.set_focus(SEARCH_STEP, {})
         await ctx.reply(_PLAIN_REFUSALS[problem.kind], buttons=(_back(ctx),), text=default)
         return
     await _store(ctx, text_id, default, "text_restored")
@@ -297,7 +301,7 @@ async def _store(ctx: ModuleContext, text_id: str, new: str, action: str) -> Non
         await save_text(ctx.conn, row)
     await ctx.audit(action, text_id, {"before": before, "after": new})
     ctx.text_changed(text_id, row)
-    await ctx.set_focus(SEARCH_STEP, {})
+    await ctx.set_focus(_VIEW_STEP, {})
 
 
 _PLAIN_REFUSALS = {

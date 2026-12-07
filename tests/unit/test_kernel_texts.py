@@ -111,6 +111,16 @@ def test_a_stored_row_that_no_longer_fits_is_not_used(
     assert [record.__dict__["text_ids"] for record in caplog.records] == [[row[0]]]
 
 
+def test_a_default_that_comes_back_drops_the_stored_label_saying_the_same() -> None:
+    """R-A6, R-A7: dropping a clashing label brings its default back, which another may now hold."""
+    labels = Catalog(
+        "X-", {"X-1": "Uno", "X-2": "Dos", "X-3": "Tres"}, kinds=dict.fromkeys(("X-1", "X-2", "X-3"), LABEL)
+    )
+    texts = LiveTexts([labels])
+    texts.load([_row("X-1", "Tres"), _row("X-2", "uno")])
+    assert dict(texts) == labels.entries
+
+
 def test_put_then_drop_returns_to_the_default() -> None:
     """R-A4: "Original" removes the stored text."""
     texts = LiveTexts([_GREETINGS])

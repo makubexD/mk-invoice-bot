@@ -38,7 +38,11 @@ _BODY_MAX = 4096
 def fit(body: str, buttons: tuple[Button, ...] = ()) -> str:
     """Cut ``body`` to what can be sent, ending in "…": no changed text may stop a message (R-A8)."""
     limit = _BODY_MAX_WITH_BUTTONS if buttons else _BODY_MAX
-    return body if len(body) <= limit else f"{body[: limit - 1]}…"
+    # Telegram counts UTF-16 units, so an emoji is two; "ignore" drops one cut in half.
+    units = body.encode("utf-16-le")
+    if len(units) <= 2 * limit:
+        return body
+    return f"{units[: 2 * (limit - 1)].decode('utf-16-le', 'ignore')}…"
 
 
 @dataclass(frozen=True)

@@ -45,8 +45,6 @@ WEBHOOK_HEADER = "X-Telegram-Bot-Api-Secret-Token"
 ANSWER_TIMEOUT_SECONDS = 5.0
 #: Telegram's description of an edit that would leave the keyboard as it is (D228).
 NOT_MODIFIED = "message is not modified"
-#: The answer to a used or expired invite code (E-D011).
-
 #: Redeems one invite start in its own transaction (E-D011); set only with ERP on.
 type InviteHandler = Callable[[InviteStart], Awaitable[Redeemed | Refused | None]]
 

@@ -110,11 +110,13 @@ class LiveTexts(Mapping[str, str]):
             else:
                 unused.append(row.text_id)
         # Judged once every row is in: a deploy may have given another label the same words.
-        clashing = [text_id for text_id in self._changes if self._clashes(text_id)]
-        for text_id in clashing:
-            del self._changes[text_id]
-        if unused or clashing:
-            logger.warning("stored_texts_unused", extra={"text_ids": sorted(unused + clashing)})
+        # And again after each drop, whose restored default may be what another stored label says.
+        while clashing := [text_id for text_id in self._changes if self._clashes(text_id)]:
+            for text_id in clashing:
+                del self._changes[text_id]
+            unused += clashing
+        if unused:
+            logger.warning("stored_texts_unused", extra={"text_ids": sorted(unused)})
 
     def put(self, row: StoredText) -> None:
         """Use ``row``, which the caller has already checked."""
