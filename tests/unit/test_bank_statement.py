@@ -102,7 +102,15 @@ def test_match_month_statement_with_two_months_is_not_one_month() -> None:
     result = match(_text(lines), ACCOUNTS)
     assert isinstance(result, NotOneMonth)
     assert result.account == BB_USD
-    assert "OCTUBRE" in result.period_text
+    assert result.period_text == "octubre y noviembre 2026"
+
+
+def test_match_month_period_text_holds_no_other_words_of_the_line() -> None:
+    """R-G33: BA-007 names the months and the year read, never other text of the statement."""
+    lines = month_lines_of("5678", "USD", "XYZ OCTUBRE - NOVIEMBRE", 2026)
+    result = match(_text(lines), ACCOUNTS)
+    assert isinstance(result, NotOneMonth)
+    assert "xyz" not in result.period_text.lower()
 
 
 @pytest.mark.parametrize(

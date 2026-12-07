@@ -10,10 +10,13 @@ import os
 import sys
 from collections.abc import Mapping
 from dataclasses import dataclass, field
-from typing import Any
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from invoicebot.helper import run_helper
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable, UnlockedPdf
+from invoicebot.pdfunlock import MAX_TEXT_CHARS
 from invoicebot.secrets import SecretMissing, SecretStore
 
 logger = logging.getLogger(__name__)
@@ -21,8 +24,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_S = 30
 DEFAULT_MAX_BYTES = 20_000_000
 DEFAULT_MAX_PAGES = 50
-#: Room in the helper's answer for the text of every page, around the base64 copy.
-TEXT_ALLOWANCE_BYTES = 1024 * 1024
+#: Room in the helper's answer around the base64 copy: the longest text, where a character outside the BMP
+#: escapes to 12 bytes of JSON, plus the keys and the line breaks between pages.
+TEXT_ALLOWANCE_BYTES = 12 * MAX_TEXT_CHARS + 4096
 #: The helper's answer carries base64, which is 4 characters for every 3 bytes.
 BASE64_RATIO = (4, 3)
 SECRET_ADAPTER = "bank"  # noqa: S105  # nosec B105  # an adapter name, not a secret
@@ -68,22 +72,31 @@ class HelperUnlocker:
         return _read_answer(stdout, data)
 
 
+class _Answer(BaseModel):
+    """The helper's answer line; strict, since the process behind it read an untrusted PDF (R-9.1)."""
+
+    model_config = ConfigDict(frozen=True, strict=True)
+
+    state: Literal["plain", "unlocked", "locked", "unreadable"]
+    text: str | None = None
+    pdf: str | None = None
+
+
 def _read_answer(stdout: bytes, original: bytes) -> UnlockedPdf:
+    # ``from None``: a validation message echoes the answer, which holds the statement's text.
     try:
-        answer: Any = json.loads(stdout)
-        state = answer["state"]
-        if state == "plain":
-            data = base64.b64decode(answer["pdf"]) if "pdf" in answer else original
-            return UnlockedPdf(text=answer["text"], data=data, was_locked=False)
-        if state == "unlocked":
-            return UnlockedPdf(text=answer["text"], data=base64.b64decode(answer["pdf"]), was_locked=True)
-    except (ValueError, KeyError, TypeError) as err:
-        raise RuntimeError("unlock helper printed an unreadable answer") from err
-    if state == "locked":
+        answer = _Answer.model_validate_json(stdout)
+        copy = None if answer.pdf is None else base64.b64decode(answer.pdf, validate=True)
+    except ValueError:
+        raise RuntimeError("unlock helper printed an unreadable answer") from None
+    if answer.state == "locked":
         raise PdfLocked
-    if state == "unreadable":
+    if answer.state == "unreadable":
         raise PdfUnreadable
-    raise RuntimeError("unlock helper printed an unknown state")
+    was_locked = answer.state == "unlocked"
+    if answer.text is None or (was_locked and copy is None):
+        raise RuntimeError("unlock helper left a part of its answer out")
+    return UnlockedPdf(text=answer.text, data=original if copy is None else copy, was_locked=was_locked)
 
 
 def build_unlocker(

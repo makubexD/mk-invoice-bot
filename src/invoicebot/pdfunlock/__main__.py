@@ -12,7 +12,7 @@ exactly one JSON line is printed:
   ``FPDF_REMOVE_SECURITY``, which opens with no password.
 * ``{"state": "locked"}``: no password opened it.
 * ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, too much text, or input
-  above the caps.
+  or the copy without security above ``max_bytes``.
 
 ``text`` is every page's text joined by newlines. Nothing else is printed: no password, no sign of which one
 worked, no input. The process caps its address space, CPU time, file writes and core dumps before it decodes
@@ -33,6 +33,8 @@ from typing import Any
 import pypdfium2.raw as pdfium_raw
 from pypdfium2 import PdfDocument, PdfiumError
 
+from invoicebot.pdfunlock import MAX_TEXT_CHARS
+
 #: Exit code for a bad invocation.
 EXIT_FAILURE = 1
 ARGUMENT_COUNT = 2
@@ -46,8 +48,6 @@ MAX_FILE_BYTES = 0
 MAX_CORE_BYTES = 0
 #: ``prctl`` option; a core limit of 0 does not stop a piped handler such as apport, this does (R-9.2).
 PR_SET_DUMPABLE = 4
-#: Characters of text one PDF may give: the caller scans it outside these limits (R-9.1).
-MAX_TEXT_CHARS = 1_000_000
 #: Room on stdin for the JSON around the base64 PDF: the passwords and the keys.
 JSON_ALLOWANCE_BYTES = 64 * 1024
 #: Base64 turns every 3 bytes into 4 characters.
@@ -126,7 +126,7 @@ def _saved_without_security(document: PdfDocument) -> bytes:
     return buffer.getvalue()
 
 
-def _unlock(pdf: bytes, passwords: list[str], max_pages: int) -> dict[str, str]:
+def _unlock(pdf: bytes, passwords: list[str], max_pages: int, max_bytes: int) -> dict[str, str]:
     opened = _open(pdf, passwords)
     if isinstance(opened, str):
         return {"state": opened}
@@ -137,7 +137,10 @@ def _unlock(pdf: bytes, passwords: list[str], max_pages: int) -> dict[str, str]:
             return {"state": UNREADABLE}
         answer = {"state": UNLOCKED if needed_password else PLAIN, "text": text}
         if pdfium_raw.FPDF_GetSecurityHandlerRevision(document.raw) != NO_SECURITY_HANDLER:
-            answer["pdf"] = base64.b64encode(_saved_without_security(document)).decode("ascii")
+            copy = _saved_without_security(document)
+            if len(copy) > max_bytes:
+                return {"state": UNREADABLE}
+            answer["pdf"] = base64.b64encode(copy).decode("ascii")
         return answer
     except PdfiumError:
         return {"state": UNREADABLE}
@@ -167,7 +170,7 @@ def main(argv: list[str] | None = None) -> int:
     if request is None:
         _emit({"state": UNREADABLE})
         return 0
-    _emit(_unlock(request[0], request[1], max_pages))
+    _emit(_unlock(request[0], request[1], max_pages, max_bytes))
     return 0
 
 

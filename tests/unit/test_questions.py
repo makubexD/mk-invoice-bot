@@ -91,14 +91,14 @@ def test_buyer_question_names_the_document_type(tipo: str, label: str) -> None:
     reading = Reading(
         fields={
             "tipo_doc_adq": Field(value=tipo, source="ocr", confidence=0.9, flag="inferred"),
-            "num_doc_adq": Field(value="40382716", source="ocr", confidence=0.9, flag="inferred"),
+            "num_doc_adq": Field(value="40000001", source="ocr", confidence=0.9, flag="inferred"),
         },
         document_url=None,
     )
 
     text, _ = buyer_question(7, reading, _flow("Trabajo", ["01"]), 3)
 
-    assert f"leer bien el {label} del cliente (40382716?)" in text
+    assert f"leer bien el {label} del cliente (40000001?)" in text
 
 
 def test_buyer_question_buttons_carry_the_menu_number() -> None:

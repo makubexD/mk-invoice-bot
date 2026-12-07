@@ -15,6 +15,7 @@ import pypdfium2 as pdfium
 import pytest
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
+from invoicebot.pdfunlock.__main__ import _unlock
 from invoicebot.pdfunlock.unlock import DEFAULT_MAX_BYTES, DEFAULT_MAX_PAGES, HelperUnlocker
 
 PASSWORD = "right"  # noqa: S105 - synthetic test password
@@ -193,6 +194,13 @@ def test_encrypted_pdf_near_max_bytes_comes_back_as_a_copy() -> None:
     result, _ = _run(pdf, [], max_bytes=DEFAULT_MAX_BYTES)
     assert result["state"] == "plain"
     assert len(base64.b64decode(result["pdf"])) > DEFAULT_MAX_BYTES * 9 // 10
+
+
+def test_copy_larger_than_the_size_cap_is_unreadable() -> None:
+    """R-9.1: the copy without security can outgrow the input; above the cap none comes back."""
+    pdf = _month_pdf(PASSWORD)
+    copy = base64.b64decode(_unlock(pdf, [PASSWORD], MAX_PAGES, MAX_BYTES)["pdf"])
+    assert _unlock(pdf, [PASSWORD], MAX_PAGES, len(copy) - 1) == {"state": "unreadable"}
 
 
 def test_pdf_with_too_much_text_is_unreadable() -> None:

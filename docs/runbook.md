@@ -762,8 +762,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
 ### Estados de cuenta (R-G29–R-G35)
 
-Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. **It cannot be turned on yet**:
-see "Turn it on" below.
+Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. It is off until you follow
+"Turn it on" below.
 
 - **What it does.** The screen says which months are missing. Every day at 09:00 (the owner's time zone), from
   `reminder_day` on, the owner is reminded while something is missing. While the bot waits for statements, send each
@@ -788,7 +788,7 @@ see "Turn it on" below.
   | `first_month`     | `"YYYY-MM"`, the first month that must have a statement                                             |
   | `legacy_pattern`  | A regular expression for the older file names, with the groups `year` and `month`                   |
   | `sheet_code`      | The account's code in the book                                                                      |
-  | `password_secret` | The name of the secret that opens its PDFs, or `null`; it cannot start with `sol_`                  |
+  | `password_secret` | The name of the secret that opens its PDFs, or `null`; it starts with `bank_`                       |
   | `active`          | `false` stops asking for the account; two active ones cannot share `last4` or sheet in one currency |
 
   Write each `legacy_pattern` from a listing of the existing `EECC` folders, or `null` when there are no older files.
@@ -799,22 +799,30 @@ see "Turn it on" below.
 - **Passwords.** Add each `password_secret` name and its value to the secrets file with `scripts/secrets_edit.py`
   (the command is in §5); the app reads them under the scope `bank`. A missing one is logged by name at startup
   (`bank password secret missing`), and that account's locked PDFs answer BA-005.
-- **Settle with the owner before turning it on** (open from the bank-fixes review):
-  - Every configured password is tried on every PDF sent to this step, so a sender can test a guess.
-  - With `HELPER_SANDBOX` off the unlock helper has no sandbox. In the image, `/tmp` and the home folder stay
-    writable under it.
-  - The copy without security can be larger than the client's output cap, as can accented text once JSON-escaped.
-    For an xref-stream PDF the copy keeps an inert `/Encrypt` entry.
-  - The client does not check the types of the helper's answer.
-  - A PDF with no password is accepted for an account that has one, so anyone with `admin` can file a hand-made
-    statement.
-  - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included.
-  - When the month's file is already in Drive, the totals recorded are those of the PDF just sent, not of that file.
-  - `password_secret` may name any secret except a `sol_` one, so a config mistake tries another secret as a password.
-  - Nothing limits how many PDFs wait to be read. Many sent at once keep the OCR slot busy, and a shutdown cancels
-    the ones not yet answered after 45 s (E-D121).
-  - Taking `admin` from a person does not stop the statements they already sent from being filed.
-- **Turn it on**, only after the open items above.
+- **Accepted limits** (E-D126). Each one needs `admin`, so give it only to a person who may know the statement
+  passwords and file statements.
+  - Every configured password is tried on every PDF sent to this step, so a person can learn, one message per guess,
+    whether a guess is one of them. No answer says which password worked. A script could try many, so what limits this
+    is who holds `admin`.
+  - The unlock helper's sandbox is the image's: live runs the image, which turns it on. Enabling `bank` without
+    `HELPER_SANDBOX` turns **every** ERP module off, and the log says why (E-D127). Under it `/tmp` and the app's home
+    stay writable: the helper cannot grow a file, but one taken over by a bad PDF could delete, empty or change
+    temporary files. It has no network and does not see the data, config or secrets folders.
+  - The copy without security of some PDFs keeps a leftover `/Encrypt` entry. Poppler (`pdfinfo`) reads such a copy as
+    not encrypted and the helper reopens it with no password.
+  - A PDF with no password is accepted for an account that has one, because that is the way out of BA-005. So a
+    hand-made statement can be filed; the audit records who filed it and whether it was locked.
+  - A statement is filed with whatever its PDF holds, scripts and attachments included: one that was never encrypted
+    exactly as sent, a locked one as a copy that only drops the security. The bot only reads its text. Cleaning it would
+    change the bank's document and could not be relied on to remove every script.
+  - When the month's file is already in Drive, only the row is added, with the totals of the PDF just sent, which had to
+    read as that account and month. Two copies of one statement differ byte for byte once their password is removed, so
+    the bot cannot compare them. If the monthly check disagrees with the book, open the file in Drive.
+  - Nothing limits how many PDFs wait, so a whole backlog can be sent at once. They are read one at a time, each fetched
+    only on its turn, so invoices being read take turns with them. A restart drops the ones not yet answered (E-D121):
+    send those again.
+  - Taking `admin` from a person stops what they send from then on, not what they already sent.
+- **Turn it on.**
   1. In `erp.yaml`, `modules.expenses.account` names the Google account whose Drive holds `EECC`, also when
      `expenses` is off (E-D120). Without it, enabling `bank` turns **every** ERP module off.
   2. Add `bank` to `enabled`, check the file, then sign in for that account (§1, `auth-google --account <name>`): it

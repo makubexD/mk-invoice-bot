@@ -75,8 +75,10 @@ def _deps(data_dir: Path) -> ModuleDeps:
     return ModuleDeps(_PORT, "20000000001", media=MediaSlot(), data_dir=data_dir)
 
 
-def _inputs(cfg: Config, config_dir: Path, http: httpx.AsyncClient) -> SeamInputs:
-    return SeamInputs(cfg, config_dir, http, cast(Any, lambda account: object()), ())
+def _inputs(
+    cfg: Config, config_dir: Path, http: httpx.AsyncClient, helper_prefix: tuple[str, ...] = ("sandbox",)
+) -> SeamInputs:
+    return SeamInputs(cfg, config_dir, http, cast(Any, lambda account: object()), helper_prefix)
 
 
 class _Unlockers:
@@ -193,3 +195,16 @@ def test_signing_in_for_bank_asks_for_the_full_drive(tmp_path: Path) -> None:
     _write_erp(tmp_path, "bank")
 
     assert cli._erp_google_scopes(tmp_path) == {"owner": [DRIVE_SCOPE]}
+
+
+async def test_bank_without_the_helper_sandbox_reads_no_password(
+    cfg: Config, tmp_path: Path, http: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-9.1, E-D127: the helper that gets the passwords never runs on a statement outside its sandbox."""
+    _write_erp(tmp_path, "bank")
+    unlockers = _Unlockers()
+
+    deps = with_bank(_deps(tmp_path), _inputs(cfg, tmp_path, http, ()), unlockers)
+
+    assert (deps.pdf_unlocker, unlockers.sections) == (None, [])
+    assert "bank needs the helper sandbox" in caplog.text
