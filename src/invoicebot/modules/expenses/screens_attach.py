@@ -106,17 +106,26 @@ def _without_file(state: State) -> State:
 
 async def _take(ctx: ModuleContext, seams: Seams, state: State) -> None:
     """File the kept file as its kind; one that cannot be that kind asks for another (GA-011)."""
-    file = await _read(seams, state)
+    async with seams.slots.hold():
+        file = await _read(seams, state)
+        fields = {} if file is None or state["kind"] != "invoice" else await _fields(seams, state, file)
     if file is None:
         await _ask_file(ctx, _without_file(state))
     elif state["kind"] != "invoice":
         await _file_other(ctx, seams, state, file)
-    elif _EXTENSION_OF[file.mime] == "xml":
-        await _ask_file(ctx, {**_without_file(state), **await _xml_fields(seams, file)})
-    elif _EXTENSION_OF[file.mime] != "pdf":
-        await _ask_file(ctx, _without_file(state))
+    elif _EXTENSION_OF[file.mime] == "pdf":
+        await _invoice(ctx, seams, {**state, **fields})
     else:
-        await _invoice(ctx, seams, await _with_document(seams, state, file))
+        await _ask_file(ctx, {**_without_file(state), **fields})
+
+
+async def _fields(seams: Seams, state: State, file: MediaFile) -> State:
+    """Return what an invoice file says of its document; nothing for a type that is no invoice."""
+    if _EXTENSION_OF[file.mime] == "xml":
+        return await _xml_fields(seams, file)
+    if _EXTENSION_OF[file.mime] == "pdf":
+        return await _document_fields(seams, state, file)
+    return {}
 
 
 async def _xml_fields(seams: Seams, file: MediaFile) -> State:
@@ -134,14 +143,14 @@ async def _xml_fields(seams: Seams, file: MediaFile) -> State:
     return values
 
 
-async def _with_document(seams: Seams, state: State, file: MediaFile) -> State:
-    """Return the state with the invoice's number from the XML, the file's name or its text layer."""
+async def _document_fields(seams: Seams, state: State, file: MediaFile) -> State:
+    """Return the number from the file's name or its text layer; nothing when the XML already gave one."""
     if "doc" in state:
-        return state
+        return {}
     found = reading.doc_from_name(file.name)
     if found is None and seams.reader is not None:
         found = reading.doc_from_text((await seams.reader.read(file)).text)
-    return state if found is None else {**state, "doc_kind": found[0], "doc": found[1]}
+    return {} if found is None else {"doc_kind": found[0], "doc": found[1]}
 
 
 async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
@@ -174,7 +183,7 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, t
     await _invoice(ctx, seams, state)
 
 
-async def _currency(ctx: ModuleContext, expense_id: int) -> str:
+async def typed_currency(ctx: ModuleContext, expense_id: int) -> str:
     """Return the currency of a total that names none: the first payment's, else soles."""
     paid = await expenses.payments(ctx.conn, expense_id)
     return paid[0].currency if paid else _DEFAULT_CURRENCY
@@ -190,20 +199,23 @@ async def _save(
     invoice: tuple[str, str, Decimal | None, str | None] | None = None,
 ) -> None:
     """Save the file on Drive and record it; an unreachable Drive fails the message and records nothing."""
-    await api.file_document(
-        ctx.conn,
-        ctx.areas,
-        seams.env(ctx.timezone),
-        person=ctx.person,
-        expense_id=state["expense_id"],
-        kind=state["kind"],
-        label=label,
-        data=file.data,
-        ext=_EXTENSION_OF[file.mime],
-        mime=file.mime,
-        invoice=invoice,
-        now=ctx.now,
-    )
+    env = seams.env(ctx.timezone)
+    # The slot first, so at most two messages wait for the lock with a connection in hand.
+    async with seams.slots.hold(), env.lock:
+        await api.file_document(
+            ctx.conn,
+            ctx.areas,
+            env,
+            person=ctx.person,
+            expense_id=state["expense_id"],
+            kind=state["kind"],
+            label=label,
+            data=file.data,
+            ext=_EXTENSION_OF[file.mime],
+            mime=file.mime,
+            invoice=invoice,
+            now=ctx.now,
+        )
 
 
 async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> None:
@@ -221,11 +233,12 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
     expense = await allowed_expense(ctx, state["expense_id"], "change")
     if expense is None:
         return
-    file = await _read(seams, state)
+    async with seams.slots.hold():
+        file = await _read(seams, state)
     if file is None:
         await _ask_file(ctx, _without_file(state))
         return
-    currency = state.get("currency") or await _currency(ctx, expense.id)
+    currency = state.get("currency") or await typed_currency(ctx, expense.id)
     invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)
     await _save(ctx, seams, state, file, invoice=invoice)
     await _rewrite_after(ctx, seams, expense)
@@ -235,7 +248,7 @@ async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
 
 async def _rewrite_after(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
     env = seams.env(ctx.timezone)
-    ctx.after_commit(after.after_message(env, expense.id, [], person=ctx.person, rewrite=True))
+    ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=True))
 
 
 async def _confirm(ctx: ModuleContext, expense: Expense, text_id: str, **values: object) -> None:

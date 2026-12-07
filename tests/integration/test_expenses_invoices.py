@@ -1,0 +1,367 @@
+"""Finding and filing supplier invoices, against real Postgres and a fake mailbox and sheet (R-G20)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator, Awaitable, Callable
+from dataclasses import dataclass, field, replace
+from datetime import date, timedelta
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    DB_CHATTER,
+    OWNER,
+    clean_catalog_chat,
+)
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeReader, FakeSheet
+from integration.test_expenses_after import ACCOUNT, NOW, Pool, _World
+from integration.test_kernel_capture_lookup import _RUC, _invoice, clean  # noqa: F401  autouse
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.mail import MailMessage
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.expenses import api, changes, drive, expenses, invoices, sync
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, NewPayment
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_ARRIVED = date(2026, 11, 14)
+_OTHER_RUC = "20999999992"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+@dataclass
+class _Mail:
+    """A ``MailSearch`` over the messages put in it; ``during`` runs while a search is in progress."""
+
+    messages: list[MailMessage] = field(default_factory=list)
+    texts: dict[bytes, FileText] = field(default_factory=dict)
+    during: Callable[[], Awaitable[None]] | None = None
+    down: bool = False
+
+    async def find(self, term: str, since: date) -> list[MailMessage]:
+        assert term == _RUC
+        if self.down:
+            raise StorageUnavailable("mailbox down")
+        if self.during is not None:
+            await self.during()
+        return [m for m in self.messages if m.received >= since]
+
+    def deliver(
+        self,
+        doc: str = "F001-5",
+        total: str | None = "1200.00",
+        currency: str = "PEN",
+        issuer: str = _RUC,
+        *,
+        pdf: bool = True,
+    ) -> None:
+        """Put one message with a PDF and, when ``total`` is given, its XML."""
+        files = []
+        if pdf:
+            data = f"%PDF-{doc}".encode()
+            files.append(MediaFile(data=data, mime="application/pdf", name=f"{issuer}-{doc}.pdf"))
+        if total is not None:
+            data = f"xml {doc}".encode()
+            files.append(MediaFile(data=data, mime="text/xml", name=f"{doc}.xml"))
+            self.texts[data] = FileText(
+                "", doc=doc, total=Decimal(total), currency=currency, issuer=issuer, kind="factura"
+            )
+        self.messages.append(MailMessage(_ARRIVED, tuple(files)))
+
+
+@dataclass
+class _Search:
+    world: _World
+    env: ExpensesEnv
+    mail: _Mail
+    run_in: Callable[[], Awaitable[list[OutboundMessage]]]
+    party_id: int
+
+    async def expense(self, *, amount: str | None = "1200.00", creator: str = OWNER) -> Expense:
+        """Open an expense of the vendor, paid unless ``amount`` is None, with its book row written."""
+        payment = None if amount is None else NewPayment(Decimal(amount), "PEN", _ARRIVED, ACCOUNT, "jpg")
+        async with self.world.pool.connection() as conn:
+            expense, staged = await api.create_expense(
+                conn,
+                {"admin"},
+                self.env,
+                person=creator,
+                opened_at=NOW,
+                party_id=self.party_id,
+                short_name="Grifo Sur",
+                category_id=await category_id(conn, "Combustible"),
+                payment=payment,
+                proof=None if payment is None else b"proof",
+                now=NOW,
+            )
+        if staged is not None:
+            await drive.stage(self.env.data_dir, staged)
+        chat = self.world.chat()
+        await self.world.run(chat, lambda task: sync.run(self.env, task))
+        return expense
+
+    async def get(self, expense: Expense) -> Expense:
+        async with self.world.pool.connection() as conn:
+            found = await expenses.get(conn, expense.id)
+        assert found is not None
+        return found
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def search(db_pool: Pool, tmp_path: Path) -> _Search:
+    world = _World(db_pool, tmp_path, FakeFolders("root"), FakeSheet())
+    chat = world.chat()
+    mail = _Mail()
+    env = replace(await world.env(chat), mail=mail, reader=FakeReader(mail.texts))
+
+    async def run() -> list[OutboundMessage]:
+        return await world.run(chat, lambda task: invoices.run(env, task))
+
+    async with db_pool.connection() as conn:
+        party_id = await add_party(conn, "Grifo Sur", ruc=_RUC)
+    return _Search(world, env, mail, run, party_id)
+
+
+def _rules(sent: list[OutboundMessage]) -> list[str | None]:
+    return [message.rule_id for message in sent]
+
+
+async def test_one_equal_candidate_is_filed_and_the_row_rewritten(search: _Search) -> None:
+    """R-G20, R-G16: saved at the expense folder's level, the book row cleared, GA-019 once to the owner."""
+    expense = await search.expense()
+    search.mail.deliver()
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-019"]
+    assert "F001-5 de Grifo Sur por S/ 1,200.00" in sent[0].text
+    assert (await search.get(expense)).invoice_doc == "F001-5"
+    [(state, concept)] = await search.world.book_states()
+    assert (state, concept.endswith("-- F001-5")) == ("present", True)
+    assert "-- F001-5" in str(search.world.sheet.writes[-1])
+
+
+async def test_the_creator_and_the_owner_are_both_told(search: _Search) -> None:
+    """R-G20: GA-019 to the expense's creator and the admin."""
+    person = await search.world.chat(DB_CHATTER).ready()
+    await search.expense(creator=person)
+    search.mail.deliver()
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-019", "GA-019"]
+    assert len({message.recipient for message in sent}) == 2
+
+
+@pytest.mark.parametrize(
+    "deliveries",
+    [
+        [{"total": "1199.99"}],
+        [{"total": None}],
+        [{"currency": "USD"}],
+        [{}, {"doc": "F001-6"}],
+    ],
+    ids=["other-total", "no-total", "other-currency", "two-candidates"],
+)
+async def test_any_doubt_asks_and_files_nothing(
+    search: _Search, deliveries: list[dict[str, str | None]]
+) -> None:
+    """R-G20: GA-020 with the candidates and "Ninguno"."""
+    expense = await search.expense()
+    for delivery in deliveries:
+        search.mail.deliver(**delivery)  # type: ignore[arg-type]  # the cases name real arguments
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
+    assert [b.title for b in sent[0].buttons] == [*["F001-5", "F001-6"][: len(deliveries)], "Ninguno"]
+    assert sent[0].buttons[0].id.endswith(f"_{expense.id}_F001-5")
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+async def test_two_expenses_waiting_for_the_vendor_are_both_asked(search: _Search) -> None:
+    """R-G20: one invoice, two expenses it could be of."""
+    first, second = await search.expense(), await search.expense()
+    search.mail.deliver()
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020", "GA-020"]
+    assert [(await search.get(e)).invoice_state for e in (first, second)] == ["missing", "missing"]
+
+
+async def test_an_expense_with_no_payment_is_asked(search: _Search) -> None:
+    """R-G20: nothing to compare the total with."""
+    await search.expense(amount=None)
+    search.mail.deliver()
+
+    sent = await search.run_in()
+
+    assert _rules(sent) == ["GA-020"]
+    assert "(pagado ninguno)" in sent[0].text
+
+
+async def test_nine_candidates_show_eight_then_more_and_none(search: _Search) -> None:
+    """R-G20, R-K16: at most 10 rows."""
+    expense = await search.expense()
+    for number in range(1, 10):
+        search.mail.deliver(doc=f"F001-{number}")
+
+    [sent] = await search.run_in()
+
+    assert len(sent.buttons) == 10
+    assert [b.id for b in sent.buttons[-2:]] == [f"gas_invmore_{expense.id}_8", f"gas_invnone_{expense.id}"]
+
+
+async def test_a_number_already_filed_is_skipped(search: _Search) -> None:
+    """R-G20: the vendor's invoice on one expense is no candidate for another."""
+    search.mail.deliver()
+    await search.expense()
+    await search.run_in()
+    await search.expense()
+
+    assert await search.run_in() == []
+
+
+@pytest.mark.parametrize(
+    "delivery",
+    [{"pdf": False}, {"issuer": _OTHER_RUC}],
+    ids=["xml-without-pdf", "another-issuer"],
+)
+async def test_a_message_without_the_vendors_pdf_offers_nothing(
+    search: _Search, delivery: dict[str, str | bool]
+) -> None:
+    """R-G10, R-G20: no PDF, or another company's document."""
+    await search.expense()
+    search.mail.deliver(**delivery)  # type: ignore[arg-type]  # the cases name real arguments
+
+    assert await search.run_in() == []
+
+
+@pytest.mark.parametrize("action", ["files", "marks_none"])
+async def test_what_a_person_does_during_the_search_stands(search: _Search, action: str) -> None:
+    """R-G20: the expense is read again before filing."""
+    expense = await search.expense()
+    search.mail.deliver()
+
+    async def act() -> None:
+        async with search.world.pool.connection() as conn:
+            if action == "marks_none":
+                await changes.mark_no_invoice(conn, expense.id, actor=OWNER, now=NOW)
+                return
+            async with search.env.lock:
+                await api.file_document(
+                    conn,
+                    {"admin"},
+                    search.env,
+                    person=OWNER,
+                    expense_id=expense.id,
+                    kind="invoice",
+                    label=None,
+                    data=b"mine",
+                    ext="pdf",
+                    mime="application/pdf",
+                    invoice=("factura", "F009-1", Decimal("1200.00"), "PEN"),
+                    now=NOW,
+                )
+
+    search.mail.during = act
+
+    assert await search.run_in() == []
+    after = await search.get(expense)
+    assert after.invoice_doc == ("F009-1" if action == "files" else None)
+
+
+async def test_a_second_payment_during_the_search_turns_it_into_a_question(search: _Search) -> None:
+    """R-G20: the total is compared with the payments as they are when filing."""
+    expense = await search.expense()
+    search.mail.deliver()
+
+    async def pay() -> None:
+        async with search.world.pool.connection() as conn:
+            payment = NewPayment(Decimal("1.00"), "PEN", _ARRIVED + timedelta(days=1), ACCOUNT, "jpg")
+            await changes.add_payment(conn, expense.id, payment, actor=OWNER, now=NOW)
+
+    search.mail.during = pay
+
+    assert _rules(await search.run_in()) == ["GA-020"]
+    assert (await search.get(expense)).invoice_state == "missing"
+
+
+async def test_identical_rows_are_asked_of_every_holder(search: _Search) -> None:
+    """R-G16: the daily filing asks each profile holding ``gastos``."""
+    person = await search.world.chat(DB_CHATTER).ready()
+    await search.expense()
+    search.mail.deliver()
+    [grid] = [g for key, g in search.world.sheet.grid.items() if key[0] == "s"]
+    last = max(grid)
+    grid[last + 1] = list(grid[last])
+    grid[last + 2] = list(grid.pop(last))
+
+    sent = await search.run_in()
+
+    asked = [message.recipient for message in sent if message.rule_id == "GA-022"]
+    assert len(asked) == len(set(asked)) >= 2
+    assert person  # the second holder
+
+
+async def test_with_the_mailbox_down_captures_invoices_are_still_filed(
+    search: _Search, tmp_path: Path
+) -> None:
+    """R-G20: capture is searched first."""
+    pdf = tmp_path / "captured.pdf"
+    pdf.write_bytes(b"captured")
+    expense = await search.expense(amount="118.00")
+    async with search.world.pool.connection() as conn:
+        await _invoice(conn, "00000007", pdf, fecha=_ARRIVED)
+    search.mail.down = True
+
+    assert _rules(await search.run_in()) == ["GA-019"]
+    assert (await search.get(expense)).invoice_doc == "F001-7"
+
+
+async def test_the_same_candidates_are_not_asked_again_until_a_new_one(search: _Search) -> None:
+    """R-G20: an unanswered question is not repeated; a new number asks again."""
+    await search.expense()
+    search.mail.deliver(total=None)
+    assert _rules(await search.run_in()) == ["GA-020"]
+    assert await search.run_in() == []
+
+    search.mail.deliver(doc="F001-6", total=None)
+
+    assert _rules(await search.run_in()) == ["GA-020"]
+
+
+async def test_a_pick_with_the_mailbox_down_says_so(search: _Search) -> None:
+    """R-G20: a chosen invoice that cannot be fetched is not dropped silently (GA-038)."""
+    expense = await search.expense()
+    search.mail.down = True
+    job = invoices.pick(search.env, expense.id, "F001-5", person=OWNER)
+
+    sent = await search.world.run(search.world.chat(), job)
+
+    assert _rules(sent) == ["GA-038"]
+    assert (await search.get(expense)).invoice_doc is None
+
+
+async def test_a_mailed_file_that_is_no_pdf_is_not_offered(search: _Search) -> None:
+    """R-G10: only real PDF bytes can become the invoice."""
+    await search.expense()
+    name = f"{_RUC}-F001-5.pdf"
+    fake = MediaFile(data=b"<html>", mime="application/pdf", name=name)
+    search.mail.messages.append(MailMessage(_ARRIVED, (fake,)))
+
+    assert await search.run_in() == []

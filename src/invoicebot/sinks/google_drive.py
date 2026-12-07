@@ -41,7 +41,7 @@ _LOOKUP_FIELDS = "files(id,webViewLink)"
 _BOUNDARY_BYTES = 16
 
 
-def _escape_query(value: str) -> str:
+def escape_query(value: str) -> str:
     """Return ``value`` as a Drive query literal (R-6.1).
 
     The backslash is escaped first, then the single quote, so the quote's own
@@ -50,7 +50,7 @@ def _escape_query(value: str) -> str:
     return value.replace("\\", "\\\\").replace("'", "\\'")
 
 
-def _read_id(item: Mapping[str, object]) -> str:
+def read_id(item: Mapping[str, object]) -> str:
     """Return the item's id, refusing one Google should never have sent."""
     value = item.get("id")
     if not isinstance(value, str) or GOOGLE_ID_PATTERN.fullmatch(value) is None:
@@ -60,7 +60,7 @@ def _read_id(item: Mapping[str, object]) -> str:
 
 def _read_file(item: Mapping[str, object]) -> DriveFile:
     """Return the item as a :class:`DriveFile`, requiring both id and link."""
-    file_id = _read_id(item)
+    file_id = read_id(item)
     link = item.get("webViewLink")
     if not isinstance(link, str) or not link:
         raise GoogleError()
@@ -102,12 +102,12 @@ class GoogleDrive:
         created.
         """
         query = (
-            f"'{parent_id}' in parents and name = '{_escape_query(name)}' "
+            f"'{parent_id}' in parents and name = '{escape_query(name)}' "
             f"and mimeType = '{FOLDER_MIME}' and trashed = false"
         )
         found = await self._find(query)
         if found is not None:
-            return _read_id(found)
+            return read_id(found)
         response = await self._http.post(
             f"{DRIVE_URL}/files",
             params={"fields": "id"},
@@ -116,7 +116,7 @@ class GoogleDrive:
             timeout=self._timeout_s,
         )
         raise_google_error(response, self._account)
-        return _read_id(json_object(response))
+        return read_id(json_object(response))
 
     async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> DriveFile:
         """Upload ``data`` as ``name`` under ``folder_id`` (R-6.1, R-6.3).
@@ -124,7 +124,7 @@ class GoogleDrive:
         A file with that name is reused and nothing is uploaded; otherwise one
         ``multipart/related`` request carries the metadata and the bytes.
         """
-        query = f"'{folder_id}' in parents and name = '{_escape_query(name)}' and trashed = false"
+        query = f"'{folder_id}' in parents and name = '{escape_query(name)}' and trashed = false"
         found = await self._find(query)
         if found is not None:
             return _read_file(found)
@@ -169,5 +169,5 @@ class GoogleDrive:
         first = files[0]
         if not isinstance(first, dict):
             raise GoogleError()
-        _read_id(first)
+        read_id(first)
         return first

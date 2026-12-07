@@ -1,0 +1,80 @@
+"""Drive folders and files for the ERP modules, over flow A's Drive client (R-G2, R-G9, R-G10).
+
+Nothing here deletes, moves or renames.
+"""
+
+from __future__ import annotations
+
+import httpx
+
+from invoicebot.erp_google import TIMEOUT_S, storage_errors
+from invoicebot.kernel.storage import DriveItem
+from invoicebot.sinks.base import TokenSource
+from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, raise_google_error
+from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, escape_query, read_id
+
+#: Drive's largest page.
+_PAGE_SIZE = "1000"
+
+
+def _item(raw: object) -> DriveItem:
+    """Return one listed entry, refusing a shape or an id Google should never send."""
+    if not isinstance(raw, dict) or not isinstance(name := raw.get("name"), str):
+        raise GoogleError()
+    return DriveItem(read_id(raw), name, is_folder=raw.get("mimeType") == FOLDER_MIME)
+
+
+class GoogleFolders:
+    """One Google account's Drive as the ``Folders`` port."""
+
+    def __init__(self, http: httpx.AsyncClient, tokens: TokenSource, *, account: str) -> None:
+        self._http = http
+        self._tokens = tokens
+        self._account = account
+        self._drive = GoogleDrive(http, tokens, TIMEOUT_S, account=account)
+
+    async def child(self, parent_id: str, name: str) -> DriveItem | None:
+        """Return the non-trashed entry of ``parent_id`` called exactly ``name``, or None."""
+        found = await self._list(parent_id, f" and name = '{escape_query(name)}'")
+        return next((item for item in found if item.name == name), None)
+
+    async def children(self, parent_id: str) -> list[DriveItem]:
+        """Return every non-trashed entry of ``parent_id``."""
+        return await self._list(parent_id, "")
+
+    async def ensure_folder(self, parent_id: str, name: str) -> str:
+        """Return the id of the folder ``name`` in ``parent_id``, creating it when missing."""
+        async with storage_errors():
+            return await self._drive.ensure_folder(parent_id, name)
+
+    async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
+        """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""
+        async with storage_errors():
+            return (await self._drive.put_file(folder_id, name, data, mime)).id
+
+    async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:
+        params = {
+            "q": f"'{escape_query(parent_id)}' in parents and trashed = false{condition}",
+            "fields": "nextPageToken,files(id,name,mimeType)",
+            "pageSize": _PAGE_SIZE,
+            "spaces": "drive",
+        }
+        items: list[DriveItem] = []
+        async with storage_errors():
+            while True:
+                response = await self._http.get(
+                    f"{DRIVE_URL}/files",
+                    params=params,
+                    headers=auth_headers(await self._tokens.token()),
+                    timeout=TIMEOUT_S,
+                )
+                raise_google_error(response, self._account)
+                body = json_object(response)
+                files = body.get("files")
+                if not isinstance(files, list):
+                    raise GoogleError()
+                items.extend(_item(raw) for raw in files)
+                token = body.get("nextPageToken")
+                if not isinstance(token, str) or not token:
+                    return items
+                params["pageToken"] = token

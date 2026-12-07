@@ -18,6 +18,13 @@ class StorageUnavailable(Exception):
     """A Google call failed in a way a retry may fix."""
 
 
+class StorageRefused(StorageUnavailable):
+    """A failure no retry fixes, such as a 403 or a 404.
+
+    A subclass, so a caller that only answers a person treats both alike; a job that retries catches it first.
+    """
+
+
 @dataclass(frozen=True)
 class DriveItem:
     """One entry of a Drive folder."""
@@ -70,4 +77,12 @@ class SheetValues(Protocol):
         self, spreadsheet_id: str, tab: str, row: int, first_col: str, values: Sequence[Cell]
     ) -> None:
         """Write ``values`` raw from ``first_col``: a ``str`` stays text, a ``Decimal`` is a number."""
+        ...
+
+    async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Make ``rows``, from A1, all the tab holds: every other cell is left empty."""
+        ...
+
+    async def hide_row(self, spreadsheet_id: str, tab: str, row: int) -> None:
+        """Hide the row numbered ``row``; its values stay."""
         ...

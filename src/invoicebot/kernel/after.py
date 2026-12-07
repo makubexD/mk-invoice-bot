@@ -42,7 +42,7 @@ class AfterCommit:
             return
         s = self._settings
         context = KernelTaskContext(
-            self._pool, module, self._services, self._texts, s.owner, s.clock, s.focus_timeout
+            self._pool, module, self._services, self._texts, s.owner, s.clock, s.focus_timeout, s.admins
         )
         task = asyncio.create_task(self._run(module, context, tuple(jobs)))
         self._running.add(task)

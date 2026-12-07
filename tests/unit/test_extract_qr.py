@@ -174,7 +174,7 @@ def test_helper_opencv_error_reports_unreadable_and_exits_zero(
     def explode(_data: bytes, _max_px: int) -> np.ndarray:
         raise cv2.error("boom")
 
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
     monkeypatch.setattr(helper, "load_gray", explode)
     _feed_stdin(monkeypatch, b"not an image")
 
@@ -194,7 +194,7 @@ def test_helper_load_gray_memory_error_reports_unreadable_and_exits_zero(
     def explode(_data: bytes, _max_px: int) -> np.ndarray:
         raise MemoryError
 
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
     monkeypatch.setattr(helper, "load_gray", explode)
     _feed_stdin(monkeypatch, b"not an image")
 
@@ -212,7 +212,7 @@ def test_helper_read_text_memory_error_reports_unreadable_and_exits_zero(
     def explode(_image: np.ndarray, _ocr: object, **_overrides: object) -> None:
         raise MemoryError
 
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
     monkeypatch.setattr(helper, "load_gray", lambda _data, _max_px: _canvas(*CANVAS))
     monkeypatch.setattr(helper, "read_text", explode)
     _feed_stdin(monkeypatch, b"not an image")
@@ -232,7 +232,7 @@ def test_helper_read_text_memory_error_keeps_the_qr_reading(
         raise MemoryError
 
     canvas = _paste(_canvas(*CANVAS), _code(PAYLOAD), 100, 100)
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
     monkeypatch.setattr(helper, "load_gray", lambda _data, _max_px: canvas)
     monkeypatch.setattr(helper, "read_text", explode)
     _feed_stdin(monkeypatch, b"not an image")
@@ -253,7 +253,7 @@ def test_helper_reads_a_qr_photo_from_stdin(
     encoded, buffer = cv2.imencode(".png", canvas)
     assert encoded
     _feed_stdin(monkeypatch, buffer.tobytes())
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
 
     assert helper.main(_argv()) == 0
 
@@ -267,7 +267,7 @@ def test_helper_stdin_over_the_byte_cap_is_unreadable(
 ) -> None:
     """D158: an input of max_bytes + 1 bytes prints the unreadable payload and exits 0."""
     _feed_stdin(monkeypatch, b"x" * (SMALL_MAX_BYTES + 1))
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
 
     assert helper.main(_argv(max_bytes=SMALL_MAX_BYTES)) == 0
 

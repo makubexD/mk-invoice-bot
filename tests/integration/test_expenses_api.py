@@ -1,5 +1,6 @@
 """R-G24: the expenses api other modules call, with the rights of R-G23 and Drive failures (R-G8, R-G11)."""
 
+import asyncio
 from collections.abc import AsyncIterator
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -14,6 +15,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import SETTINGS as SECTION
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.modules.expenses import api, changes, drive, expenses
 from invoicebot.modules.expenses.records import ExpensesEnv, NewPayment
@@ -26,9 +28,7 @@ Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
-SETTINGS = ExpenseSettings.model_validate(
-    {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
-)
+SETTINGS = ExpenseSettings.model_validate(SECTION)
 GASTOS = {"gastos"}
 INVOICE = ("factura", "F001-123", Decimal("1200.00"), "PEN")
 
@@ -58,7 +58,7 @@ def folders() -> FakeFolders:
 
 @pytest.fixture
 def env(folders: FakeFolders, tmp_path: Path) -> ExpensesEnv:
-    return ExpensesEnv(folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"))
+    return ExpensesEnv(folders, FakeSheet(), SETTINGS, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock())
 
 
 def _payment(proof_ext: str | None = "jpg") -> NewPayment:
@@ -328,3 +328,18 @@ async def test_proofs_are_numbered_from_one_count(conn: Conn, env: ExpensesEnv) 
         "Pago_02.jpg",
         "Pago_03.jpg",
     ]
+
+
+async def test_file_document_twice_under_one_label_keeps_both_files(
+    conn: Conn, env: ExpensesEnv, folders: FakeFolders
+) -> None:
+    """R-G10: every channel photo is "foto", so a second one gets its own name."""
+    expense = await _create(conn, env)
+    saved = []
+    for data in (b"first", b"second"):
+        document = await api.file_document(
+            conn, GASTOS, env, person="ana", expense_id=expense.id, kind="other", label="foto",
+            data=data, ext="jpg", mime="image/jpeg", invoice=None, now=NOW,
+        )  # fmt: skip
+        saved.append(document.file_name)
+    assert len(set(saved)) == 2

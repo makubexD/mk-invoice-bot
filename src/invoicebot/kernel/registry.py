@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
@@ -177,6 +177,9 @@ class TaskContext(Protocol):
         Takes the person's intake lock first, so it never interleaves with a message (R-G32, R-K8).
         """
 
+    async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
+        """Return the profile ids that hold ``area`` now, each once (R-K11)."""
+
 
 @dataclass(frozen=True)
 class ModuleTask:
@@ -184,6 +187,15 @@ class ModuleTask:
 
     key: str
     at: time
+    run: Callable[[TaskContext], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class PeriodicTask:
+    """A module's task that runs again ``every`` interval while the app is up (E-D050)."""
+
+    key: str
+    every: timedelta
     run: Callable[[TaskContext], Awaitable[None]]
 
 
@@ -214,6 +226,7 @@ class Module:
     catalog: Catalog
     daily: tuple[ModuleTask, ...] = ()
     files: FileSteps | None = None
+    periodic: tuple[PeriodicTask, ...] = ()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

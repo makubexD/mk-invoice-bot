@@ -52,7 +52,7 @@ _HEADER_ROW = "1:1"
 _ROW_IN_RANGE = re.compile(r"(\d+)")
 
 
-def _a1(tab: str, cells: str) -> str:
+def a1_range(tab: str, cells: str) -> str:
     """Return the A1 range for ``cells`` on ``tab``, quoting the tab (R-6.2).
 
     A tab name is wrapped in single quotes and each of its own single quotes is
@@ -91,7 +91,7 @@ def _spreadsheet_id(body: Mapping[str, object]) -> str:
     return value
 
 
-def _sheet_id(body: Mapping[str, object], tab: str) -> int:
+def sheet_id_of(body: Mapping[str, object], tab: str) -> int:
     """Return the numeric id of ``tab``, or raise when it is missing (R-6.2)."""
     sheets = body.get("sheets")
     if not isinstance(sheets, list):
@@ -237,7 +237,7 @@ class GoogleSheets:
                 again.
         """
         response = await self._http.get(
-            self._values_url(spreadsheet_id, _a1(tab, f"A1:A{self._max_rows}")),
+            self._values_url(spreadsheet_id, a1_range(tab, f"A1:A{self._max_rows}")),
             headers=await self._headers(),
             timeout=self._timeout_s,
         )
@@ -262,7 +262,7 @@ class GoogleSheets:
         The row is sent as RAW with new rows inserted rather than overwritten.
         """
         response = await self._http.post(
-            f"{self._values_url(spreadsheet_id, _a1(tab, 'A1'))}:append",
+            f"{self._values_url(spreadsheet_id, a1_range(tab, 'A1'))}:append",
             params={"valueInputOption": RAW, "insertDataOption": INSERT_ROWS},
             json={"values": [self._escaped(row)]},
             headers=await self._headers(),
@@ -278,7 +278,7 @@ class GoogleSheets:
         of appending a second one.
         """
         response = await self._http.put(
-            self._values_url(spreadsheet_id, _a1(tab, f"A{row_number}")),
+            self._values_url(spreadsheet_id, a1_range(tab, f"A{row_number}")),
             params={"valueInputOption": RAW},
             json={"values": [self._escaped(row)]},
             headers=await self._headers(),
@@ -301,7 +301,7 @@ class GoogleSheets:
                 timeout=self._timeout_s,
             )
             raise_google_error(response, self._account)
-            sheet_id = _sheet_id(json_object(response), tab)
+            sheet_id = sheet_id_of(json_object(response), tab)
             self._sheet_ids[key] = sheet_id
         return ROW_LINK_TEMPLATE.format(
             spreadsheet_id=spreadsheet_id,
@@ -331,7 +331,7 @@ class GoogleSheets:
 
     async def _read_first_row(self, spreadsheet_id: str, tab: str) -> list[str]:
         """Return the text cells of ``tab``'s first row, empty when it has none (D145)."""
-        body = await self._get(self._values_url(spreadsheet_id, _a1(tab, _HEADER_ROW)))
+        body = await self._get(self._values_url(spreadsheet_id, a1_range(tab, _HEADER_ROW)))
         return _text_row(body)
 
     async def _add_tab(self, spreadsheet_id: str, tab: str) -> None:

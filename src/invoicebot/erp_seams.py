@@ -1,0 +1,117 @@
+"""Build what the ERP modules reach outside with, for the app and the Menú listing (R-G2, R-K17).
+
+Nothing here signs in or calls out: an account without a token fails later, inside the module, and a
+setup that cannot be built leaves the deps as they were, so the module refuses itself and capture runs.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from pathlib import Path
+
+import httpx
+import yaml
+
+from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.config.models import Config
+from invoicebot.erp_google.drive import GoogleFolders
+from invoicebot.erp_google.mail import GmailSearch
+from invoicebot.erp_google.sheets import GoogleSheetRows
+from invoicebot.fetchers.gmail import GmailMailbox
+from invoicebot.filetext import HelperReader
+from invoicebot.kernel.config import load_erp_config
+from invoicebot.kernel.files import Media, MediaSlot
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.queue.worker import HEAVY
+from invoicebot.sinks.base import TokenSource
+
+logger = logging.getLogger(__name__)
+
+
+class LateSeams:
+    """What the modules are built with before it exists: the channels' media and the Google tokens.
+
+    The tokens are built only after the app's fail-closed checks, which come after the modules.
+    """
+
+    def __init__(self) -> None:
+        self.media = MediaSlot()
+        self._tokens: Mapping[str, TokenSource] = {}
+
+    def tokens(self, account: str) -> TokenSource:
+        """Return a source that reads ``account``'s tokens once :meth:`fill` has given them."""
+        return _LateToken(self, account)
+
+    def fill(self, media: Media, tokens: Mapping[str, TokenSource]) -> None:
+        """Set the real media and the token source of each account; called once."""
+        self.media.fill(media)
+        self._tokens = tokens
+
+    async def token(self, account: str) -> str:
+        """Return ``account``'s access token.
+
+        Raises:
+            AuthRequired: the account has no source or needs a sign-in.
+        """
+        source = self._tokens.get(account)
+        if source is None:
+            raise AuthRequired(account)
+        return await source.token()
+
+
+@dataclass(frozen=True)
+class _LateToken:
+    late: LateSeams
+    account: str
+
+    async def token(self) -> str:
+        return await self.late.token(self.account)
+
+
+@dataclass(frozen=True)
+class SeamInputs:
+    """What the seams are built from; ``tokens`` returns the token source of a Google account."""
+
+    cfg: Config
+    config_dir: Path
+    http: httpx.AsyncClient
+    tokens: Callable[[str], TokenSource]
+    helper_prefix: tuple[str, ...]
+
+
+def expenses_settings(config_dir: Path) -> ExpenseSettings | None:
+    """Return the settings of an enabled ``expenses``, or None when it is off or its config is bad.
+
+    The kernel logs why a bad config turns the modules off, so nothing is logged here.
+    """
+    try:
+        erp = load_erp_config(config_dir)
+        return ExpenseSettings.from_erp(erp) if "expenses" in erp.enabled else None
+    except (ValueError, yaml.YAMLError, OSError):
+        return None
+
+
+def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
+    """Return ``deps`` with Drive, Sheets, the mailbox and the file reader when ``expenses`` is on."""
+    settings = expenses_settings(inputs.config_dir)
+    if settings is None:
+        return deps
+    cfg = inputs.cfg
+    google = cfg.google
+    if google is None:
+        logger.error("expenses needs the google config: its module cannot start")
+        return deps
+    account, mailbox = settings.account, settings.mailbox_account
+    gmail = GmailMailbox(
+        inputs.http, inputs.tokens(mailbox), mailbox, google.timeout_s, google.max_message_bytes
+    )
+    return replace(
+        deps,
+        folders=GoogleFolders(inputs.http, inputs.tokens(account), account=account),
+        sheets=GoogleSheetRows(inputs.http, inputs.tokens(account), account=account),
+        mail=GmailSearch(gmail, cfg.limits.media.max_bytes.pdf),
+        reader=HelperReader(cfg.extraction, cfg.limits.media, inputs.helper_prefix, HEAVY),
+    )

@@ -157,6 +157,7 @@ source_modules =
     invoicebot.channels
     invoicebot.config
     invoicebot.events
+    invoicebot.filetext
     invoicebot.kernel
     invoicebot.logging
     invoicebot.modules
@@ -214,6 +215,7 @@ source_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
@@ -267,6 +269,7 @@ forbidden_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
@@ -276,6 +279,7 @@ forbidden_modules =
     invoicebot.ops
     invoicebot.padron
     invoicebot.pdfunlock
+    invoicebot.erp_google
     invoicebot.pipeline
     invoicebot.queue
     invoicebot.rehearse
@@ -344,16 +348,18 @@ ignore_imports =
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:bank-internals-private]
-name = Admin and the catalog reach the bank only through its api (R-G2)
+name = Admin, the catalog and expenses reach the bank only through its api (R-G2)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
     invoicebot.modules.admin
     invoicebot.modules.catalog
+    invoicebot.modules.expenses
 forbidden_modules =
     invoicebot.modules.bank
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.bank.api
+    invoicebot.modules.expenses.** -> invoicebot.modules.bank.api
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
@@ -366,6 +372,7 @@ source_modules =
     invoicebot.events
     invoicebot.extract
     invoicebot.fetchers
+    invoicebot.filetext
     invoicebot.gaps
     invoicebot.github
     invoicebot.helper
