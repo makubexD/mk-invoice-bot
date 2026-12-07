@@ -61,7 +61,7 @@ class _Drive:
 
     folders: Folders
     uploading: bool = False
-    save_row: Callable[[store.Conn], Awaitable[None]] | None = None
+    save_row: Callable[[store.Conn], Awaitable[object]] | None = None
 
 
 async def take_statement(
@@ -201,14 +201,13 @@ async def _record_or_keep_row(
 
 
 async def _keep_row(
-    task: TaskContext, found: statement.Matched, save_row: Callable[[store.Conn], Awaitable[None]]
+    task: TaskContext, found: statement.Matched, save_row: Callable[[store.Conn], Awaitable[object]]
 ) -> None:
-    """Save the row in a transaction of its own, unless the month already has one."""
+    """Save the row in a transaction of its own; a month that has one keeps it."""
     try:
         async with task.transaction() as conn:
             await store.lock_month(conn, found.account.code, found.year, found.month)
-            if await store.get_statement(conn, found.account.code, found.year, found.month) is None:
-                await save_row(conn)
+            await save_row(conn)
     except Exception as exc:  # the first failure is the one to raise
         _log_no_row(found, exc)
 
