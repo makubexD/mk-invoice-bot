@@ -426,6 +426,7 @@ async def _claim(
 
 async def _cancel_waiting_key(conn: AsyncConnection[Any], holder_id: int) -> bool:
     """Cancel the holder with BR-E04, without a message, when it still waits for its file (R-S12)."""
+    # shortcut: a fetch mid-purchase may still pay; the port call is outside any lock.
     await lock_invoice(conn, holder_id)  # its fetch may be storing the PDF right now
     if await awaiting_key(conn, holder_id) is None:
         return False

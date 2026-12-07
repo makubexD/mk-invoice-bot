@@ -543,8 +543,9 @@ async def correct_key(
 ) -> None:
     """Replace the key of a ``MANUAL_REQUIRED`` invoice and fetch it again (R-S12, BR-E04).
 
-    The reading's four fields change and the natural key is claimed again. A live holder of the
-    new key cancels this invoice with BR-E04. The caller owns the transaction.
+    The reading's four fields change, the natural key is claimed again and the sender is told the
+    fetch restarts. A live holder of the new key cancels this invoice with BR-E04 instead. The
+    caller owns the transaction.
     """
     reading = _reading(key)
     claimed = natural_key(msg.profile_id, reading)
@@ -564,7 +565,19 @@ async def correct_key(
     await _update_key_data(
         conn, invoice_id, ruc=key.ruc, tipo=key.tipo, serie=key.serie, numero=key.numero, fixing=False
     )
-    await retry_key_fetch(conn, invoice_id, MANUAL_REQUIRED)
+    if await retry_key_fetch(conn, invoice_id, MANUAL_REQUIRED):
+        await _say_refetching(conn, Addressee(msg.channel, msg.profile_id), invoice_id)
+
+
+async def _say_refetching(conn: AsyncConnection[Any], addressee: Addressee, invoice_id: int) -> None:
+    """Tell the sender their invoice is being tried again."""
+    await queue_message(
+        conn,
+        addressee,
+        REPROCESS_STARTED.format(id=invoice_id),
+        invoice_id=invoice_id,
+        rule_id=RULE_REPROCESS,
+    )
 
 
 async def handle_key_press(conn: AsyncConnection[Any], msg: InboundMessage, button_id: str) -> bool:
@@ -592,13 +605,7 @@ async def handle_key_press(conn: AsyncConnection[Any], msg: InboundMessage, butt
     action = match.group(2)
     if action == KEY_ACTION_RETRY:
         await retry_key_fetch(conn, invoice_id, head.state)
-        await queue_message(
-            conn,
-            addressee,
-            REPROCESS_STARTED.format(id=invoice_id),
-            invoice_id=invoice_id,
-            rule_id=RULE_REPROCESS,
-        )
+        await _say_refetching(conn, addressee, invoice_id)
     elif action == KEY_ACTION_FIX:
         await _update_key_data(conn, invoice_id, fixing=True)
         await queue_message(

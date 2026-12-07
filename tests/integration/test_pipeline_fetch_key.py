@@ -24,6 +24,8 @@ from invoicebot.pipeline.fetch_key import (
     KeyRetry,
     KeyStart,
     correct_key,
+    handle_key_press,
+    key_button_id,
     key_of,
     make_fetch_key_handler,
     retry_key_fetch,
@@ -40,6 +42,7 @@ from invoicebot.rules.messages_es import (
     KEY_MAY_HAVE_BILLED_LINE,
     KEY_NOT_DOWNLOADABLE_LINE,
     MESSAGES,
+    REPROCESS_STARTED,
 )
 from invoicebot.store.invoices import CANCELLED, create_invoice, load_reading, save_reading, set_state
 from invoicebot.store.messages import store_inbound
@@ -1071,3 +1074,22 @@ async def test_fetching_the_key_again_clears_the_taken_pdf(
     await make_fetch_key_handler(db_pool, _setup(port, tmp_path))(job)
 
     assert len(port.calls) == 1
+
+
+@pytest.mark.parametrize("way", ["corrected_key", "retry_button"])
+async def test_a_refetch_the_sender_asked_for_is_announced_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], way: str
+) -> None:
+    """R-S12: a corrected key answers as "Reintentar" does, with one REPROCESS_STARTED."""
+    invoice_id, _ = await _queued(db_pool)
+    corrected = KeyText(KEY.ruc, KEY.tipo, KEY.serie, "41")
+    async with db_pool.connection() as conn, conn.transaction():
+        await set_state(conn, invoice_id, "MANUAL_REQUIRED", rule_id="BR-K03")
+        if way == "corrected_key":
+            await correct_key(conn, _message("fix"), invoice_id, corrected, TIMEZONE)
+        else:
+            assert await handle_key_press(conn, _message("press"), key_button_id(invoice_id, "retry"))
+
+    async with db_pool.connection() as conn:
+        texts = [text for _rule, text in await _replies(conn)]
+    assert texts[1:] == [REPROCESS_STARTED.format(id=invoice_id)]
