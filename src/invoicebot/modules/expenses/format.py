@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from invoicebot.modules.expenses import names
 from invoicebot.modules.expenses.records import Expense, Payment
@@ -12,6 +12,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 _TITLE_MAX = 20
 _ACCOUNT_NAME_MAX = 14
 _INVOICE = "factura"  # the name ``changes.lacking`` gives a missing invoice
+#: The names ``changes.lacking`` gives that are words of ours; any other is a label a person typed.
+_DOCUMENT_WORDS = {_INVOICE: "doc_invoice", "guía": "doc_guia", "cotización": "doc_quote"}
 
 
 def cut(text: str, limit: int = _TITLE_MAX) -> str:
@@ -19,32 +21,41 @@ def cut(text: str, limit: int = _TITLE_MAX) -> str:
     return text[:limit].rstrip()
 
 
-def payments_text(payments: Sequence[Payment], state: str) -> str:
+def payments_text(payments: Sequence[Payment], state: str, texts: Mapping[str, str]) -> str:
     """Return GA-009's ``{payments}``: each amount and day, then the payment state, or ``ninguno``."""
     if not payments:
-        return PIECES["no_payments"]
+        return texts[PIECES["no_payments"]]
     entries = ", ".join(
         f"{names.money(p.amount, p.currency)} · {names.date_text(p.paid_on)}" for p in payments
     )
-    return PIECES["payments_state"].format(payments=entries, state=state)
+    return texts[PIECES["payments_state"]].format(payments=entries, state=state)
 
 
-def invoice_text(expense: Expense) -> str:
+def invoice_text(expense: Expense, texts: Mapping[str, str]) -> str:
     """Return GA-009's ``{invoice}``: the document and its total, ``falta`` or ``sin factura``."""
     if expense.invoice_state == "missing":
-        return PIECES["invoice_missing"]
+        return texts[PIECES["invoice_missing"]]
     if expense.invoice_state == "not_applicable":
-        return PIECES["invoice_not_applicable"]
+        return texts[PIECES["invoice_not_applicable"]]
     parts = [expense.invoice_doc or ""]
     if expense.invoice_total is not None and expense.invoice_currency is not None:
         parts.append(names.money(expense.invoice_total, expense.invoice_currency))
     return " · ".join(parts)
 
 
-def missing_text(missing: Sequence[str]) -> str:
+def document_word(name: str, texts: Mapping[str, str]) -> str:
+    """Return what to call a missing document now (R-A3)."""
+    return texts[PIECES[_DOCUMENT_WORDS[name]]] if name in _DOCUMENT_WORDS else name
+
+
+def missing_text(missing: Sequence[str], texts: Mapping[str, str]) -> str:
     """Return GA-009's ``{missing}``; the invoice is left out, since its own line already says it."""
     documents = [name for name in missing if name != _INVOICE]
-    return PIECES["missing"].format(documents=", ".join(documents)) if documents else ""
+    if not documents:
+        return ""
+    return "\n" + texts[PIECES["missing"]].format(
+        documents=", ".join(document_word(name, texts) for name in documents)
+    )
 
 
 def account_title(account: Account) -> str:
@@ -52,6 +63,6 @@ def account_title(account: Account) -> str:
     return f"{cut(account.name, _ACCOUNT_NAME_MAX)} · {account.currency}"
 
 
-def record_name(number: str) -> str:
+def record_name(number: str, texts: Mapping[str, str]) -> str:
     """Return how the file question names an expense: ``el gasto G-2026-11-14``."""
-    return PIECES["record"].format(number=number)
+    return texts[PIECES["record"]].format(number=number)

@@ -20,7 +20,7 @@ from invoicebot.catalog_load.drive import DriveReader
 from invoicebot.catalog_load.mailbox import mail_files
 from invoicebot.catalog_load.sources import drive_files
 from invoicebot.config.models import Config
-from invoicebot.kernel.context import fit, recipient_channel_for
+from invoicebot.kernel.context import fit, fit_buttons, recipient_channel_for
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.text_store import stored_texts
@@ -185,4 +185,5 @@ async def _queue_report(pool: Pool, cfg: Config, report: LoadReport) -> None:
         senders = DbSenders()
         senders.load(await db_people(conn))
         to = Addressee(recipient_channel_for(cfg, senders)(owner), owner)
+        buttons = fit_buttons(buttons)
         await queue_message(conn, to, fit(text, buttons), rule_id=REPORT_RULE_ID, buttons=buttons)

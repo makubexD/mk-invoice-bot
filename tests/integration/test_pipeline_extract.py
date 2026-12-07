@@ -49,7 +49,6 @@ from invoicebot.extract.fields import (
     reading_to_json,
 )
 from invoicebot.extract.qr_payload import parse_qr_payload
-from invoicebot.extract.validate import is_valid_ruc
 from invoicebot.gaps.kinds import fingerprint
 from invoicebot.pipeline import extract as extract_module
 from invoicebot.pipeline.extract import (
@@ -66,6 +65,7 @@ from invoicebot.pipeline.gaps import RULE_GAP_ADMIN, GapContext
 from invoicebot.pipeline.handlers import EXTRACT_STEP
 from invoicebot.pipeline.unreadable import unreadable_text
 from invoicebot.queue.jobs import Job
+from invoicebot.ruc import is_valid_ruc
 from invoicebot.rules.messages_es import BUTTON_CANCEL, BUTTON_EDIT
 from invoicebot.store.invoices import FileRecord, add_file, create_invoice, load_reading
 

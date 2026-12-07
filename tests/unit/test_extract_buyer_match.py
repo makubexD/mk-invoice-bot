@@ -15,7 +15,7 @@ from invoicebot.extract.buyer_match import (
 )
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.extract.padron import MIN_BUYER_NAME_RATIO, squash_name
-from invoicebot.extract.validate import is_valid_ruc
+from invoicebot.ruc import is_valid_ruc
 from invoicebot.store.padron import MAX_PADRON_BATCH
 
 RUC = "20123456789"

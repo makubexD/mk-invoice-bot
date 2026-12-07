@@ -21,10 +21,10 @@ from invoicebot.extract.fields import (
     RUC_LENGTH,
     Reading,
 )
+from invoicebot.ruc import is_valid_ruc
 
 TOLERANCE = Decimal("0.05")
 ZERO = Decimal("0")
-RUC_WEIGHTS = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 SERIE_PATTERN = re.compile(r"(?:[FBE][A-Z0-9]{3}|[0-9]{4})")
 CHARGE_FIELDS = ("service_charge", "icbper")
 DNI_LENGTH = 8
@@ -39,19 +39,6 @@ RULE_BAD_RUC: Final = "BR-E02"
 RULE_BAD_DATE: Final = "BR-E03"
 #: The document type is not supported (BR-E05).
 RULE_UNSUPPORTED_TIPO: Final = "BR-E05"
-
-
-def is_valid_ruc(text: str) -> bool:
-    """Return whether ``text`` is an 11-digit number with a valid SUNAT check digit (R-2.4)."""
-    if len(text) != RUC_LENGTH or not text.isascii() or not text.isdigit():
-        return False
-    total = sum(int(digit) * weight for digit, weight in zip(text[:10], RUC_WEIGHTS, strict=True))
-    check = 11 - (total % 11)
-    if check == 10:
-        check = 0
-    elif check == 11:
-        check = 1
-    return check == int(text[10])
 
 
 def buyer_document_type(num_doc: str) -> str | None:

@@ -1,8 +1,14 @@
 """Helpers for the expenses integration tests: a clean expenses schema, parties and seeded categories."""
 
+from datetime import UTC, datetime
 from typing import Any
 
 from psycopg import AsyncConnection
+
+from integration.catalog_chat import CatalogChat
+from invoicebot.kernel.text_check import MESSAGE, check_edit
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.modules.expenses.texts_es import EXPENSES
 
 # Children first: each table's foreign keys point at the ones after it.
 _EXPENSES_TABLES = (
@@ -22,6 +28,19 @@ async def clear_expenses(conn: AsyncConnection[Any]) -> None:
         for table in _EXPENSES_TABLES:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
         await conn.execute("DELETE FROM k_audit WHERE module = 'expenses'")
+
+
+async def change_text(chat: CatalogChat, text_id: str, body: str) -> None:
+    """Change a text of the chat's running bot, as the admin's save does."""
+    kind = EXPENSES.kinds.get(text_id, MESSAGE)
+    assert check_edit(body, EXPENSES.entries[text_id], kind) is None, "the admin could not save this"
+    await chat.ready()
+    intake = chat._intake
+    assert intake is not None
+    assert intake.front_door is not None
+    intake.front_door.registry.texts.put(
+        StoredText(text_id, body, "admin", datetime(2026, 12, 7, tzinfo=UTC))
+    )
 
 
 async def add_party(

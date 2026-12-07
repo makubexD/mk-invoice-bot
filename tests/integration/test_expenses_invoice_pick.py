@@ -183,7 +183,7 @@ async def test_the_offer_names_the_sender_of_each_mailed_invoice(
 
     [offer] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
 
-    assert offer.text.count("@attacker.example «Su factura»") == 4
+    assert offer.text.count("@attacker.example «Su factura»") == 3
     assert len(offer.text) <= 1024
 
 

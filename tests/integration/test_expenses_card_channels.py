@@ -23,7 +23,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
-from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_db import add_party, category_id, change_text, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps
@@ -188,6 +188,17 @@ async def test_a_search_with_no_match_says_so(db_pool: Pool, tmp_path: Path, cha
     replies = await _search(chat, "xyz")
 
     assert replies.texts_with("GA-017") == ['Gastos\nNo encontré gastos con "xyz".']
+
+
+async def test_the_card_says_the_stored_word_for_a_missing_invoice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A3: a stored "falta" shows on the card."""
+    expense = (await _expenses(db_pool, 1))[0]
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await change_text(chat, "GA-525", "por llegar")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert replies[0].text.endswith("Factura: por llegar")
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

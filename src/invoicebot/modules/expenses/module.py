@@ -40,7 +40,7 @@ NAME = "expenses"
 def _record(focus: Focus) -> str | None:
     """Name the expense a file sent now would join, when the focus is on one (R-G26)."""
     number = focus.state.get("number")
-    return None if number is None else record_name(number)
+    return None if number is None else str(number)
 
 
 async def _sync(seams: screens.Seams, task: TaskContext) -> None:
@@ -95,6 +95,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
             frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
             _record,
             screens_attach.ATTACH_STEP,
+            named=record_name,
         ),
         daily=(ModuleTask("daily", settings.daily_at, partial(_daily, seams, erp)),),
         periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),

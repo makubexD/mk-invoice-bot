@@ -165,7 +165,7 @@ async def ask_which(task: TaskContext, row: BookRow, found: Sequence[int], perso
     buttons = tuple(
         Button(
             id=ROW_BUTTON.format(book_row=row.id, sheet_row=number),
-            title=PIECES["sheet_row"].format(n=number),
+            title=task.texts[PIECES["sheet_row"]].format(n=number),
         )
         for number in found[:_MAX_ROW_BUTTONS]
     )

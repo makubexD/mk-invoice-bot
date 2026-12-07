@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from datetime import timedelta
 
 from psycopg.types.json import Jsonb
@@ -48,7 +48,7 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
             if await done.fetchone() is not None:
                 return
             found = await month_check.run(conn, erp, env.folders.children, last.year, last.month)
-            items = item_lines(found)
+            items = item_lines(found, task.texts)
             saved = await conn.execute(
                 "INSERT INTO expenses_checks (year, month, ran_at, result) "
                 "VALUES (%s, %s, now(), %s) RETURNING id",
@@ -57,10 +57,10 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
             [(check_id,)] = await saved.fetchall()
             buttons: tuple[Button, ...] = ()
             if items:
-                title = PIECES["see_all"].format(n=len(items))
+                title = task.texts[PIECES["see_all"]].format(n=len(items))
                 buttons = (screens.button(f"check_{check_id}_0", title),)
-            record = _record(last.month)
-            values = text_values(found, record, task.texts["GA-023"])
+            record = _record(last.month, task.texts)
+            values = text_values(found, record, task.texts)
             for person in await task.holders(conn, rights.AREA):
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
     except StorageUnavailable:
@@ -79,68 +79,69 @@ async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:
         return
     buttons: tuple[Button, ...] = ()
     if len(items) > offset + _PAGE:
-        buttons = (screens.button(f"check_{check_id}_{offset + _PAGE}", PIECES["more"]),)
-    await ctx.reply("GA-037", record=_record(month), buttons=buttons, lines="\n".join(page))
+        buttons = (screens.button(f"check_{check_id}_{offset + _PAGE}", ctx.texts[PIECES["more"]]),)
+    await ctx.reply("GA-037", record=_record(month, ctx.texts), buttons=buttons, lines="\n".join(page))
 
 
-def _record(month: int) -> str:
-    return PIECES["closing"].format(month=bank_api.month_name(month))
+def _record(month: int, texts: Mapping[str, str]) -> str:
+    return texts[PIECES["closing"]].format(month=bank_api.month_name(month))
 
 
-def item_lines(found: month_check.Findings) -> list[str]:
+def item_lines(found: month_check.Findings, texts: Mapping[str, str]) -> list[str]:
     """Return one line per thing that does not agree, the bank's included."""
-    items = [PIECES["item_unpaid"].format(name=name) for name in found.unpaid]
-    items += [PIECES["item_no_folder"].format(concept=c) for c in found.rows_without_folder]
-    items += [PIECES["item_invoice"].format(number=n, vendor=v) for n, v in found.missing_invoices]
-    items += _other_findings(found)
+    items = [texts[PIECES["item_unpaid"]].format(name=name) for name in found.unpaid]
+    items += [texts[PIECES["item_no_folder"]].format(concept=c) for c in found.rows_without_folder]
+    items += [texts[PIECES["item_invoice"]].format(number=n, vendor=v) for n, v in found.missing_invoices]
+    items += _other_findings(found, texts)
     items += [line.text.strip().removeprefix("✗ ") for line in found.bank if not line.ok]
     return [cut(f"✗ {item}", _ITEM_MAX) for item in items]
 
 
-def _other_findings(found: month_check.Findings) -> list[str]:
+def _other_findings(found: month_check.Findings, texts: Mapping[str, str]) -> list[str]:
     shared = [
-        PIECES["shared_number"].format(nn=f"{number:02d}", names=", ".join(names))
+        texts[PIECES["shared_number"]].format(nn=f"{number:02d}", names=", ".join(names))
         for number, names in found.shared_numbers
     ]
-    pending = [PIECES["pending_with_pdf"].format(folder=name) for name in found.pending_with_pdf]
-    return shared + pending + [PIECES["overpaid"].format(number=number) for number in found.overpaid]
+    pending = [texts[PIECES["pending_with_pdf"]].format(folder=name) for name in found.pending_with_pdf]
+    return shared + pending + [texts[PIECES["overpaid"]].format(number=number) for number in found.overpaid]
 
 
-def text_values(found: month_check.Findings, record: str, template: str) -> dict[str, str]:
-    """Return what fills ``template``, the GA-023 in use; other findings give way to its length."""
+def text_values(found: month_check.Findings, record: str, texts: Mapping[str, str]) -> dict[str, str]:
+    """Return what fills the GA-023 of ``texts``; other findings give way to its length."""
     values = {
-        "ok": PIECES["ok_one" if found.ok == 1 else "ok_many"].format(n=found.ok),
-        "count_lines": _counted("unpaid", len(found.unpaid))
-        + _counted("no_folder", len(found.rows_without_folder))
-        + _counted("invoices", len(found.missing_invoices), vendors=_vendors(found)),
+        "ok": texts[PIECES["ok_one" if found.ok == 1 else "ok_many"]].format(n=found.ok),
+        "count_lines": _counted(texts, "unpaid", len(found.unpaid))
+        + _counted(texts, "no_folder", len(found.rows_without_folder))
+        + _counted(texts, "invoices", len(found.missing_invoices), vendors=_vendors(found, texts)),
         "bank_lines": "".join(line.text for line in found.bank),
     }
-    bare = template.format(other_lines="", **values)
+    bare = texts["GA-023"].format(other_lines="", **values)
     room = _MESSAGE_MAX - len(f"{heading(rights.AREA, record)}\n{bare}")
-    return {**values, "other_lines": _fitted(_other_findings(found), room)}
+    return {**values, "other_lines": _fitted(_other_findings(found, texts), room, texts)}
 
 
-def _counted(name: str, n: int, **values: str) -> str:
+def _counted(texts: Mapping[str, str], name: str, n: int, **values: str) -> str:
     if n == 0:
         return ""
-    return PIECES[f"{name}_{'one' if n == 1 else 'many'}"].format(n=n, **values)
+    line = texts[PIECES[f"{name}_{'one' if n == 1 else 'many'}"]]
+    return "\n" + line.format(n=n, **values)
 
 
-def _vendors(found: month_check.Findings) -> str:
+def _vendors(found: month_check.Findings, texts: Mapping[str, str]) -> str:
     vendors = list(dict.fromkeys(cut(vendor) for _, vendor in found.missing_invoices))
     shown = ", ".join(vendors[:_ENTRIES])
     if len(vendors) <= _ENTRIES:
         return shown
-    return f"{shown} {PIECES['and_more'].format(n=len(vendors) - _ENTRIES)}"
+    return f"{shown} {texts[PIECES['and_more']].format(n=len(vendors) - _ENTRIES)}"
 
 
-def _fitted(findings: Sequence[str], room: int) -> str:
+def _fitted(findings: Sequence[str], room: int, texts: Mapping[str, str]) -> str:
     """Return as many ``✗`` lines as fit ``room``, at most nine, then ``y {n} más`` for the rest."""
     shown = min(len(findings), _ENTRIES)
     while True:
         text = "".join(f"\n✗ {cut(finding, _OTHER_MAX)}" for finding in findings[:shown])
         if len(findings) > shown:
-            text += "\n" + PIECES["and_more"].format(n=len(findings) - shown)
+            text += "\n" + texts[PIECES["and_more"]].format(n=len(findings) - shown)
         if len(text) <= room or shown == 0:
             return text
         shown -= 1

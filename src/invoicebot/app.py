@@ -572,7 +572,11 @@ async def _erp_settled(erp: ErpWiring | None, timeout_s: float = ERP_SETTLE_S) -
                 async with asyncio.timeout(timeout_s):
                     await erp.front_door.settle()
             except TimeoutError:
-                logger.error("ERP after-commit jobs abandoned at shutdown", extra={"timeout_s": timeout_s})
+                # A job may have finished its work while being cancelled, so this claims no loss (E-D123).
+                logger.error(
+                    "ERP after-commit jobs still running when the shutdown wait ended",
+                    extra={"timeout_s": timeout_s},
+                )
 
 
 @asynccontextmanager

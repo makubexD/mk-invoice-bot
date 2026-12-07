@@ -7,7 +7,7 @@ chat would render. The address is not proof of who sent it.
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 
 from invoicebot.modules.expenses.candidates import Candidate
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -15,7 +15,7 @@ from invoicebot.modules.expenses.texts_es import PIECES
 #: With these, the lines of one page and the longest GA-020 an admin may write fit WhatsApp's 1024.
 _ADDRESS_MAX = 40
 _ADDRESS_HEAD = 12
-_SUBJECT_MAX = 24
+_SUBJECT_MAX = 28
 #: A longer From header is not read.
 _HEADER_MAX = 512
 #: ``name@domain`` in plain ASCII: no quoted part and no letter that only looks like another.
@@ -27,18 +27,22 @@ _ANGLE = re.compile(r"<([^<>]*)>\s*$")
 _SUBJECT_CHARS = str.maketrans({**dict.fromkeys("*~`_«»:/@+", " "), ".": "․"})
 
 
-def block(page: Sequence[Candidate]) -> str:
+def block(page: Sequence[Candidate], texts: Mapping[str, str]) -> str:
     """Return GA-020's ``{mail}``: one line per mailed candidate of ``page``, or nothing."""
     lines = [
-        PIECES["mail_line"].format(doc=c.doc, sender=_address(c.sender), subject=_subject(c.subject))
+        texts[PIECES["mail_line"]].format(
+            doc=c.doc,
+            sender=_address(c.sender) or texts[PIECES["unknown_sender"]],
+            subject=_subject(c.subject) or texts[PIECES["no_subject"]],
+        )
         for c in page
         if c.mailed
     ]
-    return "".join(f"\n{line}" for line in (["", PIECES["mail_heading"], *lines] if lines else []))
+    return "".join(f"\n{line}" for line in (["", texts[PIECES["mail_heading"]], *lines] if lines else []))
 
 
 def _address(header: str) -> str:
-    """Return the one plain address of a From header, never the display name, or that it is unknown.
+    """Return the one plain address of a From header, never the display name, or nothing.
 
     A long address keeps its end, where the domain is. The header is read with no recursive parser: a
     stranger writes it.
@@ -47,7 +51,7 @@ def _address(header: str) -> str:
     angle = _ANGLE.search(unquoted)
     address = (angle[1] if angle else header).strip()
     if len(header) > _HEADER_MAX or unquoted.count("<") > 1 or not _PLAIN_ADDRESS.fullmatch(address):
-        return PIECES["unknown_sender"]
+        return ""
     if len(address) <= _ADDRESS_MAX:
         return address
     return f"{address[:_ADDRESS_HEAD]}…{address[_ADDRESS_HEAD + 1 - _ADDRESS_MAX :]}"
@@ -57,6 +61,4 @@ def _subject(text: str) -> str:
     # Line breaks, controls and direction overrides are not printable; an emoji may count double.
     printable = "".join(char if char.isprintable() and char <= "\uffff" else " " for char in text)
     shown = " ".join(printable.translate(_SUBJECT_CHARS).split())
-    if not shown:
-        return PIECES["no_subject"]
     return shown if len(shown) <= _SUBJECT_MAX else f"{shown[: _SUBJECT_MAX - 1].rstrip()}…"

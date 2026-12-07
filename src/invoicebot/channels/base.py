@@ -38,6 +38,10 @@ LINK_URL_MAX = 2048
 LINK_TITLE_MAX = 64
 #: R-G3: the longest list row description WhatsApp accepts.
 BUTTON_DESCRIPTION_MAX = 72
+#: The strictest channel's limits on a message, a message with buttons and a button title (R-3.2).
+TEXT_MAX_CHARS = 4096
+INTERACTIVE_BODY_MAX_CHARS = 1024
+BUTTONS_LABEL_MAX_CHARS = 20
 HTTPS_PORT = 443
 #: A document's MIME type: a type and a subtype of plain token characters (D194).
 _MIME = re.compile(r"[\w.+-]+/[\w.+-]+", re.ASCII)

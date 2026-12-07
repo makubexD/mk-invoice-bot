@@ -107,6 +107,7 @@ from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import db_person_menu, menu_extras
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, db_people
+from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
@@ -775,13 +776,14 @@ async def _module_menu_extras(
         registry, _erp = built
         roles = Roles(cfg.owner.profile, admin_profiles(cfg))
         async with pool.connection() as conn:
+            registry.texts.load(await stored_texts(conn))
             now = await db_now(conn)
             people = await db_people(conn)
             by_role: dict[str, SenderRole] = {pid: roles.of(pid) for pid in cfg.profiles}
             by_role.update({person.profile_id: "sender" for person in people})
             extras = await menu_extras(conn, registry, by_role, now)
             for person in people:
-                extras[person.profile_id] = db_person_menu(extras.get(person.profile_id, []))
+                extras[person.profile_id] = db_person_menu(extras.get(person.profile_id, []), registry.texts)
             telegram_ids = {
                 p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
             }

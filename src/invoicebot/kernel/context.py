@@ -9,11 +9,19 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
+from invoicebot.channels.base import (
+    BUTTONS_LABEL_MAX_CHARS,
+    INTERACTIVE_BODY_MAX_CHARS,
+    TEXT_MAX_CHARS,
+    Button,
+    ChannelName,
+    InboundMessage,
+    SenderRole,
+)
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
-from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.menu import EVERYONE, MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
 from invoicebot.kernel.text_store import StoredText
@@ -30,19 +38,33 @@ def heading(area: str, record: str | None = None) -> str:
     return title if record is None else f"{title} · {record}"
 
 
-#: The most text the channels carry with buttons and without (R-K16).
-_BODY_MAX_WITH_BUTTONS = 1024
-_BODY_MAX = 4096
-
-
 def fit(body: str, buttons: tuple[Button, ...] = ()) -> str:
     """Cut ``body`` to what can be sent, ending in "…": no changed text may stop a message (R-A8)."""
-    limit = _BODY_MAX_WITH_BUTTONS if buttons else _BODY_MAX
+    limit = INTERACTIVE_BODY_MAX_CHARS if buttons else TEXT_MAX_CHARS
     # Telegram counts UTF-16 units, so an emoji is two; "ignore" drops one cut in half.
     units = body.encode("utf-16-le")
     if len(units) <= 2 * limit:
         return body
     return f"{units[: 2 * (limit - 1)].decode('utf-16-le', 'ignore')}…"
+
+
+def fit_buttons(buttons: tuple[Button, ...]) -> tuple[Button, ...]:
+    """Cut each title to what a button holds and number a repeated one, which WhatsApp refuses (R-A24)."""
+    seen: set[str] = set()
+    fitted: list[Button] = []
+    for button in buttons:
+        title, number = _cut(button.title, BUTTONS_LABEL_MAX_CHARS), 1
+        while title.casefold() in seen:
+            number += 1
+            suffix = f" {number}"
+            title = _cut(button.title, BUTTONS_LABEL_MAX_CHARS - len(suffix)) + suffix
+        seen.add(title.casefold())
+        fitted.append(button.model_copy(update={"title": title}))
+    return tuple(fitted)
+
+
+def _cut(title: str, limit: int) -> str:
+    return title if len(title) <= limit else f"{title[: limit - 1]}…"
 
 
 @dataclass(frozen=True)
@@ -158,11 +180,15 @@ class KernelContext:
             return None
         pending = {"channel": msg.channel, "external_id": msg.external_id}
         await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
-        return Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE)
+        return Button(id=PRESS_CAPTURE, title=self.texts[BUTTON_IS_INVOICE])
 
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
         self.refresh_ids.append(profile_id)
+
+    def refresh_all_menus(self) -> None:
+        """Republish every Menú after the commit: a description changed (R-A3)."""
+        self.refresh_ids.append(EVERYONE)
 
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Remember ``job`` to run after the message commits (D5)."""
@@ -186,6 +212,7 @@ class KernelContext:
         """Queue the catalog text under the area and ``record`` heading, with ``rule_id=text_id`` (R-K10)."""
         to = Addressee(self.channel, self.person)
         body = self._headed(text_id, record, values)
+        buttons = fit_buttons(buttons)
         await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:

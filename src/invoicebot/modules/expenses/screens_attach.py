@@ -53,7 +53,7 @@ async def _ask_kind(ctx: ModuleContext, state: State) -> None:
     """GA-010: what the file is, whether it is already here or still to come."""
     state = {**state, "ask": state.get("ask") or new_token()}
     await ctx.set_focus(ATTACH_STEP, state)
-    rows = tuple(choice("kind", kind, state["ask"], PIECES[title]) for kind, title in _KINDS)
+    rows = tuple(choice("kind", kind, state["ask"], ctx.texts[PIECES[title]]) for kind, title in _KINDS)
     await ctx.reply("GA-010", buttons=rows, record=state["number"])
 
 
@@ -254,7 +254,7 @@ async def _rewrite_after(ctx: ModuleContext, seams: Seams, expense: Expense) -> 
 async def _confirm(ctx: ModuleContext, expense: Expense, text_id: str, **values: object) -> None:
     """Send the confirmation with a way back to the card, which stays the focus."""
     await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
-    back = button(f"card_{expense.id}", PIECES["back"])
+    back = button(f"card_{expense.id}", ctx.texts[PIECES["back"]])
     await ctx.reply(text_id, buttons=(back,), record=expense.number, **values)
 
 
