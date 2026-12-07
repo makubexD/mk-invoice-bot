@@ -574,6 +574,10 @@ The Gastos book, its first row, the accountants' copy, the `Facturas` folder and
 account in `erp.yaml` must be able to open it, or the change is refused. It applies from the next message or run, with
 no restart; "Original" goes back to the value in `erp.yaml`.
 
+Before changing the `Facturas` folder, move its year folders into the new one: older expenses are looked for under the
+folder in use, so the monthly check would report them as missing. Pick the accountants' copy with care: the bot
+replaces that whole tab.
+
 A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file does not move a changed setting. After
 a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.
 

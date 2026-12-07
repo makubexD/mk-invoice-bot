@@ -102,7 +102,7 @@ ADMIN_CATALOG = Catalog(
         "AD-074": "¿Qué pestaña? Tócala o escribe su nombre.",
         "AD-075": "Esa hoja no tiene la pestaña «{tab}». Escribe otra.",
         "AD-076": "{setting} quedará así:\n{value}",
-        "AD-077": "Listo: {setting} cambiado. Se usa desde ahora.",
+        "AD-077": "Listo: cambié {setting}. Se usa desde ahora.",
         "AD-078": "¿Vuelvo al original de {setting}?",
         "AD-079": "Listo: {setting} vuelve al original. Se usa desde ahora.",
         "AD-104": "Volver",

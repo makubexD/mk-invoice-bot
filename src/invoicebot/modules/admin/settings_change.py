@@ -32,6 +32,7 @@ from invoicebot.modules.admin import texts_es as texts
 
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
+_AREA = "admin"
 _TAB_STEP = "set_tab"
 _CONFIRM_STEP = "set_confirm"
 _RESTORE_STEP = "set_restore"
@@ -102,7 +103,7 @@ async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | Non
     await ctx.reply("AD-076", buttons=buttons, setting=ctx.texts[setting.label], value=shown)
 
 
-async def _take_number(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001
+async def _take_number(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
     if len(text) > _NUMBER_MAX_CHARS or not (text.isascii() and text.isdigit()):
         await _say_refused(ctx, key, (_cancel(ctx, key),))
         return
@@ -147,6 +148,8 @@ async def _check_later(ctx: ModuleContext, key: str, msg: InboundMessage, check:
             later = await task.message_context(conn, msg)
             state = _waiting(later, _ASK_STEP, key)
             if state is None or state.get("check") != msg.external_id or screens.found(later, key) is None:
+                return
+            if _AREA not in later.areas:  # taken away while the check ran
                 return
             await answer(later)
 

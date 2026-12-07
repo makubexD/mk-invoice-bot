@@ -130,3 +130,26 @@ def test_settings_report_a_key_no_module_declares() -> None:
     assert settings.section("shop.copy_tab") is section
     assert settings.section("gone.key") is None
     assert [item.key for item in settings.items()] == [item.key for item in ITEMS]
+
+
+@pytest.mark.parametrize("saved_at", [-5, 5])
+def test_saving_an_older_key_again_keeps_the_ones_that_relied_on_it(saved_at: int) -> None:
+    """R-A17: the copy took the host book's tab; a later book change must not drop that, in any order."""
+    section = _section()
+    rows = [_row("shop.book", {"tab": "2027"}), _row("shop.copy_tab", "2026", 1)]
+    section.load(rows)
+    assert section.candidate(rows, "shop.book", {"tab": "2028"}).copy_tab == "2026"
+
+    section.put("shop.book", _row("shop.book", {"tab": "2028"}, saved_at))
+
+    assert (section.current.book.tab, section.current.copy_tab) == ("2028", "2026")
+
+
+def test_two_changes_that_only_fit_together_are_both_used() -> None:
+    """R-A17: a book and a copy that swapped tabs are used, though neither fits the host alone."""
+    section = LiveSection({"book": {"tab": "2026"}, "copy_tab": "copy"}, Shop.model_validate, ITEMS)
+
+    skipped = section.load([_row("shop.book", {"tab": "copy"}), _row("shop.copy_tab", "2026", 1)])
+
+    assert skipped == []
+    assert (section.current.book.tab, section.current.copy_tab) == ("copy", "2026")

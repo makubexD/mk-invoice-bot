@@ -7,11 +7,15 @@ path of that section (E-D203).
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import BaseModel
 
 from invoicebot.kernel.setting_store import StoredSetting
+
+#: Sorts a value being tried after every stored one.
+_NEWEST = datetime.max.replace(tzinfo=UTC)
 
 #: The group of the settings that point at files and folders (R-A19).
 FILES = "files"
@@ -120,12 +124,15 @@ class LiveSection[M: BaseModel]:
             ValueError: the module's model refuses them.
         """
         own = [row for row in stored if row.key in self.items]
-        used = self._usable(own)[1]
-        data = self._host
-        for row in _oldest_first(own):
-            if row.key in used and row.key != key:
-                data = _applied(data, _path(row.key), row.value)
-        return self._parse(data if value is None else _applied(data, _path(key), value))
+        wanted = self._usable(own)[1] - {key}
+        after = [row for row in own if row.key != key]
+        if value is not None:
+            after.append(StoredSetting(key, value, "", _NEWEST))
+            wanted.add(key)
+        data, used = self._usable(after)
+        if not wanted <= used:
+            data = self._with(after)  # refused as a whole, so the model says why
+        return self._parse(data)
 
     def value(self, key: str, settings: M | None = None) -> Any:  # JSON
         """Return the value of ``key`` in ``settings``, by default the ones in use, as JSON."""
@@ -135,17 +142,39 @@ class LiveSection[M: BaseModel]:
         return found
 
     def _usable(self, rows: Iterable[StoredSetting]) -> tuple[dict[str, Any], set[str]]:
-        """Apply ``rows`` oldest first, leaving out each one the model refuses; say which were used."""
+        """Return the host section with the ``rows`` the model accepts, and which those are.
+
+        Rows are taken together, whatever order they were saved in: two may only fit as a pair.
+        When the whole set is refused, they are added oldest first and a refused one is tried
+        again after the others.
+        """
+        pending = _oldest_first(rows)
+        data = self._with(pending)
+        if self._accepts(data):
+            return data, {row.key for row in pending}
         data, used = self._host, set[str]()
-        for row in _oldest_first(rows):
-            tried = _applied(data, _path(row.key), row.value)
-            try:
-                self._parse(tried)
-            except ValueError:
-                continue
-            data = tried
-            used.add(row.key)
+        added = True
+        while added:
+            added = False
+            for row in pending:
+                tried = _applied(data, _path(row.key), row.value)
+                if row.key not in used and self._accepts(tried):
+                    data, added = tried, True
+                    used.add(row.key)
         return data, used
+
+    def _with(self, rows: Iterable[StoredSetting]) -> dict[str, Any]:
+        data = self._host
+        for row in _oldest_first(rows):
+            data = _applied(data, _path(row.key), row.value)
+        return data
+
+    def _accepts(self, data: Mapping[str, Any]) -> bool:
+        try:
+            self._parse(data)
+        except ValueError:
+            return False
+        return True
 
 
 class LiveSettings:

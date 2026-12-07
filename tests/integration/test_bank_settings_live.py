@@ -60,7 +60,9 @@ async def clean_statements(db_pool: Pool) -> AsyncIterator[None]:
 async def test_changed_folder_is_used_by_the_filing_and_the_reminder(db_pool: Pool, tmp_path: Path) -> None:
     """R-A18: the next statement is filed in the new folder and the reminder looks there."""
     folders = FakeFolders("root")
-    old, new = folders.mkdir("root/old"), folders.mkdir("root/new")
+    old, new = "old-statements-folder", "new-statements-folder"
+    folders.add_top_folder(old)
+    folders.add_top_folder(new)
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
