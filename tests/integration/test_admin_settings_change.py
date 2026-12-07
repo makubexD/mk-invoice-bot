@@ -2,6 +2,7 @@
 
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -10,10 +11,12 @@ import pytest_asyncio
 from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import FOLDER_A, FOLDER_B, SHEET_A, SHEET_B, Shop, start
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.queue.outbox import OutboxSender
 
+_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 FOLDER_LINK = f"https://drive.google.com/drive/folders/{FOLDER_B}"
@@ -261,3 +264,23 @@ async def test_a_command_word_is_a_tab_name_while_asked(owner: Owner) -> None:
     [answer] = await owner.say("admin")
 
     assert answer.rule_id == "AD-075"
+
+
+async def test_a_check_that_ends_after_admin_was_taken_away_says_nothing(owner: Owner) -> None:
+    """R-A20, R-K11: the answer to a link goes only to someone who still holds admin."""
+    async with owner.chat.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Ana Ejemplo", telegram_user_id=900001, now=_SINCE)
+        await store.grant(conn, person.profile_id, "admin", "yo", _SINCE)
+    helper = Owner(Chat(owner.chat.pool, owner.chat.front_door, "telegram", person.profile_id), owner.shop)
+    await helper.change("shop.folder_id")
+    owner.shop.drive.answering.clear()
+    await helper.chat.send(FOLDER_LINK)
+    async with owner.chat.pool.connection() as conn:
+        assert await store.revoke(conn, person.profile_id, "admin")
+    sent = len(helper.chat.fake.sent)
+
+    owner.shop.drive.answering.set()
+    await helper.chat.settle()
+    await OutboxSender(helper.chat.pool, {"telegram": helper.chat.fake.transport()}).send_pending()
+
+    assert helper.chat.fake.sent[sent:] == []

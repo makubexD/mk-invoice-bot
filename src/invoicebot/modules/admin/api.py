@@ -4,11 +4,11 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.admin import messages, settings_change
+from invoicebot.modules.admin import NAME, messages, settings_change
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
 
-NAME = "admin"
+__all__ = ["NAME", "build"]
 
 
 def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:

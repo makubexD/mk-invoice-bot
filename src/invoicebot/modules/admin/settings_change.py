@@ -27,12 +27,12 @@ from invoicebot.kernel.setting_store import (
     stored_settings,
 )
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
-_AREA = "admin"
 _TAB_STEP = "set_tab"
 _CONFIRM_STEP = "set_confirm"
 _RESTORE_STEP = "set_restore"
@@ -149,7 +149,7 @@ async def _check_later(ctx: ModuleContext, key: str, msg: InboundMessage, check:
             state = _waiting(later, _ASK_STEP, key)
             if state is None or state.get("check") != msg.external_id or screens.found(later, key) is None:
                 return
-            if _AREA not in later.areas:  # taken away while the check ran
+            if NAME not in later.areas:  # taken away while the check ran
                 return
             await answer(later)
 
