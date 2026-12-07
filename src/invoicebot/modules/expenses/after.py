@@ -10,6 +10,7 @@ from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
 from invoicebot.channels.base import Button
+from invoicebot.kernel import store
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import book, book_owner, drive, expenses, names
@@ -25,7 +26,17 @@ type Job = Callable[[TaskContext], Awaitable[None]]
 ROW_BUTTON = "gas_row_{book_row}_{sheet_row}"
 _MAX_ROW_BUTTONS = 9
 _ASKED = "book_row_asked"
+_REPORTED = "book_row_gone_reported"
 _ACTOR = "bot"
+
+_UNREPORTED_SQL = """
+    SELECT * FROM expenses_book_rows b
+    WHERE b.state = 'gone' AND NOT EXISTS (
+        SELECT 1 FROM k_audit a
+        WHERE a.module = 'expenses' AND a.action = %s AND a.detail->>'book_row' = b.id::text
+    )
+    ORDER BY b.id
+"""
 
 
 def after_message(env: ExpensesEnv, expense_id: int, *, person: str, rewrite: bool) -> Job:
@@ -44,6 +55,7 @@ def after_message(env: ExpensesEnv, expense_id: int, *, person: str, rewrite: bo
                     await _rewrite(task, env, expense_id, person)
             except StorageUnavailable:
                 logger.warning("expense %s: Drive or the sheet is unavailable; left unfinished", expense_id)
+            await report_gone(task)
 
     return job
 
@@ -78,7 +90,8 @@ async def _pick(task: TaskContext, env: ExpensesEnv, book_row_id: int, sheet_row
         logger.warning("book row %s: the sheet is unavailable; not rewritten", row.id)
         return
     if not done:
-        await _report_gone(task, [row])
+        async with task.transaction() as conn:
+            await _tell_gone(task, conn, row)
         return
     async with task.transaction() as conn:
         if expense.invoice_state == "filed":
@@ -110,19 +123,15 @@ async def _present_row(conn: AsyncConnection[Any], book_row_id: int) -> BookRow 
 async def _sync_book(task: TaskContext, env: ExpensesEnv) -> None:
     settings = env.settings.book
     await book.append_pending(task.transaction, env.sheets, settings, task.now())
-    synced = await book_owner.sync_owner_rows(task.transaction, env.sheets, settings, task.now())
-    await _report_gone(task, synced.gone)
+    await book_owner.sync_owner_rows(task.transaction, env.sheets, settings, task.now())
 
 
-# shortcut: a row marked gone inside a rewrite that then hits unreachable storage on a later row is not
-# reported; ``rewrite_expense`` returns its findings only when it finishes.
 async def _rewrite(task: TaskContext, env: ExpensesEnv, expense_id: int, person: str) -> None:
     result = await book.rewrite_expense(
         task.transaction, env.sheets, env.settings.book, expense_id, task.now()
     )
-    await _report_gone(task, result.gone)
     for row, found in result.ambiguous:
-        await _ask_which(task, row, found, person)
+        await ask_which(task, row, found, person)
 
 
 def _amount_text(row: BookRow) -> str:
@@ -130,23 +139,28 @@ def _amount_text(row: BookRow) -> str:
     return next((names.money(value, code) for value, code in amounts if value is not None), "")
 
 
-async def _report_gone(task: TaskContext, rows: Sequence[BookRow]) -> None:
-    """Tell the owner of each row no longer in the book (GA-021)."""
-    if not rows:
-        return
+async def _tell_gone(task: TaskContext, conn: AsyncConnection[Any], row: BookRow) -> None:
+    await task.notify(
+        conn, task.owner, "GA-021", date=row.date_text, concept=row.concept, amount=_amount_text(row)
+    )
+
+
+async def report_gone(task: TaskContext) -> None:
+    """Tell the owner once of each row no longer in the book (GA-021).
+
+    The rows come from the database, so one marked gone by a run that then failed is still reported.
+    """
     async with task.transaction() as conn:
+        async with conn.cursor(row_factory=class_row(BookRow)) as cur:
+            await cur.execute(_UNREPORTED_SQL, (_REPORTED,))
+            rows = await cur.fetchall()
         for row in rows:
-            await task.notify(
-                conn,
-                task.owner,
-                "GA-021",
-                date=row.date_text,
-                concept=row.concept,
-                amount=_amount_text(row),
-            )
+            await _tell_gone(task, conn, row)
+            entry = store.AuditEntry(_ACTOR, "expenses", _REPORTED, f"book:{row.id}", {"book_row": row.id})
+            await store.audit(conn, task.now(), entry)
 
 
-async def _ask_which(task: TaskContext, row: BookRow, found: Sequence[int], person: str) -> None:
+async def ask_which(task: TaskContext, row: BookRow, found: Sequence[int], person: str) -> None:
     """Ask ``person`` which of the identical rows to rewrite, and record that they were asked (GA-022)."""
     buttons = tuple(
         Button(

@@ -1,0 +1,101 @@
+"""The periodic retry of what a message's own job could not finish (R-G9, R-G15 to R-G17).
+
+Each function it calls commits step by step and skips what is already done, so a run writes nothing twice.
+"""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator, Sequence
+from contextlib import contextmanager
+
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.modules.expenses import after, book, book_owner, drive, expenses, rights
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
+
+logger = logging.getLogger(__name__)
+
+_UNFILED_SQL = """
+    SELECT id, number FROM expenses_expenses e
+    WHERE e.folder_id IS NULL OR EXISTS (
+        SELECT 1 FROM expenses_documents d
+        WHERE d.expense_id = e.id AND d.file_id IS NULL AND d.file_name IS NOT NULL
+    )
+    ORDER BY id
+"""
+
+_PRESENT_SQL = """
+    SELECT expense_id, concept FROM expenses_book_rows
+    WHERE origin = 'bot' AND state = 'present' AND expense_id IS NOT NULL
+    ORDER BY id
+"""
+
+
+async def run(env: ExpensesEnv, task: TaskContext) -> None:
+    """File what is staged, bring the book up to date and send the questions that follow.
+
+    Unreachable storage leaves the rest for the next run; a refusal skips only what was refused.
+    """
+    async with env.lock:
+        try:
+            await _file_staged(env, task)
+            await _sync_book(env, task)
+            await _rewrite_stale(env, task)
+        except StorageUnavailable:
+            logger.warning("expenses sync: Drive or the sheet is unavailable; left for the next run")
+        await after.report_gone(task)
+
+
+@contextmanager
+def _skipping_refused(what: str) -> Iterator[None]:
+    try:
+        yield
+    except StorageRefused:
+        logger.warning("expenses sync: %s refused; skipped", what)
+
+
+async def _file_staged(env: ExpensesEnv, task: TaskContext) -> None:
+    async with task.transaction() as conn:
+        unfiled = await (await conn.execute(_UNFILED_SQL)).fetchall()
+    for expense_id, number in unfiled:
+        with _skipping_refused(number):
+            await drive.sync_files(task.transaction, env, expense_id)
+
+
+async def _sync_book(env: ExpensesEnv, task: TaskContext) -> None:
+    with _skipping_refused("the book append"):
+        await book.append_pending(task.transaction, env.sheets, env.settings.book, task.now())
+    with _skipping_refused("the book read"):
+        await book_owner.sync_owner_rows(task.transaction, env.sheets, env.settings.book, task.now())
+
+
+async def _stale(task: TaskContext) -> list[Expense]:
+    """Return the expenses with a present row whose concept is no longer theirs."""
+    stale: dict[int, Expense] = {}
+    async with task.transaction() as conn:
+        for expense_id, concept in await (await conn.execute(_PRESENT_SQL)).fetchall():
+            expense = await expenses.get(conn, expense_id)
+            if expense is not None and concept != book.concept_of(expense):
+                stale[expense_id] = expense
+    return list(stale.values())
+
+
+async def _rewrite_stale(env: ExpensesEnv, task: TaskContext) -> None:
+    for expense in await _stale(task):
+        with _skipping_refused(expense.number):
+            result = await book.rewrite_expense(
+                task.transaction, env.sheets, env.settings.book, expense.id, task.now()
+            )
+            for row, found in result.ambiguous:
+                await _ask_creator(task, expense, row, found)
+
+
+async def _ask_creator(task: TaskContext, expense: Expense, row: BookRow, found: Sequence[int]) -> None:
+    """Ask the creator, else the owner, once per book row and person (D3)."""
+    async with task.transaction() as conn:
+        holders = await task.holders(conn, rights.AREA)
+        person = expense.created_by if expense.created_by in holders else task.owner
+        asked = await after.was_asked(conn, row.id, person)
+    if not asked:
+        await after.ask_which(task, row, found, person)

@@ -3,12 +3,30 @@
 from __future__ import annotations
 
 import asyncio
+from datetime import timedelta
+from functools import partial
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, MenuEntry, Module
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    FileSteps,
+    Focus,
+    MenuEntry,
+    Module,
+    PeriodicTask,
+    TaskContext,
+)
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import handler, rights, screens, screens_actions, screens_attach, screens_new
+from invoicebot.modules.expenses import (
+    handler,
+    rights,
+    screens,
+    screens_actions,
+    screens_attach,
+    screens_new,
+    sync,
+)
 from invoicebot.modules.expenses.format import record_name
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
@@ -20,6 +38,10 @@ def _record(focus: Focus) -> str | None:
     """Name the expense a file sent now would join, when the focus is on one (R-G26)."""
     number = focus.state.get("number")
     return None if number is None else record_name(number)
+
+
+async def _sync(seams: screens.Seams, task: TaskContext) -> None:
+    await sync.run(seams.env(task.timezone), task)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
@@ -37,29 +59,30 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     ):
         raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
     settings = ExpenseSettings.from_erp(erp)
+    seams = screens.Seams(
+        deps.folders,
+        deps.sheets,
+        settings,
+        deps.data_dir,
+        deps.media,
+        deps.reader,
+        deps.sunat,
+        deps.slots,
+        asyncio.Lock(),
+    )
+    every = timedelta(minutes=settings.copy_delay_minutes)
     return Module(
         name=NAME,
         area=rights.AREA,
         title=AREA_TITLES[rights.AREA],
         commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]),),
         button_prefix=screens.PREFIX,
-        handle=handler.ExpensesHandler(
-            screens.Seams(
-                deps.folders,
-                deps.sheets,
-                settings,
-                deps.data_dir,
-                deps.media,
-                deps.reader,
-                deps.sunat,
-                deps.slots,
-                asyncio.Lock(),
-            )
-        ),
+        handle=handler.ExpensesHandler(seams),
         catalog=EXPENSES,
         files=FileSteps(
             frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
             _record,
             screens_attach.ATTACH_STEP,
         ),
+        periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
     )
