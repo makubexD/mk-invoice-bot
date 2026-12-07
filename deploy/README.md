@@ -193,10 +193,10 @@ needs Podman, or Docker with a profile that allows it. The check is:
 bash tests/deploy/test_helper_sandbox.sh
 ```
 
-### 5. Public tunnel (D146, D201)
+### 5. Public tunnel (D146, D201, D237)
 
-Telegram reaches the webhook through one of two tunnels, and the watch below
-swaps them when one fails:
+Telegram and WhatsApp reach their webhooks through one of two tunnels, and the
+watch below swaps them when one fails:
 
 - `funnel`: Tailscale Funnel, a fixed `https://<machine>.<tailnet>.ts.net`
   URL, exposing only `/health`, `/webhook/telegram` and `/webhook/whatsapp`.
@@ -224,7 +224,7 @@ deploy/tunnel.sh up cloudflare     # or: deploy/tunnel.sh up funnel
 deploy/tunnel.sh url               # the current tunnel's public URL
 ```
 
-#### Webhook watch (D201)
+#### Webhook watch (D201, D237)
 
 A timer runs `deploy/webhook-watch.sh` every 5 minutes. It starts the tunnel
 when it is down and re-points the Telegram webhook when its URL is not the
@@ -232,6 +232,15 @@ tunnel's. When Telegram holds updates for 60 seconds it restarts the tunnel,
 then switches to the other one, re-pointing the webhook each time; if both
 fail it sends a desktop notification. Re-pointing keeps Telegram's pending
 updates.
+
+Then, when the config has a WhatsApp channel, it compares the Meta app's callback
+with the current tunnel's `/webhook/whatsapp` and re-points it when they differ
+(`invoicebot whatsapp webhook`). One callback serves every number and account of
+the app. A WhatsApp failure is logged and notified, and never changes the
+Telegram repair. Without the channel the step is silent. Deploy an app image
+that has the command before the checkout gets this script, or every run
+notifies. A new WhatsApp Business Account also needs `subscribed_apps` once
+([runbook §23](../docs/runbook.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
 
 ```sh
 systemctl --user enable --now invoicebot-webhook-watch.timer
@@ -461,12 +470,11 @@ no account and no open port:
 cloudflared tunnel --url http://localhost:8080
 ```
 
-It prints a `https://<random>.trycloudflare.com` URL. In the Meta app's WhatsApp
-configuration set the callback URL to `<that URL>/webhook/whatsapp` and the
-verify token to the value of `whatsapp_verify_token`, then subscribe to the
-`messages` field. The URL changes every time the tunnel restarts, so update the
-callback each time; quick tunnels are for one-off trials only. The local MVP
-host uses Tailscale Funnel instead (D146).
+It prints a `https://<random>.trycloudflare.com` URL. Register it with
+`invoicebot whatsapp webhook --url <that URL>/webhook/whatsapp`, which also
+subscribes the `messages` field. The URL changes every time the tunnel restarts.
+On the local MVP host the webhook watch re-points it (§ 5, D237); elsewhere run
+the command again.
 
 ## Laptop agent
 

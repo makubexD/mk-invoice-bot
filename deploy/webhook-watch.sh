@@ -1,11 +1,16 @@
 #!/usr/bin/env bash
-# Watch the Telegram webhook from Telegram's side and repair it (D201).
+# Watch the Telegram webhook from Telegram's side and repair it (D201), and keep
+# WhatsApp's callback on the same tunnel (D237).
 #
 # Run by invoicebot-webhook-watch.timer. Each run: make sure the current tunnel
 # answers, make sure Telegram points at it, then ask the bot CLI whether
 # updates are stuck. A stuck webhook restarts the current tunnel, then tries
 # the other one, and notifies the owner when both fail. Logs go to stdout (the
 # journal).
+#
+# However the Telegram part ends, WhatsApp's callback is then compared with the
+# current tunnel and re-pointed when it differs. A WhatsApp failure is logged
+# and notified, and never changes the Telegram repair or the exit status.
 #
 # Exit: 0 ok or recovered, 1 stuck after every repair or Telegram unreachable,
 # other = a command failed (for example 125 when the app container is missing).
@@ -18,7 +23,10 @@ TUNNEL="${TUNNEL:-$(dirname "${BASH_SOURCE[0]}")/tunnel.sh}"
 NOTIFY="${NOTIFY:-notify-send}"
 APP_CONTAINER="invoicebot-live-app-1"
 WEBHOOK_PATH="/webhook/telegram"
-STUCK=3 # exit code of --check when updates are stuck
+WHATSAPP_PATH="/webhook/whatsapp"
+STUCK=3          # exit code of --check when updates are stuck
+CHANNEL_OFF=4    # exit code of `whatsapp webhook` with no WhatsApp channel
+NO_CONTAINER=125 # exit code of podman exec when the app container is missing
 
 log() {
     printf 'webhook-watch: %s\n' "$*"
@@ -26,6 +34,46 @@ log() {
 
 cli() {
     "$PODMAN" exec "$APP_CONTAINER" invoicebot telegram webhook "$@"
+}
+
+whatsapp_cli() {
+    "$PODMAN" exec "$APP_CONTAINER" invoicebot whatsapp webhook "$@" 2>&1
+}
+
+whatsapp_failed() {
+    log "whatsapp webhook: $*"
+    "$NOTIFY" "invoicebot: WhatsApp webhook not updated" \
+        "Check: journalctl --user -u invoicebot-webhook-watch" ||
+        log "notify failed"
+}
+
+# Keep WhatsApp's callback on the current tunnel (D237). Runs on exit as
+# `sync_whatsapp || true`, which makes bash ignore errexit in here, so every
+# failure is handled here.
+sync_whatsapp() {
+    local out base rc=0
+    out="$(whatsapp_cli --info)" || rc=$?
+    if ((rc == CHANNEL_OFF)); then
+        return 0
+    elif ((rc == NO_CONTAINER)); then
+        log "whatsapp webhook: app container missing"
+        return 0
+    elif ((rc != 0)); then
+        whatsapp_failed "--info failed with exit $rc: $out"
+        return 0
+    fi
+    if ! base="$("$TUNNEL" url)"; then
+        log "whatsapp webhook: no tunnel URL, left as it is"
+        return 0
+    fi
+    if [[ "$(sed -n 's/^url: //p' <<<"$out")" == "$base$WHATSAPP_PATH" ]]; then
+        return 0
+    fi
+    log "re-pointing whatsapp webhook"
+    out="$(whatsapp_cli --url "$base$WHATSAPP_PATH")" || rc=$?
+    if ((rc != 0)); then
+        whatsapp_failed "--url failed with exit $rc: $out"
+    fi
 }
 
 other_tunnel() {
@@ -131,4 +179,5 @@ main() {
     return 1
 }
 
+trap 'sync_whatsapp || true' EXIT
 main "$@"

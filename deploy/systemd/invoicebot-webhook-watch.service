@@ -1,5 +1,5 @@
 [Unit]
-Description=Invoice bot Telegram webhook watch (D201)
+Description=Invoice bot webhook watch (D201, D237)
 
 [Service]
 Type=oneshot
