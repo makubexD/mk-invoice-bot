@@ -8,16 +8,15 @@ and `expenses_` changes), §5 "Kernel and Admin", E-D144 and E-D180. E5b and E5c
 
 Check all of these before Step 1. If one does not hold, stop and say which.
 
-| Needed          | What this plan uses from it                                                                                                            |
-| --------------- | -------------------------------------------------------------------------------------------------------------------------------------- |
-| Admin spec      | `specs/erp/admin/spec.md` and the roadmap rows for A1 to A6 and E5a are on `main` (today only on the bank lane's branch)               |
-| Admin A1 merged | `k_texts`, the live text mapping, `Catalog.kinds` and `Catalog.samples`, `AD-104` "Volver"                                             |
-| Admin A2 merged | whatever it adds to the text screens; nothing here calls it directly                                                                   |
-| Admin A3 merged | `k_settings`, a way to declare a setting with its default, to read it at the time of use (no restart) and to save it with an audit row |
-| Admin A4 merged | `k_people.email`, nullable, edited in Personas (R-Q14)                                                                                 |
-| E3, E4a         | merged (done)                                                                                                                          |
-| E-D092, E-D093  | settled by the owner (R-Q16 writes in the same bank book)                                                                              |
-| Owner, Step 1   | asked inside Step 1, once its scope code is in: the sign-in of P4 and a yes for the spike's three real mails                           |
+| Needed          | What this plan uses from it                                                                                                 |
+| --------------- | --------------------------------------------------------------------------------------------------------------------------- |
+| Admin A1 merged | `k_texts`, the live text mapping, `Catalog.kinds` and `Catalog.samples`, `AD-104` "Volver" (spec `specs/erp/admin/spec.md`) |
+| Admin A2 merged | catalog ids for labels and value words, and the text kinds E5 adds (row description, list title, summary line, value word)  |
+| Admin A3 merged | `k_settings`; a module declares its settings and reads them through the live view, updated after each commit (E-D172)       |
+| Admin A4 merged | the time and choice kinds (so `notices.summary_at` is editable in Ajustes → Horarios), `k_people.email` in Personas (R-Q14) |
+| E3, E4a         | merged (done)                                                                                                               |
+| E-D092, E-D093  | settled by the owner (R-Q16 writes in the same bank book)                                                                   |
+| Owner, Step 1   | asked inside Step 1, once its scope code is in: the sign-in of P4 and a yes for the spike's three real mails                |
 
 Not needed to build E5a, needed before E5b goes live: a `mk-sunat-api` release with the exchange rate (Step 6), and
 P1 to P8 of the spec.
