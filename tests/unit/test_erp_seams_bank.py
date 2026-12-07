@@ -23,7 +23,6 @@ from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE
 from invoicebot.pdfunlock.unlock import HelperUnlocker
-from invoicebot.secrets import SecretStore
 from invoicebot.settings import Settings
 
 _EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
@@ -77,7 +76,7 @@ def _deps(data_dir: Path) -> ModuleDeps:
 
 
 def _inputs(
-    cfg: Config, config_dir: Path, http: httpx.AsyncClient, helper_prefix: tuple[str, ...] = ()
+    cfg: Config, config_dir: Path, http: httpx.AsyncClient, helper_prefix: tuple[str, ...] = ("sandbox",)
 ) -> SeamInputs:
     return SeamInputs(cfg, config_dir, http, cast(Any, lambda account: object()), helper_prefix)
 
@@ -198,22 +197,14 @@ def test_signing_in_for_bank_asks_for_the_full_drive(tmp_path: Path) -> None:
     assert cli._erp_google_scopes(tmp_path) == {"owner": [DRIVE_SCOPE]}
 
 
-@pytest.mark.parametrize(
-    ("helper_prefix", "built"), [((), False), (("sandbox",), True)], ids=["sandbox-off", "sandbox-on"]
-)
-async def test_the_app_builds_bank_only_with_the_helper_sandbox(
-    cfg: Config,
-    tmp_path: Path,
-    http: httpx.AsyncClient,
-    caplog: pytest.LogCaptureFixture,
-    helper_prefix: tuple[str, ...],
-    built: bool,
+async def test_bank_without_the_helper_sandbox_reads_no_password(
+    cfg: Config, tmp_path: Path, http: httpx.AsyncClient, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-9.1, E-D127: the helper that gets the passwords never runs on a statement outside its sandbox."""
     _write_erp(tmp_path, "bank")
-    inputs = _inputs(cfg, tmp_path, http, helper_prefix)
+    unlockers = _Unlockers()
 
-    deps = app_module._module_deps(_deps(tmp_path), inputs, SecretStore({"bank_ba_pen": "x"}))
+    deps = with_bank(_deps(tmp_path), _inputs(cfg, tmp_path, http, ()), unlockers)
 
-    assert (deps.pdf_unlocker is not None) is built
-    assert ("bank needs the helper sandbox" in caplog.text) is not built
+    assert (deps.pdf_unlocker, unlockers.sections) == (None, [])
+    assert "bank needs the helper sandbox" in caplog.text

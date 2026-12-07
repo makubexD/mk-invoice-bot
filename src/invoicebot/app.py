@@ -530,18 +530,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
-    """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords.
-
-    ``bank`` gets nothing without the helper sandbox: its helper opens a sent PDF with every password
-    (E-D127). The Menú listing builds it without one, since it never runs the helper.
-    """
+    """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
-    without_bank = with_expenses(bare, seams)
-    with_it = with_bank(without_bank, seams, unlocker)
-    if with_it is not without_bank and not seams.helper_prefix:
-        logger.error("bank needs the helper sandbox (HELPER_SANDBOX): its module cannot start")
-        return without_bank
-    return with_it
+    return with_bank(with_expenses(bare, seams), seams, unlocker)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:

@@ -804,12 +804,12 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
   - Every configured password is tried on every PDF sent to this step, so a person can learn, one message per guess,
     whether a guess is one of them. No answer says which password worked. A script could try many, so what limits this
     is who holds `admin`.
-  - The unlock helper's sandbox is the image's: live runs the image, which turns it on. Without `HELPER_SANDBOX` the app
-    does not start `bank`, and logs why (E-D127). Under it `/tmp` and the app's home stay writable: the helper cannot
-    grow a file, but one taken over by a bad PDF could delete, empty or change temporary files. It has no network and
-    does not see the data, config or secrets folders.
-  - The copy without security of some PDFs keeps a leftover `/Encrypt` entry. It does nothing: other readers open the
-    copy as a PDF that is not encrypted.
+  - The unlock helper's sandbox is the image's: live runs the image, which turns it on. Enabling `bank` without
+    `HELPER_SANDBOX` turns **every** ERP module off, and the log says why (E-D127). Under it `/tmp` and the app's home
+    stay writable: the helper cannot grow a file, but one taken over by a bad PDF could delete, empty or change
+    temporary files. It has no network and does not see the data, config or secrets folders.
+  - The copy without security of some PDFs keeps a leftover `/Encrypt` entry. Poppler (`pdfinfo`) reads such a copy as
+    not encrypted and the helper reopens it with no password.
   - A PDF with no password is accepted for an account that has one, because that is the way out of BA-005. So a
     hand-made statement can be filed; the audit records who filed it and whether it was locked.
   - A statement is filed with whatever its PDF holds, scripts and attachments included: one that was never encrypted

@@ -135,16 +135,25 @@ def bank_drive_account(config_dir: Path) -> str | None:
 
 
 def with_bank(
-    deps: ModuleDeps, inputs: SeamInputs, unlocker: Callable[[Mapping[str, Any]], PdfUnlocker]
+    deps: ModuleDeps,
+    inputs: SeamInputs,
+    unlocker: Callable[[Mapping[str, Any]], PdfUnlocker],
+    *,
+    runs_helper: bool = True,
 ) -> ModuleDeps:
     """Return ``deps`` with Drive and the PDF unlocker when ``bank`` is on and can be built.
 
     ``unlocker`` gets the validated ``modules.bank`` section and is not called otherwise, so no
-    password is read while ``bank`` is off.
+    password is read while ``bank`` is off. A caller whose helper will open PDFs needs
+    ``inputs.helper_prefix``, the sandbox: the helper opens a sent PDF with every password (E-D127).
+    The Menú listing passes ``runs_helper=False``.
     """
     try:
         erp = load_erp_config(inputs.config_dir)
         if "bank" not in erp.enabled:
+            return deps
+        if runs_helper and not inputs.helper_prefix:
+            logger.error("bank needs the helper sandbox (HELPER_SANDBOX): its module cannot start")
             return deps
         account = drive_account(erp)
         if account is None:
