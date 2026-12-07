@@ -45,7 +45,7 @@ Test: `uv run pytest -q tests/integration/test_sales_requests.py`
 ## Step 3: the customer's reply `[inline: untrusted input, judgment]`
 
 Files: `src/invoicebot/modules/sales/replies.py`, `mail_events.py`, `handler.py`,
-`tests/integration/test_sales_replies.py`.
+`tests/integration/test_sales_replies.py`, `module.py`.
 
 - R-Q38: PDF and image attachments (by content, capped in size and number) saved in `2_Pagos` under their cleaned
   names; a `reply` event; VE-044 (VE-523 per file) as a `reply` notice to the creator and the admin, with "Aceptó y
@@ -61,12 +61,13 @@ Files: `src/invoicebot/modules/sales/replies.py`, `mail_events.py`, `handler.py`
   change. Cases: both.
 - The version made from VE-045 goes through the price screen with today's cost and rate before the send card
   (VE-050).
+- Attachment ids, names and saved file ids live in `sales_events.attachments`; the retry runs from `module.py`.
 
 Test: `uv run pytest -q tests/integration/test_sales_replies.py`
 
 ## Step 4: asking for a customer payment `[inline: screens, money]`
 
-Files: `src/invoicebot/modules/sales/screens_pay.py`, `handler.py`, `tests/integration/test_sales_pay_ask.py`.
+Files: `src/invoicebot/modules/sales/screens_pay.py`, `handler.py`, `tests/integration/test_sales_pay_ask.py`, `src/invoicebot/modules/sales/texts_es.py`, `tests/unit/test_sales_texts.py`, `specs/erp/mvp2b/spec.md`.
 
 - R-Q40: from "Aceptó y pagó" or "Registrar pago": VE-054, VE-055 (active accounts and VE-158, the default first with
   VE-157), VE-056 when the currencies differ, evidence (the reply's attachment, else VE-057 or VE-058; VE-078 with
@@ -75,9 +76,9 @@ Files: `src/invoicebot/modules/sales/screens_pay.py`, `handler.py`, `tests/integ
   the book's two columns: record in §6 as "the payment edges". 10 rows at most.
 - Cases: each path; bad amount and date; a date in the future refused; both channels' files; leave and nothing is
   stored.
-- Several reply attachments: ask which is the evidence; its bytes are read again, capped, through the mail port.
+- Several reply attachments: ask which is the evidence with a new text VE-093, added to §5; its bytes are read again, capped, through the mail port.
 
-Test: `uv run pytest -q tests/integration/test_sales_pay_ask.py`
+Test: `uv run pytest -q tests/unit/test_sales_texts.py tests/integration/test_sales_pay_ask.py`
 
 ## Step 5: confirming a payment `[inline: money rows, judgment]`
 
