@@ -14,8 +14,12 @@ from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.expenses import changes, drive, expenses, names, queries, rights
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses import changes, drive, expenses, handler, names, queries, rights
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -29,16 +33,22 @@ from invoicebot.modules.expenses.records import (
     StagedFile,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
+from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
 
 __all__ = [
+    "NAME",
     "ExpensesDenied",
     "StorageUnavailable",
     "add_payment",
+    "build",
     "create_expense",
     "file_document",
     "get_expense",
     "open_expenses",
 ]
+
+NAME = "expenses"
 
 Conn = AsyncConnection[Any]
 _PROOF_KIND = "payment_proof"
@@ -57,6 +67,32 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     if proof is not None and (payment is None or payment.proof_ext is None):
         raise ValueError("a proof needs a payment with proof_ext")
     _check_ext(payment.proof_ext if payment is not None else None)
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+    """Return the expenses module (R-G1).
+
+    Raises:
+        ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
+    """
+    if (
+        deps is None
+        or deps.folders is None
+        or deps.sheets is None
+        or deps.media is None
+        or deps.data_dir is None
+    ):
+        raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
+    settings = ExpenseSettings.from_erp(erp)
+    return Module(
+        name=NAME,
+        area=rights.AREA,
+        title=AREA_TITLES[rights.AREA],
+        commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]),),
+        button_prefix=handler.PREFIX,
+        handle=handler.ExpensesHandler(deps.folders, deps.sheets, settings, deps.data_dir),
+        catalog=EXPENSES,
+    )
 
 
 async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:

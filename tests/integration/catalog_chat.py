@@ -277,7 +277,13 @@ class CatalogChat:
         """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
         if self._sender == DB_CHATTER:
             await self._add_chatter()
-        enabled = ", ".join(self._factories)
+        # ``expenses`` cannot be built without its settings and seams, which only its own tests give.
+        factories = {
+            name: factory
+            for name, factory in self._factories.items()
+            if name != "expenses" or name in self.erp_modules
+        }
+        enabled = ", ".join(factories)
         catalog = {"company_anexos": [{"code": c, "address": a} for c, a in self.company_anexos]}
         modules = {**self.erp_modules}
         if "catalog" in self._factories:
@@ -285,7 +291,7 @@ class CatalogChat:
         # JSON is YAML, so the settings need no quoting care.
         text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n"
         (self._tmp_path / "erp.yaml").write_text(text, encoding="utf-8")
-        erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, self._factories, deps=self._deps)
+        erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, factories, deps=self._deps)
         assert erp is not None
         async with self._pool.connection() as conn:
             now = await db_now(conn)

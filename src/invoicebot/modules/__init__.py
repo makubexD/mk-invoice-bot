@@ -5,6 +5,11 @@ from collections.abc import Mapping
 from invoicebot.kernel.wiring import ModuleFactory
 from invoicebot.modules.admin import api as admin
 from invoicebot.modules.catalog import api as catalog
+from invoicebot.modules.expenses import api as expenses
 
 #: Every module the bot can enable, by name; ``erp.yaml`` picks from these (R-K17).
-AVAILABLE: Mapping[str, ModuleFactory] = {admin.NAME: admin.build, catalog.NAME: catalog.build}
+AVAILABLE: Mapping[str, ModuleFactory] = {
+    admin.NAME: admin.build,
+    catalog.NAME: catalog.build,
+    expenses.NAME: expenses.build,
+}
