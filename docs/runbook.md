@@ -808,10 +808,7 @@ see "Turn it on" below.
   - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included.
   - When the month's file is already in Drive, the totals recorded are those of the PDF just sent, not of that file.
   - `password_secret` may name any secret except a `sol_` one, so a config mistake tries another secret as a password.
-- **Also before turning it on:** move the intake out of the webhook request. Today the download, the unlock and the
-  Drive calls run inside the message's transaction, and the wait for the shared heavy slot has no deadline. Several
-  PDFs sent at once can use up the database pool and stall capture.
-- **Turn it on**, only after that and all three. Enabling `bank` before the second one turns **every** ERP module off.
+- **Turn it on**, only after all three. Enabling `bank` before the second one turns **every** ERP module off.
   1. Drive is wired for `bank`, with the full Drive scope (E-D049). Today `erp_seams.py` builds the Drive adapter only
      when `expenses` is enabled, from its `account`.
   2. The composition-root change, for the coordinator. `app.py` and `cli.py` pass `media` but no `pdf_unlocker`.
@@ -820,6 +817,9 @@ see "Turn it on" below.
      - `cli.py` only builds the Menús. It passes `HelperUnlocker(passwords=(), slot=HEAVY)`, so it loads no
        password. Left out, publishing the Menús drops every ERP command.
   3. `bank` is added to `enabled`, and the app is restarted.
+- **A slow or missing answer.** Statements are read one at a time and wait for the same slot as OCR, so an answer can
+  take a while. A PDF with no answer after a few minutes (for example after a restart) is sent again; the month is
+  never filed twice.
 - **First run.** Months older than the last closed one are listed together (BA-003). The owner's first real statement
   is checked in a Claude session on the server, never by the `mk-exec` worker; a header it does not read becomes a
   fixes plan.
