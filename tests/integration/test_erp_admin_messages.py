@@ -16,7 +16,7 @@ from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.front_door import FrontDoor
-from invoicebot.kernel.text_store import StoredText, save_text
+from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
 from invoicebot.kernel.wiring import erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.queue.outbox import OutboxSender
@@ -220,3 +220,142 @@ async def test_a_button_for_a_text_that_no_longer_exists_shows_the_home(chat: Ch
     [reply] = await chat.send(button_id="ad_m_card_ZZ-999")
 
     assert reply.rule_id == "AD-039"
+
+
+async def _stored(pool: Pool) -> dict[str, str]:
+    async with pool.connection() as conn:
+        return {row.text_id: row.body for row in await stored_texts(conn)}
+
+
+async def _audits(pool: Pool) -> list[tuple[str, str, dict[str, str]]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT action, subject, detail FROM k_audit ORDER BY id")
+        return [(row[0], row[1], row[2]) for row in await cur.fetchall()]
+
+
+async def _ask_to_change(chat: Chat, text_id: str) -> OutboundMessage:
+    """Open ``text_id`` from Mensajes and press "Cambiar"."""
+    await chat.mensajes()
+    _, card = await chat.send(text_id)
+    [asked] = await chat.press(card, "Cambiar")
+    return asked
+
+
+async def test_a_change_is_previewed_saved_and_used_at_once(chat: Chat, db_pool: Pool) -> None:
+    """R-A12, R-A13, R-A3: nothing is stored before "Guardar"; then the new text is sent."""
+    asked = await _ask_to_change(chat, "AD-039")
+
+    [preview] = await chat.send("Pendientes: escribe una palabra.")
+    before_saving = await _stored(db_pool)
+    [saved] = await chat.press(preview, "Guardar")
+    home = await chat.mensajes()
+
+    assert asked.rule_id == "AD-049"
+    assert preview.rule_id == "AD-050"
+    assert titles(preview) == ["Guardar", "Cambiar", "Cancelar"]
+    assert before_saving == {}
+    assert saved.rule_id == "AD-051"
+    assert "Pendientes: escribe una palabra." in home.text
+    [(action, subject, detail)] = await _audits(db_pool)
+    assert (action, subject, detail["after"]) == (
+        "text_changed",
+        "AD-039",
+        "Pendientes: escribe una palabra.",
+    )
+    assert detail["before"].startswith("Escribe una palabra del mensaje")
+
+
+async def test_original_asks_first_and_removes_the_row(chat: Chat, db_pool: Pool) -> None:
+    """R-A4, R-A12: "Original" shows the default and "Sí, volver" restores it."""
+    await _ask_to_change(chat, "AD-039")
+    [preview] = await chat.send("Otra frase.")
+    await chat.press(preview, "Guardar")
+    await chat.mensajes()
+    _, card = await chat.send("AD-039")
+
+    [ask] = await chat.press(card, "Original")
+    [done] = await chat.press(ask, "Sí, volver")
+
+    assert ask.rule_id == "AD-052"
+    assert titles(ask) == ["Sí, volver", "Cancelar"]
+    assert done.rule_id == "AD-053"
+    assert await _stored(db_pool) == {}
+    assert [action for action, _, _ in await _audits(db_pool)] == ["text_changed", "text_restored"]
+
+
+async def test_saving_the_default_leaves_no_row(chat: Chat, db_pool: Pool) -> None:
+    """R-A4: only changes are stored."""
+    await _ask_to_change(chat, "AD-045")
+
+    [preview] = await chat.send("¿De qué área?")
+    await chat.press(preview, "Guardar")
+
+    assert await _stored(db_pool) == {}
+
+
+@pytest.mark.parametrize(
+    ("text_id", "typed", "refusal"),
+    [
+        ("AD-012", "Hola {nombre} {link}", "AD-054"),
+        ("AD-039", "Hola {name}", "AD-055"),
+        ("AD-012", "Hola {name}", "AD-056"),
+        ("AD-012", "Hola {name {link}", "AD-057"),
+        ("AD-039", "a" * 601, "AD-058"),
+        ("AD-105", "dos\nlíneas", "AD-059"),
+        ("AD-017", "{name} y {name}", "AD-061"),
+        ("AD-111", "volver", "AD-062"),
+        ("AD-039", "   ", "AD-049"),
+    ],
+)
+async def test_a_refused_text_says_why_and_takes_the_next(
+    chat: Chat, db_pool: Pool, text_id: str, typed: str, refusal: str
+) -> None:
+    """R-A5, R-A6: a refusal stores nothing and the person stays on the same step."""
+    await _ask_to_change(chat, text_id)
+
+    [refused] = await chat.send(typed)
+    [cancelled] = (await chat.press(refused, "Cancelar"))[-1:]
+
+    assert refused.rule_id == refusal
+    assert cancelled.rule_id == "AD-047"
+    assert await _stored(db_pool) == {}
+
+
+async def test_the_answer_after_a_refusal_is_taken(chat: Chat) -> None:
+    """R-A6: the step stays open."""
+    await _ask_to_change(chat, "AD-017")
+    await chat.send("sin nombre")
+
+    [preview] = await chat.send("Ya entró {name}.")
+
+    assert preview.rule_id == "AD-050"
+    assert "Ya entró Ana." in preview.text
+
+
+async def test_an_old_guardar_stores_nothing(chat: Chat, db_pool: Pool) -> None:
+    """R-A12: a "Guardar" for a change that no longer waits only shows the card."""
+    await _ask_to_change(chat, "AD-039")
+    [preview] = await chat.send("Otra frase.")
+    await chat.mensajes()
+
+    replies = await chat.press(preview, "Guardar")
+
+    assert replies[-1].rule_id == "AD-047"
+    assert await _stored(db_pool) == {}
+
+
+async def test_a_label_another_button_took_cannot_be_restored(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A6: going back to the original would give two equal buttons, so the change stays."""
+    await _store(db_pool, "AD-110", "Editar")
+    await _store(db_pool, "AD-111", "Cambiar texto")
+    chat = await _start(db_pool, tmp_path, "whatsapp")
+    chat.front_door.texts.put(StoredText("AD-110", "Original", OWNER, datetime.now(UTC)))
+    await chat.send("/admin")
+    await chat.send(button_id="ad_m_home")
+    _, card = await chat.send("AD-111")
+    [ask] = await chat.press(card, "Cambiar texto")
+
+    [refused] = await chat.press(ask, "Sí, volver")
+
+    assert refused.rule_id == "AD-062"
+    assert (await _stored(db_pool))["AD-111"] == "Cambiar texto"

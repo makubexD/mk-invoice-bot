@@ -1,16 +1,19 @@
-"""Admin → Mensajes: find an ERP text and read it (admin spec R-A9 to R-A11).
+"""The Admin → Mensajes screens: find an ERP text, read it, change it (admin spec R-A9 to R-A13).
 
 Every title and sentence comes from ``ctx.texts``, so these screens can be reworded too. Typed
-text searches; the focus keeps which list is open, so "Más" shows its next page.
+text searches, or is the new wording once "Cambiar" asked for it. Nothing is stored before
+"Guardar"; the focus keeps which list is open and which change waits.
 """
 
+from collections.abc import Awaitable, Callable
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.text_check import fields
+from invoicebot.kernel.text_check import LABEL, Problem, ProblemKind, check_edit, fields
+from invoicebot.kernel.text_store import StoredText, delete_text, save_text
 from invoicebot.modules.admin.message_search import search
 
 PREFIX = "ad_m_"
@@ -24,8 +27,11 @@ _CARD = f"{PREFIX}card_"
 _TO_MENU = "ad_back"
 
 SEARCH_STEP = "msg_search"
+_EDIT_STEP = "msg_edit"
+_CONFIRM_STEP = "msg_confirm"
+_RESTORE_STEP = "msg_restore"
 #: The steps where typed text is the answer, even "gastos" (R-A23).
-TEXT_STEPS = frozenset({SEARCH_STEP})
+TEXT_STEPS = frozenset({SEARCH_STEP, _EDIT_STEP, _CONFIRM_STEP, _RESTORE_STEP})
 
 _PAGE_ROWS = 8
 _TITLE_MAX_CHARS = 20
@@ -49,7 +55,10 @@ async def home(ctx: ModuleContext) -> None:
 
 async def press(ctx: ModuleContext, button: str) -> None:
     """Answer a Mensajes button; one for something that no longer exists shows the home."""
-    if button == _CHANGED:
+    verb, _, subject = button.removeprefix(PREFIX).partition("_")
+    if (action := _ACTIONS.get(verb)) is not None and subject in ctx.texts:
+        await action(ctx, subject)
+    elif button == _CHANGED:
         await _show_list(ctx, {"list": "changed"})
     elif button == _AREAS:
         await _show_areas(ctx)
@@ -58,14 +67,18 @@ async def press(ctx: ModuleContext, button: str) -> None:
     elif button == _MORE and ctx.focus is not None and "list" in ctx.focus.state:
         state = ctx.focus.state
         await _show_list(ctx, {**state, "page": state.get("page", 0) + 1})
-    elif (text_id := button.removeprefix(_CARD)) in ctx.texts:
-        await _show_card(ctx, text_id)
     else:
         await home(ctx)
 
 
 async def typed(ctx: ModuleContext, text: str) -> None:
-    """Search for what was typed; an exact code opens its card."""
+    """Take the new wording when one was asked for; else search, and an exact code opens its card."""
+    focus = ctx.focus
+    if focus is not None and focus.step in (_EDIT_STEP, _CONFIRM_STEP):
+        text_id = str(focus.state.get("id"))
+        if text_id in ctx.texts:
+            await _take_text(ctx, text_id, text.strip())
+            return
     query = text.strip()
     found = search(ctx.texts, query)
     if len(found) == 1 and found[0].casefold() == query.casefold():
@@ -154,9 +167,150 @@ async def _origin(ctx: ModuleContext, text_id: str) -> str:
 
 def _notes(ctx: ModuleContext, text_id: str) -> str:
     """What the bot fills in for each placeholder, or nothing (AD-503)."""
-    default = ctx.texts.default(text_id)
-    names = sorted(fields(default), key=lambda name: default.index(f"{{{name}}}"))
+    names = _placeholders(ctx, text_id)
     if not names:
         return ""
     meanings = "; ".join(f"{{{name}}} {ctx.texts.sample(text_id, name)[0]}" for name in names)
     return ctx.texts["AD-503"].format(list=meanings)
+
+
+def _joined(names: list[str]) -> str:
+    """``{a}, {b} y {c}``."""
+    braced = [f"{{{name}}}" for name in names]
+    return " y ".join(filter(None, [", ".join(braced[:-1]), braced[-1]]))
+
+
+def _placeholders(ctx: ModuleContext, text_id: str) -> list[str]:
+    """The placeholders of the default, in the order they appear."""
+    default = ctx.texts.default(text_id)
+    return sorted(fields(default), key=lambda name: default.index(f"{{{name}}}"))
+
+
+def _check(ctx: ModuleContext, text_id: str, new: str) -> Problem | None:
+    taken = ctx.texts.other_labels(text_id) if ctx.texts.kind(text_id) == LABEL else ()
+    return check_edit(ctx.texts.default(text_id), new, ctx.texts.kind(text_id), taken)
+
+
+async def _ask_text(ctx: ModuleContext, text_id: str) -> None:
+    """Ask for the new wording, naming the placeholders to keep (AD-048, AD-049)."""
+    await ctx.set_focus(_EDIT_STEP, {"id": text_id})
+    cancel = (_button(ctx, f"{PREFIX}cancel_{text_id}", "AD-113"),)
+    names = _placeholders(ctx, text_id)
+    if names:
+        await ctx.reply("AD-048", buttons=cancel, placeholders=_joined(names))
+    else:
+        await ctx.reply("AD-049", buttons=cancel)
+
+
+async def _take_text(ctx: ModuleContext, text_id: str, new: str) -> None:
+    """Preview a valid wording (AD-050), or say what is wrong and wait for another."""
+    problem = _check(ctx, text_id, new)
+    if problem is not None:
+        await _refuse(ctx, text_id, problem, new)
+        return
+    await ctx.set_focus(_CONFIRM_STEP, {"id": text_id, "new": new})
+    buttons = (
+        _button(ctx, f"{PREFIX}save_{text_id}", "AD-112"),
+        _button(ctx, f"{PREFIX}edit_{text_id}", "AD-110"),
+        _button(ctx, f"{PREFIX}cancel_{text_id}", "AD-113"),
+    )
+    await ctx.reply("AD-050", buttons=buttons, preview=_preview(ctx, text_id, new))
+
+
+async def _refuse(ctx: ModuleContext, text_id: str, problem: Problem, new: str) -> None:
+    """Say why ``new`` cannot be used; the person stays on the same step (R-A6)."""
+    if problem.kind is ProblemKind.EMPTY:
+        await _ask_text(ctx, text_id)
+        return
+    await ctx.set_focus(_EDIT_STEP, {"id": text_id})
+    cancel = (_button(ctx, f"{PREFIX}cancel_{text_id}", "AD-113"),)
+    placeholders = _placeholders(ctx, text_id)
+    values: dict[str, Any] = {"placeholders": _joined(placeholders)} if placeholders else {}
+    named = _joined(list(problem.names)) if problem.names else ""
+    if problem.kind is ProblemKind.UNKNOWN:
+        refusal = "AD-054" if placeholders else "AD-055"
+        values["unknown"] = named
+    elif problem.kind is ProblemKind.MISSING:
+        refusal = "AD-056"
+        values["missing"] = named
+    elif problem.kind is ProblemKind.REPEAT:
+        refusal = "AD-061"
+        values["repeated"] = named
+    elif problem.kind is ProblemKind.LENGTH:
+        refusal = "AD-058"
+        values |= {"max": problem.limit, "length": problem.length}
+    else:
+        refusal = _PLAIN_REFUSALS[problem.kind]
+        values["text"] = new
+    await ctx.reply(refusal, buttons=cancel, **values)
+
+
+async def _save(ctx: ModuleContext, text_id: str) -> None:
+    """Store the previewed wording (AD-051); an old "Guardar" only shows the card."""
+    focus = ctx.focus
+    if focus is None or focus.step != _CONFIRM_STEP or focus.state.get("id") != text_id:
+        await _show_card(ctx, text_id)
+        return
+    new = str(focus.state["new"])
+    if (problem := _check(ctx, text_id, new)) is not None:  # another label may have taken it meanwhile
+        await _refuse(ctx, text_id, problem, new)
+        return
+    await _store(ctx, text_id, new, "text_changed")
+    await ctx.reply("AD-051", buttons=(_back(ctx),), code=text_id)
+
+
+async def _ask_restore(ctx: ModuleContext, text_id: str) -> None:
+    """Show the original wording and ask before going back to it (AD-052)."""
+    if ctx.texts.change_of(text_id) is None:
+        await _show_card(ctx, text_id)
+        return
+    await ctx.set_focus(_RESTORE_STEP, {"id": text_id})
+    buttons = (
+        _button(ctx, f"{PREFIX}yes_{text_id}", "AD-114"),
+        _button(ctx, f"{PREFIX}cancel_{text_id}", "AD-113"),
+    )
+    await ctx.reply("AD-052", buttons=buttons, text=ctx.texts.default(text_id))
+
+
+async def _restore(ctx: ModuleContext, text_id: str) -> None:
+    """Go back to the original (AD-053), unless another button now says the same (AD-062)."""
+    focus = ctx.focus
+    if focus is None or focus.step != _RESTORE_STEP or focus.state.get("id") != text_id:
+        await _show_card(ctx, text_id)
+        return
+    default = ctx.texts.default(text_id)
+    if (problem := _check(ctx, text_id, default)) is not None:
+        await ctx.set_focus(SEARCH_STEP, {})
+        await ctx.reply(_PLAIN_REFUSALS[problem.kind], buttons=(_back(ctx),), text=default)
+        return
+    await _store(ctx, text_id, default, "text_restored")
+    await ctx.reply("AD-053", buttons=(_back(ctx),), code=text_id)
+
+
+async def _store(ctx: ModuleContext, text_id: str, new: str, action: str) -> None:
+    """Write the change and its audit row in the message's transaction (R-A4, R-A13)."""
+    before = ctx.texts[text_id]
+    row = None if new == ctx.texts.default(text_id) else StoredText(text_id, new, ctx.person, ctx.now)
+    if row is None:
+        await delete_text(ctx.conn, text_id)
+    else:
+        await save_text(ctx.conn, row)
+    await ctx.audit(action, text_id, {"before": before, "after": new})
+    ctx.text_changed(text_id, row)
+    await ctx.set_focus(SEARCH_STEP, {})
+
+
+_PLAIN_REFUSALS = {
+    ProblemKind.BRACES: "AD-057",
+    ProblemKind.LINES: "AD-059",
+    ProblemKind.TAKEN: "AD-062",
+}
+
+_ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
+    "card": _show_card,
+    "cancel": _show_card,
+    "edit": _ask_text,
+    "save": _save,
+    "orig": _ask_restore,
+    "yes": _restore,
+}
