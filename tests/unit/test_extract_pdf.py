@@ -149,7 +149,7 @@ def _run_helper(
     monkeypatch: pytest.MonkeyPatch, capsys: pytest.CaptureFixture[str], pdf: Path
 ) -> dict[str, object]:
     """Run the helper over ``pdf``'s bytes on stdin with resource limits disabled."""
-    monkeypatch.setattr(helper, "_limit_resources", lambda: None)
+    monkeypatch.setattr(helper, "limit_resources", lambda: None)
     _feed_stdin(monkeypatch, pdf.read_bytes())
 
     assert helper.main(_argv(helper.PDF_INPUT_KIND)) == 0

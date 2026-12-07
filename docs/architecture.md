@@ -59,6 +59,8 @@ flowchart LR
         kernel["kernel: registry, texts, people, grants, audit, chat focus"]
         modules["modules: ERP areas, one api.py each"]
         catalog_load["catalog_load: first-load readers (Drive, mail, files)"]
+        erp_google["erp_google: Drive, Sheets and Gmail for the ERP"]
+        filetext["filetext: the ERP's file reader"]
     end
 
     app["app.py: startup wiring"]
@@ -108,6 +110,12 @@ flowchart LR
     api --> kernel
     modules --> kernel
     app --> modules
+    app --> erp_google
+    app --> filetext
+    erp_google --> sinks
+    erp_google --> kernel
+    filetext --> extract
+    filetext --> kernel
     cli --> catalog_load
     catalog_load --> modules
     catalog_load --> sinks
@@ -136,6 +144,8 @@ flowchart LR
 | `kernel`       | Shared services ERP modules build on: registry, texts, people, grants, audit (E1a).            |
 | `modules`      | ERP areas; each is a package with one public `api.py` (R-K2).                                  |
 | `catalog_load` | Reads the Drive and mailbox for the catalog's first load; hands rows to `catalog.api` (R-C23). |
+| `erp_google`   | The Google side of the kernel's storage and mail ports (R-G2).                                 |
+| `filetext`     | Reads a photo, PDF or XML for the ERP, in the sandboxed helper (E-D045).                       |
 | `events`       | Signed event webhooks to subscribers; a placeholder until v1.1.                                |
 
 Two rules shape the arrows:
