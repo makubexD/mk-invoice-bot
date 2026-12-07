@@ -7,6 +7,8 @@ import hashlib
 import logging
 import os
 import stat
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
@@ -858,3 +860,44 @@ async def test_fetch_cancelled_with_nothing_paid_keeps_no_folder(out_dir: Path) 
     await _cancel_mid_download(_CancelledMidDownload(()), out_dir)
 
     assert _names(out_dir.parent) == [out_dir.name]
+
+
+class _ReturnsWithTheWorkerBusy(FakeSunat):
+    """Ends as ``error`` or with the files, leaving the loop's only worker thread busy until ``free``."""
+
+    def __init__(self, error: SunatPortError | None = None) -> None:
+        super().__init__({}, {KEY: {"pdf": PDF, "xml": XML}})
+        self.ended = asyncio.Event()
+        self.free = threading.Event()
+        self._error = error
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        fetched = await super().fetch_document(key, kinds)
+        asyncio.get_running_loop().run_in_executor(None, self.free.wait, 5)
+        self.ended.set()
+        if self._error is not None:
+            raise self._error
+        return fetched
+
+
+@pytest.mark.parametrize(
+    ("error", "kept"),
+    [(None, ["pdf", "xml"]), (SunatUnavailable(None, paid_files=(_PAID_PDF,)), ["pdf"])],
+    ids=["downloaded", "port-error"],
+)
+async def test_fetch_cancelled_with_the_write_still_queued_keeps_the_paid_files(
+    out_dir: Path, error: SunatPortError | None, kept: list[str]
+) -> None:
+    """R-S5, E-D055: a shutdown right after the port call ends loses no paid file."""
+    asyncio.get_running_loop().set_default_executor(ThreadPoolExecutor(max_workers=1))
+    port = _ReturnsWithTheWorkerBusy(error)
+    run = asyncio.create_task(_fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir))
+    async with asyncio.timeout(5):
+        await port.ended.wait()
+    run.cancel()
+    port.free.set()
+    with pytest.raises(asyncio.CancelledError):
+        await run
+
+    folder = paid_dir(out_dir.parent, DocKey("20000000001", "01", "E001", 40, "recibido"))
+    assert sorted(file.name for file in folder.glob("*")) == kept
