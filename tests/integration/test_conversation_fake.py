@@ -57,7 +57,7 @@ EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 # Both RUCs come from tests/synthetic_rucs.txt; the DNI is the one test_pipeline_route uses.
 OWNER_RUC = "20000000001"
 WORK_RUC = "51900000000"
-DNI_BUYER = "40382716"
+DNI_BUYER = "40000001"
 OWNER_FLOW = "personal_google"
 WORK_FLOW = "work_microsoft"
 FULL_PROFILE = "yo"

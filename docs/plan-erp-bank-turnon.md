@@ -62,7 +62,7 @@ Test: `uv run pytest -q tests/unit/test_bank_settings.py`
 
 ## Step 5: an obviously fake test DNI `[inline: no mk-exec]`
 
-- `40382716` → `40000001` and `40382799` → `40000002` (the `40000000` convention of `config/example.yaml`) in
+- The buyer DNIs become `40000001` and `40000002` (the `40000000` convention of `config/example.yaml`) in
   `tests/integration/test_pipeline_route.py`, and the same value in `test_intake.py`, `test_conversation_fake.py` and
   `tests/unit/test_questions.py`.
 
