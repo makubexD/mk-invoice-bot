@@ -567,6 +567,16 @@ Buttons, list rows, the words the messages are filled with and the descriptions 
 there too, except those of Estados de cuenta and Catálogo (still fixed). A changed Menú description is published
 again at once.
 
+### Ajustes (admin spec R-A16 to R-A20)
+
+The Gastos book, its first row, the accountants' copy, the `Facturas` folder and the statements folder are changed in
+`/admin` → Ajustes → Archivos: send the file's or folder's address, and for a spreadsheet pick the tab. The Google
+account in `erp.yaml` must be able to open it, or the change is refused. It applies from the next message or run, with
+no restart; "Original" goes back to the value in `erp.yaml`.
+
+A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file does not move a changed setting. After
+a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command
@@ -801,10 +811,10 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   `copy_delay_minutes` it overwrites the whole accountants' copy tab.
 - **Retire the macro (R-G18).** Once the live accountants' copy matches the book, stop running the macro that copied
   it by hand and hide its button, so nobody overwrites the bot's copy with a stale one.
-- **New year's tab (E-D092).** Make the new tab, change `book.tab` and `accountants_copy.tab` in `erp.yaml`, check
-  the file and restart. Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
+- **New year's tab (E-D092).** Make the new tab, then change the book and the accountants' copy in `/admin` → Ajustes
+  (see "Ajustes" above). Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
   late invoice still rewrites its row there. Rows typed in the old tab after the switch are not read, and old rows
-  copied into the new tab count twice in the monthly check. The config check refuses a copy in the book's own file. If `book` moves to another file, a copy left on an
+  copied into the new tab count twice in the monthly check. A copy in the book's own file is refused. If `book` moves to another file, a copy left on an
   old book tab is not written (`accountants_copy names a tab of the book` in the log).
 - **While it runs:**
   - A month is checked only on a day the book could be read. `expenses daily: the book could not be read` (down or
