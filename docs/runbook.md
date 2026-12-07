@@ -696,7 +696,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 `admin: true` profile hold it, anyone else gets it from **Permisos** (step 3) or an invite.
 
 - **What it writes in your files.** New folders and files under `Facturas`; rows at the end of the book tab (columns A
-  to G), and later the concept (column C) of its own rows; columns A to M of the accountants' copy tab. It never deletes or
+  to G), and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
   renames anything it did not create.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
@@ -791,7 +791,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 - **New year's tab (E-D092).** Make the new tab, change `book.tab` and `accountants_copy.tab` in `erp.yaml`, check
   the file and restart. Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
   late invoice still rewrites its row there. Rows typed in the old tab after the switch are not read, and old rows
-  copied into the new tab count twice in the monthly check.
+  copied into the new tab count twice in the monthly check. A copy left on a tab of the book is not written
+  (`accountants_copy names a tab of the book` in the log).
 - **While it runs:**
   - A month is checked only on a day the book could be read; `expenses daily: the book could not be read` in the log
     means it waits for the next day.
@@ -799,7 +800,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
   - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
-    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again.
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: pick only an invoice you expected.
     Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
 - **Turn it off.** Remove `expenses` from `enabled`, then check, restart and publish the Menú (§19 steps 1 and 2),
   so `/gastos` leaves it. Folders, files, rows and the database stay; nothing more is written, so the accountants'

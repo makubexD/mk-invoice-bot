@@ -220,3 +220,18 @@ def test_the_check_script_accepts_a_setup_that_can_work(
 ) -> None:
     """R-G27: a complete setup passes, and a module that is off needs no accounts."""
     assert _run_check(tmp_path, modules, config, enabled=enabled) == 0
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        {**SECTION, "facturas_folder_id": "https://drive.google.com/drive/folders/abc"},
+        {**SECTION, "book": {**SECTION["book"], "spreadsheet_id": "abc/edit#gid=0"}},
+        {**SECTION, "accountants_copy": {**SECTION["accountants_copy"], "spreadsheet_id": "<id>"}},
+    ],
+    ids=["folder-link", "book-link", "copy-placeholder"],
+)
+def test_a_pasted_link_is_not_an_id(section: dict[str, Any]) -> None:
+    """R-G27: the check refuses what Drive and Sheets would only refuse after the restart."""
+    with pytest.raises(ValueError, match="should match pattern"):
+        ExpenseSettings.from_erp(_erp({"expenses": section}))

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -228,3 +229,25 @@ async def test_none_of_these_is_recorded_and_not_asked_again(db_pool: Pool, tmp_
         )
         row = await cur.fetchone()
     assert row == (1,)
+
+
+async def test_presses_search_the_mailbox_one_at_a_time(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G20: each search holds its attachments, so a burst of presses must not stack them."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    asked.mail.deliver()
+    running, most = 0, 0
+
+    async def slow() -> None:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+
+    asked.mail.during = slow
+    await asyncio.gather(
+        asked.chat.press(f"gas_invmore_{asked.expense.id}_0"),
+        asked.chat.press(f"gas_invmore_{asked.expense.id}_0"),
+    )
+
+    assert most == 1

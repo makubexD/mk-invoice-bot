@@ -41,6 +41,9 @@ from invoicebot.modules.expenses.texts_es import PIECES
 
 logger = logging.getLogger(__name__)
 
+#: One press at a time searches the mailbox: each search holds every attachment it read.
+_PRESS_LOCK = asyncio.Lock()
+
 Conn = AsyncConnection[Any]
 
 #: An invoice may be dated this long before its expense was opened.
@@ -150,12 +153,20 @@ async def _again(
     return None, [], False
 
 
+def _one_at_a_time(job: after.Job) -> after.Job:
+    async def waited(task: TaskContext) -> None:
+        async with _PRESS_LOCK:
+            await job(task)
+
+    return waited
+
+
 def pick(
     env: ExpensesEnv, expense_id: int, doc: str, *, person: str, typed: tuple[Decimal, str] | None = None
 ) -> after.Job:
     """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none."""
 
-    async def job(task: TaskContext) -> None:
+    async def file_it(task: TaskContext) -> None:
         expense, found, mail_down = await _again(env, task, expense_id)
         if expense is None:
             return
@@ -179,7 +190,7 @@ def pick(
             logger.warning("expenses invoices: Drive is unavailable; the chosen invoice was not filed")
             await _say_not_filed(task, person, doc)
 
-    return job
+    return _one_at_a_time(file_it)
 
 
 async def _fingerprint(candidate: Candidate) -> dict[str, str | None]:
@@ -213,14 +224,14 @@ async def _say_not_filed(task: TaskContext, person: str, doc: str) -> None:
 def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) -> after.Job:
     """Return the job that sends ``person`` the rows of GA-020 from ``offset``."""
 
-    async def job(task: TaskContext) -> None:
+    async def send(task: TaskContext) -> None:
         expense, found, _mail_down = await _again(env, task, expense_id)
         if expense is None or len(found) <= offset:
             return
         async with task.transaction() as conn:
             await _send_question(task, conn, person, expense, found, offset)
 
-    return job
+    return _one_at_a_time(send)
 
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:

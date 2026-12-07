@@ -4,12 +4,14 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import time
-from typing import Literal, Self
+from typing import Annotated, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from invoicebot.kernel.config import ErpConfig
 
+#: A Drive or spreadsheet id; a pasted link or a placeholder is not one.
+GoogleId = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9_-]+$")]
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
 
@@ -19,7 +21,7 @@ class BookSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    spreadsheet_id: str
+    spreadsheet_id: GoogleId
     tab: str
     first_row: int = Field(FIRST_BOOK_ROW, ge=FIRST_BOOK_ROW)
 
@@ -29,7 +31,7 @@ class CopySettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    spreadsheet_id: str
+    spreadsheet_id: GoogleId
     tab: str
 
 
@@ -56,7 +58,7 @@ class ExpenseSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    facturas_folder_id: str
+    facturas_folder_id: GoogleId
     book: BookSettings
     account: str
     mailbox_account: str
