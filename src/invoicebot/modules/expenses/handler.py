@@ -11,6 +11,7 @@ from invoicebot.modules.expenses import (
     after,
     queries,
     rights,
+    screens_card,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
 )
 from invoicebot.modules.expenses.screens import PREFIX, SCREENS, STEPS, Seams, button, screen

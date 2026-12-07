@@ -1,0 +1,279 @@
+""" "Pendientes", "Buscar gasto" and the expense card on both channels (R-G3, R-G12, R-G22, R-G23)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    DB_CHATTER,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from invoicebot.kernel import store
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
+from invoicebot.modules.expenses.settings import Account
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+SETTINGS = {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
+BANK = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"}]}
+OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+SENT = datetime(2026, 11, 20, 15, 0, tzinfo=UTC)
+OTHER = "luis"
+PAID = NewPayment(
+    Decimal("1200.00"),
+    "PEN",
+    date(2026, 11, 14),
+    Account(code="BA-PEN", name="Banco A", currency="PEN", sheet_code="A S/"),
+    None,
+)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """Expenses point at catalog parties, so they go before and after each test."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+def _chat(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> CatalogChat:
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        reader=None,
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": BANK}
+    return chat
+
+
+async def _expenses(
+    pool: Pool, count: int, *, creator: str = OWNER, paid: bool = False, vendor: str = "Grifo Sur"
+) -> list[Expense]:
+    """Open ``count`` November expenses of one vendor, numbered from the month's next number."""
+    async with pool.connection() as conn:
+        party = await add_party(conn, vendor)
+        category = await category_id(conn, "Combustible")
+        opened = []
+        for i in range(count):
+            new = NewExpense(2026, 11, (), party, vendor, category, True, PAID if paid else None)
+            opened.append(
+                await expenses.open_expense(conn, new, actor=creator, now=OPENED + timedelta(minutes=i))
+            )
+    return opened
+
+
+async def _say(chat: CatalogChat, text: str) -> Replies:
+    chat.at(SENT)
+    return await chat.send(text)
+
+
+async def _search(chat: CatalogChat, text: str) -> Replies:
+    await _say(chat, "/gastos")
+    await chat.press("gas_search")
+    return await _say(chat, text)
+
+
+def _titles(replies: Replies) -> list[str]:
+    return [b.title for b in replies[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_pending_lists_each_expense_with_its_vendor(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G3: oldest first, the number as title and the vendor as description."""
+    await _expenses(db_pool, 3)
+    chat = _chat(db_pool, tmp_path, channel)
+    await _say(chat, "/gastos")
+
+    replies = await chat.press("gas_pending")
+
+    assert [r.rule_id for r in replies] == ["GA-034"]
+    rows = [(b.title, b.description) for b in replies[0].buttons]
+    assert rows == [(f"G-2026-11-{n:02d}", "Grifo Sur") for n in (1, 2, 3)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_pending_pages_at_nine_rows(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G3: nine rows plus "Más", which shows the rest."""
+    await _expenses(db_pool, 11)
+    chat = _chat(db_pool, tmp_path, channel)
+    await _say(chat, "/gastos")
+
+    first = await chat.press("gas_pending")
+    rest = await chat.press(first[0].buttons[-1].id)
+
+    assert len(first[0].buttons) == 10
+    assert _titles(first)[-1] == "Más"
+    assert _titles(rest) == ["G-2026-11-10", "G-2026-11-11"]
+
+
+async def test_pending_with_nothing_says_so(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G3: GA-035."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _say(chat, "/gastos")
+
+    replies = await chat.press("gas_pending")
+
+    assert [r.rule_id for r in replies] == ["GA-035"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("typed", ["G-2026-11-14", "2026-11-14", "11-14", "14"])
+async def test_a_typed_number_opens_the_card(
+    db_pool: Pool, tmp_path: Path, channel: Channel, typed: str
+) -> None:
+    """R-G22: every number form, the year and month taken from the message."""
+    await _expenses(db_pool, 14)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await _search(chat, typed)
+
+    assert [r.rule_id for r in replies] == ["GA-009"]
+    assert replies[0].text.startswith("Gastos · G-2026-11-14\n")
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_vendor_name_lists_its_expenses_newest_first(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G22: other text searches vendor names, nine rows plus "Más"."""
+    await _expenses(db_pool, 11)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    first = await _search(chat, "grifo")
+    chat.at(SENT + timedelta(minutes=1))  # the focus holding the search must still be live
+    rest = await chat.press(first[0].buttons[-1].id)
+
+    assert _titles(first)[0] == "G-2026-11-11"
+    assert len(first[0].buttons) == 10
+    assert _titles(rest) == ["G-2026-11-02", "G-2026-11-01"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_search_with_no_match_says_so(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G22: GA-017."""
+    await _expenses(db_pool, 1)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await _search(chat, "xyz")
+
+    assert replies.texts_with("GA-017") == ['Gastos\nNo encontré gastos con "xyz".']
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_card_shows_payments_and_the_missing_invoice(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G12: GA-009; "Anular" is not offered once a payment exists."""
+    expense = (await _expenses(db_pool, 1, paid=True))[0]
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert replies[0].text == (
+        "Gastos · G-2026-11-01\nGrifo Sur · Combustible\n"
+        "Pagos: S/ 1,200.00 · 14/11/2026 (pagado S/ 1,200.00)\nFactura: falta"
+    )
+    assert _titles(replies) == [
+        "Registrar pago",
+        "Adjuntar",
+        "Cambiar categoría",
+        "Marcar sin factura",
+        "Volver",
+    ]
+    async with db_pool.connection() as conn:
+        focus = await store.get_focus(conn, await chat.ready())
+    assert focus is not None
+    assert (focus.step, focus.state) == ("ficha", {"expense_id": expense.id})
+
+
+async def _cover(pool: Pool, holder: str, area: str) -> None:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT now()")
+        row = await cur.fetchone()
+        assert row is not None
+        cover = store.Cover(holder, OTHER, frozenset({area}), row[0] + timedelta(days=1))
+        await store.add_cover(conn, cover, OWNER, row[0])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("area", [None, "compras"])
+async def test_another_persons_expense_is_not_found(
+    db_pool: Pool, tmp_path: Path, channel: Channel, area: str | None
+) -> None:
+    """R-G23: not in Pendientes, search or by card id, also with a cover of another area."""
+    expense = (await _expenses(db_pool, 1, creator=OTHER))[0]
+    chat = _chat(db_pool, tmp_path, channel, DB_CHATTER)
+    if area is not None:
+        await _cover(db_pool, await chat.ready(), area)
+
+    await _say(chat, "/gastos")
+    pending = await chat.press("gas_pending")
+    by_number = await _search(chat, expense.number)
+    by_vendor = await _search(chat, "grifo")
+    by_card = await chat.press(f"gas_card_{expense.id}")
+
+    assert [r.rule_id for r in pending] == ["GA-035"]
+    assert [r[0].rule_id for r in (by_number, by_vendor, by_card)] == ["GA-017"] * 3
+    assert "Grifo" not in by_card[0].text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_cover_sees_the_card_without_the_creators_actions(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G23: a ``gastos`` cover pays and attaches, but may not cancel or change the category."""
+    expense = (await _expenses(db_pool, 1, creator=OTHER))[0]
+    chat = _chat(db_pool, tmp_path, channel, DB_CHATTER)
+    await _cover(db_pool, await chat.ready(), "gastos")
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    assert _titles(replies) == ["Registrar pago", "Adjuntar", "Marcar sin factura", "Volver"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_owner_sees_every_card_and_may_cancel_an_unpaid_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G23, R-G12: every action while the expense has no payment, within the channel limits."""
+    expense = (await _expenses(db_pool, 1, creator=OTHER))[0]
+    chat = _chat(db_pool, tmp_path, channel)
+
+    replies = await chat.press(f"gas_card_{expense.id}")
+
+    titles = _titles(replies)
+    assert titles[-2:] == ["Anular", "Volver"]
+    assert len(titles) <= 10
+    assert all(len(title) <= 20 for title in titles)

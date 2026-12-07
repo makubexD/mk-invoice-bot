@@ -141,6 +141,18 @@ async def missing_by_creator(conn: Conn) -> dict[str, list[PendingRow]]:
     return grouped
 
 
+async def labels(conn: Conn, expense: Expense) -> tuple[str, str]:
+    """Return the payee's short name and the category's name, hidden or not (GA-009)."""
+    cur = await conn.execute(
+        "SELECT p.short_name, c.name FROM catalog_parties p, catalog_categories c "
+        "WHERE p.id = %s AND c.id = %s",
+        (expense.party_id, expense.category_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None  # noqa: S101  # nosec B101  # both are foreign keys of the expense
+    return str(row[0]), str(row[1])
+
+
 async def last_category(conn: Conn, party_id: int) -> int | None:
     """Return the category of the payee's latest expense (R-G6)."""
     cur = await conn.execute(
