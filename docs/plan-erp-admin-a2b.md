@@ -27,7 +27,7 @@ Files: `src/invoicebot/modules/catalog/texts_es.py`, `view.py`, `api.py`, `handl
 constants.
 
 - Every button, row and list title gets an id with kind `LABEL`, the rows of "Editar" for a customer and
-  `review_doubts` ("Revisar dudas ({count})") included. "Ocultar", "Cambiar nombre" and "Categorías" get one id each.
+  `review_doubts` ("Revisar dudas ({n})") included. "Ocultar", "Cambiar nombre" and "Categorías" get one id each.
 - The load report built by the command line takes the stored button labels too (R-A3).
 - `test_catalog_texts.py`: the label limit is checked on the catalog's entries, and the new ranges are spec rows.
 - Cases: a stored "Proveedores" is the home row; a stored "Volver" and "Ocultar" show on a card; a stored "Revisar

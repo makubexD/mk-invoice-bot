@@ -110,7 +110,7 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
     available = await parties.categories(ctx.conn)
     if not available:
         await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
-        await show(ctx, "CA-115", [back(ids.HOME_BUTTON)])
+        await show(ctx, "CA-115", [back(ctx, ids.HOME_BUTTON)])
         return
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
@@ -120,7 +120,7 @@ async def _ask_category(ctx: CatalogContext, draft: dict[str, Any], *, page: int
     rows = [button(choice_id("prodcat", f"pick{category.id}", draft), category.name) for category in shown]
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(choice_id("prodcat", f"page{page + 1}", draft), texts_es.MORE))
+        rows.append(button(choice_id("prodcat", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]))
     await show(ctx, "CA-163", rows, record=_heading(draft))
 
 
@@ -179,9 +179,9 @@ async def _ask_export_unit(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     draft = stamped(draft)
     await ctx.set_focus("prod_export", focus_state(_SCREEN, draft=draft))
     rows = [
-        button(choice_id("prodexport", "same", draft), texts_es.SAME_UNIT),
+        button(choice_id("prodexport", "same", draft), ctx.texts[texts_es.SAME_UNIT]),
         button(choice_id("prodexport", "master", draft), texts_es.MASTER_CARTON),
-        button(choice_id("prodexport", "other", draft), texts_es.OTHER),
+        button(choice_id("prodexport", "other", draft), ctx.texts[texts_es.OTHER]),
     ]
     await show(ctx, "CA-165", rows, record=_heading(draft))
 
@@ -286,7 +286,7 @@ async def _save(ctx: CatalogContext, msg: InboundMessage, draft: dict[str, Any],
         export_unit = texts_es.PACKED_UNIT.format(unit=export_unit, factor=factor)
     await ctx.set_focus("products", focus_state("products"))
     # The way back goes on the last message.
-    home = [back(ids.HOME_BUTTON)]
+    home = [back(ctx, ids.HOME_BUTTON)]
     await show(
         ctx,
         "CA-014",
@@ -320,16 +320,16 @@ async def _show_card(ctx: CatalogContext, product: products.Product) -> None:
     await ctx.set_focus("prod_card", focus_state("product", record=product.id))
     merger = allowed(ctx.areas, "merge")
     rows = [
-        button(ids.button_id(name, record=product.id), title)
+        button(ids.button_id(name, record=product.id), ctx.texts[title])
         for name, title in _CARD_ROWS
         if merger or name != "prodnames"
     ]
-    rows.append(hide_row("prodhide", product.id, texts_es.PRODUCT_HIDE, product.hidden_at))
+    rows.append(hide_row(ctx, "prodhide", product.id, ctx.texts[texts_es.PRODUCT_HIDE], product.hidden_at))
     empty = texts_es.PIECES["empty"]
     await show(
         ctx,
         "CA-170",
-        [*rows, back(ids.button_id("products"))],
+        [*rows, back(ctx, ids.button_id("products"))],
         record=product.name,
         category=await _category_name(ctx, product.category_id),
         purchase=product.purchase_unit or empty,
@@ -483,14 +483,14 @@ async def _show_matches(ctx: CatalogContext, product: products.Product, text: st
     others = [hit for hit in hits if hit.id != product.id][start:]
     state = focus_state("product", page=page, record=product.id, draft={"text": text})
     await ctx.set_focus("prod_merge_search", state)
-    to_card = back(ids.button_id("product", record=product.id))
+    to_card = back(ctx, ids.button_id("product", record=product.id))
     if not others:
         await show(ctx, "CA-103", [to_card], record=product.name)
         return
     shown = others[:_MERGE_ROWS]
     rows = [button(ids.button_id("prodother", record=hit.id), hit.title) for hit in shown]
     if len(others) > _MERGE_ROWS:
-        rows.append(button(ids.button_id("prodfound", "page", page + 1), texts_es.MORE))
+        rows.append(button(ids.button_id("prodfound", "page", page + 1), ctx.texts[texts_es.MORE]))
     lines = numbered([_short(hit.title) for hit in shown])
     await show(ctx, "CA-174", [*rows, to_card], record=product.name, lines=lines)
 
@@ -509,8 +509,8 @@ async def _ask_to_merge(ctx: CatalogContext, kept: products.Product, other: prod
     state = focus_state("product", record=kept.id, draft={"other": other.id})
     await ctx.set_focus("prod_merge_confirm", state)
     rows = [
-        button(ids.button_id("produnite", record=other.id), texts_es.MERGE),
-        button(ids.button_id("product", record=kept.id), texts_es.CANCEL),
+        button(ids.button_id("produnite", record=other.id), ctx.texts[texts_es.MERGE]),
+        button(ids.button_id("product", record=kept.id), ctx.texts[texts_es.CANCEL]),
     ]
     count = await prices.count_prices(ctx.conn, other.id)
     await show(ctx, "CA-015", rows, record=kept.name, kept=kept.name, prices=count)

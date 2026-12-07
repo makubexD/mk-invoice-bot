@@ -59,8 +59,8 @@ async def _load_summary(ctx: CatalogContext, _msg: InboundMessage, _arg: str) ->
     """Show what the first load created (CA-031, R-C24)."""
     made = await load.summary(ctx.conn)
     rows = [
-        button(ids.button_id("doubts"), texts_es.LOAD_REVIEW),
-        button(ids.button_id("doubts", "later"), texts_es.LATER),
+        button(ids.button_id("doubts"), ctx.texts[texts_es.LOAD_REVIEW]),
+        button(ids.button_id("doubts", "later"), ctx.texts[texts_es.LATER]),
     ]
     await show(
         ctx,
@@ -79,11 +79,11 @@ async def _show_home(ctx: CatalogContext) -> None:
     """Show the counts and the catalog's sections."""
     open_doubts = await doubts.count_open(ctx.conn)
     sections = (
-        ("suppliers", texts_es.SUPPLIERS),
-        ("customers", texts_es.CUSTOMERS),
-        ("products", texts_es.PRODUCTS),
-        ("categories", texts_es.CATEGORIES),
-        ("doubts", texts_es.review_doubts(open_doubts)),
+        ("suppliers", ctx.texts[texts_es.SUPPLIERS]),
+        ("customers", ctx.texts[texts_es.CUSTOMERS]),
+        ("products", ctx.texts[texts_es.PRODUCTS]),
+        ("categories", ctx.texts[texts_es.CATEGORIES]),
+        ("doubts", ctx.texts[texts_es.REVIEW_DOUBTS].format(n=open_doubts)),
     )
     await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
     await show(
@@ -100,8 +100,8 @@ async def _show_home(ctx: CatalogContext) -> None:
 def _last_row(ctx: CatalogContext) -> Button:
     """Return "Volver" to Admin for an admin; ``/admin`` is closed to anyone else (R-C3)."""
     if "admin" in ctx.areas:
-        return back(ids.ADMIN_MENU)
-    return button(ids.button_id("exit"), texts_es.EXIT)
+        return back(ctx, ids.ADMIN_MENU)
+    return button(ids.button_id("exit"), ctx.texts[texts_es.EXIT])
 
 
 @screen("exit", INSIDE)
@@ -154,9 +154,9 @@ async def _similar(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None
         await _show_home(ctx)
         return
     found = await _similar_products(ctx, text)
-    to_home = back(ids.HOME_BUTTON)
+    to_home = back(ctx, ids.HOME_BUTTON)
     if not found:
-        create = button(ids.CREATE_PRODUCT, texts_es.CREATE_PRODUCT)
+        create = button(ids.CREATE_PRODUCT, ctx.texts[texts_es.CREATE_PRODUCT])
         await show(ctx, "CA-103", [create, to_home])
         return
     rows = [button(ids.button_id("product", record=item_id), name) for item_id, name in found]
@@ -179,17 +179,17 @@ async def _list_screen(ctx: CatalogContext, name: str, arg: str) -> None:
     shown = records[:_LIST_ROWS]
     rows = [button(ids.button_id(listed.card, record=item_id), title) for item_id, title, _ in shown]
     if len(records) > _LIST_ROWS:
-        rows.append(button(ids.button_id(name, "page", page + 1), texts_es.MORE))
+        rows.append(button(ids.button_id(name, "page", page + 1), ctx.texts[texts_es.MORE]))
     rows += [
-        button(ids.button_id(listed.new_screen), listed.new_title),
-        button(ids.button_id("hidden", name), texts_es.HIDDEN),
-        back(ids.HOME_BUTTON),
+        button(ids.button_id(listed.new_screen), ctx.texts[listed.new_title]),
+        button(ids.button_id("hidden", name), ctx.texts[texts_es.HIDDEN]),
+        back(ctx, ids.HOME_BUTTON),
     ]
     # A name a row had to cut is written out in the message.
     cut = [clip(full) for _, title, full in shown if row_title(title) != title]
     lines = "".join(f"\n{line}" for line in cut)
     await ctx.set_focus(name, focus_state(name, page=page))
-    await show(ctx, "CA-105", rows, title=listed.title, count=count, lines=lines)
+    await show(ctx, "CA-105", rows, title=ctx.texts[listed.title], count=count, lines=lines)
 
 
 async def _records(ctx: CatalogContext, listed: _List, *, offset: int) -> list[tuple[int, str, str]]:
@@ -247,9 +247,12 @@ async def _show_hits(
     shown = hits[:_HIT_ROWS]
     rows = [button(ids.button_id(hit.kind, record=hit.id), hit.title) for hit in shown]
     if len(hits) > _HIT_ROWS:
-        rows.append(button(ids.button_id(name, _FOUND, page + 1), texts_es.MORE))
+        rows.append(button(ids.button_id(name, _FOUND, page + 1), ctx.texts[texts_es.MORE]))
     listed = _LISTS.get(name, _LISTS["suppliers"])
-    rows += [button(ids.button_id(listed.new_screen), listed.new_title), back(ids.HOME_BUTTON)]
+    rows += [
+        button(ids.button_id(listed.new_screen), ctx.texts[listed.new_title]),
+        back(ctx, ids.HOME_BUTTON),
+    ]
     lines = numbered(
         [texts_es.HIT_LINES[hit.kind].format(title=clip(hit.title), detail=hit.detail) for hit in shown]
     )
@@ -260,12 +263,15 @@ async def _show_nothing(ctx: CatalogContext, listed: _List | None, text: str) ->
     """Offer to create the product; on a party list, to add one."""
     if listed is None or listed.kind == "product":
         choices = [
-            button(ids.CREATE_PRODUCT, texts_es.CREATE_PRODUCT),
-            button(ids.SEARCH_SIMILAR, texts_es.SEARCH_SIMILAR),
+            button(ids.CREATE_PRODUCT, ctx.texts[texts_es.CREATE_PRODUCT]),
+            button(ids.SEARCH_SIMILAR, ctx.texts[texts_es.SEARCH_SIMILAR]),
         ]
         await show(ctx, "CA-013", choices, text=clip(text))
         return
-    choices = [button(ids.button_id(listed.new_screen), listed.new_title), back(ids.HOME_BUTTON)]
+    choices = [
+        button(ids.button_id(listed.new_screen), ctx.texts[listed.new_title]),
+        back(ctx, ids.HOME_BUTTON),
+    ]
     await show(ctx, "CA-103", choices)
 
 

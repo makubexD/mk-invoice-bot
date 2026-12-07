@@ -104,7 +104,7 @@ async def _offer_rucs(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     draft = stamped(draft)
     await ctx.set_focus("sup_pick_ruc", focus_state("newsupplier", draft=draft))
     rows = [button(choice_id("suppick", f"r{ruc}", draft), ruc) for ruc in draft["rucs"]]
-    await show(ctx, "CA-110", [*rows, back(ids.HOME_BUTTON)])
+    await show(ctx, "CA-110", [*rows, back(ctx, ids.HOME_BUTTON)])
 
 
 @screen("suppick", "add_supplier")
@@ -163,8 +163,8 @@ async def _warn(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     draft = stamped(draft)
     await ctx.set_focus("sup_flagged", focus_state("newsupplier", draft=draft))
     rows = [
-        button(choice_id("supkeep", None, draft), texts_es.KEEP_ANYWAY),
-        button(choice_id("supdrop", None, draft), texts_es.DROP),
+        button(choice_id("supkeep", None, draft), ctx.texts[texts_es.KEEP_ANYWAY]),
+        button(choice_id("supdrop", None, draft), ctx.texts[texts_es.DROP]),
     ]
     await show(
         ctx,
@@ -225,7 +225,7 @@ async def _ask_name(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     await ctx.set_focus("sup_name", focus_state("newsupplier", draft=draft))
     suggestion = suggest_short_name(draft["legal_name"])
     rows = [button(choice_id("supname", None, draft), suggestion)] if suggestion else []
-    rows.append(button(choice_id("supother", None, draft), texts_es.TYPE_ANOTHER))
+    rows.append(button(choice_id("supother", None, draft), ctx.texts[texts_es.TYPE_ANOTHER]))
     await show(
         ctx,
         "CA-010",
@@ -283,7 +283,7 @@ async def _choose_categories(ctx: CatalogContext, draft: dict[str, Any], *, page
     available = await parties.categories(ctx.conn)
     if not available:
         await ctx.set_focus(ids.HOME, focus_state(ids.HOME))
-        await show(ctx, "CA-115", [back(ids.HOME_BUTTON)])
+        await show(ctx, "CA-115", [back(ctx, ids.HOME_BUTTON)])
         return
     await _show_categories(ctx, "CA-113", {"categories": [], **draft}, available, page=page)
 
@@ -308,8 +308,8 @@ async def _show_categories(
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _CATEGORY_ROWS >= len(available) else page + 1
-        rows.append(button(choice_id("supcat", f"page{following}", draft), texts_es.MORE))
-    rows.append(button(choice_id("supcat", "done", draft), texts_es.DONE))
+        rows.append(button(choice_id("supcat", f"page{following}", draft), ctx.texts[texts_es.MORE]))
+    rows.append(button(choice_id("supcat", "done", draft), ctx.texts[texts_es.DONE]))
     await show(ctx, text_id, rows, record=draft["short_name"])
 
 
@@ -387,9 +387,9 @@ async def _save(ctx: CatalogContext, draft: dict[str, Any], chosen: Sequence[par
     lacks += ["quote_email", "contacts"]
     await ctx.set_focus("suppliers", focus_state("suppliers"))
     rows = [
-        button(ids.button_id("newcontact", record=party.id), texts_es.ADD_CONTACT),
-        button(ids.button_id("supplier", record=party.id), texts_es.SEE_CARD),
-        button(ids.button_id("suppliers"), texts_es.DONE),
+        button(ids.button_id("newcontact", record=party.id), ctx.texts[texts_es.ADD_CONTACT]),
+        button(ids.button_id("supplier", record=party.id), ctx.texts[texts_es.SEE_CARD]),
+        button(ids.button_id("suppliers"), ctx.texts[texts_es.DONE]),
     ]
     await show(
         ctx,
@@ -430,16 +430,16 @@ async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
     banker = allowed(ctx.areas, "edit_bank")
     rows = [
-        button(ids.button_id(name, record=party.id), title)
+        button(ids.button_id(name, record=party.id), ctx.texts[title])
         for name, title in _CARD_ROWS
         if banker or name != "supbank"
     ]
-    rows.append(hide_row("suphide", party.id, texts_es.CARD_HIDE, party.hidden_at))
+    rows.append(hide_row(ctx, "suphide", party.id, ctx.texts[texts_es.CARD_HIDE], party.hidden_at))
     mark = _mark(party)
     await show(
         ctx,
         "CA-120",
-        [*rows, back(ids.button_id("suppliers"))],
+        [*rows, back(ctx, ids.button_id("suppliers"))],
         record=party.short_name,
         flag="" if mark is None else texts_es.PIECES["flag_line"].format(mark=mark),
         identity=_identity(party),
@@ -729,7 +729,9 @@ async def _edit_categories(ctx: CatalogContext, msg: InboundMessage, arg: str) -
     draft = {"party_id": party.id, "short_name": party.short_name, "categories": marked}
     available = await parties.categories(ctx.conn)
     if not available:
-        await show(ctx, "CA-115", [back(ids.button_id("supplier", record=party.id))], record=party.short_name)
+        await show(
+            ctx, "CA-115", [back(ctx, ids.button_id("supplier", record=party.id))], record=party.short_name
+        )
         return
     await _show_categories(ctx, "CA-113", draft, available, page=0)
 
@@ -762,8 +764,8 @@ async def _supplier_prices(ctx: CatalogContext, msg: InboundMessage, arg: str) -
     shown = priced[page * _PRODUCT_ROWS : (page + 1) * _PRODUCT_ROWS]
     rows = [button(ids.button_id("product", record=item.product_id), item.name) for item in shown]
     if len(priced) > (page + 1) * _PRODUCT_ROWS:
-        rows.append(button(ids.button_id("supprices", f"p{page + 1}", party.id), texts_es.MORE))
-    rows.append(back(ids.button_id("supplier", record=party.id)))
+        rows.append(button(ids.button_id("supprices", f"p{page + 1}", party.id), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id("supplier", record=party.id)))
     # A name a row had to cut is written out in the message.
     lines = "".join(f"\n{clip(item.name)}" for item in shown if row_title(item.name) != item.name)
     await show(ctx, "CA-129", rows, record=party.short_name, count=len(priced), lines=lines)

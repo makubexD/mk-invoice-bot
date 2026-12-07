@@ -49,11 +49,11 @@ _FIELDS: Final = {
 }
 
 
-def _field_rows(name: str, draft: dict[str, Any]) -> list[Button]:
+def _field_rows(ctx: CatalogContext, name: str, draft: dict[str, Any]) -> list[Button]:
     """Return the choices under a question, tied to its draft; a typed field has none."""
     if name == "country":
         rows = [button(choice_id("cuscountry", arg, draft), title) for arg, title in _COUNTRY_ARGS.items()]
-        return [*rows, button(choice_id("cuscountry", _OTHER_COUNTRY, draft), texts_es.OTHER)]
+        return [*rows, button(choice_id("cuscountry", _OTHER_COUNTRY, draft), ctx.texts[texts_es.OTHER])]
     if name == "currency":
         return [
             button(choice_id("cuscur", code.lower(), draft), code) for code in texts_es.CUSTOMER_CURRENCIES
@@ -84,7 +84,7 @@ async def _ask_field(ctx: CatalogContext, name: str, party_id: int | None, draft
         customer = await _customer(ctx, party_id)
         if customer is not None and customer.tax_id:
             await show(ctx, "CA-242", record=customer.short_name, value=clip(customer.tax_id))
-    await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(name, draft))
+    await _ask(ctx, field.step, field.question, party_id, draft, _field_rows(ctx, name, draft))
 
 
 async def _question_at(
@@ -207,9 +207,9 @@ async def _add(ctx: CatalogContext, draft: dict[str, Any]) -> None:
     party = await parties.add_customer(ctx.conn, new, actor=ctx.person, now=ctx.now)
     await ctx.set_focus("customers", focus_state("customers"))
     rows = [
-        button(ids.button_id("cusaddemail", record=party.id), texts_es.ADD_EMAIL),
-        button(ids.button_id("cusreps", record=party.id), texts_es.REPRESENTATIVE),
-        button(ids.button_id("customers"), texts_es.DONE),
+        button(ids.button_id("cusaddemail", record=party.id), ctx.texts[texts_es.ADD_EMAIL]),
+        button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
+        button(ids.button_id("customers"), ctx.texts[texts_es.DONE]),
     ]
     missing = texts_es.PIECES["new_customer_missing"]
     await show(ctx, "CA-156", rows, record=party.short_name, missing=missing)
@@ -248,11 +248,11 @@ async def _typed_on_card(ctx: CatalogContext, msg: InboundMessage, _text: str) -
 async def _show_card(ctx: CatalogContext, party: parties.Party) -> None:
     await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
     rows = [
-        button(ids.button_id("cusedit", record=party.id), texts_es.CARD_EDIT),
-        button(ids.button_id("cusemails", record=party.id), texts_es.EMAILS),
-        button(ids.button_id("cusreps", record=party.id), texts_es.REPRESENTATIVE),
-        hide_row("cushide", party.id, texts_es.HIDE_CUSTOMER, party.hidden_at),
-        back(ids.button_id("customers")),
+        button(ids.button_id("cusedit", record=party.id), ctx.texts[texts_es.CARD_EDIT]),
+        button(ids.button_id("cusemails", record=party.id), ctx.texts[texts_es.EMAILS]),
+        button(ids.button_id("cusreps", record=party.id), ctx.texts[texts_es.REPRESENTATIVE]),
+        hide_row(ctx, "cushide", party.id, ctx.texts[texts_es.HIDE_CUSTOMER], party.hidden_at),
+        back(ctx, ids.button_id("customers")),
     ]
     await show(
         ctx,
@@ -299,10 +299,10 @@ async def _edit_menu(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None
     if party is None:
         return
     rows = [
-        button(ids.button_id("cusfield", name, party.id), title)
+        button(ids.button_id("cusfield", name, party.id), ctx.texts[title])
         for name, title in texts_es.CUSTOMER_FIELDS.items()
     ]
-    rows.append(back(ids.button_id("customer", record=party.id)))
+    rows.append(back(ctx, ids.button_id("customer", record=party.id)))
     await _ask(ctx, "cus_edit", "CA-149", party.id, {}, rows)
 
 
@@ -332,8 +332,8 @@ async def _emails(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
     # Typing on the list goes back to the card.
     await ctx.set_focus("cus_card", focus_state("customer", record=party.id))
     rows = [
-        button(ids.button_id("cusaddemail", record=party.id), texts_es.ADD_EMAIL),
-        back(ids.button_id("customer", record=party.id)),
+        button(ids.button_id("cusaddemail", record=party.id), ctx.texts[texts_es.ADD_EMAIL]),
+        back(ctx, ids.button_id("customer", record=party.id)),
     ]
     lines = [clip(email) for email in party.emails[:_LISTED]] or [texts_es.PIECES["no_emails"]]
     await show(ctx, "CA-158", rows, record=party.short_name, lines="\n".join(lines))
@@ -389,8 +389,8 @@ async def _show_people(ctx: CatalogContext, party_id: int, draft: dict[str, Any]
     if len(people) > _PEOPLE_ROWS:
         # "Más" goes round, so an earlier page's marks can be reached again.
         following = 0 if (page + 1) * _PEOPLE_ROWS >= len(people) else page + 1
-        rows.append(button(choice_id("cusrep", f"page{following}", draft), texts_es.MORE))
-    rows.append(button(choice_id("cusrep", "done", draft), texts_es.DONE))
+        rows.append(button(choice_id("cusrep", f"page{following}", draft), ctx.texts[texts_es.MORE]))
+    rows.append(button(choice_id("cusrep", "done", draft), ctx.texts[texts_es.DONE]))
     await _ask(ctx, "cus_reps", "CA-160", party_id, draft, rows)
 
 

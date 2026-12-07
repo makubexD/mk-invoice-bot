@@ -90,7 +90,7 @@ async def _ask(
     b, b_source = await _first_name(ctx, doubt.product_b)
     # A merge can close other doubts too, so the count never runs past the total.
     position = min(review["done"] + len(review["skipped"]) + 1, review["total"])
-    rows = [button(ids.button_id(_STEP, choice, doubt.id), title) for choice, title in _CHOICES]
+    rows = [button(ids.button_id(_STEP, choice, doubt.id), ctx.texts[title]) for choice, title in _CHOICES]
     await show(
         ctx,
         "CA-020",

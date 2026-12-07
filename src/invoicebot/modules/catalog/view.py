@@ -41,16 +41,16 @@ def button(button_id: str, title: str) -> Button:
     return Button(id=button_id, title=row_title(title))
 
 
-def hide_row(screen: str, record: int, title: str, hidden_at: datetime | None) -> Button:
+def hide_row(ctx: CatalogContext, screen: str, record: int, title: str, hidden_at: datetime | None) -> Button:
     """Return a card's hide row, or "Mostrar" on a record already hidden (R-C16)."""
     if hidden_at is None:
         return button(ids.button_id(screen, record=record), title)
-    return button(ids.button_id(screen, "show", record), texts_es.SHOW)
+    return button(ids.button_id(screen, "show", record), ctx.texts[texts_es.SHOW])
 
 
-def back(target: str) -> Button:
+def back(ctx: CatalogContext, target: str) -> Button:
     """Return the "Volver" row to ``target``."""
-    return button(target, texts_es.BACK)
+    return button(target, ctx.texts[texts_es.BACK])
 
 
 def clip(text: str) -> str:

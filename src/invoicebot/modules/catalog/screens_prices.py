@@ -75,13 +75,13 @@ async def _show_history(ctx: CatalogContext, product: products.Product) -> None:
     """Show every price by supplier, newest first (A6)."""
     await ctx.set_focus("price_list", focus_state(_SCREEN, record=product.id))
     history = await prices.prices_for(ctx.conn, product.id)
-    add = button(ids.button_id("pricenew", record=product.id), texts_es.ADD_PRICE)
-    to_card = back(ids.button_id("product", record=product.id))
+    add = button(ids.button_id("pricenew", record=product.id), ctx.texts[texts_es.ADD_PRICE])
+    to_card = back(ctx, ids.button_id("product", record=product.id))
     record = _heading(product)
     if not history:
         await show(ctx, "CA-181", [add, to_card], record=record)
         return
-    fix = button(ids.button_id("pricefix", record=product.id), texts_es.FIX_PRICE)
+    fix = button(ids.button_id("pricefix", record=product.id), ctx.texts[texts_es.FIX_PRICE])
     lines = await _history_lines(ctx, history, room=_TEXT_MAX - len(heading(ids.AREA, record)) - 1)
     await show(ctx, "CA-180", [add, fix, to_card], record=record, lines=lines)
 
@@ -143,7 +143,7 @@ async def _ask_supplier(ctx: CatalogContext, product: products.Product) -> None:
         if party is not None and party.hidden_at is None:
             offered.append((party.id, party.short_name))
     await ctx.set_focus("price_supplier", focus_state(_SCREEN, record=product.id))
-    other = button(ids.button_id("pricesearch"), texts_es.OTHER_SUPPLIER)
+    other = button(ids.button_id("pricesearch"), ctx.texts[texts_es.OTHER_SUPPLIER])
     await _show_suppliers(ctx, product, offered[:_SUGGESTED_ROWS], [other])
 
 
@@ -158,7 +158,7 @@ async def _show_suppliers(
     # A name a row had to cut is written out in the message.
     cut = [clip(name) for _, name in offered if row_title(name) != name]
     lines = "".join(f"\n{line}" for line in cut)
-    to_prices = back(ids.button_id(_SCREEN, record=product.id))
+    to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
     await show(ctx, "CA-182", [*rows, *extra, to_prices], record=_heading(product), lines=lines)
 
 
@@ -189,7 +189,7 @@ async def _typed_supplier(ctx: CatalogContext, msg: InboundMessage, text: str) -
     hits = await catalog_search.search(ctx.conn, text, kinds=_SUPPLIER_HITS, limit=_FOUND_ROWS)
     await ctx.set_focus("price_supplier_search", focus_state(_SCREEN, record=product.id))
     if not hits:
-        to_prices = back(ids.button_id(_SCREEN, record=product.id))
+        to_prices = back(ctx, ids.button_id(_SCREEN, record=product.id))
         await show(ctx, "CA-103", [to_prices], record=_heading(product))
         return
     await _show_suppliers(ctx, product, [(hit.id, hit.title) for hit in hits], [])
@@ -286,8 +286,8 @@ async def _pick_price(ctx: CatalogContext, product: products.Product, *, page: i
         )
         rows.append(button(ids.button_id("pricerow", record=price.id), title))
     if (page + 1) * _FIX_ROWS < len(live):
-        rows.append(button(ids.button_id("pricefixpage", "page", page + 1), texts_es.MORE))
-    rows.append(back(ids.button_id(_SCREEN, record=product.id)))
+        rows.append(button(ids.button_id("pricefixpage", "page", page + 1), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id(_SCREEN, record=product.id)))
     # A row cuts the amount of a long name, so every choice is written out.
     lines = numbered(
         [

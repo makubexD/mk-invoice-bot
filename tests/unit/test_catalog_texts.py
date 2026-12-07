@@ -3,10 +3,10 @@
 import re
 from pathlib import Path
 
+from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import merge, spec_rows
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
-from invoicebot.modules.catalog import texts_es
 from invoicebot.modules.catalog.texts_es import CATALOG
 
 SPEC = Path(__file__).resolve().parents[2] / "specs/erp/mvp2a/spec.md"
@@ -36,11 +36,11 @@ def test_every_catalog_id_is_a_spec_row_or_a_mock_up_id() -> None:
 
 
 def test_every_button_label_fits_a_channel_button() -> None:
-    """R-K16: each button-label constant is at most 20 characters."""
+    """R-K16: each button-label default is at most 20 characters."""
     too_long = {
-        name: value
-        for name, value in vars(texts_es).items()
-        if name.isupper() and isinstance(value, str) and len(value) > BUTTON_TITLE_LIMIT
+        key: words
+        for key, words in CATALOG.entries.items()
+        if CATALOG.kinds.get(key) == LABEL and len(words) > BUTTON_TITLE_LIMIT
     }
 
     assert too_long == {}

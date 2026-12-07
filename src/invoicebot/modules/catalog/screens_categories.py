@@ -41,12 +41,12 @@ async def _category_hit(ctx: CatalogContext, msg: InboundMessage, _arg: str) -> 
 async def _show_categories(ctx: CatalogContext) -> None:
     """Show every group with its categories, and what can be done with them."""
     rows = [
-        button(ids.button_id("catnew"), texts_es.NEW_CATEGORY),
-        button(ids.button_id("catact", "rename"), texts_es.RENAME_CATEGORY),
-        button(ids.button_id("catact", "move"), texts_es.MOVE_CATEGORY),
-        button(ids.button_id("catact", "hide"), texts_es.HIDE_CATEGORY),
-        button(ids.button_id("cathidden"), texts_es.HIDDEN_CATEGORIES),
-        back(ids.HOME_BUTTON),
+        button(ids.button_id("catnew"), ctx.texts[texts_es.NEW_CATEGORY]),
+        button(ids.button_id("catact", "rename"), ctx.texts[texts_es.RENAME_CATEGORY]),
+        button(ids.button_id("catact", "move"), ctx.texts[texts_es.MOVE_CATEGORY]),
+        button(ids.button_id("catact", "hide"), ctx.texts[texts_es.HIDE_CATEGORY]),
+        button(ids.button_id("cathidden"), ctx.texts[texts_es.HIDDEN_CATEGORIES]),
+        back(ctx, ids.HOME_BUTTON),
     ]
     await ctx.set_focus(_SCREEN, focus_state(_SCREEN))
     *first, last = await _group_lines(ctx)
@@ -190,7 +190,7 @@ async def _name_taken(ctx: CatalogContext, name: str, group: str) -> None:
     hidden = await parties.hidden_categories(ctx.conn)
     taken_by_hidden = any((c.name, c.group_name) == (name, group) for c in hidden)
     note = texts_es.PIECES["name_hidden"] if taken_by_hidden else ""
-    rows = [back(ids.button_id(_SCREEN))]
+    rows = [back(ctx, ids.button_id(_SCREEN))]
     await _show(ctx, "CA-193", rows, name=clip(name), group=clip(group), note=note)
 
 
@@ -223,8 +223,8 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
     ]
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(choice_id("catpick", f"page{page + 1}", draft), texts_es.MORE))
-    rows.append(back(ids.button_id(_SCREEN)))
+        rows.append(button(choice_id("catpick", f"page{page + 1}", draft), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id(_SCREEN)))
     await _show(ctx, "CA-194", rows)
 
 
@@ -306,8 +306,8 @@ async def _ask_to_hide(ctx: CatalogContext, category: parties.Category) -> None:
     """Ask before hiding, saying what uses the category and that its name stays taken."""
     await ctx.set_focus(_CONFIRM, focus_state(_SCREEN, draft={"category_id": category.id}))
     rows = [
-        button(ids.button_id("catyes", record=category.id), texts_es.HIDE),
-        button(ids.button_id(_SCREEN), texts_es.CANCEL),
+        button(ids.button_id("catyes", record=category.id), ctx.texts[texts_es.HIDE]),
+        button(ids.button_id(_SCREEN), ctx.texts[texts_es.CANCEL]),
     ]
     counts = await parties.product_counts(ctx.conn)
     await _show(
@@ -360,7 +360,7 @@ async def _hidden(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     # No step takes text here, so typing opens the home.
     await ctx.set_focus("cathidden", focus_state(_SCREEN))
     if not hidden:
-        await _show(ctx, "CA-223", [back(ids.button_id(_SCREEN))])
+        await _show(ctx, "CA-223", [back(ctx, ids.button_id(_SCREEN))])
         return
     page = int(arg) if arg.isdecimal() else 0
     if page * _CATEGORY_ROWS >= len(hidden):
@@ -369,8 +369,8 @@ async def _hidden(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
     names = [texts_es.PIECES["category_in_group"].format(name=c.name, group=c.group_name) for c in shown]
     rows = [button(ids.button_id("catshow", record=c.id), name) for c, name in zip(shown, names, strict=True)]
     if len(hidden) > _CATEGORY_ROWS:
-        rows.append(button(ids.button_id("cathidden", record=page + 1), texts_es.MORE))
-    rows.append(back(ids.button_id(_SCREEN)))
+        rows.append(button(ids.button_id("cathidden", record=page + 1), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id(_SCREEN)))
     # A row cuts a long name, so the message writes each one out.
     lines = "\n".join(clip(name) for name in names)
     await _show(ctx, "CA-222", rows, count=len(hidden), lines=lines)
@@ -390,7 +390,7 @@ async def _show_again(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> No
 
 
 async def _show(ctx: CatalogContext, text_id: str, rows: Sequence[Button] = (), **values: object) -> None:
-    await show(ctx, text_id, rows, record=texts_es.CATEGORIES, **values)
+    await show(ctx, text_id, rows, record=ctx.texts[texts_es.CATEGORIES], **values)
 
 
 async def _all_categories(ctx: CatalogContext) -> list[parties.Category]:
