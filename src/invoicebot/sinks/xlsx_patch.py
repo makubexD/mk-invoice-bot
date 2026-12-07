@@ -92,13 +92,27 @@ def _find_sheet_part(parts: list[tuple[zipfile.ZipInfo, bytes]], sheet: str) -> 
     workbook = _parse_xml(_part_bytes(parts, _WORKBOOK_PART))
     rels = _parse_xml(_part_bytes(parts, _WORKBOOK_RELS_PART))
     for sheet_el in workbook.findall(f"{{{_MAIN_NS}}}sheets/{{{_MAIN_NS}}}sheet"):
-        if sheet_el.get("name") != sheet:
-            continue
-        rel_id = sheet_el.get(f"{{{_REL_NS}}}id")
-        if rel_id is None:
-            raise TemplateError(f"sheet {sheet!r} has no relationship id")
-        return _resolve_sheet_target(_relationship_target(rels, rel_id))
+        if sheet_el.get("name") == sheet:
+            return _sheet_target(sheet_el, rels)
     raise TemplateError(f"sheet {sheet!r} is not in the workbook")
+
+
+def first_sheet_part(parts: list[tuple[zipfile.ZipInfo, bytes]]) -> str:
+    """Return the package part name of the workbook's first sheet, or raise ``TemplateError``."""
+    workbook = _parse_xml(_part_bytes(parts, _WORKBOOK_PART))
+    rels = _parse_xml(_part_bytes(parts, _WORKBOOK_RELS_PART))
+    first = workbook.find(f"{{{_MAIN_NS}}}sheets/{{{_MAIN_NS}}}sheet")
+    if first is None:
+        raise TemplateError("the workbook has no sheet")
+    return _sheet_target(first, rels)
+
+
+def _sheet_target(sheet_el: etree._Element, rels: etree._Element) -> str:
+    """Return the part name a ``sheet`` element points to through the workbook relationships."""
+    rel_id = sheet_el.get(f"{{{_REL_NS}}}id")
+    if rel_id is None:
+        raise TemplateError(f"sheet {sheet_el.get('name')!r} has no relationship id")
+    return _resolve_sheet_target(_relationship_target(rels, rel_id))
 
 
 def _relationship_target(rels: etree._Element, rel_id: str) -> str:
@@ -391,3 +405,11 @@ def _split_ref(ref: str) -> tuple[int, int]:
     for character in letters:
         column = column * 26 + (ord(character) - ord("A") + 1)
     return column, int(normalized[len(letters) :])
+
+
+# What the catalog's first load reads a spreadsheet with: the same caps and the same hardened parser.
+read_package = _read_package
+part_bytes = _part_bytes
+parse_xml = _parse_xml
+split_ref = _split_ref
+MAIN_NS = _MAIN_NS

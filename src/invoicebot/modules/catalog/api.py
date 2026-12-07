@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.context import heading
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import adding, ids, parties, prices, products
@@ -53,7 +54,17 @@ from invoicebot.modules.catalog import (
 )
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.adding import Matching, ProductRequest
+from invoicebot.modules.catalog.format import month
 from invoicebot.modules.catalog.handler import CatalogHandler
+from invoicebot.modules.catalog.load import (
+    LOAD_ACTOR,
+    LoadContext,
+    LoadError,
+    LoadFile,
+    LoadReport,
+    LoadRow,
+    first_load,
+)
 from invoicebot.modules.catalog.match import Match
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.parties import NewVendor, Party
@@ -61,7 +72,7 @@ from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.search import Hit, HitKind
-from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
 from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
@@ -73,13 +84,27 @@ from invoicebot.modules.catalog.suppliers import (
     recheck_task,
     verification_for,
 )
-from invoicebot.modules.catalog.texts_es import CATALOG, PIECES
+from invoicebot.modules.catalog.texts_es import (
+    CATALOG,
+    LATER,
+    LOAD_REVIEW,
+    LOAD_SUMMARY,
+    PIECES,
+)
 from invoicebot.sunat.port import SunatPort
 
 __all__ = [
+    "LOAD_ACTOR",
     "OPEN_BUTTON_ID",
     "CatalogDenied",
+    "CatalogSettings",
     "Hit",
+    "LoadContext",
+    "LoadError",
+    "LoadFile",
+    "LoadReport",
+    "LoadRow",
+    "LoadSource",
     "Matching",
     "PriceLine",
     "PriceRequest",
@@ -94,17 +119,23 @@ __all__ = [
     "categories",
     "create_product",
     "create_vendor",
+    "first_load",
     "get_customer",
     "get_product",
     "get_supplier",
     "latest_prices",
+    "load_dictionary",
     "open_catalog",
+    "report_message",
     "search",
     "suppliers_for_product",
 ]
 
 NAME: Final = "catalog"
 OPEN_BUTTON_ID: Final = ids.OPEN
+
+#: The period of a load that read no dated row.
+_NO_PERIOD: Final = "\u2014"
 
 # The right it takes to find each kind of record.
 _SEARCH_RIGHTS: Final[tuple[tuple[HitKind, Action], ...]] = (
@@ -465,6 +496,30 @@ def open_catalog(areas: AbstractSet[str]) -> Button | None:
     if ids.AREA not in areas:
         return None
     return Button(id=OPEN_BUTTON_ID, title=AREA_TITLES[ids.AREA])
+
+
+def report_message(report: LoadReport) -> tuple[str, tuple[Button, ...]]:
+    """Return the admin's message about a finished load (CA-030) and its buttons (R-C24)."""
+    if report.first_date is None or report.last_date is None:
+        period = _NO_PERIOD
+    else:
+        period = f"{month(report.first_date)} \u2013 {month(report.last_date)}"
+    text = CATALOG.entries["CA-030"].format(
+        period=period,
+        suppliers=report.suppliers_new,
+        verified=report.suppliers_verified,
+        descriptions=report.rows,
+        products=report.products_new,
+        prices=report.prices_new,
+        doubts=report.doubts_new,
+        skipped=len(report.files_skipped),
+    )
+    buttons = (
+        Button(id=ids.button_id("doubts"), title=LOAD_REVIEW),
+        Button(id=ids.button_id("loadsum"), title=LOAD_SUMMARY),
+        Button(id=ids.button_id("doubts", "later"), title=LATER),
+    )
+    return f"{heading(ids.AREA)}\n{text}", buttons
 
 
 async def _party_of_kind(conn: AsyncConnection[Any], party_id: int, kind: str) -> Party | None:

@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from typing import Final, get_args
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.modules.catalog import doubts, ids, parties, products, texts_es
+from invoicebot.modules.catalog import doubts, ids, load, parties, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.format import numbered, row_title
 from invoicebot.modules.catalog.handler import INSIDE, CatalogContext, focus_state, screen, step
@@ -52,6 +52,27 @@ async def _home(ctx: CatalogContext, _msg: InboundMessage, arg: str) -> None:
         await _next_page(ctx, ids.HOME, arg)
         return
     await _show_home(ctx)
+
+
+@screen("loadsum", "doubts")
+async def _load_summary(ctx: CatalogContext, _msg: InboundMessage, _arg: str) -> None:
+    """Show what the first load created (CA-031, R-C24)."""
+    made = await load.summary(ctx.conn)
+    rows = [
+        button(ids.button_id("doubts"), texts_es.LOAD_REVIEW),
+        button(ids.button_id("doubts", "later"), texts_es.LATER),
+    ]
+    await show(
+        ctx,
+        "CA-031",
+        rows,
+        suppliers=made.suppliers,
+        unverified=made.unverified,
+        products=made.products,
+        names=made.names,
+        prices=made.prices,
+        doubts=made.doubts,
+    )
 
 
 async def _show_home(ctx: CatalogContext) -> None:

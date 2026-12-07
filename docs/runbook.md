@@ -651,6 +651,39 @@ All must hold before the first load (E3b) or any real information:
    undone.
 5. The owner reads that person's `k_audit` rows with the query above.
 
+#### Catálogo: primera carga (R-C23, R-C24)
+
+Do not load before the pre-prod gate above holds ([its origin](plan-erp-catalog-3.md)).
+
+Before the first run, on the server:
+
+1. `sunat.port: mk_sunat` with the `perunio_api_key` secret (§22), and one padrón refresh with addresses (§9). Never
+   load before the port works: suppliers would be saved unverified (E-D072). Keep the load out of the padrón refresh
+   window.
+2. The `modules.catalog.load` section in `$LIVE_ROOT/config/erp.yaml`: the account, the sources and the mail query
+   (see `config/erp.example.yaml`). Real folder names, queries and RUCs stay out of the repo.
+   Limit `mail_query` to known senders (`from:`), so mail from anyone else is never loaded.
+   List under `service_rucs` the suppliers that bill services (saved, no products) and under `ignored_rucs` those
+   whose bills are not company purchases (nothing saved) (E-D076). Check the dry run's counts against the lists.
+3. Consent to read Drive and Gmail. Follow the Google recipe of §1 with the command below; `podman unshare` is needed
+   because the age identity belongs to the container's user.
+
+   ```sh
+   podman unshare "$(command -v uv)" run invoicebot auth-google --account owner --catalog-load
+   ```
+
+   Tick every box. A later `auth-google` without `--catalog-load` drops the read scopes.
+
+Then, with the id of the Drive root folder (the end of its URL):
+
+1. Dry run: `podman exec "$APP" invoicebot catalog-load --drive <root id> --dry-run`. It writes nothing.
+2. Load: the same command without `--dry-run`. Its counts equal the dry run's, and the owner gets CA-030 in the chat.
+3. Run it once more: every "nuevos" and "nuevas" count must be 0.
+4. Read the skipped files in the terminal. `formato no leído` is a type the load does not read (a PDF, an image): add
+   what matters from the chat. For any other reason, fix the file and run again; a repeat adds nothing twice.
+5. When the load is done, remove the app's access in the Google account's security page, then sign in again without
+   `--catalog-load` (§1) for every account name of that address. Otherwise the old token with read access stays valid.
+
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses

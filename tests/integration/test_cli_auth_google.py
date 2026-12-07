@@ -22,6 +22,7 @@ from invoicebot import cli
 from invoicebot.auth.google_oauth import REVOKE_URL
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
+    DRIVE_READ_SCOPE,
     GMAIL_READ_SCOPE,
     OPENID_SCOPE,
     TOKENS_DIRECTORY,
@@ -597,3 +598,37 @@ async def test_auth_google_missing_or_malformed_id_token_is_refused(
     error = capsys.readouterr().err
     assert "sign-in failed" in error
     assert OWNER_EMAIL in error
+
+
+async def test_auth_google_catalog_load_asks_for_the_read_scopes_and_says_so(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """R-C23: --catalog-load asks for drive.readonly and gmail.readonly, and the success line names them."""
+    _, identity_path, secrets_path = _age_material(tmp_path)
+    settings = _settings(db_pool, tmp_path, identity_path, secrets_path)
+    urls: list[str] = []
+    redirect = _show_redirect()
+
+    def show(url: str) -> None:
+        urls.append(url)
+        redirect(url)
+
+    granted = {**TOKEN_RESPONSE, "scope": f"{SCOPE} {DRIVE_READ_SCOPE}"}
+
+    code = await asyncio.to_thread(
+        main,
+        ["auth-google", "--account", ACCOUNT, "--catalog-load"],
+        settings=settings,
+        show=show,
+        http_transport=_token_transport(granted),
+    )
+
+    assert code == 0
+    requested = parse_qs(urlsplit(urls[0]).query)["scope"][0].split()
+    assert DRIVE_READ_SCOPE in requested
+    assert GMAIL_READ_SCOPE in requested
+    out = capsys.readouterr().out
+    assert "drive.readonly" in out
+    assert "without --catalog-load" in out
