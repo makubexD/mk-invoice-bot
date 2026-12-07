@@ -273,3 +273,20 @@ async def test_save_file_puts_an_invoice_at_the_expense_folder_level() -> None:
 async def test_file_name_for_names_each_kind(kind: str, kwargs: dict[str, Any], expected: str) -> None:
     """R-G10: the invoice and proof names, and the derived quote, guía and other names."""
     assert drive.file_name_for(kind, **kwargs) == expected
+
+
+async def test_sync_files_records_the_name_it_had_to_use(
+    db_pool: Pool, expense: Expense, tmp_path: Path
+) -> None:
+    """E-D122: another file holds the proof's name, so the proof is saved and recorded beside it."""
+    folders = FakeFolders(ROOT)
+    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur/Comprobantes")
+    await folders.put_file(proofs, "Pago_01.jpg", b"someone-else", "image/jpeg")
+
+    saved = await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)
+
+    assert saved == ["Pago_01_02.jpg"]
+    assert folders.files_in(proofs) == {"Pago_01.jpg": b"someone-else", "Pago_01_02.jpg": b"proof-bytes"}
+    async with db_pool.connection() as conn:
+        proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
+    assert proof.file_name == "Pago_01_02.jpg"

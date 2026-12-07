@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import asyncio
+import hashlib
 import logging
 import os
 import time
@@ -32,6 +33,8 @@ _STAGED_FILE_MODE = 0o600
 #: A staged file with no document row is left this long before it counts as an orphan.
 _ORPHAN_AGE_S = 60 * 60
 _STAGING_DIR_MODE = 0o700
+#: How an invoice file's name starts (``names.invoice_file_name``), without case.
+_INVOICE_PREFIXES = ("factura_", "boleta_")
 
 
 def mime_of(ext: str) -> str:
@@ -98,25 +101,34 @@ def file_name_for(
         prefix = "Cotizacion" if kind == "quote" else "Guia"
         return f"{prefix}_{names.nn_text(n)}.{ext}"
     place = "" if n is None or n == 1 else f"_{names.nn_text(n)}"
-    return f"{(label or kind).replace('/', '-')}{place}.{ext}"
+    stem = (label or kind).replace("/", "-")
+    # E-D122: a name shaped like an invoice's belongs to the invoice.
+    if stem.casefold().startswith(_INVOICE_PREFIXES):
+        stem = f"Otro_{stem}"
+    return f"{stem}{place}.{ext}"
 
 
 async def save_file(
     folders: Folders, expense_folder_id: str, kind: str, name: str, data: bytes, mime: str
-) -> str:
-    """Save a file in the folder its kind belongs to and return its Drive id.
+) -> tuple[str, str]:
+    """Save a file in the folder its kind belongs to; return its Drive id and the name it has there.
 
-    A file of that name already there is the one an earlier, unrecorded attempt saved, so it is reused.
+    A file of that name with the same content is the one an earlier, unrecorded attempt saved, so it is
+    reused. Any other content takes the next free name, ``_02`` onwards (E-D122).
     """
     mime_of(Path(name).suffix.removeprefix("."))
     subfolder = SUBFOLDERS.get(kind)
     folder_id = (
         expense_folder_id if subfolder is None else await folders.ensure_folder(expense_folder_id, subfolder)
     )
-    existing = await folders.child(folder_id, name)
-    if existing is not None:
-        return existing.id
-    return await folders.put_file(folder_id, name, data, mime)
+    checksum = hashlib.md5(data, usedforsecurity=False).hexdigest()  # what Drive reports
+    free, place = name, 1
+    while (existing := await folders.child(folder_id, free)) is not None:
+        if existing.md5 == checksum:
+            return existing.id, free
+        place += 1
+        free = f"{Path(name).stem}_{names.nn_text(place)}{Path(name).suffix}"
+    return await folders.put_file(folder_id, free, data, mime), free
 
 
 def _staging_dir(data_dir: Path) -> Path:
@@ -208,9 +220,9 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
         if data is None:
             continue
         mime = mime_of(ext)
-        file_id = await save_file(env.folders, folder_id, document.kind, document.file_name, data, mime)
+        file_id, name = await save_file(env.folders, folder_id, document.kind, document.file_name, data, mime)
         async with tx() as conn:
-            await changes.set_document_file(conn, document.id, file_id)
+            await changes.set_document_file(conn, document.id, file_id, name)
         await asyncio.to_thread(staged.unlink, missing_ok=True)
-        saved.append(document.file_name)
+        saved.append(name)
     return saved

@@ -208,7 +208,7 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     else:
         name = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
     folder_id = await _folder_of(conn, env, expense)
-    file_id = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
+    file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
     if fields is None:
         new = NewDocument(expense.id, kind, False, label, file_id, name)
         return await changes.file_document(conn, new, actor=person, now=now)
