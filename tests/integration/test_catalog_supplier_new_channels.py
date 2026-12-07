@@ -100,7 +100,7 @@ async def test_known_ruc_is_saved_verified(chat: CatalogChat, db_pool: Pool) -> 
     assert [b.title for b in facts[0].buttons] == ["Cajas Ejemplo", "Escribir otro"]
     # Close to the real clock: the focus times out on the gap between two messages.
     when = datetime.now(UTC).replace(microsecond=0) + timedelta(minutes=5)
-    await chat.press("cat_supname_20000000001")
+    await chat.choose("cat_supname")
     await chat.choose(f"cat_supcat_toggle{category}")
     chat.at(when)
     saved = await chat.choose("cat_supcat_done")
@@ -259,7 +259,7 @@ async def test_flagged_supplier_kept_is_marked(chat: CatalogChat, db_pool: Pool)
     assert [b.title for b in warned[0].buttons] == ["Guardar igual", "No guardar"]
     facts = await chat.choose("cat_supkeep")
     assert _rules(facts) == ["CA-010"]
-    saved = await _mark_and_finish(chat, await chat.press("cat_supname_20000000044"), category)
+    saved = await _mark_and_finish(chat, await chat.choose("cat_supname"), category)
     assert _rules(saved) == ["CA-011", "CA-116"]
     assert saved[1].text.endswith("Guardado con la marca ⚠ no habido. Se verá al pedirle cotización.")
 
@@ -315,7 +315,7 @@ async def test_finishing_without_a_category_asks_for_one(chat: CatalogChat, db_p
     """R-C8: a supplier needs at least one category."""
     await _category(db_pool)
     await _start(chat, "20000000001")
-    await chat.press("cat_supname_20000000001")
+    await chat.choose("cat_supname")
 
     replies = await chat.choose("cat_supcat_done")
 
@@ -329,7 +329,7 @@ async def test_without_any_category_nothing_is_saved(chat: CatalogChat, db_pool:
     """R-C8: with no category in the catalog the admin is sent to create one."""
     await _start(chat, "20000000001")
 
-    assert _rules(await chat.press("cat_supname_20000000001")) == ["CA-115"]
+    assert _rules(await chat.choose("cat_supname")) == ["CA-115"]
     assert await _stored(db_pool, "20000000001") is None
 
 
@@ -338,7 +338,7 @@ async def test_typed_short_name_is_checked(chat: CatalogChat, db_pool: Pool) -> 
     """R-C8: a typed short name over 40 characters is asked again."""
     await _category(db_pool)
     await _start(chat, "20000000001")
-    assert _rules(await chat.press("cat_supother")) == ["CA-112"]
+    assert _rules(await chat.choose("cat_supother")) == ["CA-112"]
 
     assert _rules(await chat.send("x" * 41)) == ["CA-112"]
     assert _rules(await chat.send("  Cajas  ")) == ["CA-113"]
@@ -365,10 +365,10 @@ async def test_an_old_suggestion_names_no_other_company(
     """R-C6: the suggested name of one RUC is not taken once another RUC is on screen."""
     await _category(db_pool)
     sunat.clear("20000000028")
-    await _start(chat, "20000000001")
+    [first] = await _start(chat, "20000000001")
     await _start(chat, "20000000028")
 
-    replies = await chat.press("cat_supname_20000000001")
+    replies = await chat.press(first.buttons[0].id)
 
     assert "CA-113" not in _rules(replies)
 
@@ -395,12 +395,12 @@ async def test_an_old_category_picker_changes_and_saves_nothing(chat: CatalogCha
     """R-C22, R-C8: a toggle and "Listo" of an earlier supplier's picker leave the current picker as it is."""
     category = await _category(db_pool)
     await _start(chat, "20000000001")
-    [first] = await chat.press("cat_supname_20000000001")
+    [first] = await chat.choose("cat_supname")
     old_toggle = first.buttons[0].id
     old_done = first.buttons[-1].id
     await _start(chat, "20000000044")
     await chat.choose("cat_supkeep")
-    [second] = await chat.press("cat_supname_20000000044")
+    [second] = await chat.choose("cat_supname")
 
     [after_toggle] = await chat.press(old_toggle)
     [after_done] = await chat.press(old_done)
@@ -422,9 +422,10 @@ async def test_an_old_warning_button_at_a_later_question_opens_the_list(
     [warned] = await _start(chat, "20000000044")
     old_keep, old_drop = warned.buttons[0].id, warned.buttons[1].id
     await chat.choose("cat_supkeep")
+    suggestion = chat.button_for("cat_supname")
 
     [at_name] = await chat.press(old_keep)
-    await chat.press("cat_supname_20000000044")
+    await chat.press(suggestion)
     at_categories = await chat.press(old_drop)
 
     assert at_name.rule_id == "CA-105"
@@ -442,7 +443,7 @@ async def test_a_category_button_after_the_supplier_was_saved_opens_the_list(
     """
     category = await _category(db_pool)
     await _start(chat, "20000000001")
-    [picker] = await chat.press("cat_supname_20000000001")
+    [picker] = await chat.choose("cat_supname")
     old_toggle = picker.buttons[0].id
     await _mark_and_finish(chat, [picker], category)
     stored = await _stored(db_pool, "20000000001")
@@ -470,3 +471,56 @@ async def test_an_old_name_button_at_the_category_question_opens_the_list(
     assert _rules(after_suggestion) == ["CA-105"]
     assert _rules(after_other) == ["CA-105"]
     assert await _stored(db_pool, "20000000001") is None
+
+
+async def _two_name_questions(chat: CatalogChat) -> tuple[Replies, Replies]:
+    """Reach the name question for 20000000044, then again for 20000000001."""
+    await _start(chat, "20000000044")
+    first = await chat.choose("cat_supkeep")
+    second = await _start(chat, "20000000001")
+    return first, second
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+@pytest.mark.parametrize("which", [0, 1], ids=["suggestion", "type_another"])
+async def test_an_old_name_button_asks_the_current_supplier_again(
+    chat: CatalogChat, db_pool: Pool, which: int
+) -> None:
+    """R-C22: an earlier supplier's name buttons leave the current one on screen and unsaved."""
+    await _category(db_pool)
+    first, [second] = await _two_name_questions(chat)
+
+    [replies] = await chat.press(first[0].buttons[which].id)
+
+    assert replies.rule_id == "CA-010"
+    assert (replies.text, replies.buttons) == (second.text, second.buttons)
+    assert _rules(await chat.send("Cajas")) == ["CA-113"]
+    assert await _stored(db_pool, "20000000001") is None
+    assert await _stored(db_pool, "20000000044") is None
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_ruc_button_shows_the_current_choices(chat: CatalogChat, sunat: FakeSunat) -> None:
+    """R-C22: a RUC picker's button, pressed during a newer picker, looks nothing up."""
+    [first] = await _start(chat, "Proveedores: 20000000001 y 20000000044, saludos")
+    [second] = await _start(chat, "Proveedores: 20000000010 y 20000000028, saludos")
+
+    [replies] = await chat.press(first.buttons[0].id)
+
+    assert replies.rule_id == "CA-110"
+    assert replies.buttons == second.buttons
+    assert sunat.calls == []
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_old_type_another_at_the_unverified_name_opens_the_list(
+    chat: CatalogChat, db_pool: Pool
+) -> None:
+    """R-C22: "Escribir otro" is not a button of the unverified-name question."""
+    [facts] = await _start(chat, "20000000001")
+    assert _rules(await _start(chat, "20000000079")) == ["CA-241"]
+
+    replies = await chat.press(facts.buttons[1].id)
+
+    assert _rules(replies) == ["CA-105"]
+    assert await _stored(db_pool, "20000000079") is None
