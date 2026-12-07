@@ -369,6 +369,11 @@ async def clean_catalog_chat(db_pool: AsyncConnectionPool[AsyncConnection[Any]])
         await clear_catalog(conn)
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+        # Nothing runs capture's jobs here: left behind, they fill a sender's queue (BR-S01).
+        await conn.execute(
+            "DELETE FROM jobs WHERE invoice_id IN (SELECT id FROM invoices WHERE profile_id = ANY(%s))",
+            ([OWNER, SENDER],),
+        )
     yield
     async with db_pool.connection() as conn:
         # Leave no unsent reply or reply window behind for the tests of other modules.
