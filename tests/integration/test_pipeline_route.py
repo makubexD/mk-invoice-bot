@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import asyncio
+import dataclasses
+import hashlib
 import itertools
 from datetime import UTC, date, datetime, timedelta
 from pathlib import Path
@@ -21,6 +23,7 @@ from invoicebot.extract.buyer_match import match_buyer, neighbour_rucs
 from invoicebot.extract.fields import BUYER_NAME, UNCHECKED_BUYER_RUC, Field, Flag, Reading
 from invoicebot.extract.qr_payload import INFERRED_CONFIDENCE
 from invoicebot.gaps.kinds import fingerprint
+from invoicebot.github.issue_text import IssueFields, issue_marker, render_issue
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import handle_inbound
@@ -463,6 +466,15 @@ async def test_three_unrouted_invoices_raise_one_unrouted_buyer_gap(
     assert admins == []
 
 
+async def _forget_person_gap(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Delete the gap every non-RUC buyer shares, which other tests in this database also feed (D233)."""
+    shared = fingerprint("UNROUTED_BUYER", "persona")
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM invoice_gaps WHERE fingerprint = %s", (shared,))
+        await conn.execute("DELETE FROM gaps WHERE fingerprint = %s", (shared,))
+        await conn.execute("DELETE FROM outbox WHERE payload_json->>'fingerprint' = %s", (shared,))
+
+
 @pytest.mark.parametrize(
     ("buyer", "buyer_type", "subject"),
     [
@@ -477,6 +489,7 @@ async def test_unrouted_buyer_gap_subject_names_the_document_type(
     profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
     cfg = _config(profile_id, FULL_PROFILE)
     today = await _today(db_pool)
+    await _forget_person_gap(db_pool)
     for _ in range(3):
         reading = _reading(today, buyer=buyer, buyer_type=buyer_type, tipo=BOLETA)
         await _run(db_pool, cfg, await _routing_invoice(db_pool, profile_id, reading))
@@ -487,8 +500,46 @@ async def test_unrouted_buyer_gap_subject_names_the_document_type(
 
     assert row is not None
     assert row[0] == subject
-    # D232: a buyer DNI is personal data, so only a RUC stays readable in the fingerprint.
-    assert (buyer in row[1]) == (buyer_type == "6")
+    # D233: only a RUC stays in the fingerprint; every other buyer shares one.
+    assert row[1] == fingerprint("UNROUTED_BUYER", buyer if buyer_type == "6" else "persona")
+
+
+async def test_unrouted_dni_buyers_share_one_gap_without_the_dni(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-11.12, D233: two DNI buyers share one gap, and its issue holds no DNI and no hash of one."""
+    profile_id = f"{FULL_PROFILE}-{uuid4().hex}"
+    cfg = _config(profile_id, FULL_PROFILE)
+    github = cfg.gaps.github.model_copy(update={"enabled": True})
+    cfg = cfg.model_copy(update={"gaps": cfg.gaps.model_copy(update={"github": github})})
+    today = await _today(db_pool)
+    buyers = (DNI_BUYER, THRICE_BUYER_DNI, DNI_BUYER)
+    shared = fingerprint("UNROUTED_BUYER", "persona")
+    await _forget_person_gap(db_pool)
+    for buyer in buyers:
+        reading = _reading(today, buyer=buyer, buyer_type="1", tipo=BOLETA)
+        await _run(db_pool, cfg, await _routing_invoice(db_pool, profile_id, reading))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count FROM gaps WHERE fingerprint = %s", (shared,))
+        counts = await cur.fetchall()
+        cur = await conn.execute(
+            "SELECT payload_json FROM outbox WHERE channel = 'github' AND payload_json->>'fingerprint' = %s",
+            (shared,),
+        )
+        payloads = [row[0] for row in await cur.fetchall()]
+
+    assert counts == [(len(buyers),)]
+    assert len(payloads) == 1
+    names = [item.name for item in dataclasses.fields(IssueFields)]
+    fields = IssueFields(**{name: payloads[0]["fields"][name] for name in names} | {"reasons": ()})
+    title, body = render_issue(fields)
+    assert title == "gap: UNROUTED_BUYER"
+    assert issue_marker(shared) in body
+    issue = f"{title}\n{body}\n{payloads[0]}"
+    for buyer in set(buyers):
+        assert buyer not in issue
+        assert hashlib.sha256(buyer.encode()).hexdigest()[:12] not in issue
 
 
 async def test_two_unrouted_invoices_do_not_raise_the_gap(
