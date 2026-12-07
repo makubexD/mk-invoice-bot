@@ -11,6 +11,7 @@ from __future__ import annotations
 import asyncio
 import re
 import shutil
+import uuid
 from pathlib import Path
 
 from invoicebot.channels.base import AttachmentKind, DownloadedMedia, MediaTransient, MediaUnusable
@@ -61,7 +62,7 @@ async def download_media(
     dest_root: Path,
     limits: MediaLimits,
 ) -> DownloadedMedia:
-    """Download one media item into ``dest_root`` and return its path, hash and size.
+    """Download one media item into its own directory under ``dest_root`` and return its path, hash and size.
 
     Raises ``ValueError`` for a media id that could escape the destination
     directory, ``MediaRejected`` for an unsupported kind or a size over the cap,
@@ -73,7 +74,8 @@ async def download_media(
     if re.fullmatch(MEDIA_ID_PATTERN, media_id) is None:
         raise ValueError("media_id must be a plain identifier")
     limit = max_bytes_for(kind, limits)
-    directory = dest_root / media_id
+    # A media id is all digits, which housekeeping would read as an invoice id (D234).
+    directory = dest_root / f"{media_id}-{uuid.uuid4().hex}"
     path = directory / FILE_NAME
     try:
         info = await client.media_info(media_id)
