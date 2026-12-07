@@ -7,7 +7,7 @@ the stored message to the module at its attach step; "Descartar" forgets it. Cap
 from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.context import KernelContext, fit, heading
+from invoicebot.kernel.context import KernelContext, fit, fit_buttons, heading
 from invoicebot.kernel.registry import (
     K_FILE,
     PRESS_ATTACH,
@@ -44,7 +44,7 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     text_id = _QUESTION_WITH_RECORD if record is not None and is_db else _QUESTION
     kind = FILE_PHOTO if msg.attachments and msg.attachments[0].kind == "photo" else FILE_OTHER
     text = ctx.texts[text_id].format(area=heading(ctx.module.area), file=kind, record=record)
-    buttons = _buttons(has_record=record is not None, is_db=is_db)
+    buttons = fit_buttons(_buttons(has_record=record is not None, is_db=is_db))
     await queue_message(
         ctx.conn,
         Addressee(ctx.channel, ctx.person),

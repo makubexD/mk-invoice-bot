@@ -17,6 +17,7 @@ from invoicebot.kernel.context import (
     KernelServices,
     address_taken_for,
     fit,
+    fit_buttons,
     heading,
     recipient_channel_for,
 )
@@ -221,3 +222,24 @@ def test_fit_counts_an_emoji_as_two_and_never_halves_it() -> None:
     fitted = fit("📄" * 600, _BUTTONS)
 
     assert fitted == "📄" * 511 + "…"
+
+
+@pytest.mark.parametrize(
+    ("titles", "sent"),
+    [
+        (("Volver", "Salir"), ("Volver", "Salir")),
+        (("Volver", "Volver", "volver"), ("Volver", "Volver 2", "volver 3")),
+        (("a" * 20, "a" * 20), ("a" * 20, "a" * 17 + "… 2")),
+        (("b" * 25,), ("b" * 19 + "…",)),
+    ],
+)
+def test_fit_buttons_never_leaves_two_equal_or_long_titles(
+    titles: tuple[str, ...], sent: tuple[str, ...]
+) -> None:
+    """R-A24: WhatsApp refuses two equal buttons and a title over 20."""
+    buttons = tuple(Button(id=str(n), title=title, description="d") for n, title in enumerate(titles))
+
+    fitted = fit_buttons(buttons)
+
+    assert tuple(button.title for button in fitted) == sent
+    assert [(b.id, b.description) for b in fitted] == [(b.id, b.description) for b in buttons]
