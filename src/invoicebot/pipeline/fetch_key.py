@@ -602,9 +602,7 @@ async def handle_key_press(conn: AsyncConnection[Any], msg: InboundMessage, butt
             rule_id=RULE_KEY_FIX,
         )
     else:
-        await queue_message(
-            conn, addressee, MESSAGES["BR-F13_upload"], invoice_id=invoice_id, rule_id=RULE_DOCS_NEEDED
-        )
+        await _ask_key_pdf(conn, addressee, invoice_id)
     return True
 
 
@@ -616,27 +614,36 @@ async def _update_key_data(conn: AsyncConnection[Any], invoice_id: int, **change
     )
 
 
-async def take_key_pdf(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> bool:
-    """Continue a waiting key invoice as a PDF the owner sent: download it, then extract (R-S12).
+async def take_key_upload(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> bool:
+    """Answer an upload for a ``MANUAL_REQUIRED`` key invoice with no file (R-S12).
 
-    Returns False, changing nothing, unless the message carries a pdf and the invoice is a
-    ``MANUAL_REQUIRED`` key invoice with no file; the caller then treats the upload as an ordinary one.
-    The caller owns the transaction.
+    A PDF continues the invoice: download it, then extract. Anything else asks for the PDF and links
+    nothing, since ``attach_upload`` needs a routed invoice. Returns False, changing nothing, for any
+    other invoice; the caller then treats the upload as an ordinary one. The caller owns the transaction.
     """
-    if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
-        return False
     head = await load_invoice_head(conn, invoice_id)
     if head is None or head.state != MANUAL_REQUIRED or await awaiting_key(conn, invoice_id) is None:
         return False
+    addressee = Addressee(msg.channel, msg.profile_id)
+    if not any(attachment.kind == _PDF_ATTACHMENT for attachment in msg.attachments):
+        await _ask_key_pdf(conn, addressee, invoice_id)
+        return True
     await link_message_to_invoice(conn, msg.channel, msg.external_id, invoice_id)
     await set_state(conn, invoice_id, RECEIVED, rule_id=RULE_PDF_TAKEN, expected=MANUAL_REQUIRED)
     await _update_key_data(conn, invoice_id, fixing=False, blocked=None)
     await enqueue(conn, invoice_id, DOWNLOAD_STEP)
     await queue_message(
         conn,
-        Addressee(msg.channel, msg.profile_id),
+        addressee,
         MESSAGES[RULE_PDF_TAKEN].format(id=invoice_id),
         invoice_id=invoice_id,
         rule_id=RULE_PDF_TAKEN,
     )
     return True
+
+
+async def _ask_key_pdf(conn: AsyncConnection[Any], addressee: Addressee, invoice_id: int) -> None:
+    """Ask the sender for the invoice's PDF (R-S12)."""
+    await queue_message(
+        conn, addressee, MESSAGES["BR-F13_upload"], invoice_id=invoice_id, rule_id=RULE_DOCS_NEEDED
+    )

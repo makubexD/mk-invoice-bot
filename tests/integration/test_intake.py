@@ -1326,10 +1326,10 @@ async def test_pdf_for_a_waiting_key_invoice_continues_it_as_a_download(
     assert [rule_id for _text, rule_id in replies] == ["BR-S09"]
 
 
-async def test_xml_for_a_waiting_key_invoice_starts_no_download(
+async def test_xml_for_a_waiting_key_invoice_asks_for_the_pdf_and_queues_nothing(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-S12: only a PDF continues a key invoice; an XML takes today's attach_upload path."""
+    """R-S12: only a PDF continues a key invoice; an XML is answered with the ask for the PDF."""
     profile_id = _profile()
     invoice_id = await _key_invoice_waiting(db_pool, profile_id)
     msg = _message(profile_id, external_id=_external_id(), attachments=[_upload("xml")])
@@ -1339,9 +1339,10 @@ async def test_xml_for_a_waiting_key_invoice_starts_no_download(
             conn, msg, max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE
         )
         jobs = await _jobs(conn, invoice_id)
+        replies = await _replies(conn, profile_id)
 
-    assert DOWNLOAD_STEP not in jobs
-    assert jobs == [ATTACH_STEP]
+    assert jobs == []
+    assert [text for text, _rule_id in replies] == [MESSAGES["BR-F13_upload"]]
 
 
 async def test_pdf_for_an_ordinary_manual_required_invoice_still_attaches(
