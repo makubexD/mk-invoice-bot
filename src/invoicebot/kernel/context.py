@@ -16,6 +16,8 @@ from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.text_store import StoredText
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
@@ -26,6 +28,21 @@ def heading(area: str, record: str | None = None) -> str:
     """The first line of a module message: the area title, plus ``· record`` once one is shown (R-K10)."""
     title = AREA_TITLES[area]
     return title if record is None else f"{title} · {record}"
+
+
+#: The most text the channels carry with buttons and without (R-K16).
+_BODY_MAX_WITH_BUTTONS = 1024
+_BODY_MAX = 4096
+
+
+def fit(body: str, buttons: tuple[Button, ...] = ()) -> str:
+    """Cut ``body`` to what can be sent, ending in "…": no changed text may stop a message (R-A8)."""
+    limit = _BODY_MAX_WITH_BUTTONS if buttons else _BODY_MAX
+    # Telegram counts UTF-16 units, so an emoji is two; "ignore" drops one cut in half.
+    units = body.encode("utf-16-le")
+    if len(units) <= 2 * limit:
+        return body
+    return f"{units[: 2 * (limit - 1)].decode('utf-16-le', 'ignore')}…"
 
 
 @dataclass(frozen=True)
@@ -77,7 +94,7 @@ async def context_for(
     msg: InboundMessage,
     module: Module,
     focus: Focus | None,
-    texts: Mapping[str, str],
+    texts: LiveTexts,
     services: KernelServices,
 ) -> KernelContext:
     """Build ``msg``'s context with the sender's areas as of its arrival; the caller holds their lock."""
@@ -112,11 +129,12 @@ class KernelContext:
     focus: Focus | None
     module: Module
     channel: ChannelName
-    texts: Mapping[str, str]
+    texts: LiveTexts
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
     after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
+    text_changes: dict[str, StoredText | None] = field(default_factory=dict)
 
     @property
     def timezone(self) -> str:
@@ -132,7 +150,7 @@ class KernelContext:
     ) -> None:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
-        await queue_message(self.conn, to, self._headed(text_id, record, values), rule_id=text_id)
+        await queue_message(self.conn, to, fit(self._headed(text_id, record, values)), rule_id=text_id)
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
@@ -155,6 +173,10 @@ class KernelContext:
         self.services.db_senders.add(person)
         self.added_people.append(person)
 
+    def text_changed(self, text_id: str, row: StoredText | None) -> None:
+        """Remember a saved or restored text, to use it once the message commits (E-D167)."""
+        self.text_changes[text_id] = row
+
     def _headed(self, text_id: str, record: str | None, values: Mapping[str, object]) -> str:
         return f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"
 
@@ -164,7 +186,7 @@ class KernelContext:
         """Queue the catalog text under the area and ``record`` heading, with ``rule_id=text_id`` (R-K10)."""
         to = Addressee(self.channel, self.person)
         body = self._headed(text_id, record, values)
-        await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
+        await queue_message(self.conn, to, fit(body, buttons), rule_id=text_id, buttons=buttons)
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus to ``step`` of this module (R-K8)."""

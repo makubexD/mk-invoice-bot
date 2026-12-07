@@ -77,7 +77,7 @@ modules: {}
   #       first_month: "2026-01"  # the first month that must have a statement
   #       legacy_pattern: 'EC (?P<month>[a-z]+) (?P<year>\d{4})\.pdf'  # names of older files; null if none
   #       sheet_code: BCA
-  #       password_secret: bank_ba_pen  # the secret that opens its PDFs; null if they have no password
+  #       password_secret: bank_ba_pen  # secret named bank_..., opens its PDFs; null if they have none
   #       active: true
   #     - code: BB-USD
   #       name: Banco B

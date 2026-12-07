@@ -29,7 +29,7 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
-from invoicebot.kernel.texts import merge
+from invoicebot.kernel.text_store import stored_texts
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
 from invoicebot.pipeline.intake import handle_inbound
@@ -84,7 +84,8 @@ async def erp_wiring(
     """Return the front door and services for the enabled modules, or None so capture runs alone.
 
     Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
-    and loads the database people into the one ``DbSenders`` the channels share (R-K19).
+    loads the database people into the one ``DbSenders`` the channels share (R-K19) and the
+    changed texts into the registry's live mapping (admin spec R-A3).
     ``deps`` is handed to every module factory.
     """
     built = erp_registry(config_dir, cfg, available, deps=deps)
@@ -92,7 +93,7 @@ async def erp_wiring(
         return None
     registry, erp = built
     try:
-        texts = merge(registry.catalogs())
+        texts = registry.texts
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None
@@ -100,6 +101,7 @@ async def erp_wiring(
         now = await db_now(conn)
         await sync_config_people(conn, {pid: profile.name for pid, profile in cfg.profiles.items()}, now)
         people = await db_people(conn)
+        texts.load(await stored_texts(conn))
     _log_shadowed_people(cfg, people)
     senders = DbSenders()
     senders.load(people)

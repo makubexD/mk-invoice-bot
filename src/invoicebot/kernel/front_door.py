@@ -7,7 +7,6 @@ with capture's per-message guarantees (R-K7, R-K12, R-K14).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime, timedelta
 from typing import Any, Literal
@@ -19,7 +18,7 @@ from invoicebot.config.models import DB_PERSON_ID_PATTERN
 from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.context import KernelContext, KernelServices, context_for
+from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
 from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
@@ -37,6 +36,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
@@ -119,6 +119,28 @@ def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeo
     return Claim(registry.by_name(focus.module), "focus")
 
 
+def _typed_answer(
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+) -> Claim | None:
+    """Claim typed text for a live focus at a free-text step, unless it starts with ``/`` (R-A23)."""
+    if (
+        focus is None
+        or msg.text.lstrip().startswith("/")
+        or msg.received_at - focus.last_activity_at > timeout
+    ):
+        return None
+    module = next((m for m in registry.modules if m.name == focus.module), None)
+    if module is None or focus.step not in module.text_steps:
+        return None
+    return Claim(module, "focus")
+
+
+def _command_claim(msg: InboundMessage, registry: Registry) -> Claim | None:
+    """Claim a message that starts with a module command."""
+    module = registry.by_command(msg.text)
+    return None if module is None else Claim(module, "command")
+
+
 def decide(
     msg: InboundMessage,
     registry: Registry,
@@ -128,7 +150,8 @@ def decide(
 ) -> Decision:
     """Decide who handles ``msg``; "now" is ``msg.received_at``.
 
-    Order: a button press, a module command, a bot command, then an open and fresh focus (R-K6, R-K8).
+    Order: a button press, a file, an answer to a free-text step, a module command, a bot command, then
+    an open and fresh focus (R-K6, R-K8, R-A23).
     """
     if msg.button_id is not None:
         return _button_decision(msg, registry, focus, timeout)
@@ -136,9 +159,9 @@ def decide(
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
         return _file_decision(registry, focus, msg.received_at, timeout)
-    module = registry.by_command(msg.text)
-    if module is not None:
-        return Claim(module, "command")
+    claim = _typed_answer(msg, registry, focus, timeout) or _command_claim(msg, registry)
+    if claim is not None:
+        return claim
     if command_word(msg.text) in bot_commands:
         return Pass() if focus is None else PassAndCloseFocus()
     if focus is None:
@@ -150,14 +173,14 @@ def decide(
 class FrontDoor:
     """Claims module messages before capture sees them (E-D001).
 
-    ``texts`` is the merged catalog (``merge(registry.catalogs())``). ``services.db_senders`` names
+    ``texts`` is the registry's one live mapping (``registry.texts``). ``services.db_senders`` names
     the database people, whom the door never lets reach capture (R-K21); ``services`` also carries
     the Menú refresher the door calls after the message commits (R-K24).
     """
 
     registry: Registry
     focus_timeout: timedelta
-    texts: Mapping[str, str]
+    texts: LiveTexts
     services: KernelServices
     after: AfterCommit | None = None
 
@@ -189,6 +212,7 @@ class FrontDoor:
                 _undo_after_commit_work(ctx)
             raise
         if ctx is not None:
+            _use_text_changes(ctx)
             await self._refresh_menus(ctx)
             self._start_after_commit(ctx)
         return True
@@ -260,7 +284,7 @@ class FrontDoor:
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         text_id, text = self._db_person_text(granted)
-        await queue_message(conn, Addressee(msg.channel, msg.profile_id), text, rule_id=text_id)
+        await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 
     def _db_person_text(self, granted: frozenset[str]) -> tuple[str, str]:
         """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21)."""
@@ -372,10 +396,20 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
     return True
 
 
+def _use_text_changes(ctx: KernelContext) -> None:
+    """Show the committed text changes to every reader, from the next message (E-D167)."""
+    for text_id, row in ctx.text_changes.items():
+        if row is None:
+            ctx.texts.drop(text_id)
+        else:
+            ctx.texts.put(row)
+
+
 def _undo_after_commit_work(ctx: KernelContext) -> None:
     """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
+    ctx.text_changes.clear()
     ctx.refresh_ids.clear()
     ctx.after_jobs.clear()

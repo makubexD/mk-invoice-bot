@@ -13,7 +13,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Literal
 
-from invoicebot.modules.bank.names import MONTHS, fold
+from invoicebot.modules.bank.names import MONTHS, fold, month_name
 from invoicebot.modules.bank.settings import BankAccount
 
 Currency = Literal["PEN", "USD"]
@@ -26,7 +26,6 @@ _RANGE = re.compile(r"(\d{2})/(\d{2})/(\d{4})\s*(?:al|a|-|hasta)\s*(\d{2})/(\d{2
 _YEAR = re.compile(r"\b(\d{4})\b")
 _WORD = re.compile(r"[a-z]+")
 _AMOUNT = re.compile(r"\d[\d,]{0,17}\.\d{2}")  # bounded: a long digit run must not go quadratic
-_PERIOD_TEXT_MAX = 60
 _AMOUNT_LIMIT = Decimal(10**12)  # what bank_statements' numeric(14,2) columns hold
 _PEN_WORDS = re.compile(r"\bSOLES\b|(?<![A-Z])S/|\bPEN\b")
 _USD_WORDS = re.compile(r"\bDOLARES\b|US\$|\bUSD\b")
@@ -64,7 +63,7 @@ class WrongCurrency:
 
 @dataclass(frozen=True)
 class NotOneMonth:
-    """The statement covers something other than one calendar month; ``period_text`` is what it says."""
+    """The statement covers something other than one calendar month; ``period_text`` is the period read."""
 
     account: BankAccount
     period_text: str
@@ -138,7 +137,8 @@ def _month_period(lines: Sequence[str]) -> tuple[int, int, str] | tuple[None, No
         year = _YEAR.search(line)
         if not months or year is None:
             continue
-        words = " ".join(line.split(":", 1)[-1].split())[:_PERIOD_TEXT_MAX]
+        # Built from what was read, never the line itself: BA-007 sends it back and the outbox keeps it.
+        words = f"{' y '.join(month_name(number) for number in sorted(months))} {year.group(1)}"
         if len(months) != 1:
             return None, None, words
         return int(year.group(1)), months.pop(), words

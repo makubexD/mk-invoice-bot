@@ -9,7 +9,6 @@ from pydantic import ValidationError
 
 from invoicebot import secrets
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.bank import settings as bank_settings
 from invoicebot.modules.bank.settings import BankSettings
 
 BA: dict[str, Any] = {
@@ -76,6 +75,8 @@ def test_unknown_key_is_rejected() -> None:
         {"bank_folder": "A/B"},
         {"currency_folder": ""},
         {"password_secret": "sol_clave"},
+        {"password_secret": "telegram_token"},
+        {"password_secret": "bank_"},
         {"legacy_pattern": "("},
         {"legacy_pattern": r"(?P<year>\d{4})"},
         {"name": ""},
@@ -118,9 +119,10 @@ def test_same_pair_with_one_inactive_is_valid() -> None:
     assert [a.code for a in settings.active_accounts] == ["BA-PEN"]
 
 
-def test_sol_prefix_matches_the_secrets_module() -> None:
-    """R-9.10: the module's copy of the SOL prefix is the one ``secrets`` enforces."""
-    assert bank_settings.SOL_KEY_PREFIX == secrets.SOL_KEY_PREFIX
+def test_a_sol_secret_name_is_rejected() -> None:
+    """R-G30, E-D125: no SOL secret, as the secrets module names them, can be a statement password."""
+    with pytest.raises(ValidationError):
+        BankSettings.from_erp(_erp({**BA, "password_secret": f"{secrets.SOL_KEY_PREFIX}clave"}))
 
 
 def test_two_active_accounts_with_same_sheet_code_and_currency_are_rejected() -> None:

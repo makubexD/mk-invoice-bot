@@ -10,8 +10,6 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_vali
 
 from invoicebot.kernel.config import ErpConfig
 
-# R-C2 forbids importing invoicebot.secrets here; a test pins this to secrets.SOL_KEY_PREFIX.
-SOL_KEY_PREFIX = "sol_"
 _NAME_MAX = 40
 _REMINDER_DAY_MAX = 28
 
@@ -38,7 +36,8 @@ class BankAccount(BaseModel):
     first_month: str = Field(pattern=r"^\d{4}-(0[1-9]|1[0-2])$")
     legacy_pattern: str | None = None
     sheet_code: str = Field(min_length=1)
-    password_secret: str | None = Field(default=None, pattern=r"^[a-z][a-z0-9_]{0,40}$")
+    # The prefix keeps a config slip from trying another secret, a token or a SOL key, as a password (E-D125).
+    password_secret: str | None = Field(default=None, pattern=r"^bank_[a-z0-9_]{1,36}$")
     active: bool = True
 
     @property
@@ -58,13 +57,6 @@ class BankAccount(BaseModel):
             raise ValueError(f"legacy_pattern does not compile: {err}") from err
         if not {"year", "month"} <= groups.keys():
             raise ValueError("legacy_pattern needs the named groups year and month")
-        return value
-
-    @field_validator("password_secret")
-    @classmethod
-    def _secret_is_not_sol(cls, value: str | None) -> str | None:
-        if value is not None and value.startswith(SOL_KEY_PREFIX):
-            raise ValueError(f"password_secret cannot start with {SOL_KEY_PREFIX}: only SOL declares those")
         return value
 
 

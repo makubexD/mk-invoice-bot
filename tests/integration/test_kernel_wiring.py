@@ -17,7 +17,9 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.store import add_db_person, db_now
+from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
 from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE as SHIPPED_MODULES
 from invoicebot.sunat.fake import FakeSunat
@@ -229,3 +231,28 @@ async def test_enabled_catalog_without_deps_turns_erp_off(
 
     assert erp is None
     assert any("catalog needs the SUNAT port" in r.getMessage() for r in caplog.records)
+
+
+@pytest.mark.parametrize(
+    ("body", "expected"),
+    [("Algo falló, perdona.", "Algo falló, perdona."), ("Falta {algo}", KERNEL.entries["K-001"])],
+)
+async def test_wiring_uses_a_stored_text_that_still_fits(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+    tmp_path: Path,
+    empty_texts: None,
+    body: str,
+    expected: str,
+) -> None:
+    """R-A3, R-A7: startup loads the stored texts; one that no longer fits stays stored and unused."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
+    async with db_pool.connection() as conn:
+        await save_text(conn, StoredText("K-001", body, "admin", await db_now(conn)))
+
+    erp = await _wire(db_pool, tmp_path)
+
+    assert erp is not None
+    assert erp.front_door.texts["K-001"] == expected
+    assert erp.front_door.texts is erp.front_door.registry.texts
+    async with db_pool.connection() as conn:
+        assert [row.body for row in await stored_texts(conn)] == [body]

@@ -47,12 +47,12 @@ MEDIA_MAX_BYTES = MediaMaxBytes(image=10 * MEGABYTE, pdf=10 * MEGABYTE, xml=MEGA
 OWNER_RUC = "20000000001"
 WORK_RUC = "51900000000"
 UNKNOWN_BUYER_RUC = "20000000002"
-DNI_BUYER = "40382716"
+DNI_BUYER = "40000001"
 #: Buyer RUCs used only by the BR-R06 tests, each failing its check digit (synthetic).
 THRICE_BUYER_RUC = "20000000006"
 TWICE_BUYER_RUC = "20000000007"
 #: A buyer DNI used only by the BR-R06 DNI subject test (synthetic).
-THRICE_BUYER_DNI = "40382799"
+THRICE_BUYER_DNI = "40000002"
 OWNER_FLOW = "personal_google"
 WORK_FLOW = "work_microsoft"
 FULL_PROFILE = "yo"
@@ -790,7 +790,7 @@ async def test_dni_buyer_asks_which_flow(
     assert len(outbox) == 1
     text, rule_id, buttons = outbox[0]
     assert rule_id == "BR-R03"
-    assert "del DNI 40382716" in text
+    assert "del DNI 40000001" in text
     assert buttons == [
         {"id": button_id(invoice_id, "pick", 0, 0), "title": "Mi empresa (Google)"},
         {"id": button_id(invoice_id, "pick", 1, 0), "title": "Trabajo (Microsoft)"},

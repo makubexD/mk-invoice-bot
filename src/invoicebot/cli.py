@@ -747,7 +747,7 @@ async def _menu_registry(
         seams = SeamInputs(cfg, config_dir, http, _NoSignIn, ())
         # No password is loaded: the Menús never open a PDF.
         unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
-        deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker)
+        deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 

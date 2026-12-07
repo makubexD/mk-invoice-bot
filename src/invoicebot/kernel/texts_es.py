@@ -17,6 +17,15 @@ KERNEL = Catalog(
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
     },
+    title="General",
+    samples={
+        "area": ("el área en la que estás", "Gastos"),
+        "areas": ("las áreas de la persona", "Ventas y Compras"),
+        "commands": ("los comandos que puede usar", "/gastos, /catalogo"),
+        "file": ("el archivo recibido", "la foto"),
+        "name": ("el nombre de la persona", "Ana"),
+        "record": ("el registro abierto", "12_Taller"),
+    },
 )
 
 NO_AREAS = "sin áreas"
