@@ -34,7 +34,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.modules.admin import messages, settings_change, settings_screens
+from invoicebot.modules.admin import messages, person_email, settings_change, settings_screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -69,6 +69,7 @@ CHANGE_BUTTON = f"{PREFIX}cchange"
 #: "Terminar encargo" carries the holder's tag; the pick among several covers adds the covered one's.
 END_PREFIX = f"{PREFIX}end_"
 END_PAIR_PREFIX = f"{PREFIX}endc_"
+EMAIL_PREFIX = f"{PREFIX}mail_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -186,6 +187,7 @@ class AdminHandler:
             (HOLDER_PREFIX, self._pick_holder),
             (END_PREFIX, self._end),
             (END_PAIR_PREFIX, self._end_pair),
+            (EMAIL_PREFIX, self._ask_email),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -233,6 +235,8 @@ class AdminHandler:
             await _take_number(ctx, text, menu=self._menu)
         elif step == DATE_STEP:
             await _take_date(ctx, text, menu=self._menu)
+        elif step == person_email.STEP:
+            await self._take_email(ctx, text)
         elif step in messages.STEPS:
             await messages.typed(ctx, text)
         elif step in settings_change.TEXT_STEPS:
@@ -292,6 +296,21 @@ class AdminHandler:
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         await self._show_person(ctx, "AD-004", person)
 
+    async def _ask_email(self, ctx: ModuleContext, tag: str) -> None:
+        """Ask for the e-mail of the button's person (R-A22)."""
+        if (person := await _person_by_tag(ctx, tag)) is None:
+            await _people_page(ctx, 0)
+            return
+        await person_email.ask(ctx, person, _back_to_person(ctx, tag))
+
+    async def _take_email(self, ctx: ModuleContext, text: str) -> None:
+        state = _step_state(ctx, person_email.STEP)
+        tag = "" if state is None else tag_of(state["person"])
+        if (person := await _person_by_tag(ctx, tag)) is None:
+            await self._menu(ctx)
+            return
+        await person_email.take(ctx, person, text, _back_to_person(ctx, tag))
+
     async def _change(self, ctx: ModuleContext, rest: str, *, giving: bool) -> None:
         """Give or take one own area from the button's person, audited (AD-005, AD-006, AD-007, R-K13)."""
         area, _sep, tag = rest.rpartition("_")
@@ -320,6 +339,7 @@ class AdminHandler:
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
+        rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
@@ -476,6 +496,10 @@ def _area_row(texts_now: Mapping[str, str], area: str, tag: str, *, held: bool) 
             id=f"{TAKE_PREFIX}{area}_{tag}", title=texts_now[texts.TAKE].format(area=AREA_TITLES[area])
         )
     return Button(id=f"{GIVE_PREFIX}{area}_{tag}", title=texts_now[texts.GIVE].format(area=AREA_TITLES[area]))
+
+
+def _back_to_person(ctx: ModuleContext, tag: str) -> Button:
+    return Button(id=f"{PICK_PREFIX}{tag}", title=ctx.texts["AD-104"])
 
 
 def _state(ctx: ModuleContext) -> dict[str, Any]:
