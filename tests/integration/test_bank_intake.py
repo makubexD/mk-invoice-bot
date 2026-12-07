@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 from collections.abc import AsyncIterator, Sequence
 from datetime import UTC, date, datetime
 from decimal import Decimal
@@ -344,6 +345,24 @@ async def test_file_without_a_row_is_recorded_not_uploaded(bank: _Bank, name: st
     assert (row.file_id, row.file_name, row.total_in) == (file_id, name, Decimal("1200.00"))
 
 
+async def test_a_file_already_in_drive_keeps_its_row_when_the_answer_fails(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33, E-D200: also when this filing uploaded nothing."""
+    folder_id = await bank.year_folder("Banco A", "Soles")
+    file_id = await bank.folders.put_file(folder_id, NAME_PEN, b"synthetic", PDF)
+
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("no audit")
+
+    monkeypatch.setattr(kernel_store, "audit", broken)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert (await bank.rows())["BA-PEN"].file_id == file_id
+
+
 async def test_statement_without_totals_is_filed(bank: _Bank) -> None:
     """R-G33: unreadable totals stay null."""
     await bank.send(_pen(total_in=None, total_out=None, closing=None))
@@ -513,10 +532,10 @@ async def test_a_focus_that_left_while_reading_is_not_taken_back(bank: _Bank, mo
     assert await bank.focus() == (None if moved_to is None else "pick")
 
 
-async def test_a_failure_after_the_upload_records_nothing_and_says_so(
+async def test_a_failure_answering_keeps_the_uploaded_statements_row(
     bank: _Bank, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-K14: the row of an upload whose answer cannot be built is rolled back; only K-001 goes."""
+    """R-K14, E-D200: an upload whose answer cannot be built still gets its row; only K-001 goes."""
 
     async def broken(*args: object) -> None:
         raise RuntimeError("no answer")
@@ -526,7 +545,74 @@ async def test_a_failure_after_the_upload_records_nothing_and_says_so(
     replies = await bank.send(_pen())
 
     assert [reply.rule_id for reply in replies] == ["K-001"]
-    assert (len(bank.uploads()), await bank.rows()) == (1, {})
+    assert len(bank.uploads()) == 1
+    assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
+    assert [reply.rule_id for reply in await bank.send(_pen())] == ["BA-008"]
+
+
+async def test_a_row_that_fails_to_save_once_is_saved_again(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-G33, E-D200: a passing database failure after the upload does not lose the row."""
+    save = bank_store.record_statement
+    calls: list[None] = []
+
+    async def fails_once(*args: Any, **kwargs: Any) -> None:
+        calls.append(None)
+        if len(calls) == 1:
+            raise RuntimeError("database away")
+        await save(*args, **kwargs)
+
+    monkeypatch.setattr(bank_store, "record_statement", fails_once)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert list(await bank.rows()) == ["BA-PEN"]
+
+
+async def test_a_row_that_never_saves_is_named_in_the_log(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D200: when the row cannot be saved either, the log names the month to send again."""
+
+    async def broken(*args: object, **kwargs: object) -> None:
+        raise RuntimeError("database away")
+
+    monkeypatch.setattr(bank_store, "record_statement", broken)
+
+    replies = await bank.send(_pen())
+
+    assert [reply.rule_id for reply in replies] == ["K-001"]
+    assert await bank.rows() == {}
+    [record] = [r for r in caplog.records if r.name == intake.__name__]
+    assert record.message == "statement may be in Drive with no row; send it again"
+    assert (record.__dict__["account"], record.__dict__["period"]) == ("BA-PEN", "2026-11")
+
+
+async def test_a_row_kept_during_a_shutdown_is_not_reported_missing(
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
+) -> None:
+    """E-D123, E-D200: a filing that fails in its extra time but keeps the row claims no loss."""
+
+    async def broken(*args: object) -> None:
+        raise RuntimeError("no answer")
+
+    monkeypatch.setattr(intake, "_confirm", broken)
+    caplog.set_level(logging.INFO, logger=intake.__name__)
+    upload = _HeldUpload(bank, monkeypatch)
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(10):
+        await upload.stored.wait()
+
+    stopping = asyncio.create_task(_shut_down(bank))
+    await asyncio.sleep(0.2)  # the cancel has reached the job
+    upload.release.set()
+    await stopping
+
+    assert list(await bank.rows()) == ["BA-PEN"]
+    assert "statement saved in the shutdown's extra time" in caplog.messages
+    assert "statement may be in Drive with no row; send it again" not in caplog.messages
 
 
 class _HeldUpload:
@@ -558,9 +644,10 @@ async def _shut_down(bank: _Bank) -> None:
 
 
 async def test_a_shutdown_during_the_upload_still_records_the_statement(
-    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
     """R-G33, E-D123: a month whose file reached Drive never counts as filed without its totals row."""
+    caplog.set_level(logging.INFO, logger=intake.__name__)
     upload = _HeldUpload(bank, monkeypatch)
     last_id = await bank.last_outbox_id()
     await bank.deliver([bank.message(_pen())])
@@ -574,6 +661,7 @@ async def test_a_shutdown_during_the_upload_still_records_the_statement(
 
     assert (await bank.rows())["BA-PEN"].total_in == Decimal("1200.00")
     assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-002"]
+    assert "statement saved in the shutdown's extra time" in caplog.messages
 
 
 async def test_a_shutdown_before_the_upload_starts_none(bank: _Bank, monkeypatch: pytest.MonkeyPatch) -> None:

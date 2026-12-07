@@ -18,8 +18,8 @@ from invoicebot.extract.validate import (
     check_tipo,
     check_totals,
     doubtful_fields,
-    is_valid_ruc,
 )
+from invoicebot.ruc import is_valid_ruc
 
 # Both values come from tests/synthetic_rucs.txt; the second exercises check digit 10 -> 0.
 SYNTHETIC_RUC = "20000000001"
