@@ -11,6 +11,7 @@ from typing import Any, cast
 import pytest
 
 from invoicebot import app as app_module
+from invoicebot.modules.bank import intake
 
 _COMPOSE = Path(__file__).parents[2] / "deploy" / "compose.live.yml"
 
@@ -57,9 +58,10 @@ async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture
 
 
 def test_the_live_container_outlasts_the_wait() -> None:
-    """E-D121: podman must not kill the app while it still waits."""
+    """E-D121, E-D123: podman must not kill the app while it still waits."""
     found = re.search(r"^\s*stop_grace_period: (\d+)s$", _COMPOSE.read_text(encoding="utf-8"), re.M)
 
     assert found is not None
     # The reset's drain runs first, then the ERP's wait; neither shares the other's time.
-    assert int(found[1]) > app_module.RESET_DRAIN_S + app_module.ERP_SETTLE_S
+    # A statement being uploaded when the ERP's wait ends gets its own extra time.
+    assert int(found[1]) > app_module.RESET_DRAIN_S + app_module.ERP_SETTLE_S + intake._FINISH_S

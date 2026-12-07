@@ -21,8 +21,8 @@ Test (red before, green after):
 
 Files: `src/invoicebot/modules/bank/intake.py`, `tests/integration/test_bank_intake.py`.
 
-- The filing transaction runs as its own task. A cancel waits up to 10 s for it, then cancels it, and re-raises
-  either way, so the task never outlives `settle()` or the pool.
+- The filing transaction runs as its own task. A cancel that finds the upload started waits up to 10 s for it;
+  before that it cancels at once. It re-raises either way, so the task never outlives `settle()` or the pool.
 - What is still missing is read before the upload, without the month being filed. After the upload there is only
   database work.
 

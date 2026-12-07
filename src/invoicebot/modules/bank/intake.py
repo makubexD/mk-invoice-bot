@@ -42,7 +42,7 @@ from invoicebot.modules.bank.texts_es import ACTION_PLAIN, ACTION_UNLOCKED
 logger = logging.getLogger(__name__)
 
 _PDF_MIME = "application/pdf"
-#: The extra time a filing cut by the shutdown gets (E-D123); with E-D121's waits it fits the stop time.
+#: The extra time an upload cut by the shutdown gets to be recorded (E-D123).
 _FINISH_S = 10.0
 
 
@@ -53,6 +53,14 @@ class Seams:
     folders: Folders
     unlocker: PdfUnlocker
     media: Media
+
+
+@dataclass
+class _Drive:
+    """The Drive of one filing, and whether its upload has started."""
+
+    folders: Folders
+    uploading: bool = False
 
 
 async def take_statement(
@@ -167,24 +175,35 @@ async def _file(
         async with _answering(task, msg) as ctx:
             await ctx.reply("BA-007", record=ids.RECORD, account=account_label(found.account), period=period)
         return
-    await _to_the_end(_record(task, msg, found, unlocked, settings, folders))
+    drive = _Drive(folders)
+    await _to_the_end(_record(task, msg, found, unlocked, settings, drive), drive, found)
 
 
-async def _to_the_end(filing: Coroutine[Any, Any, None]) -> None:
-    """Run ``filing``; a cancel gives it ``_FINISH_S`` to finish before it is passed on (E-D123).
+async def _to_the_end(filing: Coroutine[Any, Any, None], drive: _Drive, found: statement.Matched) -> None:
+    """Run ``filing``; a cancel that finds its upload started gives it ``_FINISH_S`` to commit (E-D123).
 
     Cut between the upload and the commit, the month would count as filed by its file in Drive and have
-    no row (R-G31).
+    no row (R-G31). A cancel before the upload stops the filing at once.
     """
     running = asyncio.create_task(filing)
     try:
         await asyncio.shield(running)
     except asyncio.CancelledError:
-        await asyncio.wait({running}, timeout=_FINISH_S)
-        running.cancel()  # no effect once it is done
-        [outcome] = await asyncio.gather(running, return_exceptions=True)
-        if isinstance(outcome, Exception):
-            logger.error("statement filing failed at shutdown", extra={"error_type": type(outcome).__name__})
+        try:
+            if drive.uploading:
+                await asyncio.wait({running}, timeout=_FINISH_S)
+        finally:
+            running.cancel()  # no effect once it is done
+            [outcome] = await asyncio.gather(running, return_exceptions=True)
+            if drive.uploading and isinstance(outcome, BaseException):
+                logger.error(
+                    "statement may be in Drive with no row; send it again",
+                    extra={
+                        "account": found.account.code,
+                        "period": f"{found.year}-{found.month:02d}",
+                        "error_type": type(outcome).__name__,
+                    },
+                )
         raise
 
 
@@ -194,7 +213,7 @@ async def _record(
     found: statement.Matched,
     unlocked: UnlockedPdf,
     settings: BankSettings,
-    folders: Folders,
+    drive: _Drive,
 ) -> None:
     """Put the statement in Drive and record it, unless its month is already filed (D10, D11).
 
@@ -202,6 +221,7 @@ async def _record(
     the last Drive call, so a slow upload never holds up their next message.
     """
     account, year, month = found.account, found.year, found.month
+    folders = drive.folders
     last = coverage.last_closed(msg.received_at, task.timezone)
     async with task.transaction() as conn:
         await store.lock_month(conn, account.code, year, month)
@@ -215,6 +235,7 @@ async def _record(
         if kept is None:
             gaps = await _missing_besides(conn, folders, settings, found, last)
             name = statement_file_name(account, year, month)
+            drive.uploading = True
             file_id = await folders.put_file(folder_id, name, unlocked.data, _PDF_MIME)
         else:
             name, file_id = kept.name, kept.id

@@ -576,10 +576,28 @@ async def test_a_shutdown_during_the_upload_still_records_the_statement(
     assert [m.rule_id for m in await bank.queued_after(last_id)] == ["BA-002"]
 
 
+async def test_a_shutdown_before_the_upload_starts_none(bank: _Bank, monkeypatch: pytest.MonkeyPatch) -> None:
+    """E-D123: only an upload already started gets the extra time; before it, nothing reaches Drive."""
+    listing = asyncio.Event()
+
+    async def held(folder_id: str) -> list[object]:
+        listing.set()
+        await asyncio.Event().wait()
+        return []
+
+    monkeypatch.setattr(bank.folders, "children", held)
+    await bank.deliver([bank.message(_pen())])
+    async with asyncio.timeout(5):  # shorter than the extra time: none is given here
+        await listing.wait()
+        await _shut_down(bank)
+
+    assert (bank.uploads(), await bank.rows()) == ([], {})
+
+
 async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
-    bank: _Bank, monkeypatch: pytest.MonkeyPatch
+    bank: _Bank, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """E-D121, E-D123: after its extra wait the filing is cancelled and records nothing."""
+    """E-D121, E-D123: after its extra wait the filing is cancelled, records nothing and names the month."""
     monkeypatch.setattr(intake, "_FINISH_S", 0.1)
     upload = _HeldUpload(bank, monkeypatch)
     await bank.deliver([bank.message(_pen())])
@@ -589,6 +607,8 @@ async def test_a_shutdown_gives_up_on_an_upload_that_never_returns(
 
     assert upload.cancelled
     assert await bank.rows() == {}
+    [cut] = [r for r in caplog.records if r.name == intake.__name__]
+    assert (cut.__dict__["account"], cut.__dict__["period"]) == ("BA-PEN", "2026-11")
 
 
 async def test_nothing_is_read_from_drive_after_the_upload(bank: _Bank) -> None:
