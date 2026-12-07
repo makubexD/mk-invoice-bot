@@ -21,6 +21,8 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import FakeFolders
 from invoicebot.api.intake_route import IntakeDeps, persist
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.channels.fake import FakeChannel
@@ -29,6 +31,7 @@ from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.parse import parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes
+from invoicebot.kernel.pdf_unlock import PdfLocked, UnlockedPdf
 from invoicebot.kernel.store import sync_config_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
@@ -54,6 +57,23 @@ TITLE_MAX_CHARS = 20
 MAX_LIST_ROWS = 10
 TEXT_WITH_BUTTONS_MAX_CHARS = 1024
 _NEXT_UPDATE_ID = itertools.count(1)
+#: The bank's section with one account whose first month is long closed, so its statement is missing.
+BANK_SETTINGS = """\
+modules:
+  bank:
+    statements_folder_id: root
+    accounts:
+      - {code: BA-PEN, name: Banco A, currency: PEN, last4: "1234", bank_folder: Banco A,
+         currency_folder: Soles, format: range, first_month: "2026-01", sheet_code: BA}
+"""
+
+
+class _Unlocker:
+    """A PDF unlocker these tests never reach: no test here sends a file."""
+
+    async def unlock(self, data: bytes) -> UnlockedPdf:
+        raise PdfLocked
+
 
 #: Synthetic channel ids per profile: (WhatsApp number, Telegram user id).
 CHANNEL_IDS = {OWNER: ("51999999999", 100000001), SENDER: ("51977777777", 100000002)}
@@ -200,21 +220,24 @@ class _Chats:
 async def chats(
     channel: Channel,
     catalog_enabled: bool,
+    bank_enabled: bool,
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
     tmp_path: Path,
 ) -> AsyncIterator[_Chats]:
-    """Build the front door over clean kernel tables, with admin and, if asked, the catalog enabled."""
+    """Build the front door over clean kernel tables, with admin and, if asked, catalog and bank."""
     async with db_pool.connection() as conn:
+        await clear_expenses(conn)  # the bank reads its filed statements
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
-    enabled = "admin"
-    if catalog_enabled:
-        enabled = "admin, catalog"
-    (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
-    erp = await erp_wiring(
-        db_pool, tmp_path, cfg, AVAILABLE, deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC)
+    modules = {"admin": True, "catalog": catalog_enabled, "bank": bank_enabled}
+    enabled = ", ".join(name for name, on in modules.items() if on)
+    settings_text = BANK_SETTINGS if bank_enabled else ""
+    (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n{settings_text}", encoding="utf-8")
+    deps = ModuleDeps(
+        catalog_fake_sunat(), COMPANY_RUC, folders=FakeFolders("root"), pdf_unlocker=_Unlocker()
     )
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES
@@ -235,6 +258,12 @@ def channel(request: pytest.FixtureRequest) -> Channel:
 @pytest.fixture
 def catalog_enabled() -> bool:
     """Leave the catalog off; a test turns it on by parametrizing this name."""
+    return False
+
+
+@pytest.fixture
+def bank_enabled() -> bool:
+    """Leave the bank off; a test turns it on by parametrizing this name."""
     return False
 
 
@@ -265,6 +294,32 @@ async def test_catalogo_opens_the_catalog_home(chats: _Chats) -> None:
     reply = await chats.press(OWNER, menu, "Catálogo")
 
     assert reply.rule_id == "CA-001"
+
+
+@pytest.mark.parametrize(
+    ("catalog_enabled", "bank_enabled", "titles"),
+    [
+        (True, True, ["Personas", "Permisos", "Catálogo", "Estados de cuenta", "Salir"]),
+        (False, True, ["Personas", "Permisos", "Estados de cuenta", "Salir"]),
+    ],
+)
+async def test_menu_with_the_bank_has_its_row_before_salir(chats: _Chats, titles: list[str]) -> None:
+    """R-G29, R-K16: "Estados de cuenta" sits after "Catálogo" and before "Salir"."""
+    reply = await chats.send(OWNER, text="/admin")
+
+    assert [b.title for b in reply.buttons] == titles
+    assert len(reply.buttons) <= MAX_LIST_ROWS
+    assert all(len(b.title) <= TITLE_MAX_CHARS for b in reply.buttons)
+
+
+@pytest.mark.parametrize("bank_enabled", [True])
+async def test_estados_de_cuenta_opens_the_status(chats: _Chats) -> None:
+    """R-G29: pressing "Estados de cuenta" in the admin menu says what is missing."""
+    menu = await chats.send(OWNER, text="/admin")
+
+    reply = await chats.press(OWNER, menu, "Estados de cuenta")
+
+    assert reply.rule_id == "BA-003"
 
 
 async def test_personas_lists_both_people(chats: _Chats) -> None:

@@ -343,7 +343,7 @@ forbidden_modules =
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.bank.api
     invoicebot.modules.catalog.** -> invoicebot.modules.bank.api
-# Nothing imports the bank's api yet (E4a's monthly check and the Admin screen will).
+# The catalog does not import the bank's api.
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:only-composition-imports-modules]

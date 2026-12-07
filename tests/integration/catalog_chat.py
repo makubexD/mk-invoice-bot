@@ -71,6 +71,7 @@ class _File:
 
 
 _PHOTO_MIMES = frozenset({"image/jpeg", "image/png"})
+_NEED_SETTINGS = frozenset({"bank", "expenses"})
 
 
 @dataclass(frozen=True)
@@ -287,11 +288,11 @@ class CatalogChat:
         """Build the front door, then add ``daniel``'s compras grant and ``marta``."""
         if self._sender == DB_CHATTER:
             await self._add_chatter()
-        # ``expenses`` cannot be built without its settings and seams, which only its own tests give.
+        # These cannot be built without their settings and seams, which only their own tests give.
         factories = {
             name: factory
             for name, factory in self._factories.items()
-            if name != "expenses" or name in self.erp_modules
+            if name not in _NEED_SETTINGS or name in self.erp_modules
         }
         enabled = ", ".join(factories)
         catalog = {"company_anexos": [{"code": c, "address": a} for c, a in self.company_anexos]}
