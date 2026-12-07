@@ -4,13 +4,20 @@ from __future__ import annotations
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import handler, rights, screens, screens_actions, screens_new
+from invoicebot.modules.expenses import handler, rights, screens, screens_actions, screens_attach, screens_new
+from invoicebot.modules.expenses.format import record_name
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES
 
 NAME = "expenses"
+
+
+def _record(focus: Focus) -> str | None:
+    """Name the expense a file sent now would join, when the focus is on one (R-G26)."""
+    number = focus.state.get("number")
+    return None if number is None else record_name(number)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
@@ -41,8 +48,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         ),
         catalog=EXPENSES,
         files=FileSteps(
-            frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP}),
-            lambda _focus: None,
-            screens_new.PROOF_STEP,
+            frozenset({screens_new.PROOF_STEP, screens_actions.PAY_STEP, screens_attach.ATTACH_STEP}),
+            _record,
+            screens_attach.ATTACH_STEP,
         ),
     )

@@ -215,7 +215,7 @@ async def test_the_card_shows_payments_and_the_missing_invoice(
     async with db_pool.connection() as conn:
         focus = await store.get_focus(conn, await chat.ready())
     assert focus is not None
-    assert (focus.step, focus.state) == ("ficha", {"expense_id": expense.id})
+    assert (focus.step, focus.state) == ("ficha", {"expense_id": expense.id, "number": expense.number})
 
 
 async def _cover(pool: Pool, holder: str, area: str) -> None:

@@ -119,7 +119,7 @@ async def show_card(ctx: ModuleContext, expense_id: int | None, asked: str) -> N
         return
     paid = await expenses.payments(ctx.conn, expense.id)
     vendor, category = await queries.labels(ctx.conn, expense)
-    await ctx.set_focus(CARD_STEP, {"expense_id": expense.id})
+    await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
     await ctx.reply(
         "GA-009",
         buttons=_actions(ctx, expense, scope, paid),

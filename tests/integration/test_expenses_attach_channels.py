@@ -1,0 +1,336 @@
+""" "Adjuntar", "Marcar sin factura" and the expense's file steps (R-G10, R-G11, R-G13, R-G26, D10, D11)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, date, datetime
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    DB_CHATTER,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel.files import FileText
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import expenses
+from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
+from invoicebot.modules.expenses.settings import Account
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
+SETTINGS = {"facturas_folder_id": "root", "book": {"spreadsheet_id": "s", "tab": "2026"}}
+BANK = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"}]}
+OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
+FOLDER = "root/2026/11/Compras - Pagos/01_Grifo Sur"
+PDF = b"invoice pdf"
+SCAN = b"scanned pdf"
+XML = b"<invoice/>"
+PROOF = b"payment proof"
+TEXTS = {
+    PROOF: FileText("Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: GRIFO SUR"),
+    SCAN: FileText("Factura electrónica F001-77"),
+    XML: FileText("", doc="F001-9", total=Decimal("1180.00"), currency="PEN"),
+}
+PAID = NewPayment(
+    Decimal("1200.00"),
+    "PEN",
+    date(2026, 11, 14),
+    Account(code="BA-PEN", name="Banco A", currency="PEN", sheet_code="A S/"),
+    "jpg",
+)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """Expenses point at catalog parties, so they go before and after each test."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+@dataclass(frozen=True)
+class _Fakes:
+    folders: FakeFolders = field(default_factory=lambda: FakeFolders("root"))
+    sheet: FakeSheet = field(default_factory=FakeSheet)
+
+
+def _chat(
+    pool: Pool, tmp_path: Path, channel: Channel, *, sender: str = OWNER, fakes: _Fakes | None = None
+) -> CatalogChat:
+    fakes = fakes or _Fakes()
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=fakes.folders,
+        sheets=fakes.sheet,
+        reader=FakeReader(TEXTS),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {"expenses": SETTINGS, "bank": BANK}
+    return chat
+
+
+async def _expense(pool: Pool, *, creator: str = OWNER, paid: bool = False) -> Expense:
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Grifo Sur")
+        category = await category_id(conn, "Combustible")
+        new = NewExpense(2026, 11, (), party, "Grifo Sur", category, True, PAID if paid else None)
+        return await expenses.open_expense(conn, new, actor=creator, now=OPENED)
+
+
+async def _stored(pool: Pool, expense: Expense) -> Expense:
+    async with pool.connection() as conn:
+        found = await expenses.get(conn, expense.id)
+    assert found is not None
+    return found
+
+
+async def _choose_kind(chat: CatalogChat, expense: Expense, kind: str) -> Replies:
+    await chat.press(f"gas_attach_{expense.id}")
+    return await chat.choose(f"gas_kind_{kind}")
+
+
+async def _pdf(chat: CatalogChat, name: str, data: bytes = PDF) -> Replies:
+    return await chat.send_file(name, "application/pdf", data)
+
+
+def _titles(replies: Replies) -> list[str]:
+    return [b.title for b in replies[-1].buttons]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_invoice_named_by_its_file_asks_only_the_total(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G10, R-G11: saved at the expense's level, GA-014, the sheet row rewritten once."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+    await chat.press(f"gas_pay_{expense.id}")
+    await chat.send_file("proof.jpg", "image/jpeg", PROOF)  # its row is now on the sheet
+    appended = len(fakes.sheet.writes)
+
+    kinds = await chat.press(f"gas_attach_{expense.id}")
+    asked = await chat.choose("gas_kind_invoice")
+    total = await _pdf(chat, "F001-123.pdf")
+    done = await chat.send("1200")
+    card = await chat.press(f"gas_card_{expense.id}")
+
+    assert _titles(kinds) == ["Factura", "Guía", "Cotización", "Constancia de pago", "Otro documento"]
+    assert [r.rule_id for r in (*asked, *total, *done)] == ["GA-011", "GA-013", "GA-014"]
+    assert done[0].text.endswith("(01_Grifo Sur) -- F001-123")
+    assert "Factura: F001-123 · S/ 1,200.00" in card[0].text
+    assert fakes.folders.files_in(fakes.folders.mkdir(FOLDER))["Factura_F001-123.pdf"] == PDF
+    assert (await _stored(db_pool, expense)).invoice_state == "filed"
+    assert appended == 1
+    rewrites = [str(write) for write in fakes.sheet.writes[appended:]]
+    assert len(rewrites) == 1
+    assert "(01_Grifo Sur) -- F001-123" in rewrites[0]
+
+
+@pytest.mark.parametrize(
+    ("name", "data", "expected"), [("scan.pdf", SCAN, "GA-013"), ("scan.pdf", PDF, "GA-012")]
+)
+async def test_the_number_comes_from_the_text_or_is_asked(
+    db_pool: Pool, tmp_path: Path, name: str, data: bytes, expected: str
+) -> None:
+    """R-G11: the PDF's text layer gives the number, else GA-012."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+
+    replies = await _pdf(chat, name, data)
+
+    assert [r.rule_id for r in replies] == [expected]
+
+
+async def test_a_typed_number_and_total_file_the_invoice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G11: an answer that reads as neither asks again."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "whatsapp")
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "scan.pdf")
+
+    again = await chat.send("no sé")
+    total = await chat.send("F001-5")
+    still = await chat.send("mucho")
+    done = await chat.send("50")
+
+    assert [r.rule_id for r in (*again, *total, *still, *done)] == ["GA-012", "GA-013", "GA-013", "GA-014"]
+    stored = await _stored(db_pool, expense)
+    assert (stored.invoice_doc, stored.invoice_total, stored.invoice_currency) == (
+        "F001-5",
+        Decimal("50"),
+        "PEN",
+    )
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_xml_then_the_pdf_asks_nothing(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """D11: the XML gives the number and total; the invoice is filed only with its PDF."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+    await _choose_kind(chat, expense, "invoice")
+
+    asked = await chat.send_file("factura.xml", "application/xml", XML)
+    before = await _stored(db_pool, expense)
+    done = await _pdf(chat, "scan.pdf")
+
+    assert [r.rule_id for r in (*asked, *done)] == ["GA-011", "GA-014"]
+    assert before.invoice_state == "missing"
+    stored = await _stored(db_pool, expense)
+    assert (stored.invoice_doc, stored.invoice_total) == ("F001-9", Decimal("1180.00"))
+
+
+async def test_a_photo_is_no_invoice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G11: the invoice is a PDF."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await _choose_kind(chat, expense, "invoice")
+
+    replies = await chat.send_file("factura.jpg", "image/jpeg", b"photo")
+
+    assert [r.rule_id for r in replies] == ["GA-011"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_unreachable_drive_records_nothing(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G11: K-001, the invoice still missing and the book unchanged."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, channel, fakes=fakes)
+    await _choose_kind(chat, expense, "invoice")
+    await _pdf(chat, "F001-123.pdf")
+    fakes.folders.fail("put_file")
+
+    replies = await chat.send("1200")
+
+    assert [r.rule_id for r in replies] == ["K-001"]
+    assert (await _stored(db_pool, expense)).invoice_state == "missing"
+    assert fakes.sheet.writes == []
+
+
+@pytest.mark.parametrize(
+    ("kind", "sent", "folder", "saved"),
+    [
+        ("guia", "x.pdf", "/Guias", "Guia_01.pdf"),
+        ("other", "contrato marco.pdf", None, "contrato marco.pdf"),
+    ],
+)
+async def test_other_documents_are_saved_under_the_bots_name(
+    db_pool: Pool, tmp_path: Path, kind: str, sent: str, folder: str | None, saved: str
+) -> None:
+    """R-G10, D10: each kind in its place; "Otro documento" is labelled by the file's name."""
+    expense = await _expense(db_pool)
+    fakes = _Fakes()
+    chat = _chat(db_pool, tmp_path, "telegram", fakes=fakes)
+    await _choose_kind(chat, expense, kind)
+
+    replies = await _pdf(chat, sent)
+
+    assert [r.rule_id for r in replies] == ["GA-009"]
+    async with db_pool.connection() as conn:
+        document = next(d for d in await expenses.documents(conn, expense.id) if d.kind == kind)
+    assert document.file_name == saved
+    if folder is not None:
+        assert saved in fakes.folders.files_in(fakes.folders.mkdir(FOLDER + folder))
+    else:
+        assert document.label == "contrato marco"
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_adjuntar_aqui_files_the_kept_pdf_without_asking_for_it(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G26: at the card, the sent PDF is kept, GA-010 asked, and the kind files it."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.press(f"gas_card_{expense.id}")
+
+    question = await _pdf(chat, "F001-123.pdf")
+    kinds = await chat.press("k_fq_att")
+    total = await chat.choose("gas_kind_invoice")
+
+    assert question[0].rule_id == "K-010"
+    assert _titles(question)[0] == "Adjuntar aquí"
+    assert [r.rule_id for r in (*kinds, *total)] == ["GA-010", "GA-013"]
+
+
+async def test_a_database_person_is_asked_to_attach_to_the_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G26: K-011 names the record."""
+    chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
+    expense = await _expense(db_pool, creator=await chat.ready())
+    await chat.press(f"gas_card_{expense.id}")
+
+    replies = await _pdf(chat, "F001-123.pdf")
+
+    assert replies.texts_with("K-011") == ["Gastos\n¿Adjunto el archivo a el gasto G-2026-11-01?"]
+
+
+async def _copies_for_capture(pool: Pool) -> int:
+    async with pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT count(*) FROM messages WHERE profile_id = %s AND external_id LIKE '%%#k'", (OWNER,)
+        )
+        row = await cur.fetchone()
+    assert row is not None
+    return int(row[0])
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_photo_at_the_home_can_go_to_capture(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-G26: no expense to join, so only "Es una factura" and "Descartar"."""
+    chat = _chat(db_pool, tmp_path, channel)
+    await chat.send("/gastos")
+    before = await _copies_for_capture(db_pool)
+
+    question = await chat.send_file("foto.jpg", "image/jpeg", b"photo")
+    await chat.press("k_fq_cap")
+
+    assert _titles(question) == ["Es una factura", "Descartar"]
+    assert await _copies_for_capture(db_pool) == before + 1
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_marking_no_invoice_rewrites_the_row_and_leaves_pending(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-G13: GA-024, ``-- SIN FACTURA``, and nothing left missing."""
+    expense = await _expense(db_pool, paid=True)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    done = await chat.press(f"gas_noinv_{expense.id}")
+    pending = await chat.press("gas_pending")
+    again = await chat.press(f"gas_noinv_{expense.id}")
+
+    assert done[0].rule_id == "GA-024"
+    assert done[0].text.endswith("(01_Grifo Sur) -- SIN FACTURA")
+    assert [r.rule_id for r in (*pending, *again)] == ["GA-035", "GA-009"]
+    async with db_pool.connection() as conn:
+        assert [row.concept for row in await expenses.book_rows(conn, expense.id)] == [
+            "(01_Grifo Sur) -- SIN FACTURA"
+        ]

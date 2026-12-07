@@ -34,7 +34,7 @@ _CATEGORY_STEP: Final = "categoria"
 _VOID_STEP: Final = "anular"
 
 
-async def _allowed_expense(
+async def allowed_expense(
     ctx: ModuleContext, expense_id: int | None, action: rights.Action
 ) -> Expense | None:
     """Return the open expense the person may do ``action`` on, else answer why not and return None.
@@ -59,10 +59,10 @@ async def _allowed_expense(
 
 @screen("pay")
 async def _start_payment(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    expense = await _allowed_expense(ctx, row_id(arg), "change")
+    expense = await allowed_expense(ctx, row_id(arg), "change")
     if expense is None:
         return
-    await ctx.set_focus(PAY_STEP, {**new_draft("pay"), "expense_id": expense.id})
+    await ctx.set_focus(PAY_STEP, {**new_draft("pay"), "expense_id": expense.id, "number": expense.number})
     await ctx.reply("GA-011", record=expense.number)
 
 
@@ -71,7 +71,7 @@ async def _payment_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
     """Take the proof; anything else asks for it again."""
     draft = draft_of(ctx)
     taken = await take_proof(ctx, seams, msg, draft) if msg.attachments else None
-    expense = await _allowed_expense(ctx, draft["expense_id"], "change")
+    expense = await allowed_expense(ctx, draft["expense_id"], "change")
     if expense is None:
         return
     if taken is None:
@@ -84,7 +84,7 @@ async def _payment_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
 
 async def _record_payment(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Write the payment, confirm it with GA-015 and show the card again."""
-    expense = await _allowed_expense(ctx, draft["expense_id"], "change")
+    expense = await allowed_expense(ctx, draft["expense_id"], "change")
     if expense is None:
         return
     env = seams.env(ctx.timezone)
@@ -119,11 +119,11 @@ FLOWS["pay"] = Flow(fields_done=choose_account, account_done=_record_payment)
 
 @screen("recat")
 async def _start_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    expense = await _allowed_expense(ctx, row_id(arg), "change_category")
+    expense = await allowed_expense(ctx, row_id(arg), "change_category")
     if expense is None:
         return
     token = new_token()
-    await ctx.set_focus(_CATEGORY_STEP, {"expense_id": expense.id, "ask": token})
+    await ctx.set_focus(_CATEGORY_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
     rows = await category_page(ctx, 0, token, "setcat", "recats")
     await ctx.reply("GA-007", buttons=rows, record=expense.number)
 
@@ -145,7 +145,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     if value is None or not value.isdecimal() or int(value) not in ids:
         await stale(ctx, seams, msg)
         return
-    expense = await _allowed_expense(ctx, draft_of(ctx)["expense_id"], "change_category")
+    expense = await allowed_expense(ctx, draft_of(ctx)["expense_id"], "change_category")
     if expense is None:
         return
     await changes.change_category(ctx.conn, expense.id, int(value), actor=ctx.person, now=ctx.now)
@@ -157,7 +157,7 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 
 async def _unpaid(ctx: ModuleContext, expense_id: int | None) -> Expense | None:
     """Return the expense the person may cancel; one with a payment shows its card instead."""
-    expense = await _allowed_expense(ctx, expense_id, "cancel")
+    expense = await allowed_expense(ctx, expense_id, "cancel")
     if expense is None or not await expenses.payments(ctx.conn, expense.id):
         return expense
     await show_card(ctx, expense.id, expense.number)
@@ -170,7 +170,7 @@ async def _ask_void(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
     if expense is None:
         return
     token = new_token()
-    await ctx.set_focus(_VOID_STEP, {"expense_id": expense.id, "ask": token})
+    await ctx.set_focus(_VOID_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
     rows = (
         choice("voidok", "si", token, PIECES["cancel"]),
         button(f"card_{expense.id}", PIECES["back"]),
