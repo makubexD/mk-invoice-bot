@@ -251,6 +251,8 @@ class Module:
     daily: tuple[ModuleTask, ...] = ()
     files: FileSteps | None = None
     periodic: tuple[PeriodicTask, ...] = ()
+    #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
+    text_steps: frozenset[str] = frozenset()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

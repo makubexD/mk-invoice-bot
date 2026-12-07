@@ -1,5 +1,6 @@
 """Tests for the claim decision of the ERP front door."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 
 import pytest
@@ -162,3 +163,42 @@ def test_a_file_with_an_expired_focus_passes() -> None:
 def test_a_file_captioned_with_a_module_command_and_no_focus_passes() -> None:
     """R-G26: with no focus a caption command is still capture's."""
     assert _decide_files(_msg("/gastos", photo=True)) == Pass()
+
+
+def _decide_typed(text: str, step: str, age_minutes: int = 5) -> Decision:
+    """Decide ``text`` with admin at ``step``, where only ``typing`` takes free text."""
+    admin = replace(ADMIN, text_steps=frozenset({"typing"}))
+    ventas = replace(
+        ADMIN,
+        name="ventas",
+        area="ventas",
+        commands=(MenuEntry("ventas", "Ventas"),),
+        button_prefix="ve_",
+        catalog=Catalog("VE-", {}),
+    )
+    registry = Registry.build([admin, ventas], BOT_COMMANDS)
+    focus = Focus("admin", step, {}, NOW - timedelta(minutes=age_minutes))
+    return decide(_msg(text), registry, focus, TIMEOUT, BOT_COMMANDS)
+
+
+def _claimed(decision: Decision) -> tuple[str, str]:
+    assert isinstance(decision, Claim)
+    return decision.module.name, decision.reason
+
+
+@pytest.mark.parametrize("text", ["ventas", "pendientes de pago", "ayuda"])
+def test_decide_free_text_step_keeps_a_word_that_is_a_command(text: str) -> None:
+    """R-A23: without a leading ``/`` the text is the answer."""
+    assert _claimed(_decide_typed(text, "typing")) == ("admin", "focus")
+
+
+def test_decide_free_text_step_still_obeys_a_slash_command() -> None:
+    """R-A23: with ``/`` it is the command as today."""
+    assert _claimed(_decide_typed("/ventas", "typing")) == ("ventas", "command")
+    assert _decide_typed("/ayuda", "typing") == PassAndCloseFocus()
+
+
+def test_decide_other_step_or_old_focus_reads_the_word_as_a_command() -> None:
+    """R-A23: only a live free-text step keeps the word."""
+    assert _claimed(_decide_typed("ventas", "menu")) == ("ventas", "command")
+    assert _claimed(_decide_typed("ventas", "typing", age_minutes=600)) == ("ventas", "command")

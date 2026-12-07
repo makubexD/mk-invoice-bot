@@ -119,6 +119,28 @@ def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeo
     return Claim(registry.by_name(focus.module), "focus")
 
 
+def _typed_answer(
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+) -> Claim | None:
+    """Claim typed text for a live focus at a free-text step, unless it starts with ``/`` (R-A23)."""
+    if (
+        focus is None
+        or msg.text.lstrip().startswith("/")
+        or msg.received_at - focus.last_activity_at > timeout
+    ):
+        return None
+    module = next((m for m in registry.modules if m.name == focus.module), None)
+    if module is None or focus.step not in module.text_steps:
+        return None
+    return Claim(module, "focus")
+
+
+def _command_claim(msg: InboundMessage, registry: Registry) -> Claim | None:
+    """Claim a message that starts with a module command."""
+    module = registry.by_command(msg.text)
+    return None if module is None else Claim(module, "command")
+
+
 def decide(
     msg: InboundMessage,
     registry: Registry,
@@ -128,7 +150,8 @@ def decide(
 ) -> Decision:
     """Decide who handles ``msg``; "now" is ``msg.received_at``.
 
-    Order: a button press, a module command, a bot command, then an open and fresh focus (R-K6, R-K8).
+    Order: a button press, a file, an answer to a free-text step, a module command, a bot command, then
+    an open and fresh focus (R-K6, R-K8, R-A23).
     """
     if msg.button_id is not None:
         return _button_decision(msg, registry, focus, timeout)
@@ -136,9 +159,9 @@ def decide(
         # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
         # live focus of a module with file steps takes it.
         return _file_decision(registry, focus, msg.received_at, timeout)
-    module = registry.by_command(msg.text)
-    if module is not None:
-        return Claim(module, "command")
+    claim = _typed_answer(msg, registry, focus, timeout) or _command_claim(msg, registry)
+    if claim is not None:
+        return claim
     if command_word(msg.text) in bot_commands:
         return Pass() if focus is None else PassAndCloseFocus()
     if focus is None:
