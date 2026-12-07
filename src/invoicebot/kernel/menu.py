@@ -43,13 +43,13 @@ def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str,
     return [(c.name, c.description) for m in registry.modules if m.area in areas for c in m.commands]
 
 
-def db_person_menu(entries: list[tuple[str, str]]) -> list[tuple[str, str]]:
+def db_person_menu(entries: list[tuple[str, str]], texts: Mapping[str, str]) -> list[tuple[str, str]]:
     """Return a database person's Menú: ``entries``, or one ``ayuda`` entry when there are none.
 
     It is never empty (R-K15, R-K21): the Bot API does not say whether an empty chat list
     counts as set, and if it does not, the chat shows capture's default Menú.
     """
-    return entries or [("ayuda", AYUDA_MENU_DESCRIPTION)]
+    return entries or [("ayuda", texts[AYUDA_MENU_DESCRIPTION])]
 
 
 async def menu_extras(
@@ -116,5 +116,5 @@ class TelegramMenuRefresher:
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
         entries = module_entries(self._registry, areas)
         if self._db_senders.is_db(profile_id):
-            return db_person_menu(entries)
+            return db_person_menu(entries, self._registry.texts)
         return [*self._ports.base_entries(profile_id), *entries]

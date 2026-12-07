@@ -7,6 +7,7 @@ from datetime import UTC, date, datetime
 import pytest
 
 from invoicebot.kernel.registry import area_list
+from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.handler import cover_date, cover_end
 
 TODAY = date(2026, 11, 30)
@@ -49,4 +50,4 @@ def test_cover_end_is_midnight_local_after_the_chosen_day() -> None:
 )
 def test_area_list_joins_titles_in_order_with_y(areas: frozenset[str], expected: str) -> None:
     """R-K20 area lists read "Ventas, Compras y Embarques"."""
-    assert area_list(areas) == expected
+    assert area_list(areas, KERNEL.entries) == expected

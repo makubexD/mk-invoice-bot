@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Awaitable, Callable, Iterable, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import datetime, time, timedelta
@@ -35,14 +35,14 @@ AREA_TITLES = {
 }
 
 
-def area_list(areas: frozenset[str] | Sequence[str]) -> str:
+def area_list(areas: frozenset[str] | Sequence[str], texts: Mapping[str, str]) -> str:
     """The area titles in their fixed order joined "Ventas, Compras y Embarques", or "sin áreas"."""
     titles = [AREA_TITLES[area] for area in AREAS if area in areas]
     if not titles:
-        return NO_AREAS
+        return texts[NO_AREAS]
     if len(titles) == 1:
         return titles[0]
-    return f"{', '.join(titles[:-1])}{AND}{titles[-1]}"
+    return f"{', '.join(titles[:-1])} {texts[AND]} {titles[-1]}"
 
 
 _PREFIX = re.compile(r"[a-z]{2,10}_")

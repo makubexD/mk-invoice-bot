@@ -264,7 +264,7 @@ class AdminHandler:
         lines: list[str] = []
         for person in people:
             held = await self._held(ctx, person.profile_id)
-            line = f"\n{person.display_name}: {area_list(held)}"
+            line = f"\n{person.display_name}: {area_list(held, ctx.texts)}"
             if sum(map(len, lines)) + len(line) > PEOPLE_LINES_MAX_CHARS:
                 lines.append(texts.MORE_PEOPLE.format(count=len(people) - len(lines)))
                 break
@@ -322,7 +322,7 @@ class AdminHandler:
             text_id,
             buttons=tuple(rows),
             name=person.display_name,
-            areas=area_list(held),
+            areas=area_list(held, ctx.texts),
             covers=lines,
             **values,
         )
@@ -541,7 +541,7 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
         "AD-023",
         buttons=_CONFIRM_BUTTONS,
         holder=state["holder_name"],
-        areas=area_list(state["areas"]),
+        areas=area_list(state["areas"], ctx.texts),
         name=state["name"],
         date=chosen.strftime(SHOWN_DATE),
     )
@@ -570,7 +570,9 @@ async def _start_cover(ctx: ModuleContext, *, menu: _Screen) -> None:
     shown = chosen.strftime(SHOWN_DATE)
     await ctx.close_focus()
     await ctx.reply("AD-025", holder=state["holder_name"], date=shown)
-    await ctx.notify(holder, "AD-026", areas=area_list(state["areas"]), name=state["name"], date=shown)
+    await ctx.notify(
+        holder, "AD-026", areas=area_list(state["areas"], ctx.texts), name=state["name"], date=shown
+    )
     if covered != ctx.person:
         await ctx.notify(covered, "AD-027", holder=state["holder_name"], date=shown)
     ctx.refresh_menu(holder)

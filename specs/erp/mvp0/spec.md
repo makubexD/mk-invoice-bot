@@ -106,6 +106,15 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-009 | Aún no hay comandos para {areas}. |
 | K-010 | Estás en {area}. ¿Qué hago con {file}? |
 | K-011 | ¿Adjunto {file} a {record}? |
+| K-112 | Adjuntar aquí |
+| K-113 | Es una factura |
+| K-114 | Adjuntar |
+| K-115 | Descartar |
+| K-511 | sin áreas |
+| K-512 | y |
+| K-513 | la foto |
+| K-514 | el archivo |
+| K-515 | Ver qué puedes hacer |
 | AD-008 | ¿Cómo se llama la persona? |
 | AD-009 | ¿Qué áreas tendrá {name}? Toca cada una y luego "Listo". |
 | AD-010 | Elige al menos un área. |

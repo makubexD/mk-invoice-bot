@@ -6,6 +6,8 @@ the stored message to the module at its attach step; "Descartar" forgets it. Cap
 
 from __future__ import annotations
 
+from collections.abc import Mapping
+
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.context import KernelContext, fit, fit_buttons, heading
 from invoicebot.kernel.registry import (
@@ -42,9 +44,9 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     await ctx.set_focus(ctx.focus.step, {**ctx.focus.state, K_FILE: pending})
     is_db = ctx.services.db_senders.is_db(ctx.person)
     text_id = _QUESTION_WITH_RECORD if record is not None and is_db else _QUESTION
-    kind = FILE_PHOTO if msg.attachments and msg.attachments[0].kind == "photo" else FILE_OTHER
+    kind = ctx.texts[FILE_PHOTO if msg.attachments and msg.attachments[0].kind == "photo" else FILE_OTHER]
     text = ctx.texts[text_id].format(area=heading(ctx.module.area), file=kind, record=record)
-    buttons = fit_buttons(_buttons(has_record=record is not None, is_db=is_db))
+    buttons = fit_buttons(_buttons(ctx.texts, has_record=record is not None, is_db=is_db))
     await queue_message(
         ctx.conn,
         Addressee(ctx.channel, ctx.person),
@@ -54,18 +56,24 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     )
 
 
-def _buttons(*, has_record: bool, is_db: bool) -> tuple[Button, ...]:
+def _buttons(texts: Mapping[str, str], *, has_record: bool, is_db: bool) -> tuple[Button, ...]:
     """The answers offered: a database person never gets "Es una factura" (D2)."""
     if has_record and is_db:
-        return (Button(id=PRESS_ATTACH, title=BUTTON_ATTACH), Button(id=PRESS_DROP, title=BUTTON_DISCARD))
+        return (
+            Button(id=PRESS_ATTACH, title=texts[BUTTON_ATTACH]),
+            Button(id=PRESS_DROP, title=texts[BUTTON_DISCARD]),
+        )
     if has_record:
         return (
-            Button(id=PRESS_ATTACH, title=BUTTON_ATTACH_HERE),
-            Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE),
+            Button(id=PRESS_ATTACH, title=texts[BUTTON_ATTACH_HERE]),
+            Button(id=PRESS_CAPTURE, title=texts[BUTTON_IS_INVOICE]),
         )
     if is_db:
-        return (Button(id=PRESS_DROP, title=BUTTON_DISCARD),)
-    return (Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE), Button(id=PRESS_DROP, title=BUTTON_DISCARD))
+        return (Button(id=PRESS_DROP, title=texts[BUTTON_DISCARD]),)
+    return (
+        Button(id=PRESS_CAPTURE, title=texts[BUTTON_IS_INVOICE]),
+        Button(id=PRESS_DROP, title=texts[BUTTON_DISCARD]),
+    )
 
 
 def sent_elsewhere(focus: Focus | None, files: FileSteps) -> bool:

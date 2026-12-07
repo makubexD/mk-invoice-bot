@@ -177,7 +177,7 @@ class KernelContext:
             return None
         pending = {"channel": msg.channel, "external_id": msg.external_id}
         await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
-        return Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE)
+        return Button(id=PRESS_CAPTURE, title=self.texts[BUTTON_IS_INVOICE])
 
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""

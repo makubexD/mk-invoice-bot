@@ -146,6 +146,8 @@ def _welcome(
     """The welcome's id and text: ``K-007`` with the commands, or ``K-008`` when the areas have none."""
     entries = module_entries(registry, areas_for("sender", areas))
     if not entries:
-        return _WELCOME_NO_COMMANDS, texts[_WELCOME_NO_COMMANDS].format(name=name, areas=area_list(areas))
+        return _WELCOME_NO_COMMANDS, texts[_WELCOME_NO_COMMANDS].format(
+            name=name, areas=area_list(areas, texts)
+        )
     commands = ", ".join("/" + command for command, _ in entries)
     return _WELCOME, texts[_WELCOME].format(name=name, commands=commands)

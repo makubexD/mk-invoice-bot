@@ -294,7 +294,7 @@ class FrontDoor:
             return _DB_PERSON_COMMANDS, self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
         business = granted.intersection(BUSINESS_AREAS)
         if business:
-            text = self.texts[_DB_PERSON_NO_COMMANDS].format(areas=area_list(business))
+            text = self.texts[_DB_PERSON_NO_COMMANDS].format(areas=area_list(business, self.texts))
             return _DB_PERSON_NO_COMMANDS, text
         return _DB_PERSON_NO_AREAS, self.texts[_DB_PERSON_NO_AREAS]
 
