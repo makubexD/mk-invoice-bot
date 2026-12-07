@@ -1,5 +1,5 @@
 [Unit]
-Description=Invoice bot Telegram webhook watch, every 5 minutes (D201)
+Description=Invoice bot webhook watch, every 5 minutes (D201, D237)
 
 [Timer]
 OnBootSec=5min

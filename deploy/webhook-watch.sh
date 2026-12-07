@@ -47,8 +47,9 @@ whatsapp_failed() {
         log "notify failed"
 }
 
-# Keep WhatsApp's callback on the current tunnel (D237). Runs on exit, with
-# errexit off, so every failure is handled here.
+# Keep WhatsApp's callback on the current tunnel (D237). Runs on exit as
+# `sync_whatsapp || true`, which makes bash ignore errexit in here, so every
+# failure is handled here.
 sync_whatsapp() {
     local out base rc=0
     out="$(whatsapp_cli --info)" || rc=$?

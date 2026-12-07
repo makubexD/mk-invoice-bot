@@ -47,6 +47,7 @@ from invoicebot.app import (
     _with_erp_tasks,
 )
 from invoicebot.auth.google_oauth import GOOGLE_OAUTH_ADAPTER, google_secrets
+from invoicebot.channels.whatsapp.client import WHATSAPP_ADAPTER, WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, ConsoleChannel, StoreDirectory, SunatSolSite
 from invoicebot.fetchers.perunio import PerunioFetcher
@@ -64,7 +65,7 @@ from invoicebot.sunat import token as sunat
 from invoicebot.sunat.fake import FakeSunat
 from invoicebot.sunat_origins import SUNAT_SOL
 from invoicebot.wiring.channels import CHANNEL_ADAPTER, CHANNEL_SECRETS, SENDER_HASH_KEY, channel_secrets
-from invoicebot.wiring.whatsapp import WHATSAPP_ADAPTER, WHATSAPP_SECRETS, WhatsAppBuilder
+from invoicebot.wiring.whatsapp import WhatsAppBuilder
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"

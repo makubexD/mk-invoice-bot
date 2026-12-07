@@ -122,6 +122,11 @@ def _console_channels(channels: list[Channel]) -> list[ConsoleChannel]:
     return [channel for channel in channels if isinstance(channel, ConsoleChannel)]
 
 
+def whatsapp_channel(channels: list[Channel]) -> WhatsAppChannel | None:
+    """Return the configured WhatsApp channel, if any (D174)."""
+    return next((channel for channel in channels if isinstance(channel, WhatsAppChannel)), None)
+
+
 def enabled_chat_channels(channels: list[Channel]) -> set[str]:
     """Return the chat channels D174 counts as enabled.
 

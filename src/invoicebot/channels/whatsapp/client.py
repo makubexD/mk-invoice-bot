@@ -17,6 +17,9 @@ from typing import Any
 
 import httpx
 
+from invoicebot.channels.base import ChannelName
+from invoicebot.secrets import Secrets, SecretStore
+
 GRAPH_API_BASE_URL = "https://graph.facebook.com"
 REQUEST_TIMEOUT_SECONDS = 30.0
 WINDOW_EXPIRED_CODE = 131047
@@ -25,6 +28,9 @@ NOT_SENT_STATUS = 0  # the status of an error raised before any request
 MESSAGE_ID_MAX_CHARS = 256
 #: A Graph media id; anything else could change a request path (D228).
 MEDIA_ID_PATTERN = r"[A-Za-z0-9_-]{1,128}"
+#: Secrets the WhatsApp channel declares (R-9.10).
+WHATSAPP_ADAPTER: ChannelName = "whatsapp"
+WHATSAPP_SECRETS = frozenset({"whatsapp_token", "whatsapp_app_secret", "whatsapp_verify_token"})
 
 
 class WhatsAppError(Exception):
@@ -139,6 +145,11 @@ def _check_media_url(url: str) -> None:
     host = (parsed.hostname or "").lower()
     if parsed.scheme != "https" or not host.endswith(ALLOWED_MEDIA_HOST_SUFFIXES):
         raise WhatsAppError(status=NOT_SENT_STATUS)
+
+
+def whatsapp_secrets(store: SecretStore) -> Secrets:
+    """Return the age-store view the WhatsApp channel reads its secrets through (R-9.10)."""
+    return store.scoped(WHATSAPP_ADAPTER, set(WHATSAPP_SECRETS))
 
 
 class WhatsAppClient:

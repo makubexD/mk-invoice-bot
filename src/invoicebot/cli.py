@@ -88,7 +88,7 @@ from invoicebot.channels.telegram.setup import (
     webhook_info,
     webhook_stuck,
 )
-from invoicebot.channels.whatsapp.client import WhatsAppError
+from invoicebot.channels.whatsapp.client import WhatsAppError, whatsapp_secrets
 from invoicebot.channels.whatsapp.setup import CallbackApi, is_callback_url
 from invoicebot.config.loader import load_config, load_directory
 from invoicebot.config.models import (
@@ -101,6 +101,7 @@ from invoicebot.config.models import (
     StoreDirectory,
     WhatsAppChannel,
     enabled_chat_channels,
+    whatsapp_channel,
 )
 from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
@@ -137,7 +138,6 @@ from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.port import SunatPort
 from invoicebot.text import normalize_email
-from invoicebot.wiring.whatsapp import whatsapp_secrets
 
 _SAMPLE = TypeAdapter(FetchInvoice)
 #: How long the Google sign-in waits for the browser's redirect (D128).
@@ -661,9 +661,9 @@ def _whatsapp(
     Returns ``CHANNEL_OFF_EXIT`` when the config has no WhatsApp channel, which the
     webhook watch skips quietly. The credentials come from the age store.
     """
-    channel = next((item for item in cfg.channels if isinstance(item, WhatsAppChannel)), None)
+    channel = whatsapp_channel(cfg.channels)
     if channel is None:
-        sys.stderr.write("the whatsapp channel is not enabled in the config\n")
+        sys.stderr.write("the config has no whatsapp channel\n")
         return CHANNEL_OFF_EXIT
     if args.url is not None and not is_callback_url(args.url):
         parser.error("--url must be exactly https://<host>/webhook/whatsapp")

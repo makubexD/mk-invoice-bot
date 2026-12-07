@@ -28,6 +28,8 @@ MESSAGES_FIELD = "messages"
 #: Meta checks a new URL at once, and a fresh quick tunnel takes seconds to resolve.
 REGISTER_ATTEMPTS = 6
 REGISTER_RETRY_SECONDS = 10.0
+#: Longest part of Meta's error text that is printed or logged.
+ERROR_TEXT_MAX_CHARS = 300
 _CALLBACK_URL_RE = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/webhook/whatsapp")
 
 Sleep = Callable[[float], Awaitable[None]]
@@ -60,8 +62,11 @@ class CallbackApi:
         The POST is repeated while it fails, up to ``REGISTER_ATTEMPTS`` times.
 
         Raises:
+            ValueError: ``url`` is not a callback URL; Meta would send it every message.
             WhatsAppError: The app could not be read, or every attempt failed.
         """
+        if not is_callback_url(url):
+            raise ValueError("not a WhatsApp callback URL")
         app_id = await self._app_id()
         fields = _field_names((await self._subscription(app_id)).get("fields"))
         form = {
@@ -134,7 +139,7 @@ class CallbackApi:
         if not response.is_success:
             code, message = meta_error(response)
             secrets = [self._token, self._app_secret, (form or {}).get("verify_token", "")]
-            raise WhatsAppError(status=response.status_code, code=code, message=_blank(message, secrets))
+            raise WhatsAppError(status=response.status_code, code=code, message=_safe_text(message, secrets))
         body = json_body(response)
         if not isinstance(body, dict):
             raise _unexpected("the answer is not a JSON object")
@@ -146,15 +151,19 @@ def _field_names(fields: object) -> set[str]:
     if not isinstance(fields, list):
         return set()
     names = (field.get("name") if isinstance(field, dict) else field for field in fields)
-    return {name for name in names if isinstance(name, str) and name}
+    # A name with a comma would subscribe more than itself, so only plain names pass.
+    return {name for name in names if isinstance(name, str) and re.fullmatch(r"[a-z0-9_]+", name)}
 
 
-def _blank(message: str | None, secrets: list[str]) -> str | None:
-    """Blank every credential in Meta's message."""
+def _safe_text(message: str | None, secrets: list[str]) -> str | None:
+    """Blank every credential in Meta's message and make it one short printable line."""
+    if message is None:
+        return None
     for secret in secrets:
-        if message and secret:
+        if secret:
             message = message.replace(secret, "***")
-    return message
+    printable = "".join(char if char.isprintable() else " " for char in message)
+    return printable[:ERROR_TEXT_MAX_CHARS]
 
 
 def _unexpected(message: str) -> WhatsAppError:

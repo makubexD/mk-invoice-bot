@@ -240,7 +240,7 @@ the app. A WhatsApp failure is logged and notified, and never changes the
 Telegram repair. Without the channel the step is silent. Deploy an app image
 that has the command before the checkout gets this script, or every run
 notifies. A new WhatsApp Business Account also needs `subscribed_apps` once
-([runbook §22](../docs/runbook.md#22-whatsapp-the-webhook-and-a-new-business-account-d237)).
+([runbook §23](../docs/runbook.md#23-whatsapp-the-webhook-and-a-new-business-account-d237)).
 
 ```sh
 systemctl --user enable --now invoicebot-webhook-watch.timer

@@ -12,13 +12,14 @@ import pytest
 from fastapi import APIRouter
 
 from invoicebot.api.intake_route import IntakeDeps
+from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
 from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.secrets import SecretStore
 from invoicebot.wiring.channels import CHANNEL_SECRETS, SENDER_HASH_KEY
-from invoicebot.wiring.whatsapp import WHATSAPP_SECRETS, WhatsAppBuilder
+from invoicebot.wiring.whatsapp import WhatsAppBuilder
 
 ROOT = Path(__file__).resolve().parents[2]
 EXAMPLE = ROOT / "config" / "example.yaml"

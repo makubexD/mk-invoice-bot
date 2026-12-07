@@ -1025,7 +1025,7 @@ A change to `ci.yml` runs every job. Pytest runs in parallel (`-n auto`), each w
 - Housekeeping removes `tmp/<invoice_id>/` once the invoice is terminal, `FAILED` included, so a later manual retry
   of a failed invoice pays Perunio again.
 
-## 22. WhatsApp: the webhook and a new Business Account (D237)
+## 23. WhatsApp: the webhook and a new Business Account (D237)
 
 The webhook watch (`deploy/README.md` § 5) keeps the Meta app's callback on the current tunnel, so there is nothing to
 set in Meta's dashboard after a tunnel restart. By hand:

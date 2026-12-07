@@ -12,8 +12,8 @@ fields: [{name, version}]}`.
 Files: `src/invoicebot/channels/whatsapp/setup.py` (new), `src/invoicebot/channels/whatsapp/client.py`,
 `tests/unit/test_whatsapp_setup.py` (new).
 
-- `callback_url(...)` returns the registered URL of object `whatsapp_business_account`, `""` when there is none.
-- `register_callback(...)` keeps the subscribed fields, adds `messages`, POSTs object, callback_url, verify_token and
+- `CallbackApi.callback_url` returns the registered URL of object `whatsapp_business_account`, `""` when there is none.
+- `CallbackApi.register` keeps the subscribed fields, adds `messages`, POSTs object, callback_url, verify_token and
   fields in the form body, and retries the POST while Meta cannot verify a fresh URL.
 - `is_callback_url(url)` accepts only `https://<host>/webhook/whatsapp`.
 - The app id must be digits before it enters a path. Errors never carry a token, secret or request URL.

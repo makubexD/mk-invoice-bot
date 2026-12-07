@@ -171,3 +171,64 @@ def test_only_the_exact_callback_url_is_accepted() -> None:
         "https://h.exa mple/webhook/whatsapp",
     ):
         assert not setup.is_callback_url(url), url
+
+
+async def test_register_refuses_another_url_before_any_call() -> None:
+    """D237: every message would go to that host, so register checks the URL itself."""
+    graph = Graph()
+
+    with pytest.raises(ValueError, match="callback URL"):
+        await _api(graph).register("https://h.example/elsewhere", VERIFY_TOKEN, sleep=Sleeps())
+    assert graph.requests == []
+
+
+async def test_odd_field_names_are_not_sent_back() -> None:
+    """D237: a field name is untrusted, so one with a comma or no name is dropped."""
+    subscription = _subscription("security", "a,b", "")
+    graph = Graph(subscriptions=[subscription])
+
+    await _api(graph).register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
+
+    assert graph.posts()[0]["fields"] == ["messages,security"]
+
+
+async def test_an_unprintable_callback_url_reads_as_none() -> None:
+    """D237: the URL is untrusted and is printed for the watch to read."""
+    subscription = {**_subscription(), "callback_url": "https://h.example\nurl: x", "fields": None}
+
+    assert await _api(Graph(subscriptions=[subscription])).callback_url() == ""
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (httpx.Response(200, json=[]), "not a JSON object"),
+        (httpx.Response(400, json={"error": {"message": "a\nb\x1b" + "c" * 999}}), "400: a b cc"),
+    ],
+)
+async def test_meta_text_stays_one_short_line(response: httpx.Response, message: str) -> None:
+    """R-9.16: Meta's answer cannot forge journal lines."""
+    http = httpx.AsyncClient(transport=httpx.MockTransport(lambda _: response))
+    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
+
+    with pytest.raises(WhatsAppError) as raised:
+        await api.callback_url()
+
+    assert message in str(raised.value)
+    assert str(raised.value).isprintable()
+    assert len(str(raised.value)) < setup.ERROR_TEXT_MAX_CHARS + 100
+
+
+async def test_a_post_without_success_is_a_failure() -> None:
+    """D237: only Meta's success counts as registered."""
+
+    def refuse(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(200, json={"success": False})
+        return Graph()(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
+    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
+
+    with pytest.raises(WhatsAppError, match="did not confirm"):
+        await api.register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
