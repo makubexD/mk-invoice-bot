@@ -112,6 +112,8 @@ def _read_payee(text: str) -> str | None:
 def read_proof(text: str, today: date) -> ProofReading:
     """Read amount, currency, date and payee from a payment proof's text (R-G4)."""
     money = _read_amount(text)
+    if money is not None and typed_amount(str(money[0])) is None:
+        money = None  # an amount nobody could type cannot be stored either: it is asked (GA-004)
     return ProofReading(
         amount=money[0] if money else None,
         currency=money[1] if money else None,

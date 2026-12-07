@@ -198,6 +198,6 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
         file_id = await save_file(env.folders, folder_id, document.kind, document.file_name, data, mime)
         async with tx() as conn:
             await changes.set_document_file(conn, document.id, file_id)
-        await asyncio.to_thread(staged.unlink)
+        await asyncio.to_thread(staged.unlink, missing_ok=True)
         saved.append(document.file_name)
     return saved

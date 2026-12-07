@@ -19,6 +19,14 @@ from invoicebot.modules.expenses.reading import (
 TODAY = date(2026, 11, 30)
 
 
+@pytest.mark.parametrize("amount", ["0.00", "120000000000", "10.505"])
+def test_read_proof_unstorable_amount_is_left_out(amount: str) -> None:
+    """R-G4: such an amount is asked instead of read."""
+    found = read_proof(f"Monto: S/ {amount}", TODAY)
+
+    assert (found.amount, found.currency) == (None, None)
+
+
 def test_transfer_receipt_with_labels_on_their_own_lines() -> None:
     """R-G4: amount after a label line, spanish month date, payee on the next line."""
     text = (

@@ -145,6 +145,19 @@ async def test_a_second_payment_adds_its_proof_and_book_row(
         assert len(await expenses.book_rows(conn, expense.id)) == 2
 
 
+async def test_a_currency_with_no_account_asks_the_amount_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G7: GA-036 and GA-004, never another currency's account."""
+    expense = await _expense(db_pool)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_pay_{expense.id}")
+    asked = await chat.send_file("proof.jpg", "image/jpeg", b"unread proof")
+    await chat.send("US$ 500")
+    replies = await chat.send("20/11/2026")
+
+    assert [r.rule_id for r in asked] == ["GA-004"]
+    assert [r.rule_id for r in replies] == ["GA-036", "GA-004"]
+
+
 async def test_paying_over_the_invoice_total_says_so(db_pool: Pool, tmp_path: Path) -> None:
     """R-G14: ``pagado de más`` against the invoice total."""
     expense = await _expense(db_pool, paid=True)

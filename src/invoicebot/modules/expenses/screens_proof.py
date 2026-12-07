@@ -162,6 +162,10 @@ async def _typed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: s
 async def choose_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     """Take the currency's only account, else ask which one paid (GA-005)."""
     currency = draft["currency"]
+    if currency and not _accounts(seams, currency):
+        await ctx.reply("GA-036", currency=currency)
+        await advance(ctx, seams, {**draft, "amount": None, "currency": None})
+        return
     only = account_for(seams.settings.accounts, currency) if currency else None
     if only is None:
         await _ask_account(ctx, seams, draft)
@@ -170,10 +174,8 @@ async def choose_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None
 
 
 def _accounts(seams: Seams, currency: str | None) -> list[Account]:
-    """Return the active accounts of ``currency``; every active one when none has it or it is unread."""
-    active = [account for account in seams.settings.accounts if account.active]
-    same = [account for account in active if account.currency == currency]
-    return same or active
+    """Return the active accounts of ``currency``; every active one when it is unread."""
+    return [a for a in seams.settings.accounts if a.active and currency in (None, a.currency)]
 
 
 async def _ask_account(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
@@ -194,10 +196,10 @@ async def _typed_at_account(ctx: ModuleContext, seams: Seams, _msg: InboundMessa
 @screen("acct")
 async def _picked_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     value = pressed(ctx, ACCOUNT_STEP, arg)
-    if value is None or value not in {a.code for a in seams.settings.accounts if a.active}:
+    draft = draft_of(ctx)
+    if value is None or value not in {a.code for a in _accounts(seams, draft["currency"])}:
         await stale(ctx, seams, msg)
         return
-    draft = draft_of(ctx)
     await FLOWS[draft["flow"]].account_done(ctx, seams, {**draft, "account": value})
 
 

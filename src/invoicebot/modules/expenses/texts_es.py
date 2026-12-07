@@ -38,6 +38,7 @@ EXPENSES = Catalog(
         "GA-033": "Escribe el número del gasto o el nombre del proveedor.",
         "GA-034": "¿Cuál gasto?",
         "GA-035": "No hay gastos pendientes.",
+        "GA-036": "No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos.",
     },
 )
 

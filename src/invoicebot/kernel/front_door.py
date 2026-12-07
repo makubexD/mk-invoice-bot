@@ -318,8 +318,9 @@ class FrontDoor:
         press = msg.button_id
         if press == PRESS_CAPTURE and ctx.services.db_senders.is_db(ctx.person):
             return  # a database person is never offered "Es una factura"
+        elsewhere = press == PRESS_ATTACH and file_question.sent_elsewhere(ctx.focus, files)
         pending = await file_question.take_pending(ctx)
-        if pending is None:
+        if pending is None or elsewhere:  # never attach to a record the file was not sent at
             return
         if press == PRESS_ATTACH and ctx.focus is not None:
             await ctx.set_focus(files.attach_step, ctx.focus.state)

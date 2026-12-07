@@ -280,6 +280,22 @@ async def test_adjuntar_aqui_files_the_kept_pdf_without_asking_for_it(
     assert [r.rule_id for r in (*kinds, *total)] == ["GA-010", "GA-013"]
 
 
+async def test_an_old_adjuntar_never_files_on_another_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G26: a file sent at one card is not attached from another."""
+    first = await _expense(db_pool)
+    async with db_pool.connection() as conn:
+        category = await category_id(conn, "Combustible")
+        party = await add_party(conn, "Otro Grifo")
+        new = NewExpense(2026, 11, (), party, "Otro Grifo", category, True, None)
+        second = await expenses.open_expense(conn, new, actor=OWNER, now=OPENED)
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.press(f"gas_card_{first.id}")
+    await _pdf(chat, "F001-123.pdf")
+    await chat.press(f"gas_card_{second.id}")
+
+    assert list(await chat.press("k_fq_att")) == []
+
+
 async def test_a_database_person_is_asked_to_attach_to_the_expense(db_pool: Pool, tmp_path: Path) -> None:
     """R-G26: K-011 names the record."""
     chat = _chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)

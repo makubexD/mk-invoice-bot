@@ -96,6 +96,8 @@ class MediaSlot:
 
 
 class ChannelMedia:
+    """Read a person's file through its channel's adapter; ``MediaRefused`` when it may not be read."""
+
     def __init__(self, sources: Mapping[str, MediaSource], work_dir: Path, limits: MediaLimits) -> None:
         self._sources = sources
         self._work_dir = work_dir

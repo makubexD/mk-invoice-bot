@@ -118,6 +118,8 @@ async def record_payment(
         raise ValueError(f"account {new.account.code} is not active")
     proof_id = None
     if new.proof_ext is not None:
+        # Two payments at once on one expense must not count the same proofs.
+        await conn.execute("SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE", (expense.id,))
         cur = await conn.execute(
             "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s",
             (expense.id, _PROOF_KIND),

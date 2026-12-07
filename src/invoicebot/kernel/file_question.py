@@ -38,7 +38,7 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     if ctx.focus is None:
         return
     record = files.record(ctx.focus)
-    pending = {"channel": msg.channel, "external_id": msg.external_id}
+    pending = {"channel": msg.channel, "external_id": msg.external_id, "record": record}
     await ctx.set_focus(ctx.focus.step, {**ctx.focus.state, K_FILE: pending})
     is_db = ctx.services.db_senders.is_db(ctx.person)
     text_id = _QUESTION_WITH_RECORD if record is not None and is_db else _QUESTION
@@ -65,6 +65,13 @@ def _buttons(*, has_record: bool, is_db: bool) -> tuple[Button, ...]:
     if is_db:
         return (Button(id=PRESS_DROP, title=BUTTON_DISCARD),)
     return (Button(id=PRESS_CAPTURE, title=BUTTON_IS_INVOICE), Button(id=PRESS_DROP, title=BUTTON_DISCARD))
+
+
+def sent_elsewhere(focus: Focus | None, files: FileSteps) -> bool:
+    """Say whether the pending file was sent at another record than the focus's (R-G26)."""
+    if focus is None or K_FILE not in focus.state:
+        return False
+    return bool(focus.state[K_FILE]["record"] != files.record(focus))
 
 
 async def take_pending(ctx: KernelContext) -> InboundMessage | None:
