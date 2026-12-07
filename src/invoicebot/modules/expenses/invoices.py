@@ -207,8 +207,8 @@ async def _filed(conn: Conn, party_id: int, doc: str) -> bool:
 
 
 async def _certain(conn: Conn, expense_id: int, candidate: Candidate) -> bool:
-    """Whether nobody needs to look: payments equal to the total, and no other expense waiting."""
-    if candidate.total is None or candidate.currency is None:
+    """Whether nobody needs to look: not mailed, paid in full, and no other expense waiting (E-D093)."""
+    if candidate.mailed or candidate.total is None or candidate.currency is None:
         return False
     if await changes.paid(conn, expense_id) != {candidate.currency: candidate.total}:
         return False
