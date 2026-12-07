@@ -36,7 +36,7 @@ def test_each_text_equals_its_spec_row(text_id: str) -> None:
 @pytest.mark.parametrize("key", sorted(TITLES))
 def test_each_title_fits_a_button(key: str) -> None:
     """R-K16: a title is at most 20 characters, with its number filled in."""
-    assert len(TITLES[key].format(n=999)) <= 20
+    assert len(EXPENSES.entries[TITLES[key]].format(n=999)) <= 20
 
 
 def test_the_catalogs_merge() -> None:
@@ -50,12 +50,14 @@ def _payment(amount: str, day: int) -> Payment:
 
 def test_payments_text_without_payments_is_ninguno() -> None:
     """R-G14, D9: no payment, no state."""
-    assert fmt.payments_text([], "pagado") == "ninguno"
+    assert fmt.payments_text([], "pagado", EXPENSES.entries) == "ninguno"
 
 
 def test_payments_text_joins_the_payments_and_adds_the_state() -> None:
     """R-G14, D9: amounts and days joined, then the state in parentheses."""
-    text = fmt.payments_text([_payment("1200.00", 14), _payment("5.50", 15)], "pago parcial")
+    text = fmt.payments_text(
+        [_payment("1200.00", 14), _payment("5.50", 15)], "pago parcial", EXPENSES.entries
+    )
     assert text == "S/ 1,200.00 · 14/11/2026, S/ 5.50 · 15/11/2026 (pago parcial)"
 
 
@@ -90,7 +92,7 @@ def _expense(state: InvoiceState) -> Expense:
 )
 def test_invoice_text(state: InvoiceState, expected: str) -> None:
     """R-G14: the card's invoice line in its three states."""
-    assert fmt.invoice_text(_expense(state)) == expected
+    assert fmt.invoice_text(_expense(state), EXPENSES.entries) == expected
 
 
 @pytest.mark.parametrize(
@@ -98,7 +100,7 @@ def test_invoice_text(state: InvoiceState, expected: str) -> None:
 )
 def test_missing_text_leaves_the_invoice_out(missing: tuple[str, ...], expected: str) -> None:
     """R-G14: a missing invoice shows once, on its own line."""
-    assert fmt.missing_text(missing) == expected
+    assert fmt.missing_text(missing, EXPENSES.entries) == expected
 
 
 def test_account_title_cuts_the_name_to_fit_a_row() -> None:
@@ -110,7 +112,7 @@ def test_account_title_cuts_the_name_to_fit_a_row() -> None:
 def test_cut_and_record_name() -> None:
     """R-K16, R-G26: titles are cut to 20; the file question names the expense."""
     assert fmt.cut("a" * 30) == "a" * 20
-    assert fmt.record_name("G-2026-11-14") == "el gasto G-2026-11-14"
+    assert fmt.record_name("G-2026-11-14", EXPENSES.entries) == "el gasto G-2026-11-14"
     assert EXPENSES.entries[PIECES["menu_title"]] == "Gastos y libro de bancos"
 
 
@@ -118,3 +120,9 @@ def test_cut_and_record_name() -> None:
 def test_each_label_and_fragment_equals_its_spec_row(text_id: str) -> None:
     """R-K5: the words the admin may change are in the spec too."""
     assert EXPENSES.entries[text_id] == spec_rows(SPEC, "GA-")[text_id]
+
+
+@pytest.mark.parametrize(("name", "said"), [("guía", "remisión"), ("Foto del camión", "Foto del camión")])
+def test_a_missing_document_is_called_as_the_admin_says(name: str, said: str) -> None:
+    """R-A3: our own document words follow the admin; a label a person typed stays."""
+    assert fmt.document_word(name, {**EXPENSES.entries, "GA-530": "remisión"}) == said

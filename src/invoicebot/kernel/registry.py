@@ -234,14 +234,15 @@ class PeriodicTask:
 class FileSteps:
     """The focus steps of a module that take a file (R-G26).
 
-    ``record`` names the record a file at another step would join ("el gasto G-2026-11-14"), or None when
-    the focus has none; ``attach_step`` is the step that attaches such a file. Focus state keys starting
-    with ``k_`` belong to the kernel.
+    ``record`` identifies the record a file at another step would join, or None when the focus has none;
+    ``named`` words it for the question with the texts in use ("el gasto G-2026-11-14"); ``attach_step`` is
+    the step that attaches such a file. Focus state keys starting with ``k_`` belong to the kernel.
     """
 
     steps: frozenset[str]
     record: Callable[[Focus], str | None]
     attach_step: str
+    named: Callable[[str, Mapping[str, str]], str] | None = None
 
 
 @dataclass(frozen=True)

@@ -42,10 +42,11 @@ async def ask(ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None
     record = files.record(ctx.focus)
     pending = {"channel": msg.channel, "external_id": msg.external_id, "record": record}
     await ctx.set_focus(ctx.focus.step, {**ctx.focus.state, K_FILE: pending})
+    shown = record if record is None or files.named is None else files.named(record, ctx.texts)
     is_db = ctx.services.db_senders.is_db(ctx.person)
     text_id = _QUESTION_WITH_RECORD if record is not None and is_db else _QUESTION
     kind = ctx.texts[FILE_PHOTO if msg.attachments and msg.attachments[0].kind == "photo" else FILE_OTHER]
-    text = ctx.texts[text_id].format(area=heading(ctx.module.area), file=kind, record=record)
+    text = ctx.texts[text_id].format(area=heading(ctx.module.area), file=kind, record=shown)
     buttons = fit_buttons(_buttons(ctx.texts, has_record=record is not None, is_db=is_db))
     await queue_message(
         ctx.conn,

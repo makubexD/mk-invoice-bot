@@ -173,8 +173,8 @@ async def _ask_void(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
     token = new_token()
     await ctx.set_focus(_VOID_STEP, {"expense_id": expense.id, "number": expense.number, "ask": token})
     rows = (
-        choice("voidok", "si", token, PIECES["cancel"]),
-        button(f"card_{expense.id}", PIECES["back"]),
+        choice("voidok", "si", token, ctx.texts[PIECES["cancel"]]),
+        button(f"card_{expense.id}", ctx.texts[PIECES["back"]]),
     )
     await ctx.reply("GA-016", buttons=rows, record=expense.number, number=expense.number)
 

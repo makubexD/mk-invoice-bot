@@ -66,10 +66,10 @@ async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: s
     await ctx.reply(
         "GA-001",
         buttons=(
-            button("new", PIECES["new_expense"]),
-            button("pending", PIECES["pending"].format(n=count)),
-            button("search", PIECES["search"]),
-            button("exit", PIECES["exit"]),
+            button("new", ctx.texts[PIECES["new_expense"]]),
+            button("pending", ctx.texts[PIECES["pending"]].format(n=count)),
+            button("search", ctx.texts[PIECES["search"]]),
+            button("exit", ctx.texts[PIECES["exit"]]),
         ),
     )
 

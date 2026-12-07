@@ -93,7 +93,7 @@ async def _find_payee(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
 
 async def _offer_new(ctx: ModuleContext, draft: Draft) -> None:
     await ctx.set_focus(_RUC_STEP, draft)
-    without = choice("sinruc", "si", draft["ask"], PIECES["no_ruc"])
+    without = choice("sinruc", "si", draft["ask"], ctx.texts[PIECES["no_ruc"]])
     await ctx.reply("GA-006", buttons=(without,), text=draft["payee"])
 
 
@@ -192,7 +192,7 @@ async def category_page(
         for category_id, name, group in found[start : start + _PAGE]
     ]
     if len(found) > start + _PAGE:
-        rows.append(choice(more, start + _PAGE, token, PIECES["more"]))
+        rows.append(choice(more, start + _PAGE, token, ctx.texts[PIECES["more"]]))
     return tuple(rows)
 
 
@@ -206,7 +206,7 @@ async def _ask_category(ctx: ModuleContext, seams: Seams, draft: Draft) -> None:
     for category_id, name, _ in await categories(ctx):
         if category_id == last:
             rows.append(choice("cat", category_id, draft["ask"], cut(name)))
-    rows.append(choice("cats", 0, draft["ask"], PIECES["other_category"]))
+    rows.append(choice("cats", 0, draft["ask"], ctx.texts[PIECES["other_category"]]))
     if draft["proof"] is None:
         await ctx.reply("GA-007", buttons=tuple(rows))
         return
@@ -277,7 +277,9 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
 async def _confirm(ctx: ModuleContext, expense: Expense, *, paid: bool) -> None:
     path = f"Facturas/{expense.year}/{expense.month:02d}/{drive.MONTH_FOLDER}/{expense.folder_name}"
     if not paid:
-        await ctx.reply("GA-025", buttons=(button("home", PIECES["back"]),), path=path)
+        await ctx.reply("GA-025", buttons=(button("home", ctx.texts[PIECES["back"]]),), path=path)
         return
     concept = names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc)
-    await ctx.reply("GA-008", buttons=(button("home", PIECES["back"]),), path=path, concept=concept)
+    await ctx.reply(
+        "GA-008", buttons=(button("home", ctx.texts[PIECES["back"]]),), path=path, concept=concept
+    )
