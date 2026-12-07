@@ -117,6 +117,9 @@ class ModuleContext(Protocol):
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
 
+    def refresh_all_menus(self) -> None:
+        """Republish every person's Menú after the commit (R-A3)."""
+
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
 

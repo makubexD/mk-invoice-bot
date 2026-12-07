@@ -18,7 +18,7 @@ from invoicebot.channels.whatsapp.payloads import (
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
-from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.menu import EVERYONE, MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
 from invoicebot.kernel.text_store import StoredText
@@ -182,6 +182,10 @@ class KernelContext:
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
         self.refresh_ids.append(profile_id)
+
+    def refresh_all_menus(self) -> None:
+        """Republish every Menú after the commit: a description changed (R-A3)."""
+        self.refresh_ids.append(EVERYONE)
 
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Remember ``job`` to run after the message commits (D5)."""

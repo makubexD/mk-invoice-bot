@@ -13,6 +13,7 @@ from invoicebot.channels.base import InboundMessage, SenderRole
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.menu import (
+    EVERYONE,
     MenuPorts,
     TelegramMenuRefresher,
     menu_extras,
@@ -199,3 +200,16 @@ async def test_a_stored_description_is_what_the_menu_says() -> None:
     assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De siempre")]
     registry.texts.put(StoredText("VE-001", "De ahora", "admin", datetime(2026, 12, 7, tzinfo=UTC)))
     assert module_entries(registry, frozenset({"ventas"})) == [("demo", "De ahora")]
+
+
+async def test_refresher_with_everyone_publishes_each_telegram_person(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A3: a changed description reaches every Menú."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga", "s": "Sam"}, NOW)
+    published: Published = []
+
+    await _refresher(db_pool, {"o": 76, "s": 77}, DbSenders(), published)([EVERYONE])
+
+    assert sorted(chat_id for chat_id, _ in published) == [76, 77]

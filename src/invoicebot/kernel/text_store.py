@@ -32,6 +32,11 @@ class StoredText:
     changed_at: datetime
 
 
+async def lock_texts(conn: AsyncConnection[Any]) -> None:
+    """Let one save or restore at a time run, so a check against the stored rows still holds at commit."""
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext('erp-texts'))")
+
+
 async def stored_texts(conn: AsyncConnection[Any]) -> list[StoredText]:
     """Return every stored text ordered by id. Does not commit."""
     cur = await conn.execute(_STORED_TEXTS_SQL)

@@ -24,6 +24,10 @@ BaseEntries = Callable[[str], list[tuple[str, str]]]
 PublishCommands = Callable[[int, list[tuple[str, str]]], Awaitable[None]]
 
 
+#: Stands for every person in a list of profile ids to refresh.
+EVERYONE = "*"
+
+
 class MenuRefresher(Protocol):
     """Republishes the Telegram Menú of the given people, after the message's transaction commits (R-K15)."""
 
@@ -97,8 +101,11 @@ class TelegramMenuRefresher:
         self._ports = ports
 
     async def __call__(self, profile_ids: Iterable[str]) -> None:
-        """Publish each person's Menú; skip people without a Telegram id; log a failed publish."""
+        """Publish each Menú (``EVERYONE`` is every person), skipping those with no Telegram id."""
+        profile_ids = list(profile_ids)
         chat_ids = self._db_senders.telegram_ids
+        if EVERYONE in profile_ids:
+            profile_ids = list(dict.fromkeys([*self._telegram_ids, *chat_ids]))
         targets = [(p, chat_ids[p] if p in chat_ids else self._telegram_ids.get(p)) for p in profile_ids]
         async with self._pool.connection() as conn, conn.transaction():
             await conn.execute("SET TRANSACTION READ ONLY")

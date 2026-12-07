@@ -12,8 +12,9 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.text_check import LABEL, Problem, ProblemKind, check_edit, fields
-from invoicebot.kernel.text_store import StoredText, delete_text, save_text
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, Problem, ProblemKind, check_edit, fields
+from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.admin.message_search import search
 
 PREFIX = "ad_m_"
@@ -191,9 +192,17 @@ def _placeholders(ctx: ModuleContext, text_id: str) -> list[str]:
     return sorted(fields(default), key=lambda name: default.index(f"{{{name}}}"))
 
 
-def _check(ctx: ModuleContext, text_id: str, new: str) -> Problem | None:
-    taken = ctx.texts.other_labels(text_id) if ctx.texts.kind(text_id) == LABEL else ()
-    return check_edit(ctx.texts.default(text_id), new, ctx.texts.kind(text_id), taken)
+def _check(texts: LiveTexts, text_id: str, new: str) -> Problem | None:
+    taken = texts.other_labels(text_id) if texts.kind(text_id) is LABEL else ()
+    return check_edit(texts.default(text_id), new, texts.kind(text_id), taken)
+
+
+async def _locked_texts(ctx: ModuleContext) -> LiveTexts:
+    """The texts as the database has them, held until commit: another admin may just have saved one."""
+    await lock_texts(ctx.conn)
+    texts = LiveTexts(ctx.texts.catalogs)
+    texts.load(await stored_texts(ctx.conn))
+    return texts
 
 
 async def _ask_text(ctx: ModuleContext, text_id: str) -> None:
@@ -209,7 +218,7 @@ async def _ask_text(ctx: ModuleContext, text_id: str) -> None:
 
 async def _take_text(ctx: ModuleContext, text_id: str, new: str) -> None:
     """Preview a valid wording (AD-050), or say what is wrong and wait for another."""
-    problem = _check(ctx, text_id, new)
+    problem = _check(ctx.texts, text_id, new)
     if problem is not None:
         await _refuse(ctx, text_id, problem, new)
         return
@@ -259,7 +268,7 @@ async def _save(ctx: ModuleContext, text_id: str) -> None:
         await _show_card(ctx, text_id)
         return
     new = str(focus.state["new"])
-    if (problem := _check(ctx, text_id, new)) is not None:  # another label may have taken it meanwhile
+    if (problem := _check(await _locked_texts(ctx), text_id, new)) is not None:
         await _refuse(ctx, text_id, problem, new)
         return
     await _store(ctx, text_id, new, "text_changed")
@@ -286,7 +295,7 @@ async def _restore(ctx: ModuleContext, text_id: str) -> None:
         await _show_card(ctx, text_id)
         return
     default = ctx.texts.default(text_id)
-    if (problem := _check(ctx, text_id, default)) is not None:
+    if (problem := _check(await _locked_texts(ctx), text_id, default)) is not None:
         await ctx.reply(_PLAIN_REFUSALS[problem.kind], buttons=(_back(ctx),), text=default)
         return
     await _store(ctx, text_id, default, "text_restored")
@@ -303,6 +312,8 @@ async def _store(ctx: ModuleContext, text_id: str, new: str, action: str) -> Non
         await save_text(ctx.conn, row)
     await ctx.audit(action, text_id, {"before": before, "after": new})
     ctx.text_changed(text_id, row)
+    if ctx.texts.kind(text_id) is MENU_DESCRIPTION:
+        ctx.refresh_all_menus()
     await ctx.set_focus(_VIEW_STEP, {})
 
 
