@@ -19,7 +19,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
-from invoicebot.kernel.daily import DailySettings, module_daily_tasks
+from invoicebot.kernel.daily import DailySettings, module_daily_tasks, module_periodic_loops
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.mail import MailSearch
@@ -63,11 +63,12 @@ _MODULES_OFF = "every ERP module stays off"
 
 @dataclass(frozen=True, slots=True)
 class ErpWiring:
-    """The front door, the services shared with the channel builders (R-K19) and the modules' daily tasks."""
+    """The front door, the services shared with the channel builders (R-K19) and the modules' tasks."""
 
     front_door: FrontDoor
     services: KernelServices
     daily_tasks: tuple[DailyTask, ...] = ()
+    periodic: tuple[Callable[[], Awaitable[None]], ...] = ()
 
 
 async def erp_wiring(
@@ -113,7 +114,8 @@ async def erp_wiring(
     after = AfterCommit(pool, services, texts, settings)
     front_door = FrontDoor(registry, focus_timeout, texts, services, after)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
-    return ErpWiring(front_door, services, daily_tasks)
+    periodic = module_periodic_loops(registry, pool, services, texts, settings)
+    return ErpWiring(front_door, services, daily_tasks, periodic)
 
 
 def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:

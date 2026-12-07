@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
-from datetime import datetime, time
+from datetime import datetime, time, timedelta
 from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
@@ -185,6 +185,15 @@ class ModuleTask:
 
 
 @dataclass(frozen=True)
+class PeriodicTask:
+    """A module's task that runs again ``every`` interval while the app is up (E-D050)."""
+
+    key: str
+    every: timedelta
+    run: Callable[[TaskContext], Awaitable[None]]
+
+
+@dataclass(frozen=True)
 class FileSteps:
     """The focus steps of a module that take a file (R-G26).
 
@@ -211,6 +220,7 @@ class Module:
     catalog: Catalog
     daily: tuple[ModuleTask, ...] = ()
     files: FileSteps | None = None
+    periodic: tuple[PeriodicTask, ...] = ()
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

@@ -1,8 +1,10 @@
-"""Run the modules' daily tasks: their ``TaskContext`` and the ops loop's tasks (R-C21)."""
+"""Run the modules' tasks: their ``TaskContext``, the ops loop's daily ones and the periodic loops (R-C21)."""
 
 from __future__ import annotations
 
-from collections.abc import AsyncIterator, Callable, Mapping
+import asyncio
+import logging
+from collections.abc import AsyncIterator, Awaitable, Callable, Mapping
 from contextlib import asynccontextmanager
 from dataclasses import dataclass
 from datetime import datetime, timedelta
@@ -14,11 +16,13 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel import store
 from invoicebot.kernel.context import KernelServices, heading
-from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.registry import Module, PeriodicTask, Registry, TaskContext
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.db import Pool
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -32,7 +36,7 @@ class DailySettings:
 
 @dataclass(eq=False)
 class KernelTaskContext:
-    """The context one module's daily tasks get; each ``transaction()`` commits on its own."""
+    """The context one module's tasks get; each ``transaction()`` commits on its own."""
 
     pool: Pool
     module: Module
@@ -98,11 +102,46 @@ def module_daily_tasks(
     """
     tasks: list[DailyTask] = []
     for module in registry.modules:
-        context = KernelTaskContext(
-            pool, module, services, texts, settings.owner, settings.clock, settings.focus_timeout
-        )
+        context = _context(module, pool, services, texts, settings)
         tasks.extend(
             DailyTask(f"erp_{module.name}_{task.key}", task.at, partial(task.run, context))
             for task in module.daily
         )
     return tuple(tasks)
+
+
+def module_periodic_loops(
+    registry: Registry,
+    pool: Pool,
+    services: KernelServices,
+    texts: Mapping[str, str],
+    settings: DailySettings,
+) -> tuple[Callable[[], Awaitable[None]], ...]:
+    """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
+    return tuple(
+        partial(_forever, module.name, task, _context(module, pool, services, texts, settings))
+        for module in registry.modules
+        for task in module.periodic
+    )
+
+
+def _context(
+    module: Module,
+    pool: Pool,
+    services: KernelServices,
+    texts: Mapping[str, str],
+    settings: DailySettings,
+) -> KernelTaskContext:
+    return KernelTaskContext(
+        pool, module, services, texts, settings.owner, settings.clock, settings.focus_timeout
+    )
+
+
+async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -> None:
+    """Wait ``task.every``, run, and repeat; only cancellation ends it."""
+    while True:
+        await asyncio.sleep(task.every.total_seconds())
+        try:
+            await task.run(context)
+        except Exception as err:  # the job runner's boundary: one failure must not end the loop
+            logger.error("periodic task %s_%s failed: %s", module_name, task.key, type(err).__name__)
