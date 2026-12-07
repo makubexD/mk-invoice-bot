@@ -36,7 +36,6 @@ from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import TelegramClient, TelegramError
 from invoicebot.channels.telegram.parse import InviteStart, SettledKeyboard, parse_update
 from invoicebot.kernel.invites import Redeemed, Refused
-from invoicebot.kernel.texts_es import KERNEL
 
 logger = logging.getLogger(__name__)
 
@@ -47,7 +46,6 @@ ANSWER_TIMEOUT_SECONDS = 5.0
 #: Telegram's description of an edit that would leave the keyboard as it is (D228).
 NOT_MODIFIED = "message is not modified"
 #: The answer to a used or expired invite code (E-D011).
-INVITE_REFUSED = "K-003"
 
 #: Redeems one invite start in its own transaction (E-D011); set only with ERP on.
 type InviteHandler = Callable[[InviteStart], Awaitable[Redeemed | Refused | None]]
@@ -127,15 +125,15 @@ async def _invite_starts(
         word = "ignored" if outcome is None else type(outcome).__name__.lower()
         logger.info("invite start %s from %s", word, digest)
         if isinstance(outcome, Refused):
-            await _refuse(deps.client, start.telegram_user_id, deadline)
+            await _refuse(deps.client, start.telegram_user_id, outcome.text, deadline)
     return stored
 
 
-async def _refuse(client: TelegramClient, chat_id: int, deadline: float) -> None:
-    """Send ``K-003`` straight to the refused sender by the request's ``deadline``, logging a failure."""
+async def _refuse(client: TelegramClient, chat_id: int, text: str, deadline: float) -> None:
+    """Send the refusal straight to that sender by the request's ``deadline``, logging a failure."""
     try:
         async with asyncio.timeout_at(deadline):
-            await client.send_message({"chat_id": chat_id, "text": KERNEL.text(INVITE_REFUSED)})
+            await client.send_message({"chat_id": chat_id, "text": text})
     except (TelegramError, TimeoutError) as exc:
         logger.warning("invite refusal not sent", extra={"error_type": type(exc).__name__})
 

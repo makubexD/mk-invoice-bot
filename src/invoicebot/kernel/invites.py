@@ -21,7 +21,6 @@ from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.people import hash_code
 from invoicebot.kernel.registry import AREA_TITLES, Registry, area_list
-from invoicebot.kernel.texts import merge
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
@@ -32,6 +31,7 @@ _INVITE_USED = "invite_used"
 _WELCOME = "K-007"
 _WELCOME_NO_COMMANDS = "K-008"
 _CREATOR_NOTICE = "AD-017"
+_REFUSAL = "K-003"
 #: The only text the stored inbound row keeps of the ``/start``: never the code.
 _STORED_START_TEXT = "/start"
 
@@ -45,7 +45,9 @@ class Redeemed:
 
 @dataclass(frozen=True)
 class Refused:
-    """The code is used or expired and this is the first time it was refused: the caller sends ``K-003``."""
+    """The code is used or expired and this is the first time it was refused: the caller sends ``text``."""
+
+    text: str
 
 
 async def redeem(
@@ -66,16 +68,18 @@ async def redeem(
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
         return await _admit(conn, start, invite, code_hash, services, registry)
-    return await _refuse_or_ignore(conn, start, code_hash)
+    return await _refuse_or_ignore(conn, start, code_hash, registry.texts[_REFUSAL])
 
 
-async def _refuse_or_ignore(conn: AsyncConnection[Any], start: InviteStart, code_hash: str) -> Refused | None:
+async def _refuse_or_ignore(
+    conn: AsyncConnection[Any], start: InviteStart, code_hash: str, refusal: str
+) -> Refused | None:
     """Ignore a double tap of a code this sender just used; else refuse a used or expired code once."""
     used_by = await store.invite_used_by(conn, code_hash)
     if used_by is not None and used_by == await store.person_by_telegram(conn, start.telegram_user_id):
         return None
     refused = await store.refuse_invite_once(conn, code_hash, start.received_at)
-    return Refused() if refused else None
+    return Refused(refusal) if refused else None
 
 
 async def _admit(
@@ -126,7 +130,7 @@ async def _queue_notices(
     registry: Registry,
 ) -> None:
     """Queue the welcome (``K-007`` or ``K-008``) to the person and ``AD-017`` to the invite's creator."""
-    texts = merge(registry.catalogs())
+    texts = registry.texts
     welcome_id, welcome = _welcome(texts, person.display_name, invite.areas, registry)
     await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), welcome, rule_id=welcome_id)
     creator = invite.created_by
