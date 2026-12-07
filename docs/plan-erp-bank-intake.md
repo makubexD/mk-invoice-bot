@@ -36,8 +36,8 @@ Decisions:
 
 ## Not in this plan
 
-- `app.py` and `cli.py` wiring: the coordinator's. **Note for the coordinator:** the app's shutdown does not await
-  `FrontDoor.settle()`, so after-commit jobs (`expenses` too) are not waited for on a deploy.
+- `app.py` and `cli.py` wiring: the coordinator's. **Note for the coordinator:** the app's shutdown awaits
+  `FrontDoor.settle()` (since `expenses` part 3) with no deadline, so a deploy waits for every queued statement.
 - The status screen (`BankHandler._status`) also lists Drive inside the message's transaction. It is one short
   listing per button press, not a download or an unlock; revisit if it shows up in the logs.
 - No change to `pipeline/`, `rules/`, `queue/`, the pool size or any migration.
