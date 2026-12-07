@@ -13,7 +13,8 @@ sink) and either creates its spreadsheet with the header or checks an existing o
 prints the ids for the private config (R-6.2, D129, D145). ``telegram`` lists the private
 senders who pressed Start and registers, inspects or deletes the bot's webhook, reading its
 token and secret from the age store (D186, R-9.9); ``telegram webhook --check`` exits 3
-when Telegram holds updates it cannot deliver (D201).
+when Telegram holds updates it cannot deliver (D201). ``whatsapp webhook`` reads or sets the
+Meta app's callback (D237); it exits 4 when the config has no WhatsApp channel.
 """
 
 from __future__ import annotations
@@ -87,6 +88,8 @@ from invoicebot.channels.telegram.setup import (
     webhook_info,
     webhook_stuck,
 )
+from invoicebot.channels.whatsapp.client import WhatsAppError
+from invoicebot.channels.whatsapp.setup import CallbackApi, is_callback_url
 from invoicebot.config.loader import load_config, load_directory
 from invoicebot.config.models import (
     SHEETS_KEY_COLUMN,
@@ -96,6 +99,7 @@ from invoicebot.config.models import (
     GoogleDriveSink,
     GoogleSheetsSink,
     StoreDirectory,
+    WhatsAppChannel,
     enabled_chat_channels,
 )
 from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses
@@ -133,6 +137,7 @@ from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.port import SunatPort
 from invoicebot.text import normalize_email
+from invoicebot.wiring.whatsapp import whatsapp_secrets
 
 _SAMPLE = TypeAdapter(FetchInvoice)
 #: How long the Google sign-in waits for the browser's redirect (D128).
@@ -140,6 +145,7 @@ SIGN_IN_TIMEOUT_S = 300
 #: What ``reset`` prints when a job holds a lease (D229).
 RESET_BUSY_MESSAGE = "busy: a job is running, try again in a minute"
 STUCK_EXIT = 3  # D201: `telegram webhook --check` stuck; 1 stays the TelegramError exit
+CHANNEL_OFF_EXIT = 4  # D237: `whatsapp webhook` with no WhatsApp channel in the config
 #: The request-line cap of the one-request loopback listener (R-6.5).
 _REQUEST_LINE_LIMIT = 8192
 _CATALOG_LOAD_SIGNED_IN = (
@@ -211,8 +217,9 @@ def main(
         return _auth_google(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"google-setup", "catalog-load"}:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
-    if args.command == "telegram":
-        return _telegram(parser, resolved, cfg, args, show, http_transport)
+    if args.command in {"telegram", "whatsapp"}:
+        channel_command = _telegram if args.command == "telegram" else _whatsapp
+        return channel_command(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"rehearse", "invoice", "reset"}:
         return _database_command(parser, resolved, cfg, args, http_transport)
     directory = load_directory(resolved.config_path.parent)
@@ -222,6 +229,16 @@ def main(
 def run() -> None:
     """Console-script entry point: exit with the command's status (S10.5)."""
     sys.exit(main())
+
+
+def _add_whatsapp_parser(subparsers: argparse._SubParsersAction[argparse.ArgumentParser]) -> None:
+    """Add ``whatsapp webhook`` (D237)."""
+    whatsapp = subparsers.add_parser("whatsapp", help="inspect or set the WhatsApp webhook (D237)")
+    whatsapp_sub = whatsapp.add_subparsers(dest="whatsapp_command", required=True)
+    webhook = whatsapp_sub.add_parser("webhook", help="inspect or set the app's WhatsApp callback")
+    action = webhook.add_mutually_exclusive_group(required=True)
+    action.add_argument("--url", help="https://<host>/webhook/whatsapp")
+    action.add_argument("--info", action="store_true", help="print the registered callback")
 
 
 def _parser() -> argparse.ArgumentParser:
@@ -282,6 +299,7 @@ def _parser() -> argparse.ArgumentParser:
         action="store_true",
         help="exit 3 when Telegram holds updates it cannot deliver",
     )
+    _add_whatsapp_parser(subparsers)
     rehearse = subparsers.add_parser(
         "rehearse",
         help="run the live pipeline through the dev-only console channel (D165)",
@@ -628,6 +646,65 @@ def _google_setup(
     for line in lines:
         sys.stdout.write(line + "\n")
     return 0
+
+
+def _whatsapp(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Read or re-point the WhatsApp webhook callback (D237, R-9.16).
+
+    Returns ``CHANNEL_OFF_EXIT`` when the config has no WhatsApp channel, which the
+    webhook watch skips quietly. The credentials come from the age store.
+    """
+    channel = next((item for item in cfg.channels if isinstance(item, WhatsAppChannel)), None)
+    if channel is None:
+        sys.stderr.write("the whatsapp channel is not enabled in the config\n")
+        return CHANNEL_OFF_EXIT
+    if args.url is not None and not is_callback_url(args.url):
+        parser.error("--url must be exactly https://<host>/webhook/whatsapp")
+    secrets_path, identity_path = settings.secrets_path, settings.age_identity_path
+    if secrets_path is None or identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to run whatsapp")
+    secrets = whatsapp_secrets(SecretStore.load(secrets_path, identity_path))
+    needed = {"whatsapp_token", "whatsapp_app_secret"}
+    if args.url is not None:
+        needed.add("whatsapp_verify_token")
+    missing = secrets.missing & needed
+    if missing:
+        parser.error(f"the secret store lacks {', '.join(sorted(missing))}")
+    try:
+        asyncio.run(_run_whatsapp_webhook(channel, secrets, args.url, show, transport))
+    except WhatsAppError as error:
+        sys.stderr.write(f"{error}\n")
+        return 1
+    return 0
+
+
+async def _run_whatsapp_webhook(
+    channel: WhatsAppChannel,
+    secrets: Secrets,
+    url: str | None,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> None:
+    """Print the registered callback (``url`` is None), or register ``url`` (D237)."""
+    async with httpx.AsyncClient(transport=transport) as http:
+        api = CallbackApi(
+            http,
+            graph_api_version=channel.graph_api_version,
+            token=secrets.get("whatsapp_token"),
+            app_secret=secrets.get("whatsapp_app_secret"),
+        )
+        if url is None:
+            show(f"url: {await api.callback_url()}")
+            return
+        await api.register(url, secrets.get("whatsapp_verify_token"))
+        show("webhook set")
 
 
 def _telegram(
