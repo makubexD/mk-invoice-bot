@@ -105,6 +105,11 @@ async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet
     )
 
 
+async def lock_for_naming(conn: Conn, expense_id: int) -> None:
+    """Hold the expense until commit, so two files at once never take the same name (R-G10)."""
+    await conn.execute("SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE", (expense_id,))
+
+
 async def record_payment(
     conn: Conn, expense: Expense, new: NewPayment, *, actor: str, now: datetime
 ) -> Payment:
@@ -118,8 +123,7 @@ async def record_payment(
         raise ValueError(f"account {new.account.code} is not active")
     proof_id = None
     if new.proof_ext is not None:
-        # Two payments at once on one expense must not count the same proofs.
-        await conn.execute("SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE", (expense.id,))
+        await lock_for_naming(conn, expense.id)
         cur = await conn.execute(
             "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s",
             (expense.id, _PROOF_KIND),

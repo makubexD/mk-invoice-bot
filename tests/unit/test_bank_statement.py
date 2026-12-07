@@ -193,3 +193,11 @@ def test_match_invoice_text_is_not_a_statement() -> None:
     """R-G33: an invoice is not a statement."""
     text = "FACTURA ELECTRONICA\nRUC 20123456786\nF001-00000001\nTOTAL 118.00"
     assert match(text, ACCOUNTS) == NotStatement()
+
+
+def test_match_total_too_big_to_store_is_left_unread() -> None:
+    """R-G33: a total the column cannot hold is unreadable, not a failed filing."""
+    result = match(_range(total_in=1_000_000_000_000.0), ACCOUNTS)
+
+    assert isinstance(result, Matched)
+    assert (result.total_in, result.total_out) == (None, Decimal("800.00"))
