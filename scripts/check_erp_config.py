@@ -2,20 +2,22 @@
 """Validate the ERP module config file (R-K17).
 
 Usage: ``check_erp_config.py [path]``. Prints ``ok`` and exits 0, or prints the
-validation message and exits 1. The section of an enabled catalog is checked too, on
-one line that names ``modules.catalog``.
+validation message and exits 1. The section of an enabled catalog or bank is checked too,
+on one line that names ``modules.catalog`` or ``modules.bank``.
 """
 
 from __future__ import annotations
 
 import argparse
 import sys
+from collections.abc import Callable, Mapping
 from pathlib import Path
 
 import yaml
 from pydantic import ValidationError
 
 from invoicebot.kernel.config import ErpConfig, read_erp_config
+from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.catalog.normalize import load_dictionary
 from invoicebot.modules.catalog.settings import CatalogSettings
 
@@ -35,6 +37,13 @@ def _check_catalog(erp: ErpConfig) -> None:
         load_dictionary(settings.dictionary)
 
 
+#: Per module, what loads the part of ``erp.yaml`` it reads at startup.
+_SECTION_CHECKS: Mapping[str, Callable[[ErpConfig], object]] = {
+    "catalog": _check_catalog,
+    "bank": BankSettings.from_erp,
+}
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Validate the ERP module configuration.")
     parser.add_argument(
@@ -49,11 +58,13 @@ def main(argv: list[str] | None = None) -> int:
     except (ValidationError, yaml.YAMLError, OSError) as exc:
         print(exc)
         return 1
-    if "catalog" in erp.enabled:
+    for name, check in _SECTION_CHECKS.items():
+        if name not in erp.enabled:
+            continue
         try:
-            _check_catalog(erp)
+            check(erp)
         except (ValueError, yaml.YAMLError, OSError) as exc:
-            print("modules.catalog:", " ".join(str(exc).split()))
+            print(f"modules.{name}:", " ".join(str(exc).split()))
             return 1
     print("ok")
     return 0

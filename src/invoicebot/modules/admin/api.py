@@ -18,6 +18,11 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[NAME],
         commands=(MenuEntry(NAME, texts.MENU_TITLE),),
         button_prefix=PREFIX,
-        handle=AdminHandler(roles, erp.telegram_bot_username, catalog_enabled="catalog" in erp.enabled),
+        handle=AdminHandler(
+            roles,
+            erp.telegram_bot_username,
+            catalog_enabled="catalog" in erp.enabled,
+            bank_enabled="bank" in erp.enabled,
+        ),
         catalog=texts.ADMIN_CATALOG,
     )

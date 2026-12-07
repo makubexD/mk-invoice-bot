@@ -115,8 +115,8 @@ def test_labels_and_money() -> None:
     """R-G33: labels, titles and amounts."""
     account = _account()
     usd = _account(code="BB-USD", currency="USD", name="x" * 20)
-    assert currency_word(account) == "soles"
-    assert currency_word(usd) == "dólares"
+    assert currency_word(account.currency) == "soles"
+    assert currency_word(usd.currency) == "dólares"
     assert account_label(account) == "Banco A · soles"
     assert account_title(account) == "Banco A · PEN"
     assert account_title(usd) == "x" * 14 + " · USD"

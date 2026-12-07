@@ -1,19 +1,70 @@
 """The bank module's only public surface: other modules import this and nothing else of ``bank`` (R-G2).
 
 E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's ``text`` to GA-023's
-``{bank_lines}``; a line with ``ok=False`` is one of the check's items.
+``{bank_lines}``; a line with ``ok=False`` is one of the check's items. ``build`` registers the module and
+``open_statements`` is the Admin menu's way into it (R-G29).
 """
 
 from __future__ import annotations
 
 from collections.abc import Mapping
 
+from invoicebot.channels.base import Button
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.bank import store
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
+from invoicebot.modules.bank.handler import BankHandler
+from invoicebot.modules.bank.reminder import reminder_task
 from invoicebot.modules.bank.settings import BankSettings
+from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
 
-__all__ = ["BankLine", "BookTotals", "month_lines"]
+__all__ = [
+    "NAME",
+    "OPEN_BUTTON_ID",
+    "BankLine",
+    "BookTotals",
+    "build",
+    "month_lines",
+    "open_statements",
+]
+
+NAME = ids.NAME
+OPEN_BUTTON_ID = ids.OPEN
+
+
+def open_statements(areas: frozenset[str]) -> Button | None:
+    """The "Estados de cuenta" button for a holder of ``admin``, else None (R-G29)."""
+    return Button(id=OPEN_BUTTON_ID, title=STATEMENTS) if ids.AREA in areas else None
+
+
+def _no_record(focus: Focus) -> str | None:  # noqa: ARG001  # FileSteps.record
+    """A statement joins no record: the PDF itself says which account and month it is."""
+    return None
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+    """Return the bank module: no command, one file step and the daily reminder (R-G29, R-G32).
+
+    Raises:
+        ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
+    """
+    if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
+        raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
+    settings = BankSettings.from_erp(erp)
+    return Module(
+        name=NAME,
+        area=ids.AREA,
+        title=AREA_TITLES[ids.AREA],
+        commands=(),
+        button_prefix=ids.PREFIX,
+        handle=BankHandler(settings, intake.Seams(deps.folders, deps.pdf_unlocker, deps.media)),
+        catalog=BANK,
+        daily=(reminder_task(settings, deps.folders),),
+        files=FileSteps(frozenset({ids.WAITING}), _no_record, ids.WAITING),
+    )
 
 
 async def month_lines(
