@@ -701,6 +701,11 @@ see "Turn it on" below.
   - The copy without security can be larger than the client's output cap, as can accented text once JSON-escaped.
     For an xref-stream PDF the copy keeps an inert `/Encrypt` entry.
   - The client does not check the types of the helper's answer.
+  - A PDF with no password is accepted for an account that has one, so anyone with `admin` can file a hand-made
+    statement.
+  - A PDF that was never encrypted is filed exactly as sent, scripts and attachments included.
+  - When the month's file is already in Drive, the totals recorded are those of the PDF just sent, not of that file.
+  - `password_secret` may name any secret except a `sol_` one, so a config mistake tries another secret as a password.
 - **Also before turning it on:** move the intake out of the webhook request. Today the download, the unlock and the
   Drive calls run inside the message's transaction, and the wait for the shared heavy slot has no deadline. Several
   PDFs sent at once can use up the database pool and stall capture.
