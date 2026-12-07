@@ -90,7 +90,8 @@ def _rules(replies: Replies) -> list[str | None]:
 async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
     """R-C24: CA-030 under the catalog heading, its period from the first to the last date."""
     report = LoadReport(
-        files_skipped=[("x.pdf", "scan")],
+        files_skipped=[("x.xml", "XmlRejected")],
+        files_scans=4,
         rows=7,
         suppliers_new=3,
         suppliers_verified=2,
@@ -107,6 +108,7 @@ async def test_the_report_message_has_the_counts_and_three_buttons() -> None:
         "Catálogo\nTerminé de leer tu Drive (01/2026 – 11/2026):\n"
         "· 3 proveedores, 2 verificados en SUNAT\n· 7 descripciones → 5 productos\n"
         "· 6 precios con su origen\n· 2 dudas: ¿son el mismo producto?\n· 1 archivos que no pude leer"
+        "\n· 4 PDF o imágenes, que no leo"
     )
     assert [(b.id, b.title) for b in buttons] == BUTTONS
 

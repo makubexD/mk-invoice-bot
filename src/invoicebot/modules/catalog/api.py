@@ -513,6 +513,7 @@ def report_message(report: LoadReport) -> tuple[str, tuple[Button, ...]]:
         prices=report.prices_new,
         doubts=report.doubts_new,
         skipped=len(report.files_skipped),
+        scans=report.files_scans,
     )
     buttons = (
         Button(id=ids.button_id("doubts"), title=LOAD_REVIEW),
