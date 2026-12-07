@@ -294,13 +294,16 @@ class FrontDoor:
         return ctx
 
     async def _run(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
-        """Run the handler and keep its focus alive (R-K8, R-K14)."""
+        """Run the handler and keep its focus alive (R-K8, R-K14).
+
+        Only its own: a button of one module never moves another module's conversation.
+        """
         if claim.reason == "command" and ctx.focus is not None and ctx.focus.module != claim.module.name:
             await ctx.set_focus(FOCUS_START, {})
         if claim.reason in ("file_question", "file_press"):
             await self._file_question(ctx, msg, claim)
             return
-        if await _handle_safely(ctx, msg) and ctx.focus is not None:
+        if await _handle_safely(ctx, msg) and ctx.focus is not None and ctx.focus.module == ctx.module.name:
             await ctx.set_focus(ctx.focus.step, ctx.focus.state)
 
     async def _file_question(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:

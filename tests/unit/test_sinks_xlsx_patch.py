@@ -9,7 +9,7 @@ from decimal import Decimal
 import pytest
 from lxml import etree
 
-from invoicebot.sinks.xlsx_patch import TemplateError, patch_cells
+from invoicebot.sinks.xlsx_patch import TemplateError, first_sheet_part, patch_cells, read_package
 from xlsx_factory import (
     ALL_PARTS,
     CALC_CHAIN_PART,
@@ -329,3 +329,8 @@ def test_patch_cells_rejects_a_package_expanding_past_the_cap() -> None:
 
     with pytest.raises(TemplateError, match="expands past"):
         patch_cells(buffer.getvalue(), SHEET_NAME, {})
+
+
+def test_first_sheet_part_names_the_workbooks_first_sheet_part() -> None:
+    """R-7.4: the first sheet's part is found through the workbook relationships."""
+    assert first_sheet_part(read_package(build_template())) == SHEET_PART

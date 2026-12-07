@@ -12,6 +12,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel.store import LOCK_SQL
+
 Conn = AsyncConnection[Any]
 
 
@@ -48,6 +50,11 @@ async def filed_months(conn: Conn, codes: list[str]) -> dict[str, set[tuple[int,
     for code, year, month in await cur.fetchall():
         filed[code].add((year, month))
     return filed
+
+
+async def lock_month(conn: Conn, code: str, year: int, month: int) -> None:
+    """Hold this account's month until the transaction ends, so two senders cannot both file it (R-G33)."""
+    await conn.execute(LOCK_SQL, (f"bank:{code}:{year}-{month:02d}",))
 
 
 async def get_statement(conn: Conn, code: str, year: int, month: int) -> StatementRow | None:

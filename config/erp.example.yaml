@@ -5,6 +5,7 @@
 enabled:
   - admin
   # - catalog
+  # - bank
 
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
@@ -30,6 +31,66 @@ modules: {}
   #       address: "AV. EJEMPLO 100, LIMA"
   #     - code: "0002"
   #       address: "JR. EJEMPLO 200, CALLAO"
+  #   # R-C23: the first load (`invoicebot catalog-load`). Real folder names, headers and query
+  #   # only in the live erp.yaml; these are synthetic.
+  #   load:
+  #     account: ejemplo          # the Google account (config name) with drive.readonly and gmail.readonly
+  #     category: "Por clasificar"
+  #     category_group: "Alimentos y bebidas"
+  #     mail_query: "has:attachment filename:xml"
+  #     mail_limit: 500
+  #     # E-D076: the supplier is saved, but what it bills is a service, not a product.
+  #     service_rucs: ["20000000001"]
+  #     # E-D076: nothing is saved (a bill that is not the company's purchase).
+  #     ignored_rucs: ["20000000044"]
+  #     sources:
+  #       - name: facturas
+  #         path: "Facturas"
+  #         kind: invoice_xml
+  #       - name: compras
+  #         path: "Compras/Hoja"
+  #         kind: sheet
+  #         includes_igv: false
+  #         currency: PEN
+  #         category: "Insumos"
+  #         columns:
+  #           ruc: "RUC"
+  #           supplier: "Proveedor"
+  #           description: "Descripción"
+  #           unit: "Unidad"
+  #           amount: "Importe"
+  #           date: "Fecha"
+  # bank:
+  #   # R-G30: the Drive folder `EECC` that holds the statements.
+  #   statements_folder_id: "<id of the EECC folder>"
+  #   # R-G32: the day of the month from which missing statements are asked for (1 to 28).
+  #   reminder_day: 1
+  #   # E-D047: Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this same list.
+  #   accounts:
+  #     - code: BA-PEN
+  #       name: Banco A
+  #       currency: PEN  # PEN or USD
+  #       last4: "1234"  # the account's last four digits, as the statement prints them
+  #       bank_folder: Banco A  # EECC/<bank_folder>/<currency_folder>/<year>
+  #       currency_folder: Soles
+  #       format: range  # range: the header gives two dates; month: it names the month
+  #       first_month: "2026-01"  # the first month that must have a statement
+  #       legacy_pattern: 'EC (?P<month>[a-z]+) (?P<year>\d{4})\.pdf'  # names of older files; null if none
+  #       sheet_code: BCA
+  #       password_secret: bank_ba_pen  # the secret that opens its PDFs; null if they have no password
+  #       active: true
+  #     - code: BB-USD
+  #       name: Banco B
+  #       currency: USD
+  #       last4: "5678"
+  #       bank_folder: Banco B
+  #       currency_folder: Dolares
+  #       format: month
+  #       first_month: "2026-01"
+  #       legacy_pattern: null
+  #       sheet_code: BBD
+  #       password_secret: null
+  #       active: true
   # expenses:
   #   # R-G27: the ids are invented; put the real ones in the live erp.yaml only, never in the repo.
   #   facturas_folder_id: "example-facturas-folder-id"

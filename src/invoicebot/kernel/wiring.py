@@ -24,6 +24,7 @@ from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -52,6 +53,7 @@ class ModuleDeps:
     data_dir: Path | None = None
     slots: SlowSlots = field(default_factory=SlowSlots)
     mail: MailSearch | None = None
+    pdf_unlocker: PdfUnlocker | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires

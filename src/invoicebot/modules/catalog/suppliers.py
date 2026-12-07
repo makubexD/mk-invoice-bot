@@ -88,11 +88,15 @@ class NoAnswer:
 LookupOutcome = Invalid | Existing | Unknown | Found | NotInPadron | NoAnswer
 
 
-async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str) -> LookupOutcome:
+async def lookup_supplier(
+    conn: AsyncConnection[Any], port: SunatPort, text: str, *, port_on_conn: bool = True
+) -> LookupOutcome:
     """Look up the RUC a person sent for a new supplier (R-C5, R-C6, E-D022).
 
     The RUC is checked, then searched in the catalog, before SUNAT is asked. The port
-    call runs inside the caller's transaction. Writes nothing.
+    call runs inside the caller's transaction, unless ``port_on_conn`` is False: then the port
+    uses its own pooled connection, so a long transaction never holds the padrón tables (E-D069).
+    Writes nothing.
     """
     problem = ruc_problem(text)
     if problem is not None:
@@ -104,7 +108,7 @@ async def lookup_supplier(conn: AsyncConnection[Any], port: SunatPort, text: str
     if party is not None:
         return Existing(party)
     try:
-        taxpayer = await port.lookup_ruc(ruc, conn)
+        taxpayer = await port.lookup_ruc(ruc, conn if port_on_conn else None)
     except SunatNotFound:
         return NotInPadron()
     except SunatInvalid:

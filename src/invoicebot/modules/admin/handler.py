@@ -34,6 +34,7 @@ from invoicebot.kernel.registry import (
     area_list,
 )
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 
 #: Button ids; each starts with the module's prefix.
@@ -136,15 +137,22 @@ class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
     ``bot_username`` is the bot's Telegram username for invite links, or None when invites go
-    by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3).
+    by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
+    ``bank_enabled`` the "Estados de cuenta" row after it (R-G29).
     """
 
     def __init__(
-        self, roles: Roles, bot_username: str | None = None, *, catalog_enabled: bool = False
+        self,
+        roles: Roles,
+        bot_username: str | None = None,
+        *,
+        catalog_enabled: bool = False,
+        bank_enabled: bool = False,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
         self._catalog_enabled = catalog_enabled
+        self._bank_enabled = bank_enabled
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -191,9 +199,10 @@ class AdminHandler:
         """Show the admin menu and keep the person in the area (AD-001)."""
         await ctx.set_focus(MENU_STEP, {})
         catalog = catalog_api.open_catalog(ctx.areas) if self._catalog_enabled else None
+        statements = bank_api.open_statements(ctx.areas) if self._bank_enabled else None
         *screens, leave = _MENU_BUTTONS
-        buttons = _MENU_BUTTONS if catalog is None else (*screens, catalog, leave)
-        await ctx.reply("AD-001", buttons=buttons)
+        others = tuple(button for button in (catalog, statements) if button is not None)
+        await ctx.reply("AD-001", buttons=(*screens, *others, leave))
 
     async def _typed(self, ctx: ModuleContext, text: str) -> None:
         """Take typed text as the answer the open step asked for; a command shows the menu."""

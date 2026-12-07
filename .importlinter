@@ -263,6 +263,7 @@ source_modules =
 forbidden_modules =
     invoicebot.api
     invoicebot.auth
+    invoicebot.catalog_load
     invoicebot.channels
     invoicebot.config
     invoicebot.events
@@ -300,6 +301,17 @@ ignore_imports =
     invoicebot.modules.** -> invoicebot.sunat.port
     # The Button and InboundMessage a handler receives and replies with.
     invoicebot.modules.** -> invoicebot.channels.base
+
+[importlinter:contract:catalog-load-through-api]
+name = The load package reaches the catalog through its api only
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.catalog_load
+forbidden_modules =
+    invoicebot.modules
+ignore_imports =
+    invoicebot.catalog_load.** -> invoicebot.modules.catalog.api
 
 [importlinter:contract:catalog-internals-private]
 name = Admin does not import the catalog (R-C20)
@@ -347,10 +359,7 @@ forbidden_modules =
     invoicebot.modules.bank
 ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.bank.api
-    invoicebot.modules.catalog.** -> invoicebot.modules.bank.api
     invoicebot.modules.expenses.** -> invoicebot.modules.bank.api
-# Only expenses imports the bank's api so far (the Admin screen will).
-unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)

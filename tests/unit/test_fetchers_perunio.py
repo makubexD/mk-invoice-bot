@@ -492,8 +492,9 @@ async def test_fetch_timeout_that_cannot_keep_its_paid_file_is_not_retried(out_d
 
     result = await _fetcher(port, "pdf", "xml").fetch(_invoice(), out_dir)
 
-    assert result.reason is not FetchReason.TIMEOUT
+    assert result.reason is FetchReason.OK
     assert [file.kind for file in result.files] == ["pdf"]
+    assert len(port.asked) == 1
 
 
 async def test_fetch_blocked_with_paid_file_delivers_it_and_logs_the_kind(

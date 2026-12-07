@@ -347,3 +347,52 @@ def test_reset_busy_exits_one(monkeypatch: pytest.MonkeyPatch, capsys: pytest.Ca
 
     assert code == 1
     assert RESET_BUSY_MESSAGE in capsys.readouterr().err
+
+
+def _config_with_catalog_account(tmp_path: Path) -> Path:
+    """Copy the example config with a pinned Google account that no flow names."""
+    text = (CONFIG_PATH.parent / "example.yaml").read_text(encoding="utf-8")
+    pinned = "accounts: { owner: owner@example.com, invoices_a: invoices@example.com }"
+    assert pinned in text
+    path = tmp_path / "example.yaml"
+    path.write_text(
+        text.replace(pinned, pinned[:-2] + ", catalogo: catalogo@example.com }"), encoding="utf-8"
+    )
+    return path
+
+
+def test_auth_google_help_lists_the_catalog_load_flag(capsys: pytest.CaptureFixture[str]) -> None:
+    """R-C23: the command's help names --catalog-load."""
+    with pytest.raises(SystemExit) as stop:
+        main(["auth-google", "--help"])
+
+    assert stop.value.code == 0
+    assert "--catalog-load" in capsys.readouterr().out
+
+
+def test_auth_google_refuses_an_account_no_flow_names_without_the_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-C23: without --catalog-load an account no flow names exits 2 as it did."""
+    settings = Settings(config_path=_config_with_catalog_account(tmp_path), database_url=None)
+
+    with pytest.raises(SystemExit) as stop:
+        main(["auth-google", "--account", "catalogo"], settings=settings)
+
+    assert stop.value.code == 2
+    assert "is not configured" in capsys.readouterr().err
+
+
+def test_auth_google_accepts_an_account_no_flow_names_with_the_flag(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """R-C23: with --catalog-load a pinned account no flow names passes the account check."""
+    settings = Settings(config_path=_config_with_catalog_account(tmp_path), database_url=None)
+
+    with pytest.raises(SystemExit) as stop:
+        main(["auth-google", "--account", "catalogo", "--catalog-load"], settings=settings)
+
+    assert stop.value.code == 2
+    error = capsys.readouterr().err
+    assert "is not configured" not in error
+    assert "DATABASE_URL" in error

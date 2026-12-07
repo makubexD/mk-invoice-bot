@@ -10,16 +10,15 @@ from invoicebot.modules.catalog import texts_es
 from invoicebot.modules.catalog.texts_es import CATALOG
 
 SPEC = Path(__file__).resolve().parents[2] / "specs/erp/mvp2a/spec.md"
-E3B_ID = "CA-030"
 BUTTON_TITLE_LIMIT = 20
 
 
 def _spec_texts() -> dict[str, str]:
-    return {key: text for key, text in spec_rows(SPEC, "CA-0").items() if key != E3B_ID}
+    return spec_rows(SPEC, "CA-0")
 
 
 def test_every_spec_row_equals_its_catalog_entry() -> None:
-    """R-K5: each CA-0xx spec row, except E3b's, is worded exactly in the catalog."""
+    """R-K5: each CA-0xx spec row is worded exactly in the catalog."""
     spec = _spec_texts()
 
     assert spec == {key: CATALOG.entries.get(key) for key in spec}
