@@ -98,11 +98,14 @@ from invoicebot.config.models import (
     StoreDirectory,
     enabled_chat_channels,
 )
+from invoicebot.erp_seams import SeamInputs, with_expenses
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.config import load_erp_config
+from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import db_person_menu, menu_extras
+from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -125,6 +128,7 @@ from invoicebot.store.db import create_pool
 from invoicebot.store.invoices import resume_pending_auth
 from invoicebot.store.reset import ResetBusy
 from invoicebot.sunat.factory import build_port
+from invoicebot.sunat.port import SunatPort
 from invoicebot.text import normalize_email
 
 _SAMPLE = TypeAdapter(FetchInvoice)
@@ -720,6 +724,28 @@ async def _telegram_commands(
         show(f"menu set: {name}")
 
 
+class _NoSignIn:
+    """A token source for the Menú listing, which builds the modules but never calls Google."""
+
+    def __init__(self, account: str) -> None:
+        self._account = account
+
+    async def token(self) -> str:
+        """Refuse: nothing here may reach Google."""
+        raise AuthRequired(self._account)
+
+
+async def _menu_registry(
+    settings: Settings, cfg: Config, port: SunatPort
+) -> tuple[Registry, ErpConfig] | None:
+    """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
+    config_dir = settings.config_path.parent
+    deps = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
+    async with httpx.AsyncClient() as http:
+        deps = with_expenses(deps, SeamInputs(cfg, config_dir, http, _NoSignIn, ()))
+        return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
+
+
 async def _module_menu_extras(
     settings: Settings, cfg: Config
 ) -> tuple[dict[str, list[tuple[str, str]]], dict[str, int]]:
@@ -738,8 +764,7 @@ async def _module_menu_extras(
     await pool.open(wait=True)
     try:
         store = SecretStore.load(secrets_path, identity_path)
-        deps = ModuleDeps(build_port(cfg, store, pool), cfg.owner.ruc)
-        built = erp_registry(settings.config_path.parent, cfg, AVAILABLE_MODULES, deps=deps)
+        built = await _menu_registry(settings, cfg, build_port(cfg, store, pool))
         if built is None:
             return {}, {}
         registry, _erp = built
