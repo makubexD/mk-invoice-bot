@@ -12,3 +12,8 @@ _PERSON_RUC = re.compile(r"(?<![0-9])10[0-9]{9}(?![0-9])")
 def hide_person_rucs(text: str) -> str:
     """Return ``text`` with every natural person's RUC replaced by :data:`PERSON_MARKER` (D235)."""
     return _PERSON_RUC.sub(PERSON_MARKER, text)
+
+
+def has_person_ruc(text: str) -> bool:
+    """Return whether ``text`` holds a natural person's RUC (D235)."""
+    return _PERSON_RUC.search(text) is not None

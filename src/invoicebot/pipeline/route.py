@@ -31,6 +31,7 @@ from invoicebot.config.models import Config, Flow, Profile, StoreDirectory
 from invoicebot.extract.fields import Reading
 from invoicebot.extract.validate import RULE_BAD_DATE, check_date
 from invoicebot.gaps.kinds import fingerprint
+from invoicebot.gaps.privacy import PERSON_MARKER, has_person_ruc
 from invoicebot.github.issue_text import IssueFields
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.gaps import GapContext, GapSighting, raise_gap
@@ -528,12 +529,14 @@ def _unrouted_sighting(invoice_id: int, reading: Reading, num_doc_adq: str) -> G
 
 
 def _marker_part(num_doc_adq: str) -> str:
-    """Return the buyer part of the gap fingerprint: a RUC as is, else one shared constant (D120, D233).
+    """Return the buyer part of the gap fingerprint: a company's RUC, else one shared constant (D233, D235).
 
-    A buyer DNI is personal data and a hash of eight digits is easy to reverse, so
-    neither reaches a GitHub issue (R-11.12).
+    A buyer DNI, or a person's RUC that holds it, is personal data and a hash of eight
+    digits is easy to reverse, so neither reaches a GitHub issue (R-11.12).
     """
-    return num_doc_adq if _ruc_int(num_doc_adq) is not None else _PERSON_MARKER
+    if _ruc_int(num_doc_adq) is None or has_person_ruc(num_doc_adq):
+        return PERSON_MARKER
+    return num_doc_adq
 
 
 def _ruc_int(value: str | None) -> int | None:
@@ -592,8 +595,6 @@ def _refusal(rule_id: str, reading: Reading, flow: Flow | None) -> str:
 #: from a URL host not in ``qr_url_hosts`` (D217).
 #: Digits in a RUC; any other buyer number is a DNI (R-11.12).
 _RUC_LENGTH = 11
-#: The fingerprint part every non-RUC buyer shares (D233).
-_PERSON_MARKER = "persona"
 _INFERRING_SOURCES = frozenset({"ocr", "pdf", "qr"})
 
 
