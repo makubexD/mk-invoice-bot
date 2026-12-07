@@ -81,3 +81,26 @@ Files: as the audit names them, under `src/invoicebot/modules/expenses/` and its
 Fix what the `py-security-auditor` run on `modules/expenses` confirms. What is not fixed goes in the PR body.
 
 Test: the tests of the files touched.
+
+## Finish notes
+
+For the finish, which starts in a fresh session. Coordinator's terms: run end to end, review, PR, merge on
+`pr-ready` 0; enable and deploy nothing; no real Google calls; stay out of `modules/bank` and `/admin`; public repo,
+example data only; no `mk-exec`. Review with `py-code-reviewer`. The security audit already ran (no Critical or
+High); the changes of step 6 came after it.
+
+Left open, for the PR body:
+
+- Owner decision: anyone can mail a PDF naming a supplier's RUC and it is offered (M1; E-D093). The runbook now
+  warns; confirming it through the SUNAT port is a later change. A filed fake also blocks the real number.
+- Owner decision: GA-022 from the daily job and GA-023 reach every Gastos holder, as R-G16 and R-G19 say, though
+  R-G23 hides other people's expenses.
+- Chat PDF and XML types are not checked by their first bytes before the Drive upload.
+- A stale or forged row button can tell the owner a row is gone (GA-021) when it is not.
+- A hand-built pick of a number never offered skips the E-D093 change check.
+- `GoogleFolders.put_file` reuses a file found by name without comparing the exact name (shared with bank; whether
+  Drive matches case-insensitively is unverified).
+- Staged files of a permanently refused upload are never removed; mailed XML is capped at the PDF limit; capture's
+  PDF is read with no size limit.
+- Not security: a chat file is always named `file`, so "Otro documento" is labelled so and its invoice number is
+  never read from the name.
