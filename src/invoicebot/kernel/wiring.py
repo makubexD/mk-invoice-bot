@@ -23,6 +23,7 @@ from invoicebot.kernel.daily import DailySettings, module_daily_tasks
 from invoicebot.kernel.files import FileReader, Media
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -49,6 +50,7 @@ class ModuleDeps:
     reader: FileReader | None = None
     media: Media | None = None
     data_dir: Path | None = None
+    pdf_unlocker: PdfUnlocker | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
