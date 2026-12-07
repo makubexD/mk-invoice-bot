@@ -14,6 +14,7 @@ from typing import Any
 
 from invoicebot.helper import run_helper
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable, UnlockedPdf
+from invoicebot.pdfunlock import MAX_TEXT_CHARS
 from invoicebot.secrets import SecretMissing, SecretStore
 
 logger = logging.getLogger(__name__)
@@ -21,8 +22,9 @@ logger = logging.getLogger(__name__)
 DEFAULT_TIMEOUT_S = 30
 DEFAULT_MAX_BYTES = 20_000_000
 DEFAULT_MAX_PAGES = 50
-#: Room in the helper's answer for the text of every page, around the base64 copy.
-TEXT_ALLOWANCE_BYTES = 1024 * 1024
+#: Room in the helper's answer around the base64 copy: the longest text, where a character outside the BMP
+#: escapes to 12 bytes of JSON, plus the keys and the line breaks between pages.
+TEXT_ALLOWANCE_BYTES = 12 * MAX_TEXT_CHARS + 4096
 #: The helper's answer carries base64, which is 4 characters for every 3 bytes.
 BASE64_RATIO = (4, 3)
 SECRET_ADAPTER = "bank"  # noqa: S105  # nosec B105  # an adapter name, not a secret

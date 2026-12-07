@@ -13,6 +13,7 @@ from typing import Any
 import pytest
 
 from invoicebot.kernel.pdf_unlock import PdfLocked, PdfUnreadable
+from invoicebot.pdfunlock import MAX_TEXT_CHARS
 from invoicebot.pdfunlock import unlock as unlock_module
 from invoicebot.pdfunlock.unlock import HelperUnlocker, build_unlocker
 from invoicebot.secrets import SecretStore
@@ -28,6 +29,7 @@ class FakeHelper:
         self.answer = answer
         self.argv: Sequence[str] = ()
         self.stdin = b""
+        self.max_output_bytes = 0
 
     async def __call__(
         self,
@@ -37,7 +39,7 @@ class FakeHelper:
         timeout_s: float,
         max_output_bytes: int,
     ) -> bytes:
-        self.argv, self.stdin = argv, stdin
+        self.argv, self.stdin, self.max_output_bytes = argv, stdin, max_output_bytes
         return json.dumps(self.answer).encode("ascii")
 
 
@@ -96,6 +98,18 @@ async def test_unexpected_answer_raises_runtime_error(
 
 def _build(store: SecretStore, section: Mapping[str, Any]) -> HelperUnlocker:
     return build_unlocker(store, section, helper_prefix=(), slot=asyncio.Semaphore(1))
+
+
+async def test_output_cap_holds_the_largest_answer(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-9.1: the largest copy plus the longest text, every character escaped, is not cut off."""
+    fake = _use(monkeypatch, {"state": "plain", "text": ""})
+    await HelperUnlocker(passwords=(), max_bytes=1000).unlock(PDF)
+    longest = {
+        "state": "unlocked",
+        "text": "\U0001f600" * MAX_TEXT_CHARS,  # outside the BMP: 12 bytes once escaped
+        "pdf": base64.b64encode(bytes(1000)).decode("ascii"),
+    }
+    assert len(json.dumps(longest) + "\n") <= fake.max_output_bytes
 
 
 async def test_helper_prefix_comes_first_in_argv(monkeypatch: pytest.MonkeyPatch) -> None:
