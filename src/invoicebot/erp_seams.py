@@ -10,6 +10,7 @@ import logging
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from pathlib import Path
+from typing import Any
 
 import httpx
 import yaml
@@ -21,9 +22,11 @@ from invoicebot.erp_google.mail import GmailSearch
 from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.filetext import HelperReader
-from invoicebot.kernel.config import load_erp_config
+from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.files import Media, MediaSlot
+from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.queue.worker import HEAVY
 from invoicebot.sinks.base import TokenSource
@@ -115,3 +118,40 @@ def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
         mail=GmailSearch(gmail, cfg.limits.media.max_bytes.pdf),
         reader=HelperReader(cfg.extraction, cfg.limits.media, inputs.helper_prefix, HEAVY),
     )
+
+
+def drive_account(erp: ErpConfig) -> str | None:
+    """Return the ERP's Drive account for an enabled ``bank``: ``modules.expenses.account`` (E-D120)."""
+    account = erp.modules.get("expenses", {}).get("account")
+    return account if "bank" in erp.enabled and isinstance(account, str) and account else None
+
+
+def bank_drive_account(config_dir: Path) -> str | None:
+    """Return :func:`drive_account` of the file in ``config_dir``, None when it cannot be read."""
+    try:
+        return drive_account(load_erp_config(config_dir))
+    except (ValueError, yaml.YAMLError, OSError):
+        return None
+
+
+def with_bank(
+    deps: ModuleDeps, inputs: SeamInputs, unlocker: Callable[[Mapping[str, Any]], PdfUnlocker]
+) -> ModuleDeps:
+    """Return ``deps`` with Drive and the PDF unlocker when ``bank`` is on and can be built.
+
+    ``unlocker`` gets the validated ``modules.bank`` section and is not called otherwise, so no
+    password is read while ``bank`` is off.
+    """
+    try:
+        erp = load_erp_config(inputs.config_dir)
+        account = drive_account(erp)
+        if account is None:
+            return deps
+        BankSettings.from_erp(erp)
+    except (ValueError, yaml.YAMLError, OSError):
+        return deps
+    if inputs.cfg.google is None:
+        logger.error("bank needs the google config: its module cannot start")
+        return deps
+    folders = deps.folders or GoogleFolders(inputs.http, inputs.tokens(account), account=account)
+    return replace(deps, folders=folders, pdf_unlocker=unlocker(erp.modules["bank"]))

@@ -98,7 +98,7 @@ from invoicebot.config.models import (
     StoreDirectory,
     enabled_chat_channels,
 )
-from invoicebot.erp_seams import SeamInputs, with_expenses
+from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
@@ -113,11 +113,13 @@ from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
+from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.queue.jobs import enqueue
+from invoicebot.queue.worker import HEAVY
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -742,7 +744,10 @@ async def _menu_registry(
     config_dir = settings.config_path.parent
     deps = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
     async with httpx.AsyncClient() as http:
-        deps = with_expenses(deps, SeamInputs(cfg, config_dir, http, _NoSignIn, ()))
+        seams = SeamInputs(cfg, config_dir, http, _NoSignIn, ())
+        # No password is loaded: the Menús never open a PDF.
+        unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
+        deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 
@@ -972,11 +977,14 @@ class _SignIn:
 def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
     """Return what the enabled ERP modules need of each Google account (E-D049)."""
     erp = load_erp_config(config_dir)
-    if "expenses" not in erp.enabled:
-        return {}
-    expenses = ExpenseSettings.from_erp(erp)
-    needs: dict[str, list[str]] = {expenses.account: [DRIVE_SCOPE, SHEETS_SCOPE]}
-    needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
+    needs: dict[str, list[str]] = {}
+    if "expenses" in erp.enabled:
+        expenses = ExpenseSettings.from_erp(erp)
+        needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
+        needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
+    bank = drive_account(erp)
+    if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
+        needs[bank].append(DRIVE_SCOPE)
     return needs
 
 
