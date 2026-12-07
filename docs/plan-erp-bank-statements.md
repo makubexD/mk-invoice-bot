@@ -546,3 +546,13 @@ E4b part 2: Estados de cuenta in Admin and the statement intake", merge when `pr
 while the lane's worktree has the branch). In `docs/plan-erp.md` mark row E4b done (with the date and both pull
 requests); no other roadmap edit. Tell the coordinator the composition-root change of Step 18 is waiting. Stop after
 the merge.
+
+## Open from the bank-fixes review (before turning `bank` on)
+
+- Step 15 runs `statement.match` in `asyncio.to_thread`: it scans untrusted text.
+- Waiting for the unlocker's slot has no deadline; Step 15 proves its handler never holds `HEAVY`.
+- Every configured password is tried on every chat PDF, so a sender can test a guess: limit or alert on repeats.
+- With `HELPER_SANDBOX` off the prefix is empty. In the image `/tmp` and the home folder stay writable under it.
+- The copy without security can be larger than its input (and than the client's output cap), and for an
+  xref-stream PDF it keeps an inert `/Encrypt` entry in an old object.
+- The client does not check the types of the helper's answer.

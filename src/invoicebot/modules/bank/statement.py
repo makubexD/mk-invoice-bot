@@ -96,7 +96,7 @@ def _account_tokens(lines: Sequence[str]) -> list[str]:
 
 
 def _candidates(lines: Sequence[str], accounts: Sequence[BankAccount]) -> list[BankAccount]:
-    tokens = _account_tokens(lines)
+    tokens = _account_tokens(lines[:_HEAD_LINES])  # further down, "cuenta" lines are other people's
     return [a for a in accounts if a.active and any(token.endswith(a.last4) for token in tokens)]
 
 
@@ -159,9 +159,12 @@ def match(text: str, accounts: Sequence[BankAccount]) -> Result:
     currency = _read_currency(lines)
     if not candidates or currency is None:
         return NotStatement()
-    account = next((a for a in candidates if a.currency == currency), None)
-    if account is None:
+    same_currency = [a for a in candidates if a.currency == currency]
+    if not same_currency:
         return WrongCurrency(candidates[0], currency)
+    if len(same_currency) > 1:
+        return NotStatement()  # two accounts named in the header: filing under either could be wrong
+    account = same_currency[0]
     period = _range_period(lines) if account.format == "range" else _month_period(lines)
     if period is None:
         return NotStatement()

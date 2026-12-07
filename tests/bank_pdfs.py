@@ -70,12 +70,17 @@ def _escape(text: str) -> str:
     return text.replace("\\", "\\\\").replace("(", "\\(").replace(")", "\\)")
 
 
-def statement_pdf(lines: Sequence[str], *, password: str | None = None) -> bytes:
-    """A one-page PDF with one text line per entry; encrypted when ``password`` is given."""
+def statement_pdf(lines: Sequence[str], *, password: str | None = None, padding: int = 0) -> bytes:
+    """A one-page PDF with one text line per entry; encrypted when ``password`` is given.
+
+    ``padding`` adds that many bytes that show no text.
+    """
     ops = ["BT", "/F1 12 Tf", "14 TL", "50 780 Td"]
     ops += [f"({_escape(line)}) Tj T*" for line in lines]
     ops.append("ET")
     stream = "\n".join(ops).encode("latin-1")
+    if padding:  # a content-stream comment: size without text
+        stream += b"\n%" + os.urandom(padding).translate(None, b"\r\n")  # random: stays large when saved
     file_id = os.urandom(16)
     key = b""
     encrypt = ""

@@ -15,7 +15,6 @@ import pypdfium2 as pdfium
 import pytest
 
 from bank_pdfs import month_lines_of, range_lines, statement_pdf
-from invoicebot.kernel.pdf_unlock import PdfUnreadable
 from invoicebot.pdfunlock.unlock import DEFAULT_MAX_BYTES, DEFAULT_MAX_PAGES, HelperUnlocker
 
 PASSWORD = "right"  # noqa: S105 - synthetic test password
@@ -186,9 +185,37 @@ def test_pdf_near_max_bytes_still_opens() -> None:
     assert result["state"] == "plain"
 
 
+def test_encrypted_pdf_near_max_bytes_comes_back_as_a_copy() -> None:
+    """R-9.1: saving the copy without security of a PDF just under the size cap fits in the limits."""
+    pdf = statement_pdf(
+        month_lines_of("5678", "USD", "NOVIEMBRE", 2026), password="", padding=DEFAULT_MAX_BYTES - 100_000
+    )
+    result, _ = _run(pdf, [], max_bytes=DEFAULT_MAX_BYTES)
+    assert result["state"] == "plain"
+    assert len(base64.b64decode(result["pdf"])) > DEFAULT_MAX_BYTES * 9 // 10
+
+
+def test_pdf_with_too_much_text_is_unreadable() -> None:
+    """R-9.1: more text than a statement could hold is refused before the caller scans it."""
+    pdf = statement_pdf(["x" * 100] * 11_000)
+    assert _run(pdf, [])[0] == {"state": "unreadable"}
+
+
+def test_helper_process_is_not_dumpable() -> None:
+    """R-9.2: no crash handler, piped ones included, gets the memory that holds the passwords."""
+    code = (
+        "import ctypes; from invoicebot.pdfunlock.__main__ import _limit_resources as limit; limit();"
+        "print(ctypes.CDLL(None).prctl(3, 0, 0, 0, 0))"  # 3 is PR_GET_DUMPABLE
+    )
+    done = subprocess.run(  # noqa: S603 - fixed argv: this interpreter running our own code
+        [sys.executable, "-c", code], capture_output=True, check=True, timeout=60
+    )
+    assert done.stdout.strip() == b"0"
+
+
 async def test_flate_bomb_is_ended_by_the_limits_not_by_the_timeout() -> None:
     """R-9.2: a small PDF that expands enormously dies in the helper before the caller's timeout."""
     pdf = _flate_bomb()
     assert len(pdf) < 200_000
-    with pytest.raises((RuntimeError, PdfUnreadable)):
+    with pytest.raises(RuntimeError, match="exited with code"):
         await HelperUnlocker(passwords=()).unlock(pdf)

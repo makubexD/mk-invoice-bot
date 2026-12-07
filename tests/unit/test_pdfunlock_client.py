@@ -191,3 +191,11 @@ async def test_a_pdf_over_the_limit_is_unreadable_without_starting_the_helper(
     with pytest.raises(PdfUnreadable):
         await HelperUnlocker(passwords=(), max_bytes=3).unlock(PDF)
     assert not fake.argv
+
+
+def test_build_unlocker_passes_the_prefix_and_the_slot_on() -> None:
+    """D147: the unlocker it builds runs sandboxed and in the slot it was given."""
+    slot = asyncio.Semaphore(1)
+    unlocker = build_unlocker(SecretStore({}), {}, helper_prefix=("sandbox",), slot=slot)
+    assert unlocker.helper_prefix == ("sandbox",)
+    assert unlocker.slot is slot

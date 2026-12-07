@@ -143,3 +143,10 @@ def test_account_list_label_cuts_a_long_name() -> None:
     assert len(account.name) == 25
     assert account_list_label(account) == "Banco de Ahorro y Cr · soles"
     assert account_label(account) == "Banco de Ahorro y Credito · soles"
+
+
+def test_parse_legacy_superscript_digit_is_no_match() -> None:
+    """D4: ``²`` passes ``isdigit`` but is no month; the name is no match, not a crash."""
+    account = _account(legacy_pattern=r"EECC (?P<month>\w+)-(?P<year>\w+)\.pdf")
+    assert parse_file_name("EECC ²-2026.pdf", [account]) is None
+    assert parse_file_name("EECC 11-²⁶.pdf", [account]) is None

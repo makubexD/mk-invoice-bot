@@ -11,7 +11,8 @@ exactly one JSON line is printed:
 * ``{"state": "unlocked", "text": ..., "pdf": <base64>}``: a password opened it; ``pdf`` is a copy saved with
   ``FPDF_REMOVE_SECURITY``, which opens with no password.
 * ``{"state": "locked"}``: no password opened it.
-* ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, or input above the caps.
+* ``{"state": "unreadable"}``: not a PDF, no pages, more than ``max_pages`` pages, too much text, or input
+  above the caps.
 
 ``text`` is every page's text joined by newlines. Nothing else is printed: no password, no sign of which one
 worked, no input. The process caps its address space, CPU time, file writes and core dumps before it decodes
@@ -22,6 +23,7 @@ from __future__ import annotations
 
 import base64
 import binascii
+import ctypes
 import io
 import json
 import resource
@@ -42,6 +44,10 @@ MAX_CPU_SECONDS = 10
 MAX_FILE_BYTES = 0
 #: A core dump would put the passwords on disk (R-9.2).
 MAX_CORE_BYTES = 0
+#: ``prctl`` option; a core limit of 0 does not stop a piped handler such as apport, this does (R-9.2).
+PR_SET_DUMPABLE = 4
+#: Characters of text one PDF may give: the caller scans it outside these limits (R-9.1).
+MAX_TEXT_CHARS = 1_000_000
 #: Room on stdin for the JSON around the base64 PDF: the passwords and the keys.
 JSON_ALLOWANCE_BYTES = 64 * 1024
 #: Base64 turns every 3 bytes into 4 characters.
@@ -61,6 +67,8 @@ def _limit_resources() -> None:
     resource.setrlimit(resource.RLIMIT_CPU, (MAX_CPU_SECONDS, MAX_CPU_SECONDS))
     resource.setrlimit(resource.RLIMIT_FSIZE, (MAX_FILE_BYTES, MAX_FILE_BYTES))
     resource.setrlimit(resource.RLIMIT_CORE, (MAX_CORE_BYTES, MAX_CORE_BYTES))
+    if ctypes.CDLL(None, use_errno=True).prctl(PR_SET_DUMPABLE, 0, 0, 0, 0) != 0:
+        raise OSError(ctypes.get_errno(), "cannot mark the helper as not dumpable")
 
 
 def _parse_input(raw: bytes, max_bytes: int) -> tuple[bytes, list[str]] | None:
@@ -96,11 +104,18 @@ def _open(pdf: bytes, passwords: list[str]) -> tuple[PdfDocument, bool] | str:
 
 
 def _text_of(document: PdfDocument, max_pages: int) -> str | None:
-    """Every page's text joined by newlines; ``None`` for no pages or too many."""
+    """Every page's text joined by newlines; ``None`` for no pages, too many, or too much text."""
     try:
         if not 0 < len(document) <= max_pages:
             return None
-        return "\n".join(page.get_textpage().get_text_range() for page in document)
+        pages: list[str] = []
+        size = 0
+        for page in document:
+            pages.append(page.get_textpage().get_text_range())
+            size += len(pages[-1])
+            if size > MAX_TEXT_CHARS:
+                return None
+        return "\n".join(pages)
     except PdfiumError:
         return None
 

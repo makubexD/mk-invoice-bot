@@ -63,13 +63,13 @@ def statement_file_name(account: BankAccount, year: int, month: int) -> str:
 
 
 def _legacy_month(text: str) -> int | None:
-    if text.isdigit() and len(text) <= 2:
+    if text.isascii() and text.isdigit() and len(text) <= 2:
         return int(text)
     return month_of_name(text)
 
 
 def _legacy_year(text: str) -> int | None:
-    if not text.isdigit():
+    if not (text.isascii() and text.isdigit()):
         return None
     if len(text) == 4:
         return int(text)
