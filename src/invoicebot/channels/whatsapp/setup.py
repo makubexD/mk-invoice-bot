@@ -28,11 +28,19 @@ MESSAGES_FIELD = "messages"
 #: Meta checks a new URL at once, and a fresh quick tunnel takes seconds to resolve.
 REGISTER_ATTEMPTS = 6
 REGISTER_RETRY_SECONDS = 10.0
+#: Meta's code for a callback it could not verify: a new tunnel that does not answer yet.
+CALLBACK_UNVERIFIED_CODE = 2200
+#: Meta's temporary codes (unknown, unavailable, the three limits) and the one above.
+RETRYABLE_META_CODES = frozenset({1, 2, 4, 17, 341, CALLBACK_UNVERIFIED_CODE})
 #: Longest part of Meta's error text that is printed or logged.
 ERROR_TEXT_MAX_CHARS = 300
 _CALLBACK_URL_RE = re.compile(r"https://[A-Za-z0-9](?:[A-Za-z0-9.-]*[A-Za-z0-9])?/webhook/whatsapp")
 
 Sleep = Callable[[float], Awaitable[None]]
+
+
+class _Unreachable(WhatsAppError):
+    """A Graph request that got no answer."""
 
 
 def is_callback_url(url: str) -> bool:
@@ -59,11 +67,13 @@ class CallbackApi:
     async def register(self, url: str, verify_token: str, *, sleep: Sleep = asyncio.sleep) -> None:
         """Point the app's callback at ``url``, keeping the subscribed fields.
 
-        The POST is repeated while it fails, up to ``REGISTER_ATTEMPTS`` times.
+        A POST that a later try can fix (no answer, a limit, a server error, a callback
+        Meta could not verify) is repeated, up to ``REGISTER_ATTEMPTS`` times.
 
         Raises:
             ValueError: ``url`` is not a callback URL; Meta would send it every message.
-            WhatsAppError: The app could not be read, or every attempt failed.
+            WhatsAppError: The app could not be read, Meta refused the POST for good,
+                or every attempt failed.
         """
         if not is_callback_url(url):
             raise ValueError("not a WhatsApp callback URL")
@@ -79,8 +89,8 @@ class CallbackApi:
             try:
                 await self._subscribe(app_id, form)
                 return
-            except WhatsAppError:
-                if attempt == REGISTER_ATTEMPTS:
+            except WhatsAppError as error:
+                if attempt == REGISTER_ATTEMPTS or not _retryable(error):
                     raise
             await sleep(REGISTER_RETRY_SECONDS)
 
@@ -134,8 +144,10 @@ class CallbackApi:
                 timeout=REQUEST_TIMEOUT_SECONDS,
             )
         except httpx.HTTPError as error:
-            # The httpx text can hold the URL, and the URL can hold the token.
-            raise _unexpected(f"request failed ({type(error).__name__})") from None
+            # Only the type: the httpx text can hold the request URL.
+            raise _Unreachable(
+                status=NOT_SENT_STATUS, message=f"request failed ({type(error).__name__})"
+            ) from None
         if not response.is_success:
             code, message = meta_error(response)
             secrets = [self._token, self._app_secret, (form or {}).get("verify_token", "")]
@@ -144,6 +156,16 @@ class CallbackApi:
         if not isinstance(body, dict):
             raise _unexpected("the answer is not a JSON object")
         return body
+
+
+def _retryable(error: WhatsAppError) -> bool:
+    """Return whether the same POST can succeed later; a bad token or request cannot."""
+    return (
+        isinstance(error, _Unreachable)
+        or error.status == httpx.codes.TOO_MANY_REQUESTS
+        or error.status >= httpx.codes.INTERNAL_SERVER_ERROR
+        or error.code in RETRYABLE_META_CODES
+    )
 
 
 def _field_names(fields: object) -> set[str]:

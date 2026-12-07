@@ -23,10 +23,16 @@ class Graph:
     """A fake Graph API: the token's app and its subscriptions (D237)."""
 
     def __init__(
-        self, *, subscriptions: object = None, post_failures: int = 0, app_id: object = APP_ID
+        self,
+        *,
+        subscriptions: object = None,
+        post_failures: int = 0,
+        failure: tuple[int, int] = (400, VERIFY_FAILED),
+        app_id: object = APP_ID,
     ) -> None:
         self.subscriptions = [] if subscriptions is None else subscriptions
         self.post_failures = post_failures
+        self.failure = failure
         self.app_id = app_id
         self.requests: list[httpx.Request] = []
 
@@ -40,7 +46,8 @@ class Graph:
         if self.post_failures:
             self.post_failures -= 1
             echo = f"verification failed {TOKEN} {APP_SECRET} {VERIFY_TOKEN}"
-            return httpx.Response(400, json={"error": {"code": VERIFY_FAILED, "message": echo}})
+            status, code = self.failure
+            return httpx.Response(status, json={"error": {"code": code, "message": echo}})
         return httpx.Response(200, json={"success": True})
 
     def posts(self) -> list[dict[str, list[str]]]:
@@ -119,6 +126,67 @@ async def test_register_gives_up_without_naming_a_secret() -> None:
     assert raised.value.code == VERIFY_FAILED
     for secret in (TOKEN, APP_SECRET, VERIFY_TOKEN):
         assert secret not in str(raised.value)
+
+
+@pytest.mark.parametrize(("status", "code"), [(400, 100), (401, 190), (403, 10), (403, 200)])
+async def test_register_does_not_repeat_a_permanent_error(status: int, code: int) -> None:
+    """D237: a bad request, token or permission fails at once."""
+    graph, sleeps = Graph(post_failures=1, failure=(status, code)), Sleeps()
+
+    with pytest.raises(WhatsAppError) as raised:
+        await _api(graph).register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert (raised.value.status, raised.value.code) == (status, code)
+    assert len(graph.posts()) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(("status", "code"), [(500, 100), (429, 100), (400, 2), (400, 4)])
+async def test_register_repeats_a_temporary_error(status: int, code: int) -> None:
+    """D237: a server error or a limit is tried again."""
+    graph, sleeps = Graph(post_failures=1, failure=(status, code)), Sleeps()
+
+    await _api(graph).register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert len(graph.posts()) == 2
+    assert sleeps == [setup.REGISTER_RETRY_SECONDS]
+
+
+async def test_register_repeats_a_network_failure() -> None:
+    """D237: a POST that got no answer is tried again."""
+    graph, sleeps = Graph(), Sleeps()
+    failures = [httpx.ConnectError("down")]
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and failures:
+            raise failures.pop()
+        return graph(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(flaky))
+    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
+
+    await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert sleeps == [setup.REGISTER_RETRY_SECONDS]
+
+
+async def test_register_does_not_repeat_an_unconfirmed_answer() -> None:
+    """D237: an answer without success is not a temporary error."""
+    graph, sleeps = Graph(), Sleeps()
+
+    def unconfirmed(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            graph.requests.append(request)
+            return httpx.Response(200, json={})
+        return graph(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(unconfirmed))
+    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
+
+    with pytest.raises(WhatsAppError):
+        await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+    assert len(graph.posts()) == 1
+    assert sleeps == []
 
 
 @pytest.mark.parametrize("app_id", [None, "", "me/accounts", 12])
