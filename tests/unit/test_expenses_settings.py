@@ -16,11 +16,11 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for
 
 SECTION: dict[str, Any] = {
-    "facturas_folder_id": "f",
-    "book": {"spreadsheet_id": "s", "tab": "2026"},
+    "facturas_folder_id": "facturas-folder",
+    "book": {"spreadsheet_id": "book-sheet-id", "tab": "2026"},
     "account": "g",
     "mailbox_account": "m",
-    "accountants_copy": {"spreadsheet_id": "c", "tab": "2026"},
+    "accountants_copy": {"spreadsheet_id": "copy-sheet-id", "tab": "2026"},
 }
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,7 +44,7 @@ def test_a_minimal_section_parses_with_the_first_row_at_seven() -> None:
     """R-G27: the ids and accounts are required; the rows, times and days have defaults."""
     settings = ExpenseSettings.from_erp(_erp({"expenses": SECTION}))
 
-    assert settings.facturas_folder_id == "f"
+    assert settings.facturas_folder_id == "facturas-folder"
     assert settings.book.first_row == 7
     assert settings.accounts == ()
     assert settings.daily_at == time(8, 0)
@@ -135,9 +135,10 @@ def _check_script() -> ModuleType:
     return module
 
 
-def test_a_copy_that_is_the_book_is_refused() -> None:
+@pytest.mark.parametrize("tab", ["2026", "2025"])
+def test_a_copy_that_is_the_book_is_refused(tab: str) -> None:
     """R-G27: the accountants' copy may not write over the book."""
-    section = {**SECTION, "accountants_copy": SECTION["book"]}
+    section = {**SECTION, "accountants_copy": {**SECTION["book"], "tab": tab}}
 
     with pytest.raises(ValueError, match="must not be the book's own"):
         ExpenseSettings.from_erp(_erp({"expenses": section}))
@@ -160,3 +161,78 @@ def test_the_examples_commented_block_is_valid() -> None:
     section = yaml.safe_load("\n".join(line.replace("# ", "", 1) for line in block))
 
     ExpenseSettings.from_erp(_erp(section))
+
+
+_PAYING = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BCA"}]}
+_RETIRED = {"accounts": [{**_PAYING["accounts"][0], "active": False}]}
+
+
+def _run_check(
+    tmp_path: Path, modules: dict[str, Any], config: dict[str, Any] | None, *, enabled: str = "expenses"
+) -> int:
+    path = tmp_path / "erp.yaml"
+    path.write_text(yaml.safe_dump({"enabled": [enabled], "modules": modules}), encoding="utf-8")
+    if config is not None:
+        (tmp_path / "config.yaml").write_text(yaml.safe_dump(config), encoding="utf-8")
+    return int(_check_script().main([str(path)]))
+
+
+def _google(*names: str) -> dict[str, Any]:
+    return {"google": {"accounts": dict.fromkeys(names, "someone@example.com")}}
+
+
+_KNOWN = _google(SECTION["account"], SECTION["mailbox_account"])
+
+
+@pytest.mark.parametrize(
+    ("modules", "config"),
+    [
+        ({"bank": _PAYING}, None),
+        ({"expenses": SECTION}, None),
+        ({"expenses": SECTION, "bank": _RETIRED}, None),
+        ({"expenses": SECTION, "bank": _PAYING}, _google(SECTION["mailbox_account"])),
+        ({"expenses": SECTION, "bank": _PAYING}, _google(SECTION["account"])),
+        ({"expenses": SECTION, "bank": _PAYING}, {"owner": {}}),
+    ],
+    ids=["no-section", "no-accounts", "only-retired", "no-account", "no-mailbox", "no-google"],
+)
+def test_the_check_script_refuses_an_enabled_expenses_that_cannot_work(
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    modules: dict[str, Any],
+    config: dict[str, Any] | None,
+) -> None:
+    """R-G27: what would only fail after the restart is refused before it."""
+    assert _run_check(tmp_path, modules, config) == 1
+    assert capsys.readouterr().out.startswith("modules.expenses:")
+
+
+@pytest.mark.parametrize(
+    ("modules", "config", "enabled"),
+    [
+        ({"expenses": SECTION, "bank": _PAYING}, _KNOWN, "expenses"),
+        ({"expenses": SECTION, "bank": _PAYING}, None, "expenses"),
+        ({"expenses": SECTION}, _google(), "admin"),
+    ],
+    ids=["complete", "no-config-beside-it", "not-enabled"],
+)
+def test_the_check_script_accepts_a_setup_that_can_work(
+    tmp_path: Path, modules: dict[str, Any], config: dict[str, Any] | None, enabled: str
+) -> None:
+    """R-G27: a complete setup passes, and a module that is off needs no accounts."""
+    assert _run_check(tmp_path, modules, config, enabled=enabled) == 0
+
+
+@pytest.mark.parametrize(
+    "section",
+    [
+        {**SECTION, "facturas_folder_id": "https://drive.google.com/drive/folders/abc"},
+        {**SECTION, "book": {**SECTION["book"], "spreadsheet_id": "abc/edit#gid=0"}},
+        {**SECTION, "accountants_copy": {**SECTION["accountants_copy"], "spreadsheet_id": "<id>"}},
+    ],
+    ids=["folder-link", "book-link", "copy-placeholder"],
+)
+def test_a_pasted_link_is_not_an_id(section: dict[str, Any]) -> None:
+    """R-G27: the check refuses what Drive and Sheets would only refuse after the restart."""
+    with pytest.raises(ValueError, match="should match pattern"):
+        ExpenseSettings.from_erp(_erp({"expenses": section}))

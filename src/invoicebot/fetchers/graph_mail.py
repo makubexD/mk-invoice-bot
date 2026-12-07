@@ -48,6 +48,9 @@ class MailMessage:
 
     id: str
     received_at: datetime
+    #: The From header and the subject as the sender wrote them; empty when the mailbox does not give them.
+    sender: str = ""
+    subject: str = ""
 
 
 @dataclass(frozen=True)

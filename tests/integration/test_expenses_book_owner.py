@@ -24,7 +24,7 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 12, 2, 9, 0, tzinfo=UTC)
 ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
-BOOK = BookSettings(spreadsheet_id="s", tab="2026", first_row=7)
+BOOK = BookSettings(spreadsheet_id="book-sheet-id", tab="2026", first_row=7)
 FIRST_FREE_ROW = 10
 
 
@@ -36,11 +36,11 @@ async def _clean(db_pool: Pool) -> None:
 
 
 def _grid(sheet: FakeSheet) -> dict[int, list[Any]]:
-    return sheet.grid[("s", "2026")]
+    return sheet.grid[("book-sheet-id", "2026")]
 
 
 def _owner(sheet: FakeSheet, row: int, concept: str, day: str = "01/12/2026", amount: str = "10.00") -> None:
-    sheet.seed("s", "2026", row, ["BCP S/", day, concept, Decimal(amount), None, None, None])
+    sheet.seed("book-sheet-id", "2026", row, ["BCP S/", day, concept, Decimal(amount), None, None, None])
 
 
 def _remove(sheet: FakeSheet, row: int) -> None:
@@ -155,7 +155,7 @@ async def test_sync_gives_an_equal_owner_row_to_the_owner(db_pool: Pool) -> None
     sheet = FakeSheet()
     await _open_expense(db_pool, sheet, append=True)
     bot = (await _rows(db_pool))[0]
-    sheet.seed("s", "2026", 8, book.row_values(bot))
+    sheet.seed("book-sheet-id", "2026", 8, book.row_values(bot))
     assert (await _sync(db_pool, sheet)).added == 1
     bot_after, owner = await _rows(db_pool)
     assert (bot_after.sheet_row, owner.origin, owner.occurrence, owner.sheet_row) == (7, "owner", 1, 8)
@@ -202,7 +202,7 @@ async def test_sync_leaves_equal_rows_alone_when_the_bot_row_cannot_be_told_apar
     sheet = FakeSheet()
     await _open_expense(db_pool, sheet)
     bot = (await _rows(db_pool))[0]
-    sheet.seed("s", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
+    sheet.seed("book-sheet-id", "2026", 7, book.row_values(replace(bot, sheet_row=7)))
     _owner(sheet, 8, "ITF")
     await _sync(db_pool, sheet)
     await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
@@ -216,7 +216,7 @@ async def test_a_held_book_row_does_not_stop_the_owner_sync(db_pool: Pool) -> No
     """R-G15, R-G17: a row written then changed is held; owner rows are still recorded."""
     sheet = FakeSheet()
     await _open_expense(db_pool, sheet)
-    sheet.after_write = lambda: sheet.seed("s", "2026", 7, ["owner", "01/12/2026", "typed over"])
+    sheet.after_write = lambda: sheet.seed("book-sheet-id", "2026", 7, ["owner", "01/12/2026", "typed over"])
     assert (await book.append_pending(db_pool.connection, sheet, BOOK, NOW)).stopped
     sheet.after_write = None
     _owner(sheet, 9, "ITF")

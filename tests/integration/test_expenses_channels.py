@@ -435,7 +435,7 @@ async def test_a_row_question_outside_the_window_fails_and_changes_nothing(
     await run.press(f"gas_card_{expense.id}")
     await run.press(f"gas_pay_{expense.id}")
     await run.file("proof.jpg", "image/jpeg", PROOF)  # puts both payments' rows on the sheet
-    grid = run.sheet.grid[("s", "2026")]
+    grid = run.sheet.grid[("book-sheet-id", "2026")]
     values, after_last = grid.pop(min(grid)), max(grid) + 1
     for number in (after_last, after_last + 1):  # moved, and now there twice
         grid[number] = list(values)

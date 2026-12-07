@@ -33,7 +33,7 @@ EXPENSES = Catalog(
             "Llegó la factura {doc} de {vendor} por {total}. La guardé en {number} y la fila del libro "
             "de bancos ahora dice:\n{concept}"
         ),
-        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?",
+        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?{mail}",
         "GA-021": (
             "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
             "No escribí nada. Si la borraste a mano, no hace falta hacer más."
@@ -103,6 +103,10 @@ EXPENSES = Catalog(
         "GA-529": "factura",
         "GA-530": "guía",
         "GA-531": "cotización",
+        "GA-532": "Del correo (revise quién lo envió):",
+        "GA-533": "{doc}: {sender} «{subject}»",
+        "GA-534": "remitente desconocido",
+        "GA-535": "sin asunto",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -139,6 +143,10 @@ EXPENSES = Catalog(
         "GA-529": VALUE_WORD,
         "GA-530": VALUE_WORD,
         "GA-531": VALUE_WORD,
+        "GA-532": VALUE_WORD,
+        "GA-533": VALUE_WORD,
+        "GA-534": VALUE_WORD,
+        "GA-535": VALUE_WORD,
     },
     samples={
         "account": ("la cuenta del pago", "Cuenta soles"),
@@ -167,6 +175,12 @@ EXPENSES = Catalog(
         "ok": ("los gastos que cuadran", "8 gastos con su fila"),
         "other_lines": ("otras observaciones", "\n✗ Pendiente con PDF: 14_Grifo"),
         "paid": ("lo que se pagó", "S/ 250.00"),
+        "sender": ("la dirección que envió el correo", "someone@example.com"),
+        "subject": ("el asunto del correo", "Su factura"),
+        "mail": (
+            "quién envió por correo cada factura, y su asunto",
+            "\n\nDel correo (revise quién lo envió):\nF001-5: someone@example.com «Su factura»",
+        ),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
         "payee": ("a quién se pagó", "Taller Ejemplo"),
         "payments": ("los pagos registrados", "S/ 250.00 el 05/12 (pagado)"),
@@ -204,6 +218,10 @@ TITLES = {
 
 #: The ids of the parts the texts above are filled with (R-K10).
 PIECES = {
+    "mail_heading": "GA-532",
+    "mail_line": "GA-533",
+    "unknown_sender": "GA-534",
+    "no_subject": "GA-535",
     **TITLES,
     "missing_line": "GA-502",
     "and_more": "GA-503",

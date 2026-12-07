@@ -6,7 +6,7 @@ import logging
 from collections.abc import Mapping, Sequence
 
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import after, book_owner, invoices, queries, rights, screens
 from invoicebot.modules.expenses.format import cut, document_word
 from invoicebot.modules.expenses.records import ExpensesEnv
@@ -17,16 +17,27 @@ logger = logging.getLogger(__name__)
 _MAX_LINES = 10
 
 
-async def run(env: ExpensesEnv, task: TaskContext) -> None:
-    """Read the owner's rows, file what arrived, then remind; no unreachable service stops the reminder."""
+async def run(env: ExpensesEnv, task: TaskContext) -> bool:
+    """Read the owner's rows, file what arrived, then remind; no unreachable service stops the reminder.
+
+    Returns whether the database now holds the book's rows: False when the book could not be read or the
+    read waited for an unfinished append.
+    """
+    read = False
     async with env.lock:
         try:
-            await book_owner.sync_owner_rows(task.transaction, env.sheets, env.settings.book, task.now())
-        except StorageUnavailable:
+            synced = await book_owner.sync_owner_rows(
+                task.transaction, env.sheets, env.settings.book, task.now()
+            )
+            read = not synced.skipped
+            if synced.skipped:
+                logger.warning("expenses daily: an append is unfinished; the month check waits")
+        except (StorageRefused, StorageUnavailable):
             logger.warning("expenses daily: the book could not be read")
         await after.report_gone(task)
     await invoices.run(env, task)
     await _remind(task)
+    return read
 
 
 async def _remind(task: TaskContext) -> None:

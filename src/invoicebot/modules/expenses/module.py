@@ -49,8 +49,9 @@ async def _sync(seams: screens.Seams, task: TaskContext) -> None:
 
 async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> None:
     env = seams.env(task.timezone)
-    await daily.run(env, task)
-    await month_message.run(env, erp, task)
+    # Against an unread book every folder looks unpaid, and a saved check never runs again.
+    if await daily.run(env, task):
+        await month_message.run(env, erp, task)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
@@ -77,6 +78,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         deps.reader,
         deps.sunat,
         deps.slots,
+        asyncio.Lock(),
         asyncio.Lock(),
         deps.mail,
     )

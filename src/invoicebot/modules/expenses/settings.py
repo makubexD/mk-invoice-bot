@@ -8,7 +8,7 @@ from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId
 
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
@@ -19,7 +19,7 @@ class BookSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    spreadsheet_id: str
+    spreadsheet_id: GoogleId
     tab: str
     first_row: int = Field(FIRST_BOOK_ROW, ge=FIRST_BOOK_ROW)
 
@@ -29,7 +29,7 @@ class CopySettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    spreadsheet_id: str
+    spreadsheet_id: GoogleId
     tab: str
 
 
@@ -56,7 +56,7 @@ class ExpenseSettings(BaseModel):
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    facturas_folder_id: str
+    facturas_folder_id: FolderId
     book: BookSettings
     account: str
     mailbox_account: str
@@ -68,10 +68,9 @@ class ExpenseSettings(BaseModel):
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:
-        # Sheets matches a tab's name whatever its case.
-        copy = (self.accountants_copy.spreadsheet_id, self.accountants_copy.tab.casefold())
-        if copy == (self.book.spreadsheet_id, self.book.tab.casefold()):
-            raise ValueError("accountants_copy must not be the book's own spreadsheet and tab")
+        # The copy replaces a whole tab, and the book's file also holds years the bot never wrote.
+        if self.accountants_copy.spreadsheet_id == self.book.spreadsheet_id:
+            raise ValueError("accountants_copy must not be the book's own spreadsheet")
         return self
 
     @model_validator(mode="after")

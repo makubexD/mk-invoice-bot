@@ -53,7 +53,9 @@ async def test_a_row_equal_to_an_old_one_is_recorded(db_pool: Pool) -> None:
     """E-D092, R-G17: the new tab's row gets its own occurrence."""
     sheet = FakeSheet()
     await _held(db_pool, sheet)
-    sheet.seed("s", "2027", 7, ["BCP S/", "01/12/2026", "ITF", Decimal("10.00"), None, None, None])
+    sheet.seed(
+        "book-sheet-id", "2027", 7, ["BCP S/", "01/12/2026", "ITF", Decimal("10.00"), None, None, None]
+    )
 
     result = await book_owner.sync_owner_rows(db_pool.connection, sheet, NEXT, NOW)
 
@@ -74,14 +76,14 @@ async def test_a_late_invoice_rewrites_the_old_tab(db_pool: Pool) -> None:
     result = await book.rewrite_expense(db_pool.connection, sheet, NEXT, expense_id, NOW)
 
     assert (len(result.rewritten), result.gone) == (1, [])
-    assert [write[:2] for write in sheet.writes[written:]] == [("s", "2026")]
+    assert [write[:2] for write in sheet.writes[written:]] == [("book-sheet-id", "2026")]
 
 
 async def test_a_row_deleted_from_the_configured_tab_is_still_retired(db_pool: Pool) -> None:
     """R-G17: keeping the tab does not hide a real deletion."""
     sheet = FakeSheet()
     await _held(db_pool, sheet)
-    del sheet.grid[("s", "2026")][7]
+    del sheet.grid[("book-sheet-id", "2026")][7]
 
     first = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
     second = await book_owner.sync_owner_rows(db_pool.connection, sheet, BOOK, NOW)
@@ -113,7 +115,7 @@ async def test_a_new_payment_goes_to_the_new_tab(db_pool: Pool) -> None:
 
     await book.append_pending(db_pool.connection, sheet, NEXT, NOW)
 
-    assert [write[:2] for write in sheet.writes] == [("s", "2027")]
+    assert [write[:2] for write in sheet.writes] == [("book-sheet-id", "2027")]
     assert [r.tab for r in await _rows(db_pool)] == ["2027"]
 
 

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import AsyncIterator
 from dataclasses import dataclass, replace
 from decimal import Decimal
@@ -171,6 +172,21 @@ async def test_another_pdf_with_the_same_total_is_asked_again(db_pool: Pool, tmp
     assert (await asked.get()).invoice_state == "missing"
 
 
+@pytest.mark.parametrize("kind", ["telegram", "whatsapp"])
+async def test_the_offer_names_the_sender_of_each_mailed_invoice(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """E-D191: a full page of strangers' long mails still shows who sent each and fits WhatsApp."""
+    asked = await _asked(db_pool, tmp_path, kind)
+    for n in range(1, 7):
+        asked.mail.deliver(f"F001-0000000{n}", sender=f"{'x' * 60}@attacker.example")
+
+    [offer] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
+
+    assert offer.text.count("@attacker.example «Su factura»") == 3
+    assert len(offer.text) <= 1024
+
+
 async def test_a_person_without_the_right_is_refused(db_pool: Pool, tmp_path: Path) -> None:
     """R-G23: answered as the other screens answer, and nothing is filed."""
     asked = await _asked(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
@@ -228,3 +244,25 @@ async def test_none_of_these_is_recorded_and_not_asked_again(db_pool: Pool, tmp_
         )
         row = await cur.fetchone()
     assert row == (1,)
+
+
+async def test_presses_search_the_mailbox_one_at_a_time(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G20: each search holds its attachments, so a burst of presses must not stack them."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    asked.mail.deliver()
+    running, most = 0, 0
+
+    async def slow() -> None:
+        nonlocal running, most
+        running += 1
+        most = max(most, running)
+        await asyncio.sleep(0.05)
+        running -= 1
+
+    asked.mail.during = slow
+    await asyncio.gather(
+        asked.chat.press(f"gas_invmore_{asked.expense.id}_0"),
+        asked.chat.press(f"gas_invmore_{asked.expense.id}_0"),
+    )
+
+    assert most == 1

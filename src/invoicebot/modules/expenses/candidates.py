@@ -35,6 +35,9 @@ class Candidate:
     currency: str | None
     pdf: bytes | Path
     mailed: bool = False
+    #: Of a mailed one: what the person is shown of the mail that brought this file (E-D191).
+    sender: str = ""
+    subject: str = ""
 
 
 @dataclass(frozen=True)
@@ -72,7 +75,7 @@ async def mailed(messages: Sequence[MailMessage], reader: FileReader | None, ruc
     found: list[Mailed] = []
     for message in messages:
         found += [
-            Mailed(message.received, replace(c, mailed=True))
+            Mailed(message.received, replace(c, mailed=True, sender=message.sender, subject=message.subject))
             for c in await _of_message(message.files, reader, ruc)
         ]
     return found

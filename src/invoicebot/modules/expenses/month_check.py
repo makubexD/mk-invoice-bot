@@ -70,6 +70,8 @@ async def run(conn: Conn, erp: ErpConfig, folders_children: Children, year: int,
         StorageUnavailable: Drive could not be listed.
     """
     root = ExpenseSettings.from_erp(erp).facturas_folder_id
+    # With ``bank`` off its section holds only the accounts Gastos reads, and nobody can file a statement.
+    banked = "bank" in erp.enabled
     rows = await _rows(conn, year, month)
     months = sorted(book_owner.months_allowed(date(year, month, 1)))
     items: dict[Month, dict[Key, _Item]] = {}
@@ -88,7 +90,9 @@ async def run(conn: Conn, erp: ErpConfig, folders_children: Children, year: int,
         shared_numbers=_shared(counted.keys(), counted),
         pending_with_pdf=await _pending_with_pdf(folders_children, counted.values()),
         overpaid=await _overpaid(conn, live),
-        bank=await bank_api.month_lines(conn, erp, year, month, _totals(rows, (year, month))),
+        bank=await bank_api.month_lines(conn, erp, year, month, _totals(rows, (year, month)))
+        if banked
+        else (),
     )
 
 

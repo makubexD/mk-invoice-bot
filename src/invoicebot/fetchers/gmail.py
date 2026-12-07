@@ -16,6 +16,8 @@ import re
 import urllib.parse
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from email.errors import HeaderParseError
+from email.header import decode_header, make_header
 
 import httpx
 
@@ -132,6 +134,25 @@ def _received_at(body: dict[str, object]) -> datetime:
         return datetime.fromtimestamp(int(value) / 1000, tz=UTC)
     except (ValueError, OverflowError, OSError) as err:
         raise GoogleError() from err
+
+
+def _header(body: dict[str, object], name: str) -> str:
+    """Return the first header called ``name`` (lower case), or nothing: a mail may carry none."""
+    payload = body.get("payload")
+    headers = payload.get("headers") if isinstance(payload, dict) else None
+    for header in headers if isinstance(headers, list) else []:
+        if isinstance(header, dict) and str(header.get("name")).lower() == name:
+            value = header.get("value")
+            return value if isinstance(value, str) else ""
+    return ""
+
+
+def _decoded(value: str) -> str:
+    """Return ``value`` with its RFC 2047 words decoded, or as it came when they cannot be."""
+    try:
+        return str(make_header(decode_header(value)))
+    except (HeaderParseError, LookupError, ValueError):
+        return value
 
 
 def _attachment(part: dict[str, object]) -> MailAttachment | None:
@@ -364,4 +385,10 @@ class GmailMailbox:
             timeout=self._timeout_s,
         )
         raise_google_error(response, self._account)
-        return MailMessage(id=message_id, received_at=_received_at(_json_dict(response)))
+        body = _json_dict(response)
+        return MailMessage(
+            id=message_id,
+            received_at=_received_at(body),
+            sender=_header(body, "from"),
+            subject=_decoded(_header(body, "subject")),
+        )
