@@ -42,14 +42,15 @@ def mime_of(ext: str) -> str:
         raise ValueError(f"extension {ext!r} is not one of {sorted(EXTENSIONS)}") from None
 
 
-def _month_path(year: int, month: int) -> tuple[str, str, str]:
+def month_path(year: int, month: int) -> tuple[str, str, str]:
+    """Return the folder names from Facturas down to the month's purchases (R-G9)."""
     return (str(year), f"{month:02d}", MONTH_FOLDER)
 
 
 async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> set[int]:
     """Return the payee numbers already used by the folders of a month; nothing is created (R-G8)."""
     parent_id = root_id
-    for name in _month_path(year, month):
+    for name in month_path(year, month):
         found = await folders.child(parent_id, name)
         if found is None:
             return set()
@@ -64,7 +65,7 @@ async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> se
 async def ensure_expense_folder(folders: Folders, root_id: str, expense: Expense) -> str:
     """Return the id of the expense's folder, creating each missing level (R-G9)."""
     parent_id = root_id
-    for name in (*_month_path(expense.year, expense.month), expense.folder_name):
+    for name in (*month_path(expense.year, expense.month), expense.folder_name):
         parent_id = await folders.ensure_folder(parent_id, name)
     return parent_id
 

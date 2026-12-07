@@ -143,12 +143,13 @@ def _row_digest(row: BookRow) -> str:
     return row.idem_key.removeprefix(_IDEM_PREFIX).rpartition("#")[0]
 
 
-def _fold(text: str) -> str:
+def fold_name(text: str) -> str:
     decomposed = unicodedata.normalize("NFKD", text)
     return "".join(c for c in decomposed if not unicodedata.combining(c)).casefold()
 
 
-def _months_allowed(row_date: date) -> set[tuple[int, int]]:
+def months_allowed(row_date: date) -> set[tuple[int, int]]:
+    """Return the months whose folders a row of that date may name: its own and the two before."""
     allowed = set()
     for back in range(_MONTHS_BACK + 1):
         index = row_date.year * _MONTHS_IN_YEAR + row_date.month - 1 - back
@@ -168,8 +169,8 @@ async def _linked_expense(
         expense = await expenses.get(conn, expense_id)
         if (
             expense is not None
-            and _fold(names.short_name_of(expense.folder_name)) == _fold(parsed.name)
-            and (expense.year, expense.month) in _months_allowed(row_date)
+            and fold_name(names.short_name_of(expense.folder_name)) == fold_name(parsed.name)
+            and (expense.year, expense.month) in months_allowed(row_date)
         ):
             return expense, parsed
     return None, parsed
