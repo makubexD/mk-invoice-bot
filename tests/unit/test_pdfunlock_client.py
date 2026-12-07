@@ -53,6 +53,14 @@ async def test_plain_answer_returns_the_input_bytes(monkeypatch: pytest.MonkeyPa
     assert (result.text, result.data, result.was_locked) == ("hola", PDF, False)
 
 
+async def test_plain_answer_with_a_copy_returns_the_decoded_copy(monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-G33: ``plain`` with ``pdf`` returns the copy, not the encrypted input; no password was needed."""
+    copy = b"%PDF-copy"
+    _use(monkeypatch, {"state": "plain", "text": "hola", "pdf": base64.b64encode(copy).decode("ascii")})
+    result = await HelperUnlocker(passwords=()).unlock(PDF)
+    assert (result.data, result.was_locked) == (copy, False)
+
+
 async def test_unlocked_answer_returns_the_decoded_copy(monkeypatch: pytest.MonkeyPatch) -> None:
     """E-D037: ``unlocked`` returns the decoded copy and was_locked is True."""
     copy = b"%PDF-copy"

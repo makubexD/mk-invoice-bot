@@ -64,7 +64,8 @@ def _read_answer(stdout: bytes, original: bytes) -> UnlockedPdf:
         answer: Any = json.loads(stdout)
         state = answer["state"]
         if state == "plain":
-            return UnlockedPdf(text=answer["text"], data=original, was_locked=False)
+            data = base64.b64decode(answer["pdf"]) if "pdf" in answer else original
+            return UnlockedPdf(text=answer["text"], data=data, was_locked=False)
         if state == "unlocked":
             return UnlockedPdf(text=answer["text"], data=base64.b64decode(answer["pdf"]), was_locked=True)
     except (ValueError, KeyError, TypeError) as err:

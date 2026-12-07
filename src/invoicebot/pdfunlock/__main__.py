@@ -5,8 +5,9 @@ object arrives on stdin, ``{"pdf": <base64>, "passwords": [<str>, ...]}``: a pas
 and the helper never opens a path. The PDF is opened with no password, then with each password in order, and
 exactly one JSON line is printed:
 
-* ``{"state": "plain", "text": ...}``: it opened with no password; no bytes come back, the caller keeps the
-  original.
+* ``{"state": "plain", "text": ...}``: it opened with no password. For a PDF that was never encrypted no bytes
+  come back and the caller keeps the original; for one that is encrypted all the same (an empty user password)
+  ``pdf`` is a copy saved without security, so an encrypted file is never kept as it came (R-G33).
 * ``{"state": "unlocked", "text": ..., "pdf": <base64>}``: a password opened it; ``pdf`` is a copy saved with
   ``FPDF_REMOVE_SECURITY``, which opens with no password.
 * ``{"state": "locked"}``: no password opened it.
@@ -43,6 +44,8 @@ MAX_FILE_BYTES = 0
 JSON_ALLOWANCE_BYTES = 64 * 1024
 #: Base64 turns every 3 bytes into 4 characters.
 BASE64_RATIO = (4, 3)
+#: What ``FPDF_GetSecurityHandlerRevision`` returns for a PDF that is not encrypted.
+NO_SECURITY_HANDLER = -1
 
 PLAIN = "plain"
 UNLOCKED = "unlocked"
@@ -114,10 +117,10 @@ def _unlock(pdf: bytes, passwords: list[str], max_pages: int) -> dict[str, str]:
         text = _text_of(document, max_pages)
         if text is None:
             return {"state": UNREADABLE}
-        if not needed_password:
-            return {"state": PLAIN, "text": text}
-        copy = base64.b64encode(_saved_without_security(document)).decode("ascii")
-        return {"state": UNLOCKED, "text": text, "pdf": copy}
+        answer = {"state": UNLOCKED if needed_password else PLAIN, "text": text}
+        if pdfium_raw.FPDF_GetSecurityHandlerRevision(document.raw) != NO_SECURITY_HANDLER:
+            answer["pdf"] = base64.b64encode(_saved_without_security(document)).decode("ascii")
+        return answer
     except PdfiumError:
         return {"state": UNREADABLE}
     finally:

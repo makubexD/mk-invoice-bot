@@ -50,6 +50,22 @@ def test_plain_pdf_is_plain_with_its_text() -> None:
     assert "pdf" not in result
 
 
+def test_empty_user_password_pdf_is_plain_with_a_copy_without_security() -> None:
+    """R-G33: a PDF encrypted with an empty user password is ``plain`` and comes back without security."""
+    pdf = _month_pdf("")
+    assert b"/Encrypt" in pdf
+    result, _ = _run(pdf, [])
+    assert result["state"] == "plain"
+    copy = base64.b64decode(result["pdf"])
+    assert b"/Encrypt" not in copy
+    document = pdfium.PdfDocument(copy)
+    try:
+        assert document[0].get_textpage().get_text_range() == result["text"]
+    finally:
+        document.close()
+    assert "Moneda" in result["text"]
+
+
 def test_encrypted_pdf_is_unlocked_by_the_right_password() -> None:
     """E-D037: the right password in the list unlocks; the returned copy opens with no password."""
     result, output = _run(_month_pdf(PASSWORD), ["wrong", PASSWORD])

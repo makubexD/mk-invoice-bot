@@ -21,8 +21,8 @@ class PdfUnreadable(Exception):
 class UnlockedPdf:
     """A readable PDF: its text, its bytes and whether a password was needed.
 
-    ``data`` is the input for a plain PDF and the password-free copy for a locked one. It stays out of
-    ``repr`` so a log line never carries a statement.
+    ``data`` is the input for a PDF that was never encrypted and a copy without security for an encrypted one,
+    also one that needed no password. It stays out of ``repr`` so a log line never carries a statement.
     """
 
     text: str = field(repr=False)
