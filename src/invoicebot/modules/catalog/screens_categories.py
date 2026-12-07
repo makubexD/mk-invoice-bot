@@ -213,15 +213,17 @@ async def _ask_which(ctx: CatalogContext, draft: dict[str, Any], *, page: int) -
         return
     if page * _CATEGORY_ROWS >= len(available):
         page = 0
+    draft = stamped(draft)
     await ctx.set_focus("cat_pick", focus_state(_SCREEN, page=page, draft=draft))
     shown = available[page * _CATEGORY_ROWS : (page + 1) * _CATEGORY_ROWS]
     # As in _ask_group: without the action, an old "rename" row would hide while hiding is asked.
     rows = [
-        button(ids.button_id("catpick", draft["action"], category.id), category.name) for category in shown
+        button(choice_id("catpick", f"{draft['action']}{category.id}", draft), category.name)
+        for category in shown
     ]
     if len(available) > _CATEGORY_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(ids.button_id("catpick", "page", page + 1), texts_es.MORE))
+        rows.append(button(choice_id("catpick", f"page{page + 1}", draft), texts_es.MORE))
     rows.append(back(ids.button_id(_SCREEN)))
     await _show(ctx, "CA-194", rows)
 
@@ -232,12 +234,14 @@ async def _category_press(ctx: CatalogContext, _msg: InboundMessage, arg: str) -
     if draft is None or ctx.focus is None:
         await _show_categories(ctx)
         return
-    action, _, number = arg.rpartition("_")
-    if action == "page" and number.isdecimal():
-        await _ask_which(ctx, draft, page=int(number))
+    choice = choice_of(arg, draft) or ""
+    page = choice.removeprefix("page")
+    if page != choice and page.isdecimal():
+        await _ask_which(ctx, draft, page=int(page))
         return
+    number = choice.removeprefix(draft["action"])
     chosen = next((category for category in await _all_categories(ctx) if str(category.id) == number), None)
-    if chosen is None or action != draft["action"]:
+    if chosen is None or not choice.startswith(draft["action"]):
         await _ask_which(ctx, draft, page=ctx.focus.state["page"])
         return
     draft = {**draft, "category_id": chosen.id, "name": chosen.name}
