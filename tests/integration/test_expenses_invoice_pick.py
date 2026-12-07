@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -154,6 +154,21 @@ async def test_a_number_that_changed_since_it_was_offered_is_asked_again(
     assert waiting.invoice_state == "missing"
     assert _rules(second) == ["GA-019"]
     assert (await asked.get()).invoice_total == Decimal(later)
+
+
+async def test_another_pdf_with_the_same_total_is_asked_again(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D093: the file behind a number counts, not only what the list shows of it."""
+    asked = await _asked(db_pool, tmp_path, "telegram")
+    asked.mail.deliver()
+    await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
+    [message] = asked.mail.messages
+    pdf, xml = message.files
+    asked.mail.messages[0] = replace(message, files=(replace(pdf, data=b"%PDF-other"), xml))
+
+    sent = list(await asked.chat.press(asked.button()))
+
+    assert _rules(sent) == ["GA-020"]
+    assert (await asked.get()).invoice_state == "missing"
 
 
 async def test_a_person_without_the_right_is_refused(db_pool: Pool, tmp_path: Path) -> None:
