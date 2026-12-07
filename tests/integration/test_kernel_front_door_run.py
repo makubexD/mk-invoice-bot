@@ -191,6 +191,26 @@ async def test_another_modules_command_moves_the_focus(
     assert focus.module == "ventas"
 
 
+async def test_another_modules_button_leaves_the_focus(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K8 a button of another module than the focused one runs it and leaves the focus where it was."""
+    handler = RecordingHandler()
+    door = _front_door(
+        _module("admin", "admin", "ad_", RecordingHandler()),
+        _module("ventas", "ventas", "ve_", handler),
+    )
+    async with db_pool.connection() as conn:
+        await store.set_focus(conn, PERSON, "admin", "pick", {}, NOW)
+        await conn.commit()
+        assert await door(conn, _msg("x").model_copy(update={"button_id": "ve_x"}))
+        focus = await store.get_focus(conn, PERSON)
+
+    assert handler.calls == ["x"]
+    assert focus is not None
+    assert (focus.module, focus.step) == ("admin", "pick")
+
+
 async def test_pass_leaves_the_connection_idle(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
     """R-K6 an unclaimed message passes with the connection idle, as E-D001 needs for capture."""
     door = _front_door(_module("admin", "admin", "ad_", RecordingHandler()))
@@ -274,7 +294,7 @@ def _production_registry() -> Registry:
     erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles("owner", frozenset())
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
     return Registry.build(
-        (build(erp, roles, deps) for name, build in AVAILABLE.items() if name != "expenses"),
+        (build(erp, roles, deps) for name, build in AVAILABLE.items() if name not in ("bank", "expenses")),
         frozenset(COMMANDS),
     )
 

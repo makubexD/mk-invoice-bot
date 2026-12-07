@@ -112,19 +112,19 @@ def parse_file_name(name: str, accounts: Sequence[BankAccount]) -> tuple[str, in
     return _standard_match(name, accounts) or _legacy_match(name, accounts)
 
 
-def currency_word(account: BankAccount) -> str:
-    """``soles`` or ``dólares``."""
-    return _CURRENCY_WORDS[account.currency]
+def currency_word(currency: str) -> str:
+    """``soles`` or ``dólares`` for ``PEN`` or ``USD``."""
+    return _CURRENCY_WORDS[currency]
 
 
 def account_label(account: BankAccount) -> str:
     """``Banco A · soles``, as the texts show an account (BA texts)."""
-    return f"{account.name} · {currency_word(account)}"
+    return f"{account.name} · {currency_word(account.currency)}"
 
 
 def account_list_label(account: BankAccount) -> str:
     """``account_label`` for a list line, the name cut to 20 characters (spec §4)."""
-    return f"{account.name[:_LIST_NAME_MAX]} · {currency_word(account)}"
+    return f"{account.name[:_LIST_NAME_MAX]} · {currency_word(account.currency)}"
 
 
 def account_title(account: BankAccount) -> str:

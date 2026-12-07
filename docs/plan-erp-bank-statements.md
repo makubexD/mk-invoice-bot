@@ -543,7 +543,20 @@ Files: `docs/runbook.md`.
      server, never the `mk-exec` worker, and a header it does not read becomes a fixes plan (D14);
    - what BA-005 to BA-009 mean for the owner and what to do; the bank line of the monthly check (R-G34).
 
+2. Found in Steps 13–15: `bank.build` needs `ModuleDeps.media` too, and `app.py` and `cli.py` pass only the SUNAT port
+   and the RUC today. The composition-root text names `folders`, `media` and `pdf_unlocker`.
+
 Test: `uv run pytest -q tests/unit/test_docs.py && npx prettier --check docs/runbook.md`
+
+## Finish review (2026-12-07)
+
+Fixed: a lock per account and month; a month that is not over answers BA-007; the focus stays while a file waits for
+"Es una factura" (narrows D7 and D9); a front-door test for the Step 13 change in `kernel/front_door.py` (a button
+never moves another module's focus).
+
+Deferred, to settle before `bank` is enabled: the intake runs inside the webhook transaction (runbook §19). Later: a
+PDF that was never encrypted is filed as sent; D11 records the totals of a PDF that is not the one kept;
+`password_secret` may name any secret but a `sol_` one.
 
 ## Finish
 
