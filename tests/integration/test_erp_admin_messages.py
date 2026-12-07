@@ -492,6 +492,19 @@ async def test_the_whole_flow_can_be_sent_on_both_channels(
     _, changed_card = await chat.send("AD-012")
     [ask] = await chat.press(changed_card, "Original")
     [done] = await chat.press(ask, "Sí, volver")
+    # A button is changed and restored the same way, and the new word is on the next screen.
+    _, label = await chat.send("AD-117")
+    await chat.press(label, "Cambiar")
+    [label_preview] = await chat.send("Cerrar")
+    await chat.press(label_preview, "Guardar")
+    [menu] = await chat.send("/admin")
+    assert "Cerrar" in titles(menu)
+    await chat.press(menu, "Mensajes")
+    _, label = await chat.send("AD-117")
+    [ask_label] = await chat.press(label, "Original")
+    await chat.press(ask_label, "Sí, volver")
+    [menu_again] = await chat.send("/admin")
+    assert "Salir" in titles(menu_again)
 
     assert [asked.rule_id, saved.rule_id, done.rule_id] == ["AD-048", "AD-051", "AD-053"]
     sent = chat.fake.sent
