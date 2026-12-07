@@ -1,7 +1,8 @@
 """The accountants' read-only copy of the book's columns A to M (R-G18).
 
 It is written when the book's digest differs from the one last copied there, so owner edits count too, and it
-is never read back. The write replaces the whole tab, so a tab that holds book rows is never the target.
+is never read back. The write replaces the whole tab. The settings refuse the book's own file; a tab with
+recorded book rows, such as an earlier book's, is refused here too.
 """
 
 from __future__ import annotations

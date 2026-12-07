@@ -30,12 +30,13 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.files import FileText
 from invoicebot.kernel.storage import Cell, StorageRefused
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.expenses import invoices
 from unit.test_expenses_settings import _check_script
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
-_BOOK = ("s", "2026")
-_COPY = ("copy", "2026")
+_BOOK = ("book-sheet-id", "2026")
+_COPY = ("copy-sheet-id", "2026")
 _NOVEMBER = f"{SETTINGS['facturas_folder_id']}/2026/11/Compras - Pagos"
 _TURNED_ON = datetime(2026, 12, 7, 15, 0, tzinfo=UTC)
 _PROOF = b"december proof"
@@ -206,8 +207,15 @@ async def test_a_refused_book_saves_no_month_check(
         raise StorageRefused("read")
 
     monkeypatch.setattr(setup.sheet, "read", refused)
+    searched: list[bool] = []
+
+    async def search(*_args: object) -> None:
+        searched.append(True)
+
+    monkeypatch.setattr(invoices, "run", search)
 
     assert "GA-023" not in _rules(await setup.task(chat, "daily"))
+    assert searched == [True]
     assert await setup.checked() == 0
 
 

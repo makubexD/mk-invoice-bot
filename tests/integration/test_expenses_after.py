@@ -194,7 +194,7 @@ async def _asked_about_twins(
 ) -> tuple[list[OutboundMessage], str]:
     """Move the appended row into two identical ones and file the invoice; return what ``person`` got."""
     env, expense = await _appended(world, chat)
-    grid = world.sheet.grid[("s", "2026")]
+    grid = world.sheet.grid[("book-sheet-id", "2026")]
     values = grid.pop(FIRST_ROW)
     for number in TWINS:
         grid[number] = list(values)
@@ -204,7 +204,7 @@ async def _asked_about_twins(
 
 
 def _concept(world: _World, row: int) -> object:
-    return world.sheet.grid[("s", "2026")][row][2]
+    return world.sheet.grid[("book-sheet-id", "2026")][row][2]
 
 
 async def test_a_paid_expense_gets_its_folder_proof_and_book_row(world: _World) -> None:
@@ -254,7 +254,7 @@ async def test_a_deleted_row_is_reported_to_the_owner_once(world: _World) -> Non
     """R-G16, R-G17: GA-021 once, and the book row is gone."""
     chat = world.chat()
     env, expense = await _appended(world, chat)
-    del world.sheet.grid[("s", "2026")][FIRST_ROW]
+    del world.sheet.grid[("book-sheet-id", "2026")][FIRST_ROW]
     await _file_invoice(world, expense.id)
     job = after.after_message(env, expense.id, person=OWNER, rewrite=True)
 
@@ -291,7 +291,7 @@ async def test_a_picked_row_no_longer_there_is_reported(world: _World) -> None:
     """D12: a row gone by the time of the press gets GA-021 and nothing is written."""
     chat = world.chat()
     _, second_button = await _asked_about_twins(world, chat, OWNER)
-    del world.sheet.grid[("s", "2026")][13]
+    del world.sheet.grid[("book-sheet-id", "2026")][13]
     world.sheet.writes.clear()
 
     replies = await chat.press(second_button)

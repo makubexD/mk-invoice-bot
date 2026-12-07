@@ -15,10 +15,10 @@ ALPHABET_SIZE = 26
 #: The ``modules.expenses`` section every expenses test uses; its Drive root is ``FakeFolders("root")``.
 SETTINGS: dict[str, Any] = {
     "facturas_folder_id": "root",
-    "book": {"spreadsheet_id": "s", "tab": "2026"},
+    "book": {"spreadsheet_id": "book-sheet-id", "tab": "2026"},
     "account": "synthetic-google",
     "mailbox_account": "synthetic-mailbox",
-    "accountants_copy": {"spreadsheet_id": "copy", "tab": "2026"},
+    "accountants_copy": {"spreadsheet_id": "copy-sheet-id", "tab": "2026"},
 }
 
 

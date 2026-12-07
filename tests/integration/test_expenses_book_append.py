@@ -30,7 +30,7 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
 ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
-BOOK = BookSettings(spreadsheet_id="s", tab="2026", first_row=7)
+BOOK = BookSettings(spreadsheet_id="book-sheet-id", tab="2026", first_row=7)
 PENDING_CONCEPT = "(01_Grifo Sur) -- FACTURA PENDIENTE"
 FIRST_DATA_ROW = 7
 LAST_BOT_COLUMN_COUNT = 7
@@ -48,7 +48,7 @@ def sheet() -> Iterator[FakeSheet]:
     """A book with a header in rows 1 to 6; no write may leave A to G of rows 7 and up."""
     fake = FakeSheet()
     for row in range(1, FIRST_DATA_ROW):
-        fake.seed("s", "2026", row, ["header"])
+        fake.seed("book-sheet-id", "2026", row, ["header"])
     yield fake
     for _, _, row, first_col, values in fake.writes:
         assert row >= FIRST_DATA_ROW
@@ -107,11 +107,13 @@ async def _append(db_pool: Pool, sheet: FakeSheet) -> book.AppendResult:
 
 def _fill(sheet: FakeSheet, first: int, last: int) -> None:
     for row in range(first, last + 1):
-        sheet.seed("s", "2026", row, ["owner", f"{row}/11/2026", f"concept {row}", None, Decimal(row)])
+        sheet.seed(
+            "book-sheet-id", "2026", row, ["owner", f"{row}/11/2026", f"concept {row}", None, Decimal(row)]
+        )
 
 
 def _cells(sheet: FakeSheet, row: int) -> list[Any]:
-    return sheet.grid[("s", "2026")][row]
+    return sheet.grid[("book-sheet-id", "2026")][row]
 
 
 async def test_append_to_an_empty_tab_writes_row_7(db_pool: Pool, sheet: FakeSheet) -> None:
@@ -121,7 +123,13 @@ async def test_append_to_an_empty_tab_writes_row_7(db_pool: Pool, sheet: FakeShe
     result = await _append(db_pool, sheet)
     assert result == book.AppendResult([7], stopped=False)
     assert sheet.writes == [
-        ("s", "2026", 7, "A", ("BCP S/", "14/11/2026", PENDING_CONCEPT, None, Decimal("1200.00"), None, None))
+        (
+            "book-sheet-id",
+            "2026",
+            7,
+            "A",
+            ("BCP S/", "14/11/2026", PENDING_CONCEPT, None, Decimal("1200.00"), None, None),
+        )
     ]
     (row,) = await _rows(db_pool)
     assert (row.state, row.sheet_row, row.synced_at) == ("present", 7, NOW)
@@ -131,8 +139,8 @@ async def test_append_to_an_empty_tab_writes_row_7(db_pool: Pool, sheet: FakeShe
 async def test_append_goes_past_the_last_row_with_anything_in_a_to_k(db_pool: Pool, sheet: FakeSheet) -> None:
     """R-G15: row 23 holding only column K counts; row 25 holding only column L does not."""
     _fill(sheet, 7, 20)
-    sheet.seed("s", "2026", 23, [None] * 10 + ["note"])
-    sheet.seed("s", "2026", 25, [None] * 11 + ["note"])
+    sheet.seed("book-sheet-id", "2026", 23, [None] * 10 + ["note"])
+    sheet.seed("book-sheet-id", "2026", 25, [None] * 11 + ["note"])
     await _open(db_pool)
     assert (await _append(db_pool, sheet)).written == [24]
 
@@ -143,7 +151,7 @@ async def test_append_ignores_an_equal_owner_row(db_pool: Pool, sheet: FakeSheet
     expense_id = await _open(db_pool)
     (pending,) = await _rows(db_pool)
     assert pending.expense_id == expense_id
-    sheet.seed("s", "2026", 22, book.row_values(pending))
+    sheet.seed("book-sheet-id", "2026", 22, book.row_values(pending))
     assert (await _append(db_pool, sheet)).written == [24]
 
 
@@ -221,7 +229,7 @@ async def test_append_accepts_the_target_concept_already_in_the_sheet(
     target = "(01_Grifo Sur) -- F001-123"
     cells = book.row_values(pending)
     cells[2] = target
-    sheet.seed("s", "2026", 24, cells)
+    sheet.seed("book-sheet-id", "2026", 24, cells)
     await _append(db_pool, sheet)
     (row,) = await _rows(db_pool)
     assert (row.state, row.concept) == ("present", target)
@@ -247,7 +255,7 @@ async def test_append_moves_on_when_the_owner_typed_into_the_chosen_row(
     sheet.fail("write")
     with pytest.raises(StorageUnavailable):
         await _append(db_pool, sheet)
-    sheet.seed("s", "2026", 24, ["owner", "01/12/2026", "something else"])
+    sheet.seed("book-sheet-id", "2026", 24, ["owner", "01/12/2026", "something else"])
     assert (await _append(db_pool, sheet)).written == [25]
     (row,) = await _rows(db_pool)
     assert (row.state, row.sheet_row) == ("present", 25)
@@ -258,7 +266,7 @@ async def test_append_stops_when_the_written_row_changes(db_pool: Pool, sheet: F
     _fill(sheet, 7, 23)
     await _open(db_pool, "Grifo Sur")
     await _open(db_pool, "Peaje Norte")
-    sheet.after_write = lambda: sheet.seed("s", "2026", 24, ["owner", "01/12/2026", "typed over"])
+    sheet.after_write = lambda: sheet.seed("book-sheet-id", "2026", 24, ["owner", "01/12/2026", "typed over"])
     result = await _append(db_pool, sheet)
     assert result == book.AppendResult([], stopped=True)
     first, second = await _rows(db_pool)
@@ -280,7 +288,7 @@ async def test_append_holds_a_row_changed_after_its_write_and_never_appends_it_a
     """R-G15: the sheet changed the written row; later runs append nothing and report the row as held."""
     _fill(sheet, 7, 23)
     await _open(db_pool)
-    sheet.after_write = lambda: sheet.seed("s", "2026", 24, ["owner", "01/12/2026", "typed over"])
+    sheet.after_write = lambda: sheet.seed("book-sheet-id", "2026", 24, ["owner", "01/12/2026", "typed over"])
     assert (await _append(db_pool, sheet)).stopped
     sheet.after_write = None
     for _ in range(2):

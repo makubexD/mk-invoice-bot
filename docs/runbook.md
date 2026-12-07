@@ -791,8 +791,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 - **New year's tab (E-D092).** Make the new tab, change `book.tab` and `accountants_copy.tab` in `erp.yaml`, check
   the file and restart. Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
   late invoice still rewrites its row there. Rows typed in the old tab after the switch are not read, and old rows
-  copied into the new tab count twice in the monthly check. A copy left on a tab of the book is not written
-  (`accountants_copy names a tab of the book` in the log).
+  copied into the new tab count twice in the monthly check. The config check refuses a copy in the book's own file. If `book` moves to another file, a copy left on an
+  old book tab is not written (`accountants_copy names a tab of the book` in the log).
 - **While it runs:**
   - A month is checked only on a day the book could be read. `expenses daily: the book could not be read` (down or
     refused) or `an append is unfinished` in the log means it waits for the next day; a month still waiting when the

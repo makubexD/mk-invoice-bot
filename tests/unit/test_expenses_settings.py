@@ -16,11 +16,11 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for
 
 SECTION: dict[str, Any] = {
-    "facturas_folder_id": "f",
-    "book": {"spreadsheet_id": "s", "tab": "2026"},
+    "facturas_folder_id": "facturas-folder",
+    "book": {"spreadsheet_id": "book-sheet-id", "tab": "2026"},
     "account": "g",
     "mailbox_account": "m",
-    "accountants_copy": {"spreadsheet_id": "c", "tab": "2026"},
+    "accountants_copy": {"spreadsheet_id": "copy-sheet-id", "tab": "2026"},
 }
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,7 +44,7 @@ def test_a_minimal_section_parses_with_the_first_row_at_seven() -> None:
     """R-G27: the ids and accounts are required; the rows, times and days have defaults."""
     settings = ExpenseSettings.from_erp(_erp({"expenses": SECTION}))
 
-    assert settings.facturas_folder_id == "f"
+    assert settings.facturas_folder_id == "facturas-folder"
     assert settings.book.first_row == 7
     assert settings.accounts == ()
     assert settings.daily_at == time(8, 0)

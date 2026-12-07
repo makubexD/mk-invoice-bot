@@ -340,7 +340,7 @@ async def test_identical_rows_are_asked_of_every_holder(search: _Search) -> None
     person = await search.world.chat(DB_CHATTER).ready()
     await search.expense()
     await search.capture()
-    [grid] = [g for key, g in search.world.sheet.grid.items() if key[0] == "s"]
+    [grid] = [g for key, g in search.world.sheet.grid.items() if key[0] == "book-sheet-id"]
     last = max(grid)
     grid[last + 1] = list(grid[last])
     grid[last + 2] = list(grid.pop(last))

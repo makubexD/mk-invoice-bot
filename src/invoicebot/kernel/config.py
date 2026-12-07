@@ -3,12 +3,19 @@
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Any
+from typing import Annotated, Any
 
 import yaml
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints
+
+from invoicebot.config.models import GOOGLE_DRIVE_ROOT_ID, GOOGLE_ID_PATTERN
 
 ERP_CONFIG_FILE = "erp.yaml"
+
+#: A spreadsheet id, as the Google adapters accept it: a pasted link or a placeholder is not one.
+GoogleId = Annotated[str, StringConstraints(pattern=GOOGLE_ID_PATTERN.pattern)]
+#: A Drive folder id; ``root`` is the top of My Drive.
+FolderId = Annotated[str, StringConstraints(pattern=f"^{GOOGLE_DRIVE_ROOT_ID}$|{GOOGLE_ID_PATTERN.pattern}")]
 
 
 class ErpConfig(BaseModel):
