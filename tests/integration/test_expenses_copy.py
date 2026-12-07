@@ -13,7 +13,8 @@ from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from invoicebot.kernel.storage import Cell
-from invoicebot.modules.expenses import sync
+from invoicebot.modules.expenses import copy, sync
+from invoicebot.modules.expenses.settings import CopySettings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -126,3 +127,18 @@ async def test_a_failed_write_leaves_no_audit_row_and_is_retried(copied: _Copied
 
     assert (await copied.copy())[1][0] == "Gastos 2026"
     assert len(await copied.audits()) == 1
+
+
+async def test_a_copy_that_names_a_book_tab_writes_nothing(copied: _Copied) -> None:
+    """R-G18, E-D092: after a year switch, a copy left on last year's tab does not wipe it."""
+    await copied.run()
+    env = await copied.world.env(copied.chat)
+    old = env.settings.book
+    new_year = old.model_copy(update={"tab": "2027"})
+    target = CopySettings(spreadsheet_id=old.spreadsheet_id, tab=old.tab)
+
+    await copied.world.run(
+        copied.chat, lambda task: copy.refresh(task.transaction, env.sheets, new_year, target, task.now())
+    )
+
+    assert copied.world.sheet.grid[(old.spreadsheet_id, old.tab)][7][2] == "nota del dueno"

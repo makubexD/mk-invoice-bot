@@ -1,12 +1,14 @@
 """The accountants' read-only copy of the book's columns A to M (R-G18).
 
 It is written when the book's digest differs from the one last copied there, so owner edits count too, and it
-is never read back.
+is never read back. The write replaces the whole tab. The settings refuse the book's own file; a tab with
+recorded book rows, such as an earlier book's, is refused here too.
 """
 
 from __future__ import annotations
 
 import hashlib
+import logging
 from datetime import datetime
 
 from invoicebot.kernel import store
@@ -15,8 +17,15 @@ from invoicebot.modules.expenses.book import BOOK_LOCK
 from invoicebot.modules.expenses.records import Tx
 from invoicebot.modules.expenses.settings import BookSettings, CopySettings
 
+logger = logging.getLogger(__name__)
+
 _ACTION = "copy_written"
 _HIDDEN_ROW = 4
+
+# Sheets matches a tab's name whatever its case.
+_IS_A_BOOK_SQL = """
+    SELECT 1 FROM expenses_book_rows WHERE spreadsheet_id = %s AND lower(tab) = lower(%s) LIMIT 1
+"""
 
 _LAST_DIGEST_SQL = """
     SELECT detail->>'digest' FROM k_audit
@@ -40,7 +49,12 @@ async def refresh(
     # The target is part of the subject, so a newly configured copy is written even if the book is unchanged.
     subject = f"copy:{target.spreadsheet_id}/{target.tab}"
     async with tx() as conn:
+        book_tab = await (await conn.execute(_IS_A_BOOK_SQL, (target.spreadsheet_id, target.tab))).fetchone()
         last = await (await conn.execute(_LAST_DIGEST_SQL, (_ACTION, subject))).fetchone()
+    if book_tab is not None:
+        # An earlier year's tab: the bot's own rows are still rewritten there (E-D092).
+        logger.error("expenses copy: accountants_copy names a tab of the book; nothing was written")
+        return
     if last is not None and last[0] == digest:
         return
     await sheets.replace_tab(target.spreadsheet_id, target.tab, rows)

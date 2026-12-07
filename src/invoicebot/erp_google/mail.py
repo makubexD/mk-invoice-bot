@@ -48,7 +48,7 @@ class GmailSearch:
                 if received < since:
                     continue
                 if files := await self._files(message.id):
-                    found.append(MailMessage(received, files))
+                    found.append(MailMessage(received, files, message.sender, message.subject))
         return found
 
     async def _files(self, message_id: str) -> tuple[MediaFile, ...]:

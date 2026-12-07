@@ -24,7 +24,7 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
 ACCOUNT = Account(code="BA-PEN", name="Banco A soles", currency="PEN", sheet_code="BCP S/")
-BOOK = BookSettings(spreadsheet_id="s", tab="2026", first_row=7)
+BOOK = BookSettings(spreadsheet_id="book-sheet-id", tab="2026", first_row=7)
 PENDING = "(14_Grifo Sur) -- FACTURA PENDIENTE"
 WITH_INVOICE = "(14_Grifo Sur) -- F001-123"
 BOT_ROW = 24
@@ -39,13 +39,15 @@ async def _clean(db_pool: Pool) -> None:
 
 
 def _grid(sheet: FakeSheet) -> dict[int, list[Any]]:
-    return sheet.grid[("s", "2026")]
+    return sheet.grid[("book-sheet-id", "2026")]
 
 
 async def _present_expense(db_pool: Pool, sheet: FakeSheet) -> int:
     """Open G-2026-11-14, append its row at row 24, and forget that write; return the expense id."""
     for row in range(1, BOT_ROW):
-        sheet.seed("s", "2026", row, ["owner", f"{row}/11/2026", f"concept {row}", None, Decimal(row)])
+        sheet.seed(
+            "book-sheet-id", "2026", row, ["owner", f"{row}/11/2026", f"concept {row}", None, Decimal(row)]
+        )
     async with db_pool.connection() as conn:
         party_id = await add_party(conn, "Grifo Sur")
         new = NewExpense(
@@ -94,7 +96,7 @@ def _insert_above(sheet: FakeSheet, row: int) -> None:
     grid = _grid(sheet)
     for number in sorted((n for n in grid if n >= row), reverse=True):
         grid[number + 1] = grid.pop(number)
-    sheet.seed("s", "2026", row, ["owner", "01/12/2026", "inserted"])
+    sheet.seed("book-sheet-id", "2026", row, ["owner", "01/12/2026", "inserted"])
 
 
 async def test_rewrite_changes_only_column_c_of_the_row(db_pool: Pool) -> None:
@@ -105,7 +107,7 @@ async def test_rewrite_changes_only_column_c_of_the_row(db_pool: Pool) -> None:
     before = len(await _rewrites(db_pool))
     result = await _rewrite(db_pool, sheet, expense_id)
     assert result.rewritten == [BOT_ROW]
-    assert sheet.writes == [("s", "2026", BOT_ROW, "C", (WITH_INVOICE,))]
+    assert sheet.writes == [("book-sheet-id", "2026", BOT_ROW, "C", (WITH_INVOICE,))]
     row = await _row(db_pool)
     assert (row.concept, row.state, row.synced_at) == (WITH_INVOICE, "present", NOW)
     assert (await _rewrites(db_pool))[before:] == [{"old": PENDING, "new": WITH_INVOICE, "row": BOT_ROW}]
@@ -143,9 +145,9 @@ async def test_rewrite_leaves_duplicates_to_the_owner(db_pool: Pool) -> None:
     await _file_invoice(db_pool, expense_id)
     cells = list(_grid(sheet)[BOT_ROW])
     _grid(sheet)[BOT_ROW] = ["owner", "01/12/2026", "changed"]
-    sheet.seed("s", "2026", 25, cells)
-    sheet.seed("s", "2026", 30, cells)
-    sheet.seed("s", "2026", 31, ["owner", "01/12/2026", "other"])
+    sheet.seed("book-sheet-id", "2026", 25, cells)
+    sheet.seed("book-sheet-id", "2026", 30, cells)
+    sheet.seed("book-sheet-id", "2026", 31, ["owner", "01/12/2026", "other"])
     result = await _rewrite(db_pool, sheet, expense_id)
     row = await _row(db_pool)
     assert [(found.id, rows) for found, rows in result.ambiguous] == [(row.id, [25, 30])]
@@ -208,7 +210,7 @@ async def test_rewrite_writes_the_no_invoice_concept(db_pool: Pool) -> None:
     async with db_pool.connection() as conn:
         await changes.mark_no_invoice(conn, expense_id, actor="ana", now=NOW)
     await _rewrite(db_pool, sheet, expense_id)
-    assert sheet.writes == [("s", "2026", BOT_ROW, "C", ("(14_Grifo Sur) -- SIN FACTURA",))]
+    assert sheet.writes == [("book-sheet-id", "2026", BOT_ROW, "C", ("(14_Grifo Sur) -- SIN FACTURA",))]
 
 
 async def test_rewrite_of_a_row_that_already_matches_does_not_call_the_sheet(db_pool: Pool) -> None:

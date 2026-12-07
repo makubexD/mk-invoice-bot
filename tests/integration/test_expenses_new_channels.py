@@ -298,7 +298,9 @@ async def test_a_proof_stays_staged_when_its_job_never_runs(
         row = await cur.fetchone()
     assert row is not None
     settings = ExpenseSettings.model_validate(SETTINGS)
-    env = ExpensesEnv(folders, FakeSheet(), settings, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock())
+    env = ExpensesEnv(
+        folders, FakeSheet(), settings, tmp_path, ZoneInfo("America/Lima"), asyncio.Lock(), asyncio.Lock()
+    )
 
     assert await drive.sync_files(db_pool.connection, env, row[0]) == ["Pago_01.jpg"]
 

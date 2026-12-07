@@ -181,6 +181,8 @@ class ExpensesEnv:
     tz: ZoneInfo
     #: One for the whole process: folder creation, file saves and background book runs take turns.
     lock: asyncio.Lock
+    #: One mailbox search at a time: a search holds every attachment it read.
+    search_lock: asyncio.Lock
     #: Without them the mailbox is not searched and its files are not read.
     reader: FileReader | None = None
     mail: MailSearch | None = None

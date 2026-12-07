@@ -126,7 +126,7 @@ async def test_a_row_gone_in_a_rewrite_that_then_fails_is_reported_once(world: _
     synced = await _synced(world)
     expense = await _paid_expense(world, synced.env)
     await synced.run()
-    del world.sheet.grid[("s", "2026")][FIRST_ROW]
+    del world.sheet.grid[("book-sheet-id", "2026")][FIRST_ROW]
     await _file_invoice(world, expense.id)
     async with world.pool.connection() as conn:
         # What a rewrite leaves when it marks the row and then loses the sheet.
@@ -144,7 +144,7 @@ async def test_two_identical_rows_are_asked_about_once(world: _World) -> None:
     synced = await _synced(world)
     expense = await _paid_expense(world, synced.env)
     await synced.run()
-    grid = world.sheet.grid[("s", "2026")]
+    grid = world.sheet.grid[("book-sheet-id", "2026")]
     values = grid.pop(FIRST_ROW)
     for number in TWINS:
         grid[number] = list(values)
@@ -167,7 +167,7 @@ async def test_a_run_rewrites_a_row_whose_concept_changed(world: _World) -> None
 
     await synced.run()
 
-    assert world.sheet.grid[("s", "2026")][FIRST_ROW][2] == CLEARED
+    assert world.sheet.grid[("book-sheet-id", "2026")][FIRST_ROW][2] == CLEARED
 
 
 async def test_the_job_after_a_message_and_the_run_together_write_one_row(world: _World) -> None:
@@ -197,7 +197,9 @@ async def test_one_refused_folder_does_not_stop_the_rest(world: _World) -> None:
     synced = await _synced(world)
     await _paid_expense(world, synced.env)
     other = await _second_expense(world, synced.env)
-    world.sheet.seed("s", "2026", FIRST_ROW, ["BCP S/", "13/11/2026", "Sueldo", None, Decimal("10.00")])
+    world.sheet.seed(
+        "book-sheet-id", "2026", FIRST_ROW, ["BCP S/", "13/11/2026", "Sueldo", None, Decimal("10.00")]
+    )
 
     await synced.run()
 

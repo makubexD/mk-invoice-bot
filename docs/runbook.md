@@ -709,69 +709,118 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 `admin: true` profile hold it, anyone else gets it from **Permisos** (step 3) or an invite.
 
 - **What it writes in your files.** New folders and files under `Facturas`; rows at the end of the book tab (columns A
-  to G), and later the concept (column C) of its own rows; columns A to M of the accountants' copy tab. It never deletes or
+  to G), and later the concept (column C) of its own rows; the whole accountants' copy tab, which receives the book's columns A to M. It never deletes or
   renames anything it did not create.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
-  | Key                  | Value                                                                              |
-  | -------------------- | ---------------------------------------------------------------------------------- |
-  | `facturas_folder_id` | The Drive id of the `Facturas` folder (the end of its URL)                         |
-  | `book`               | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)    |
-  | `accountants_copy`   | `spreadsheet_id` and `tab`; not the book's own tab. The bot overwrites all of it   |
-  | `account`            | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses |
-  | `mailbox_account`    | The Google account whose mail is searched for supplier invoices                    |
-  | `daily_at`           | Time of the daily tasks, owner's time zone (default `08:00`)                       |
-  | `month_check_day`    | 1 to 28, default 3: the day the month before is checked                            |
-  | `copy_delay_minutes` | 1 to 1440, default 5: how often pending work and the copy are written              |
+  | Key                  | Value                                                                               |
+  | -------------------- | ----------------------------------------------------------------------------------- |
+  | `facturas_folder_id` | The Drive id of the `Facturas` folder (the end of its URL)                          |
+  | `book`               | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)     |
+  | `accountants_copy`   | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab |
+  | `account`            | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses  |
+  | `mailbox_account`    | The Google account whose mail is searched for supplier invoices                     |
+  | `daily_at`           | Time of the daily tasks, owner's time zone (default `08:00`)                        |
+  | `month_check_day`    | 1 to 28, default 3: the day the month before is checked                             |
+  | `copy_delay_minutes` | 1 to 1440, default 5: how often pending work and the copy are written               |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
-  `sheet_code` and `active`. Write that list, but do **not** add `bank` to `enabled` (see "Estados de cuenta").
-- **Turn it on.**
-  1. In `config.yaml`, both account names must be listed under `google.accounts` with their address.
-  2. In `erp.yaml`, add `expenses` to `enabled` and fill the section. Check it:
+  `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
+  with only those five keys if you like, and do **not** add `bank` to `enabled` (see "Estados de cuenta"). The
+  monthly check compares banks only once `bank` is on (E-D190).
+
+- **Check the book first.** The bot reads the book as it is:
+  - **Up to date.** Type the missing movements before turning on. On the first day the bot checks the month before,
+    once, and lists as unpaid every folder that has no row; that report is saved and never runs again. To add rows
+    later, insert them: pasting over a row the bot wrote makes it report that row as gone (GA-021).
+  - **Dates** in column B read `dd/mm/yyyy` on screen (File → Settings → Locale: Peru). A date shown another way is
+    read as no date, or with day and month swapped.
+  - **Nothing below the last movement** in columns A to K: no formula that shows a value and no checkbox. The bot
+    writes under the last filled cell of those columns.
+
+- **First run, on copies.** Do this before the real book, with a separate test bot, database and `erp.yaml`: the
+  database remembers every row it has seen, so it must not be moved from a copy to the real book. Turn it on there
+  with the steps below.
+  1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
+     `<YYYY>/<MM>/Compras - Pagos` and one folder made by hand. Put those three ids in the test `erp.yaml`.
+  2. Create an expense with a payment proof. Check the folder number follows the hand-made one, the proof is in
+     `Comprobantes/`, and one row was added right under the last movement of the book.
+  3. Attach its invoice. The row's concept changes to the invoice number; no other row changes.
+  4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden).
+     Real date cells and checkboxes arrive as text (E-D094).
+  5. Delete a row the bot wrote. The bot says so once (GA-021) and writes nothing.
+  6. Only then delete the test database and set the real ids on the live bot.
+
+- **Turn it on.** Run these from the checkout of the deployed version, in one shell, with `LIVE_ROOT` and `APP` set
+  as at the top of this file.
+  1. In `config.yaml`, list both account names under `google.accounts` with their address. The Drive, Sheets and
+     Gmail APIs must be enabled in the Google Cloud project of that client.
+  2. In `erp.yaml`, add `expenses` to `enabled`, fill `modules.expenses` and the accounts under `modules.bank`.
+     Check it; go on only when it prints `ok`:
 
      ```sh
      uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
      ```
 
-  3. Sign in once, **after** step 2: the command reads `erp.yaml` to know what to ask for (E-D049). It asks `account`
-     for the full Drive and Sheets, and `mailbox_account` for reading mail. Follow the Google recipe of §1, once per
-     account name, with:
+  3. Sign in **both** accounts before restarting; do not restart in between. The command reads `erp.yaml` to know
+     what to ask for (E-D049): full Drive and Sheets for `account`, mail reading for `mailbox_account`, together with
+     what capture already needs of them. Tick every box. The development database must be up (§1):
 
      ```sh
-     podman unshare "$(command -v uv)" run invoicebot auth-google --account <name>
+     GAUTH=$(mktemp -d)
+     export CONFIG_PATH="$LIVE_ROOT/config/config.yaml" SECRETS_PATH="$LIVE_ROOT/config/secrets.age" \
+         AGE_IDENTITY_PATH="$LIVE_ROOT/config/age-identity.txt" DATA_DIR="$GAUTH" \
+         DATABASE_URL=postgresql://invoicebot:invoicebot@127.0.0.1:5432/invoicebot
+     podman unshare "$(command -v uv)" run invoicebot auth-google --account <account>
+     podman unshare "$(command -v uv)" run invoicebot auth-google --account <mailbox_account>   # skip if the same name
      ```
 
-     Tick every box.
+  4. Copy the tokens in, restart once and publish the Menú:
 
-  4. Restart the app and publish the Menú (steps 1 and 2).
+     ```sh
+     podman cp "$GAUTH"/tokens/. "$APP":/data/tokens/
+     podman exec -u 0 "$APP" sh -c 'chown bot /data/tokens/*.google.age && chmod 600 /data/tokens/*.google.age'
+     podman restart -t 90 "$APP"
+     podman exec "$APP" invoicebot telegram commands
+     rm -rf "$GAUTH"
+     ```
 
-- **First run, on copies.** Do this before the real book, with a separate test bot, database and `erp.yaml`: the
-  database remembers every row it has seen, so it must not be moved from a copy to the real book.
-  1. Copy the book and the accountants' copy in Drive, and make a test `Facturas` folder with this month's
-     `<YYYY>/<MM>/Compras - Pagos` and one folder made by hand. Put those three ids in the test `erp.yaml`.
-  2. Create an expense with a payment proof. Check the folder number follows the hand-made one, the proof is in
-     `Comprobantes/`, and one row was added at the end of the book.
-  3. Attach its invoice. The row's concept changes to the invoice number; no other row changes.
-  4. Type a row by hand, wait `copy_delay_minutes`, and compare the accountants' copy with the book (row 4 hidden). Real date cells and checkboxes arrive as text (E-D094).
-  5. Delete a row the bot wrote. The bot says so once (GA-021) and writes nothing.
-  6. Only then delete the test database and set the real ids on the live bot.
+  5. Confirm it started. This prints nothing when all is well; a line here means **every** ERP module stayed off
+     (capture keeps working):
+
+     ```sh
+     podman logs --since 5m "$APP" 2>&1 | grep -E "ERP modules rejected|erp\.yaml (rejected|names)|cannot start"
+     ```
+
+     Then `/gastos` answers with the Gastos home. After `copy_delay_minutes`, the accountants' copy is written and the
+     log has no `expenses sync:` or `expenses daily:` line; one that says `refused` or `could not be read` means a
+     wrong id or tab name, or a sign-in that did not take.
+
+- **The first day.** Started after `daily_at`, the daily tasks run at once: the bot records the book's rows, reminds
+  of missing invoices and, from `month_check_day`, sends the check of the month before (GA-023). After
+  `copy_delay_minutes` it overwrites the whole accountants' copy tab.
 - **Retire the macro (R-G18).** Once the live accountants' copy matches the book, stop running the macro that copied
   it by hand and hide its button, so nobody overwrites the bot's copy with a stale one.
 - **New year's tab (E-D092).** Make the new tab, change `book.tab` and `accountants_copy.tab` in `erp.yaml`, check
   the file and restart. Rows of the old tab are kept and not reported as gone. Never rename or delete an old tab: a
   late invoice still rewrites its row there. Rows typed in the old tab after the switch are not read, and old rows
-  copied into the new tab count twice in the monthly check.
+  copied into the new tab count twice in the monthly check. The config check refuses a copy in the book's own file. If `book` moves to another file, a copy left on an
+  old book tab is not written (`accountants_copy names a tab of the book` in the log).
 - **While it runs:**
+  - A month is checked only on a day the book could be read. `expenses daily: the book could not be read` (down or
+    refused) or `an append is unfinished` in the log means it waits for the next day; a month still waiting when the
+    next one starts is not checked.
   - When Drive or the sheet is down, a pending folder, proof or row is retried every
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
   - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
-    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again.
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: the list shows each mail's sender and subject (E-D191), so pick only an invoice you expected from a sender you know, then open the filed PDF and check that it is the supplier's.
     Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
-- **Turn it off.** Remove `expenses` from `enabled`, check and restart. Folders, files, rows and the database stay;
-  nothing more is written, so the accountants' copy goes stale: run the macro again meanwhile. To drop the full Drive
-  access too, remove the app in the Google account's security page, then sign in again (§1) for what capture needs.
+- **Turn it off.** Remove `expenses` from `enabled`, then check, restart and publish the Menú (§19 steps 1 and 2),
+  so `/gastos` leaves it. Folders, files, rows and the database stay; nothing more is written, so the accountants'
+  copy goes stale: run the macro again meanwhile. A file or row still pending is written if you turn it on again.
+  To drop the full Drive access too, remove the app in the Google account's security page, then sign in again (§1)
+  for what capture needs.
 
 ### Estados de cuenta (R-G29–R-G35)
 

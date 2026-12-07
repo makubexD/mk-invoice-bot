@@ -306,3 +306,22 @@ async def test_a_bad_id_is_refused_before_any_request() -> None:
             await mailbox.attachments("../x")
 
     assert requests == []
+
+
+async def test_search_returns_the_sender_and_the_decoded_subject() -> None:
+    """E-D191: both come from the metadata request already made."""
+    headers = [
+        {"name": "From", "value": "Someone <someone@example.com>"},
+        {"name": "Subject", "value": "=?utf-8?q?Facturaci=C3=B3n?="},
+    ]
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        if request.url.path == MESSAGES_PATH:
+            return httpx.Response(200, json={"messages": [{"id": "msg_1"}]})
+        body = {"id": "msg_1", "internalDate": INTERNAL_DATE_MS, "payload": {"headers": headers}}
+        return httpx.Response(200, json=body)
+
+    async with _make_mailbox(handler) as mailbox:
+        [message] = await mailbox.search("F001-123", 10)
+
+    assert (message.sender, message.subject) == ("Someone <someone@example.com>", "Facturación")

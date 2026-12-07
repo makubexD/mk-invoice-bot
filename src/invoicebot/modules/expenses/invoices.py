@@ -30,12 +30,14 @@ from invoicebot.modules.expenses import (
     candidates,
     changes,
     expenses,
+    mail_origin,
     names,
     rights,
     screens,
 )
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.candidates import Candidate, Mailed
+from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -47,6 +49,8 @@ Conn = AsyncConnection[Any]
 _DAYS_BEFORE = 15
 #: Document rows of one GA-020 page; "Más" and "Ninguno" follow, 10 rows in all (R-K16).
 _PAGE = 8
+#: Fewer when some came by mail: each of those adds its sender and subject to the message (E-D191).
+_MAIL_PAGE = 3
 _ACTOR = "bot"
 _ASKED = "invoice_asked"
 _OFFERED = "invoice_offered"
@@ -89,12 +93,13 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
     for expense in await _waiting(task):
         by_ruc.setdefault(expense.ruc, []).append(expense)
     for ruc, group in by_ruc.items():
-        mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
-        for expense in group:
-            try:
-                await _search(env, task, expense, mail)
-            except StorageUnavailable:
-                logger.warning("expenses invoices: %s left for the next run", expense.number)
+        async with env.search_lock:
+            mail = await _from_mail(env, ruc, min(expense.since(env) for expense in group)) or []
+            for expense in group:
+                try:
+                    await _search(env, task, expense, mail)
+                except StorageUnavailable:
+                    logger.warning("expenses invoices: %s left for the next run", expense.number)
 
 
 async def _waiting(task: TaskContext, only: int | None = None) -> list[_Waiting]:
@@ -150,19 +155,27 @@ async def _again(
     return None, [], False
 
 
+def _one_at_a_time(env: ExpensesEnv, job: after.Job) -> after.Job:
+    async def waited(task: TaskContext) -> None:
+        async with env.search_lock:
+            await job(task)
+
+    return waited
+
+
 def pick(
     env: ExpensesEnv, expense_id: int, doc: str, *, person: str, typed: tuple[Decimal, str] | None = None
 ) -> after.Job:
     """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none."""
 
-    async def job(task: TaskContext) -> None:
+    async def file_it(task: TaskContext) -> None:
         expense, found, mail_down = await _again(env, task, expense_id)
         if expense is None:
             return
         candidate = next((c for c in found if c.doc == doc), None)
         if candidate is not None and await _changed(task, expense, candidate):
             # Show what the number holds now; that question's rows can then be picked.
-            offset = found.index(candidate) // _PAGE * _PAGE
+            offset = found.index(candidate) // _page(found) * _page(found)
             async with task.transaction() as conn:
                 await _send_question(task, conn, person, expense, found, offset)
             return
@@ -179,7 +192,7 @@ def pick(
             logger.warning("expenses invoices: Drive is unavailable; the chosen invoice was not filed")
             await _say_not_filed(task, person, doc)
 
-    return job
+    return _one_at_a_time(env, file_it)
 
 
 async def _fingerprint(candidate: Candidate) -> dict[str, str | None]:
@@ -213,14 +226,14 @@ async def _say_not_filed(task: TaskContext, person: str, doc: str) -> None:
 def next_page(env: ExpensesEnv, expense_id: int, offset: int, *, person: str) -> after.Job:
     """Return the job that sends ``person`` the rows of GA-020 from ``offset``."""
 
-    async def job(task: TaskContext) -> None:
+    async def send(task: TaskContext) -> None:
         expense, found, _mail_down = await _again(env, task, expense_id)
         if expense is None or len(found) <= offset:
             return
         async with task.transaction() as conn:
             await _send_question(task, conn, person, expense, found, offset)
 
-    return job
+    return _one_at_a_time(env, send)
 
 
 async def decline(conn: Conn, expense: Expense, *, person: str, now: datetime) -> None:
@@ -350,10 +363,15 @@ async def _short_name(conn: Conn, expense: Expense) -> str:
     return "" if row is None else str(row[0])
 
 
+def _page(found: Sequence[Candidate]) -> int:
+    return _MAIL_PAGE if any(c.mailed for c in found) else _PAGE
+
+
 def rows(
     expense_id: int, found: Sequence[Candidate], texts: Mapping[str, str], offset: int = 0
 ) -> tuple[Button, ...]:
     """Return one page of GA-020's list: documents, "Más" when others follow, and "Ninguno"."""
+    size = _page(found)
     page = [
         Button(
             # A row with no total leads to the question of its total first.
@@ -361,10 +379,10 @@ def rows(
             title=c.doc,
             description=None if c.total is None or c.currency is None else names.money(c.total, c.currency),
         )
-        for c in found[offset : offset + _PAGE]
+        for c in found[offset : offset + size]
     ]
-    if len(found) > offset + _PAGE:
-        page.append(screens.button(f"invmore_{expense_id}_{offset + _PAGE}", texts[PIECES["more"]]))
+    if len(found) > offset + size:
+        page.append(screens.button(f"invmore_{expense_id}_{offset + size}", texts[PIECES["more"]]))
     page.append(screens.button(f"invnone_{expense_id}", texts[PIECES["none_of_these"]]))
     return tuple(page)
 
@@ -396,7 +414,8 @@ async def _send_question(
     found: Sequence[Candidate],
     offset: int = 0,
 ) -> None:
-    for candidate in found[offset : offset + _PAGE]:
+    page = found[offset : offset + _page(found)]
+    for candidate in page:
         detail = {"doc": candidate.doc, **await _fingerprint(candidate)}
         await audit_change(conn, task.now(), _ACTOR, _OFFERED, expense.number, detail)
     paid = await changes.paid(conn, expense.expense_id)
@@ -405,7 +424,8 @@ async def _send_question(
         person,
         "GA-020",
         buttons=rows(expense.expense_id, found, task.texts, offset),
-        vendor=expense.short_name,
+        vendor=cut(expense.short_name),
+        mail=mail_origin.block(page, task.texts),
         number=expense.number,
         paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or task.texts[PIECES["no_payments"]],
     )

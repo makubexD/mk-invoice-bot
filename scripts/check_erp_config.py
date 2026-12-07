@@ -3,7 +3,9 @@
 
 Usage: ``check_erp_config.py [path]``. Prints ``ok`` and exits 0, or prints the
 validation message and exits 1. The section of an enabled catalog or bank and a present
-``modules.expenses`` are checked too, on one line that names the section.
+``modules.expenses`` are checked too, on one line that names the section. An enabled
+expenses also needs an active bank account and its Google accounts in the ``config.yaml``
+beside the file, when there is one.
 """
 
 from __future__ import annotations
@@ -38,6 +40,27 @@ def _check_catalog(erp: ErpConfig) -> None:
         load_dictionary(settings.dictionary)
 
 
+def _check_expenses(erp: ErpConfig, config: Path) -> None:
+    """Load the expenses section and, when the module is on, what it cannot work without.
+
+    Raises:
+        ValueError: a bad section, no active account, or a Google account ``config`` does not list.
+        yaml.YAMLError: ``config`` is not YAML.
+        OSError: ``config`` cannot be read.
+    """
+    settings = ExpenseSettings.from_erp(erp)
+    if "expenses" not in erp.enabled:
+        return
+    if not any(account.active for account in settings.accounts):
+        raise ValueError("modules.bank.accounts has no active account to pay from")
+    if not config.exists():
+        return
+    google = (yaml.safe_load(config.read_text(encoding="utf-8")) or {}).get("google") or {}
+    for name in (settings.account, settings.mailbox_account):
+        if name not in (google.get("accounts") or {}):
+            raise ValueError(f"Google account '{name}' is not under google.accounts of {config.name}")
+
+
 #: Per module, what loads the part of ``erp.yaml`` it reads at startup.
 _SECTION_CHECKS: Mapping[str, Callable[[ErpConfig], object]] = {
     "catalog": _check_catalog,
@@ -67,10 +90,10 @@ def main(argv: list[str] | None = None) -> int:
         except (ValueError, yaml.YAMLError, OSError) as exc:
             print(f"modules.{name}:", " ".join(str(exc).split()))
             return 1
-    if "expenses" in erp.modules:
+    if "expenses" in erp.modules or "expenses" in erp.enabled:
         try:
-            ExpenseSettings.from_erp(erp)
-        except ValueError as exc:
+            _check_expenses(erp, Path(args.path).with_name("config.yaml"))
+        except (ValueError, yaml.YAMLError, OSError) as exc:
             print("modules.expenses:", " ".join(str(exc).split()))
             return 1
     print("ok")
