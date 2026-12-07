@@ -54,7 +54,10 @@ from invoicebot.auth.google_oauth import (
 from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
+    DRIVE_SCOPE,
+    GMAIL_READ_SCOPE,
     IDENTITY_SCOPES,
+    SHEETS_SCOPE,
     build_token_provider,
     delivery_accounts,
     google_accounts,
@@ -96,10 +99,12 @@ from invoicebot.config.models import (
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import load_erp_config
 from invoicebot.kernel.menu import db_person_menu, menu_extras
 from invoicebot.kernel.store import db_now, db_people
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
+from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pipeline.commands import menu_entries
@@ -459,10 +464,14 @@ def _auth_google(
     sign-in exits 1, writes no token and resumes nothing, so no invoice leaves
     ``PENDING_AUTH`` without a working token.
     """
-    accounts = google_accounts(cfg)
+    erp_scopes = _erp_google_scopes(settings.config_path.parent)
+    accounts = google_accounts(cfg, erp_scopes)
     if account not in accounts:
         configured = ", ".join(sorted(accounts)) or "none"
         parser.error(f"account {account!r} is not configured; configured accounts: {configured}")
+    # Config validation pins a flow's account; one only the ERP names is checked here.
+    if account not in _google_settings(cfg).accounts:
+        parser.error(f"account {account!r} is missing from google.accounts")
     if settings.database_url is None:
         parser.error("DATABASE_URL must be set to resume waiting invoices")
     if settings.secrets_path is None or settings.age_identity_path is None:
@@ -470,12 +479,13 @@ def _auth_google(
     client_secret = google_secrets(SecretStore.load(settings.secrets_path, settings.age_identity_path)).get(
         GOOGLE_CLIENT_SECRET
     )
+    request = _GoogleRequest(account, google_scopes_for(cfg, account, erp_scopes))
     try:
-        asyncio.run(_google_sign_in(settings, cfg, account, client_secret, show, transport))
+        asyncio.run(_google_sign_in(settings, cfg, request, client_secret, show, transport))
     except (ConsentError, TimeoutError, _SignInError, httpx.HTTPError) as error:
         sys.stderr.write(f"sign-in failed: {error}\n")
         return 1
-    if DRIVE_FILE_SCOPE not in google_scopes_for(cfg, account):
+    if DRIVE_FILE_SCOPE not in request.scopes:
         sys.stdout.write("resumed 0 invoice(s)\n")
         return 0
     count = asyncio.run(_resume_pending_auth(settings.database_url, GOOGLE, account))
@@ -855,10 +865,29 @@ def _google_settings(cfg: Config) -> Google:
     return cfg.google
 
 
+@dataclass(frozen=True)
+class _GoogleRequest:
+    """The account to sign in and the scopes it is asked for."""
+
+    account: str
+    scopes: list[str]
+
+
+def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
+    """Return what the enabled ERP modules need of each Google account (E-D049)."""
+    erp = load_erp_config(config_dir)
+    if "expenses" not in erp.enabled:
+        return {}
+    expenses = ExpenseSettings.from_erp(erp)
+    needs: dict[str, list[str]] = {expenses.account: [DRIVE_SCOPE, SHEETS_SCOPE]}
+    needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
+    return needs
+
+
 async def _google_sign_in(
     settings: Settings,
     cfg: Config,
-    account: str,
+    request: _GoogleRequest,
     client_secret: str,
     show: Callable[[str], None],
     transport: httpx.AsyncBaseTransport | None,
@@ -879,7 +908,7 @@ async def _google_sign_in(
     verifier, challenge = pkce_pair()
     state = secrets.token_urlsafe(_STATE_BYTES)
     redirect_path: asyncio.Future[str] = asyncio.get_running_loop().create_future()
-    scopes = google_scopes_for(cfg, account)
+    account, scopes = request.account, request.scopes
 
     async def answer(reader: asyncio.StreamReader, writer: asyncio.StreamWriter) -> None:
         await _answer_redirect(reader, writer, redirect_path, state)

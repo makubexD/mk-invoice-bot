@@ -11,7 +11,7 @@ in asks for no scope the account's flows do not use.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from pathlib import Path
 
 import httpx
@@ -57,6 +57,8 @@ EMAIL_SCOPE = "email"
 IDENTITY_SCOPES = (OPENID_SCOPE, EMAIL_SCOPE)
 #: The Drive scope a Google sink's account signs in with (R-6.5, D129).
 DRIVE_FILE_SCOPE = "https://www.googleapis.com/auth/drive.file"
+#: The whole Drive, for the ERP: it works in folders the owner made, which ``drive.file`` cannot see (E-D049).
+DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 #: The Sheets scope an account needs only for the owner's existing sheet (R-6.5, D145).
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 #: The Gmail scope a ``gmail`` inbox's account signs in with (R-6.5, D129).
@@ -155,16 +157,21 @@ def _gmail_inbox_accounts(cfg: Config) -> set[str]:
     return {account for flow in cfg.flows.values() for account in gmail_inbox_accounts_in(flow)}
 
 
-def google_accounts(cfg: Config) -> set[str]:
-    """Return every account a Google sink or a ``gmail`` inbox names (R-6.5, D129, D138)."""
-    return {account for flow in cfg.flows.values() for account in google_accounts_in(flow)}
+def google_accounts(cfg: Config, erp_scopes: Mapping[str, Sequence[str]] | None = None) -> set[str]:
+    """Return every account a Google sink, a ``gmail`` inbox or the ERP names (R-6.5, D129, D138)."""
+    named = {account for flow in cfg.flows.values() for account in google_accounts_in(flow)}
+    return named | set(erp_scopes or ())
 
 
-def google_scopes_for(cfg: Config, account: str) -> list[str]:
-    """Return the Google scopes ``account`` needs for the configured flows (R-6.5, D129).
+def google_scopes_for(
+    cfg: Config, account: str, erp_scopes: Mapping[str, Sequence[str]] | None = None
+) -> list[str]:
+    """Return the Google scopes ``account`` needs for the flows and the ERP (R-6.5, D129, E-D049).
+
+    ``erp_scopes`` maps an account to what the ERP modules need of it; the caller builds it.
 
     Raises:
-        ValueError: no Google sink or ``gmail`` inbox names ``account``.
+        ValueError: no Google sink, ``gmail`` inbox or ERP module names ``account``.
     """
     scopes: list[str] = []
     if account in _google_sink_accounts(cfg):
@@ -173,9 +180,10 @@ def google_scopes_for(cfg: Config, account: str) -> list[str]:
         scopes.append(SHEETS_SCOPE)
     if account in _gmail_inbox_accounts(cfg):
         scopes.append(GMAIL_READ_SCOPE)
+    scopes.extend((erp_scopes or {}).get(account, ()))
     if not scopes:
         raise ValueError(f"no Google sink or gmail inbox names account {account!r}")
-    return [*IDENTITY_SCOPES, *scopes]
+    return list(dict.fromkeys((*IDENTITY_SCOPES, *scopes)))
 
 
 def personal_drive(settings: Settings, cfg: Config, http: httpx.AsyncClient) -> GraphDrive:
