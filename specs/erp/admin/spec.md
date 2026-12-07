@@ -159,6 +159,32 @@ Texts of A3, Ajustes (R-A16 to R-A20):
 | AD-507 | Pestaña «{tab}»                                                                        |
 | AD-508 | Carpeta …{end}                                                                         |
 
+Texts of A4, the value kinds (R-A19, R-A21):
+
+| Id     | Text                                                                          |
+| ------ | ----------------------------------------------------------------------------- |
+| AD-080 | Escribe el porcentaje. Ejemplo: 10 o 12.5.                                    |
+| AD-081 | Escribe el texto en una sola línea, de hasta {max} letras.                    |
+| AD-082 | Escribe la hora, de 00:00 a 23:59. Ejemplo: 08:00.                            |
+| AD-083 | Toca una opción o escribe su nombre.                                          |
+| AD-084 | Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.             |
+| AD-085 | Listo: {setting} vuelve al original. Si hoy ya se cumplió, vale desde mañana. |
+| AD-086 | Busca {side}: escribe parte de su nombre o código.                            |
+| AD-087 | Toca {side}, o escribe otra palabra.                                          |
+| AD-088 | No puedo agregarlo: ya está en la lista o no es válido.                       |
+| AD-089 | ¿Cuál quito?                                                                  |
+| AD-090 | ¿Quito este?\n{row}                                                           |
+| AD-091 | Listo: agregué {row}. Se usa desde ahora.                                     |
+| AD-092 | Listo: quité {row}. Se usa desde ahora.                                       |
+| AD-129 | Horarios                                                                      |
+| AD-130 | Ventas                                                                        |
+| AD-131 | Compras                                                                       |
+| AD-132 | Gastos                                                                        |
+| AD-133 | Agregar                                                                       |
+| AD-134 | Quitar                                                                        |
+| AD-135 | Sí, quitar                                                                    |
+| AD-509 | ninguno                                                                       |
+
 Texts of A4, e-mail per person (R-A22):
 
 | Id     | Text                                                                             |
@@ -190,6 +216,10 @@ Texts of A4, e-mail per person (R-A22):
 | E-D203 | 2026-12-07. A setting key is `<module>.<path>` under `modules`. A sheet setting is the file and the tab together, picked from the file's own tabs, so a new file and its new tab change in one step. A stored value that no longer passes the model is not used and its key is logged (as R-A7). |
 | E-D204 | 2026-12-07. A3's settings apply from now. A message or task keeps the values it started with.                                                                                                                                                                                                    |
 | E-D205 | 2026-12-07. Only the file id is taken from an https Drive or Docs address; the file is checked after the message commits.                                                                                                                                                                        |
+| E-D206 | 2026-12-07. An account choice is the choice kind, its options given by the declaring module. A choice with no value shows "ninguno".                                                                                                                                                             |
+| E-D207 | 2026-12-07. A percent takes up to two decimals, with `.` or `,` and an optional `%`; the module's model sets the range.                                                                                                                                                                          |
+| E-D208 | 2026-12-07. A time's confirmation says it applies from tomorrow when today's run already happened; every other A4 kind applies from now.                                                                                                                                                         |
+| E-D209 | 2026-12-07. A list of pairs is stored whole, as `[[first id, second id], ...]`, in the setting's one row.                                                                                                                                                                                        |
 
 ## 6. Capture (A7)
 
