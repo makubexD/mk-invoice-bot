@@ -9,6 +9,7 @@ import pytest
 
 from invoicebot.modules.bank.names import (
     account_label,
+    account_list_label,
     account_title,
     capped,
     currency_word,
@@ -128,3 +129,24 @@ def test_capped_cuts_after_nine_lines() -> None:
     lines = [f"l{i}" for i in range(12)]
     assert capped(lines) == [*lines[:9], "y 3 más"]
     assert capped(lines[:9]) == lines[:9]
+
+
+def test_parse_legacy_group_that_took_no_part_is_no_match() -> None:
+    """D4: an optional ``month`` or ``year`` group left empty is no match, not a crash."""
+    account = _account(legacy_pattern=r"EECC (?P<month>\w+)?-?(?P<year>\d{4})\.pdf")
+    assert parse_file_name("EECC -2026.pdf", [account]) is None
+
+
+def test_account_list_label_cuts_a_long_name() -> None:
+    """R-G33: a list line keeps the first 20 characters of the name; the single-account label stays whole."""
+    account = _account(name="Banco de Ahorro y Credito")
+    assert len(account.name) == 25
+    assert account_list_label(account) == "Banco de Ahorro y Cr · soles"
+    assert account_label(account) == "Banco de Ahorro y Credito · soles"
+
+
+def test_parse_legacy_superscript_digit_is_no_match() -> None:
+    """D4: ``²`` passes ``isdigit`` but is no month; the name is no match, not a crash."""
+    account = _account(legacy_pattern=r"EECC (?P<month>\w+)-(?P<year>\w+)\.pdf")
+    assert parse_file_name("EECC ²-2026.pdf", [account]) is None
+    assert parse_file_name("EECC 11-²⁶.pdf", [account]) is None

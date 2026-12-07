@@ -451,8 +451,9 @@ Files: `src/invoicebot/modules/bank/intake.py`, `src/invoicebot/modules/bank/han
      file reaches capture);
    - its bytes through the media seam, in memory; if the seam writes a file, delete it in a `finally`. The input is
      never written to Drive, `data_dir`, the database or a log;
-   - `deps.pdf_unlocker.unlock(data)`: `PdfLocked` → BA-005; `PdfUnreadable` → BA-006 with "Es una factura";
-   - `statement.match(text, settings.active_accounts)`: `NotStatement` → BA-006 with "Es una factura";
+   - `deps.pdf_unlocker.unlock(data)`: `PdfLocked` → BA-005; `PdfUnreadable` → BA-006 with "Es una factura".
+     `unlock` takes the heavy slot itself and is never called while `HEAVY` is held: it is not reentrant;
+   - `statement.match(text, settings.active_accounts)`, in `asyncio.to_thread` since it scans untrusted text: `NotStatement` → BA-006 with "Es una factura";
      `WrongCurrency` → BA-009 (`currency` as the word, `account` as `account_label`); `NotOneMonth` → BA-007;
    - `Matched`: a `bank_statements` row for the month → BA-008 with its `file_name`; else `year_folder(create=True)`;
      a file there that `parse_file_name` reads as this account and month → record the row from this PDF with that
@@ -469,6 +470,8 @@ Files: `src/invoicebot/modules/bank/intake.py`, `src/invoicebot/modules/bank/han
      folder created), a row with 1,200.00 / 800.00 / 5,000.00, BA-002 with "Lo guardé como";
    - an encrypted month PDF of BB-USD 2026-11 with `clave-a` → the stored bytes open with no password and differ from
      the input, BA-002 with "Quité la clave y lo guardé como";
+   - the slot the unlocker waits for has no deadline: with the real `HEAVY` passed as `slot`, a statement is filed
+     (the handler never holds it when it calls `unlock`);
    - after every case: neither an encrypted input's bytes nor `clave-a` appear in `FakeFolders`, `bank_statements`,
      `k_audit`, `outbox` or the captured logs;
    - a PDF locked with another password → BA-005, nothing stored; a text PDF of an invoice → BA-006 with "Es una
@@ -527,10 +530,15 @@ Files: `docs/runbook.md`.
      `scripts/check_erp_config.py`;
    - passwords: add each `password_secret` with `scripts/secrets_edit.py` (scope `bank`); a missing one is logged by
      name at startup and that account's locked PDFs answer BA-005;
+   - open from the bank-fixes review, to settle with the owner before turning it on: every configured password is
+     tried on every chat PDF, so a sender can test a guess; with `HELPER_SANDBOX` off the helper has no sandbox, and
+     in the image `/tmp` and the home folder stay writable under it; the copy without security can be larger than
+     the client's output cap, as can accented text once JSON-escaped, and keeps an inert `/Encrypt` entry for an
+     xref-stream PDF; the client does not check the types of the helper's answer;
    - turning it on, only after all three: E4a part 3's Drive adapter with the full Drive scope (E-D049); the
      composition-root change, written out for the coordinator: in `app.py` and `cli.py`,
-     `ModuleDeps(…, pdf_unlocker=build_unlocker(store, bank_section))`, where `bank_section` is `modules.bank` of
-     `erp.yaml`; `bank` added to `enabled` and a restart;
+     `ModuleDeps(…, pdf_unlocker=build_unlocker(store, bank_section, helper_prefix=prefixes.image, slot=HEAVY))`,
+     where `bank_section` is `modules.bank` of `erp.yaml`; `bank` added to `enabled` and a restart;
    - the first run sends the backlog (BA-003); the owner's first real statement is checked in a Claude session on the
      server, never the `mk-exec` worker, and a header it does not read becomes a fixes plan (D14);
    - what BA-005 to BA-009 mean for the owner and what to do; the bank line of the monthly check (R-G34).

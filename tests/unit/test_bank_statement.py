@@ -105,6 +105,45 @@ def test_match_month_statement_with_two_months_is_not_one_month() -> None:
     assert "OCTUBRE" in result.period_text
 
 
+@pytest.mark.parametrize(
+    "account_line",
+    [
+        "Cuenta: 191-****1234 - 01/12/2026",
+        "Cuenta: 191-****1234 1 de 2",
+        "Cuenta: 191-1234561234 - 01/12/2026",
+        "Cuenta: 191-1234561234 1 de 2",
+        "Cuenta: **** **** 1234",
+    ],
+)
+def test_match_a_number_after_the_account_does_not_hide_it(account_line: str) -> None:
+    """D14: a date or page number after the account number leaves it readable."""
+    result = match(f"{account_line}\nMoneda: SOLES\nPeriodo: 01/11/2026 al 30/11/2026", ACCOUNTS)
+    assert isinstance(result, Matched)
+    assert result.account.last4 == "1234"
+
+
+def test_match_a_line_of_another_account_is_not_this_one() -> None:
+    """D14: ``191-****5678`` followed by a date is not the account ending in 1234."""
+    text = "Cuenta: 191-****5678 - 01/12/2026\nMoneda: SOLES\nPeriodo: 01/11/2026 al 30/11/2026"
+    result = match(text, [account for account in ACCOUNTS if account.last4 == "1234"])
+    assert result == NotStatement()
+
+
+def test_match_a_transfer_line_to_another_account_does_not_take_the_statement() -> None:
+    """D14: a ``cuenta`` line below the header names someone else's account."""
+    other = ACCOUNTS[0].model_copy(update={"code": "BC-PEN", "last4": "9999"})
+    movements = ["01/11 MOVIMIENTO 1.00"] * 20 + ["TRANSF. A CUENTA 191-****9999 15,000.00"]
+    result = match(_range() + "\n" + "\n".join(movements), [other, *ACCOUNTS])
+    assert isinstance(result, Matched)
+    assert result.account.last4 == "1234"
+
+
+def test_match_a_header_naming_two_accounts_is_not_a_statement() -> None:
+    """D14: with two accounts of the currency in the header, neither is guessed."""
+    other = ACCOUNTS[0].model_copy(update={"code": "BC-PEN", "last4": "9999"})
+    assert match("Cuenta destino: 191-****9999\n" + _range(), [other, *ACCOUNTS]) == NotStatement()
+
+
 def test_match_unknown_last4_is_not_a_statement() -> None:
     """R-G33: a last4 no account has is not a statement."""
     assert match(_range(last4="9999"), ACCOUNTS) == NotStatement()
