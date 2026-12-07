@@ -1,0 +1,259 @@
+"""Filing documents on an expense: "Adjuntar" and "Marcar sin factura" (R-G10, R-G11, R-G13, R-G26, D10, D11).
+
+The file waiting for its kind, number or total is kept in the focus by reference, as a channel and
+attachment, and read again when it is filed.
+"""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import PurePosixPath
+from typing import Any, Final
+
+from invoicebot.channels.base import Attachment, InboundMessage
+from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import after, api, changes, drive, expenses, names, reading
+from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
+from invoicebot.modules.expenses.screens_actions import allowed_expense
+from invoicebot.modules.expenses.screens_card import CARD_STEP, row_id, show_card
+from invoicebot.modules.expenses.screens_proof import draft_of, new_token, pressed, stale
+from invoicebot.modules.expenses.texts_es import PIECES
+
+ATTACH_STEP: Final = "adj_archivo"
+_NUMBER_STEP: Final = "adj_numero"
+_TOTAL_STEP: Final = "adj_total"
+#: The kinds GA-010 offers, with their row titles.
+_KINDS: Final = (
+    ("invoice", "invoice"),
+    ("guia", "guia"),
+    ("quote", "quote"),
+    ("payment_proof", "payment_proof"),
+    ("other", "other_document"),
+)
+_EXTENSION_OF: Final = {mime: ext for ext, mime in drive.EXTENSIONS.items()}
+_DEFAULT_CURRENCY: Final = "PEN"
+
+type State = dict[str, Any]
+
+
+def _state_for(expense: Expense) -> State:
+    return {"expense_id": expense.id, "number": expense.number, "ask": new_token()}
+
+
+@screen("attach")
+async def _start(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    expense = await allowed_expense(ctx, row_id(arg), "change")
+    if expense is not None:
+        await _ask_kind(ctx, _state_for(expense))
+
+
+async def _ask_kind(ctx: ModuleContext, state: State) -> None:
+    """GA-010: what the file is, whether it is already here or still to come."""
+    state = {**state, "ask": state.get("ask") or new_token()}
+    await ctx.set_focus(ATTACH_STEP, state)
+    rows = tuple(choice("kind", kind, state["ask"], PIECES[title]) for kind, title in _KINDS)
+    await ctx.reply("GA-010", buttons=rows, record=state["number"])
+
+
+async def _ask_file(ctx: ModuleContext, state: State) -> None:
+    await ctx.set_focus(ATTACH_STEP, state)
+    await ctx.reply("GA-011", record=state["number"])
+
+
+@screen("kind")
+async def _picked_kind(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    value = pressed(ctx, ATTACH_STEP, arg)
+    if value is None or value not in {kind for kind, _ in _KINDS}:
+        await stale(ctx, seams, msg)
+        return
+    state = {**draft_of(ctx), "kind": value}
+    if "file" in state:
+        await _take(ctx, seams, state)
+        return
+    await _ask_file(ctx, state)
+
+
+@step(ATTACH_STEP)
+async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
+    """Keep the file and ask its kind, or take it as the kind already chosen."""
+    state = draft_of(ctx)
+    if msg.attachments:
+        attachment = msg.attachments[0].model_dump(mode="json")
+        state = {**state, "file": {"channel": msg.channel, "attachment": attachment}}
+    if "kind" not in state:
+        await _ask_kind(ctx, state)
+    elif msg.attachments:
+        await _take(ctx, seams, state)
+    else:
+        await _ask_file(ctx, state)
+
+
+async def _read(seams: Seams, state: State) -> MediaFile | None:
+    """Return the kept file's bytes; None for one too large or of a type no expense saves."""
+    kept = state["file"]
+    try:
+        file = await seams.media.read(kept["channel"], Attachment.model_validate(kept["attachment"]))
+    except MediaRefused:
+        return None
+    return file if file.mime in _EXTENSION_OF else None
+
+
+def _without_file(state: State) -> State:
+    return {key: value for key, value in state.items() if key != "file"}
+
+
+async def _take(ctx: ModuleContext, seams: Seams, state: State) -> None:
+    """File the kept file as its kind; one that cannot be that kind asks for another (GA-011)."""
+    file = await _read(seams, state)
+    if file is None:
+        await _ask_file(ctx, _without_file(state))
+    elif state["kind"] != "invoice":
+        await _file_other(ctx, seams, state, file)
+    elif _EXTENSION_OF[file.mime] == "xml":
+        await _ask_file(ctx, {**_without_file(state), **await _xml_fields(seams, file)})
+    elif _EXTENSION_OF[file.mime] != "pdf":
+        await _ask_file(ctx, _without_file(state))
+    else:
+        await _invoice(ctx, seams, await _with_document(seams, state, file))
+
+
+async def _xml_fields(seams: Seams, file: MediaFile) -> State:
+    """Return what an invoice XML gives of the document, its total and currency (D11)."""
+    if seams.reader is None:
+        return {}
+    read = await seams.reader.read(file)
+    found = None if read.doc is None else reading.doc_from_text(read.doc)
+    values: State = {}
+    if found is not None:
+        values["doc_kind"], values["doc"] = found
+    if read.total is not None:
+        values["total"] = str(read.total)
+        values["currency"] = read.currency
+    return values
+
+
+async def _with_document(seams: Seams, state: State, file: MediaFile) -> State:
+    """Return the state with the invoice's number from the XML, the file's name or its text layer."""
+    if "doc" in state:
+        return state
+    found = reading.doc_from_name(file.name)
+    if found is None and seams.reader is not None:
+        found = reading.doc_from_text((await seams.reader.read(file)).text)
+    return state if found is None else {**state, "doc_kind": found[0], "doc": found[1]}
+
+
+async def _invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
+    """Ask for the number (GA-012) or total (GA-013) still unknown, else file the invoice."""
+    if "doc" not in state:
+        await ctx.set_focus(_NUMBER_STEP, state)
+        await ctx.reply("GA-012", record=state["number"])
+    elif "total" not in state:
+        await ctx.set_focus(_TOTAL_STEP, state)
+        await ctx.reply("GA-013", record=state["number"])
+    else:
+        await _file_invoice(ctx, seams, state)
+
+
+@step(_NUMBER_STEP)
+async def _typed_number(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    state = draft_of(ctx)
+    found = reading.doc_from_text(text)
+    if found is not None:
+        state = {**state, "doc_kind": found[0], "doc": found[1]}
+    await _invoice(ctx, seams, state)
+
+
+@step(_TOTAL_STEP)
+async def _typed_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    state = draft_of(ctx)
+    money = reading.typed_amount(text)
+    if money is not None:
+        state = {**state, "total": str(money[0]), "currency": money[1]}
+    await _invoice(ctx, seams, state)
+
+
+async def _currency(ctx: ModuleContext, expense_id: int) -> str:
+    """Return the currency of a total that names none: the first payment's, else soles."""
+    paid = await expenses.payments(ctx.conn, expense_id)
+    return paid[0].currency if paid else _DEFAULT_CURRENCY
+
+
+async def _save(
+    ctx: ModuleContext,
+    seams: Seams,
+    state: State,
+    file: MediaFile,
+    *,
+    label: str | None = None,
+    invoice: tuple[str, str, Decimal | None, str | None] | None = None,
+) -> None:
+    """Save the file on Drive and record it; an unreachable Drive fails the message and records nothing."""
+    await api.file_document(
+        ctx.conn,
+        ctx.areas,
+        seams.env(ctx.timezone),
+        person=ctx.person,
+        expense_id=state["expense_id"],
+        kind=state["kind"],
+        label=label,
+        data=file.data,
+        ext=_EXTENSION_OF[file.mime],
+        mime=file.mime,
+        invoice=invoice,
+        now=ctx.now,
+    )
+
+
+async def _file_other(ctx: ModuleContext, seams: Seams, state: State, file: MediaFile) -> None:
+    expense = await allowed_expense(ctx, state["expense_id"], "change")
+    if expense is None:
+        return
+    # "Otro documento" is labelled with the sent file's name (D10).
+    label = names.clean_label(PurePosixPath(file.name).stem) if state["kind"] == "other" else None
+    await _save(ctx, seams, state, file, label=label)
+    await show_card(ctx, expense.id, expense.number)
+
+
+async def _file_invoice(ctx: ModuleContext, seams: Seams, state: State) -> None:
+    """File the PDF invoice, rewrite its book rows after the commit and confirm with GA-014."""
+    expense = await allowed_expense(ctx, state["expense_id"], "change")
+    if expense is None:
+        return
+    file = await _read(seams, state)
+    if file is None:
+        await _ask_file(ctx, _without_file(state))
+        return
+    currency = state.get("currency") or await _currency(ctx, expense.id)
+    invoice = (state["doc_kind"], state["doc"], Decimal(state["total"]), currency)
+    await _save(ctx, seams, state, file, invoice=invoice)
+    await _rewrite_after(ctx, seams, expense)
+    concept = names.concept(expense.folder_name, "filed", state["doc"])
+    await _confirm(ctx, expense, "GA-014", doc=state["doc"], concept=concept)
+
+
+async def _rewrite_after(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
+    env = seams.env(ctx.timezone)
+    ctx.after_commit(after.after_message(env, expense.id, [], person=ctx.person, rewrite=True))
+
+
+async def _confirm(ctx: ModuleContext, expense: Expense, text_id: str, **values: object) -> None:
+    """Send the confirmation with a way back to the card, which stays the focus."""
+    await ctx.set_focus(CARD_STEP, {"expense_id": expense.id, "number": expense.number})
+    back = button(f"card_{expense.id}", PIECES["back"])
+    await ctx.reply(text_id, buttons=(back,), record=expense.number, **values)
+
+
+@screen("noinv")
+async def _no_invoice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    expense = await allowed_expense(ctx, row_id(arg), "change")
+    if expense is None:
+        return
+    if expense.invoice_state != "missing":
+        await show_card(ctx, expense.id, expense.number)
+        return
+    await changes.mark_no_invoice(ctx.conn, expense.id, actor=ctx.person, now=ctx.now)
+    await _rewrite_after(ctx, seams, expense)
+    concept = names.concept(expense.folder_name, "not_applicable", None)
+    await _confirm(ctx, expense, "GA-024", concept=concept)

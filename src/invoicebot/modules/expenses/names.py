@@ -16,6 +16,9 @@ _SYMBOLS: Final = {"PEN": "S/", "USD": "USD"}
 _CONTROL: Final = re.compile(r"[\x00-\x1f\x7f]")
 _SPACES: Final = re.compile(r" {2,}")
 _NN_PREFIX: Final = re.compile(r"^(\d{1,3})_")
+_OVERSIZED_NN_PREFIX: Final = re.compile(r"^\d{4,}_")
+_SHORT_NAME_MAX: Final = 40
+_LABEL_MAX: Final = 20
 _CONCEPT: Final = re.compile(r"^\s*\((\d{1,3})_([^)]+)\)\s*(?:--\s*(.*))?$")
 _DATE_TEXT: Final = re.compile(r"^(\d{1,2})/(\d{1,2})/(\d{4})$")
 _PAIR_FORMS: Final = (
@@ -60,6 +63,33 @@ def nn_prefix(name: str) -> int | None:
     """Return the number a folder name starts with, one to three digits, or None (R-G8)."""
     found = _NN_PREFIX.match(name)
     return int(found.group(1)) if found else None
+
+
+def has_oversized_prefix(name: str) -> bool:
+    """Say whether a folder name starts with four or more digits, which is never a payee number."""
+    return _OVERSIZED_NN_PREFIX.match(name) is not None
+
+
+def _clean(text: str, limit: int) -> str:
+    """Remove control characters, collapse spaces and cut to ``limit`` characters."""
+    spaced = " ".join(_CONTROL.sub("", text).split())
+    return spaced[:limit].rstrip()
+
+
+def clean_short_name(text: str) -> str | None:
+    """Return a payee's short name as a folder may carry it, or None if nothing usable is left (D10).
+
+    Parentheses are refused so the book concept ``(NN_name)`` reads back to the same name (R-G17).
+    """
+    cleaned = _clean(text, _SHORT_NAME_MAX)
+    if not cleaned or "(" in cleaned or ")" in cleaned:
+        return None
+    return cleaned
+
+
+def clean_label(text: str) -> str:
+    """Return a document label as a file name may carry it (D10)."""
+    return _clean(text, _LABEL_MAX)
 
 
 def concept(folder: str, invoice_state: InvoiceState, doc: str | None) -> str:

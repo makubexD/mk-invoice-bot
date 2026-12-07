@@ -3,28 +3,35 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import yaml
+from psycopg import AsyncConnection
 from pydantic import ValidationError
 
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import DailySettings, module_daily_tasks
+from invoicebot.kernel.files import FileReader, Media
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.texts import merge
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
-from invoicebot.pipeline.intake_config import admin_profiles
+from invoicebot.pipeline.intake import handle_inbound
+from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.store.db import Pool
 from invoicebot.sunat.port import SunatPort
 
@@ -33,10 +40,15 @@ logger = logging.getLogger(__name__)
 
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
-    """What a module needs from outside the ERP config to be built: the SUNAT port and company RUC."""
+    """What a module needs from outside the ERP config to be built: the SUNAT port, RUC and file seams."""
 
     sunat: SunatPort
     company_ruc: str
+    folders: Folders | None = None
+    sheets: SheetValues | None = None
+    reader: FileReader | None = None
+    media: Media | None = None
+    data_dir: Path | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
@@ -91,17 +103,36 @@ async def erp_wiring(
         address_taken_for(cfg, senders),
         cfg.owner.timezone,
         MenuSlot(),
+        _capture_for(cfg),
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
-    front_door = FrontDoor(registry, focus_timeout, texts, services)
-    daily_tasks = module_daily_tasks(
-        registry,
-        pool,
-        services,
-        texts,
-        DailySettings(cfg.owner.profile, lambda: datetime.now(UTC), focus_timeout),
-    )
+    settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout)
+    after = AfterCommit(pool, services, texts, settings)
+    front_door = FrontDoor(registry, focus_timeout, texts, services, after)
+    daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     return ErpWiring(front_door, services, daily_tasks)
+
+
+def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:
+    """Build the hook that hands a stored file to capture, with the settings the webhook uses (D4)."""
+    intake = intake_settings(cfg)
+
+    async def capture(conn: AsyncConnection[Any], msg: InboundMessage) -> object:
+        return await handle_inbound(
+            conn,
+            msg,
+            max_queued_per_sender=intake.max_queued_per_sender,
+            media_max_bytes=intake.media_max_bytes,
+            timezone=intake.timezone,
+            roles=intake.roles,
+        )
+
+    return capture
+
+
+def _utc_now() -> datetime:
+    """The clock the daily and after-commit contexts share."""
+    return datetime.now(UTC)
 
 
 def _log_shadowed_people(cfg: Config, people: Iterable[DbPerson]) -> None:

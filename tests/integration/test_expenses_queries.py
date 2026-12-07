@@ -23,7 +23,9 @@ Pool = AsyncConnectionPool[AsyncConnection[Any]]
 Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 11, 30, 15, 0, tzinfo=UTC)
-TOMORROW = NOW + timedelta(days=1)
+# Covers are judged by the database clock, so their ends are relative to the real one.
+TOMORROW = datetime.now(UTC) + timedelta(days=1)
+YESTERDAY = datetime.now(UTC) - timedelta(days=1)
 OWNER = "yo"
 
 
@@ -105,32 +107,35 @@ async def test_require_raises_with_the_action() -> None:
 async def test_pending_is_scoped_oldest_first_and_counted(conn: Conn) -> None:
     """R-G3, R-G23: each person's pending list, the cover's, and the owner's."""
     found = await _fill(conn)
-    ana = await queries.scope(conn, "ana", {"gastos"}, NOW)
+    ana = await queries.scope(conn, "ana", {"gastos"})
     rows = await queries.pending(conn, ana)
     assert [r.expense_id for r in rows] == [found["a1"].id, found["a2"].id]
     assert all(r.missing == ("factura",) and r.short_name == "Grifo Sur" for r in rows)
     assert await queries.count_pending(conn, ana) == 2
-    luis = await queries.scope(conn, "luis", {"gastos"}, NOW)
+    luis = await queries.scope(conn, "luis", {"gastos"})
     assert [r.expense_id for r in await queries.pending(conn, luis)] == [found["l1"].id]
-    marta = await queries.scope(conn, "marta", {"gastos"}, NOW)
+    marta = await queries.scope(conn, "marta", {"gastos"})
     assert [r.expense_id for r in await queries.pending(conn, marta)] == [found["a1"].id, found["a2"].id]
-    owner = await queries.scope(conn, OWNER, {"admin"}, NOW)
+    owner = await queries.scope(conn, OWNER, {"admin"})
     assert len(await queries.pending(conn, owner)) == 3
 
 
 async def test_scope_after_the_cover_ends_is_only_the_holders_own(conn: Conn) -> None:
-    """R-G23: once the cover ends, marta sees nothing of ana's."""
+    """R-G23, R-K20: a cover that ended by the database clock shows nothing, whatever the caller's time."""
+    assert YESTERDAY > NOW  # to a caller still at NOW the cover would look running
     await _fill(conn)
-    marta = await queries.scope(conn, "marta", {"gastos"}, TOMORROW + timedelta(hours=1))
+    await store.add_cover(conn, store.Cover("marta", "ana", frozenset({"gastos"}), YESTERDAY), OWNER, NOW)
+    marta = await queries.scope(conn, "marta", {"gastos"})
     assert marta.creators == frozenset({"marta"})
     assert await queries.pending(conn, marta) == []
 
 
-async def test_a_cover_of_another_area_shows_no_expense(conn: Conn) -> None:
-    """R-G23: a cover grants only the areas it names; a ventas-only cover gives no view of ana's expenses."""
+@pytest.mark.parametrize("area", ["ventas", "compras"])
+async def test_a_cover_of_another_area_shows_no_expense(conn: Conn, area: str) -> None:
+    """R-G23: a cover grants only the areas it names, so one without gastos shows none of ana's expenses."""
     await _open(conn, "ana", 0)
-    await store.add_cover(conn, store.Cover("marta", "ana", frozenset({"ventas"}), TOMORROW), OWNER, NOW)
-    marta = await queries.scope(conn, "marta", {"gastos"}, NOW)
+    await store.add_cover(conn, store.Cover("marta", "ana", frozenset({area}), TOMORROW), OWNER, NOW)
+    marta = await queries.scope(conn, "marta", {"gastos"})
     assert marta.creators == frozenset({"marta"})
     assert await queries.pending(conn, marta) == []
 
@@ -139,7 +144,7 @@ async def test_pending_pages_of_nine(conn: Conn) -> None:
     """R-G3: eleven pending expenses make a page of nine and a page of two."""
     for index in range(11):
         await _open(conn, "ana", index)
-    ana = await queries.scope(conn, "ana", {"gastos"}, NOW)
+    ana = await queries.scope(conn, "ana", {"gastos"})
     assert len(await queries.pending(conn, ana, offset=0)) == 9
     assert len(await queries.pending(conn, ana, offset=9)) == 2
 
@@ -147,7 +152,7 @@ async def test_pending_pages_of_nine(conn: Conn) -> None:
 async def test_visible_hides_other_creators_expenses(conn: Conn) -> None:
     """R-G23: luis cannot open ana's expense."""
     found = await _fill(conn)
-    luis = await queries.scope(conn, "luis", {"gastos"}, NOW)
+    luis = await queries.scope(conn, "luis", {"gastos"})
     assert await queries.visible(conn, luis, found["a1"].id) is None
     assert await queries.visible(conn, luis, found["l1"].id) == found["l1"]
 
@@ -155,7 +160,7 @@ async def test_visible_hides_other_creators_expenses(conn: Conn) -> None:
 async def test_of_parties_lists_newest_first_with_cancelled_ones(conn: Conn) -> None:
     """R-G22: a payee's expenses of the person, newest first, the cancelled one included."""
     found = await _fill(conn)
-    ana = await queries.scope(conn, "ana", {"gastos"}, NOW)
+    ana = await queries.scope(conn, "ana", {"gastos"})
     rows = await queries.of_parties(conn, ana, [found["a1"].party_id])
     assert [r.expense_id for r in rows] == [found[k].id for k in ("a4", "a3", "a2", "a1")]
     assert rows[0].missing == ()

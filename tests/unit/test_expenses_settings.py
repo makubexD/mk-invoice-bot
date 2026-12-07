@@ -8,7 +8,7 @@ import pytest
 from pydantic import ValidationError
 
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.expenses.settings import Account, ExpenseSettings, account_for
 
 SECTION: dict[str, Any] = {"facturas_folder_id": "f", "book": {"spreadsheet_id": "s", "tab": "2026"}}
 
@@ -83,3 +83,24 @@ def test_an_unknown_currency_is_refused() -> None:
         ExpenseSettings.from_erp(
             _erp({"expenses": SECTION, "bank": {"accounts": [_account("BA-EUR", "EUR")]}})
         )
+
+
+@pytest.mark.parametrize(
+    ("accounts", "currency", "expected"),
+    [
+        ((("PEN", True),), "PEN", "A0"),
+        ((("PEN", True), ("PEN", True)), "PEN", None),
+        ((("PEN", False),), "PEN", None),
+        ((("PEN", True),), "USD", None),
+    ],
+)
+def test_account_for(accounts: tuple[tuple[str, bool], ...], currency: str, expected: str | None) -> None:
+    """R-G7: only a single active account of the currency is taken without asking."""
+    known = [
+        Account.model_validate(
+            {"code": f"A{i}", "name": "Banco A", "currency": c, "sheet_code": "S", "active": on}
+        )
+        for i, (c, on) in enumerate(accounts)
+    ]
+    found = account_for(known, currency)
+    assert (found.code if found else None) == expected

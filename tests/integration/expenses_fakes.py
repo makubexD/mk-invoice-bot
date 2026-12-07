@@ -6,6 +6,8 @@ from collections.abc import Callable, Sequence
 from dataclasses import dataclass, field
 from typing import Any
 
+from invoicebot.channels.base import Attachment, ChannelName
+from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
 from invoicebot.kernel.storage import Cell, DriveItem, StorageUnavailable
 
 ALPHABET_SIZE = 26
@@ -164,3 +166,43 @@ class FakeSheet:
         self.writes.append((spreadsheet_id, tab, row, first_col, tuple(values)))
         if self.after_write is not None:
             self.after_write()
+
+
+class FakeMedia:
+    """A ``Media`` that returns the files put by ``media_ref``, and fails on demand."""
+
+    def __init__(self) -> None:
+        self.reads: list[str] = []
+        self._files: dict[str, MediaFile] = {}
+        self._failures = 0
+        self._refused = False
+
+    def put(self, media_ref: str, data: bytes, mime: str, name: str) -> None:
+        """Seed the file ``media_ref`` resolves to."""
+        self._files[media_ref] = MediaFile(data=data, mime=mime, name=name)
+
+    def fail(self, times: int = 1, *, refused: bool = False) -> None:
+        """Make the next ``times`` reads raise ``MediaUnavailable``, or ``MediaRefused`` when ``refused``."""
+        self._failures = times
+        self._refused = refused
+
+    async def read(self, channel: ChannelName, attachment: Attachment) -> MediaFile:
+        """Return the seeded file, or fail while a failure is armed."""
+        self.reads.append(attachment.media_ref)
+        if self._failures > 0:
+            self._failures -= 1
+            raise MediaRefused(channel) if self._refused else MediaUnavailable(channel)
+        return self._files[attachment.media_ref]
+
+
+class FakeReader:
+    """A ``FileReader`` that maps a file's bytes to its text."""
+
+    def __init__(self, texts: dict[bytes, FileText]) -> None:
+        self._texts = texts
+        self.calls = 0
+
+    async def read(self, file: MediaFile) -> FileText:
+        """Return the text mapped to ``file.data``, or an empty one."""
+        self.calls += 1
+        return self._texts.get(file.data, FileText(""))

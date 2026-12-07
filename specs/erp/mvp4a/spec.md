@@ -64,7 +64,7 @@ Out of scope:
 | R-G23 | Rights: whoever holds `gastos` creates expenses, payments, documents and vendors (`catalog.api.create_vendor` grants this right for kind `vendor` only, E-D046). The admin sees and changes every expense; anyone else sees the expenses they created and those of a person they cover for `gastos` (R-K20: a cover grants only the areas it names, so a cover of another area shows none). "Anular" and "Cambiar categoría" are for the creator and the admin. |
 | R-G24 | `expenses.api`, only what 4a's own screens also use: `create_expense`, `add_payment`, `file_document`, `get_expense`, `open_expenses`. Each takes the caller's areas for R-G23. E8 calls `create_expense` and `add_payment` when Compras registers a supplier payment (round 13). |
 | R-G25 | Every change writes an audit row (R-K13): the expense number, the action and the fields changed. Book row rewrites carry the old and new concept. |
-| R-G26 | The file question (R-K9, reserved by MVP 0): during a module focus, a file sent at a step that asked for one is taken without a question. A file at any other step: a capture person gets K-008 with "Adjuntar aquí" and "Es una factura" (the file then goes to capture exactly as an unclaimed message and the focus stays open); a database person gets K-009 with "Adjuntar" and "Descartar". At a step with no record (GA-001, the search step) there is nothing to attach to: the question is K-008 with only "Es una factura" and "Descartar". This replaces R-K8's E1a rule (a file ends the focus) for modules that declare file steps. |
+| R-G26 | The file question (R-K9, reserved by MVP 0): during a module focus, a file sent at a step that asked for one is taken without a question. A file at any other step: a capture person gets K-010 with "Adjuntar aquí" and "Es una factura" (the file then goes to capture exactly as an unclaimed message and the focus stays open); a database person gets K-011 with "Adjuntar" and "Descartar". At a step with no record (GA-001, the search step) there is nothing to attach to: the question is K-010 with only "Es una factura" and "Descartar". This replaces R-K8's E1a rule (a file ends the focus) for modules that declare file steps. |
 | R-G27 | Config in `config/erp.yaml`, section `expenses`: `facturas_folder_id`, `book` (spreadsheet id, tab, first data row 7), `accountants_copy` (spreadsheet id, tab), `mailbox_account`, `account` (the Google account whose Drive and Sheets the bot uses, E-D049), `daily_at`, `month_check_day`, `copy_delay_minutes`; E4c adds `generated_book` (spreadsheet id of "Libro de bancos", R-G37). `scripts/check_erp_config.py` validates it. |
 | R-G28 | Channel parity (R-K16): every flow above runs in tests on Telegram and WhatsApp payloads; titles at most 20 characters, lists at most 10 rows. A daily message to a WhatsApp person outside the 24-hour window fails like any message without a template (R-K25); the expense is unchanged. |
 
@@ -116,8 +116,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 
 | Id | Text |
 | --- | --- |
-| K-008 | Estás en {area}. ¿Qué hago con {file}? |
-| K-009 | ¿Adjunto {file} a {record}? |
+| K-010 | Estás en {area}. ¿Qué hago con {file}? |
+| K-011 | ¿Adjunto {file} a {record}? |
 | GA-001 | ¿Qué hacemos? |
 | GA-002 | Envíame la constancia de pago (foto o PDF). Si aún no pagas, escribe el nombre del proveedor. |
 | GA-003 | Transferencia de {amount} a {payee}. ¿Qué es? |
@@ -143,6 +143,12 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-023 | Carpeta y libro de bancos:\n✓ {ok}{count_lines}{other_lines}{bank_lines} |
 | GA-024 | Marcado sin factura. La fila del libro de bancos dice:\n{concept} |
 | GA-025 | Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura. |
+| GA-028 | ¿Con qué nombre corto lo guardo? |
+| GA-029 | Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre. |
+| GA-033 | Escribe el número del gasto o el nombre del proveedor. |
+| GA-034 | ¿Cuál gasto? |
+| GA-035 | No hay gastos pendientes. |
+| GA-036 | No hay una cuenta activa en {currency}. Revisa el monto o sal con /gastos. |
 | GA-026 | Libro de bancos nuevo, en paralelo con el antiguo.\nÚltimo cierre comparado: {last} |
 | GA-030 | Libro antiguo y libro nuevo: {state} |
 | GA-031 | Desde ahora el libro nuevo es el que vale: dejo de escribir en el antiguo y lo renombro "(archivo)". La copia de los contadores sale del libro nuevo, en el mismo enlace. ¿Cambio? |
@@ -168,7 +174,7 @@ Values. `{file}` is "la foto" or "el archivo"; `{record}` is the record's name (
 `{lines}` in BA-001 are `Banco A · soles`; in BA-003 `Banco A · soles: ago, set, oct`.
 
 Lists inside a text show at most 9 entries, then ` y {n} más` (or a last line `y {n} más`); names in them are cut to
-20 characters. In GA-009, `{payments}` is `S/ 1,200.00 · 14/11/2026` entries joined by `, `, or `ninguno`;
+20 characters. In GA-009, `{payments}` is `S/ 1,200.00 · 14/11/2026` entries joined by `, `, then ` ({state})` with R-G14's payment state, or `ninguno`;
 `{invoice}` is `F001-123 · S/ 1,200.00`, `falta` or `sin factura`; `{missing}` is `\nFalta: ` and the other missing
 documents (`guía`, a document's label), or empty, so a missing invoice shows once. In GA-018 each line of `{lines}` is
 `G-2026-11-14 · {vendor} · falta {documents}`, for example `G-2026-11-14 · Grifo Sur · falta factura, guía`.
@@ -234,3 +240,6 @@ cut to 20 characters.
 | E-D048 | Finding and naming a vendor (R-G3, R-G5) widens the existing `catalog.api.search` and `catalog.api.get_supplier` to parties of kind `vendor`, instead of a third new function; with E-D046 that is the whole 4a change to R-C20. A holder of only `gastos` gets the reduced view of a supplier: no bank account, e-mails, quote e-mail, terms, address or tax id (least privilege, coordinator decision 2026-12-01). |
 | E-D049 | R-G8 and R-G19 read and file into month and expense folders the owner made by hand, which the `drive.file` scope cannot see, so the bot's Google account (R-G27 `account`) needs the full `drive` scope. The owner grants it once, by hand, when E4a's last part ships; until then the bot reports such folders instead of filing into them. |
 | E-D050 | Retries of book writes (R-G9) and the delayed accountants' copy (R-G18) need a job that runs every few minutes; the kernel has only daily tasks (R-C21), so E4a adds a periodic module task to the kernel, its first caller. |
+| E-D062 | The file question (R-G26) uses K-010 and K-011, since K-008 and K-009 are MVP 0's. A database person at a step with no record gets K-010 with only "Descartar", because capture is not theirs (R-K21). "Descartar", and a press with nothing pending, send nothing. "Es una factura" hands capture a copy of the stored original whose `external_id` is the original's plus `#k`, so a second press is a duplicate and does nothing. |
+| E-D063 | Readings taken while planning part 2. Confirmations (GA-008, GA-014, GA-015, GA-024, GA-025) are queued in the message's transaction; Drive, the book append, the owner-row read and the rewrite run after the commit, and GA-021 and GA-022 come from that work. "Nuevo gasto" asks proof, unread fields, payee, account (only when R-G7 cannot pick it), category, and the category press creates the expense. A proof without a currency lists every active account and takes the chosen one's. "Registrar pago" asks for the proof. GA-009's `{payments}` ends with the payment state. "Otro documento" is labelled by the file's name, cut to 20; marking a document as expected has no screen in this part. An invoice XML is read and the PDF is still asked for. GA-022's candidates are buttons titled `Fila {n}`. "Buscar gasto" asks GA-033, the Pendientes and search lists are headed GA-034, and an empty Pendientes says GA-035. A cancelled expense's card ends with the line `Anulado`. Two calls to Drive stay inside the message: "Adjuntar" saves its file before it confirms (R-G10, R-G11), and the month's folders are read just before an expense is numbered (R-G8). A currency no active account has gets GA-036 and the amount is asked again. "Adjuntar" on a file sent at another record does nothing. |
+| E-D064 | R-G5 gives no text for two of its screens: GA-029 asks which payee when the search is not one exact hit, and GA-028 asks the short name after "Sin RUC" (or when the read name cannot be a folder name). |

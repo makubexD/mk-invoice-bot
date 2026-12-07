@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import pytest
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import Button, OutboundMessage
 from invoicebot.channels.whatsapp.payloads import (
     BUTTONS_LABEL_MAX_CHARS,
     LIST_ROW_TITLE_MAX_CHARS,
@@ -14,6 +14,7 @@ from invoicebot.channels.whatsapp.payloads import (
     template_payload,
     text_payload,
 )
+from invoicebot.channels.whatsapp.transport import _free_form_payload
 from invoicebot.config.checks import BUTTON_TITLE_MAX
 
 TO = "51999999999"
@@ -162,3 +163,27 @@ def test_configured_button_title_fits_whatsapp_limits() -> None:
     """R-1.7: a configured button title must fit the WhatsApp button and list-row caps."""
     assert BUTTON_TITLE_MAX <= BUTTONS_LABEL_MAX_CHARS
     assert BUTTON_TITLE_MAX <= LIST_ROW_TITLE_MAX_CHARS
+
+
+def test_list_payload_rows_hold_a_description_only_when_set() -> None:
+    """R-G3: a described row carries its description; a plain row stays id and title."""
+    rows = [Button(id="a", title="G-1", description="Grifo Sur"), Button(id="b", title="G-2")]
+    payload = list_payload(TO, "Elegí", "Ver", rows)
+
+    assert payload["interactive"]["action"]["sections"][0]["rows"] == [
+        {"id": "a", "title": "G-1", "description": "Grifo Sur"},
+        {"id": "b", "title": "G-2"},
+    ]
+
+
+def test_free_form_payload_uses_a_list_for_described_buttons_and_reply_buttons_otherwise() -> None:
+    """R-G3, D13: two described buttons go as a list; two plain ones stay reply buttons."""
+    base = {"channel": "whatsapp", "recipient": TO, "profile_id": "p", "text": "Elegí"}
+    described = OutboundMessage(
+        **base,
+        buttons=[Button(id="a", title="G-1", description="x"), Button(id="b", title="G-2", description="y")],
+    )
+    plain = OutboundMessage(**base, buttons=[Button(id="a", title="G-1"), Button(id="b", title="G-2")])
+
+    assert _free_form_payload(TO, described)["interactive"]["type"] == "list"
+    assert _free_form_payload(TO, plain)["interactive"]["type"] == "button"

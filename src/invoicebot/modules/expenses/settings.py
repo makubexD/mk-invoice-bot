@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from typing import Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
@@ -32,6 +33,12 @@ class Account(BaseModel):
     currency: Literal["PEN", "USD"]
     sheet_code: str
     active: bool = True
+
+
+def account_for(accounts: Sequence[Account], currency: str) -> Account | None:
+    """Return the only active account in ``currency``, or None when the person must pick (R-G7)."""
+    found = [a for a in accounts if a.active and a.currency == currency]
+    return found[0] if len(found) == 1 else None
 
 
 class ExpenseSettings(BaseModel):

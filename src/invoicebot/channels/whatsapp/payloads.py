@@ -81,6 +81,14 @@ def buttons_payload(to: str, body: str, buttons: Sequence[Button]) -> dict[str, 
     }
 
 
+def _row(row: Button) -> dict[str, str]:
+    """Build one list row, with its description only when it has one (R-G3)."""
+    built = {"id": row.id, "title": row.title}
+    if row.description is not None:
+        built["description"] = row.description
+    return built
+
+
 def list_payload(to: str, body: str, button_label: str, rows: Sequence[Button]) -> dict[str, Any]:
     """Build an interactive list message with one section of 1-10 rows."""
     _check_chars(body, maximum=INTERACTIVE_BODY_MAX_CHARS, field="list body")
@@ -99,7 +107,7 @@ def list_payload(to: str, body: str, button_label: str, rows: Sequence[Button]) 
             "body": {"text": body},
             "action": {
                 "button": button_label,
-                "sections": [{"rows": [{"id": row.id, "title": row.title} for row in rows]}],
+                "sections": [{"rows": [_row(row) for row in rows]}],
             },
         },
     }

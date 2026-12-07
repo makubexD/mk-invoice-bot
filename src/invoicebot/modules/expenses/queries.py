@@ -42,16 +42,19 @@ class PendingRow:
     created_at: datetime
 
 
-async def scope(conn: Conn, person: str, areas: Collection[str], now: datetime) -> Scope:
+async def scope(conn: Conn, person: str, areas: Collection[str]) -> Scope:
     """Return what ``person`` sees: all with ``admin``, else their own and those they cover for ``gastos``.
 
-    A cover grants only the areas it names: one that names only ``ventas`` shows no expense (R-G23).
+    A cover grants only the areas it names: one that names only ``ventas`` shows no expense (R-G23). Whether
+    it is still running is judged by the database clock (R-K20).
     """
     if _ADMIN in areas:
         return Scope(True, frozenset())
-    covered = {
-        cover.covered for cover in await store.covers_of(conn, person, now) if rights.AREA in cover.areas
-    }
+    cur = await conn.execute("SELECT now()")
+    row = await cur.fetchone()
+    assert row is not None  # noqa: S101  # nosec B101  # SELECT now() always returns a row
+    covers = await store.covers_of(conn, person, row[0])
+    covered = {cover.covered for cover in covers if rights.AREA in cover.areas}
     return Scope(False, frozenset({person, *covered}))
 
 
@@ -136,6 +139,18 @@ async def missing_by_creator(conn: Conn) -> dict[str, list[PendingRow]]:
     for row in await _all_pending(conn, Scope(True, frozenset())):
         grouped.setdefault(row.created_by, []).append(row)
     return grouped
+
+
+async def labels(conn: Conn, expense: Expense) -> tuple[str, str]:
+    """Return the payee's short name and the category's name, hidden or not (GA-009)."""
+    cur = await conn.execute(
+        "SELECT p.short_name, c.name FROM catalog_parties p, catalog_categories c "
+        "WHERE p.id = %s AND c.id = %s",
+        (expense.party_id, expense.category_id),
+    )
+    row = await cur.fetchone()
+    assert row is not None  # noqa: S101  # nosec B101  # both are foreign keys of the expense
+    return str(row[0]), str(row[1])
 
 
 async def last_category(conn: Conn, party_id: int) -> int | None:

@@ -9,20 +9,26 @@ from __future__ import annotations
 import logging
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN
-from invoicebot.kernel import store
+from invoicebot.kernel import file_question, store
 from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices
+from invoicebot.kernel.file_question import KERNEL_PRESSES
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     BUSINESS_AREAS,
+    PRESS_ATTACH,
+    PRESS_CAPTURE,
+    PRESS_PREFIX,
+    FileSteps,
     Focus,
     Module,
     Registry,
@@ -39,6 +45,8 @@ logger = logging.getLogger(__name__)
 #: The step a focus starts at when another module's command takes it over (R-K8).
 FOCUS_START = "start"
 
+#: The claim reasons that belong to a person's open focus, which ends when the area is taken (R-K8).
+_FOCUS_REASONS = frozenset({"focus", "file_question", "file_press"})
 _NO_ACCESS = "K-002"
 _MODULE_FAILED = "K-001"
 _DB_PERSON_COMMANDS = "K-005"
@@ -61,17 +69,51 @@ class Claim:
     """A module takes the message, for the given reason."""
 
     module: Module
-    reason: Literal["command", "button", "focus"]
+    reason: Literal["command", "button", "focus", "file_question", "file_press"]
 
 
-type Decision = Pass | PassAndCloseFocus | Claim
+@dataclass(frozen=True)
+class Swallow:
+    """The kernel stores the message and sends nothing: a file-question answer nobody waits for (D3)."""
+
+
+type Decision = Pass | PassAndCloseFocus | Claim | Swallow
+
+
+def _file_decision(
+    registry: Registry, focus: Focus | None, received_at: datetime, timeout: timedelta
+) -> Decision:
+    """Decide a file: a module with file steps claims it under a live focus, else capture takes it (R-G26)."""
+    if focus is None or received_at - focus.last_activity_at > timeout:
+        return Pass()
+    module = next((m for m in registry.modules if m.name == focus.module), None)
+    if module is None or module.files is None:
+        return PassAndCloseFocus()
+    return Claim(module, "focus" if focus.step in module.files.steps else "file_question")
+
+
+def _button_decision(
+    msg: InboundMessage, registry: Registry, focus: Focus | None, timeout: timedelta
+) -> Decision:
+    """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
+    button = msg.button_id or ""
+    if not button.startswith(PRESS_PREFIX):
+        module = registry.by_button(button)
+        return Pass() if module is None else Claim(module, "button")
+    if button not in KERNEL_PRESSES:
+        return Pass()
+    module = None if focus is None else next((m for m in registry.modules if m.name == focus.module), None)
+    live = focus is not None and msg.received_at - focus.last_activity_at <= timeout
+    if not live or module is None or module.files is None:
+        return Swallow()
+    return Claim(module, "file_press")
 
 
 def _focus_decision(msg: InboundMessage, registry: Registry, focus: Focus, timeout: timedelta) -> Decision:
     if msg.received_at - focus.last_activity_at > timeout:
         return Pass()
     stale = focus.module not in {module.name for module in registry.modules}
-    if msg.attachments or stale:
+    if stale:
         return PassAndCloseFocus()
     return Claim(registry.by_name(focus.module), "focus")
 
@@ -88,11 +130,11 @@ def decide(
     Order: a button press, a module command, a bot command, then an open and fresh focus (R-K6, R-K8).
     """
     if msg.button_id is not None:
-        module = registry.by_button(msg.button_id)
-        return Pass() if module is None else Claim(module, "button")
+        return _button_decision(msg, registry, focus, timeout)
     if msg.attachments:
-        # R-K6, R-K8: in E1a every file is capture's, even when its caption starts with a module command.
-        return Pass() if focus is None else PassAndCloseFocus()
+        # R-K6, R-G26: a file is capture's, even when its caption starts with a module command, unless a
+        # live focus of a module with file steps takes it.
+        return _file_decision(registry, focus, msg.received_at, timeout)
     module = registry.by_command(msg.text)
     if module is not None:
         return Claim(module, "command")
@@ -116,6 +158,12 @@ class FrontDoor:
     focus_timeout: timedelta
     texts: Mapping[str, str]
     services: KernelServices
+    after: AfterCommit | None = None
+
+    async def settle(self) -> None:
+        """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
+        if self.after is not None:
+            await self.after.settle()
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
@@ -126,6 +174,8 @@ class FrontDoor:
             return await self._capture_or_db_person(
                 conn, msg, close_focus=isinstance(decision, PassAndCloseFocus)
             )
+        if isinstance(decision, Swallow):
+            return await self._swallow(conn, msg)
         ctx: KernelContext | None = None
         try:
             async with conn.transaction():
@@ -139,7 +189,28 @@ class FrontDoor:
             raise
         if ctx is not None:
             await self._refresh_menus(ctx)
+            self._start_after_commit(ctx)
         return True
+
+    async def _swallow(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+        """Store ``msg`` once under the person's lock and answer nothing (D3)."""
+        async with conn.transaction():
+            await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
+            await store_inbound(conn, msg)
+        return True
+
+    def _start_after_commit(self, ctx: KernelContext) -> None:
+        """Start the handler's after-commit jobs, or log and drop them when nothing can run them (D5)."""
+        if not ctx.after_jobs:
+            return
+        if self.after is None:
+            logger.error(
+                "ERP module %s queued after-commit jobs but none can run",
+                ctx.module.name,
+                extra={"erp_module": ctx.module.name},
+            )
+            return
+        self.after.start(ctx.module, list(ctx.after_jobs))
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:
         """After the commit, republish the Menú of the people the handler named (R-K24)."""
@@ -216,7 +287,7 @@ class FrontDoor:
         ctx = await self._context(conn, msg, claim.module)
         if claim.module.area not in ctx.areas:
             await ctx.reply(_NO_ACCESS, area=AREA_TITLES[claim.module.area])
-            if claim.reason == "focus":
+            if claim.reason in _FOCUS_REASONS:
                 # The area was taken during the focus; end it so the next text is capture's (R-K8).
                 await ctx.close_focus()
             return None
@@ -226,8 +297,40 @@ class FrontDoor:
         """Run the handler and keep its focus alive (R-K8, R-K14)."""
         if claim.reason == "command" and ctx.focus is not None and ctx.focus.module != claim.module.name:
             await ctx.set_focus(FOCUS_START, {})
+        if claim.reason in ("file_question", "file_press"):
+            await self._file_question(ctx, msg, claim)
+            return
         if await _handle_safely(ctx, msg) and ctx.focus is not None:
             await ctx.set_focus(ctx.focus.step, ctx.focus.state)
+
+    async def _file_question(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
+        """Ask what to do with a file (R-G26), or act on the answer: attach it or drop it (D3)."""
+        files = claim.module.files
+        if files is None:
+            return
+        if claim.reason == "file_question":
+            await file_question.ask(ctx, msg, files)
+            return
+        await self._answer_file_question(ctx, msg, files)
+
+    async def _answer_file_question(self, ctx: KernelContext, msg: InboundMessage, files: FileSteps) -> None:
+        """Attach the pending file at the module's attach step, hand it to capture, or forget it (D3, D4)."""
+        press = msg.button_id
+        if press == PRESS_CAPTURE and ctx.services.db_senders.is_db(ctx.person):
+            return  # a database person is never offered "Es una factura"
+        elsewhere = press == PRESS_ATTACH and file_question.sent_elsewhere(ctx.focus, files)
+        pending = await file_question.take_pending(ctx)
+        if pending is None or elsewhere:  # never attach to a record the file was not sent at
+            return
+        if press == PRESS_ATTACH and ctx.focus is not None:
+            await ctx.set_focus(files.attach_step, ctx.focus.state)
+            if await _handle_safely(ctx, pending) and ctx.focus is not None:
+                await ctx.set_focus(ctx.focus.step, ctx.focus.state)
+        elif press == PRESS_CAPTURE and ctx.services.capture is not None:
+            # D4: the copy is a new message for capture, so a redelivery of the press adds nothing.
+            await ctx.services.capture(
+                ctx.conn, pending.model_copy(update={"external_id": f"{pending.external_id}#k"})
+            )
 
     async def _context(
         self, conn: AsyncConnection[Any], msg: InboundMessage, module: Module
@@ -276,8 +379,9 @@ async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
 
 
 def _undo_after_commit_work(ctx: KernelContext) -> None:
-    """Forget the people the failed handler added and drop its Menú refreshes (R-K14, R-K24)."""
+    """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
     ctx.refresh_ids.clear()
+    ctx.after_jobs.clear()
