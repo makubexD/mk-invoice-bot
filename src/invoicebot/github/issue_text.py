@@ -74,6 +74,14 @@ def issue_marker(fingerprint: str) -> str:
     return hide_person_rucs(f"<!-- gap:{_marker(fingerprint)} -->")
 
 
+def ref_marker(ref: str) -> str:
+    """Return the hidden marker of one ``create_issue`` row, for an issue no fingerprint names (D236).
+
+    ``ref`` is random, so it is not passed through the person-RUC redaction, which could alter it.
+    """
+    return f"<!-- gap-ref:{_marker(ref)} -->"
+
+
 def render_hint_comment(hint_url: str) -> str | None:
     """Render a taught portal link as a code-fenced comment, or None when it fails R-11.12."""
     url = safe_url(hint_url)

@@ -1,5 +1,6 @@
 """Integration tests for raising gaps, their alerts and the issue callback (R-11.2, R-11.5, R-11.8)."""
 
+import re
 from collections.abc import AsyncIterator
 from pathlib import Path
 from typing import Any
@@ -687,3 +688,14 @@ async def test_a_portal_broken_issue_is_never_held(
     async with db_pool.connection() as conn:
         await raise_gap(conn, _teach_context(True), sighting)
         assert abs(await _create_issue_hold_seconds(conn)) < 60
+
+
+async def test_a_queued_issue_row_carries_its_own_ref(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """D236: each create_issue row has a random ref, which names no one."""
+    async with db_pool.connection() as conn:
+        await raise_gap(conn, _context(github_enabled=True), _portal_sighting())
+        payload = await _create_issue_payload(conn)
+
+    assert re.fullmatch(r"[0-9a-f]{32}", payload["ref"])

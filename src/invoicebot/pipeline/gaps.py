@@ -15,6 +15,7 @@ from collections.abc import Mapping
 from dataclasses import asdict, dataclass, replace
 from datetime import timedelta
 from typing import Any
+from uuid import uuid4
 
 from psycopg import AsyncConnection
 
@@ -264,7 +265,13 @@ async def _queue_issue(
         conn,
         "github",
         repo,
-        {"op": "create_issue", "fingerprint": gap_fingerprint, "fields": _issue_payload(fields)},
+        {
+            "op": "create_issue",
+            "fingerprint": gap_fingerprint,
+            "fields": _issue_payload(fields),
+            # Random, so it names no one: a retry finds a person's issue by it (D236).
+            "ref": uuid4().hex,
+        },
     )
     if held:
         await outbox.hold(conn, issue_id, PORTAL_ISSUE_HOLD)

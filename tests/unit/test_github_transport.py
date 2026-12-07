@@ -196,6 +196,35 @@ async def test_a_person_ruc_gap_creates_its_own_issue_without_a_marker_search() 
     assert recorder.issues == [(person, f"{ISSUE_URL}/7")]
 
 
+@pytest.mark.parametrize(("found_ref", "methods"), [("a1b2", ["GET"]), ("a1b2c3", ["GET", "POST"])])
+async def test_a_person_ruc_retry_reuses_only_the_issue_of_its_own_row(
+    found_ref: str, methods: list[str]
+) -> None:
+    """R-11.5, D236: the retry of a lost answer finds the row's ref; another row's issue is not it."""
+    person = "portal_missing:10000000001"
+    payload = _create_payload() | {"fingerprint": person, "ref": "a1b2"}
+    payload["fields"] |= {"fingerprint": person, "ruc_emisor": 10000000001}
+    requests: list[httpx.Request] = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        requests.append(request)
+        if request.method == "POST":
+            return httpx.Response(201, json={"html_url": f"{ISSUE_URL}/7"})
+        body = f"texto\n\n<!-- gap-ref:{found_ref} -->"
+        return httpx.Response(200, json=[{"html_url": f"{ISSUE_URL}/7", "body": body}])
+
+    recorder = Recorder()
+    result = await _run(handler, payload, recorder)
+
+    assert result == "7"
+    assert [request.method for request in requests] == methods
+    assert recorder.issues == [(person, f"{ISSUE_URL}/7")]
+    if "POST" in methods:
+        sent = json.loads(requests[-1].content)["body"]
+        assert sent.endswith("<!-- gap-ref:a1b2 -->")
+        assert "10000000001" not in sent
+
+
 async def test_budget_reached_reschedules_without_a_request() -> None:
     """R-11.10: a row over the daily budget raises SendLater before any request is sent."""
 
