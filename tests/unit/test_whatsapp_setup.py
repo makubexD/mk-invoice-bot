@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs
+import logging
+from urllib.parse import parse_qs, unquote
 
 import httpx
 import pytest
@@ -38,8 +39,8 @@ class Graph:
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.url.path == "/v1.0/debug_token":
-            return httpx.Response(200, json={"data": {"app_id": self.app_id}})
+        if request.url.path == "/v1.0/app":
+            return httpx.Response(200, json={"id": self.app_id})
         assert request.url.path == f"/v1.0/{APP_ID}/subscriptions"
         if request.method == "GET":
             return httpx.Response(200, json={"data": self.subscriptions})
@@ -78,7 +79,7 @@ async def test_callback_url_is_the_whatsapp_object_one() -> None:
     graph = Graph(subscriptions=[{"object": "page", "callback_url": NEW_URL}, _subscription("messages")])
 
     assert await _api(graph).callback_url() == OLD_URL
-    assert graph.requests[0].url.params["input_token"] == TOKEN
+    assert graph.requests[0].headers["Authorization"] == f"Bearer {TOKEN}"
     assert graph.requests[1].headers["Authorization"] == f"Bearer {APP_ID}|{APP_SECRET}"
 
 
@@ -191,7 +192,7 @@ async def test_register_does_not_repeat_an_unconfirmed_answer() -> None:
 
 @pytest.mark.parametrize("app_id", [None, "", "me/accounts", 12])
 async def test_a_bad_app_id_never_reaches_a_path(app_id: object) -> None:
-    """D237: only a digit string from debug_token is used."""
+    """D237: only a digit string from /app is used."""
     graph = Graph(app_id=app_id)
 
     with pytest.raises(WhatsAppError):
@@ -208,8 +209,24 @@ async def test_an_unreadable_subscription_list_stops_the_register() -> None:
     assert graph.posts() == []
 
 
+async def test_no_credential_reaches_a_url_or_a_log(caplog: pytest.LogCaptureFixture) -> None:
+    """R-9.16: every credential travels in a header or the body, so no URL log can show one."""
+    caplog.set_level(logging.DEBUG)
+    graph = Graph(post_failures=1)
+    api = _api(graph)
+
+    await api.callback_url()
+    await api.register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
+
+    urls = " ".join(unquote(str(request.url)) for request in graph.requests)
+    assert "/v1.0/app" in caplog.text  # the HTTP log is captured
+    for secret in (TOKEN, APP_SECRET, VERIFY_TOKEN):
+        assert secret not in urls
+        assert secret not in unquote(caplog.text)
+
+
 async def test_a_transport_error_does_not_carry_the_url() -> None:
-    """R-9.16: the debug_token URL holds the token, so the httpx text is dropped."""
+    """R-9.16: the httpx text can hold the request URL, so it is dropped."""
 
     def broken(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"cannot reach {request.url}")

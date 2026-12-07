@@ -1,8 +1,9 @@
 """The Meta app's WhatsApp webhook callback: read it and point it at a new URL (D237).
 
 One callback serves every number and account of the app. The app id is read from
-the WhatsApp token, so no config key names it. Errors carry Meta's status, code
-and message with every credential blanked, never the request URL.
+the WhatsApp token, so no config key names it. No credential goes into a URL,
+which HTTP logs print. Errors carry Meta's status, code and message with every
+credential blanked.
 """
 
 from __future__ import annotations
@@ -96,12 +97,10 @@ class CallbackApi:
 
     async def _app_id(self) -> str:
         """Return the id of the app the WhatsApp token belongs to."""
-        body = await self._call("GET", "debug_token", self._token, params={"input_token": self._token})
-        data = body.get("data")
-        app_id = data.get("app_id") if isinstance(data, dict) else None
+        app_id = (await self._call("GET", "app", self._token)).get("id")
         # It goes into a request path, so only digits are accepted.
         if not isinstance(app_id, str) or not re.fullmatch(r"[0-9]{1,32}", app_id):
-            raise _unexpected("debug_token gave no app id: check the WhatsApp token")
+            raise _unexpected("/app gave no app id: check the WhatsApp token")
         return app_id
 
     async def _subscription(self, app_id: str) -> dict[str, object]:
@@ -130,7 +129,6 @@ class CallbackApi:
         path: str,
         access_token: str,
         *,
-        params: dict[str, str] | None = None,
         form: dict[str, str] | None = None,
     ) -> dict[str, object]:
         """Make one Graph call and return its JSON object."""
@@ -138,7 +136,6 @@ class CallbackApi:
             response = await self._http.request(
                 method,
                 f"{self._base_url}/{path}",
-                params=params,
                 data=form,
                 headers={"Authorization": f"Bearer {access_token}"},
                 timeout=REQUEST_TIMEOUT_SECONDS,
