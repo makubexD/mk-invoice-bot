@@ -7,15 +7,14 @@ text searches, or is the new wording once "Cambiar" asked for it. Nothing is sto
 
 from collections.abc import Awaitable, Callable
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel import store
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, Problem, ProblemKind, check_edit, fields
 from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.admin.message_search import search
+from invoicebot.modules.admin.origin import origin
 
 PREFIX = "ad_m_"
 HOME = f"{PREFIX}home"
@@ -155,20 +154,18 @@ async def _show_card(ctx: ModuleContext, text_id: str) -> None:
         buttons=(*buttons, _back(ctx)),
         code=text_id,
         area=catalog.title,
-        state=await _origin(ctx, text_id),
+        state=await _state_of(ctx, text_id),
         text=template,
         notes=_notes(ctx, text_id),
     )
 
 
-async def _origin(ctx: ModuleContext, text_id: str) -> str:
+async def _state_of(ctx: ModuleContext, text_id: str) -> str:
     """ "original", or who changed the text and when (AD-501, AD-502)."""
     change = ctx.texts.change_of(text_id)
     if change is None:
         return ctx.texts["AD-501"]
-    names = {person.profile_id: person.display_name for person in await store.list_people(ctx.conn)}
-    day = change.changed_at.astimezone(ZoneInfo(ctx.timezone)).strftime("%d/%m")
-    return ctx.texts["AD-502"].format(date=day, name=names.get(change.changed_by, change.changed_by))
+    return await origin(ctx, change.changed_by, change.changed_at)
 
 
 def _notes(ctx: ModuleContext, text_id: str) -> str:

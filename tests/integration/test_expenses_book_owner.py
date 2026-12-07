@@ -64,16 +64,18 @@ async def _rows(db_pool: Pool) -> list[BookRow]:
         return await cur.fetchall()
 
 
-async def _open_expense(db_pool: Pool, sheet: FakeSheet, *, append: bool = False) -> int:
+async def _open_expense(
+    db_pool: Pool, sheet: FakeSheet, *, append: bool = False, name: str = "Grifo Sur"
+) -> int:
     """Open G-2026-11-14 (``14_Grifo Sur``); with ``append`` its row goes to the sheet."""
     async with db_pool.connection() as conn:
-        party_id = await add_party(conn, "Grifo Sur")
+        party_id = await add_party(conn, name)
         new = NewExpense(
             year=2026,
             month=11,
             folder_nns=frozenset(range(1, 14)),
             party_id=party_id,
-            short_name="Grifo Sur",
+            short_name=name,
             category_id=await category_id(conn, "Combustible"),
             invoice_expected=True,
             payment=NewPayment(Decimal("1200.00"), "PEN", date(2026, 11, 14), ACCOUNT, None),

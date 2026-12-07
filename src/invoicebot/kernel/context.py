@@ -21,9 +21,11 @@ from invoicebot.channels.base import (
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.menu import EVERYONE, MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
@@ -78,6 +80,8 @@ class KernelServices:
     menu_slot: MenuSlot
     #: D4: capture's ``handle_inbound``, so "Es una factura" hands a file to it; None when not wired.
     capture: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]] | None = None
+    #: The modules' settings in use (R-A16).
+    settings: LiveSettings = field(default_factory=lambda: LiveSettings(()))
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -157,6 +161,7 @@ class KernelContext:
     added_people: list[store.DbPerson] = field(default_factory=list)
     after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
+    setting_changes: dict[str, StoredSetting | None] = field(default_factory=dict)
 
     @property
     def timezone(self) -> str:
@@ -202,6 +207,15 @@ class KernelContext:
     def text_changed(self, text_id: str, row: StoredText | None) -> None:
         """Remember a saved or restored text, to use it once the message commits (E-D167)."""
         self.text_changes[text_id] = row
+
+    @property
+    def settings(self) -> LiveSettings:
+        """Every enabled module's settings as they are now (R-A16)."""
+        return self.services.settings
+
+    def setting_changed(self, key: str, row: StoredSetting | None) -> None:
+        """Remember a saved or restored setting, to use it once the message commits (E-D172)."""
+        self.setting_changes[key] = row
 
     def _headed(self, text_id: str, record: str | None, values: Mapping[str, object]) -> str:
         return f"{heading(self.module.area, record)}\n{self.texts[text_id].format(**values)}"

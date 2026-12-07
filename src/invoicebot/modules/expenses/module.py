@@ -8,6 +8,14 @@ from functools import partial
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.live_settings import (
+    FILES,
+    FolderKind,
+    LiveSection,
+    NumberKind,
+    Setting,
+    SheetKind,
+)
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     FileSteps,
@@ -18,6 +26,7 @@ from invoicebot.kernel.registry import (
     PeriodicTask,
     TaskContext,
 )
+from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.expenses import (
     daily,
@@ -54,6 +63,17 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
         await month_message.run(env, erp, task)
 
 
+def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
+    """The book, its first row, the accountants' copy and the Facturas folder (admin spec R-A16)."""
+    sheet = SheetKind(sheets.tabs)
+    return (
+        Setting("expenses.book", FILES, "GA-536", sheet, "GA-540"),
+        Setting("expenses.book.first_row", FILES, "GA-537", NumberKind(), "GA-541"),
+        Setting("expenses.accountants_copy", FILES, "GA-538", sheet, "GA-540"),
+        Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.folder_name)),
+    )
+
+
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
     """Return the expenses module (R-G1).
 
@@ -68,11 +88,12 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         or deps.data_dir is None
     ):
         raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
-    settings = ExpenseSettings.from_erp(erp)
+    items = _settings_items(deps.folders, deps.sheets)
+    live = LiveSection(ExpenseSettings.section(erp), ExpenseSettings.model_validate, items)
     seams = screens.Seams(
         deps.folders,
         deps.sheets,
-        settings,
+        live,
         deps.data_dir,
         deps.media,
         deps.reader,
@@ -82,7 +103,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         asyncio.Lock(),
         deps.mail,
     )
-    every = timedelta(minutes=settings.copy_delay_minutes)
+    every = timedelta(minutes=live.current.copy_delay_minutes)
     return Module(
         name=NAME,
         area=rights.AREA,
@@ -97,6 +118,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
             screens_attach.ATTACH_STEP,
             named=record_name,
         ),
-        daily=(ModuleTask("daily", settings.daily_at, partial(_daily, seams, erp)),),
+        daily=(ModuleTask("daily", live.current.daily_at, partial(_daily, seams, erp)),),
         periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
+        settings=live,
     )

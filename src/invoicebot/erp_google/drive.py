@@ -5,6 +5,8 @@ Nothing here deletes, moves or renames.
 
 from __future__ import annotations
 
+from urllib.parse import quote
+
 import httpx
 
 from invoicebot.erp_google import TIMEOUT_S, storage_errors
@@ -57,6 +59,23 @@ class GoogleFolders:
         """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""
         async with storage_errors():
             return (await self._drive.put_file(folder_id, name, data, mime)).id
+
+    async def folder_name(self, folder_id: str) -> str | None:
+        """Return the folder's name, or None when the id is no folder or it is in the bin."""
+        async with storage_errors():
+            response = await self._http.get(
+                f"{DRIVE_URL}/files/{quote(folder_id, safe='')}",
+                params={"fields": "name,mimeType,trashed"},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            )
+            raise_google_error(response, self._account)
+            body = json_object(response)
+            if body.get("mimeType") != FOLDER_MIME or body.get("trashed") is True:
+                return None
+            if not isinstance(name := body.get("name"), str):
+                raise GoogleError()
+            return name
 
     async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:
         params = {
