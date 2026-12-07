@@ -1,0 +1,65 @@
+"""The shutdown wait for the modules' after-commit jobs (D5, E-D121)."""
+
+from __future__ import annotations
+
+import asyncio
+import logging
+import re
+from pathlib import Path
+from typing import Any, cast
+
+import pytest
+
+from invoicebot import app as app_module
+
+_COMPOSE = Path(__file__).parents[2] / "deploy" / "compose.live.yml"
+
+
+class _Door:
+    """A front door with one job already running, as ``settle`` sees it."""
+
+    def __init__(self, job: asyncio.Task[None]) -> None:
+        self._job = job
+
+    async def settle(self) -> None:
+        await asyncio.gather(self._job)
+
+
+def _wiring(door: _Door) -> Any:
+    return cast(Any, type("Wiring", (), {"front_door": door}))
+
+
+async def test_shutdown_waits_for_a_running_job() -> None:
+    """D5: a deploy does not lose the work a committed message started."""
+    done: list[str] = []
+
+    async def job() -> None:
+        await asyncio.sleep(0.01)
+        done.append("job")
+
+    async with app_module._erp_settled(_wiring(_Door(asyncio.create_task(job())))):
+        pass
+
+    assert done == ["job"]
+
+
+async def test_shutdown_gives_up_on_a_stuck_job(caplog: pytest.LogCaptureFixture) -> None:
+    """E-D121: a call that never returns is cancelled and logged once."""
+    task = asyncio.create_task(asyncio.Event().wait())
+    stuck = cast("asyncio.Task[None]", task)
+
+    with caplog.at_level(logging.ERROR):
+        async with app_module._erp_settled(_wiring(_Door(stuck)), timeout_s=0.01):
+            pass
+
+    assert task.cancelled()
+    assert [r.message for r in caplog.records] == ["ERP after-commit jobs abandoned at shutdown"]
+
+
+def test_the_live_container_outlasts_the_wait() -> None:
+    """E-D121: podman must not kill the app while it still waits."""
+    found = re.search(r"^\s*stop_grace_period: (\d+)s$", _COMPOSE.read_text(encoding="utf-8"), re.M)
+
+    assert found is not None
+    # The reset's drain runs first, then the ERP's wait; neither shares the other's time.
+    assert int(found[1]) > app_module.RESET_DRAIN_S + app_module.ERP_SETTLE_S

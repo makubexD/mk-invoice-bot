@@ -210,7 +210,7 @@ async def test_set_folder_and_document_file_record_without_audit(conn: Conn) -> 
     proof = next(d for d in await expenses.documents(conn, expense.id) if d.kind == "payment_proof")
     before = await _audit_actions(conn, expense)
     await changes.set_folder(conn, expense.id, "folder-1")
-    await changes.set_document_file(conn, proof.id, "file-9")
+    await changes.set_document_file(conn, proof.id, "file-9", "Pago_1.jpg")
     stored = await expenses.get(conn, expense.id)
     assert stored is not None
     assert stored.folder_id == "folder-1"

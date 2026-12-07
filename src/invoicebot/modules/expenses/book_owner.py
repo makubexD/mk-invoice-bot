@@ -90,6 +90,20 @@ async def _append_unresolved(tx: Tx) -> bool:
         return bool(found and found[0])
 
 
+def _held_in(row: BookRow, book: BookSettings) -> bool:
+    """Tell whether ``row`` lives in the configured book; tab names ignore case, as Sheets does."""
+    return row.spreadsheet_id == book.spreadsheet_id and (row.tab or "").casefold() == book.tab.casefold()
+
+
+async def _adopt_unplaced(conn: Conn, book: BookSettings) -> None:
+    """Give a placed row recorded before E-D092 the configured book."""
+    await conn.execute(
+        "UPDATE expenses_book_rows SET spreadsheet_id = %s, tab = %s "
+        "WHERE tab IS NULL AND sheet_row IS NOT NULL",
+        (book.spreadsheet_id, book.tab),
+    )
+
+
 async def _book_rows(conn: Conn, origin: str) -> list[BookRow]:
     async with conn.cursor(row_factory=class_row(BookRow)) as cur:
         await cur.execute("SELECT * FROM expenses_book_rows WHERE origin = %s ORDER BY id", (origin,))
@@ -114,13 +128,15 @@ async def _mark_gone(conn: Conn, now: datetime, row: BookRow) -> None:
     await _audit(conn, now, row, "book_row_gone", {"sheet_row": row.sheet_row})
 
 
-async def _match_bot_rows(conn: Conn, now: datetime, free: dict[int, _SheetRow]) -> list[BookRow]:
+async def _match_bot_rows(
+    conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
+) -> list[BookRow]:
     """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
 
     With several equal rows the bot row cannot be told from the owner's, so it is not matched; returns the
     ones not found."""
     gone: list[BookRow] = []
-    for row in (r for r in await _book_rows(conn, "bot") if r.state == "present"):
+    for row in (r for r in await _book_rows(conn, "bot") if r.state == "present" and _held_in(r, book)):
         concepts = {row.concept, await target_concept(conn, row)}
         place = row.sheet_row if row.sheet_row in free else None
         if place is None or not same_values(free[place].cells, row, concepts):
@@ -180,7 +196,9 @@ def _amount(cell: Cell) -> Decimal | None:
     return cell if isinstance(cell, Decimal) else None
 
 
-async def _insert_owner_row(conn: Conn, now: datetime, found: _SheetRow, occurrence: int) -> None:
+async def _insert_owner_row(
+    conn: Conn, now: datetime, book: BookSettings, found: _SheetRow, occurrence: int
+) -> None:
     cells = found.cells
     text = [_plain(cell) for cell in cells]
     row_date = names.parse_date_text(text[1])
@@ -188,8 +206,9 @@ async def _insert_owner_row(conn: Conn, now: datetime, found: _SheetRow, occurre
     cur = await conn.execute(
         "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
         "in_pen, out_pen, in_usd, out_usd, tag, occurrence, sheet_row, state, expense_id, "
-        "parsed_nn, parsed_name, parsed_doc, synced_at) "
-        "VALUES ('owner', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'present', %s, %s, %s, %s, %s) "
+        "parsed_nn, parsed_name, parsed_doc, synced_at, spreadsheet_id, tab) "
+        "VALUES ('owner', %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, 'present', %s, %s, %s, %s, %s, "
+        "%s, %s) "
         "RETURNING id",
         (
             f"{_IDEM_PREFIX}{found.digest}#{occurrence}",
@@ -206,6 +225,8 @@ async def _insert_owner_row(conn: Conn, now: datetime, found: _SheetRow, occurre
             parsed.name if parsed else None,
             parsed.doc if parsed else None,
             now,
+            book.spreadsheet_id,
+            book.tab,
         ),
     )
     created = await cur.fetchone()
@@ -221,7 +242,7 @@ async def _insert_owner_row(conn: Conn, now: datetime, found: _SheetRow, occurre
 
 
 async def _match_owner_rows(
-    conn: Conn, now: datetime, free: dict[int, _SheetRow]
+    conn: Conn, now: datetime, book: BookSettings, free: dict[int, _SheetRow]
 ) -> tuple[int, list[BookRow]]:
     """Match the sheet rows left over to the owner rows of the same content; add or retire the rest."""
     owners = await _book_rows(conn, "owner")
@@ -229,8 +250,8 @@ async def _match_owner_rows(
     present: dict[str, list[BookRow]] = defaultdict(list)
     for row in owners:
         digest = _row_digest(row)
-        highest[digest] = max(highest[digest], row.occurrence)
-        if row.state == "present":
+        highest[digest] = max(highest[digest], row.occurrence)  # over every book: the key is unique
+        if row.state == "present" and _held_in(row, book):
             present[digest].append(row)
     waiting: dict[str, list[_SheetRow]] = defaultdict(list)
     for number in sorted(free):
@@ -247,7 +268,7 @@ async def _match_owner_rows(
             gone.append(row)
         for found in seen[len(held) :]:
             highest[digest] += 1
-            await _insert_owner_row(conn, now, found, highest[digest])
+            await _insert_owner_row(conn, now, book, found, highest[digest])
             added += 1
     return added, gone
 
@@ -256,13 +277,15 @@ async def sync_owner_rows(tx: Tx, sheets: SheetValues, book: BookSettings, now: 
     """Record the book's rows the bot does not hold and retire the ones that left it (R-G17).
 
     It waits (``skipped``) while an append is unresolved, since the sheet then holds a row the bot is still
-    claiming. Identical rows are told apart by their occurrence; a row is never deleted.
+    claiming. Identical rows are told apart by their occurrence; a row is never deleted. Rows of another
+    spreadsheet or tab, such as last year's, are neither matched nor retired (E-D092).
     """
     async with BOOK_LOCK:
         if await _append_unresolved(tx):
             return OwnerSync(0, [], skipped=True)
         free = {found.number: found for found in await _read_sheet(sheets, book)}
         async with tx() as conn:
-            gone = await _match_bot_rows(conn, now, free)
-            added, owner_gone = await _match_owner_rows(conn, now, free)
+            await _adopt_unplaced(conn, book)
+            gone = await _match_bot_rows(conn, now, book, free)
+            added, owner_gone = await _match_owner_rows(conn, now, book, free)
     return OwnerSync(added, [*gone, *owner_gone], skipped=False)

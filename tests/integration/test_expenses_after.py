@@ -29,7 +29,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.storage import DriveItem
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
-from invoicebot.modules.expenses import after, api, changes, drive
+from invoicebot.modules.expenses import after, api, changes, drive, sync
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, InvoiceFile, NewPayment
 from invoicebot.modules.expenses.settings import Account
 
@@ -166,6 +166,13 @@ async def _paid_expense(world: _World, env: ExpensesEnv) -> Expense:
     assert staged is not None
     await drive.stage(env.data_dir, staged)
     return expense
+
+
+async def _only_expense_id(world: _World) -> int:
+    async with world.pool.connection() as conn:
+        row = await (await conn.execute("SELECT id FROM expenses_expenses")).fetchone()
+    assert row is not None
+    return int(row[0])
 
 
 async def _appended(world: _World, chat: CatalogChat) -> tuple[ExpensesEnv, Expense]:
@@ -336,6 +343,27 @@ async def test_two_jobs_on_one_new_expense_make_one_folder(db_pool: Pool, tmp_pa
     assert folders.named(expense.folder_name) == 1
     assert folders.named("Pago_01.jpg") == 1
     assert len(world.sheet.writes) == 1
+
+
+async def test_the_periodic_sync_and_a_message_job_upload_one_copy(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G9: two different paths to Drive at once save the proof once."""
+    folders = _RacyFolders()
+    folders.gate.set()
+    world = _World(db_pool, tmp_path, folders, FakeSheet())
+    chat = world.chat()
+    env = await world.env(chat)
+    await _paid_expense(world, env)
+    door = chat._intake.front_door  # type: ignore[union-attr]  # env() built the intake
+    assert door is not None
+    assert door.after is not None
+    module = door.registry.by_name("expenses")
+    expense_id = await _only_expense_id(world)
+
+    door.after.start(module, [after.after_message(env, expense_id, person=OWNER, rewrite=False)])
+    door.after.start(module, [lambda task: sync.run(env, task)])
+    await door.settle()
+
+    assert folders.named("Pago_01.jpg") == 1
 
 
 async def test_attaching_while_the_creation_job_runs_makes_one_folder(db_pool: Pool, tmp_path: Path) -> None:

@@ -24,13 +24,17 @@ _KIND_BY_LETTER = {"F": "factura", "B": "boleta"}
 
 @dataclass(frozen=True)
 class Candidate:
-    """One factura or boleta with its PDF; ``total`` and ``currency`` are both set or both None."""
+    """One factura or boleta with its PDF; ``total`` and ``currency`` are both set or both None.
+
+    ``mailed`` marks one that rests only on what a sender wrote, so a person must pick it (E-D093).
+    """
 
     doc: str
     kind: str
     total: Decimal | None
     currency: str | None
     pdf: bytes | Path
+    mailed: bool = False
 
 
 @dataclass(frozen=True)
@@ -67,7 +71,10 @@ async def mailed(messages: Sequence[MailMessage], reader: FileReader | None, ruc
     """Return the candidates of the messages that belong to ``ruc``: an attachment's name or text holds it."""
     found: list[Mailed] = []
     for message in messages:
-        found += [Mailed(message.received, c) for c in await _of_message(message.files, reader, ruc)]
+        found += [
+            Mailed(message.received, replace(c, mailed=True))
+            for c in await _of_message(message.files, reader, ruc)
+        ]
     return found
 
 
