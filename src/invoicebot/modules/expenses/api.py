@@ -16,10 +16,20 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import changes, drive, expenses, handler, names, queries, rights
+from invoicebot.modules.expenses import (
+    changes,
+    drive,
+    expenses,
+    handler,
+    names,
+    queries,
+    rights,
+    screens,
+    screens_new,
+)
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -89,9 +99,12 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         area=rights.AREA,
         title=AREA_TITLES[rights.AREA],
         commands=(MenuEntry(handler.COMMAND, PIECES["menu_title"]),),
-        button_prefix=handler.PREFIX,
-        handle=handler.ExpensesHandler(deps.folders, deps.sheets, settings, deps.data_dir),
+        button_prefix=screens.PREFIX,
+        handle=handler.ExpensesHandler(
+            screens.Seams(deps.folders, deps.sheets, settings, deps.data_dir, deps.media, deps.reader)
+        ),
         catalog=EXPENSES,
+        files=FileSteps(frozenset({screens_new.PROOF_STEP}), lambda _focus: None, screens_new.PROOF_STEP),
     )
 
 

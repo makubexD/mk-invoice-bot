@@ -99,7 +99,7 @@ class _World:
         await chat.ready()
         door = chat._intake.front_door  # type: ignore[union-attr]  # ready() builds the intake
         assert door is not None
-        env: ExpensesEnv = door.registry.by_name("expenses").handle.env("America/Lima")  # type: ignore[attr-defined]  # the module's own handler
+        env: ExpensesEnv = door.registry.by_name("expenses").handle.seams.env("America/Lima")  # type: ignore[attr-defined]  # the module's own handler
         return env
 
     async def book_states(self) -> list[tuple[str, str]]:

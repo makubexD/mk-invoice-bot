@@ -5,11 +5,15 @@ from __future__ import annotations
 from datetime import date
 from decimal import Decimal
 
+import pytest
+
 from invoicebot.modules.expenses.reading import (
     ProofReading,
     doc_from_name,
     doc_from_text,
     read_proof,
+    typed_amount,
+    typed_date,
 )
 
 TODAY = date(2026, 11, 30)
@@ -65,3 +69,37 @@ def test_doc_from_name() -> None:
 def test_doc_from_text() -> None:
     """R-G13: series and number from the PDF text, spaces around the dash allowed."""
     assert doc_from_text("FACTURA ELECTRÓNICA\nE001 - 45") == ("factura", "E001-45")
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("1200", (Decimal("1200"), None)),
+        ("1,200.50", (Decimal("1200.50"), None)),
+        ("S/ 1200", (Decimal("1200"), "PEN")),
+        ("US$ 5.5", (Decimal("5.5"), "USD")),
+        ("0", None),
+        ("119,90", None),
+        ("123456789", None),
+        ("mil", None),
+    ],
+)
+def test_typed_amount(text: str, expected: tuple[Decimal, str | None] | None) -> None:
+    """R-G4: what a person types as an amount."""
+    assert typed_amount(text) == expected
+
+
+@pytest.mark.parametrize(
+    ("text", "expected"),
+    [
+        ("14/11/2026", date(2026, 11, 14)),
+        ("14/11", date(2026, 11, 14)),
+        ("25/12", date(2025, 12, 25)),
+        ("25/12/2026", None),
+        ("31/02", None),
+        ("ayer", None),
+    ],
+)
+def test_typed_date(text: str, expected: date | None) -> None:
+    """R-G4: a typed day is never in the future."""
+    assert typed_date(text, date(2026, 11, 20)) == expected

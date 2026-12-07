@@ -9,7 +9,7 @@ from datetime import date
 from decimal import Decimal
 from typing import Final, Literal
 
-from invoicebot.modules.expenses.names import doc_text
+from invoicebot.modules.expenses.names import doc_text, parse_date_text
 
 _MONEY: Final = re.compile(
     r"(S/\.?|US\$|USD|\$)\s*(\d{1,3}(?:,\d{3})+(?:\.\d+)?|\d+(?:\.\d+)?)", re.IGNORECASE
@@ -35,6 +35,11 @@ _PAYEE_LABEL: Final = re.compile(
     r"^\s*(?:destinatario|beneficiario|para|enviado a|a nombre de)\b\s*:?\s*(.*)$", re.IGNORECASE
 )
 _PAYEE_MAX: Final = 60
+# A typed amount: an optional currency, then thousands grouped by commas or not, cents after a point.
+_TYPED_AMOUNT: Final = re.compile(
+    r"(S/\.?|US\$|USD|\$)?\s*([0-9]{1,3}(?:,[0-9]{3}){1,2}|[0-9]{1,8})(\.[0-9]{1,2})?", re.IGNORECASE
+)
+_DAY_MONTH: Final = re.compile(r"[0-9]{1,2}/[0-9]{1,2}")
 _DOC: Final = re.compile(r"\b([FBE][A-Z0-9]{3})\s*-\s*0*(\d{1,8})\b")
 
 
@@ -113,6 +118,31 @@ def read_proof(text: str, today: date) -> ProofReading:
         paid_on=_read_date(text, today),
         payee=_read_payee(text),
     )
+
+
+def typed_amount(text: str) -> tuple[Decimal, Literal["PEN", "USD"] | None] | None:
+    """Return a typed amount and its currency (None when no symbol), or None when it is not an amount."""
+    found = _TYPED_AMOUNT.fullmatch(text.strip())
+    if found is None:
+        return None
+    amount = Decimal(found[2].replace(",", "") + (found[3] or ""))
+    if amount <= 0:
+        return None
+    if found[1] is None:
+        return amount, None
+    return amount, "PEN" if found[1].upper().startswith("S/") else "USD"
+
+
+def typed_date(text: str, today: date) -> date | None:
+    """Return a typed ``dd/mm/yyyy``, or ``dd/mm`` as its last past one; None when not a past day."""
+    bare = text.strip()
+    if not _DAY_MONTH.fullmatch(bare):
+        day = parse_date_text(bare)
+        return day if day is not None and day <= today else None
+    this_year = parse_date_text(f"{bare}/{today.year}")
+    if this_year is not None and this_year <= today:
+        return this_year
+    return parse_date_text(f"{bare}/{today.year - 1}")
 
 
 def _doc_in(text: str) -> tuple[Literal["factura", "boleta"], str] | None:
