@@ -96,6 +96,28 @@ async def test_unexpected_answer_raises_runtime_error(
         await HelperUnlocker(passwords=()).unlock(PDF)
 
 
+@pytest.mark.parametrize(
+    "answer",
+    [
+        {"state": "plain", "text": ["private text"]},
+        {"state": "plain"},
+        {"state": "plain", "text": "private text", "pdf": 7},
+        {"state": "unlocked", "text": "private text", "pdf": "not base64!"},
+    ],
+    ids=["text-not-a-string", "no-text", "pdf-not-a-string", "pdf-not-base64"],
+)
+async def test_answer_of_the_wrong_types_is_a_runtime_error_without_the_answer(
+    monkeypatch: pytest.MonkeyPatch, answer: dict[str, Any]
+) -> None:
+    """R-9.1: the helper reads an untrusted PDF, so its answer is checked; no error carries the text."""
+    _use(monkeypatch, answer)
+    with pytest.raises(RuntimeError) as raised:
+        await HelperUnlocker(passwords=()).unlock(PDF)
+    assert raised.value.__cause__ is None
+    assert raised.value.__context__ is None or raised.value.__suppress_context__
+    assert "private text" not in str(raised.value)
+
+
 def _build(store: SecretStore, section: Mapping[str, Any]) -> HelperUnlocker:
     return build_unlocker(store, section, helper_prefix=(), slot=asyncio.Semaphore(1))
 
