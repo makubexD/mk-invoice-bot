@@ -52,12 +52,12 @@ Test: `uv run pytest -q tests/integration/test_schema.py tests/unit/test_migrati
 ## Step 2: the module's frame and the home screen `[inline: wiring and contracts, judgment]`
 
 Files: `src/invoicebot/modules/sales/__init__.py`, `module.py`, `handler.py`, `settings.py`, `texts_es.py`,
-`src/invoicebot/kernel/config.py`, `src/invoicebot/erp_seams.py`, `.importlinter`, `config/erp.example.yaml`,
-`tests/unit/test_kernel_config.py`, `tests/integration/test_sales_home.py`.
+`src/invoicebot/modules/__init__.py` (`AVAILABLE`), `src/invoicebot/erp_seams.py`, `.importlinter`, `config/erp.example.yaml`,
+`tests/unit/test_sales_settings.py`, `tests/integration/test_sales_home.py`, `src/invoicebot/modules/bank/api.py`.
 
 - Area `ventas`, command `ventas` (VE-109), prefix `ven_`, headings "Ventas" and "Ventas · {number}" (R-Q21).
   Registered as the other modules are. No `sales.api` (R-Q50).
-- Host config `sales.proforma_templates` (language → file id, `es` required) and `sales.proforma_tab`;
+- Host config `modules.sales.proforma_templates` (language → file id, `es` required) and `proforma_tab`, parsed by the module as the other modules parse theirs;
   `operations_folder_id` and `mail` are needed too. Missing any: the module is not built and the log says which key.
 - Settings of §3 declared: `sales.number_prefix`, `validity_days`, `margin_pct`, `default_account` (an active
   account of A6, else the first USD one).
@@ -70,8 +70,10 @@ Files: `src/invoicebot/modules/sales/__init__.py`, `module.py`, `handler.py`, `s
   screen is not built yet answer the home again.
 - Cases: each config key read, unknown key refused, a missing one turns only `sales` off; the home for a `ventas`
   holder and for the admin; refused without `ventas`.
+- Accounts (code, name, currency, sheet code, active) are read today only inside `expenses`. If A6 did not expose
+  them through an api, add a read-only reader to `bank.api`.
 
-Test: `uv run pytest -q tests/unit/test_kernel_config.py tests/integration/test_sales_home.py && uv run lint-imports`
+Test: `uv run pytest -q tests/unit/test_sales_settings.py tests/integration/test_sales_home.py && uv run lint-imports`
 
 ## Step 3: the Ventas texts `[inline: user-facing copy]`
 
@@ -96,12 +98,14 @@ Files: `src/invoicebot/modules/sales/records.py`, `rights.py`, `audit.py`, `test
   by every screen and every button.
 - Cases: number and version 1 created together; rolled back leaves no gap; each right and its refusal; cover; every
   change audited with the number and the fields.
+- Money: a line's amount is quantity × price rounded half up to 2 decimals; the total is the sum of those amounts.
+  Case: 4-decimal prices.
 
 Test: `uv run pytest -q tests/integration/test_sales_records.py`
 
 ## Step 5: the proforma file `[inline: untrusted file input, judgment]`
 
-Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`, `tests/unit/test_sales_proforma.py`.
+Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`, `tests/unit/test_sales_proforma.py`, `specs/erp/mvp2b/spec.md`.
 
 - Folder `<operations folder>/<number>_<customer short name>/1_Cotizacion/`, the name cleaned for Drive; copy the
   language's template as `<number>_proforma_v<n>` (R-Q30).
@@ -116,28 +120,34 @@ Files: `src/invoicebot/modules/sales/proforma.py`, `drive.py`, `docs/runbook.md`
 - PDF: export `sales.proforma_tab` only, saved beside the file as `<number>_proforma_v<n>.pdf`.
 - Cases: names and folders; the ranges written, with no cost anywhere in them; a customer name starting `=` stays
   text; no edit; edited quantity, price, terms; an added row; a bad number; over the caps.
+- `lines` is always written at its full height, padded with empty rows, so a removed line leaves nothing behind;
+  more lines than the range holds are refused with a text (add it to §5).
+- Look a name up before creating: an existing file or PDF of that version is reused or replaced, never duplicated.
+- One write job per quotation at a time (advisory lock), writing the record's state read inside it.
+- Cases: remove a line → no row left, no VE-090; too many lines; a retried copy and export make no second file.
 
 Test: `uv run pytest -q tests/unit/test_sales_proforma.py`
 
 ## Step 6: the record's Gmail draft `[inline: outbound mail, judgment]`
 
 Files: `src/invoicebot/modules/sales/mail_draft.py`, `src/invoicebot/kernel/mail_send.py`,
-`tests/integration/test_sales_mail_draft.py`, `tests/integration/test_kernel_mail_send.py`.
+`tests/integration/test_sales_mail_draft.py`, `tests/integration/test_kernel_mail_send.py`, `src/invoicebot/erp_google/company_mail.py`, `tests/unit/test_erp_google_company_mail.py`.
 
 - With each version: save a Gmail draft (E-D136), to the customer's e-mails, subject VE-201, or a reply in the
   record's thread when it has one. Keep `draft_id` and `thread_id`, and register the thread for `sales` **now**, so a
   send made from Gmail is seen (R-Q11). Gmail down or no address: keep the record, make the draft at send.
 - Kernel send takes an existing draft id to replace, and moving a row to `sent` accepts a thread already registered.
-- A draft that is gone at send: look in the thread for a sent mail from the company first. Found: handle it as sent
-  from Gmail (Step 14) and send nothing. Not found: make a new draft.
+- A draft that is gone at send: look in the thread for a company mail sent after that draft was saved and recorded neither in `k_mail_sends` nor in `sales_events`. Found: handle it as sent from Gmail (Step 14) and send nothing. Not found: make a new draft. Either way clear `draft_id`, as a bounce does.
+- Today's plan for E5a raises `DraftGone` only from `send_draft`: saving over a gone draft must raise it too.
 - Cases: draft and thread kept; reply in a customer thread; replaced, not duplicated; gone and not sent → new one;
   gone and sent → nothing leaves; Gmail down leaves a usable record.
+- Cases also: bounce → correct → send leaves one mail; a customer thread holding an older company reply still sends.
 
-Test: `uv run pytest -q tests/integration/test_sales_mail_draft.py tests/integration/test_kernel_mail_send.py`
+Test: `uv run pytest -q tests/unit/test_erp_google_company_mail.py tests/integration/test_sales_mail_draft.py tests/integration/test_kernel_mail_send.py`
 
 ## Step 7: "Nueva cotización" `[inline: screens, user-facing]`
 
-Files: `src/invoicebot/modules/sales/screens_new.py`, `handler.py`, `tests/integration/test_sales_new.py`.
+Files: `src/invoicebot/modules/sales/screens_new.py`, `handler.py`, `tests/integration/test_sales_new.py`, `src/invoicebot/modules/catalog/api.py`, `specs/erp/mvp2b/spec.md`.
 
 - VE-002, search customers (R-C4): one hit VE-003 with "Es este" and "Otro cliente", several VE-004, none VE-005.
 - "Es este" clears the step in the handler's transaction, so a double press makes one record. After commit: read the
@@ -148,6 +158,8 @@ Files: `src/invoicebot/modules/sales/screens_new.py`, `handler.py`, `tests/integ
   "Revisar borrador" create records through this same function.
 - Cases: the three search results; the list cap with VE-177; double press; folder names unreadable; folder or file
   creation fails then recovers.
+- `catalog.api.search` pages suppliers before customers, so a first page can hold no customer: add a customers-only
+  search to the api (part of "the catalog lookups", amending R-Q18). Case: nine matching suppliers and one customer.
 
 Test: `uv run pytest -q tests/integration/test_sales_new.py`
 
@@ -175,12 +187,13 @@ Files: `src/invoicebot/modules/sales/screens_lines.py`, `handler.py`, `src/invoi
 - Quantities are in the product's export unit. All resolved: VE-007 with "Poner precios ya" and "Salir (borrador)".
   A draft never expires; focus timeout leaves it. Each write goes through the hand-edit check (VE-090).
 - Cases: each branch; two unknown products asked one after the other; create then continue; remove; leave and reopen.
+- "Buscar parecido" searches products only, for the same reason as Step 7.
 
 Test: `uv run pytest -q tests/integration/test_sales_match.py tests/integration/test_catalog_api_match.py`
 
 ## Step 10: cost and suggested price `[inline: money arithmetic, judgment]`
 
-Files: `src/invoicebot/modules/sales/pricing.py`, `tests/unit/test_sales_pricing.py`.
+Files: `src/invoicebot/modules/sales/pricing.py`, `tests/unit/test_sales_pricing.py`, `src/invoicebot/modules/catalog/api.py`, `tests/integration/test_catalog_api_match.py`.
 
 - Cost per export unit in soles without IGV (R-Q26): the newest `latest_prices` line (tie: lowest), without IGV by
   `includes_igv` and the IGV setting, a USD price converted with the rate of its date, times the product's factor.
@@ -189,8 +202,11 @@ Files: `src/invoicebot/modules/sales/pricing.py`, `tests/unit/test_sales_pricing
   (sale in soles − cost) ÷ cost. `Decimal` only.
 - Cases: with and without IGV; USD price with its date's rate and with none; factor 12; two suppliers; soles; EUR
   with no rate; a line with no cost left out of the cost and margin.
+- `latest_prices` requires `view_prices`, which `ventas` lacks. Do not grant it (it would open prices in Catálogo):
+  add a read-only cost lookup to `catalog.api` for `ventas` ("the catalog lookups"). Case: a seller with only
+  `ventas` gets a cost.
 
-Test: `uv run pytest -q tests/unit/test_sales_pricing.py`
+Test: `uv run pytest -q tests/integration/test_catalog_api_match.py tests/unit/test_sales_pricing.py`
 
 ## Step 11: the price screens `[inline: screens, internal costs]`
 
@@ -202,6 +218,7 @@ Files: `src/invoicebot/modules/sales/screens_prices.py`, `handler.py`, `tests/in
 - Cost and margin only to the quotation's `ventas` people and the admin (R-Q49).
 - Cases: each screen; typed prices matched by name, an unmatched one asked again; another seller sees nothing; the
   rate is asked after the commit; the file written holds no cost, margin or rate.
+- A person covering the creator sees what the creator sees (R-Q49). Case.
 
 Test: `uv run pytest -q tests/integration/test_sales_prices.py`
 
@@ -216,31 +233,32 @@ Files: `src/invoicebot/modules/sales/screens_send.py`, `handler.py`, `tests/inte
   more than one template, a new copy in that language), Volver (R-Q32).
 - Cases: each edit rewrites the file; a hand edit met by a chat edit → VE-090, nothing written over it, no send
   buttons; the longest card fits 1024; the admin edits another's draft.
+- The card's PDF and "Ver PDF" are a preview export made then, after commit, to the version's one PDF file.
 
 Test: `uv run pytest -q tests/integration/test_sales_send_card.py`
 
 ## Step 13: sending `[inline: never send twice, judgment]`
 
-Files: `src/invoicebot/modules/sales/send.py`, `module.py`, `tests/integration/test_sales_send.py`.
+Files: `src/invoicebot/modules/sales/send.py`, `module.py`, `tests/integration/test_sales_send.py`, `handler.py`.
 
 - "Enviar" locks the quote, refuses a second live send, stamps `send_started_at`, commits. After commit: read the
   file; a hand edit → VE-040 with "Enviar así", "Ver PDF", "Cancelar" (changes nothing). Write date and validity
   only, export the PDF, store `valid_until` and `pdf_name`, attach to the draft, kernel send (R-Q33).
 - Body VE-202 or VE-203 with the signature VE-204 (`{sender}`: who tapped).
-- While a send is pending (a kernel `sending` row, or a start stamp a few minutes old) no edit, cancel or second send
-  is offered or accepted. A stale stamp with no kernel row frees the draft.
+- While a send is pending (a kernel `sending` row, or a fresh start stamp) no edit, cancel or second send is offered or accepted. The whole send job runs under one `asyncio.timeout`, and a stamp is stale only well after it. Just before the kernel send the job locks the version and goes on only if its own stamp is still the current one and it is a draft. `failed`, a failed export and VE-040's "Cancelar" clear the stamp.
 - The `sent` hook: state "Enviada", locked, `sent_by`; VE-037 (customer thread), VE-038 (new) or VE-042 (version
   2 on); `quote_sent` (VE-088) to the admin when someone else sent. The printed validity date stands even when a
   retry sends it the next day: record in §6 as "the printed date wins".
 - No e-mail: VE-039. Export or send failure: stays "Borrador", VE-041.
 - Cases: new thread and reply; version 2; no e-mail; export fails; refused by Gmail; two presses one mail; hand edit
-  both ways; crash after the stamp; the sender's e-mail in cc; notice not sent to the admin who sent it.
+  both ways; crash after the stamp; the creator in cc, also when the admin sends; notice not sent to the admin who sent it.
+- Case: a slow first job and a second "Enviar" after the stamp went stale → one mail.
 
 Test: `uv run pytest -q tests/integration/test_sales_send.py`
 
 ## Step 14: sent from Gmail, and bounces `[inline: never send twice, judgment]`
 
-Files: `src/invoicebot/modules/sales/mail_events.py`, `module.py`, `tests/integration/test_sales_mail_events.py`.
+Files: `src/invoicebot/modules/sales/mail_events.py`, `module.py`, `tests/integration/test_sales_mail_events.py`, `handler.py`.
 
 - The `message` hook for a mail the bot did not send (R-Q11): a `gmail_sent` event (VE-524) with no person; when it
   carries the current version's PDF name, the version is sent at that time.
@@ -249,6 +267,8 @@ Files: `src/invoicebot/modules/sales/mail_events.py`, `module.py`, `tests/integr
   `add_customer_email`, the send card), "Ver tarjeta", "Más tarde". The next send reaches the corrected address.
 - Cases: with and without the PDF name; routed once; bounce then correct then send; a bounce of an older version or
   of a cancelled quote changes no state.
+- Only a current version still in "Borrador" counts: set `sent_at`, no `sent_by`, `valid_until` from that day
+  (R-Q34), "Enviada" and locked. A later forward with the same PDF changes nothing. Case.
 
 Test: `uv run pytest -q tests/integration/test_sales_mail_events.py`
 
@@ -265,13 +285,16 @@ Test: `uv run pytest -q tests/integration/test_sales_card.py`
 
 ## Step 16: "Nueva versión" and "Copiar para otro" `[inline: version history, judgment]`
 
-Files: `src/invoicebot/modules/sales/versions.py`, `handler.py`, `tests/integration/test_sales_versions.py`.
+Files: `src/invoicebot/modules/sales/versions.py`, `handler.py`, `tests/integration/test_sales_versions.py`, `records.py`, `specs/erp/mvp2b/spec.md`.
 
 - "Nueva versión": version n+1 with the lines, terms and file copied, same number and thread, state "Borrador",
   VE-049; a sent version and its PDF are never changed (R-Q36).
 - "Copiar para otro": pick a customer, new number, folder, file and draft, from any version. Prices are kept only
   when the currency is the same.
 - Cases: history kept; a double press makes one version; copy to another currency; payments stay on the quote.
+- `pay_state` is recomputed whenever the current total changes (except "Cerrada con nota"). Case: paid, new version
+  with a higher total → partial, back in Por cobrar.
+- Record the price rule of "Copiar para otro" in §6 as "copied prices".
 
 Test: `uv run pytest -q tests/integration/test_sales_versions.py`
 
