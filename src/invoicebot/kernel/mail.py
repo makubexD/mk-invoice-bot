@@ -11,10 +11,15 @@ from invoicebot.kernel.files import MediaFile
 
 @dataclass(frozen=True)
 class MailMessage:
-    """One mail that matched: the UTC date it arrived and its PDF and XML files."""
+    """One mail that matched: the UTC date it arrived, its PDF and XML files, its sender and subject.
+
+    ``sender`` and ``subject`` are untrusted text and may be empty.
+    """
 
     received: date
     files: tuple[MediaFile, ...]
+    sender: str = ""
+    subject: str = ""
 
 
 class MailSearch(Protocol):

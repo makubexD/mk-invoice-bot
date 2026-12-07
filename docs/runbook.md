@@ -810,7 +810,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
     `copy_delay_minutes` (`expenses sync: Drive or the sheet is unavailable` in the log). An "Adjuntar" or an invoice picked from a list is not retried: the person sends or taps it again.
   - At most two messages at a time may read a file or call Drive; a third is told to try again (K-001).
   - A supplier invoice is filed alone only when capture delivered it, it is the one candidate, its total equals what
-    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: pick only an invoice you expected, then open the filed PDF and check that it is the supplier's.
+    was paid and no other expense of that supplier waits for an invoice. An emailed one is only offered (E-D093); if it changes before the pick, the bot asks again. Anyone can mail a PDF that names a supplier's RUC: the list shows each mail's sender and subject (E-D191), so pick only an invoice you expected from a sender you know, then open the filed PDF and check that it is the supplier's.
     Capture deletes a PDF once delivered, so most finds come from the mailbox and are offered.
 - **Turn it off.** Remove `expenses` from `enabled`, then check, restart and publish the Menú (§19 steps 1 and 2),
   so `/gastos` leaves it. Folders, files, rows and the database stay; nothing more is written, so the accountants'

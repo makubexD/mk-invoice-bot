@@ -30,12 +30,14 @@ from invoicebot.modules.expenses import (
     candidates,
     changes,
     expenses,
+    mail_origin,
     names,
     rights,
     screens,
 )
 from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.candidates import Candidate, Mailed
+from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv
 from invoicebot.modules.expenses.texts_es import PIECES
 
@@ -47,6 +49,8 @@ Conn = AsyncConnection[Any]
 _DAYS_BEFORE = 15
 #: Document rows of one GA-020 page; "Más" and "Ninguno" follow, 10 rows in all (R-K16).
 _PAGE = 8
+#: Fewer when some came by mail: each of those adds its sender and subject to the message (E-D191).
+_MAIL_PAGE = 4
 _ACTOR = "bot"
 _ASKED = "invoice_asked"
 _OFFERED = "invoice_offered"
@@ -171,7 +175,7 @@ def pick(
         candidate = next((c for c in found if c.doc == doc), None)
         if candidate is not None and await _changed(task, expense, candidate):
             # Show what the number holds now; that question's rows can then be picked.
-            offset = found.index(candidate) // _PAGE * _PAGE
+            offset = found.index(candidate) // _page(found) * _page(found)
             async with task.transaction() as conn:
                 await _send_question(task, conn, person, expense, found, offset)
             return
@@ -359,8 +363,13 @@ async def _short_name(conn: Conn, expense: Expense) -> str:
     return "" if row is None else str(row[0])
 
 
+def _page(found: Sequence[Candidate]) -> int:
+    return _MAIL_PAGE if any(c.mailed for c in found) else _PAGE
+
+
 def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[Button, ...]:
     """Return one page of GA-020's list: documents, "Más" when others follow, and "Ninguno"."""
+    size = _page(found)
     page = [
         Button(
             # A row with no total leads to the question of its total first.
@@ -368,10 +377,10 @@ def rows(expense_id: int, found: Sequence[Candidate], offset: int = 0) -> tuple[
             title=c.doc,
             description=None if c.total is None or c.currency is None else names.money(c.total, c.currency),
         )
-        for c in found[offset : offset + _PAGE]
+        for c in found[offset : offset + size]
     ]
-    if len(found) > offset + _PAGE:
-        page.append(screens.button(f"invmore_{expense_id}_{offset + _PAGE}", PIECES["more"]))
+    if len(found) > offset + size:
+        page.append(screens.button(f"invmore_{expense_id}_{offset + size}", PIECES["more"]))
     page.append(screens.button(f"invnone_{expense_id}", PIECES["none_of_these"]))
     return tuple(page)
 
@@ -403,7 +412,8 @@ async def _send_question(
     found: Sequence[Candidate],
     offset: int = 0,
 ) -> None:
-    for candidate in found[offset : offset + _PAGE]:
+    page = found[offset : offset + _page(found)]
+    for candidate in page:
         detail = {"doc": candidate.doc, **await _fingerprint(candidate)}
         await audit_change(conn, task.now(), _ACTOR, _OFFERED, expense.number, detail)
     paid = await changes.paid(conn, expense.expense_id)
@@ -412,7 +422,8 @@ async def _send_question(
         person,
         "GA-020",
         buttons=rows(expense.expense_id, found, offset),
-        vendor=expense.short_name,
+        vendor=cut(expense.short_name),
+        mail=mail_origin.block(page),
         number=expense.number,
         paid=", ".join(names.money(paid[c], c) for c in sorted(paid)) or PIECES["no_payments"],
     )

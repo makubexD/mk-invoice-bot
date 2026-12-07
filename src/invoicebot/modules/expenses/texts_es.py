@@ -32,7 +32,7 @@ EXPENSES = Catalog(
             "Llegó la factura {doc} de {vendor} por {total}. La guardé en {number} y la fila del libro "
             "de bancos ahora dice:\n{concept}"
         ),
-        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?",
+        "GA-020": "Encontré facturas de {vendor} que pueden ser de {number} (pagado {paid}). ¿Cuál es?{mail}",
         "GA-021": (
             "Ya no encuentro en el libro de bancos la fila {date} · {concept} · {amount}. "
             "No escribí nada. Si la borraste a mano, no hace falta hacer más."
@@ -70,6 +70,10 @@ EXPENSES = Catalog(
         "ok": ("los gastos que cuadran", "8 gastos con su fila"),
         "other_lines": ("otras observaciones", "\n✗ Pendiente con PDF: 14_Grifo"),
         "paid": ("lo que se pagó", "S/ 250.00"),
+        "mail": (
+            "quién envió por correo cada factura, y su asunto",
+            "\n\nDel correo (revise quién lo envió):\nF001-5: someone@example.com «Su factura»",
+        ),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
         "payee": ("a quién se pagó", "Taller Ejemplo"),
         "payments": ("los pagos registrados", "S/ 250.00 el 05/12 (pagado)"),
@@ -107,6 +111,10 @@ TITLES = {
 
 #: The parts the texts above are filled with, and the headings (R-K10).
 PIECES = {
+    "mail_heading": "Del correo (revise quién lo envió):",
+    "mail_line": "{doc}: {sender} «{subject}»",
+    "unknown_sender": "remitente desconocido",
+    "no_subject": "sin asunto",
     **TITLES,
     "missing_line": "{number} · {vendor} · falta {documents}",
     "and_more": "y {n} más",

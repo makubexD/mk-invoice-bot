@@ -67,6 +67,7 @@ class _Mail:
         issuer: str = _RUC,
         *,
         pdf: bool = True,
+        sender: str = "someone@example.com",
     ) -> None:
         """Put one message with a PDF and, when ``total`` is given, its XML."""
         files = []
@@ -79,7 +80,7 @@ class _Mail:
             self.texts[data] = FileText(
                 "", doc=doc, total=Decimal(total), currency=currency, issuer=issuer, kind="factura"
             )
-        self.messages.append(MailMessage(_ARRIVED, tuple(files)))
+        self.messages.append(MailMessage(_ARRIVED, tuple(files), sender, "Su factura"))
 
 
 @dataclass
@@ -248,16 +249,16 @@ async def test_an_expense_with_no_payment_is_asked(search: _Search) -> None:
     assert "(pagado ninguno)" in sent[0].text
 
 
-async def test_nine_candidates_show_eight_then_more_and_none(search: _Search) -> None:
-    """R-G20, R-K16: at most 10 rows."""
+async def test_nine_mailed_candidates_show_four_then_more_and_none(search: _Search) -> None:
+    """R-G20, E-D191: a shorter page, so each sender and subject fit the message."""
     expense = await search.expense()
     for number in range(1, 10):
         search.mail.deliver(doc=f"F001-{number}")
 
     [sent] = await search.run_in()
 
-    assert len(sent.buttons) == 10
-    assert [b.id for b in sent.buttons[-2:]] == [f"gas_invmore_{expense.id}_8", f"gas_invnone_{expense.id}"]
+    assert len(sent.buttons) == 6
+    assert [b.id for b in sent.buttons[-2:]] == [f"gas_invmore_{expense.id}_4", f"gas_invnone_{expense.id}"]
 
 
 async def test_a_number_already_filed_is_skipped(search: _Search) -> None:

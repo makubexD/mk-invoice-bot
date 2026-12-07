@@ -172,6 +172,21 @@ async def test_another_pdf_with_the_same_total_is_asked_again(db_pool: Pool, tmp
     assert (await asked.get()).invoice_state == "missing"
 
 
+@pytest.mark.parametrize("kind", ["telegram", "whatsapp"])
+async def test_the_offer_names_the_sender_of_each_mailed_invoice(
+    db_pool: Pool, tmp_path: Path, kind: str
+) -> None:
+    """E-D191: a full page of strangers' long mails still shows who sent each and fits WhatsApp."""
+    asked = await _asked(db_pool, tmp_path, kind)
+    for n in range(1, 7):
+        asked.mail.deliver(f"F001-0000000{n}", sender=f"{'x' * 60}@attacker.example")
+
+    [offer] = await asked.chat.press(f"gas_invmore_{asked.expense.id}_0")
+
+    assert offer.text.count("@attacker.example «Su factura»") == 4
+    assert len(offer.text) <= 1024
+
+
 async def test_a_person_without_the_right_is_refused(db_pool: Pool, tmp_path: Path) -> None:
     """R-G23: answered as the other screens answer, and nothing is filed."""
     asked = await _asked(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
