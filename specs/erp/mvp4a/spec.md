@@ -212,6 +212,12 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-533 | {doc}: {sender} «{subject}»                                                                                                                                                        |
 | GA-534 | remitente desconocido                                                                                                                                                              |
 | GA-535 | sin asunto                                                                                                                                                                         |
+| GA-536 | Libro de gastos                                                                                                                                                                    |
+| GA-537 | Primera fila libro                                                                                                                                                                 |
+| GA-538 | Copia contadores                                                                                                                                                                   |
+| GA-539 | Carpeta Facturas                                                                                                                                                                   |
+| GA-540 | La copia de los contadores no puede estar en el mismo archivo que el libro.                                                                                                        |
+| GA-541 | La primera fila es un número desde 7.                                                                                                                                              |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |
@@ -224,6 +230,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-010 | Carpeta de los estados de cuenta: {link}                                                                                                                                           |
 | BA-011 | {account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}.                                                                                   |
 | BA-012 | Carpeta de estados                                                                                                                                                                 |
+
+GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
 
 BA-010 and BA-011: E4b, decided while planning. BA-010 answers "Ver carpeta"; `{link}` is
 `https://drive.google.com/drive/folders/<statements_folder_id>`. BA-011 replaces BA-002 when the statement just filed

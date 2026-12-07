@@ -24,7 +24,7 @@ only.
   - E-D204: A3's settings apply from now. A message or task keeps the values it started with.
   - E-D205: only the file id is taken from an https Drive or Docs address; the file is checked after the message
     commits.
-- `specs/erp/mvp4a/spec.md`: `GA-532` to `GA-537` and `BA-012` (setting labels and refusals).
+- `specs/erp/mvp4a/spec.md`: `GA-536` to `GA-541` and `BA-012` (setting labels and refusals).
 - Test: `uv run pytest -q tests/unit/test_kernel_texts.py`
 
 ## Step 2: the store and the live section `[inline: owner rule, no worker]`
@@ -100,7 +100,7 @@ only.
 
 - `modules/expenses/module.py`, `screens.py`, `month_check.py`, `settings.py`: declare `expenses.book`,
   `expenses.book.first_row`, `expenses.accountants_copy` and `expenses.facturas_folder_id`; `Seams.env()` takes the
-  live values; the month check reads them from its env. `texts_es.py`: `GA-532` to `GA-537`.
+  live values; the month check reads them from its env. `texts_es.py`: `GA-536` to `GA-541`.
 - `tests/integration/expenses_fakes.py`: the two new port methods.
 - Test (`tests/integration/test_expenses_settings_live.py`, R-A18, E-D092): after a book tab change the next expense
   is written to the new tab, an older row is still rewritten in its own tab, and the Facturas folder change is used.

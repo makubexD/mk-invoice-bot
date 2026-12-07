@@ -10,6 +10,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -26,7 +27,7 @@ class Seams:
 
     folders: Folders
     sheets: SheetValues
-    settings: ExpenseSettings
+    live: LiveSection[ExpenseSettings]
     data_dir: Path
     media: Media
     reader: FileReader | None
@@ -35,6 +36,11 @@ class Seams:
     lock: asyncio.Lock
     search_lock: asyncio.Lock
     mail: MailSearch | None = None
+
+    @property
+    def settings(self) -> ExpenseSettings:
+        """The settings as they are now (admin spec R-A18)."""
+        return self.live.current
 
     def env(self, timezone: str) -> ExpensesEnv:
         """Return what the Drive and sheet functions take, in the owner's time zone."""

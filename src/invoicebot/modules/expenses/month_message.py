@@ -47,7 +47,9 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
             )
             if await done.fetchone() is not None:
                 return
-            found = await month_check.run(conn, erp, env.folders.children, last.year, last.month)
+            found = await month_check.run(
+                conn, erp, env.settings.facturas_folder_id, env.folders.children, last.year, last.month
+            )
             items = item_lines(found, task.texts)
             saved = await conn.execute(
                 "INSERT INTO expenses_checks (year, month, ran_at, result) "

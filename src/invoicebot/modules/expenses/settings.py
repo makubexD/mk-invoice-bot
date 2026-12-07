@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import time
-from typing import Literal, Self
+from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
@@ -89,10 +89,19 @@ class ExpenseSettings(BaseModel):
             ValueError: there is no ``modules.expenses`` section, or two accounts share a code.
             pydantic.ValidationError: a key is unknown, missing or has a bad value.
         """
+        return cls.model_validate(cls.section(erp))
+
+    @staticmethod
+    def section(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
+        """Return what the model checks: ``modules.expenses`` with the bank's accounts.
+
+        Raises:
+            ValueError: there is no ``modules.expenses`` section, or it holds accounts of its own.
+        """
         section = erp.modules.get("expenses")
         if section is None:
             raise ValueError("modules.expenses is missing")
         if "accounts" in section:
             raise ValueError("accounts belong in modules.bank, not modules.expenses")
         accounts = erp.modules.get("bank", {}).get("accounts", [])
-        return cls.model_validate({**section, "accounts": accounts})
+        return {**section, "accounts": accounts}

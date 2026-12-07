@@ -78,6 +78,10 @@ class FakeFolders:
         self._items[folder_id] = []
         return folder_id
 
+    def add_top_folder(self, folder_id: str) -> None:
+        """Seed an empty folder with a chosen id, outside the root."""
+        self._items[folder_id] = []
+
     def mkdir(self, path: str) -> str:
         """Seed the folders of ``path`` (it starts with the root id) and return the last one's id."""
         root, *names = path.split("/")
@@ -148,6 +152,11 @@ class FakeSheet:
     def seed(self, spreadsheet_id: str, tab: str, row: int, values: Sequence[Cell]) -> None:
         """Set ``row`` of the tab to ``values`` from column A."""
         self.grid.setdefault((spreadsheet_id, tab), {})[row] = list(values)
+
+    async def tabs(self, spreadsheet_id: str) -> list[str]:
+        """Return the tabs of the spreadsheet that hold something here."""
+        self._failures.check("tabs")
+        return [tab for sheet, tab in self.grid if sheet == spreadsheet_id]
 
     async def read(
         self,
