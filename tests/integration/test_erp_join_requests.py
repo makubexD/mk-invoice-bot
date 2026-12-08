@@ -411,3 +411,18 @@ async def test_the_daily_task_erases_an_expired_request(bot: _Bot) -> None:
     await task.run()
 
     assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+
+
+@pytest.mark.parametrize(
+    ("learned_with", "requests"), [(None, 0), ("51900000080", 1)], ids=["code-linked", "number-gone"]
+)
+async def test_a_bound_user_id_asks_only_once_its_number_is_nobodys(
+    bot: _Bot, learned_with: str | None, requests: int
+) -> None:
+    """R-K30, E-D214: a code-linked id stays someone's; a learned one lapses with its number."""
+    async with bot.pool.connection() as conn:
+        await bind(conn, Binding("PE.stranger80", "p-999", learned_with))
+
+    await bot.whatsapp(number=None, user_id="PE.stranger80")
+
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == requests

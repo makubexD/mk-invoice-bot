@@ -21,7 +21,7 @@ from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
-from invoicebot.store.whatsapp_ids import Binding, bind, is_bound
+from invoicebot.store.whatsapp_ids import Binding, bind, binding_of
 
 _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
@@ -164,10 +164,17 @@ async def _address_taken(
     if who.telegram_user_id is not None:
         known = await store.person_by_telegram(conn, who.telegram_user_id)
         return known is not None or taken("telegram", str(who.telegram_user_id))
-    number = who.whatsapp
-    if number is not None and (taken("whatsapp", number) or await store.whatsapp_taken(conn, number)):
+    if who.whatsapp is not None and await _number_taken(conn, who.whatsapp, taken):
         return True
-    return who.user_id is not None and await is_bound(conn, who.user_id)
+    held = None if who.user_id is None else await binding_of(conn, who.user_id)
+    if held is None:
+        return False
+    # A learned binding counts only while its number is still someone's (E-D214).
+    return held.number is None or await _number_taken(conn, held.number, taken)
+
+
+async def _number_taken(conn: AsyncConnection[Any], number: str, taken: Callable[[str, str], bool]) -> bool:
+    return taken("whatsapp", number) or await store.whatsapp_taken(conn, number)
 
 
 async def _tell_owner(
