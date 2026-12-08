@@ -494,6 +494,8 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 
 ## 19. ERP modules (R-K17, R-K18, R-K24)
 
+The order to turn the modules on, and what each one needs, is in [turn-on.md](turn-on.md).
+
 The ERP modules sit in front of capture; capture works the same with every module off.
 
 1. **Turn a module on.** Copy `config/erp.example.yaml` to `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, and
@@ -624,8 +626,8 @@ remove them before rolling back to such an image.
 - `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
   add the key, then sign the account in again (§1) so the stored token gets the scopes to read, draft and send.
   `mail.poll_minutes` defaults to 5. If it is also the account of Gastos or the statements, that one stored token
-  can read and send the company's mail as well as use Drive and Sheets. Nothing sends mail yet, so add the key
-  only when you need it.
+  can read and send the company's mail as well as use Drive and Sheets. Add the key only when a module that uses
+  mail is turned on.
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 
@@ -648,7 +650,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
   `config/erp.example.yaml` shows them.
-- **RUC lookups use the fake** until `sunat.port: mk_sunat` works (E2a, §20); this build cannot start with it. With
+- **RUC lookups use the fake** until `sunat.port: mk_sunat` is set (§20, §22). With
   `port: fake` and no `fake_data` (production allows none), the fake knows no taxpayer: every new valid RUC answers
   CA-005 ("SUNAT no tiene el RUC"), so no supplier can be added by RUC yet. A development config can list test
   taxpayers in `sunat.fake_data`.
@@ -1197,8 +1199,8 @@ It answers `{"success": true}`. The same command without `-X POST` lists the sub
 
 ### Compras (`purchases`): keep it off
 
-Do not add `purchases` to the host config yet. Still to build: the mail steps of E5a, E5b and E5c, later versions,
-refunds and credit notes, and cancelling. When they are done, turn it on after P1 to P8 of
+Do not add `purchases` to the host config yet. What is still to build is listed in [turn-on.md](turn-on.md) (§9).
+When it is done, turn it on after P1 to P8 of
 `specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
 
 ### Embarques (`exports`)
