@@ -19,9 +19,9 @@ from invoicebot.channels.whatsapp.client import (
     NOT_SENT_STATUS,
     REQUEST_TIMEOUT_SECONDS,
     WhatsAppError,
-    json_body,
     meta_error,
 )
+from invoicebot.net.http import json_or_none
 
 SUBSCRIPTION_OBJECT = "whatsapp_business_account"
 #: The field that carries the people's messages; it is always subscribed.
@@ -149,7 +149,7 @@ class CallbackApi:
             code, message = meta_error(response)
             secrets = [self._token, self._app_secret, (form or {}).get("verify_token", "")]
             raise WhatsAppError(status=response.status_code, code=code, message=_safe_text(message, secrets))
-        body = json_body(response)
+        body = json_or_none(response)
         if not isinstance(body, dict):
             raise _unexpected("the answer is not a JSON object")
         return body

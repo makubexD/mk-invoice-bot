@@ -23,6 +23,7 @@ from lxml import etree  # parser hardened in parse_invoice_xml (R-2.12)
 
 from invoicebot.extract.fields import FULL_CONFIDENCE, Field, Reading, finite_decimal
 from invoicebot.extract.qr_payload import NUM_DOC_ADQ_PATTERN, canonical_numero
+from invoicebot.xml_parser import hardened_parser
 
 MAX_XML_BYTES = 2 * 1024 * 1024
 DOCTYPE_MARKER = b"<!doctype"
@@ -189,13 +190,13 @@ def _parse_root(data: bytes) -> etree._Element:
     of two real SUNAT XMLs. Only on that error is the declaration dropped and the document
     parsed again, so a document that already parses is never rewritten.
     """
-    parser = _hardened_parser()
+    parser = hardened_parser()
     try:
         return etree.fromstring(data, parser)
     except etree.XMLSyntaxError:
         if not _only_invalid_namespace_uris(parser.error_log):
             raise
-        return etree.fromstring(_without_backslash_namespace_declarations(data), _hardened_parser())
+        return etree.fromstring(_without_backslash_namespace_declarations(data), hardened_parser())
 
 
 def _without_backslash_namespace_declarations(data: bytes) -> bytes:
@@ -243,16 +244,6 @@ def _root_start_tag(data: bytes) -> tuple[int, int] | None:
         else:
             position = opening + 1
     return None
-
-
-def _hardened_parser() -> etree.XMLParser:
-    """Return the parser every attempt uses: no entities, no DTD and no network (R-2.12)."""
-    return etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        huge_tree=False,
-    )
 
 
 def _only_invalid_namespace_uris(error_log: etree._ListErrorLog) -> bool:

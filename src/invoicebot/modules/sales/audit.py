@@ -2,22 +2,13 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
-from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import store
+from invoicebot.kernel.store import By as By
 from invoicebot.modules.sales import ids
-
-
-@dataclass(frozen=True, slots=True)
-class By:
-    """Who makes a change, and when."""
-
-    actor: str
-    at: datetime
 
 
 async def audit_change(

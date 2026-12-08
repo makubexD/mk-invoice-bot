@@ -21,6 +21,15 @@ from invoicebot.net.guard import (
 )
 
 
+def json_or_none(response: httpx.Response) -> object:
+    """Return the decoded JSON body, or None when the body is not JSON."""
+    try:
+        body: object = response.json()
+    except ValueError:
+        return None
+    return body
+
+
 class GuardBlocked(Exception):
     """A request the R-5.10 guard refused, carrying the reason."""
 

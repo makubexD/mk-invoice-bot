@@ -30,7 +30,7 @@ from invoicebot.channels.base import (
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
-from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES
+from invoicebot.channels.telegram.client import GETFILE_MAX_BYTES, int_value
 from invoicebot.text import replace_unsafe_chars
 
 _MAX_EPOCH_SECONDS = 253402300799  # 9999-12-31T23:59:59Z
@@ -363,7 +363,7 @@ def _reply_to(message: dict[str, Any], chat_id: int) -> str | None:
 
 def _received_at(value: object) -> datetime | None:
     """Return the update date as a UTC datetime, or ``None`` when it is out of range."""
-    seconds = _int_value(value)
+    seconds = int_value(value)
     if seconds is None or not 0 <= seconds <= _MAX_EPOCH_SECONDS:
         return None
     return datetime.fromtimestamp(seconds, tz=UTC)
@@ -421,18 +421,11 @@ def _is_file_id(value: str) -> bool:
     return _FILE_ID_PATTERN.fullmatch(value) is not None
 
 
-def _int_value(value: object) -> int | None:
-    """Return ``value`` when it is an int that is not a bool."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return None
-
-
 def _int_field(data: object, key: str) -> int | None:
     """Return ``data[key]`` when ``data`` is a dict and the value is an int that is not a bool."""
     if not isinstance(data, dict):
         return None
-    return _int_value(data.get(key))
+    return int_value(data.get(key))
 
 
 def _str_field(data: object, key: str) -> str | None:
