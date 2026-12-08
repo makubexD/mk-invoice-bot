@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import logging
 import zlib
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Literal
 
@@ -13,6 +13,7 @@ from invoicebot.kernel import amounts
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import drive, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, files_of
@@ -133,3 +134,13 @@ def cut(text: str, limit: int = _LISTING_MAX) -> str:
         return text
     head = text[:limit]
     return (head.rpartition("\n")[0] or head) + "\n…"
+
+
+def book_line(texts: Mapping[str, str], income: expenses_api.NewIncome) -> str:
+    """VE-304 or VE-305: the money-in row of the book."""
+    return texts["VE-304" if income.currency == "PEN" else "VE-305"].format(
+        code=income.account.sheet_code,
+        date=f"{income.received_on:%d/%m/%Y}",
+        concept=income.concept,
+        amount=money(income.currency, income.amount),
+    )

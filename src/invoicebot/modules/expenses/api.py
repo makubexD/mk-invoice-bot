@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.storage import Folders, StorageUnavailable
+from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
     changes,
@@ -199,7 +199,8 @@ async def add_income(
 async def correct_income(  # noqa: PLR0913  # the same shape as the other door functions (R-G24)
     tx: Tx,
     areas: Collection[str],
-    env: ExpensesEnv,
+    sheets: SheetValues,
+    settings: BookSettings,
     row_id: int,
     income: NewIncome,
     *,
@@ -209,7 +210,7 @@ async def correct_income(  # noqa: PLR0913  # the same shape as the other door f
     """Correct a money-in row after the commit, as it reaches the sheet (R-Q16)."""
     rights.require(areas, "income", person=person)
     _check_income(income)
-    return await book.correct_income(tx, env, row_id, income, actor=person, now=now)
+    return await book.correct_income(tx, sheets, settings, row_id, income, actor=person, now=now)
 
 
 async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q16)

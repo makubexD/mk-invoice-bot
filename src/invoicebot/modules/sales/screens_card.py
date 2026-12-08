@@ -78,19 +78,20 @@ async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
     return quote if rights.allowed(visible, quote.created_by) else None
 
 
-async def payable(ctx: ModuleContext, quote: records.Quote) -> bool:
+async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | None = None) -> bool:
     """Whether "Registrar pago" is offered: never a gate on the state but "Anulada" (R-Q35).
 
-    It needs the expenses module, whose book takes the row, and a price on every line.
+    It needs the expenses module, whose book takes the row, and a price on every line. ``fixing``
+    is a receipt being corrected (R-Q44): it does not count, and the payment state does not matter.
     """
     if not ctx.module_on("expenses") or quote.state == "cancelled":
         return False
-    if quote.pay_state not in ("pending", "partial"):
+    if fixing is None and quote.pay_state not in ("pending", "partial"):
         return False
     lines = await drafts.lines_of(ctx, quote)
     if not lines or any(line.price is None for line in lines):
         return False
-    return await payments.owed(ctx.conn, quote) > 0
+    return await payments.owed(ctx.conn, quote, without=fixing) > 0
 
 
 @screen("open")

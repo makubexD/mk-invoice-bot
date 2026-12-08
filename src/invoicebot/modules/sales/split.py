@@ -22,14 +22,21 @@ CHECK: Final = "pay_split"
 type _Owed = list[tuple[records.Quote, Decimal]]
 
 
-async def _owing(ctx: ModuleContext, quote: records.Quote) -> _Owed:
-    """``quote`` and the others the customer owes that this person may see, with what each owes."""
+async def _owing(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft) -> _Owed:
+    """``quote`` and the others the customer owes that this person may see, with what each owes.
+
+    A correction also offers the quotations its receipt already pays, and does not count it.
+    """
+    fixing = draft.get("fix")
+    receipt = None if fixing is None else await payments.get_receipt(ctx.conn, fixing)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     found = []
-    for quote_id in (quote.id, *await records.also_owed(ctx.conn, quote, visible)):
+    others = set(await records.also_owed(ctx.conn, quote, visible))
+    others |= set(() if receipt is None else receipt.shares)
+    for quote_id in (quote.id, *sorted(others - {quote.id})):
         other = await records.get_quote(ctx.conn, quote_id)
-        if other is not None and await payable(ctx, other):
-            found.append((other, await payments.owed(ctx.conn, other)))
+        if other is not None and await payable(ctx, other, fixing=fixing):
+            found.append((other, await payments.owed(ctx.conn, other, without=fixing)))
     return found
 
 
@@ -56,8 +63,8 @@ async def _over(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str
     draft, quote = open_
     draft = {key: value for key, value in draft.items() if key not in ("split", "parts", "favor")}
     amount = Decimal(draft["amount"])
-    owing = await _owing(ctx, quote)
-    owed = await payments.owed(ctx.conn, quote)
+    owing = await _owing(ctx, quote, draft)
+    owed = await payments.owed(ctx.conn, quote, without=draft.get("fix"))
     if amount <= owed:
         await screens_pay.show(ctx, seams, quote, draft)
         return
@@ -91,7 +98,7 @@ async def _favor(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 async def _other_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     if (open_ := await _open(ctx, seams, msg, OVER, arg)) is not None:
         draft, quote = open_
-        await screens_pay.ask_amount(ctx, quote, {"quote": quote.id, "ask": draft["ask"]})
+        await screens_pay.ask_amount(ctx, quote, screens_pay.restart(draft))
 
 
 @screen("pshare")
@@ -103,9 +110,25 @@ async def _share(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if ctx.focus is None or ctx.focus.step not in (OVER, CHECK) or arg != str(draft["ask"]):
         await screens_pay.ask_again(ctx, seams, msg)
         return
-    owing = await _owing(ctx, quote)
+    await _start(ctx, quote, draft, await _owing(ctx, quote, draft))
+
+
+async def _start(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
     draft = {**draft, "split": [each.id for each, _ in owing], "parts": []}
     await _ask_part(ctx, quote, draft, owing)
+
+
+@screen("resplit")
+async def _split_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """R-Q44: a corrected split is asked again, while its amount can still be shared."""
+    if (open_ := await _open(ctx, seams, msg, screens_pay.CONFIRM, arg)) is None:
+        return
+    draft, quote = open_
+    owing = await _owing(ctx, quote, draft)
+    if len(owing) > 1 and sum((each for _, each in owing), Decimal(0)) >= Decimal(draft["amount"]):
+        await _start(ctx, quote, draft, owing)
+        return
+    await screens_pay.register(ctx, seams, msg, draft, quote)
 
 
 async def _ask_part(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
@@ -130,7 +153,7 @@ async def _typed_part(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
     if (open_ := await screens_pay.open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
-    owing = await _owing(ctx, quote)
+    owing = await _owing(ctx, quote, draft)
     if [each.id for each, _ in owing] != draft["split"]:  # what is owed changed meanwhile
         await SCREENS["over"](ctx, seams, msg, "")
         return
@@ -186,7 +209,7 @@ async def _check(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Dr
 async def _typed_at_check(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
     if (open_ := await screens_pay.open_draft(ctx, seams, msg)) is not None:
         draft, quote = open_
-        await _check(ctx, quote, draft, await _owing(ctx, quote))
+        await _check(ctx, quote, draft, await _owing(ctx, quote, draft))
 
 
 @screen("psok")

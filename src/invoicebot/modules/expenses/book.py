@@ -17,7 +17,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, Tx
+from invoicebot.modules.expenses.records import BookRow, Expense, Tx
 from invoicebot.modules.expenses.settings import Account, BookSettings
 
 logger = logging.getLogger(__name__)
@@ -532,15 +532,21 @@ async def _rewrite_income(
     return "corrected"
 
 
-async def correct_income(
-    tx: Tx, env: ExpensesEnv, row_id: int, income: NewIncome, *, actor: str, now: datetime
+async def correct_income(  # noqa: PLR0913  # the sheet, its settings, the row and who changes it
+    tx: Tx,
+    sheets: SheetValues,
+    book: BookSettings,
+    row_id: int,
+    income: NewIncome,
+    *,
+    actor: str,
+    now: datetime,
 ) -> Correction:
     """Change a money-in row, on the sheet when it is there, and audit it (R-Q16, E-D142).
 
     A row that is not found, or is found more than once, is left as it is and reported.
     ``StorageUnavailable`` stops it; calling again finishes it.
     """
-    sheets, book = env.sheets, env.settings.book
     async with BOOK_LOCK:
         row = await _income_row(tx, row_id)
         if row is not None and row.state == "pending" and row.sheet_row is not None:

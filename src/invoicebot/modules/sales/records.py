@@ -167,7 +167,9 @@ _OWED_WHERE = """
 _COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  fixed text
 _ALSO_OF_CUSTOMER = "q.customer_id = %(customer)s AND q.currency = %(currency)s AND q.id <> %(id)s AND "
 _ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  fixed text
-_ADD_FAVOR_SQL = "UPDATE sales_quotes SET favor_amount = coalesce(favor_amount, 0) + %s WHERE id = %s"
+_ADD_FAVOR_SQL = (
+    "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
+)
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
@@ -194,7 +196,7 @@ async def also_owed(conn: AsyncConnection[Any], quote: Quote, creators: frozense
 
 
 async def add_favor(conn: AsyncConnection[Any], quote_id: int, extra: Decimal) -> None:
-    """Keep money above what was owed as "a favor" on the quotation (R-Q42)."""
+    """Keep money above what was owed as "a favor" on the quotation; negative takes it back (R-Q42)."""
     await conn.execute(_ADD_FAVOR_SQL, (extra, quote_id))
 
 

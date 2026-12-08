@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from collections.abc import Collection
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
 
@@ -16,7 +17,10 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import records
 from invoicebot.modules.sales.audit import By, audit_change
 
-_RECEIVED_SQL = "SELECT coalesce(sum(amount), 0) FROM sales_shares WHERE quote_id = %s"
+_RECEIVED_SQL = """
+    SELECT coalesce(sum(amount), 0) FROM sales_shares
+    WHERE quote_id = %s AND receipt_id IS DISTINCT FROM %s
+"""
 # The number is taken from the names already given, so a replaced evidence is not given twice.
 _CLOSE_SQL = "UPDATE sales_quotes SET pay_state = 'closed', close_note = %s WHERE id = %s"
 _NEXT_EVIDENCE_SQL = r"""
@@ -27,6 +31,16 @@ _INSERT_RECEIPT_SQL = """
     INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, amount,
                                 account_amount, evidence_name, created_by)
     VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING id
+"""
+_RECEIPT_SQL = """
+    SELECT id, arrived_on, amount, book_row_id, created_by FROM sales_receipts WHERE id = %s
+"""
+_SHARES_SQL = "SELECT quote_id, amount FROM sales_shares WHERE receipt_id = %s ORDER BY quote_id"
+_DELETE_SHARES_SQL = "DELETE FROM sales_shares WHERE receipt_id = %s"
+_UPDATE_RECEIPT_SQL = """
+    UPDATE sales_receipts SET arrived_on = %s, account_code = %s, amount = %s, account_amount = %s,
+                              evidence_name = %s, corrected_at = now()
+    WHERE id = %s
 """
 _INSERT_SHARE_SQL = "INSERT INTO sales_shares (receipt_id, quote_id, amount) VALUES (%s, %s, %s)"
 _SET_BOOK_ROW_SQL = "UPDATE sales_receipts SET book_row_id = %s WHERE id = %s"
@@ -69,16 +83,71 @@ class Evidence:
     file_id: str | None
 
 
-async def received(conn: AsyncConnection[Any], quote_id: int) -> Decimal:
-    """The sum of the shares the quotation has received, in its currency."""
-    row = await (await conn.execute(_RECEIVED_SQL, (quote_id,))).fetchone()
+@dataclass(frozen=True, slots=True)
+class Receipt:
+    """A recorded payment; ``shares`` maps each quotation's id to its part."""
+
+    id: int
+    arrived_on: date
+    amount: Decimal
+    book_row_id: int | None
+    created_by: str
+    shares: dict[int, Decimal]
+
+
+async def get_receipt(conn: AsyncConnection[Any], receipt_id: int, *, lock: bool = False) -> Receipt | None:
+    """One receipt with its shares, locked on request."""
+    sql = f"{_RECEIPT_SQL} FOR UPDATE" if lock else _RECEIPT_SQL
+    row = await (await conn.execute(sql, (receipt_id,))).fetchone()
+    if row is None:
+        return None
+    shares = await (await conn.execute(_SHARES_SQL, (receipt_id,))).fetchall()
+    found_id, arrived_on, amount, book_row_id, created_by = row
+    return Receipt(found_id, arrived_on, amount, book_row_id, created_by, dict(shares))
+
+
+async def received(conn: AsyncConnection[Any], quote_id: int, *, without: int | None = None) -> Decimal:
+    """The sum of the shares the quotation has received, leaving out the receipt ``without``."""
+    row = await (await conn.execute(_RECEIVED_SQL, (quote_id, without))).fetchone()
     return Decimal(0) if row is None else Decimal(row[0])
 
 
-async def owed(conn: AsyncConnection[Any], quote: records.Quote) -> Decimal:
+async def owed(conn: AsyncConnection[Any], quote: records.Quote, *, without: int | None = None) -> Decimal:
     """The current version's total minus the shares received (R-Q41); negative with money in favour."""
     version = await records.current_version(conn, quote)
-    return version.total - await received(conn, quote.id)
+    return version.total - await received(conn, quote.id, without=without)
+
+
+async def _evidence_name(conn: AsyncConnection[Any], quote_ids: list[int], ext: str) -> str:
+    row = await (await conn.execute(_NEXT_EVIDENCE_SQL, (quote_ids,))).fetchone()
+    return f"pago_{1 if row is None else row[0]:02d}.{ext}"
+
+
+async def _add_shares(
+    conn: AsyncConnection[Any], by: By, action: str, receipt_id: int, new: NewReceipt
+) -> None:
+    """The favour, the shares, their pay states and their audit rows."""
+    extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
+    if extra > 0:
+        await records.add_favor(conn, new.shares[0].quote.id, extra)
+    for share in new.shares:
+        await conn.execute(_INSERT_SHARE_SQL, (receipt_id, share.quote.id, share.amount))
+        await _settle(conn, by, action, receipt_id, share.quote, share.amount, new.income.account.code)
+
+
+async def _settle(  # noqa: PLR0913  # one quotation's new pay state and what its audit row says
+    conn: AsyncConnection[Any],
+    by: By,
+    action: str,
+    receipt_id: int,
+    quote: records.Quote,
+    amount: Decimal,
+    account: str,
+) -> None:
+    version = await records.current_version(conn, quote)
+    await records.set_pay_state(conn, quote.id, version.total)
+    detail = {"receipt": receipt_id, "amount": str(amount), "account": account}
+    await audit_change(conn, by, action, quote.number, detail)
 
 
 async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new: NewReceipt) -> int:
@@ -87,9 +156,7 @@ async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new
     The caller holds the lock of every shared quotation. Returns the receipt's id.
     """
     first = new.shares[0].quote
-    ids_ = [share.quote.id for share in new.shares]
-    next_row = await (await conn.execute(_NEXT_EVIDENCE_SQL, (ids_,))).fetchone()
-    name = f"pago_{1 if next_row is None else next_row[0]:02d}.{new.proof_ext}"
+    name = await _evidence_name(conn, [share.quote.id for share in new.shares], new.proof_ext)
     income = new.income
     values = (
         first.customer_id,
@@ -105,21 +172,34 @@ async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new
     if row is None:
         raise RuntimeError("the new receipt returned no row")
     receipt_id = int(row[0])
-    extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
-    if extra > 0:
-        await records.add_favor(conn, first.id, extra)
-    for share in new.shares:
-        await conn.execute(_INSERT_SHARE_SQL, (receipt_id, share.quote.id, share.amount))
-        version = await records.current_version(conn, share.quote)
-        await records.set_pay_state(conn, share.quote.id, version.total)
-        detail = {"receipt": receipt_id, "amount": str(share.amount), "account": income.account.code}
-        await audit_change(conn, by, "payment", share.quote.number, detail)
+    await _add_shares(conn, by, "payment", receipt_id, new)
     # E-D154: this row needs only ``ventas``; ``add_income`` grants it.
     book_row = await expenses_api.add_income(
         conn, areas, income, person=by.actor, ref=f"receipt:{receipt_id}", now=by.at
     )
     await conn.execute(_SET_BOOK_ROW_SQL, (book_row, receipt_id))
     return receipt_id
+
+
+async def rewrite(conn: AsyncConnection[Any], by: By, old: Receipt, new: NewReceipt) -> None:
+    """Replace what a receipt says with ``new``; the book row is corrected after the commit (R-Q44).
+
+    The caller holds the lock of the receipt and of every quotation shared before or now.
+    """
+    now_shared = {share.quote.id for share in new.shares}
+    name = await _evidence_name(conn, sorted(now_shared | old.shares.keys()), new.proof_ext)
+    extra = old.amount - sum(old.shares.values(), Decimal(0))
+    if extra > 0:  # only an unshared payment has one
+        await records.add_favor(conn, next(iter(old.shares)), -extra)
+    await conn.execute(_DELETE_SHARES_SQL, (old.id,))
+    income = new.income
+    values = (income.received_on, income.account.code, new.amount, income.amount, name, old.id)
+    await conn.execute(_UPDATE_RECEIPT_SQL, values)
+    await _add_shares(conn, by, "payment_corrected", old.id, new)
+    for quote_id in old.shares.keys() - now_shared:
+        quote = await records.get_quote(conn, quote_id)
+        if quote is not None:
+            await _settle(conn, by, "payment_corrected", old.id, quote, Decimal(0), income.account.code)
 
 
 async def close(conn: AsyncConnection[Any], by: By, quote: records.Quote, note: str) -> Decimal:
