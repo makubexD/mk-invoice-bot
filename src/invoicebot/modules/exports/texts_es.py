@@ -238,6 +238,8 @@ EXPORTS = Catalog(
         "EM-532": "Firma del packing",
         "EM-533": "Nuevo PDF",
         "EM-534": "{lines}",
+        "EM-540": "Correos de la agencia",
+        "EM-541": "Escribe los correos de la agencia completos, separados por comas.",
     },
     kinds={
         **dict.fromkeys(
@@ -336,6 +338,7 @@ EXPORTS = Catalog(
                 "EM-531",
                 "EM-532",
                 "EM-533",
+                "EM-540",
             ),
             LABEL,
         ),

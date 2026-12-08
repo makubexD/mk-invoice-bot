@@ -28,7 +28,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import gate, handler, ids, images, reminders, screens, screens_files
-from invoicebot.modules.exports.settings import ExportsSettings, exports_section
+from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
@@ -55,6 +55,7 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
         Setting("exports.logo", EXPORTS, "EM-530", images.kind("logo", media, slots)),
         Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
         Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
+        Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)

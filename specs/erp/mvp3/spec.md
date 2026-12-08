@@ -389,6 +389,9 @@ EM-532 "Firma del packing".
 Added in E6b step 10: EM-533 "Nuevo PDF", the button of R-E23.
 
 Added in E6b step 11: EM-534 "{lines}", the message without buttons with the invoice lines past the ninth (R-E24).
+
+Added in E6c step 4, the name and the refusal of `exports.forwarder_emails`: EM-540 "Correos de la agencia" and EM-541
+"Escribe los correos de la agencia completos, separados por comas.".
 EM-134 has no text of its own: the "Nota de crédito" button reads EM-165, since two equal labels would refuse each
 other's restore (R-A6).
 
