@@ -1,0 +1,146 @@
+"""Reads the ``Label: value`` lines of the unit data (R-E13). Pure; the text is untrusted.
+
+The labels are the parser's vocabulary, so they are not editable texts: what the bot shows can be pasted back.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from collections.abc import Callable, Mapping
+from decimal import Decimal
+
+from invoicebot.ruc import is_valid_ruc
+
+type Value = str | Decimal | None
+
+#: Each fact in the order it is shown: its label, then the other labels it is read by. ``mtc`` and the two
+#: ``tuc_`` are not unit columns: they are only remembered (R-E14).
+_FIELDS: Mapping[str, tuple[str, ...]] = {
+    "dam": ("DAM", "dua", "nro dam"),
+    "container": ("Contenedor", "container", "nro contenedor", "cntr"),
+    "tare_kg": ("Tara", "tara kg"),
+    "carrier_name": ("Transportista", "transporte", "empresa de transporte"),
+    "carrier_ruc": ("RUC transportista", "ruc del transportista", "ruc transporte"),
+    "mtc": ("MTC", "registro mtc"),
+    "driver_name": ("Conductor", "chofer"),
+    "driver_dni": ("DNI", "dni conductor", "dni chofer"),
+    "driver_licence": ("Licencia", "brevete", "licencia de conducir"),
+    "plate_tractor": ("Placa", "placa tracto", "tracto", "placas"),
+    "tuc_tractor": ("TUC", "tuc tracto"),
+    "plate_trailer": ("Carreta", "placa carreta", "semirremolque"),
+    "tuc_trailer": ("TUC carreta", "tuc semirremolque"),
+    "seal_customs": ("Precinto aduana", "precinto de aduana", "precinto aduanas"),
+    "seal_line": ("Precinto línea", "precinto de linea", "precinto", "precinto naviera"),
+    "seal_extra": ("Precinto adicional", "otro precinto"),
+    "terminal_name": ("Terminal", "terminal portuario", "deposito"),
+    "terminal_ruc": ("RUC terminal", "ruc del terminal"),
+    "terminal_address": ("Dirección terminal", "direccion del terminal", "direccion"),
+}
+#: The facts that are remembered and never saved on the unit.
+EXTRAS = ("mtc", "tuc_tractor", "tuc_trailer")
+
+_LINES_MAX = 60
+_TEXT_MAX = 60
+_ADDRESS_MAX = 120
+
+_CONTAINER = re.compile(r"[A-Z]{3}[UJZ][0-9]{7}")
+_PLATE = re.compile(r"([A-Z0-9]{3})-?([0-9]{3})")
+# shortcut: customs office, year, regime and number; the spec gives no sample of a DAM.
+_DAM = re.compile(r"([0-9]{3})[- ]?(20[0-9]{2})[- ]?([0-9]{2})[- ]?([0-9]{1,6})")
+_KG = re.compile(r"([0-9]{1,3}(?:,[0-9]{3})+|[0-9]{1,5})(\.[0-9]{1,3})?(?: ?kgs?)?", re.IGNORECASE)
+
+
+def _words(label: str) -> str:
+    """``label`` as it is compared: no accents, capitals, dots, bullets or bold marks."""
+    plain = unicodedata.normalize("NFKD", label).encode("ascii", "ignore").decode()
+    return " ".join(plain.casefold().replace(".", "").strip(" \t*_-•").split())
+
+
+_BY_LABEL = {_words(label): name for name, labels in _FIELDS.items() for label in labels}
+
+
+def label(name: str) -> str:
+    """The label a fact is shown with."""
+    return _FIELDS[name][0]
+
+
+def names() -> tuple[str, ...]:
+    """Every fact, in the order it is shown."""
+    return tuple(_FIELDS)
+
+
+def code(text: str) -> str:
+    """A code without spaces or hyphens, in capitals."""
+    return text.replace(" ", "").replace("-", "").upper()
+
+
+def _container(text: str) -> str | None:
+    found = code(text)
+    return found if _CONTAINER.fullmatch(found) else None
+
+
+def _ruc(text: str) -> str | None:
+    found = code(text)
+    return found if is_valid_ruc(found) else None
+
+
+def _plate(text: str) -> str | None:
+    found = _PLATE.fullmatch(text.replace(" ", "").upper())
+    return f"{found[1]}-{found[2]}" if found else None
+
+
+def _dam(text: str) -> str | None:
+    found = _DAM.fullmatch(text)
+    return f"{found[1]}-{found[2]}-{found[3]}-{found[4]:0>6}" if found else None
+
+
+def _kg(text: str) -> Decimal | None:
+    found = _KG.fullmatch(text)
+    if found is None:
+        return None
+    weight = Decimal(found[1].replace(",", "") + (found[2] or ""))
+    return weight if 0 < weight < 100_000 else None
+
+
+def _plain(text: str) -> str | None:
+    return text if len(text) <= _TEXT_MAX else None
+
+
+_READERS: Mapping[str, Callable[[str], Value]] = {
+    "dam": _dam,
+    "container": _container,
+    "tare_kg": _kg,
+    "carrier_ruc": _ruc,
+    "driver_licence": lambda text: _plain(code(text)),
+    "plate_tractor": _plate,
+    "plate_trailer": _plate,
+    "terminal_ruc": _ruc,
+    "terminal_address": lambda text: text if len(text) <= _ADDRESS_MAX else None,
+}
+
+
+def read(name: str, value: str) -> Value:
+    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check."""
+    return _READERS.get(name, _plain)(value)
+
+
+def parse(text: str) -> dict[str, Value]:
+    """The facts the lines of ``text`` name; None for a value that fails its check.
+
+    Unknown lines and empty values are ignored, and a repeated label keeps the last. A bare "RUC" belongs to
+    the terminal once a terminal line was read, else to the carrier.
+    """
+    found: dict[str, Value] = {}
+    for line in text.splitlines()[:_LINES_MAX]:
+        before, colon, after = line.partition(":")
+        value = " ".join(after.strip(" \t*_").split())
+        if not colon or not value:
+            continue
+        words = _words(before)
+        if words == "ruc":
+            name = "terminal_ruc" if "terminal_name" in found else "carrier_ruc"
+        elif (name := _BY_LABEL.get(words, "")) == "":
+            continue
+        found[name] = read(name, value)
+    return found

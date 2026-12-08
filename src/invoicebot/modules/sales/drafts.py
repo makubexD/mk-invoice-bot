@@ -31,20 +31,33 @@ type Written = Literal["written", "edited", "failed"]
 
 
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
-    """The quotation, locked, when it is a draft this person may change now (R-Q49).
+    """The quotation, locked, when this person may change its draft version now (R-Q49, R-E20).
 
     While its mail is on its way nothing may change it, and VE-015 says so.
     """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
-    if quote is None or quote.state != "draft":
+    if quote is None:
         return None
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     if not rights.allowed(visible, quote.created_by):
+        return None
+    if not await records.editable(ctx.conn, quote.id):
+        await refused_closed(ctx, quote)
         return None
     if await mail_records.pending(ctx.conn, quote):
         await ctx.reply("VE-015", number=quote.number)
         return None
     return quote
+
+
+async def refused_closed(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """VE-178 when the packing list closed the quotation's versions; False otherwise (R-E20)."""
+    sale = await records.sale(ctx.conn, quote.id)
+    if sale is None or not sale.versions_closed or quote.state != "accepted":
+        return False
+    await ctx.close_focus()
+    await ctx.reply("VE-178", record=quote.number)
+    return True
 
 
 def token(line: records.Line) -> int:
@@ -121,7 +134,9 @@ async def _keep_draft(
     async with seams.mail_turns.of(quote_id):
         async with task.transaction() as conn:
             quote = await records.get_quote(conn, quote_id)
-            if quote is None or quote.state != "draft" or await mail_records.pending(conn, quote):
+            if quote is None or not await records.editable(conn, quote_id):
+                return
+            if await mail_records.pending(conn, quote):
                 return
             if (await records.mail_state(conn, quote_id)).draft_id is not None:
                 return

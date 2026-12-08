@@ -140,20 +140,19 @@ async def test_the_holder_is_told_and_the_removed_person_loses_access(owner: Own
     assert answer.rule_id == "K-002"
 
 
-async def test_over_ten_rows_the_last_ones_are_behind_mas(owner: Owner) -> None:
-    """R-K34, R-K16: a covering person has 11 rows, so the screen ends in "Más"."""
+async def test_over_ten_rows_dar_de_baja_stays_on_both_pages(owner: Owner) -> None:
+    """R-K34, R-A15: the area rows turn with "Más"; the person's actions are on both pages."""
     ana = await _add(owner, "Ana Ejemplo", 900107)
     beto = await _add(owner, "Beto Ejemplo", 900108)
     await _cover(owner, ana.profile_id, beto.profile_id)
 
     first = await _screen(owner, ana.profile_id)
-    assert len(first.buttons) == 10
-    assert titles(first)[-1] == "Más"
-    [rest] = await owner.press(first, "Más")
+    [later] = await owner.press(first, "Más")
 
-    assert "Terminar encargo" in titles(first)
-    assert titles(rest) == ["Vincular WhatsApp", _REMOVE]
-    [confirm] = await owner.press(rest, _REMOVE)
+    for screen in (first, later):
+        assert len(screen.buttons) <= 10
+        assert {_REMOVE, "Terminar encargo"} <= set(titles(screen))
+    [confirm] = await owner.press(later, _REMOVE)
     assert confirm.rule_id == "AD-171"
 
 

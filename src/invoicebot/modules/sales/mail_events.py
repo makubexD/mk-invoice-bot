@@ -49,7 +49,10 @@ class SalesMail:
         return True
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """ "Enviada", the money in favour used, and who sent it told (R-Q33, E-D355)."""
+        """Mark it sent and tell who sent it (R-Q33, R-E20).
+
+        A draft becomes "Enviada" and uses the money in favour (E-D355); a held one stays "Aceptada".
+        """
         quote_id, version = _version_of(send.record)
         quote = await records.get_quote(conn, quote_id, lock=True)
         if quote is None:
@@ -64,8 +67,8 @@ class SalesMail:
         name = "" if customer is None else customer.short_name
         names = await records.people_names(conn)
         who = names.get(send.sent_by, send.sent_by)
-        if version > 1:
-            await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=version - 1)
+        if done.previous is not None:
+            await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=done.previous)
         else:
             own = task.texts["VE-201"].format(number=quote.number, customer=name)
             subject = own if done.reply_subject is None else done.reply_subject[:_SUBJECT_MAX]
@@ -73,7 +76,6 @@ class SalesMail:
             values["to"] = "" if customer is None else ", ".join(customer.emails)
             text_id = "VE-038" if done.reply_subject is None else "VE-037"
             await task.notify(conn, send.sent_by, text_id, **values)
-        total = (await records.current_version(conn, quote)).total
 
         async def tell(profile_id: str) -> None:
             await task.notify(
@@ -83,13 +85,13 @@ class SalesMail:
                 who=who,
                 number=quote.number,
                 customer=name,
-                total=drafts.money(quote.currency, total),
+                total=drafts.money(quote.currency, done.total),
             )
 
         await notices.send_notice(task.settings, "quote_sent", self._admins(), tell, actor=send.sent_by)
 
     async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Nothing left: the quotation stays "Borrador" (VE-041)."""
+        """Nothing left: the quotation stays as it was (VE-041)."""
         quote_id, version = _version_of(send.record)
         await records.get_quote(conn, quote_id, lock=True)
         if await mail_records.release(conn, quote_id, version):
@@ -106,7 +108,7 @@ class SalesMail:
             await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46).
+        """Unsend the version, and tell the sender and the creator the way to fix it (R-Q46).
 
         A report of only our own copy is not the customer's bounce. While another of the customer's
         addresses may have it, the version stays "Enviada" and the same people are told. Once a send
@@ -132,26 +134,43 @@ class SalesMail:
             return
         # A report has no message of ours to name: the send it is about stands for it.
         await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
-        if not await mail_records.set_bounced(conn, quote_id, version):
+        unsent = await mail_records.set_bounced(conn, quote_id, version)
+        if not unsent and not await _agreed(conn, quote, version):
             return
         await audit_change(conn, By(_GMAIL, task.now()), "bounce", quote.number, {"version": version})
-        buttons = (
-            button("readdr", task.texts["VE-173"], quote_id),
-            button("open", task.texts["VE-174"], quote_id),
-            button("exit", task.texts["VE-175"]),
-        )
         known = "" if customer is None else ", ".join(customer.emails)
-        to = ", ".join(failed) or known
-        for person in dict.fromkeys((send.sent_by, quote.created_by)):
-            await task.notify(
-                conn,
-                person,
-                "VE-086",
-                record=quote.number,
-                buttons=buttons,
-                to=to,
-                reason=task.texts["VE-513"],
-            )
+        await _undelivered(task, conn, quote, send, ", ".join(failed) or known, editable=unsent)
+
+
+async def _agreed(conn: AsyncConnection[Any], quote: records.Quote, version: int) -> bool:
+    """Whether the operation already uses ``version``: it is not unsent, but the bounce is told."""
+    sale = await records.sale(conn, quote.id)
+    return quote.state == "accepted" and sale is not None and sale.agreed_version == version
+
+
+async def _undelivered(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    quote: records.Quote,
+    send: MailSend,
+    to: str,
+    *,
+    editable: bool,
+) -> None:
+    """VE-086, or VE-179 for a held quotation; "Corregir correo" only while it can be sent again."""
+    fix = (button("readdr", task.texts["VE-173"], quote.id),) if editable else ()
+    buttons = (*fix, button("open", task.texts["VE-174"], quote.id), button("exit", task.texts["VE-175"]))
+    text_id = "VE-179" if quote.state == "accepted" else "VE-086"
+    for person in dict.fromkeys((send.sent_by, quote.created_by)):
+        await task.notify(
+            conn,
+            person,
+            text_id,
+            record=quote.number,
+            buttons=buttons,
+            to=to,
+            reason=task.texts["VE-513"],
+        )
 
 
 async def _partly(
@@ -179,7 +198,9 @@ async def sent_from_gmail(
         return False
     by = By(_GMAIL, task.now())
     await audit_change(conn, by, "send", quote.number, {"from": _GMAIL})
-    await payments.apply_favor(conn, by, quote_id)
+    # A held quotation's money stays that of the agreed version (R-E20).
+    if quote.state == "draft":
+        await payments.apply_favor(conn, by, quote_id)
     return True
 
 

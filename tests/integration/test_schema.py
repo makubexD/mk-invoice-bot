@@ -31,6 +31,13 @@ EXPECTED_TABLES = {
     "catalog_prices",
     "catalog_products",
     "bank_statements",
+    "exports_asked",
+    "exports_files",
+    "exports_operations",
+    "exports_remembered",
+    "exports_reminders",
+    "exports_representatives",
+    "exports_units",
     "expenses_book_rows",
     "expenses_checks",
     "expenses_documents",
@@ -618,4 +625,53 @@ async def test_purchases_refuses_a_second_version_or_an_unknown_value(
             with pytest.raises(CheckViolation):
                 async with conn.transaction():
                     await conn.execute(statement, args)
+        await conn.rollback()
+
+
+async def test_exports_upgrade_from_the_previous_head(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-E1, R-E3: from 0038 the upgrade adds the E6a tables and sales' columns."""
+    try:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "0038", downgrade=True)
+        assert not {table for table in await _tables(db_pool) if table.startswith("exports_")}
+        assert "held_at" not in await _columns(db_pool, "sales_quotes")
+    finally:
+        await asyncio.to_thread(_run_alembic, db_pool.conninfo, "head")
+    assert await _tables(db_pool) == EXPECTED_TABLES
+    assert {"held_at", "agreed_version", "versions_closed_at"} <= await _columns(db_pool, "sales_quotes")
+    assert {"frozen_at", "discarded_at"} <= await _columns(db_pool, "sales_versions")
+
+
+async def test_a_quotation_has_one_operation_not_cancelled(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-E3: a second not-cancelled operation is refused; a cancelled one allows another."""
+    operation = (
+        "INSERT INTO exports_operations (quote_id, number, customer_id, state, confirmed_by) "
+        "VALUES (1, 'COT-2027-007', 1, %s, 'tester')"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(operation, ("open",))
+        for state in ("open", "closed"):
+            with pytest.raises(UniqueViolation):
+                async with conn.transaction():
+                    await conn.execute(operation, (state,))
+        await conn.execute("UPDATE exports_operations SET state = 'cancelled' WHERE quote_id = 1")
+        await conn.execute(operation, ("open",))
+        await conn.rollback()
+
+
+async def test_contenedor_is_accepted_as_an_area(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-E5, E-D404: ``contenedor`` can be granted and invited, like ``recibos``."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('rep', 'contenedor', 'tester')"
+        )
+        await conn.execute(
+            "INSERT INTO k_invites (code_hash, display_name, areas, created_by, expires_at) "
+            "VALUES ('hash', 'Rep', '{contenedor}', 'tester', now())"
+        )
         await conn.rollback()

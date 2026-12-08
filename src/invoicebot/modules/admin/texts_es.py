@@ -29,6 +29,7 @@ SCHEDULES_GROUP = "AD-129"
 SALES_GROUP = "AD-130"
 PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
+EXPORTS_GROUP = "AD-155"
 MESSAGING_GROUP = "AD-150"
 PAID_TEMPLATES = "AD-151"
 PAID_NO = "AD-152"
@@ -214,6 +215,7 @@ ADMIN_CATALOG = Catalog(
         SALES_GROUP: "Ventas",
         PURCHASES_GROUP: "Compras",
         EXPENSES_GROUP: "Gastos",
+        EXPORTS_GROUP: "Embarques",
         MESSAGING_GROUP: "WhatsApp",
         PAID_TEMPLATES: "Pago de WhatsApp",
         PAID_NO: "No pagar",
@@ -290,6 +292,7 @@ ADMIN_CATALOG = Catalog(
                 SALES_GROUP,
                 PURCHASES_GROUP,
                 EXPENSES_GROUP,
+                EXPORTS_GROUP,
                 MESSAGING_GROUP,
                 PAID_TEMPLATES,
                 PAID_NO,

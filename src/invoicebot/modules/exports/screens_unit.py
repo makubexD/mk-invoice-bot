@@ -1,0 +1,131 @@
+""" "Datos de unidad": the pasted block, what was read from it and its confirmation (R-E13, R-E14)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from decimal import Decimal
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.exports import records, unit
+from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens_card import card
+from invoicebot.modules.exports.screens_place import workable
+
+#: Each remembered extra: what it is remembered for and the unit column that is its key (R-E14).
+_KEPT: Mapping[str, tuple[records.Remembered, str]] = {
+    "mtc": ("carrier", "carrier_ruc"),
+    "tuc_tractor": ("vehicle", "plate_tractor"),
+    "tuc_trailer": ("vehicle", "plate_trailer"),
+}
+
+
+async def _ask(ctx: ModuleContext, operation: records.Operation) -> None:
+    await ctx.set_focus("unit", {"operation": operation.id})
+    await ctx.reply("EM-020", record=operation.number)
+
+
+async def _driver_dni(
+    ctx: ModuleContext, operation: records.Operation, read: Mapping[str, unit.Value]
+) -> dict[str, unit.Value]:
+    """The DNI to write when the block names a licence and no DNI.
+
+    The remembered one; none for another driver than the one noted, whose DNI must not stay.
+    """
+    licence = read.get("driver_licence")
+    if not isinstance(licence, str) or "driver_dni" in read:
+        return {}
+    if (dni := await records.remembered(ctx.conn, "driver", licence)) is not None:
+        return {"driver_dni": dni}
+    noted = await records.get_unit(ctx.conn, operation.id)
+    other = noted is not None and noted.driver_licence not in (None, licence)
+    return {"driver_dni": None} if other else {}
+
+
+async def _keep(ctx: ModuleContext, noted: records.Unit, read: Mapping[str, unit.Value]) -> None:
+    """Remember what the block typed, under the RUC, plate or licence the unit now has."""
+    if noted.driver_licence is not None and isinstance(dni := read.get("driver_dni"), str):
+        await records.remember(ctx.conn, "driver", noted.driver_licence, dni)
+    for extra, (kind, column) in _KEPT.items():
+        key = getattr(noted, column)
+        if key is not None and isinstance(value := read.get(extra), str):
+            await records.remember(ctx.conn, kind, key, value)
+
+
+async def facts(ctx: ModuleContext, noted: records.Unit | None) -> dict[str, object]:
+    """Every fact of :func:`unit.names`: the unit's own and what is remembered for its keys."""
+    known: dict[str, object] = {}
+    for name in unit.names():
+        if name in _KEPT:
+            kind, column = _KEPT[name]
+            key = getattr(noted, column, None)
+            known[name] = None if key is None else await records.remembered(ctx.conn, kind, key)
+        else:
+            known[name] = getattr(noted, name, None)
+    return known
+
+
+async def note(
+    ctx: ModuleContext, operation: records.Operation, read: Mapping[str, unit.Value]
+) -> records.Unit | None:
+    """Save the facts in ``read`` over what was noted and remember what is typed once (R-E14).
+
+    Returns the unit as it now is, or None while no column of it is known.
+    """
+    changes = {name: value for name, value in read.items() if name not in unit.EXTRAS}
+    changes |= await _driver_dni(ctx, operation, read)
+    if changes:
+        await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    if (noted := await records.get_unit(ctx.conn, operation.id)) is not None:
+        await _keep(ctx, noted, read)
+    return noted
+
+
+async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
+    """One line per fact, "—" for what is missing."""
+    lines = []
+    for name, value in (await facts(ctx, noted)).items():
+        if isinstance(value, Decimal):
+            value = f"{value.normalize():f} kg"
+        lines.append(f"{unit.label(name)}: {value or '—'}")
+    return "\n".join(lines)
+
+
+@screen("unit")
+async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """The card's "Datos de unidad" and EM-019's "Corregir"."""
+    if (operation := await workable(ctx, arg)) is not None:
+        await _ask(ctx, operation)
+
+
+@step("unit")
+async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: str) -> None:
+    """Save what the block holds, over what was noted, and show it (EM-019)."""
+    state = ctx.focus.state if ctx.focus is not None else {}
+    if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
+        await ctx.close_focus()
+        return
+    # ``text`` has the lines joined by spaces (E-D273).
+    if not (read := unit.parse("\n".join(msg.text_lines) or text)):
+        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
+        return
+    if (noted := await note(ctx, operation, read)) is None:
+        await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
+        return
+    await records.unconfirm_unit(ctx.conn, operation.id)
+    await ctx.close_focus()
+    buttons = (
+        button("unitok", ctx.texts["EM-123"], operation.id),
+        button("unit", ctx.texts["EM-124"], operation.id),
+    )
+    await ctx.reply("EM-019", record=operation.number, buttons=buttons, unit=await _shown(ctx, noted))
+
+
+@screen("unitok")
+async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Correcto": the unit step is done."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    await records.confirm_unit(ctx.conn, By(ctx.person, ctx.now), operation)
+    await card(ctx, seams, operation.id)

@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from pathlib import Path
 from typing import Any, cast
 
@@ -13,7 +14,7 @@ import pytest
 import pytest_asyncio
 import yaml
 
-from integration.expenses_fakes import SETTINGS
+from integration.expenses_fakes import SETTINGS, FakeFolders
 from invoicebot import app as app_module
 from invoicebot import cli
 from invoicebot.auth.msal_cache import AuthRequired
@@ -176,3 +177,23 @@ async def test_late_tokens_serve_the_source_filled_in_after_the_build() -> None:
     late.fill(cast(Any, object()), {"owner": _Source()})
 
     assert await source.token() == "synthetic-access"
+
+
+@pytest.mark.parametrize(
+    ("enabled", "drive", "on"),
+    [(("sales", "exports"), True, True), (("exports",), True, False), (("sales", "exports"), False, False)],
+    ids=["on", "without-sales", "without-drive"],
+)
+async def test_exports_needs_sales_and_drive(
+    cfg: Config, tmp_path: Path, enabled: tuple[str, ...], drive: bool, on: bool
+) -> None:
+    """R-E1, R-K17: without either only exports stays off, and the app still starts."""
+    document = {"enabled": ["admin", *enabled], "operations_folder_id": "example-operations-folder-id"}
+    (tmp_path / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")
+    deps = replace(_deps(tmp_path), folders=FakeFolders("root") if drive else None)
+
+    built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)
+
+    assert built is not None
+    registry, _erp = built
+    assert registry.has("exports") is on

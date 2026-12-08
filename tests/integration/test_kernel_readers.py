@@ -15,7 +15,7 @@ from invoicebot.channels.base import Button, OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.readers import ADMIN_ANSWERS, SendCheck
-from invoicebot.kernel.registry import Module, ModuleContext
+from invoicebot.kernel.registry import GuestAccess, Module, ModuleContext
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.texts_es import PENDING_LIST, SUMMARY_TEXT
 from invoicebot.queue.held import HoldPolicy
@@ -284,7 +284,40 @@ async def test_every_refusal_of_a_setting_reaches_a_person_with_only_admin() -> 
     roots = Path(invoicebot.modules.__file__).parent
     source = "".join(path.read_text() for path in roots.rglob("*.py"))
 
-    declared = set(re.findall(r'Setting\(.*, "((?:CA|CP|GA|VE)-\d{3})"\),', source))
-    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|CP|GA|VE)-\d{3})"', source))
+    declared = set(re.findall(r'Setting\(.*, "((?:CA|CP|EM|GA|VE)-\d{3})"\),', source))
+    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|CP|EM|GA|VE)-\d{3})"', source))
 
     assert declared == ADMIN_ANSWERS - {"GA-542"}  # copy.tab_refusal returns that one
+
+
+@pytest.mark.parametrize(("rule_id", "kept"), [("EM-007", True), ("EM-008", False)], ids=["named", "unnamed"])
+async def test_a_representative_receives_only_the_named_texts(
+    db_pool: Pool, rule_id: str, kept: bool
+) -> None:
+    """R-E5: a text the module names for ``contenedor`` goes out; any other of its texts does not."""
+
+    async def refused(_conn: object, _profile_id: str, _button_id: str) -> bool:
+        return False
+
+    guest = GuestAccess("contenedor", ("emb_ok_",), frozenset({"EM-007"}), refused)
+    exports = Module(
+        "exports", "embarques", "Embarques", (), "emb_", _unused, Catalog("EM-", {}), guest=guest
+    )
+    await _grant(db_pool, "contenedor")
+    await _queue(db_pool, rule_id)
+    whatsapp = Channel()
+
+    await _sender(db_pool, whatsapp, None, exports).send_pending()
+
+    assert whatsapp.sent == (["aviso"] if kept else [])
+
+
+async def test_the_guide_weight_question_reaches_a_holder_of_its_area(db_pool: Pool) -> None:
+    """R-E15: EM-036 also answers Ajustes, yet ``embarques`` alone still receives it."""
+    await _grant(db_pool, "embarques")
+    await _queue(db_pool, "EM-036")
+    whatsapp = Channel()
+
+    await _sender(db_pool, whatsapp).send_pending()
+
+    assert whatsapp.sent == ["aviso"]

@@ -63,6 +63,7 @@ EXIT_BUTTON = f"{PREFIX}exit"
 #: message's button still acts on the person it showed, and the id stays under Telegram's
 #: 64-byte callback_data cap whatever the profile id is.
 PICK_PREFIX = f"{PREFIX}pick_"
+LATER_AREAS_PREFIX = f"{PREFIX}areas_"
 GIVE_PREFIX = f"{PREFIX}give_"
 TAKE_PREFIX = f"{PREFIX}take_"
 INVITE_BUTTON = f"{PREFIX}invite"
@@ -85,8 +86,6 @@ END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
 LINK_PREFIX = f"{PREFIX}wlink_"
 UNLINK_PREFIX = f"{PREFIX}wunlink_"
-#: "Más" on a person's screen, when their rows do not fit in one list.
-REST_PREFIX = f"{PREFIX}rest_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -197,6 +196,7 @@ class AdminHandler:
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
+            (LATER_AREAS_PREFIX, partial(self._pick, later=True)),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
             (CHOOSE_PREFIX, partial(_choose_area, menu=self._menu)),
@@ -208,7 +208,6 @@ class AdminHandler:
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
-            (REST_PREFIX, self._pick_rest),
             (remove.ASK_PREFIX, self._ask_removal),
             (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
@@ -318,18 +317,14 @@ class AdminHandler:
         buttons = (invite, leave) if asked is None else (invite, asked, leave)
         await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
-    async def _pick(self, ctx: ModuleContext, tag: str, *, rest: bool = False) -> None:
+    async def _pick(self, ctx: ModuleContext, tag: str, *, later: bool = False) -> None:
         """Select the person the row was for and show their areas (AD-004)."""
         person = await _person_by_tag(ctx, tag)
         if person is None:
             await _people_page(ctx, 0)
             return
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
-        await self._show_person(ctx, "AD-004", person, rest=rest)
-
-    async def _pick_rest(self, ctx: ModuleContext, tag: str) -> None:
-        """Show the rows of the person's screen that did not fit."""
-        await self._pick(ctx, tag, rest=True)
+        await self._show_person(ctx, "AD-004", person, later=later)
 
     async def _ask_removal(self, ctx: ModuleContext, tag: str) -> None:
         """Ask to confirm the removal of the button's person (AD-171, R-K34)."""
@@ -421,30 +416,33 @@ class AdminHandler:
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
     async def _show_person(
-        self, ctx: ModuleContext, text_id: str, person: store.Person, *, rest: bool = False, **values: str
+        self, ctx: ModuleContext, text_id: str, person: store.Person, *, later: bool = False, **values: str
     ) -> None:
-        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and the person's actions.
+        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo".
 
-        A list holds ten rows: past that the last row is "Más", and ``rest`` shows the others (R-K34).
+        When the rows do not fit one list, "Más" turns between the first areas and the ``later`` ones;
+        the person's other rows are on both.
         """
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
-        rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
-        covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
-        if covers:
-            rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
-        rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
+        areas = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
+        rows = [Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL])]
         if await self._may_link(ctx, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
             prefix, title = (
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
             )
             rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
+        covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
+        if covers:
+            rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
         if await remove.offered(ctx, person.profile_id):
             rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
-        if len(rows) > LIST_ROWS:
-            more = Button(id=f"{REST_PREFIX}{tag}", title=ctx.texts[texts.MORE])
-            rows = rows[PAGE_ROWS:] if rest else [*rows[:PAGE_ROWS], more]
+        if len(areas) + len(rows) > LIST_ROWS:
+            first = LIST_ROWS - len(rows) - 1
+            turn = f"{PICK_PREFIX if later else LATER_AREAS_PREFIX}{tag}"
+            areas = areas[first:] if later else areas[:first]
+            areas.append(Button(id=turn, title=ctx.texts[texts.MORE]))
         names = await _names(ctx) if covers else {}
         lines = "".join(
             "\n"
@@ -455,7 +453,7 @@ class AdminHandler:
         )
         await ctx.reply(
             text_id,
-            buttons=tuple(rows),
+            buttons=(*areas, *rows),
             name=person.display_name,
             areas=area_list(held, ctx.texts),
             covers=lines,

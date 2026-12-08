@@ -67,7 +67,7 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
     """Bring the draft's file up to date with its record, creating folder and file when missing.
 
     A file edited by hand is not written over: the record takes what it says, and that is returned.
-    A quotation that is no longer a draft is left alone.
+    A version that may no longer be edited is left alone.
 
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
@@ -87,7 +87,7 @@ async def _bring_up_to_date(
 ) -> proforma.HandEdit | None:
     async with files.transaction() as conn:
         record = await _record(conn, quote_id)
-        if record.quote.state != "draft":
+        if not await records.editable(conn, quote_id):
             return None
         earlier = await records.earlier_file(conn, record.quote, record.version)
     quote, version = record.quote, record.version
@@ -126,7 +126,8 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
 
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
-        LookupError: the version has no file yet (:func:`write_file` makes it).
+        LookupError: the version has no file yet (:func:`write_file` makes it), or it is frozen and
+            keeps the PDF it has (R-E20).
     """
     async with files.turns.of(quote_id):
         async with files.transaction() as conn:
@@ -134,17 +135,26 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
         quote, version = record.quote, record.version
         if quote.folder_id is None or version.file_id is None:
             raise LookupError(f"{quote.number} has no proforma file")
+        if version.frozen and version.pdf_file_id is not None:
+            raise LookupError(f"{quote.number} v{version.version} is frozen")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
-        folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
+        folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
         if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
             pdf_id = version.pdf_file_id
             await files.folders.replace_file(pdf_id, data, _PDF_MIME)
         else:
             pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
+        # An edit may not be in the file yet, or land during the export: the PDF is then out of date.
+        content = proforma.content_of(record.lines, version.total, version.terms)
+        behind = version.file_digest != proforma.digest(content)
         async with files.transaction() as conn:
-            await records.set_pdf(conn, quote, pdf_id, name)
+            now = await _record(conn, quote_id, lock=True)
+            # After a switch of version, the exported one is no longer edited: only its sheet can lag.
+            moved = now.version.id == version.id and (now.version, now.lines) != (version, record.lines)
+            stale = behind or moved
+            await records.set_pdf(conn, quote, pdf_id, name, stale=stale)
     return Pdf(pdf_id, name, data)
 
 

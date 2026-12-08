@@ -25,6 +25,7 @@ from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     BUSINESS_AREAS,
+    GUEST_AREAS,
     K_MODULE_FAILED,
     PARKED_STEP,
     PRESS_ATTACH,
@@ -331,7 +332,7 @@ class FrontDoor:
         if entries:
             commands = ", ".join("/" + name for name, _ in entries)
             return _DB_PERSON_COMMANDS, self.texts[_DB_PERSON_COMMANDS].format(commands=commands)
-        business = granted.intersection(BUSINESS_AREAS)
+        business = granted.intersection(BUSINESS_AREAS) - GUEST_AREAS
         if business:
             text = self.texts[_DB_PERSON_NO_COMMANDS].format(areas=area_list(business, self.texts))
             return _DB_PERSON_NO_COMMANDS, text
@@ -349,13 +350,22 @@ class FrontDoor:
             return None
         await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
         ctx = await self._context(conn, msg, claim.module)
-        if claim.module.area not in ctx.areas:
+        if claim.module.area in ctx.areas or await _guest_may_press(ctx, msg, claim):
+            return ctx
+        await self._refuse(ctx, msg, claim)
+        return None
+
+    async def _refuse(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
+        """Say the area is not theirs; someone with only a guest area hears they have none (R-E5)."""
+        if ctx.areas and ctx.areas <= GUEST_AREAS:
+            to = Addressee(msg.channel, msg.profile_id)
+            text = fit(self.texts[_DB_PERSON_NO_AREAS])
+            await queue_message(ctx.conn, to, text, rule_id=_DB_PERSON_NO_AREAS)
+        else:
             await ctx.reply(_NO_ACCESS, area=AREA_TITLES[claim.module.area])
-            if claim.reason in _FOCUS_REASONS:
-                # The area was taken during the focus; end it so the next text is capture's (R-K8).
-                await ctx.close_focus()
-            return None
-        return ctx
+        if claim.reason in _FOCUS_REASONS:
+            # The area was taken during the focus; end it so the next text is capture's (R-K8).
+            await ctx.close_focus()
 
     async def _run(self, ctx: KernelContext, msg: InboundMessage, claim: Claim) -> None:
         """Run the handler and keep its focus alive (R-K8, R-K14).
@@ -413,6 +423,28 @@ class FrontDoor:
         if focus is None or msg.received_at - focus.last_activity_at > self.focus_timeout:
             return None
         return focus
+
+
+async def _guest_may_press(ctx: KernelContext, msg: InboundMessage, claim: Claim) -> bool:
+    """Whether this is a press the module opens to a guest area the person holds (R-E5).
+
+    Only a press: a command, a typed answer or a file is never a guest's. A failing check refuses.
+    """
+    guest, button = claim.module.guest, msg.button_id
+    if guest is None or button is None or claim.reason != "button":
+        return False
+    if guest.area not in ctx.areas or not button.startswith(guest.button_prefixes):
+        return False
+    try:
+        async with ctx.conn.transaction():
+            return await guest.may_press(ctx.conn, ctx.person, button)
+    except Exception as exc:  # R-K14: a module failure is contained here and refuses the press
+        logger.error(
+            "ERP module %s failed to check a guest press",
+            claim.module.name,
+            extra={"erp_module": claim.module.name, "error_type": type(exc).__name__},
+        )
+        return False
 
 
 async def _handle_safely(ctx: KernelContext, msg: InboundMessage) -> bool:
