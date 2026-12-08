@@ -47,6 +47,8 @@ class Claim:
     file_name: str
     mime: str
     seen_in_capture: bool
+    typed_by_sender: bool
+    sunat_unconfirmed: bool
     state: str
     paid_by_sender: bool | None
     reason: str | None
@@ -72,8 +74,9 @@ async def add(conn: Conn, receipt: ReadReceipt) -> None:
     """Record what capture read as a claim; the same capture invoice is recorded once."""
     await conn.execute(
         "INSERT INTO receipts_claims (invoice_id, sender, ruc, tipo, serie, numero, vendor, total,"
-        " currency, sha256, file_name, mime, seen_in_capture)"
-        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s) ON CONFLICT (invoice_id) DO NOTHING",
+        " currency, sha256, file_name, mime, seen_in_capture, typed_by_sender, sunat_unconfirmed)"
+        " VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s, %s)"
+        " ON CONFLICT (invoice_id) DO NOTHING",
         (
             receipt.invoice_id,
             receipt.sender,
@@ -88,6 +91,8 @@ async def add(conn: Conn, receipt: ReadReceipt) -> None:
             receipt.file_name,
             receipt.mime,
             receipt.seen_in_capture,
+            receipt.typed_by_sender,
+            receipt.sunat_unconfirmed,
         ),
     )
 

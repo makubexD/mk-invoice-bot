@@ -924,6 +924,16 @@ async def set_sunat_status(
     )
 
 
+async def sunat_answer(conn: AsyncConnection[Any], invoice_id: int) -> tuple[int | None] | None:
+    """Return ``(estado_cp,)`` as last answered, or None when SUNAT was never asked (R-4.1)."""
+    cur = await conn.execute(
+        "SELECT (sunat_status_json->>'estado_cp')::int FROM invoices"
+        " WHERE id = %s AND sunat_status_json IS NOT NULL",
+        (invoice_id,),
+    )
+    return await cur.fetchone()
+
+
 async def bump_rechecks(conn: AsyncConnection[Any], invoice_id: int, rechecks: int) -> None:
     """Count a SUNAT check that gave no answer, keeping the last answer (R-4.1, D125).
 

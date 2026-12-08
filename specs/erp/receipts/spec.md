@@ -81,6 +81,8 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-037 | Por aprobar                                                                                                                  |
 | RC-038 | Registrar pago                                                                                                               |
 | RC-039 | Más categorías                                                                                                               |
+| RC-040 | Ojo: quien lo envió escribió datos a mano. Compáralos con el archivo.                                                        |
+| RC-041 | Ojo: SUNAT no confirmó este documento.                                                                                       |
 
 Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 
@@ -101,6 +103,7 @@ Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 | E-D497 | The file and the card are two messages on both channels: a WhatsApp document carries no buttons.                                                                                                            |
 | E-D499 | The expense's month, and so its folder, is the month of approval (R-G8), not the document's date.                                                                                                           |
 | E-D500 | A sender is asked about one claim at a time: the next RC-003 goes out when the one before is submitted, or after the focus timeout.                                                                         |
+| E-D501 | The card also flags a type, issuer, number or total the sender typed (RC-040), and a document SUNAT was asked about and did not confirm (RC-041). It warns and does not block: the admin has the file.      |
 
 ## 5. Known limits
 
@@ -113,3 +116,8 @@ Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 - A sender is not shown the transfer proof.
 - A person who also has a module with file steps loses a photo sent while one of those steps is open.
 - `/reprocesar` on several failed receipts is not counted against the per-sender queue limit.
+- A sender may have any number of open claims; `/reembolsos` shows the oldest ten.
+- A claim the sender never answers keeps its file. A photo capture was still reading when `recibos` was removed
+  still becomes one.
+- A vendor SUNAT does not know is added by name only, again at each approval, so the "already on an expense" check
+  cannot match it.

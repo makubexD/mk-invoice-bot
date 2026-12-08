@@ -57,8 +57,10 @@ from invoicebot.store.invoices import (
     load_invoice_head,
     load_reading,
     set_state,
+    sunat_answer,
 )
 from invoicebot.sunat.key_text import parse_key_text
+from invoicebot.sunat.verdict import confirms
 
 FLOW = "recibos"
 _FLOW_LABEL = "Recibos"
@@ -175,6 +177,10 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
 TakeClaim = Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]]
 
 
+#: The fields a claim is paid by; one the sender typed is flagged on the card (E-D501).
+_CLAIMED = ("tipo", "ruc_emisor", "serie", "numero", "total")
+
+
 def _keep(source: Path, folder: Path, invoice_id: int, kind: str) -> tuple[Path, str]:
     """Copy ``source`` to the claim's own file and return it with the sha256 of its bytes."""
     suffix = f".{kind}" if kind != "photo" else ".png" if source.suffix.lower() == ".png" else ".jpg"
@@ -194,12 +200,15 @@ async def _read(conn: AsyncConnection[Any], invoice_id: int, folder: Path) -> Re
     total = None if reading is None else reading.amount("total")
     if head is None or reading is None or total is None or kind is None:
         raise ValueError(f"invoice {invoice_id} has no reading or file to claim")
-    kept, sha256 = await asyncio.to_thread(_keep, Path(str(paths[kind])), folder, invoice_id, kind)
-    # shortcut: capture reads no currency, so only an XML can say it is not soles; the admin sees
+    # shortcut: capture reads no currency, so only an XML can say it is dollars; the admin sees
     # the document itself before approving.
     xml = paths["xml"]
     currency = None if xml is None else invoice_currency(await asyncio.to_thread(Path(xml).read_bytes))
     ruc = reading.value("ruc_emisor") or ""
+    answer = await sunat_answer(conn, invoice_id)
+    seen = await held_by_another(conn, invoice_id)
+    # Last, so that a failure above leaves no copy behind.
+    kept, sha256 = await asyncio.to_thread(_keep, Path(str(paths[kind])), folder, invoice_id, kind)
     return ReadReceipt(
         invoice_id=invoice_id,
         sender=head.profile_id,
@@ -209,11 +218,15 @@ async def _read(conn: AsyncConnection[Any], invoice_id: int, folder: Path) -> Re
         numero=reading.value("numero") or "",
         vendor=reading.value("razon_social") or reading.value(ISSUER_NAME) or ruc,
         total=total,
-        currency=currency or "PEN",
+        currency="USD" if currency == "USD" else "PEN",
         sha256=sha256,
         file_name=kept.name,
         mime=_MIMES[kept.suffix],
-        seen_in_capture=await held_by_another(conn, invoice_id),
+        seen_in_capture=seen,
+        typed_by_sender=any(
+            (field := reading.fields.get(name)) is not None and field.source == "user" for name in _CLAIMED
+        ),
+        sunat_unconfirmed=answer is not None and not confirms(answer[0]),
     )
 
 

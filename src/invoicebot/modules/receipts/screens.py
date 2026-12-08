@@ -3,9 +3,11 @@
 from __future__ import annotations
 
 import asyncio
+import logging
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, replace
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -29,6 +31,8 @@ REASON_MAX = 200
 #: How often the unasked claims are looked for.
 ASK_EVERY = timedelta(seconds=5)
 _KINDS = {"01": "Factura", "03": "Boleta"}
+
+logger = logging.getLogger(__name__)
 
 
 @dataclass(frozen=True)
@@ -70,18 +74,33 @@ def paid_buttons(texts: LiveTexts, claim_id: int) -> tuple[Button, ...]:
     )
 
 
+async def for_each_claim(
+    ctx: TaskContext,
+    due: Callable[[AsyncConnection[Any]], Awaitable[list[claims.Claim]]],
+    act: Callable[[AsyncConnection[Any], claims.Claim], Awaitable[None]],
+) -> None:
+    """Run ``act`` on each claim of ``due`` in its own transaction, so one failure holds no other."""
+    async with ctx.transaction() as conn:
+        found = await due(conn)
+    for claim in found:
+        try:
+            async with ctx.transaction() as conn:
+                await act(conn, claim)
+        # The job runner's boundary: the claim is tried again on the next tick.
+        except Exception as err:
+            logger.error("receipt claim %d failed: %s", claim.id, type(err).__name__)
+
+
 async def ask(ctx: TaskContext, *, wait: timedelta) -> None:
     """Ask "¿La pagaste tú?", one open claim per sender at a time (R-U9, E-D500)."""
-    async with ctx.transaction() as conn:
-        for claim in await claims.to_ask(conn, wait):
-            await ctx.notify(
-                conn,
-                claim.sender,
-                t.ASK_PAID,
-                buttons=paid_buttons(ctx.texts, claim.id),
-                **values_of(claim),
-            )
-            await claims.mark_asked(conn, claim.id)
+
+    async def one(conn: AsyncConnection[Any], claim: claims.Claim) -> None:
+        await ctx.notify(
+            conn, claim.sender, t.ASK_PAID, buttons=paid_buttons(ctx.texts, claim.id), **values_of(claim)
+        )
+        await claims.mark_asked(conn, claim.id)
+
+    await for_each_claim(ctx, partial(claims.to_ask, wait=wait), one)
 
 
 async def _own(ctx: ModuleContext, claim_id: str) -> claims.Claim | None:
@@ -132,13 +151,20 @@ async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
 
 
 async def _warning(ctx: ModuleContext, claim: claims.Claim) -> str:
-    """The card's duplicate flag, or nothing (R-U17)."""
+    """Every flag the admin should see before deciding, or nothing (R-U17, E-D501)."""
+    found = []
     others = await claims.others(ctx.conn, claim)
     if others:
         names = await store.person_names(ctx.conn)
         sender = others[0].sender
-        return "\n" + ctx.texts[t.WARN_SENT_BY].format(persona=names.get(sender, sender))
-    return "\n" + ctx.texts[t.WARN_REGISTERED] if claim.seen_in_capture else ""
+        found.append(ctx.texts[t.WARN_SENT_BY].format(persona=names.get(sender, sender)))
+    elif claim.seen_in_capture:
+        found.append(ctx.texts[t.WARN_REGISTERED])
+    if claim.typed_by_sender:
+        found.append(ctx.texts[t.WARN_TYPED])
+    if claim.sunat_unconfirmed:
+        found.append(ctx.texts[t.WARN_UNCONFIRMED])
+    return "".join("\n" + line for line in found)
 
 
 async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: tuple[str, ...]) -> None:

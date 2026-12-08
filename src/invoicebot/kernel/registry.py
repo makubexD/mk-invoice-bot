@@ -307,6 +307,10 @@ class ReadReceipt:
     mime: str
     #: Another person's capture invoice holds this document (R-U17).
     seen_in_capture: bool
+    #: The sender typed the type, issuer, number or total over what was read.
+    typed_by_sender: bool = False
+    #: SUNAT was asked and did not confirm the document.
+    sunat_unconfirmed: bool = False
 
 
 @dataclass(frozen=True)

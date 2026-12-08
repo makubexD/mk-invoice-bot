@@ -465,3 +465,38 @@ async def test_job_of_a_person_no_longer_known_reaches_the_owners_handler(app: _
         await handlers[ROUTE_STEP](Job(1, invoice_id, ROUTE_STEP, 0, 0, datetime.now(UTC)))
 
     assert ran == [invoice_id]
+
+
+async def test_claim_flags_what_the_sender_typed_and_sunat_did_not_confirm(app: _App, tmp_path: Path) -> None:
+    """E-D501: a hand-typed total and a document SUNAT does not know are recorded on the claim."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        async with app.pool.connection() as conn:
+            await conn.execute(
+                "UPDATE invoices SET sunat_status_json = '{\"estado_cp\": 0}',"
+                " fields_json = jsonb_set(fields_json, '{fields,total,source}', '\"user\"')"
+                " WHERE id = %s",
+                (invoice_id,),
+            )
+        await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    async with app.pool.connection() as conn:
+        cur = await conn.execute("SELECT typed_by_sender, sunat_unconfirmed FROM receipts_claims")
+        assert await cur.fetchall() == [(True, True)]
+
+
+async def test_release_of_a_rejected_claim_cancels_captures_invoice(app: _App, tmp_path: Path) -> None:
+    """E-D495: the real release leaves the invoice cancelled, so the document can be sent again."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    async with app.pool.connection() as conn:
+        await release_receipt(conn, invoice_id)
+        cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
+        assert await cur.fetchall() == [("CANCELLED",)]

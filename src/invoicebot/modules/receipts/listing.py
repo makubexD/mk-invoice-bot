@@ -10,6 +10,7 @@ import asyncio
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from datetime import timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -30,10 +31,10 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.receipts import claims
 from invoicebot.modules.receipts import texts_es as t
 from invoicebot.modules.receipts.screens import (
-    PREFIX,
     TABLE,
     Seams,
     document_of,
+    for_each_claim,
     paid_buttons,
     send_card,
     values_of,
@@ -106,26 +107,28 @@ async def _show(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 
 async def watch(ctx: TaskContext, *, release: Callable[[AsyncConnection[Any], int], Awaitable[None]]) -> None:
     """Close a repaid claim, or reject one whose expense was annulled, and tell the sender (R-U16)."""
-    async with ctx.transaction() as conn:
-        for claim in await claims.listed(conn, (claims.APPROVED,)):
-            assert claim.expense_id is not None  # noqa: S101  # an approved claim has its expense
-            state = await expenses_api.repayment(conn, claim.expense_id)
-            if state == "paid" and await claims.close(conn, claim.id):
-                await ctx.notify(conn, claim.sender, t.REPAID, **values_of(claim))
-            elif state == "cancelled" and await claims.reject(conn, claim.id, claims.APPROVED):
-                await release(conn, claim.invoice_id)
-                await ctx.notify(
-                    conn, claim.sender, t.YOURS_REJECTED, documento=document_of(claim), motivo=""
-                )
+
+    async def one(conn: AsyncConnection[Any], claim: claims.Claim) -> None:
+        assert claim.expense_id is not None  # noqa: S101  # an approved claim has its expense
+        state = await expenses_api.repayment(conn, claim.expense_id)
+        if state == "paid" and await claims.close(conn, claim.id):
+            await ctx.notify(conn, claim.sender, t.REPAID, **values_of(claim))
+        elif state == "cancelled" and await claims.reject(conn, claim.id, claims.APPROVED):
+            await release(conn, claim.invoice_id)
+            await ctx.notify(conn, claim.sender, t.YOURS_REJECTED, documento=document_of(claim), motivo="")
+
+    await for_each_claim(ctx, partial(claims.listed, states=(claims.APPROVED,)), one)
 
 
 async def purge(ctx: TaskContext, *, data_dir: Path) -> None:
     """Delete the files of claims finished 30 days ago (R-U20)."""
-    async with ctx.transaction() as conn:
-        for claim in await claims.purgeable(conn):
-            path = data_dir / RECEIPTS_FOLDER / claim.file_name
-            await asyncio.to_thread(path.unlink, missing_ok=True)
-            await claims.mark_purged(conn, claim.id)
+
+    async def one(conn: AsyncConnection[Any], claim: claims.Claim) -> None:
+        path = data_dir / RECEIPTS_FOLDER / claim.file_name
+        await asyncio.to_thread(path.unlink, missing_ok=True)
+        await claims.mark_purged(conn, claim.id)
+
+    await for_each_claim(ctx, claims.purgeable, one)
 
 
 @dataclass(frozen=True)
@@ -148,6 +151,6 @@ class OpenClaims:
     async def pending(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[PendingItem]:
         """Return a row per open claim."""
         return [
-            PendingItem(document_of(claim), f"{PREFIX}show_{claim.id}")
+            PendingItem(document_of(claim), TABLE.button("show", document_of(claim), claim.id).id)
             for claim in await self._open(conn, scope)
         ]

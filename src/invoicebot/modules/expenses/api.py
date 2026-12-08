@@ -11,6 +11,7 @@ from collections.abc import Collection
 from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
+from pathlib import PurePath
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -334,7 +335,8 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     if fields is None:
         name = await _file_name(conn, expense.id, kind, ext, label)
     else:
-        name = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
+        named = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
+        name = str(PurePath(named).with_suffix(f".{ext}"))  # a photo keeps its extension (E-D494)
     pending = fields is None and drive.lacks_invoice(expense)
     folder_id = await _folder_of(conn, env, expense, pending=pending)
     file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)

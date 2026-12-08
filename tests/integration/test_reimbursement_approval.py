@@ -58,6 +58,7 @@ class _World:
         self.folders = FakeFolders()
         self.sheet = FakeSheet()
         self.released: list[int] = []
+        self.fail_release_of: int | None = None
         self.folders.add_top_folder(SETTINGS["facturas_folder_id"])
         deps = ModuleDeps(
             sunat=catalog_fake_sunat(),
@@ -85,6 +86,8 @@ class _World:
         return self._chat(channel, OWNER)
 
     async def _release(self, conn: Any, invoice_id: int) -> None:
+        if invoice_id == self.fail_release_of:
+            raise LookupError(invoice_id)
         self.released.append(invoice_id)
 
     async def claim(self, invoice_id: int, *, numero: str = "1", paid: bool = True) -> int:
@@ -235,3 +238,42 @@ async def test_rejection_frees_the_document_and_tells_the_sender(
     assert world.released == [1]
     assert await world.rows("SELECT state FROM receipts_claims") == [("rejected",)]
     assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(0,)]
+
+
+async def test_a_document_already_approved_cannot_be_approved_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U17: the second card of one document is refused at [Aprobar] and at the category."""
+    world = _World(db_pool, tmp_path)
+    first = await world.claim(1, numero="7")
+    second = await world.claim(2, numero="7")
+    offered = await world.chat.press(f"rc_ok_{second}")
+    category = next(b.id for sent in offered for b in sent.buttons if b.id.startswith("rc_cat_"))
+    await world.approve(first)
+
+    at_button = await world.chat.press(f"rc_ok_{second}")
+    at_category = await world.chat.press(category)
+
+    assert [sent.rule_id for sent in at_button] == ["RC-016"]
+    assert [sent.rule_id for sent in at_category] == ["RC-016"]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(1,)]
+
+
+async def test_a_photo_invoice_keeps_its_extension(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D494: a photo is not named as a PDF."""
+    world = _World(db_pool, tmp_path)
+    await world.approve(await world.claim(1))
+
+    assert await world.rows("SELECT file_name FROM expenses_documents") == [("Factura_F001-1.jpg",)]
+
+
+async def test_more_categories_pages_the_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U13: a list holds nine categories and "Más categorías", which brings the next ones."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+
+    [first] = await world.chat.press(f"rc_ok_{claim_id}")
+    assert len(first.buttons) == 10
+    [second] = await world.chat.press(first.buttons[-1].id)
+    answers = await world.chat.press(second.buttons[0].id)
+
+    assert second.buttons[0].id not in [b.id for b in first.buttons]
+    assert [sent.rule_id for sent in answers] == ["RC-017", "RC-019"]

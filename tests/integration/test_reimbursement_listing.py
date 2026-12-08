@@ -186,3 +186,34 @@ async def test_the_file_is_deleted_30_days_after_the_claim_ends(db_pool: Pool, t
 
     assert not kept.exists()
     assert await world.rows("SELECT file_purged FROM receipts_claims") == [(True,)]
+
+
+async def test_one_failing_claim_does_not_hold_the_others(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U16: an annulled expense whose release fails leaves the next repaid claim to close."""
+    world = _World(db_pool, tmp_path)
+    await world.approve(await world.claim(1, numero="1"))
+    await world.approve(await world.claim(2, numero="2"))
+    expenses = [int(row[0]) for row in await world.rows("SELECT expense_id FROM receipts_claims ORDER BY id")]
+    async with db_pool.connection() as conn:
+        for expense_id in expenses:
+            await changes.cancel(conn, expense_id, actor=OWNER, now=_NOW)
+    world.fail_release_of = 1
+
+    told = await _run(world, "repaid")
+
+    assert [sent.rule_id for sent in told] == ["RC-023"]
+    assert await world.rows("SELECT state FROM receipts_claims ORDER BY id") == [("approved",), ("rejected",)]
+
+
+async def test_the_card_shows_every_flag_on_the_claim(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D501: hand-typed data and no SUNAT confirmation are both said on the card."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    await world.rows(
+        "UPDATE receipts_claims SET typed_by_sender = true, sunat_unconfirmed = true RETURNING id"
+    )
+
+    [_, card] = await world.chat.press(f"rc_show_{claim_id}")
+
+    assert "escribió datos a mano" in card.text
+    assert "SUNAT no confirmó" in card.text

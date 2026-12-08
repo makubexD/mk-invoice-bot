@@ -156,6 +156,9 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     if claim is None or category_id is None:
         await ctx.reply(t.SETTLED)
         return
+    # Held to the commit, so two cards of one document cannot both be approved (R-U17).
+    document = f"receipts:{claim.ruc}|{claim.tipo}|{claim.serie}|{claim.numero}"
+    await ctx.conn.execute(store.LOCK_SQL, (document,))
     if await _approved_before(ctx, claim):
         await ctx.reply(t.ALREADY_FILED)
         return
@@ -163,6 +166,7 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     names = await store.person_names(ctx.conn)
     persona = names.get(claim.sender, claim.sender)
     note = _NOTE_TO_REPAY if claim.paid_by_sender else _NOTE_NOT_PAID
+    # shortcut: a failure after the upload leaves the file on Drive, as every filing does (E-D144).
     try:
         async with env.lock, ctx.conn.transaction():
             expense = await _file_expense(ctx, seams, env, claim, category_id)
@@ -175,6 +179,8 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     except StorageUnavailable:
         await ctx.reply(t.NOT_SAVED)
         return
+    if ctx.focus is not None and ctx.focus.step == REJECT_STEP and ctx.focus.state["claim"] == claim.id:
+        await ctx.close_focus()
     await ctx.audit("receipt_approved", f"claim:{claim.id}", {"expense": expense.number})
     ctx.after_commit(expenses_api.sync(env, expense.id, person=ctx.person))
     paid = bool(claim.paid_by_sender)
