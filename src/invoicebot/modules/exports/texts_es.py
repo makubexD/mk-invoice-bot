@@ -79,6 +79,11 @@ EXPORTS = Catalog(
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
         "EM-067": "Importe total del documento:",
+        "EM-068": (
+            "Con lo escrito a mano, facturas menos notas dan {total}, como la proforma."
+            "\n{typed}\nFalta que el administrador lo confirme."
+        ),
+        "EM-069": "La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.",
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
         "EM-103": "Quién confirma",
@@ -238,6 +243,8 @@ EXPORTS = Catalog(
         "EM-532": "Firma del packing",
         "EM-533": "Nuevo PDF",
         "EM-534": "{lines}",
+        "EM-535": "Confirmar importes",
+        "EM-536": "Cerrar operación",
     },
     kinds={
         **dict.fromkeys(
@@ -336,6 +343,8 @@ EXPORTS = Catalog(
                 "EM-531",
                 "EM-532",
                 "EM-533",
+                "EM-535",
+                "EM-536",
             ),
             LABEL,
         ),
@@ -412,6 +421,7 @@ EXPORTS = Catalog(
         ),
     },
     samples={
+        "typed": ("lo escrito a mano", "Nota de crédito E001-3: USD 500.00"),
         "lines": ("las líneas", "1200 Producto: 21,600 / 22,100 kg"),
         "cell": ("la celda de la hoja", "B2"),
         "links": ("los enlaces", "https://drive.google.com/file/d/abc/view"),

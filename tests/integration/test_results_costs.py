@@ -92,3 +92,72 @@ async def test_the_lists_page_and_say_when_empty(db_pool: Pool, tmp_path: Path) 
     assert "G-2026-12-08" in first.texts_with("RS-005")[0]
     assert "G-2026-12-01" in second.texts_with("RS-005")[0]
     assert "G-2026-12-08" not in second.texts_with("RS-005")[0]
+
+
+async def test_a_gasto_of_a_cancelled_sale_moves_to_another_container(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W7: it is offered, linking moves it and the audit keeps both containers."""
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        gone = await results_db.sale(conn, "COT-2026-099", "100")
+        await results_db.gasto(conn, 2, "236", box=(gone, "COT-2026-099"))
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE id = %s", (gone,))
+    chat = chat_for(db_pool, tmp_path, "telegram")
+
+    offered = await chat.press(_button(await _costs(chat), "Añadir gasto"))
+    assert "G-2026-12-02" in offered.texts_with("RS-005")[0]
+    added = await chat.press(_button(offered, "1"))
+
+    assert "G-2026-12-02" in added.texts_with("RS-004")[0]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT action FROM k_audit WHERE subject = 'expense:G-2026-12-02' ORDER BY id"
+        )
+        assert [row[0] for row in await cur.fetchall()] == ["container_unlinked", "container_linked"]
+
+
+async def test_a_gasto_of_a_live_container_does_not_move(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W7: only a cancelled sale's gasto can be moved; a crafted press answers RS-018."""
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        live = await results_db.sale(conn, "COT-2026-099", "100")
+        held = await results_db.gasto(conn, 2, "236", box=(live, "COT-2026-099"))
+        cur = await conn.execute("SELECT id FROM sales_quotes WHERE id <> %s", (live,))
+        first = (await cur.fetchall())[0][0]
+    chat = chat_for(db_pool, tmp_path, "telegram")
+    await _costs(chat)
+
+    assert (await chat.press(f"res_link_{first}_{held}")).texts_with("RS-018")
+
+
+@pytest.mark.parametrize(
+    "refusal",
+    [
+        "UPDATE purchases_requests SET expense_id = %s",
+        "UPDATE expenses_expenses SET state = 'cancelled', cancelled_at = now() WHERE id = %s",
+    ],
+    ids=["goods", "cancelled"],
+)
+async def test_a_gasto_that_cannot_move_keeps_its_cancelled_container(
+    db_pool: Pool, tmp_path: Path, refusal: str
+) -> None:
+    """R-W7: a goods or cancelled gasto is refused before it leaves the cancelled sale's container."""
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM sales_quotes")
+        [(target,)] = await cur.fetchall()
+        gone = await results_db.sale(conn, "COT-2026-099", "100")
+        held = await results_db.gasto(conn, 2, "236", box=(gone, "COT-2026-099"))
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE id = %s", (gone,))
+        await conn.execute(refusal, (held,))
+    chat = chat_for(db_pool, tmp_path, "telegram")
+    await _costs(chat)
+
+    assert (await chat.press(f"res_link_{target}_{held}")).texts_with("RS-018")
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT container_id FROM expenses_containers WHERE expense_id = %s", (held,)
+        )
+        assert await cur.fetchall() == [(gone,)]
+        cur = await conn.execute("SELECT 1 FROM k_audit WHERE subject = 'expense:G-2026-12-02'")
+        assert await cur.fetchall() == []

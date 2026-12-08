@@ -10,7 +10,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import documents, ids, records, rights, steps
+from invoicebot.modules.exports import documents, ids, invoice, records, rights, steps
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
@@ -123,11 +123,24 @@ async def _buttons(
         found, arg = ("kind", "EM-144"), f"{operation.id}_dam"  # sailed: the DAM closes it
     if noted.invoice_ok_at is not None and noted.packing_list_at is not None and noted.unsent:
         found, arg = ("send", "EM-145"), str(operation.id)
+    if await _totals_wait(ctx, operation, noted, sale):
+        found, arg = ("totals", "EM-535"), str(operation.id)
     if found is not None:
         does = (button(found[0], ctx.texts[found[1]], arg),)
     if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)
     return (*does, files, button("more", ctx.texts["EM-109"], operation.id))
+
+
+async def _totals_wait(
+    ctx: ModuleContext, operation: records.Operation, noted: documents.Documents, sale: sales_api.Sale
+) -> bool:
+    """Whether typed totals wait for this person to confirm them (R-E25)."""
+    if noted.invoice_ok_at is not None or not rights.allowed(ctx.areas, "accept"):
+        return False
+    agreed = sale.agreed_version or sale.current_version
+    total = next(v.total for v in await sales_api.sale_versions(ctx.conn, sale.id) if v.version == agreed)
+    return bool(invoice.waiting_totals(await records.files_of(ctx.conn, operation.id), total))
 
 
 async def waiting_version(ctx: ModuleContext, sale: sales_api.Sale) -> int | None:
