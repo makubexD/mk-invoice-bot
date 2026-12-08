@@ -85,7 +85,7 @@ async def _collected(ctx: ModuleContext, sale: sales_api.Sale) -> str:
     return ctx.texts["EM-520"].format(paid=paid, total=money(total, sale.currency))
 
 
-async def _may_change(ctx: ModuleContext, sale: sales_api.Sale) -> bool:
+async def may_change_versions(ctx: ModuleContext, sale: sales_api.Sale) -> bool:
     """Whether this person may change the quotation's versions from here (R-E2, R-E20)."""
     if sale.versions_closed:
         return False
@@ -105,12 +105,12 @@ async def _buttons(
     does: tuple[Button, ...] = ()
     if (found := _DOES.get(steps.next_step(operation, unit))) is not None:
         does = (button(found[0], ctx.texts[found[1]], operation.id),)
-    if (newer := await _waiting_version(ctx, sale)) is not None and await _may_change(ctx, sale):
+    if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)
     return (*does, files, button("more", ctx.texts["EM-109"], operation.id))
 
 
-async def _waiting_version(ctx: ModuleContext, sale: sales_api.Sale) -> int | None:
+async def waiting_version(ctx: ModuleContext, sale: sales_api.Sale) -> int | None:
     """The newest version after the agreed one that has its PDF, or None."""
     agreed = sale.agreed_version or sale.current_version
     newer = [
@@ -148,10 +148,13 @@ async def _more(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         await card(ctx, operation.id)
         return
     rows: list[Button] = []
-    if await _may_change(ctx, sale):
-        rows.append(button("change", ctx.texts["EM-110"], operation.id))
+    if await may_change_versions(ctx, sale):
         if sale.agreed_version is not None and sale.current_version > sale.agreed_version:
+            # The draft is already there: it is changed in Ventas.
+            rows.append(sales_api.card_button(sale.id, ctx.texts["EM-110"]))
             rows.append(button("discard", ctx.texts["EM-179"], operation.id))
+        else:
+            rows.append(button("change", ctx.texts["EM-110"], operation.id))
     rows.append(button("reload", ctx.texts["EM-111"], operation.id))
     rows.append(button("boss", ctx.texts["EM-112"], operation.id))
     rows += _cancel_button(ctx, operation)
@@ -189,7 +192,7 @@ async def _drop(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     await home(ctx)
 
 
-async def _open_one(ctx: ModuleContext, arg: str) -> records.Operation | None:
+async def open_one(ctx: ModuleContext, arg: str) -> records.Operation | None:
     """The open operation, locked, for who may work on it; else None."""
     if not arg.isdecimal():
         return None
@@ -200,7 +203,7 @@ async def _open_one(ctx: ModuleContext, arg: str) -> records.Operation | None:
 @screen("boss")
 async def _boss(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Encargado de carga": who holds ``embarques`` (R-E19)."""
-    if (operation := await _open_one(ctx, arg)) is None:
+    if (operation := await open_one(ctx, arg)) is None:
         await home(ctx)
         return
     names = {p.profile_id: p.display_name for p in await store.list_people(ctx.conn)}
@@ -215,7 +218,7 @@ async def _boss(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 @screen("take")
 async def _take(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     operation_id, _, person = arg.partition("_")
-    if (operation := await _open_one(ctx, operation_id)) is None:
+    if (operation := await open_one(ctx, operation_id)) is None:
         await home(ctx)
         return
     if person in await holders_of(ctx.conn, seams.roles, ids.AREA):
@@ -227,7 +230,7 @@ async def _take(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 @screen("snooze")
 async def _snooze(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Posponer 2 h" on a loading reminder (R-E18)."""
-    if (operation := await _open_one(ctx, arg)) is None:
+    if (operation := await open_one(ctx, arg)) is None:
         await home(ctx)
         return
     await records.snooze_reminder(ctx.conn, operation.id, "guide", _SNOOZE)

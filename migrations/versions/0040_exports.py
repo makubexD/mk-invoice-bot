@@ -113,7 +113,8 @@ _TABLES = (
 _SALES_COLUMNS = (
     "ALTER TABLE sales_quotes ADD COLUMN held_at timestamptz, "
     "ADD COLUMN agreed_version integer, ADD COLUMN versions_closed_at timestamptz",
-    "ALTER TABLE sales_versions ADD COLUMN frozen_at timestamptz, ADD COLUMN discarded_at timestamptz",
+    "ALTER TABLE sales_versions ADD COLUMN frozen_at timestamptz, ADD COLUMN discarded_at timestamptz, "
+    "ADD COLUMN pdf_stale boolean NOT NULL DEFAULT false",
 )
 
 _AREAS_BEFORE = "'admin', 'ventas', 'compras', 'embarques', 'catalogo', 'gastos', 'recibos'"
@@ -142,7 +143,9 @@ def downgrade() -> None:
     op.execute("DELETE FROM k_grants WHERE area = 'contenedor'")
     op.execute("DELETE FROM k_invites WHERE 'contenedor' = ANY(areas)")
     _set_area_checks(_AREAS_BEFORE, _INVITES_BEFORE)
-    op.execute("ALTER TABLE sales_versions DROP COLUMN frozen_at, DROP COLUMN discarded_at")
+    op.execute(
+        "ALTER TABLE sales_versions DROP COLUMN frozen_at, DROP COLUMN discarded_at, DROP COLUMN pdf_stale"
+    )
     op.execute(
         "ALTER TABLE sales_quotes DROP COLUMN held_at, DROP COLUMN agreed_version, "
         "DROP COLUMN versions_closed_at"

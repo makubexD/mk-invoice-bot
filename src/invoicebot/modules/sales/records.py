@@ -165,9 +165,11 @@ _SET_FILE_SQL = (
     "UPDATE sales_versions SET file_id = %s, file_digest = %s WHERE quote_id = %s AND version = %s"
 )
 _SET_PDF_SQL = (
-    "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s WHERE quote_id = %s AND version = %s"
+    "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s, pdf_stale = false "
+    "WHERE quote_id = %s AND version = %s"
 )
-_SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s WHERE id = %s"
+# A change of what the customer sees leaves the exported PDF out of date (R-E20).
+_SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s, pdf_stale = true WHERE id = %s"
 # R-Q36: what the customer paid stays on the quotation; "Cerrada con nota" is never reopened.
 _SET_PAY_STATE_SQL = """
     UPDATE sales_quotes q
@@ -213,10 +215,12 @@ _EARLIER_FILE_SQL = """
           ORDER BY version DESC LIMIT 1) earlier
     WHERE language = %s
 """
-_SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
-_SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
+_SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s, pdf_stale = true WHERE quote_id = %s AND version = %s"
+_SET_VALIDITY_SQL = (
+    "UPDATE sales_versions SET validity_days = %s, pdf_stale = true WHERE quote_id = %s AND version = %s"
+)
 _SET_LANGUAGE_SQL = """
-    UPDATE sales_versions SET language = %s, file_id = NULL, file_digest = NULL
+    UPDATE sales_versions SET language = %s, file_id = NULL, file_digest = NULL, pdf_stale = true
     WHERE quote_id = %s AND version = %s
 """
 _SET_PRICING_SQL = "UPDATE sales_versions SET margin_pct = %s, rate = %s WHERE quote_id = %s AND version = %s"
@@ -255,7 +259,9 @@ _ONE_SALE_SQL = _SALE_SQL + " WHERE id = %s"
 # A cancelled quotation has its own state, so an accepted one is not cancelled.
 _ACCEPTED_SQL = _SALE_SQL + " WHERE state = 'accepted' ORDER BY id"
 _SALE_VERSIONS_SQL = """
-    SELECT version, total, pdf_file_id, frozen_at IS NOT NULL AS frozen
+    SELECT version, total,
+           CASE WHEN frozen_at IS NOT NULL OR NOT pdf_stale THEN pdf_file_id END AS pdf_file_id,
+           frozen_at IS NOT NULL AS frozen
     FROM sales_versions WHERE quote_id = %s AND discarded_at IS NULL ORDER BY version
 """
 _SALE_LINES_SQL = """
@@ -263,6 +269,7 @@ _SALE_LINES_SQL = """
     FROM sales_lines l JOIN sales_versions v ON v.id = l.version_id
     WHERE v.quote_id = %s AND v.version = %s AND v.discarded_at IS NULL ORDER BY l.position
 """
+_NEXT_VERSION_SQL = "SELECT max(version) + 1 FROM sales_versions WHERE quote_id = %s"
 _HOLD_SQL = """
     UPDATE sales_quotes SET held_at = now(), agreed_version = current_version, versions_closed_at = NULL
     WHERE id = %s AND state = 'accepted' AND held_at IS NULL
@@ -271,13 +278,14 @@ _HOLD_SQL = """
 _FREEZE_SQL = (
     "UPDATE sales_versions SET frozen_at = coalesce(frozen_at, now()) WHERE quote_id = %s AND version = %s"
 )
-# Only a newer version with its PDF, while the versions are open (R-E20).
+# Only a newer version with its up-to-date PDF, while the versions are open (R-E20).
 _ADOPT_SQL = """
     UPDATE sales_quotes q SET agreed_version = v.version
     FROM sales_versions v
     WHERE q.id = %s AND q.held_at IS NOT NULL AND q.versions_closed_at IS NULL AND q.state = 'accepted'
       AND v.quote_id = q.id AND v.version = %s AND v.version = q.current_version
-      AND v.version > q.agreed_version AND v.pdf_file_id IS NOT NULL AND v.discarded_at IS NULL
+      AND v.version > q.agreed_version AND v.pdf_file_id IS NOT NULL AND NOT v.pdf_stale
+      AND v.discarded_at IS NULL
     RETURNING q.number
 """
 _DISCARD_VERSIONS_SQL = """
@@ -332,6 +340,14 @@ async def sale_lines(conn: AsyncConnection[Any], quote_id: int, version: int) ->
         return await cur.fetchall()
 
 
+async def next_version(conn: AsyncConnection[Any], quote_id: int) -> int:
+    """The number a new version would take: a discarded one is not used again (R-E20)."""
+    row = await (await conn.execute(_NEXT_VERSION_SQL, (quote_id,))).fetchone()
+    if row is None or row[0] is None:
+        raise RuntimeError(f"quotation {quote_id} has no version")
+    return int(row[0])
+
+
 async def hold(conn: AsyncConnection[Any], by: By, quote_id: int) -> int | None:
     """Make the accepted version the agreed one and freeze it (R-E20).
 
@@ -349,6 +365,8 @@ async def hold(conn: AsyncConnection[Any], by: By, quote_id: int) -> int | None:
 
 async def adopt(conn: AsyncConnection[Any], by: By, quote_id: int, version: int) -> bool:
     """Make a newer version with its PDF the agreed one and freeze it; False when it may not be."""
+    # Locked first, so the update sees an edit of the draft that was under way.
+    await get_quote(conn, quote_id, lock=True)
     row = await (await conn.execute(_ADOPT_SQL, (quote_id, version))).fetchone()
     if row is None:
         return False

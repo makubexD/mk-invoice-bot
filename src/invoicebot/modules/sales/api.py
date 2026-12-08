@@ -13,6 +13,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.modules.sales import ids, records, rights
 from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
     Sale,
     SaleLine,
@@ -22,6 +23,7 @@ from invoicebot.modules.sales.records import (
     close_versions,
     discard,
     hold,
+    next_version,
     release,
     sale,
     sale_lines,
@@ -43,7 +45,9 @@ __all__ = [
     "is_cancelled",
     "may_change",
     "new_version_button",
+    "next_version",
     "payment_button",
+    "pdf_link",
     "release",
     "sale",
     "sale_lines",
