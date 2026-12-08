@@ -50,7 +50,7 @@ Anything bigger gets split before work starts.
 | S0.4 | Manual check: can SOL "Consulta de comprobantes" download the XML of **received** invoices? **Deferred to the last backlog item (D153); blocks `sunat_sol` (S10.6)** | S | Yes/no plus screenshots | R-5.2 |
 | S0.5 | Smoke test: the SUNAT validez API answers for a *work* invoice (a different buyer RUC). Research says the caller needn't be the buyer (verified 2026-11-10) | S | One work invoice validated with the owner's credentials | R-4.1 |
 | S0.6 | Store directory seed (D47, D73): `config/stores/` pre-filled from the owner's 2026 invoices; `config/portals/` holds one `status: todo` file per lookup site found (`specs/spikes/portals.md` has what each asks for). The owner still provides the page for PanYFuego, Intiwarma and Umari | S | Files committed; the CI RUC check passes on them | R-5.8 |
-| S0.7 | Meta app, a **dedicated** number (a Cloud API number can't stay on the normal WhatsApp app) and a payment method (templates are charged; free-tier service messages are not); webhook through a local Cloudflare quick tunnel (D31). Submit the **utility templates** for Meta approval: `invoice_done`, `manual_required`, `resume_notice`, `pending_user_reminder`, `batch_preview`, `admin_alert` | S | An echo bot running in local Docker receives an image; all six templates approved | R-1.1, R-1.10 |
+| S0.7 | Meta app, a **dedicated** number (a Cloud API number can't stay on the normal WhatsApp app) and no payment method (E-D220; templates would need one and stay off; free-tier service messages are not); webhook through a local Cloudflare quick tunnel (D31). Submit the **utility templates** for Meta approval: `invoice_done`, `manual_required`, `resume_notice`, `pending_user_reminder`, `batch_preview`, `admin_alert` | S | An echo bot running in local Docker receives an image; all six templates approved | R-1.1, R-1.10 |
 | S0.8 | Entra app; device-code login with the personal **and** work accounts; if the work tenant blocks device code, try auth-code + PKCE on a loopback redirect | S | Learn whether the work tenant allows consent and which login works; decides `onedrive_work` and `graph_work` (D49). *Answered by D91: personal account only; no work-account login, no PKCE fallback.* | R-7.3, R-7.9 |
 | S0.9 | Memory spike: Chromium headless-shell plus one page, with Postgres running, under a 2 GB Docker memory limit | S | Peak RSS measured | R-9.1 *(phase 5, before S10.1)* |
 | S0.10 | Create the private ops repo (`owner/mk-invoice-bot-ops` placeholder), a **GitHub App** with the Issues permission only, install it on the ops repo only, and create the `gap` labels there (D45) | S | An installation token obtained from the App key opens and closes an issue in the ops repo, and is refused on the main repo | R-11.10 |
@@ -203,6 +203,8 @@ Anything bigger gets split before work starts.
   - Over `max_queued_per_sender`, the message is stored, not enqueued, and BR-S01 is sent.
 
 **S2.8 · 24 h window + utility templates** · M · Reqs R-1.10 · Rules BR-S04 · Deps S1.5, S2.4, S0.7
+
+*Superseded in part by E-D220 (2026-12-07): paid templates are off by default; see R-1.10 and BR-S04.*
 - *As the owner, I want messages outside WhatsApp's 24 h window to still arrive, so that late completions and admin alerts aren't lost.*
 - **AC:**
   - The outbox tracks the last inbound time per recipient and picks free-form or template accordingly.
@@ -354,7 +356,7 @@ Anything bigger gets split before work starts.
   - One alert per new fingerprint, with the issue link, on each admin profile's preferred channel.
   - Re-alerts are rate-limited to `realert_days`.
   - Digest kinds go into one daily message.
-  - The `admin_alert` utility template is used outside the 24 h window (S2.8).
+  - Outside the 24 h window the alert follows R-1.10 (S2.8, E-D220).
   - The alert is still sent if GitHub is down.
 
 *S8.4 and S8.6 moved to E16 (post-MVP, D44).*

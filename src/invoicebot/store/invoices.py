@@ -34,6 +34,7 @@ from invoicebot.store.flow_b import BOUNCED_BATCH_STATE
 
 #: Length of the WhatsApp customer-service window, in hours (R-1.10).
 WINDOW_HOURS = 24
+WINDOW_MARGIN_MINUTES = 5
 
 #: Rule that parks an invoice whose question went unanswered (BR-S08).
 RULE_PARKED = "BR-S08"
@@ -790,29 +791,21 @@ async def touch_window(
 
 
 async def window_open(conn: AsyncConnection[Any], channel: ChannelName, profile_id: str) -> bool:
-    """Return True when the recipient's last inbound is inside 24 hours (R-1.10)."""
+    """Return True when the recipient's last inbound is inside 24 hours (R-1.10).
+
+    It closes a few minutes early: Meta may report a send that just missed the window only by a status
+    webhook, which is not read, so that message would be lost (E-D220).
+    """
     cur = await conn.execute(
         """
-        SELECT last_inbound_at > now() - make_interval(hours => %s)
+        SELECT last_inbound_at > now() - make_interval(hours => %s, mins => -%s)
         FROM channel_windows
         WHERE channel = %s AND recipient = %s
         """,
-        (WINDOW_HOURS, channel, profile_id),
+        (WINDOW_HOURS, WINDOW_MARGIN_MINUTES, channel, profile_id),
     )
     row = await cur.fetchone()
     return row is not None and bool(row[0])
-
-
-async def last_inbound_at(
-    conn: AsyncConnection[Any], channel: ChannelName, profile_id: str
-) -> datetime | None:
-    """Return when the recipient last wrote on ``channel``, or None when never (R-1.10)."""
-    cur = await conn.execute(
-        "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s",
-        (channel, profile_id),
-    )
-    row = await cur.fetchone()
-    return None if row is None else row[0]
 
 
 async def save_reading(conn: AsyncConnection[Any], invoice_id: int, reading: Reading) -> None:

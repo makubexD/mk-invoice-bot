@@ -8,7 +8,7 @@ from typing import Any, Literal
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.channels.base import InboundMessage, OutboundMessage
+from invoicebot.channels.base import InboundMessage, OutboundMessage, SenderRole
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.queue.outbox import OutboxSender
@@ -29,6 +29,8 @@ class Chat:
     channel: Channel
     person: str = OWNER
     fake: FakeChannel = field(default_factory=FakeChannel)
+    #: Overrides the role ``person`` would have.
+    role: SenderRole | None = None
 
     async def send(self, text: str = "", button_id: str | None = None) -> list[OutboundMessage]:
         """Deliver one message and return what it answered, in order."""
@@ -36,7 +38,7 @@ class Chat:
             channel=self.channel,
             external_id=f"msgs-{next(_NEXT_ID)}",
             profile_id=self.person,
-            sender_role="owner" if self.person == OWNER else "sender",
+            sender_role=self.role or ("owner" if self.person == OWNER else "sender"),
             text=text,
             button_id=button_id,
             received_at=datetime.now(UTC),

@@ -51,8 +51,10 @@ class AfterCommit:
 
     async def settle(self) -> None:
         """Wait for every running job task to finish."""
-        while self._running:
-            await asyncio.gather(*self._running)
+        # Only unfinished ones: a finished task may still be listed until its callback runs, and
+        # awaiting it would not yield, so that callback would never run.
+        while running := [task for task in self._running if not task.done()]:
+            await asyncio.gather(*running)
 
     async def _run(self, module: Module, context: TaskContext, jobs: tuple[AfterJob, ...]) -> None:
         """Run each job; log the module and the error type only, since an error can echo row values."""

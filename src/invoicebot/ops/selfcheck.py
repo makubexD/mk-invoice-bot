@@ -54,7 +54,8 @@ async def check(
 
     The pending count and the oldest pending age come from one query on the
     database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
-    ``pending``, so they count toward BR-O01 with no special case. Both alerts
+    ``pending``, so they count toward BR-O01 with no special case; held rows wait
+    for their person and do not (E-D220). Both alerts
     are queued in one transaction per check run. ``disk_usage`` returns the used
     percentage of the volume and is called off the event loop.
     """

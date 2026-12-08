@@ -33,7 +33,7 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.parse import parse_webhook
-from invoicebot.channels.whatsapp.transport import address_book, make_transport
+from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
 from invoicebot.kernel import store
@@ -427,10 +427,10 @@ async def test_taking_an_own_area_leaves_the_cover_alone(world: _World) -> None:
     assert [c.areas for c in await world.covers_of(LUIS.profile_id, AFTER_FLOW)] == [frozenset({"ventas"})]
 
 
-async def test_a_whatsapp_holder_who_never_wrote_fails_the_notice_but_holds_the_cover(
+async def test_a_whatsapp_holder_who_never_wrote_keeps_the_notice_waiting(
     world: _World,
 ) -> None:
-    """R-K25: AD-026 to a WhatsApp-only holder outside the 24-hour window ends failed; the cover stands."""
+    """R-K25, E-D220: AD-026 to a holder who never wrote on WhatsApp waits unsent; the cover stands."""
     requests: list[httpx.Request] = []
 
     def meta(request: httpx.Request) -> httpx.Response:
@@ -450,7 +450,7 @@ async def test_a_whatsapp_holder_who_never_wrote_fails_the_notice_but_holds_the_
             world.pool,
             address_of=address_book(world.pool, {MARTA.profile_id: MARTA.whatsapp}, lambda _: False),
             data_dir=NO_DATA_DIR,
-            channel=CHANNEL,
+            paid=PaidTemplates(CHANNEL, lambda: False),
             on_token_rejected=token_rejected,
         )
         fake = world.fake.transport()
@@ -463,7 +463,14 @@ async def test_a_whatsapp_holder_who_never_wrote_fails_the_notice_but_holds_the_
 
     assert {r.rule_id for r in replies if r.channel == "whatsapp"} <= {"AD-025", "AD-027"}
     assert await world.outbox("AD-026") == [MARTA.profile_id]
-    assert await world.outbox_state("AD-026") == ["dead"]
+    assert await world.outbox_state("AD-026") == ["sent"]  # closed as held (E-D220)
+    async with world.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT 1 FROM k_held_messages "
+            "WHERE profile_id = %s AND rule_id = 'AD-026' AND released_at IS NULL",
+            (MARTA.profile_id,),
+        )
+        assert await cur.fetchone() is not None
     assert requests == []
     assert [c.covered for c in await world.covers_of(MARTA.profile_id, AFTER_FLOW)] == [ANA.profile_id]
 

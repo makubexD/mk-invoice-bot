@@ -7,14 +7,14 @@ with capture's per-message guarantees (R-K7, R-K12, R-K14).
 from __future__ import annotations
 
 import logging
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.config.models import DB_PERSON_ID_PATTERN
+from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
 from invoicebot.kernel import file_question, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
@@ -195,6 +195,7 @@ class FrontDoor:
     texts: LiveTexts
     services: KernelServices
     after: AfterCommit | None = None
+    held_limits: HeldNotices = field(default_factory=HeldNotices)
 
     async def settle(self) -> None:
         """Wait for the after-commit jobs a message started (D5); a no-op without ``after``."""
@@ -203,7 +204,7 @@ class FrontDoor:
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
-        await release(conn, msg)
+        await release(conn, msg, self.held_limits)
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)

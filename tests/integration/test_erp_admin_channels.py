@@ -274,11 +274,11 @@ def bank_enabled() -> bool:
 
 
 async def test_admin_command_shows_the_menu(chats: _Chats) -> None:
-    """R-K18: /admin from the owner replies AD-001 with its four rows and an Admin heading."""
+    """R-K18: /admin from the owner replies AD-001 with its five rows and an Admin heading."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Salir"]
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Ajustes", "Salir"]
     assert reply.text.startswith("Admin")
 
 

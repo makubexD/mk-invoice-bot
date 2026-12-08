@@ -125,7 +125,7 @@ async def test_an_unreadable_book_does_not_stop_the_reminder(db_pool: Pool, tmp_
 
 
 async def test_a_closed_whatsapp_window_changes_no_expense(db_pool: Pool, tmp_path: Path) -> None:
-    """R-G28: with no notice template configured the send fails and the expense stays as it was."""
+    """R-G28, E-D220: a closed window keeps GA-018 for later; the expense stays as it was."""
     expense = await _expense(db_pool)
     [sent] = await _daily(db_pool, tmp_path, "whatsapp")
 

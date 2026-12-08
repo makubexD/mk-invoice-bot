@@ -544,17 +544,21 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
      they open it the bot greets them, tells you, and publishes their Menú.
    - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person
-     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it would need an
-     approved template (E-D010). Tell them to send the bot any message; from then on it answers them.
+     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it holds what it
+     has to say (E-D220). Tell them to send the bot any message; from then on it answers them.
      Or tap **No tengo el número**: with `whatsapp_bot_number: '51999999999'` (the bot's own number) in
      `erp.yaml` you get a `wa.me` link to forward, and they only press send; without it you get a code they type.
      "Vincular WhatsApp" on a person answers the same way (R-K27).
    - **Nobody invited:** when a stranger writes to the bot they get one short answer and you get **Aprobar** /
      **Rechazar**. Aprobar asks their areas. Rechazar is final: you are not asked about that sender again. At most
      10 requests wait at once, 20 arrive per day, and one expires after 7 days (`join_requests` in `erp.yaml`).
-     On WhatsApp, without `notices.whatsapp_template`, approve within 24 hours of their message; after that the
-     welcome cannot be sent, so tell them yourself to write to the bot.
+     On WhatsApp, while paying is off, approve within 24 hours of their message; after that the welcome waits
+     until they write again.
    - Codes open during the deploy of this version stop working: give a new one (E-D222).
+
+**Late WhatsApp notices cost nothing (E-D220).** Keep no payment card on the WhatsApp account. A notice outside the
+24-hour window goes to the person's Telegram, or waits until they write on WhatsApp. If you ever add a card and
+approve the templates, switch them on with `/admin` → **Ajustes** → **WhatsApp** → **Pago de WhatsApp**.
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
@@ -621,10 +625,10 @@ remove them before rolling back to such an image.
 
 To register that template in Meta (P7): category utility, a body with **no variables**, and exactly one quick-reply
 button, for example "Ver avisos". The bot sends the button's payload itself, so a template without the button is
-refused. `language` must be the code Meta approved. With the key set, an ERP message to someone who has not written
-for 24 hours is kept, the template is sent once, and everything kept goes out when they write or press the button.
-Without the key nothing is kept. A refused template shows as a failed outbox send; the kept message stays in
-`k_held_messages` and still goes out when the person next writes.
+refused. `language` must be the code Meta approved. The template is paid, so it is sent only while "Pago de
+WhatsApp" is on (E-D220): then an ERP message to someone who has not written for 24 hours is held, the template is
+sent once, and everything held goes out when they write or press the button. While it is off, or without the key,
+nothing is announced: the message goes to their Telegram, or waits until they write.
 
 Migration `0033` adds columns to the Gastos tables. An older image reads those rows whole and fails on the new
 columns, so before rolling back to one, take `expenses` out of `enabled`. Capture and the other modules are not
