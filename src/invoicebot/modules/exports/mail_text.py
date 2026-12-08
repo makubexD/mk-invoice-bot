@@ -1,0 +1,174 @@
+"""Reads what the forwarder's mail says: the loading day, the unit and an inspection (R-E34). Pure.
+
+Everything is untrusted and only ever offered. Only the new part of a reply is read: an older message
+quoted below it says what is no longer true.
+"""
+
+from __future__ import annotations
+
+import re
+import unicodedata
+from dataclasses import dataclass
+from datetime import time
+
+from invoicebot.modules.exports import unit
+
+_LINES_MAX = 200
+_LINE_MAX = 300
+#: Where an older message starts: a reply's lead line, a separator or Outlook's own.
+_OLDER = re.compile(
+    r"(?:escribio|wrote)\s*:$|^-{2,}\s*(?:original message|mensaje original|forwarded message|"
+    r"mensaje reenviado)|^_{10,}$"
+)
+#: Outlook's quoted header: a sender line with a date line close under it.
+_FROM = re.compile(r"^\*?(?:de|from)\s*:")
+_SENT = re.compile(r"^\*?(?:enviado(?: el)?|sent|fecha|date)\s*:")
+_HEADER_LINES = 3
+
+_LOADING = re.compile(
+    r"\b(?:carga|cargan|cargamos|cargar|cargara|cargaremos|cargue|carguio|llenado|llenar)\b"
+)
+#: A cargo cut-off or a sailing line names its own date, not the loading day.
+_NOT_LOADING = re.compile(r"\b(?:cierre|corte|cut ?-?off|zarpe|etd|eta)\b")
+_MONTHS = {
+    "ene": 1,
+    "feb": 2,
+    "mar": 3,
+    "abr": 4,
+    "may": 5,
+    "jun": 6,
+    "jul": 7,
+    "ago": 8,
+    "set": 9,
+    "sep": 9,
+    "oct": 10,
+    "nov": 11,
+    "dic": 12,
+}
+_DATE = re.compile(
+    r"(?<![\d/.:-])(?P<day>\d{1,2})(?:"
+    r"/(?P<month>\d{1,2})(?:/(?:\d{4}|\d{2}))?(?![\d/])"
+    r"|\s*(?:de\s+|-\s*)?(?P<name>enero|ene|febrero|feb|marzo|mar|abril|abr|mayo|may|junio|jun|julio|jul|"
+    r"agosto|ago|setiembre|septiembre|sept|set|sep|octubre|oct|noviembre|nov|diciembre|dic)\b)"
+)
+_HOUR = re.compile(
+    r"(?<![\d/:.])(?:"
+    r"(?P<h12>\d{1,2})(?::(?P<m12>\d{2}))?\s*(?P<half>[ap])\.?\s?m\b"
+    r"|(?P<h24>\d{1,2})(?::(?P<m24>\d{2}))?\s*(?:hrs?|h)\b"
+    r"|(?P<hh>\d{1,2}):(?P<mm>\d{2})(?!\d)"
+    r"|(?P<hours>\d{2})\s*horas\b)"
+)
+_INSPECTION = re.compile(r"\b(?:inspeccion\w*|aforo fisico|canal rojo)\b")
+_NO_INSPECTION = re.compile(r"\b(?:sin|no)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
+
+#: A document's own words, in the order they are tried: a BL names its booking, a DAM its BL.
+_DOCUMENTS = (
+    ("dam", re.compile(r"declaracion aduanera de mercancias")),
+    ("ticket", re.compile(r"ticket de (?:pesaje|balanza)|\bpeso neto\b")),
+    ("bl", re.compile(r"\bbill of lading\b")),
+    ("booking", re.compile(r"booking confirmation|booking note|confirmacion de (?:booking|reserva)")),
+)
+_DRAFT = re.compile(r"\b(?:draft|borrador)\b")
+
+#: The facts that say a truck was assigned; a signature's RUC and address say nothing of one.
+_TRUCK = frozenset(
+    {
+        "container",
+        "tare_kg",
+        "driver_name",
+        "driver_dni",
+        "driver_licence",
+        "plate_tractor",
+        "plate_trailer",
+        "seal_customs",
+        "seal_line",
+    }
+)
+_TRUCK_MIN = 2
+
+
+@dataclass(frozen=True, slots=True)
+class Loading:
+    """A loading day as written, with no year, and its hour when one is given."""
+
+    day: int
+    month: int
+    hour: time | None
+
+
+def _plain(line: str) -> str:
+    """``line`` as the words are looked for: no accents or capitals."""
+    return unicodedata.normalize("NFKD", line).encode("ascii", "ignore").decode().casefold().strip()
+
+
+def latest(body: str) -> str:
+    """The lines of ``body`` written now: none quoted, nothing from where an older message starts."""
+    lines = body.splitlines()[:_LINES_MAX]
+    plain = [_plain(line[:_LINE_MAX]) for line in lines]
+    kept: list[str] = []
+    for index, words in enumerate(plain):
+        below = plain[index + 1 : index + 1 + _HEADER_LINES]
+        if _OLDER.search(words) or (_FROM.match(words) and any(_SENT.match(w) for w in below)):
+            break
+        if not words.startswith(">"):
+            kept.append(lines[index][:_LINE_MAX])
+    return "\n".join(kept)
+
+
+def _hour(words: str) -> time | None:
+    for found in _HOUR.finditer(words):
+        hour = int(found["h12"] or found["h24"] or found["hh"] or found["hours"])
+        minute = int(found["m12"] or found["m24"] or found["mm"] or 0)
+        if found["half"]:
+            if not 1 <= hour <= 12:
+                continue
+            hour = hour % 12 + (12 if found["half"] == "p" else 0)
+        if hour < 24 and minute < 60:
+            return time(hour, minute)
+    return None
+
+
+def loading(text: str) -> Loading | None:
+    """The day of the first line that speaks of loading and names one, or None.
+
+    A line with several dates means the last: "cambia del 12/12 al 15/12".
+    """
+    for line in text.splitlines():
+        words = _plain(line)
+        if not _LOADING.search(words) or _NOT_LOADING.search(words):
+            continue
+        days = []
+        for found in _DATE.finditer(words):
+            month = int(found["month"]) if found["month"] else _MONTHS[found["name"][:3]]
+            if 1 <= int(found["day"]) <= 31 and 1 <= month <= 12:
+                days.append((int(found["day"]), month))
+        if days:
+            return Loading(*days[-1], _hour(words))
+    return None
+
+
+def unit_facts(text: str) -> dict[str, unit.Value]:
+    """The unit facts that pass their checks, or none when the text assigns no truck."""
+    labelled = "\n".join(line for line in text.splitlines() if ":" in line)
+    read = unit.parse(labelled)
+    found: dict[str, unit.Value] = {name: value for name, value in read.items() if value is not None}
+    if len(found.keys() & _TRUCK) < _TRUCK_MIN:
+        return {}
+    return found
+
+
+def inspection(text: str) -> bool:
+    """Whether a line announces an inspection, not that there is none."""
+    return any(
+        _INSPECTION.search(words) and not _NO_INSPECTION.search(words)
+        for words in map(_plain, text.splitlines())
+    )
+
+
+def document_kind(text: str) -> str | None:
+    """Which of booking, ticket, BL draft, BL or DAM the file's words say it is, or None."""
+    words = " ".join(map(_plain, text.splitlines()))
+    kind = next((name for name, pattern in _DOCUMENTS if pattern.search(words)), None)
+    if kind == "bl":
+        return "bl_draft" if _DRAFT.search(words) else "bl_final"
+    return kind

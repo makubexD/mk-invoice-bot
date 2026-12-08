@@ -7,14 +7,14 @@ from typing import Any
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.exports import bl, checks, documents, records, rights, unit
+from invoicebot.modules.exports import bl, checks, documents, letters, records, rights, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_invoice import agreed_proforma
 from invoicebot.modules.exports.screens_place import workable
-from invoicebot.modules.exports.screens_send import invoice_number
+from invoicebot.modules.exports.screens_send import send_button
 
 _CODES = ("container", "seal_customs", "seal_line", "seal_extra")
 _LABELS = {
@@ -194,9 +194,10 @@ async def _answer(ctx: ModuleContext, operation: records.Operation, noted: docum
     buttons = [button("open", ctx.texts["EM-117"], operation.id)]
     text = ctx.texts["EM-204"]
     if done and noted.unsent:
-        doc = invoice_number(await records.files_of(ctx.conn, operation.id))
+        doc = letters.invoice_number(await records.files_of(ctx.conn, operation.id))
         text = ctx.texts["EM-205"].format(doc=doc)
         buttons.insert(0, button("sent", ctx.texts["EM-137"], operation.id))
+    buttons[:0] = await send_button(ctx, operation, "bl_ok")
     await ctx.reply("EM-058", record=operation.number, buttons=tuple(buttons), text=text)
 
 
@@ -252,11 +253,9 @@ async def _fix(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
     if (found := await _current(ctx, seams, arg)) is None:
         return
     operation, noted = found
-    rows = (noted.bl_checks or {})["rows"]
-    changes = "; ".join(f"{row['label']}: {row['expected']}" for row in rows if row["mark"] == "✗")
-    # With nothing marked different, the person writes what to correct where the dots are.
-    text = ctx.texts["EM-206"].format(changes=changes or "…")
+    text = letters.bl_changes(ctx.texts, noted)
     buttons = (
+        *await send_button(ctx, operation, "bl_fix"),
         button("blasked", ctx.texts["EM-143"], arg),
         button("open", ctx.texts["EM-117"], operation.id),
     )

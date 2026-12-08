@@ -235,7 +235,7 @@ sequenceDiagram
     E->>E: the book row and folder drop FACTURA PENDIENTE
 ```
 
-## ERP exports (mvp3 R-E1 to R-E30, R-E37 to R-E39)
+## ERP exports (mvp3 R-E1 to R-E35, R-E37 to R-E39)
 
 One operation per container, from the accepted quotation to the DAM that closes it.
 
@@ -248,14 +248,28 @@ flowchart LR
     guide --> ticket[weighbridge ticket]
     ticket --> list[packing list]
     list --> invoice[export invoice checked]
-    invoice -- "Ya los envié (closes versions)" --> sent[documents sent]
+    invoice -- "Enviar or Ya los envié (closes versions)" --> sent[documents sent]
     sent --> bl[BL approved]
     bl --> sail[sailing]
     sail --> dam[DAM filed: closed]
 ```
 
 While it is held, a newer proforma version is a Ventas draft; "Usar" makes it the agreed one, "Descartar" drops it.
-Documents are sent to the forwarder by hand; no version is closed while one is being mailed.
+No version is closed while one is being mailed.
+
+The forwarder's mail (E6c) comes through the kernel's mail watch and goes out through its send. A thread is the
+booking's once linked; a reply goes to everyone in it, only to the addresses the screen showed. The load notice
+starts a thread of its own, which is never read as the booking's.
+
+```mermaid
+flowchart LR
+    watch[mail watch] --> in[mail_in: link by thread or booking number]
+    in -- "offers, changes nothing until tapped" --> person[person]
+    person -- "Enviar" --> letters[letters: text and files]
+    letters --> send[kernel mail send]
+    send -- "sent, failed, bounced" --> out[mail_out: notes it]
+```
+
 Exports reaches sales only through `sales.api` and the catalog through `catalog.api`.
 
 ## Deploy topology (local MVP host)

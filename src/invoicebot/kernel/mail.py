@@ -102,6 +102,12 @@ class ReadMail:
     failed_to: tuple[str, ...] = ()
     #: The plain text, cut; lines end in "\n". A mail with no plain-text part has none.
     body: str = ""
+    #: The HTML part as text, cut, a table row on one line; a mail with no HTML part has none.
+    html_text: str = ""
+    #: The addresses of To and Cc, lower-cased, each once.
+    recipients: tuple[str, ...] = ()
+    #: Whether the mailbox's own authentication result vouches for ``sender``'s domain (R-E31).
+    verified: bool = False
     #: The start of the text, as one line.
     snippet: str = ""
 

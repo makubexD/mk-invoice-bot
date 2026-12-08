@@ -49,6 +49,7 @@ _LABELS = {
     "SH-5": "Cuenta habitual",
     "SH-6": "Día de cierre",
     "SH-7": "Día de revisión",
+    "SH-8": "Nota",
 }
 CATALOG = Catalog("SH-", _LABELS, title="Tienda", kinds=dict.fromkeys(_LABELS, LABEL))
 
@@ -60,6 +61,7 @@ class TradeSettings(BaseModel):
     prefix: str = "COT"
     summary_at: time = time(8, 0)
     cash_code: str = "Efectivo"
+    note: str = ""
     account: str | None = None
     close_day: int = Field(3, ge=1, le=28)
     check_day: int = Field(3, ge=1, le=28)
@@ -82,6 +84,7 @@ def _items() -> tuple[Setting, ...]:
         Setting("shop.account", SALES, "SH-5", ChoiceKind(_accounts)),
         Setting("shop.close_day", SCHEDULES, "SH-6", DayKind()),
         Setting("shop.check_day", SCHEDULES, "SH-7", DayKind(monthly=True)),
+        Setting("shop.note", SALES, "SH-8", TextKind(60)),
     )
 
 
@@ -159,6 +162,7 @@ async def test_a_percent_is_saved_with_its_decimals(owner: Owner, typed: str, st
         ("shop.margin_pct", "101", "AD-080"),
         ("shop.prefix", "una\nlinea mas", "AD-081"),
         ("shop.prefix", "x" * 41, "AD-081"),
+        ("shop.note", "x" * 61, "AD-081"),
         ("shop.summary_at", "24:00", "AD-082"),
         ("shop.summary_at", "8", "AD-082"),
         ("shop.summary_at", "08:60", "AD-082"),
@@ -176,6 +180,16 @@ async def test_a_refused_value_saves_nothing_and_keeps_the_step(
     assert await owner.rows() == {}
     [preview] = await owner.say("9:30" if key == "shop.summary_at" else "5")
     assert preview.rule_id == "AD-076"
+
+
+async def test_a_setting_with_its_own_limit_takes_a_longer_text(owner: Owner) -> None:
+    """R-A17, R-E31: a list of addresses is longer than the usual short line, and the ask says so."""
+    ask = await owner.change("shop.note")
+    assert "60" in ask.text
+
+    await _save(owner, "shop.note", "x" * 60)
+
+    assert "x" * 60 in str(await owner.rows())
 
 
 async def test_a_text_is_saved_trimmed_even_when_it_is_a_command_word(owner: Owner) -> None:

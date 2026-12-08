@@ -15,7 +15,11 @@ from invoicebot.sunat.port import SunatPort
 
 def _inputs(config_dir: Path, erp: str, *, google: bool = True) -> SeamInputs:
     (config_dir / "erp.yaml").write_text(erp, encoding="utf-8")
-    settings = SimpleNamespace(timeout_s=5.0, max_message_bytes=1000) if google else None
+    settings = (
+        SimpleNamespace(timeout_s=5.0, max_message_bytes=1000, accounts={"company": "Ventas@Empresa.example"})
+        if google
+        else None
+    )
     cfg = cast(Config, SimpleNamespace(google=settings))
     return SeamInputs(cfg, config_dir, httpx.AsyncClient(), lambda _: None, ())  # type: ignore[arg-type, return-value]  # no call is made
 
@@ -28,7 +32,10 @@ def test_a_mail_section_gives_the_mailbox_and_its_account(tmp_path: Path) -> Non
     """R-Q9: the account is the one whose tokens the app holds."""
     inputs = _inputs(tmp_path, "mail:\n  account: company\n")
 
-    assert isinstance(with_company_mail(_deps(), inputs).company_mail, GmailCompanyMail)
+    deps = with_company_mail(_deps(), inputs)
+
+    assert isinstance(deps.company_mail, GmailCompanyMail)
+    assert deps.company_address == "ventas@empresa.example"  # R-E32: left out of a reply to all
     assert company_mail_account(tmp_path) == "company"
 
 
