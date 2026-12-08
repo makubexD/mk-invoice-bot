@@ -71,3 +71,17 @@ Files: `modules/purchases/screens.py`, `handler.py`, `audit.py`, `modules/sales/
 Change: purchases takes the table and `today`; `By` (who changes, and when) moves to `kernel/store.py` and both
 modules' `audit.py` re-export it.
 Test: `uv run pytest -q tests/integration/test_purchases_new.py tests/integration/test_purchases_card.py tests/integration/test_sales_records.py`
+
+## Done (2026-12-08)
+
+All seven steps built. Full suite: 10325 passed, 93% coverage. A trial merge with E6a (#183) is clean and its exports
+and sales tests pass.
+
+Left for a next pass:
+
+- E6a's `exports/screens.py` can take `ScreenTable`; its audit can take `kernel.store.By`.
+- The sales `screens_pay.today` copy stayed: E6a edits that file.
+- `cli.py` still reads three response bodies inline, not with `json_or_none`.
+- `SCREENS` and `STEPS` are plain dicts, so a direct write would skip the duplicate check.
+- `_Started` in `app.py` repeats most of `_ViewSteps`' fields.
+- `test_xml_parser.py` proves only that entities are not expanded.
