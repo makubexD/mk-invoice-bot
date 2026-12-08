@@ -62,9 +62,11 @@ from invoicebot.erp_seams import (
     LateSeams,
     SeamInputs,
     bank_drive_account,
+    company_mail_account,
     expenses_settings,
     receipts_settings,
     with_bank,
+    with_company_mail,
     with_expenses,
     with_receipts,
     with_sales,
@@ -570,7 +572,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
-    return with_sales(with_receipts(with_bank(with_expenses(bare, seams), seams, unlocker), seams), seams)
+    banked = with_bank(with_expenses(bare, seams), seams, unlocker)
+    return with_company_mail(with_sales(with_receipts(banked, seams), seams), seams)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
@@ -1140,8 +1143,12 @@ def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
     bank = bank_drive_account(settings.config_path.parent)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
     receipt = receipts_settings(settings.config_path.parent)
-    extra = (bank, None if receipt is None else receipt.account)
-    return (*accounts, *(account for account in extra if account is not None and account not in accounts))
+    extra = (
+        bank,
+        None if receipt is None else receipt.account,
+        company_mail_account(settings.config_path.parent),
+    )
+    return tuple(dict.fromkeys((*accounts, *(account for account in extra if account is not None))))
 
 
 def _google_deliver_handler(

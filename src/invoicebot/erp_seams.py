@@ -17,6 +17,7 @@ import yaml
 
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.config.models import Config
+from invoicebot.erp_google.company_mail import GmailCompanyMail
 from invoicebot.erp_google.drive import GoogleFolders
 from invoicebot.erp_google.mail import GmailSearch
 from invoicebot.erp_google.sheets import GoogleSheetRows
@@ -174,6 +175,30 @@ def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
         folders=deps.folders or GoogleFolders(inputs.http, inputs.tokens(account), account=account),
         sheets=deps.sheets or GoogleSheetRows(inputs.http, inputs.tokens(account), account=account),
     )
+
+
+def company_mail_account(config_dir: Path) -> str | None:
+    """Return ``mail.account`` of the file in ``config_dir``, None when there is none to read (R-Q9)."""
+    try:
+        mail = load_erp_config(config_dir).mail
+    except (ValueError, yaml.YAMLError, OSError):
+        return None
+    return None if mail is None else mail.account
+
+
+def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
+    """Return ``deps`` with the company mailbox when ``erp.yaml`` has a ``mail`` section (R-Q9)."""
+    account, google = company_mail_account(inputs.config_dir), inputs.cfg.google
+    if account is None or google is None:
+        return deps
+    mailbox = GmailCompanyMail(
+        inputs.http,
+        inputs.tokens(account),
+        account,
+        timeout_s=google.timeout_s,
+        max_message_bytes=google.max_message_bytes,
+    )
+    return replace(deps, company_mail=mailbox)
 
 
 def bank_drive_account(config_dir: Path) -> str | None:

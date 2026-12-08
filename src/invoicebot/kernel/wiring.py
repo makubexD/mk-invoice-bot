@@ -6,6 +6,7 @@ import logging
 from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
+from functools import partial
 from pathlib import Path
 from typing import Any
 
@@ -20,11 +21,19 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.context import KernelServices, ReceiptIntake, address_taken_for, recipient_channel_for
-from invoicebot.kernel.daily import DailySettings, module_daily_tasks, module_periodic_loops
+from invoicebot.kernel.daily import (
+    DailySettings,
+    module_daily_tasks,
+    module_periodic_loops,
+    repeat,
+    task_context,
+)
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import HeldNotice
-from invoicebot.kernel.mail import MailSearch
+from invoicebot.kernel.mail import CompanyMail, MailSearch
+from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
@@ -66,6 +75,8 @@ class ModuleDeps:
     #: The expenses module's seams, for a module that pays through it (R-Q65).
     expenses_seams: SeamSlot = field(default_factory=SeamSlot)
     mail: MailSearch | None = None
+    #: The company mailbox, when ``erp.yaml`` has a ``mail`` section (R-Q9).
+    company_mail: CompanyMail | None = None
     pdf_unlocker: PdfUnlocker | None = None
     #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
     receipt_folders: Folders | None = None
@@ -153,6 +164,18 @@ async def erp_wiring(
     periodic = module_periodic_loops(registry, pool, services, texts, settings)
     if any(module.summary is not None for module in registry.modules):
         periodic = (*periodic, Summary(registry, pool, texts, services, settings).run)
+    if erp.mail is not None and deps is not None and deps.company_mail is not None:
+        handlers = {m.name: m.mail for m in registry.modules if m.mail is not None}
+        tasks = {
+            m.name: task_context(m, pool, services, texts, settings)
+            for m in registry.modules
+            if m.name in handlers
+        }
+        if handlers:
+            sender = MailSender(deps.company_mail, handlers)
+            watch = MailWatch(deps.company_mail, sender, erp.mail.account, tasks, handlers)
+            every = timedelta(minutes=erp.mail.poll_minutes)
+            periodic = (*periodic, partial(repeat, "mail_watch", every, watch.tick))
     template = erp.notices.whatsapp_template
     notice = None if template is None else HeldNotice(pool, texts, template)
     return ErpWiring(front_door, services, daily_tasks, periodic, notice)
