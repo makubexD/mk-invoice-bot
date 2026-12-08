@@ -31,6 +31,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 ADMIN_ENTRY = ("admin", "Personas y permisos")
 VENTAS_ENTRY = ("ventas", "Ventas")
+RECEIPT_NAMES = ["estado", "pendientes", "cancelar", "reprocesar"]
 
 
 async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -42,7 +43,8 @@ def _registry() -> Registry:
         "ventas", "ventas", "Ventas", (MenuEntry("ventas", "Ventas"),), "ve_", _ignore, Catalog("VE-", {})
     )
     admin = build_admin(ErpConfig(), Roles("o", frozenset()), None)
-    return Registry.build([ventas, admin], frozenset())
+    receipts = Module("receipts", "recibos", "Recibos", (), "rc_", _ignore, Catalog("RC-", {}))
+    return Registry.build([ventas, receipts, admin], frozenset())
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -143,6 +145,26 @@ async def test_refresher_database_person_gets_module_entries_only(
     await _refresher(db_pool, {}, senders, published)([person.profile_id])
 
     assert published == [(55, [VENTAS_ENTRY])]
+
+
+async def test_refresher_receipt_user_gets_receipt_commands_after_module_entries(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-U8 module commands first, then capture's receipt commands."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, {"o": "Olga"}, NOW)
+        person = await add_db_person(conn, "Pia", telegram_user_id=55, now=NOW)
+        await grant(conn, person.profile_id, "ventas", "o", NOW)
+        await grant(conn, person.profile_id, "recibos", "o", NOW)
+    senders = DbSenders()
+    senders.add(person)
+    published: Published = []
+    await _refresher(db_pool, {}, senders, published)([person.profile_id])
+
+    [(chat_id, entries)] = published
+    assert chat_id == 55
+    assert entries[0] == VENTAS_ENTRY
+    assert sorted(name for name, _ in entries[1:]) == sorted(RECEIPT_NAMES)
 
 
 async def test_refresher_database_person_without_commands_gets_only_ayuda(

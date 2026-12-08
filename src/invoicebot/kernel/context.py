@@ -23,12 +23,13 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.config import JoinLimits
 from invoicebot.kernel.live_settings import LiveSettings
-from invoicebot.kernel.menu import EVERYONE, MenuSlot, module_entries
+from invoicebot.kernel.menu import EVERYONE, MenuSlot, module_entries, receipts_on
 from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     K_FILE,
     PRESS_CAPTURE,
+    RECEIPTS_AREA,
     Focus,
     Module,
     Registry,
@@ -38,7 +39,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
+from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP, RECEIPTS_OFF
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -79,6 +80,11 @@ def _cut(title: str, limit: int) -> str:
     return title if len(title) <= limit else f"{title[: limit - 1]}…"
 
 
+#: Hand a receipt user's message to capture in the caller's transaction; False when capture does
+#: not take it from them, so the kernel answers instead (R-U3).
+type ReceiptIntake = Callable[[AsyncConnection[Any], InboundMessage], Awaitable[bool]]
+
+
 @dataclass(frozen=True)
 class KernelServices:
     """What the kernel shares across messages: database people, addresses, time zone and the Menú hook."""
@@ -97,6 +103,8 @@ class KernelServices:
     #: The enabled modules and their texts, for a message built outside a module (R-K30, R-K33).
     registry: Registry = field(kw_only=True, default_factory=lambda: Registry.build([], frozenset()))
     join_limits: JoinLimits = field(kw_only=True, default_factory=JoinLimits)
+    #: Capture for a receipt user (R-U3); None while the receipts module is off (R-U2).
+    receipts: ReceiptIntake | None = field(kw_only=True, default=None)
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -277,13 +285,21 @@ class KernelContext:
 async def queue_welcome(
     conn: AsyncConnection[Any], to: Addressee, name: str, areas: frozenset[str], registry: Registry
 ) -> None:
-    """Greet a new person: ``K-007`` with their commands, or ``K-008`` when their areas have none."""
+    """Greet a new person: ``K-007`` with their commands, else ``K-018`` for a receipt user (R-U8).
+
+    ``K-019`` replaces ``K-018`` while receipts are off (R-U2).
+
+    ``K-008`` is for areas that have neither.
+    """
     entries = module_entries(registry, areas_for("sender", areas))
     if entries:
         rule_id = "K-007"
         text = registry.texts[rule_id].format(
             name=name, commands=", ".join("/" + command for command, _ in entries)
         )
+    elif RECEIPTS_AREA in areas:
+        rule_id = RECEIPTS_HELP if receipts_on(registry) else RECEIPTS_OFF
+        text = registry.texts[rule_id]
     else:
         rule_id = "K-008"
         text = registry.texts[rule_id].format(name=name, areas=area_list(areas, registry.texts))

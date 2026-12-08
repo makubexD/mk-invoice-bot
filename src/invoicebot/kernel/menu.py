@@ -12,9 +12,10 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import SenderRole
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Registry
+from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
 from invoicebot.kernel.store import db_now, granted_areas
 from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
+from invoicebot.pipeline.commands import menu_entries
 
 logger = logging.getLogger(__name__)
 
@@ -50,6 +51,24 @@ def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str,
         if m.area in areas
         for c in m.commands
     ]
+
+
+#: The capture commands a receipt user may run: their own receipts only (R-U3, R-U6).
+RECEIPT_COMMANDS = ("estado", "pendientes", "cancelar", "reprocesar")
+
+
+def receipts_on(registry: Registry) -> bool:
+    """Return whether the receipts module is enabled (R-U2)."""
+    return any(m.area == RECEIPTS_AREA for m in registry.modules)
+
+
+def with_receipt_entries(
+    registry: Registry, areas: frozenset[str], entries: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Return ``entries``, then capture's receipt commands for a holder of ``recibos`` (R-U8)."""
+    if RECEIPTS_AREA in areas and receipts_on(registry):
+        return [*entries, *(e for e in menu_entries(False) if e[0] in RECEIPT_COMMANDS)]
+    return entries
 
 
 def db_person_menu(entries: list[tuple[str, str]], texts: Mapping[str, str]) -> list[tuple[str, str]]:
@@ -129,9 +148,14 @@ class TelegramMenuRefresher:
     async def _entries(
         self, conn: AsyncConnection[Any], profile_id: str, now: datetime
     ) -> list[tuple[str, str]]:
-        """Return capture's entries plus the module entries; a database person has only the latter."""
+        """Return capture's entries plus the module entries.
+
+        A database person has the module entries, then capture's receipt commands when they hold
+        ``recibos`` and the receipts module is on (R-U8).
+        """
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
         entries = module_entries(self._registry, areas)
         if self._db_senders.is_db(profile_id):
+            entries = with_receipt_entries(self._registry, areas, entries)
             return db_person_menu(entries, self._registry.texts)
         return [*self._ports.base_entries(profile_id), *entries]

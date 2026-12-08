@@ -104,7 +104,7 @@ from invoicebot.config.models import (
     enabled_chat_channels,
     whatsapp_channel,
 )
-from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses
+from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses, with_receipts
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import google_seams
 from invoicebot.expenses_load import run_load as run_book_load
@@ -113,14 +113,15 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals,
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.files import MediaSlot
-from invoicebot.kernel.menu import db_person_menu, menu_extras
+from invoicebot.kernel.menu import db_person_menu, menu_extras, with_receipt_entries
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.store import db_now, db_people
+from invoicebot.kernel.store import db_now, db_people, granted_areas
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
+from invoicebot.modules.receipts.settings import ReceiptSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -862,6 +863,7 @@ async def _menu_registry(
         # No password is loaded: the Menús never open a PDF.
         unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
         deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
+        deps = with_receipts(deps, seams)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 
@@ -896,7 +898,9 @@ async def _module_menu_extras(
             by_role.update({person.profile_id: "sender" for person in people})
             extras = await menu_extras(conn, registry, by_role, now)
             for person in people:
-                extras[person.profile_id] = db_person_menu(extras.get(person.profile_id, []), registry.texts)
+                areas = await granted_areas(conn, person.profile_id, now)
+                entries = with_receipt_entries(registry, areas, extras.get(person.profile_id, []))
+                extras[person.profile_id] = db_person_menu(entries, registry.texts)
             telegram_ids = {
                 p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
             }
@@ -1100,6 +1104,9 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
         expenses = ExpenseSettings.from_erp(erp)
         needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
         needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
+    if "receipts" in erp.enabled:
+        scopes = needs.setdefault(ReceiptSettings.from_erp(erp).account, [])
+        scopes.extend(scope for scope in (DRIVE_SCOPE, SHEETS_SCOPE) if scope not in scopes)
     bank = drive_account(erp)
     if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
         needs[bank].append(DRIVE_SCOPE)

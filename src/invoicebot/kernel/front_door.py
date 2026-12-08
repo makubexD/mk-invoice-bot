@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.models import DB_PERSON_ID_PATTERN, HeldNotices
-from invoicebot.kernel import file_question, store
+from invoicebot.kernel import file_question, store, texts_es
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
@@ -30,6 +30,7 @@ from invoicebot.kernel.registry import (
     PRESS_ATTACH,
     PRESS_CAPTURE,
     PRESS_PREFIX,
+    RECEIPTS_AREA,
     FileSteps,
     Focus,
     Module,
@@ -290,8 +291,18 @@ class FrontDoor:
         if not is_db_person:
             return False
         async with conn.transaction():
-            await self._answer_db_person(conn, msg)
+            if not await self._take_receipt(conn, msg):
+                await self._answer_db_person(conn, msg)
         return True
+
+    async def _take_receipt(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
+        """Give capture the message of a database person who holds ``recibos`` (R-U3, R-U7)."""
+        take = self.services.receipts
+        if take is None:
+            return False
+        if RECEIPTS_AREA not in await store.granted_areas(conn, msg.profile_id, msg.received_at):
+            return False
+        return await take(conn, msg)
 
     async def _answer_db_person(self, conn: AsyncConnection[Any], msg: InboundMessage) -> None:
         """Reply to a database person's message no module claimed (R-K21)."""
@@ -304,8 +315,15 @@ class FrontDoor:
         await queue_message(conn, Addressee(msg.channel, msg.profile_id), fit(text), rule_id=text_id)
 
     def _db_person_text(self, granted: frozenset[str]) -> tuple[str, str]:
-        """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21)."""
+        """K-005 with the commands, K-009 when the business areas have none yet, else K-006 (R-K21).
+
+        A receipt user gets K-019 while receipts are off, and K-018 when they have no command.
+        """
+        if RECEIPTS_AREA in granted and self.services.receipts is None:
+            return texts_es.RECEIPTS_OFF, self.texts[texts_es.RECEIPTS_OFF]
         entries = module_entries(self.registry, areas_for("sender", granted))
+        if not entries and RECEIPTS_AREA in granted:
+            return texts_es.RECEIPTS_HELP, self.texts[texts_es.RECEIPTS_HELP]
         if entries:
             commands = ", ".join("/" + name for name, _ in entries)
             return _DB_PERSON_COMMANDS, self.texts[_DB_PERSON_COMMANDS].format(commands=commands)

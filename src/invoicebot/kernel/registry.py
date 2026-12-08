@@ -24,9 +24,13 @@ from invoicebot.ops.daily import DailyTime as DailyTime  # modules name it from 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
-AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos")
-#: The areas of the business, without ``admin``: what a cover passes on (R-K23) and K-009 names.
+AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos", "recibos")
+#: The areas of the business, without ``admin``: what K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
+#: A person who holds this sends receipts to capture (R-U1).
+RECEIPTS_AREA = "recibos"
+#: What a cover passes on (R-K23). Never receipts: they are filed under the sender's name (R-U1).
+COVER_AREAS = tuple(area for area in BUSINESS_AREAS if area != RECEIPTS_AREA)
 #: The areas whose modules send notices and have lines in the daily summary (R-Q5), in its order.
 NOTICE_AREAS = ("ventas", "compras", "gastos")
 #: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
@@ -38,6 +42,7 @@ AREA_TITLES = {
     "embarques": "Embarques",
     "catalogo": "Catálogo",
     "gastos": "Gastos",
+    "recibos": "Recibos",
 }
 
 
