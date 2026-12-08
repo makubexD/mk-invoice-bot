@@ -28,6 +28,16 @@ from invoicebot.sinks.google_sheets import RAW, SHEETS_URL, a1_range, sheet_id_o
 #: Numbers as numbers; a real date cell still comes back as the text the sheet shows.
 _READ_PARAMS = {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"}
 
+#: The Sheets API exports no single tab; this web address does, and answers with a redirect.
+_EXPORT_URL = "https://docs.google.com/spreadsheets/d/{}/export"
+#: The only host that gets the account's token.
+_EXPORT_HOST = "docs.google.com"
+#: Where that address may send the download: a signed URL that needs no token.
+_DOWNLOAD_HOST_SUFFIX = ".googleusercontent.com"
+_MAX_REDIRECTS = 3
+#: A proforma is a page or two; anything near this is not one.
+MAX_PDF_BYTES = 10 * 1024 * 1024
+
 
 def _whole_tab(tab: str) -> str:
     """The A1 range that means every cell of ``tab``."""
@@ -75,6 +85,40 @@ def _row_count(found: Mapping[str, object], sheet_id: int) -> int:
         return int(grids[sheet_id]["rowCount"])
     except (KeyError, TypeError, ValueError) as err:
         raise GoogleError() from err
+
+
+def _covering(rows: Sequence[Sequence[Cell]], old: Sequence[Sequence[Cell]]) -> list[list[Cell]]:
+    """Pad ``rows`` with empty cells until writing them blanks everything ``old`` held."""
+    width = max((len(row) for row in (*old, *rows)), default=0)
+    padded = [[*row, *[None] * (width - len(row))] for row in rows]
+    return padded + [[None] * width for _ in range(len(old) - len(rows))]
+
+
+def _redirect_target(url: httpx.URL, response: httpx.Response) -> httpx.URL:
+    """Return where an export redirect leads, refusing any address that is not one of Google's two."""
+    try:
+        target = url.join(response.headers["location"])
+    except (KeyError, httpx.InvalidURL) as err:
+        raise GoogleError(response.status_code) from err
+    google = target.host == _EXPORT_HOST or target.host.endswith(_DOWNLOAD_HOST_SUFFIX)
+    if target.scheme != "https" or not google:
+        raise GoogleError(response.status_code)
+    return target
+
+
+async def _pdf_body(response: httpx.Response) -> bytes:
+    """Read a PDF while streaming, giving up as soon as it passes ``MAX_PDF_BYTES``."""
+    declared = response.headers.get("content-length", "")
+    if declared.isdigit() and int(declared) > MAX_PDF_BYTES:
+        raise GoogleError()
+    body = bytearray()
+    async for chunk in response.aiter_bytes():
+        body += chunk
+        if len(body) > MAX_PDF_BYTES:
+            raise GoogleError()
+    if not body.startswith(b"%PDF-"):
+        raise GoogleError()
+    return bytes(body)
 
 
 def _column_count(first_col: str, last_col: str) -> int:
@@ -150,9 +194,7 @@ class GoogleSheetRows:
             url = _values_url(spreadsheet_id, _whole_tab(tab))
             response = await self._send("GET", url, params=_READ_PARAMS)
             old = _rows(response)
-            width = max((len(row) for row in (*old, *rows)), default=0)
-            padded = [[*row, *[None] * (width - len(row))] for row in rows]
-            padded += [[None] * width for _ in range(len(old) - len(rows))]
+            padded = _covering(rows, old)
             if padded:
                 await self._update(spreadsheet_id, tab, "A1", padded)
 
@@ -174,6 +216,44 @@ class GoogleSheetRows:
                 f"{SHEETS_URL}/{spreadsheet_id}:batchUpdate",
                 body={"requests": [{"updateDimensionProperties": update}]},
             )
+
+    async def export_tab_pdf(self, spreadsheet_id: str, tab: str) -> bytes:
+        """Return the one tab as a PDF of at most ``MAX_PDF_BYTES``."""
+        async with storage_errors():
+            found = await self._send(
+                "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
+            )
+            url = httpx.URL(
+                _EXPORT_URL.format(quote(spreadsheet_id, safe="")),
+                params={"format": "pdf", "gid": str(sheet_id_of(json_object(found), tab))},
+            )
+            return await self._download(url)
+
+    async def read_named(self, spreadsheet_id: str, name: str) -> list[list[Cell]]:
+        """Return the named range's rows; Google leaves out the empty cells and rows at the end."""
+        async with storage_errors():
+            return _rows(await self._send("GET", _values_url(spreadsheet_id, name), params=_READ_PARAMS))
+
+    async def write_named(self, spreadsheet_id: str, name: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Write ``rows`` into the named range and blank whatever it held beyond them, in one write."""
+        old = await self.read_named(spreadsheet_id, name)
+        padded = _covering(rows, old)
+        if padded:
+            async with storage_errors():
+                await self._put(spreadsheet_id, name, padded)
+
+    async def _download(self, url: httpx.URL) -> bytes:
+        """Follow the export's redirects by hand, so the token never leaves ``_EXPORT_HOST``."""
+        for _ in range(_MAX_REDIRECTS + 1):
+            headers = auth_headers(await self._tokens.token()) if url.host == _EXPORT_HOST else {}
+            async with self._http.stream(
+                "GET", url, headers=headers, timeout=TIMEOUT_S, follow_redirects=False
+            ) as response:
+                if not response.is_redirect:
+                    raise_google_error(response, self._account)
+                    return await _pdf_body(response)
+                url = _redirect_target(url, response)
+        raise GoogleError()
 
     async def _update(
         self, spreadsheet_id: str, tab: str, start: str, rows: Sequence[Sequence[Cell]]

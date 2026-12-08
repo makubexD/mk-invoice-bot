@@ -72,6 +72,17 @@ class Folders(Protocol):
         """Return the facts of the folder or file, or None when it is in the bin; never write (R-A20)."""
         ...
 
+    async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Copy the file into ``folder_id`` as ``name`` and return the copy's id (R-Q13).
+
+        A file of that name already there is kept, so a retried call makes no second copy.
+        """
+        ...
+
+    async def rename_folder(self, folder_id: str, name: str) -> None:
+        """Rename a folder (R-Q13). Pass only a folder the bot created (R-G10)."""
+        ...
+
 
 class SheetValues(Protocol):
     """Spreadsheet cells. Every failure a retry may fix raises ``StorageUnavailable``."""
@@ -112,4 +123,19 @@ class SheetValues(Protocol):
 
     async def hide_row(self, spreadsheet_id: str, tab: str, row: int) -> None:
         """Hide the row numbered ``row``; its values stay."""
+        ...
+
+    async def export_tab_pdf(self, spreadsheet_id: str, tab: str) -> bytes:
+        """Return the one tab as a PDF; a file over the size cap raises ``StorageRefused`` (R-Q13)."""
+        ...
+
+    async def read_named(self, spreadsheet_id: str, name: str) -> list[list[Cell]]:
+        """Return the named range's rows, as ``read`` types them (R-Q13).
+
+        Empty cells at the end of a row, and empty rows at the end of the range, are left out.
+        """
+        ...
+
+    async def write_named(self, spreadsheet_id: str, name: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Make ``rows``, raw from the range's first cell, all the named range holds (R-Q13)."""
         ...
