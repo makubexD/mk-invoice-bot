@@ -570,13 +570,14 @@ again at once.
 ### Ajustes (admin spec R-A16 to R-A21)
 
 The Gastos book, its first row, the accountants' copy, the `Facturas` folder and the statements folder are changed in
-`/admin` → Ajustes → Archivos: send the file's or folder's address, and for a spreadsheet pick the tab. The Google
-account in `erp.yaml` must be able to open it, or the change is refused. It applies from the next message or run, with
-no restart; "Original" goes back to the value in `erp.yaml`.
+`/admin` → Ajustes → Archivos: send the file's or folder's address, and for a spreadsheet pick the tab. The change is
+refused unless the file belongs to the Google account in `erp.yaml` (`modules.expenses.account`, the owner's), so a file
+shared by someone else or kept in a shared drive is not taken, and the bot can write in it. The accountants' copy also
+needs an empty tab, or the one the bot wrote last: it replaces that whole tab. Checking only reads. It applies from the
+next message or run, with no restart; "Original" goes back to the value in `erp.yaml`, which is not checked.
 
 Before changing the `Facturas` folder, move its year folders into the new one: older expenses are looked for under the
-folder in use, so the monthly check would report them as missing. Pick the accountants' copy with care: the bot
-replaces that whole tab.
+folder in use, so the monthly check would report them as missing.
 
 A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file does not move a changed setting. After
 a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.

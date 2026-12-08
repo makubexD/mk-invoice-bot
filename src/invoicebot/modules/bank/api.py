@@ -57,7 +57,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
         raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
     BankSettings.from_erp(erp)  # says so when the section is missing
-    folder = Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.folder_name))
+    folder = Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look))
     settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, (folder,))
     return Module(
         name=NAME,

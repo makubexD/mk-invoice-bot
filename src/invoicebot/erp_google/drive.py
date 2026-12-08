@@ -10,13 +10,17 @@ from urllib.parse import quote
 import httpx
 
 from invoicebot.erp_google import TIMEOUT_S, storage_errors
-from invoicebot.kernel.storage import DriveItem
+from invoicebot.kernel.storage import DriveItem, FileFacts
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, raise_google_error
 from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, escape_query, read_id
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
+_FACT_FIELDS = (
+    "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
+    "contentRestrictions(readOnly)"
+)
 
 
 def _item(raw: object) -> DriveItem:
@@ -30,6 +34,18 @@ def _item(raw: object) -> DriveItem:
         is_folder=raw.get("mimeType") == FOLDER_MIME,
         md5=md5 if isinstance(md5, str) else None,
     )
+
+
+def _writable(body: dict[str, object], *, is_folder: bool) -> bool:
+    """Whether the account may add to the folder, or change the file's content; a locked one is not."""
+    allowed = body.get("capabilities")
+    locks = body.get("contentRestrictions", [])
+    if not isinstance(allowed, dict) or not isinstance(locks, list):
+        return False
+    if any(not isinstance(lock, dict) or lock.get("readOnly") is True for lock in locks):
+        return False
+    rights = ("canAddChildren",) if is_folder else ("canEdit", "canModifyContent")
+    return all(allowed.get(right) is True for right in rights)
 
 
 class GoogleFolders:
@@ -60,22 +76,32 @@ class GoogleFolders:
         async with storage_errors():
             return (await self._drive.put_file(folder_id, name, data, mime)).id
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the folder's name, or None when the id is no folder or it is in the bin."""
+    async def look(self, file_id: str) -> FileFacts | None:
+        """Return the facts of the folder or file, or None when it is in the bin.
+
+        Anything Google does not state as true counts as not owned and not writable.
+        """
         async with storage_errors():
             response = await self._http.get(
-                f"{DRIVE_URL}/files/{quote(folder_id, safe='')}",
-                params={"fields": "name,mimeType,trashed"},
+                f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+                # Without it a shared drive's file is a 404, and the answer would be "cannot open".
+                params={"fields": _FACT_FIELDS, "supportsAllDrives": "true"},
                 headers=auth_headers(await self._tokens.token()),
                 timeout=TIMEOUT_S,
             )
             raise_google_error(response, self._account)
             body = json_object(response)
-            if body.get("mimeType") != FOLDER_MIME or body.get("trashed") is True:
+            if body.get("trashed") is True:
                 return None
             if not isinstance(name := body.get("name"), str):
                 raise GoogleError()
-            return name
+        is_folder = body.get("mimeType") == FOLDER_MIME
+        return FileFacts(
+            name,
+            is_folder=is_folder,
+            owned=body.get("ownedByMe") is True,
+            writable=_writable(body, is_folder=is_folder),
+        )
 
     async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:
         params = {

@@ -6,6 +6,7 @@ path of that section (E-D203).
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
@@ -14,6 +15,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.kernel.storage import FileFacts
 
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
@@ -28,16 +30,29 @@ EXPENSES = "expenses"
 
 @dataclass(frozen=True)
 class FolderKind:
-    """A Drive folder id; ``name_of`` returns the folder's name, None when it is no folder (R-A20)."""
+    """A Drive folder id; ``look`` returns its facts, None when it is in the bin (R-A20)."""
 
-    name_of: Callable[[str], Awaitable[str | None]]
+    look: Callable[[str], Awaitable[FileFacts | None]]
+
+
+#: Given a way to open a transaction, a file and a tab: the text id that refuses the tab, or None.
+#: It only reads, and is called with no transaction open.
+type TabRefusal = Callable[
+    [Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]], str, str], Awaitable[str | None]
+]
 
 
 @dataclass(frozen=True)
 class SheetKind:
-    """A spreadsheet and a tab, stored as ``spreadsheet_id`` and ``tab``; ``tabs_of`` lists its tabs."""
+    """A spreadsheet and a tab, stored as ``spreadsheet_id`` and ``tab``.
+
+    ``tabs_of`` lists its tabs and ``look`` returns the file's facts, None when it is in the bin (R-A20).
+    A setting whose tab the bot overwrites gives ``tab_refusal``.
+    """
 
     tabs_of: Callable[[str], Awaitable[Sequence[str]]]
+    look: Callable[[str], Awaitable[FileFacts | None]]
+    tab_refusal: TabRefusal | None = None
 
 
 @dataclass(frozen=True)

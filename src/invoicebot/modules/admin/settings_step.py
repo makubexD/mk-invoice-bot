@@ -28,8 +28,11 @@ def cancel(ctx: ModuleContext, key: str) -> Button:
 
 
 def _mark(state: dict[str, Any]) -> str:
-    """A short digest of a preview or a list; turning its page keeps it."""
-    shown = {name: value for name, value in state.items() if name != "page"}
+    """A short digest of what a preview or a list offers.
+
+    The page and the file's title are left out: they do not change what a button picks.
+    """
+    shown = {field: value for field, value in state.items() if field not in ("page", "name")}
     return hashlib.sha256(json.dumps(shown, sort_keys=True).encode()).hexdigest()[:_MARK_CHARS]
 
 

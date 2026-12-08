@@ -125,3 +125,31 @@ async def test_tabs_lists_the_titles_in_order() -> None:
     sheet = _Sheet('{"sheets": [{"properties": {"title": "2027"}}, {"properties": {"title": "Copia"}}]}')
 
     assert await sheet.rows.tabs("synthetic-sheet") == ["2027", "Copia"]
+
+
+@pytest.mark.parametrize(
+    ("body", "empty"),
+    [
+        ("{}", True),
+        ('{"values": [[], ["", ""]]}', True),
+        ('{"values": [[], ["", "", "x"]]}', False),
+        ('{"values": [["=NOW()"]]}', False),
+        ('{"values": [[0]]}', False),
+        ('{"values": [[false]]}', False),
+    ],
+    ids=["no values", "blank cells", "a value", "a formula", "a zero", "an unticked box"],
+)
+async def test_is_empty_reads_the_whole_tab_and_writes_nothing(body: str, empty: bool) -> None:
+    """R-A20: the copy replaces the whole tab, so any cell counts."""
+    sheet = _Sheet(body)
+
+    assert await sheet.rows.is_empty("s", "2026") is empty
+    assert sheet.reads[0].url.path.endswith("/values/'2026'")
+    assert sheet.reads[0].url.params["valueRenderOption"] == "FORMULA"
+    assert sheet.changes == []
+
+
+async def test_is_empty_refuses_an_answer_that_is_no_grid() -> None:
+    """R-A20: an unreadable tab is never taken for an empty one."""
+    with pytest.raises(StorageUnavailable):
+        await _Sheet('{"values": "x"}').rows.is_empty("s", "2026")
