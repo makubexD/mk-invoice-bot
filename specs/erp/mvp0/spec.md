@@ -52,6 +52,7 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K23 | (E1b) The admin can end a cover early from the covering person's "Permisos" screen. A cover never changes the covering person's own grants, and "Quitar <área>" removes only their own grant. |
 | R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
 | R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a database person's only channel; else the config profile's preferred channel; else its only channel with an id; else Telegram. On WhatsApp outside the 24-hour window such a notice fails like any message without a template; the change it reports still stands. |
+| R-K26 | (E1b) A WhatsApp user with a username may reach the bot without a phone number. The admin can invite them without a number ("No tengo el número"), or link their WhatsApp to a person already in the bot ("Vincular WhatsApp"). Both answer a one-time code, `inv-<code>`, valid for 24 hours, that the person sends to the bot from WhatsApp. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -125,6 +126,10 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-015 | Ese número ya está en el bot. |
 | AD-016 | Listo: {name} ya puede escribir al bot desde {number}. |
 | AD-017 | {name} ya está en el bot. |
+| AD-095 | Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence en 24 h:\n{invite} |
+| AD-096 | {name} ya puede escribir al bot desde su WhatsApp. |
+| AD-136 | No tengo el número |
+| AD-137 | Vincular WhatsApp |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
@@ -157,8 +162,10 @@ name cut to 20 characters.
 | E-D007 | A module's time is `msg.received_at` (Telegram sets it from `message.date`), so tests control time through the payload and no clock is frozen. |
 | E-D008 | Button prefixes fully match `[a-z]{2,10}_`, `k_` is reserved for the kernel, and no prefix starts another. This keeps them clear of capture's ids (`/`, digits, `t`, `u`, `p`). Module command names have no slash, like capture's `COMMANDS`, and are matched against the first word, lower-cased, without its `/`. |
 | E-D009 | (E1b) Database senders are resolved from an in-memory snapshot of `k_people` (`DbSenders`), loaded at startup and updated in the same process right after a commit that adds a person. The parsers stay synchronous and DB-free: `ProfileIndex` takes an optional fallback lookup, and a config profile always wins. This holds because the bot runs one worker (`deploy/Dockerfile`, `--workers 1`); a unit test pins that flag so a second worker cannot silently miss new people. |
-| E-D010 | (E1b) Only Telegram uses invite codes. On WhatsApp the number is the identity, so the person is created as soon as the admin types it. The bot does not write to them first: outside the 24-hour window it would need an approved template. The admin tells them. |
+| E-D010 | (E1b) Only Telegram uses invite codes. On WhatsApp the number is the identity, so the person is created as soon as the admin types it. The bot does not write to them first: outside the 24-hour window it would need an approved template. The admin tells them. E-D215 adds codes for a person whose number the admin cannot use. |
 | E-D011 | (E1b) An unknown Telegram sender is still ignored (P6), except for exactly `/start inv-<code>` with a code of 8 characters from the invite alphabet. The parser turns that into an `InviteStart` (sender id, code, external id, time) and stores nothing else. An unknown or malformed code gets no answer, so codes cannot be probed. A used or expired one gets `K-003` once, sent straight through the Telegram client because the sender has no profile for an outbox row (an exception to E-D002). |
 | E-D012 | (E1b) Codes: 8 characters from `ABCDEFGHJKMNPQRSTUVWXYZ23456789` (`secrets.choice`, about 40 bits), stored as SHA-256 hex, 24-hour expiry, one use. The link's bot name is `telegram_bot_username` in `config/erp.yaml`; without it, "Telegram" is not offered in the invite. |
 | E-D013 | (E1b) A cover is one `k_grants` row per area with `covers_profile_id` set and `ends_at` at 00:00 local time (`cfg.owner.timezone`) the day after the chosen date, so `granted_areas` already ends it. Ending early sets `ends_at` to now; rows are never deleted, so the audit trail keeps them. Seeing the covered person's records arrives with the first module that has records, through `covers_of`. |
 | E-D014 | (E1b) Menú republishing happens after commit, through a `MenuRefresher` the Telegram wiring builds with its client. A handler only asks for it (`ctx.refresh_menu(profile_id)`); it never holds the client. |
+| E-D214 | WhatsApp identity: a phone number that names a profile wins, and the message then binds its `from_user_id` to that profile (one id per profile). Without a phone, a binding counts only while the number it was learned with still belongs to the profile, or, for a code-linked binding (no number), while the profile exists. Sends use the phone (`to`) when the profile has one, else the id (`recipient`). A changed user id is not followed: the admin links again. |
+| E-D215 | WhatsApp codes reuse E-D012. An unknown WhatsApp sender whose whole text is `inv-<code>` redeems an invite (`k_invites`) or a link code (`k_link_codes`). A used, expired or unknown code gets no answer: the bot has no profile to address. A new person keeps the phone number only when the webhook carried a free one. A code needs the sender's `from_user_id`. A link code lets its sender act as the person, so for the owner or a config admin only that person or the owner may make one. |

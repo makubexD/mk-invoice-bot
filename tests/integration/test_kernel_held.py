@@ -14,7 +14,7 @@ import pytest_asyncio
 
 from invoicebot.channels.base import Button, ChannelName, InboundMessage, OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient, WhatsAppError
-from invoicebot.channels.whatsapp.transport import Window, holding_transport, make_transport
+from invoicebot.channels.whatsapp.transport import Window, address_book, holding_transport, make_transport
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel.config import NoticeTemplate
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
@@ -73,25 +73,25 @@ def _json(request: httpx.Request) -> dict[str, Any]:
     return body
 
 
-def _transport(pool: Pool, meta: Meta, holder: HeldMessages | None) -> Transport:
+def _transport(pool: Pool, meta: Meta, holder: HeldMessages | None, *, to: str = NUMBER) -> Transport:
     http = httpx.AsyncClient(transport=httpx.MockTransport(meta.respond))
     client = WhatsAppClient(http, phone_number_id="123456789", graph_api_version="v23.0", token=BEARER)
 
     async def no_alert() -> None:
         return None
 
-    numbers = {PERSON: NUMBER}
+    address_of = address_book(pool, {PERSON: to}, lambda _id: False)
     inner = make_transport(
         client,
         pool,
-        numbers=numbers,
+        address_of=address_of,
         data_dir=Path("/nonexistent"),
         channel=CHANNEL,
         on_token_rejected=no_alert,
     )
     if holder is None:
         return inner
-    return holding_transport(inner, client, holder, numbers=numbers, on_token_rejected=no_alert)
+    return holding_transport(inner, client, holder, address_of=address_of, on_token_rejected=no_alert)
 
 
 def _holder(pool: Pool) -> HeldMessages:
@@ -197,6 +197,18 @@ async def test_closed_window_holds_the_message_and_sends_one_template(db_pool: P
             }
         ],
     }
+
+
+async def test_a_person_with_only_a_user_id_gets_the_notice_template(db_pool: Pool) -> None:
+    """R-Q8, E-D214: the template goes to the user id as ``recipient``, and the message is kept."""
+    meta = Meta()
+    user_id = "PE.A000000000000000001"
+
+    await _transport(db_pool, meta, _holder(db_pool), to=user_id)(_row("uno"))
+
+    [notice] = meta.sent
+    assert (notice["recipient"], "to" in notice) == (user_id, False)
+    assert await _held(db_pool) == ["uno"]
 
 
 async def test_failed_template_is_sent_by_the_retry_and_holds_once(db_pool: Pool) -> None:

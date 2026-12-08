@@ -26,7 +26,7 @@ from invoicebot.channels.base import ChannelName
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.parse import parse_webhook
-from invoicebot.channels.whatsapp.transport import holding_transport, make_transport
+from invoicebot.channels.whatsapp.transport import address_book, holding_transport, make_transport
 from invoicebot.kernel.daily import DailySettings
 from invoicebot.kernel.held import NOTICES_PRESS, HeldMessages
 from invoicebot.kernel.summary import PENDING_PRESS, Summary
@@ -79,7 +79,7 @@ def _whatsapp(pool: Pool, chat: CatalogChat, meta: Meta) -> Transport:
     client = WhatsAppClient(http, phone_number_id="123456789", graph_api_version="v23.0", token=BEARER)
     number = chat._cfg.profiles[OWNER].whatsapp
     assert number is not None
-    numbers = {OWNER: number}
+    address_of = address_book(pool, {OWNER: number}, lambda _id: False)
     door = chat._intake.front_door  # type: ignore[union-attr]  # the summary was sent through it
     assert door is not None
 
@@ -89,13 +89,13 @@ def _whatsapp(pool: Pool, chat: CatalogChat, meta: Meta) -> Transport:
     inner = make_transport(
         client,
         pool,
-        numbers=numbers,
+        address_of=address_of,
         data_dir=Path("/nonexistent"),
         channel=CHANNEL,
         on_token_rejected=no_alert,
     )
     holder = HeldMessages(pool, door.registry.texts, TEMPLATE)
-    return holding_transport(inner, client, holder, numbers=numbers, on_token_rejected=no_alert)
+    return holding_transport(inner, client, holder, address_of=address_of, on_token_rejected=no_alert)
 
 
 async def _press_template_button(chat: CatalogChat, payload: str) -> None:
@@ -116,7 +116,7 @@ async def _press_template_button(chat: CatalogChat, payload: str) -> None:
         ProfileIndex.from_config(chat._cfg),
         owner_profile=OWNER,
         admin_profiles=frozenset(),
-        sender_hash_key=b"synthetic-hash-key",
+        sender_hash_key="synthetic-hash-key",
     )
     assert chat._intake is not None
     await persist(chat._intake, parsed.messages)

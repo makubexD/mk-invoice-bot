@@ -1,14 +1,17 @@
 """Parse Meta WhatsApp Cloud API webhooks into canonical messages (R-1.2, R-1.9).
 
 The webhook body is untrusted: every entry, change and message is checked field
-by field and a malformed one is skipped rather than raised. Senders outside the
-profile index are reported only through their keyed :func:`sender_hash` digest.
+by field and a malformed one is skipped and counted rather than raised. Senders outside
+the profile index are reported only through their keyed :func:`sender_hash` digest.
+
+A sender is known by phone number (``from``) or, without one, by a business-scoped user
+id (``from_user_id``) bound to a profile (E-D214). Names and usernames are never read.
 """
 
 from __future__ import annotations
 
 import re
-from collections.abc import Callable
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -18,18 +21,38 @@ from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import MEDIA_ID_PATTERN
-from invoicebot.channels.whatsapp.payloads import BUTTON_ID_MAX_CHARS
+from invoicebot.channels.whatsapp.payloads import BUTTON_ID_MAX_CHARS, USER_ID_PATTERN
+from invoicebot.store.whatsapp_ids import Binding
 from invoicebot.text import replace_unsafe_chars
 
 _MAX_EPOCH_SECONDS = 253402300799  # 9999-12-31T23:59:59Z
 
 
 @dataclass(frozen=True)
-class ParsedWebhook:
-    """Messages accepted from one webhook call plus the hashes of rejected senders."""
+class CodeStart:
+    """An unknown sender whose whole text is an invite or link code (E-D215)."""
 
-    messages: list[InboundMessage]
-    unknown_senders: list[str]
+    code: str = field(repr=False)
+    user_id: str
+    number: str | None
+    external_id: str
+    received_at: datetime
+    digest: str
+
+
+@dataclass(frozen=True)
+class ParsedWebhook:
+    """What one webhook call holds.
+
+    ``unreadable`` has one entry per message that could not be read: the sender's digest,
+    or None when it names no sender. ``learned`` are the bindings its messages teach.
+    """
+
+    messages: list[InboundMessage] = field(default_factory=list)
+    unknown_senders: list[str] = field(default_factory=list)
+    unreadable: list[str | None] = field(default_factory=list)
+    learned: list[Binding] = field(default_factory=list)
+    code_starts: list[CodeStart] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -42,10 +65,14 @@ class _Content:
 
 
 @dataclass(frozen=True)
-class _UnknownSender:
-    """A message from a sender outside the allowlist, reduced to its digest."""
+class _Senders:
+    """What identifies a sender and a role; ``bindings`` grows as the call teaches new ones."""
 
-    digest: str
+    index: ProfileIndex
+    owner_profile: str
+    admin_profiles: frozenset[str]
+    sender_hash_key: str
+    bindings: dict[str, Binding]
 
 
 type _Builder = Callable[[dict[str, Any]], _Content | None]
@@ -58,63 +85,108 @@ def parse_webhook(
     owner_profile: str,
     admin_profiles: frozenset[str],
     sender_hash_key: str,
+    bindings: Mapping[str, Binding] | None = None,
 ) -> ParsedWebhook:
-    """Return the canonical messages of one webhook call, skipping malformed items (R-1.2, R-1.9)."""
-    messages: list[InboundMessage] = []
-    unknown_senders: list[str] = []
+    """Return the canonical messages of one webhook call, counting malformed items (R-1.2, R-1.9)."""
+    senders = _Senders(index, owner_profile, admin_profiles, sender_hash_key, dict(bindings or {}))
+    parsed = ParsedWebhook()
+    for raw in _raw_messages(payload):
+        if isinstance(raw, dict):
+            _parse_message(raw, senders, parsed)
+        else:
+            parsed.unreadable.append(None)
+    return parsed
+
+
+def names_a_user_id(payload: dict[str, Any]) -> bool:
+    """Whether any message carries a user id: only then do the stored bindings matter (E-D214)."""
+    return any(_str_field(raw, "from_user_id") for raw in _raw_messages(payload))
+
+
+def _raw_messages(payload: dict[str, Any]) -> Iterator[Any]:
     for entry in _items(payload, "entry"):
         for change in _items(entry, "changes"):
             if _str_field(change, "field") != "messages":
                 continue
             value = change.get("value") if isinstance(change, dict) else None
-            for raw in _items(value, "messages"):
-                if not isinstance(raw, dict):
-                    continue
-                parsed = _parse_message(
-                    raw,
-                    index,
-                    owner_profile=owner_profile,
-                    admin_profiles=admin_profiles,
-                    sender_hash_key=sender_hash_key,
-                )
-                if isinstance(parsed, _UnknownSender):
-                    unknown_senders.append(parsed.digest)
-                elif parsed is not None:
-                    messages.append(parsed)
-    return ParsedWebhook(messages=messages, unknown_senders=unknown_senders)
+            yield from _items(value, "messages")
 
 
-def _parse_message(
-    raw: dict[str, Any],
-    index: ProfileIndex,
-    *,
-    owner_profile: str,
-    admin_profiles: frozenset[str],
-    sender_hash_key: str,
-) -> InboundMessage | _UnknownSender | None:
+def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook) -> None:
+    """Add what one message holds to ``parsed``."""
+    number = _str_field(raw, "from") or None
+    user_id = _user_id(raw)
+    sender_id = number or user_id
+    digest = None if sender_id is None else sender_hash(senders.sender_hash_key, sender_id)
     external_id = _str_field(raw, "id")
-    sender_id = _str_field(raw, "from")
     message_type = _str_field(raw, "type")
     received_at = _received_at(raw.get("timestamp"))
-    if external_id is None or sender_id is None or message_type is None or received_at is None:
-        return None
-    profile_id = index.resolve("whatsapp", sender_id)
+    if digest is None or external_id is None or message_type is None or received_at is None:
+        parsed.unreadable.append(digest)
+        return
+    profile_id = _identify(number, user_id, senders, parsed)
     if profile_id is None:
-        return _UnknownSender(digest=sender_hash(sender_hash_key, sender_id))
+        code = _code(raw, senders.index)
+        if code is None or user_id is None:
+            parsed.unknown_senders.append(digest)
+        else:
+            start = CodeStart(code, user_id, number, external_id, received_at, digest)
+            parsed.code_starts.append(start)
+        return
     content = _content(message_type, raw)
     if content is None or len(content.text) > INBOUND_TEXT_MAX_CHARS:
-        return None
-    return InboundMessage(
-        channel="whatsapp",
-        external_id=external_id,
-        profile_id=profile_id,
-        sender_role=sender_role(profile_id, owner_profile, admin_profiles),
-        text=replace_unsafe_chars(content.text),
-        attachments=content.attachments,
-        reply_to_external_id=_reply_to(raw),
-        button_id=content.button_id,
-        received_at=received_at,
+        parsed.unreadable.append(digest)
+        return
+    parsed.messages.append(
+        InboundMessage(
+            channel="whatsapp",
+            external_id=external_id,
+            profile_id=profile_id,
+            sender_role=sender_role(profile_id, senders.owner_profile, senders.admin_profiles),
+            text=replace_unsafe_chars(content.text),
+            attachments=content.attachments,
+            reply_to_external_id=_reply_to(raw),
+            button_id=content.button_id,
+            received_at=received_at,
+        )
     )
+
+
+def _user_id(raw: dict[str, Any]) -> str | None:
+    user_id = _str_field(raw, "from_user_id")
+    if user_id is None or re.fullmatch(USER_ID_PATTERN, user_id) is None:
+        return None
+    return user_id
+
+
+def _identify(
+    number: str | None, user_id: str | None, senders: _Senders, parsed: ParsedWebhook
+) -> str | None:
+    """Return the sender's profile: the phone first, else a binding that still holds (E-D214)."""
+    if number is not None:
+        profile_id = senders.index.resolve("whatsapp", number)
+        if profile_id is not None:
+            if user_id is not None:
+                _learn(Binding(user_id, profile_id, number), senders, parsed)
+            return profile_id
+    binding = None if user_id is None else senders.bindings.get(user_id)
+    if binding is None or not senders.index.holds(binding.profile_id, binding.number):
+        return None
+    return binding.profile_id
+
+
+def _learn(binding: Binding, senders: _Senders, parsed: ParsedWebhook) -> None:
+    if senders.bindings.get(binding.user_id) != binding:
+        senders.bindings[binding.user_id] = binding
+        parsed.learned.append(binding)
+
+
+def _code(raw: dict[str, Any], index: ProfileIndex) -> str | None:
+    """Return the code an unknown sender's whole text is, or ``None`` (E-D215)."""
+    if index.invite_pattern is None:
+        return None
+    match = index.invite_pattern.fullmatch((_str_field(raw.get("text"), "body") or "").strip())
+    return None if match is None else match.group(1).upper()
 
 
 def _content(message_type: str, message: dict[str, Any]) -> _Content | None:

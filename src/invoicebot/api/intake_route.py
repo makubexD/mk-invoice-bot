@@ -9,7 +9,6 @@ from dataclasses import dataclass
 from typing import Any
 
 import psycopg
-import psycopg_pool
 from fastapi import Request, Response
 from fastapi.responses import JSONResponse
 from psycopg import AsyncConnection
@@ -17,7 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.pipeline.intake import IntakeSettings, handle_inbound
 from invoicebot.states import StateMoved
-from invoicebot.store.db import Pool
+from invoicebot.store.db import DATABASE_ERRORS, Pool
 
 logger = logging.getLogger(__name__)
 
@@ -44,7 +43,7 @@ async def intake(deps: IntakeDeps, messages: list[InboundMessage]) -> Response:
         # An expected race (D95): the redelivery applies to the new state.
         logger.warning("webhook invoice %s moved; asking for redelivery", moved.invoice_id)
         return Response(status_code=503)
-    except (psycopg.Error, psycopg_pool.PoolTimeout, psycopg_pool.PoolClosed) as exc:
+    except DATABASE_ERRORS as exc:
         # Type and SQLSTATE only: a constraint error's DETAIL echoes the row's values.
         logger.error(
             "webhook database error",

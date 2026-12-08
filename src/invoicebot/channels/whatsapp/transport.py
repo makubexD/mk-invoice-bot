@@ -39,12 +39,13 @@ from invoicebot.queue.retry import RULE_TOKEN_REJECTED, TOKEN_RETRY_DELAY
 from invoicebot.rules.messages_es import LIST_BUTTON
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import window_open
+from invoicebot.store.whatsapp_ids import unnumbered_user_id
 
 logger = logging.getLogger(__name__)
 
 #: Meta error codes no retry can fix: invalid parameter, parameter value invalid,
-#: message undeliverable, unsupported message type.
-PERMANENT_META_CODES = frozenset({100, 131009, 131026, 131051})
+#: message undeliverable, unsupported message type, message type that takes no user id.
+PERMANENT_META_CODES = frozenset({100, 131009, 131026, 131051, 131062})
 
 #: Rules whose out-of-window message has an approved template (R-1.10, BR-S04).
 TEMPLATE_SLOT_BY_RULE: dict[str, str] = {
@@ -143,11 +144,31 @@ def template_slot(msg: OutboundMessage) -> str | None:
     return TEMPLATE_SLOT_BY_RULE.get(msg.rule_id)
 
 
+#: Where to write to a profile now: a phone number, a user id, or None.
+AddressOf = Callable[[str], Awaitable[str | None]]
+
+
+def address_book(pool: Pool, numbers: Mapping[str, str], exists: Callable[[str], bool]) -> AddressOf:
+    """Return the profile's number, else the user id linked to a profile that ``exists`` (E-D214).
+
+    It is read at every attempt, so a retry follows a link made after the message was queued.
+    """
+
+    async def address_of(profile_id: str) -> str | None:
+        number = numbers.get(profile_id)
+        if number is not None or not exists(profile_id):
+            return number
+        async with pool.connection() as conn:
+            return await unnumbered_user_id(conn, profile_id)
+
+    return address_of
+
+
 def make_transport(
     client: WhatsAppClient,
     pool: Pool,
     *,
-    numbers: Mapping[str, str],
+    address_of: AddressOf,
     data_dir: Path,
     channel: WhatsAppChannel,
     on_token_rejected: Callable[[], Awaitable[None]],
@@ -163,10 +184,9 @@ def make_transport(
 
     async def transport(row: OutboxRow) -> str | None:
         msg = OutboundMessage.model_validate(row.payload)
-        try:
-            to = numbers[row.to]
-        except KeyError as exc:
-            raise PermanentSendError(f"no WhatsApp number for {row.to}") from exc
+        to = await address_of(row.to)
+        if to is None:
+            raise PermanentSendError(f"no WhatsApp address for {row.to}")
         document = msg.document
         if document is not None:
             if not await _recipient_window_open(pool, msg, row.to):
@@ -198,7 +218,7 @@ def holding_transport(
     client: WhatsAppClient,
     holder: Holder,
     *,
-    numbers: Mapping[str, str],
+    address_of: AddressOf,
     on_token_rejected: Callable[[], Awaitable[None]],
 ) -> Transport:
     """Wrap ``inner`` so a message the holder covers waits for the window instead of failing (R-Q8).
@@ -208,7 +228,7 @@ def holding_transport(
 
     async def transport(row: OutboxRow) -> str | None:
         msg = OutboundMessage.model_validate(row.payload)
-        to = numbers.get(row.to)
+        to = await address_of(row.to)
         if to is None or msg.document is not None or not holder.covers(msg):
             return await inner(row)
         if await holder.lookup(row.id) is None:

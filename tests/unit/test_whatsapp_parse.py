@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -14,6 +15,7 @@ from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.parse import ParsedWebhook, parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.store.whatsapp_ids import Binding
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
 OWNER_NUMBER = "51999999999"
@@ -77,6 +79,7 @@ def _parse(
     *,
     owner_profile: str = "yo",
     admin_profiles: frozenset[str] = frozenset(),
+    bindings: dict[str, Binding] | None = None,
 ) -> ParsedWebhook:
     return parse_webhook(
         payload,
@@ -84,6 +87,7 @@ def _parse(
         owner_profile=owner_profile,
         admin_profiles=admin_profiles,
         sender_hash_key=HASH_KEY,
+        bindings=bindings,
     )
 
 
@@ -303,7 +307,8 @@ def test_malformed_messages_are_skipped(index: ProfileIndex) -> None:
         "not a message",
     )
 
-    assert _parse(payload, index) == ParsedWebhook(messages=[], unknown_senders=[])
+    unreadable = [sender_hash(HASH_KEY, OWNER_NUMBER), None]
+    assert _parse(payload, index) == ParsedWebhook(unreadable=unreadable)
 
 
 def test_text_at_the_cap_is_kept(index: ProfileIndex) -> None:
@@ -319,7 +324,7 @@ def test_text_over_the_cap_is_dropped(index: ProfileIndex) -> None:
     """R-1.9, D220: a text body of 4097 characters parses to no message and no unknown sender."""
     parsed = _parse(_payload(_message(text={"body": "a" * (INBOUND_TEXT_MAX_CHARS + 1)})), index)
 
-    assert parsed == ParsedWebhook(messages=[], unknown_senders=[])
+    assert parsed == ParsedWebhook(unreadable=[sender_hash(HASH_KEY, OWNER_NUMBER)])
 
 
 def test_image_caption_over_the_cap_is_dropped(index: ProfileIndex) -> None:
@@ -381,3 +386,79 @@ def test_template_quick_reply_sets_button_id(
 
     assert message.button_id == button_id
     assert message.text == ""
+
+
+USER_ID = "PE.A000000000000000001"
+CODE_PATTERN = re.compile(r"inv-([A-Z0-9]{8})", re.IGNORECASE)
+
+
+def _username_message(**fields: Any) -> dict[str, Any]:
+    """A message of a user with a username: no ``from``, only the business-scoped id."""
+    message = _message(from_user_id=USER_ID, **{"text": {"body": "hola"}, **fields})
+    del message["from"]
+    return message
+
+
+def _bound(profile_id: str, number: str | None = None) -> dict[str, Binding]:
+    return {USER_ID: Binding(USER_ID, profile_id, number)}
+
+
+@pytest.mark.parametrize("number", [None, OWNER_NUMBER])
+def test_a_bound_user_id_without_a_phone_is_its_profile(index: ProfileIndex, number: str | None) -> None:
+    """R-1.9: a message with only a user id reaches the profile it is bound to."""
+    parsed = _parse(_payload(_username_message()), index, bindings=_bound("yo", number))
+
+    assert _only(parsed).profile_id == "yo"
+    assert parsed.learned == []
+
+
+@pytest.mark.parametrize(
+    "bindings",
+    [{}, _bound("gone"), _bound("yo", UNKNOWN_NUMBER)],
+    ids=["unbound", "removed-profile", "number-no-longer-theirs"],
+)
+def test_a_user_id_that_names_nobody_is_ignored_by_digest(
+    index: ProfileIndex, bindings: dict[str, Binding]
+) -> None:
+    """R-1.2: an unbound or stale user id is reported only through its digest."""
+    parsed = _parse(_payload(_username_message()), index, bindings=bindings)
+
+    assert parsed == ParsedWebhook(unknown_senders=[sender_hash(HASH_KEY, USER_ID)])
+
+
+def test_the_phone_wins_and_teaches_the_binding(index: ProfileIndex) -> None:
+    """R-1.9: with both present the phone identifies the person, and the id is bound to them."""
+    payload = _payload(_message(from_user_id=USER_ID, text={"body": "a"}), _username_message(id="wamid.2"))
+
+    parsed = _parse(payload, index, bindings=_bound("someone-else"))
+
+    assert [message.profile_id for message in parsed.messages] == ["yo", "yo"]
+    assert parsed.learned == [Binding(USER_ID, "yo", OWNER_NUMBER)]
+
+
+@pytest.mark.parametrize("user_id", ["maria_perez", "PE." + "9" * 129, "pe.A1", 7])
+def test_a_message_without_a_readable_sender_is_counted(index: ProfileIndex, user_id: object) -> None:
+    """R-1.2: a message that names no sender is never dropped in silence."""
+    message = _username_message()
+    message["from_user_id"] = user_id
+
+    assert _parse(_payload(message), index) == ParsedWebhook(unreadable=[None])
+
+
+def test_a_malformed_message_of_a_known_sender_is_counted(index: ProfileIndex) -> None:
+    """R-1.2: an unreadable message keeps the sender's digest."""
+    parsed = _parse(_payload(_message(text={})), index)
+
+    assert parsed == ParsedWebhook(unreadable=[sender_hash(HASH_KEY, OWNER_NUMBER)])
+
+
+def test_a_code_from_an_unknown_sender_is_a_code_start(cfg: Config) -> None:
+    """R-K26: an unknown sender's whole text may be a code; its repr never shows it."""
+    index = ProfileIndex.from_config(cfg, invite_pattern=CODE_PATTERN)
+
+    parsed = _parse(_payload(_username_message(text={"body": " Inv-abcd2345 "})), index)
+
+    [start] = parsed.code_starts
+    assert (start.code, start.user_id, start.number) == ("ABCD2345", USER_ID, None)
+    assert "ABCD2345" not in repr(start)
+    assert parsed.unknown_senders == []

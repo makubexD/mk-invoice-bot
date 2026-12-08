@@ -80,7 +80,7 @@ from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.front_door import FrontDoor
-from invoicebot.kernel.people import INVITE_PATTERN
+from invoicebot.kernel.people import INVITE_PATTERN, WHATSAPP_CODE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -237,7 +237,9 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
             data_dir,
             sender_fallback=senders.resolve,
             extra_addresses=senders.whatsapp_numbers,
-            holder=erp.holder,
+            person_exists=senders.is_db,
+            invite_pattern=WHATSAPP_CODE_PATTERN,
+            erp=erp,
         ),
         TelegramBuilder(
             data_dir,

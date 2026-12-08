@@ -136,6 +136,18 @@ REFUSE_INVITE_SQL = """
     RETURNING 1
 """
 
+CREATE_LINK_CODE_SQL = """
+    INSERT INTO k_link_codes (code_hash, profile_id, created_by, created_at, expires_at)
+    VALUES (%s, %s, %s, %s, %s)
+"""
+
+TAKE_LINK_CODE_SQL = """
+    UPDATE k_link_codes
+    SET used_at = %(now)s
+    WHERE code_hash = %(code_hash)s AND used_at IS NULL AND expires_at > %(now)s
+    RETURNING profile_id, created_by
+"""
+
 OWN_AREAS_SQL = """
     SELECT area
     FROM k_grants
@@ -198,6 +210,14 @@ class Invite:
 
     display_name: str
     areas: frozenset[str]
+    created_by: str
+
+
+@dataclass(frozen=True)
+class LinkCode:
+    """A code that links a WhatsApp user id to a person already in the bot (R-K26)."""
+
+    profile_id: str
     created_by: str
 
 
@@ -362,6 +382,21 @@ async def refuse_invite_once(conn: AsyncConnection[Any], code_hash: str, now: da
     """
     cur = await conn.execute(REFUSE_INVITE_SQL, {"now": now, "code_hash": code_hash})
     return await cur.fetchone() is not None
+
+
+async def create_link_code(
+    conn: AsyncConnection[Any], code_hash: str, link: LinkCode, now: datetime, expires_at: datetime
+) -> None:
+    """Store an open link code under its hash (R-K26). Does not commit."""
+    row = (code_hash, link.profile_id, link.created_by, now, expires_at)
+    await conn.execute(CREATE_LINK_CODE_SQL, row)
+
+
+async def take_link_code(conn: AsyncConnection[Any], code_hash: str, now: datetime) -> LinkCode | None:
+    """Mark an unused, unexpired link code used and return it, else None (R-K26). Does not commit."""
+    cur = await conn.execute(TAKE_LINK_CODE_SQL, {"code_hash": code_hash, "now": now})
+    row = await cur.fetchone()
+    return None if row is None else LinkCode(*row)
 
 
 async def own_areas(conn: AsyncConnection[Any], profile_id: str) -> frozenset[str]:

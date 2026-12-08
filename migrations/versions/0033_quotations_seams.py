@@ -1,7 +1,7 @@
 """Add the shared seams of the quotations phase (spec mvp2b §4, E-D213).
 
 Revision ID: 0033
-Revises: 0032
+Revises: 0034
 Create Date: 2026-12-07
 
 Expand-only: new tables and defaulted or nullable columns, so the previous image runs unchanged.
@@ -12,7 +12,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "0033"
-down_revision: str | None = "0032"
+down_revision: str | None = "0034"
 branch_labels: str | None = None
 depends_on: str | None = None
 
