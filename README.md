@@ -72,6 +72,7 @@ The `invoicebot` command (inside the container, or `uv run invoicebot`):
 | `invoicebot auth-google --account <a>`       | Signs a Google account in and resumes the invoices it holds                                   |
 | `invoicebot google-setup --flow <f>`         | Creates or checks a flow's Drive folder and spreadsheet                                       |
 | `invoicebot catalog-load --drive <id>`       | Loads the catalog from the configured Drive folders and mailbox; `--dry-run` saves nothing    |
+| `invoicebot expenses-book-load`              | Loads the bank book into the database and compares its totals; `--dry-run` saves nothing      |
 | `invoicebot rehearse send\|replies`          | Runs the dev-only console channel and prints its replies (D165)                               |
 | `invoicebot invoice forget <id>`             | Forgets a finished invoice; changes nothing without `--yes` (D196)                            |
 | `invoicebot reset`                           | Wipes every invoice, its drive folders and host files; changes nothing without `--yes` (D229) |
