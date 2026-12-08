@@ -2,11 +2,118 @@
 
 from __future__ import annotations
 
+from collections.abc import Iterable, Sequence
+from dataclasses import asdict, dataclass
+from datetime import date
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 
-from invoicebot.kernel import store
+from invoicebot.kernel import numbers, store
+from invoicebot.modules.sales.audit import By, audit_change
+
+_CENT = Decimal("0.01")
+
+
+@dataclass(frozen=True, slots=True)
+class Quote:
+    """One quotation's row; ``current_version`` is the version the chat works on."""
+
+    id: int
+    number: str
+    customer_id: int
+    currency: str
+    state: str
+    pay_state: str
+    current_version: int
+    created_by: str
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    """One version of a quotation, without its lines."""
+
+    id: int
+    version: int
+    language: str
+    terms: str
+    validity_days: int
+    valid_until: date | None
+    margin_pct: Decimal | None
+    rate: Decimal | None
+    total: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """One line of a version; no ``price`` means not priced yet."""
+
+    text: str
+    quantity: Decimal
+    product_id: int | None = None
+    unit: str | None = None
+    price: Decimal | None = None
+    cost_pen: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class NewQuote:
+    """What a quotation starts with (R-Q23)."""
+
+    customer_id: int
+    currency: str
+    language: str
+    terms: str
+    validity_days: int
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    """What the number is made of (R-Q22).
+
+    ``folder_names`` are the operations folder's, read before the caller's transaction.
+    """
+
+    prefix: str
+    timezone: str
+    folder_names: Iterable[str]
+
+
+_INSERT_QUOTE_SQL = """
+    INSERT INTO sales_quotes (number, customer_id, currency, created_by)
+    VALUES (%s, %s, %s, %s)
+    RETURNING id, number, customer_id, currency, state, pay_state, current_version, created_by
+"""
+_INSERT_VERSION_SQL = """
+    INSERT INTO sales_versions (quote_id, version, language, terms, validity_days)
+    VALUES (%s, 1, %s, %s, %s)
+"""
+_QUOTE_SQL = """
+    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by
+    FROM sales_quotes WHERE id = %s
+"""
+_LOCK_QUOTE_SQL = _QUOTE_SQL + " FOR UPDATE"
+_VERSION_SQL = """
+    SELECT id, version, language, terms, validity_days, valid_until, margin_pct, rate, total
+    FROM sales_versions WHERE quote_id = %s AND version = %s
+"""
+_LINES_SQL = """
+    SELECT text, quantity, product_id, unit, price, cost_pen
+    FROM sales_lines WHERE version_id = %s ORDER BY position
+"""
+_DELETE_LINES_SQL = "DELETE FROM sales_lines WHERE version_id = %s"
+_INSERT_LINE_SQL = """
+    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
+    VALUES (%(version_id)s, %(position)s, %(text)s, %(quantity)s, %(product_id)s, %(unit)s,
+            %(price)s, %(cost_pen)s)
+"""
+_SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s WHERE id = %s"
+_SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
+_SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
+_SET_PRICING_SQL = "UPDATE sales_versions SET margin_pct = %s, rate = %s WHERE quote_id = %s AND version = %s"
 
 # R-Q45: owed is unpaid, and either accepted or, unless cancelled, with money already received.
 _COUNT_OWED_SQL = """
@@ -29,3 +136,94 @@ async def count_owed(conn: AsyncConnection[Any], creators: frozenset[str] | None
     params = {"creators": None if creators is None else sorted(creators)}
     row = await (await conn.execute(_COUNT_OWED_SQL, params)).fetchone()
     return 0 if row is None else int(row[0])
+
+
+def line_amount(quantity: Decimal, price: Decimal) -> Decimal:
+    """Quantity times price, rounded half up to cents."""
+    return (quantity * price).quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def total_of(lines: Iterable[Line]) -> Decimal:
+    """The sum of the rounded amounts of the priced lines."""
+    amounts = (line_amount(line.quantity, line.price) for line in lines if line.price is not None)
+    return sum(amounts, Decimal("0.00"))
+
+
+async def create_quote(conn: AsyncConnection[Any], by: By, new: NewQuote, series: Series) -> Quote:
+    """Take the next number and create the draft with its version 1 (R-Q22)."""
+    year = by.at.astimezone(ZoneInfo(series.timezone)).year
+    number = await numbers.next_number(conn, series.prefix, year, series.folder_names)
+    async with conn.cursor(row_factory=class_row(Quote)) as cursor:
+        await cursor.execute(_INSERT_QUOTE_SQL, (number, new.customer_id, new.currency, by.actor))
+        quote = await cursor.fetchone()
+    if quote is None:
+        raise RuntimeError("the new quotation returned no row")
+    await conn.execute(_INSERT_VERSION_SQL, (quote.id, new.language, new.terms, new.validity_days))
+    await audit_change(conn, by, "create", number, asdict(new))
+    return quote
+
+
+async def get_quote(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = False) -> Quote | None:
+    """The quotation, or None; ``lock`` holds its row until the transaction ends."""
+    async with conn.cursor(row_factory=class_row(Quote)) as cursor:
+        await cursor.execute(_LOCK_QUOTE_SQL if lock else _QUOTE_SQL, (quote_id,))
+        return await cursor.fetchone()
+
+
+async def current_version(conn: AsyncConnection[Any], quote: Quote) -> Version:
+    """The version of ``quote`` the chat works on."""
+    async with conn.cursor(row_factory=class_row(Version)) as cursor:
+        await cursor.execute(_VERSION_SQL, (quote.id, quote.current_version))
+        version = await cursor.fetchone()
+    if version is None:
+        raise RuntimeError(f"{quote.number} has no version {quote.current_version}")
+    return version
+
+
+async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Line]:
+    """The lines of one version, in order."""
+    async with conn.cursor(row_factory=class_row(Line)) as cursor:
+        await cursor.execute(_LINES_SQL, (version_id,))
+        return await cursor.fetchall()
+
+
+async def replace_lines(conn: AsyncConnection[Any], by: By, quote: Quote, lines: Sequence[Line]) -> Decimal:
+    """Replace the current version's lines and total; returns the total.
+
+    The caller holds the quotation's lock.
+    """
+    version = await current_version(conn, quote)
+    await conn.execute(_DELETE_LINES_SQL, (version.id,))
+    for position, line in enumerate(lines, start=1):
+        row = {**asdict(line), "version_id": version.id, "position": position}
+        await conn.execute(_INSERT_LINE_SQL, row)
+    total = total_of(lines)
+    await conn.execute(_SET_TOTAL_SQL, (total, version.id))
+    detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
+    await audit_change(conn, by, "lines", quote.number, detail)
+    return total
+
+
+async def set_terms(conn: AsyncConnection[Any], by: By, quote: Quote, terms: str) -> None:
+    """Set the current version's payment terms."""
+    await conn.execute(_SET_TERMS_SQL, (terms, quote.id, quote.current_version))
+    await audit_change(conn, by, "terms", quote.number, {"terms": terms})
+
+
+async def set_validity(conn: AsyncConnection[Any], by: By, quote: Quote, days: int) -> None:
+    """Set how many days the current version is valid."""
+    await conn.execute(_SET_VALIDITY_SQL, (days, quote.id, quote.current_version))
+    await audit_change(conn, by, "validity", quote.number, {"validity_days": days})
+
+
+async def set_pricing(
+    conn: AsyncConnection[Any], by: By, quote: Quote, margin_pct: Decimal | None, rate: Decimal | None
+) -> None:
+    """Set the margin and exchange rate the current version was priced with."""
+    await conn.execute(_SET_PRICING_SQL, (margin_pct, rate, quote.id, quote.current_version))
+    detail = _plain({"margin_pct": margin_pct, "rate": rate})
+    await audit_change(conn, by, "pricing", quote.number, detail)
+
+
+def _plain(values: dict[str, Any]) -> dict[str, Any]:  # an audit detail is JSON
+    return {key: str(value) if isinstance(value, Decimal) else value for key, value in values.items()}
