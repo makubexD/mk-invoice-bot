@@ -85,6 +85,19 @@ _GIVE_UP_SQL = """
     UPDATE outbox SET state = 'dead', last_error = %(reason)s
     WHERE id IN (SELECT outbox_id FROM given_up)
 """
+_WAITING_SQL = """
+    SELECT outbox_id, buttons FROM k_held_messages
+    WHERE profile_id = %s AND released_at IS NULL AND rule_id = %s
+    FOR UPDATE
+"""
+_DROP_SQL = """
+    WITH given_up AS (
+        UPDATE k_held_messages SET released_at = now() WHERE outbox_id = ANY(%(ids)s)
+        RETURNING outbox_id
+    )
+    UPDATE outbox SET state = 'dead', last_error = %(reason)s
+    WHERE id IN (SELECT outbox_id FROM given_up)
+"""
 _RELEASE_SQL = """
     WITH freed AS (
         UPDATE k_held_messages AS h SET released_at = now()
@@ -176,6 +189,23 @@ async def _give_up_oldest(conn: AsyncConnection[Any], recipient: str, policy: Ho
 async def give_up(conn: AsyncConnection[Any], recipient: str, prefixes: Sequence[str], reason: str) -> None:
     """Drop what is held for ``recipient`` under one of these rule id ``prefixes``, never to be sent."""
     await conn.execute(_GIVE_UP_SQL, {"to": recipient, "prefixes": list(prefixes), "reason": reason})
+
+
+async def give_up_unless(
+    conn: AsyncConnection[Any],
+    recipient: str,
+    rule_id: str,
+    keeps: Callable[[Sequence[str]], bool],
+    reason: str,
+) -> None:
+    """Drop each held ``rule_id`` message of ``recipient`` whose button ids ``keeps`` refuses."""
+    cur = await conn.execute(_WAITING_SQL, (recipient, rule_id))
+    refused = [
+        outbox_id
+        for outbox_id, buttons in await cur.fetchall()
+        if not keeps([button["id"] for button in buttons])
+    ]
+    await conn.execute(_DROP_SQL, {"ids": refused, "reason": reason})
 
 
 async def release(conn: AsyncConnection[Any], limits: HeldNotices, recipient: str | None = None) -> None:

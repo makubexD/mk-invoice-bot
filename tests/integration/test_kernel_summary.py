@@ -150,7 +150,7 @@ async def test_summary_waits_for_the_hour_and_is_sent_once_a_day(db_pool: Pool) 
     [message] = await _sent(db_pool, OWNER)
     assert message["text"] == "Resumen · miércoles 10/03\nGastos: 1 gastos sin documento."
     assert [(button["id"], button["title"]) for button in message["buttons"]] == [
-        (PENDING_PRESS, "Ver pendientes")
+        (f"{PENDING_PRESS}:gastos", "Ver pendientes")
     ]
     assert message["rule_id"] == "K-012"
 
