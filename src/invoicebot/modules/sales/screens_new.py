@@ -10,7 +10,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, records
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, screen, step
+from invoicebot.modules.sales.screens import Seams, button, files_of, screen, step
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE
 
 logger = logging.getLogger(__name__)
@@ -130,12 +130,9 @@ async def create_draft(task: TaskContext, seams: Seams, msg: InboundMessage, cus
         )
         series = records.Series(settings.number_prefix, task.timezone, names)
         quote = await records.create_quote(conn, by, new, series)
-    files = drive.Files(
-        task.transaction, seams.folders, seams.sheets, settings, seams.operations_folder_id, task.timezone
-    )
     names_in_file = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
     try:
-        await drive.write_file(files, quote.id, by, names_in_file)
+        await drive.write_file(files_of(task, seams), quote.id, by, names_in_file)
     except StorageUnavailable as err:
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
     async with task.transaction() as conn:

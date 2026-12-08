@@ -1,0 +1,172 @@
+"""Typed lines and their products on both channels, against real Postgres (R-Q25)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    CatalogChat,
+    Channel,
+    clean_catalog_chat,
+)
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
+from invoicebot.modules.sales import proforma
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean_sales(db_pool: Pool) -> AsyncIterator[None]:
+    """No quotation or number left from another test."""
+    tables = ("sales_lines", "sales_versions", "sales_quotes", "k_numbers")
+    for turn in range(2):
+        async with db_pool.connection() as conn:
+            for table in tables:
+                await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+        if turn == 0:
+            yield
+
+
+def _button(replies: Any, title: str) -> str:
+    return next(b.id for b in replies[-1].buttons if b.title == title)
+
+
+async def _product(pool: Pool, name: str) -> None:
+    category = await add_category(pool, name)  # one each: a category name is unique
+    await add_product(pool, name, category)
+
+
+async def _lines(pool: Pool) -> list[tuple[str, str, bool]]:
+    async with pool.connection() as conn:
+        cursor = await conn.execute(
+            "SELECT text, trim_scale(quantity)::text, product_id IS NOT NULL "
+            "FROM sales_lines ORDER BY position"
+        )
+        return await cursor.fetchall()
+
+
+async def _draft(pool: Pool, tmp_path: Path, channel: Channel, sheet: FakeSheet) -> CatalogChat:
+    """A chat with a new draft, asked for its lines."""
+    folders = FakeFolders(OPERATIONS)
+    folders.add_top_folder("example-operations-folder-id")
+    chat = sales_chat(pool, tmp_path, channel, deps=sales_deps(folders, sheet))
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, currency, country) "
+            "VALUES ('customer', 'Cliente Uno SL', 'USD', 'España')"
+        )
+    await chat.send("/ventas")
+    await chat.press("ven_new")
+    replies = await chat.send("uno")
+    replies = await chat.press(_button(replies, "Es este"))
+    assert replies[-1].rule_id == "VE-006"
+    return chat
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_known_products_are_taken_and_shown(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q25: an exact hit is taken; VE-007 offers prices or leaving the draft."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+
+    replies = await chat.send("200 gaseosa ejemplo 500 ml\nsin cantidad")
+
+    assert [reply.rule_id for reply in replies] == ["VE-008", "VE-007"]
+    assert "200 caja Gaseosa Ejemplo 500 ml" in replies[-1].text
+    assert [b.title for b in replies[-1].buttons] == ["Poner precios ya", "Salir (borrador)"]
+    assert await _lines(db_pool) == [("Gaseosa Ejemplo 500 ml", "200", True)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_two_unknown_products_are_asked_one_after_the_other(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q25: VE-009, create the first (VE-010, VE-011, VE-012), then remove the second."""
+    await add_category(db_pool)
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+
+    replies = await chat.send("10 arroz\n5 quinua")
+    assert replies[-1].rule_id == "VE-009"
+    assert "arroz" in replies[-1].text
+    replies = await chat.press(_button(replies, "Crear producto"))
+    assert replies[-1].rule_id == "VE-010"
+    replies = await chat.send("Arroz Ejemplo 5 kg")
+    assert replies[-1].rule_id == "VE-011"
+    replies = await chat.press(replies[-1].buttons[0].id)
+
+    assert [reply.rule_id for reply in replies] == ["VE-012", "VE-009"]
+    assert "quinua" in replies[-1].text
+    replies = await chat.press(_button(replies, "Quitar línea"))
+    assert replies[-1].rule_id == "VE-007"
+    assert await _lines(db_pool) == [("Arroz Ejemplo 5 kg", "10", True)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_list_settles_a_line_after_the_chat_left(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q25: several candidates are listed; the draft and its question outlive "Salir"."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    await _product(db_pool, "Gaseosa Ejemplo 3 L")
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+
+    replies = await chat.send("10 gaseosa")
+    assert replies[-1].rule_id == "VE-013"
+    choice = _button(replies, "Gaseosa Ejemplo 3 L")
+    await chat.press("ven_exit")
+    replies = await chat.press(choice)
+
+    assert replies[-1].rule_id == "VE-007"
+    assert await _lines(db_pool) == [("Gaseosa Ejemplo 3 L", "10", True)]
+    replies = await chat.press(choice)
+    assert replies[-1].rule_id == "VE-007"
+    assert await _lines(db_pool) == [("Gaseosa Ejemplo 3 L", "10", True)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_similar_products_are_searched_by_word(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q25: "Buscar parecido" lists products sharing a word with the line."""
+    await _product(db_pool, "Quinua Ejemplo")
+    chat = await _draft(db_pool, tmp_path, channel, FakeSheet())
+
+    replies = await chat.send("10 saco de quinua negra grande")
+    if replies[-1].rule_id == "VE-009":
+        replies = await chat.press(_button(replies, "Buscar parecido"))
+
+    assert replies[-1].rule_id == "VE-013"
+    assert any(b.title == "Quinua Ejemplo" for b in replies[-1].buttons)
+
+
+async def test_a_hand_edit_is_taken_before_the_chat_change(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q31: the edited file wins, VE-090 says what it holds."""
+    await _product(db_pool, "Gaseosa Ejemplo 500 ml")
+    sheet = FakeSheet()
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], sheet)
+    await chat.send("200 gaseosa ejemplo 500 ml")
+    async with db_pool.connection() as conn:
+        row = await (await conn.execute("SELECT file_id FROM sales_versions")).fetchone()
+    assert row is not None
+    sheet.named[row[0], proforma.TERMS] = [["Pago al contado"]]
+
+    replies = await chat.send("5 gaseosa ejemplo 500 ml")
+
+    assert [reply.rule_id for reply in replies] == ["VE-090", "VE-007"]
+    assert await _lines(db_pool) == [("Gaseosa Ejemplo 500 ml", "200", True)]
+
+
+async def test_more_lines_than_the_file_holds_are_refused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q25: VE-091 and nothing is kept."""
+    chat = await _draft(db_pool, tmp_path, CHANNELS[0], FakeSheet())
+
+    replies = await chat.send("\n".join(["1 caja"] * (proforma.LINE_ROWS + 1)))
+
+    assert replies[-1].rule_id == "VE-091"
+    assert await _lines(db_pool) == []

@@ -25,6 +25,7 @@ from invoicebot.channels.base import (
     JoinAsk,
     Link,
     clean_name,
+    split_lines,
 )
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
@@ -165,6 +166,7 @@ def _parse_message(
                 profile_id=profile_id,
                 sender_role=sender_role(profile_id, owner_profile, admin_profiles),
                 text=text,
+                text_lines=split_lines(content.text),
                 attachments=content.attachments,
                 reply_to_external_id=_reply_to(message, chat_id),
                 received_at=received_at,

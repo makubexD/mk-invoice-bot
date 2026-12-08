@@ -18,6 +18,7 @@ from invoicebot.kernel.live_settings import (
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import handler, ids, screens
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
@@ -53,7 +54,14 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     if deps is None or deps.folders is None or deps.sheets is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive and Sheets are not wired")
     settings = _live(erp)
-    seams = screens.Seams(settings, deps.folders, deps.sheets, deps.sunat, erp.operations_folder_id)
+    seams = screens.Seams(
+        settings,
+        deps.folders,
+        deps.sheets,
+        deps.sunat,
+        erp.operations_folder_id,
+        catalog_api.load_matching(erp),
+    )
     return Module(
         name=NAME,
         area=ids.AREA,

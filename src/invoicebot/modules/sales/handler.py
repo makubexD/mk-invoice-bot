@@ -7,7 +7,13 @@ from dataclasses import dataclass
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import ids, records, rights, screens_new  # noqa: F401  registers its screens
+from invoicebot.modules.sales import (
+    ids,
+    records,
+    rights,
+    screens_lines,  # noqa: F401  registers its screens
+    screens_new,  # noqa: F401  registers its screens
+)
 from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, screen
 
 HOME = "home"

@@ -19,6 +19,9 @@ from invoicebot.modules.catalog.normalize import Dictionary, MergeKey, normalize
 from invoicebot.modules.catalog.products import NewAlias, NewProduct, Product
 from invoicebot.modules.catalog.settings import CatalogSettings
 
+#: How short and how long a typed product name may be.
+NAME_MIN, NAME_MAX = 2, 80
+
 
 @dataclass(frozen=True)
 class ProductRequest:

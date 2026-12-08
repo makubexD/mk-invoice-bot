@@ -21,8 +21,6 @@ from invoicebot.modules.catalog.view import back, button, clip, hide_row, page_n
 
 _SCREEN: Final = "newproduct"
 _SOURCE: Final = "typed"
-_NAME_MIN: Final = 2
-_NAME_MAX: Final = 80
 _UNIT_MAX: Final = 20
 _FACTOR_MAX: Final = 10_000
 #: With "Más" a page of categories leaves one of the list's 10 rows free.
@@ -56,7 +54,7 @@ async def _create_searched(ctx: CatalogContext, _msg: InboundMessage, _arg: str)
     """Start from "No tengo …": the searched text is offered as the name (CA-013)."""
     draft = None if ctx.focus is None else ctx.focus.state.get("draft")
     text = draft.get("text") if isinstance(draft, dict) else None
-    usable = isinstance(text, str) and _NAME_MIN <= len(text) <= _NAME_MAX
+    usable = isinstance(text, str) and adding.NAME_MIN <= len(text) <= adding.NAME_MAX
     await _ask_name(ctx, {"searched": text} if usable else {})
 
 
@@ -82,7 +80,7 @@ async def _take_searched(ctx: CatalogContext, msg: InboundMessage, arg: str) -> 
 @step("prod_name", "add_product")
 async def _typed_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> None:
     name = " ".join(text.split())
-    if not _NAME_MIN <= len(name) <= _NAME_MAX:
+    if not adding.NAME_MIN <= len(name) <= adding.NAME_MAX:
         await _ask_name(ctx, _draft(ctx) or {})
         return
     await _match_name(ctx, msg, name)
@@ -400,7 +398,7 @@ async def _typed_new_name(ctx: CatalogContext, msg: InboundMessage, text: str) -
         await ctx.open("product", msg, str(_record(ctx)))
         return
     name = " ".join(text.split())
-    if not _NAME_MIN <= len(name) <= _NAME_MAX:
+    if not adding.NAME_MIN <= len(name) <= adding.NAME_MAX:
         await _ask_new_name(ctx, product)
         return
     key = normalize(name, ctx.catalog.dictionary).key

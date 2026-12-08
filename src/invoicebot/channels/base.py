@@ -75,6 +75,9 @@ class InboundMessage(BaseModel):
     profile_id: str
     sender_role: SenderRole
     text: str = Field(default="", max_length=INBOUND_TEXT_MAX_CHARS)
+    #: The lines of a typed message that has several (E-D273); ``text`` holds them joined by spaces.
+    #: Never stored, so a stored message reads the same in the previous release.
+    text_lines: tuple[str, ...] = Field(default=(), exclude=True)
     attachments: list[Attachment] = Field(default_factory=list)
     reply_to_external_id: str | None = None
     button_id: str | None = None
@@ -258,6 +261,12 @@ class JoinAsk:
     user_id: str | None = field(default=None, repr=False)
     name: str = field(default="", repr=False)
     contact: str = field(default="", repr=False)
+
+
+def split_lines(raw: str) -> tuple[str, ...]:
+    """The safe, non-empty lines of a typed text; empty unless there are at least two (E-D273)."""
+    lines = tuple(line for part in raw.split("\n") if (line := replace_unsafe_chars(part)))
+    return lines if len(lines) > 1 else ()
 
 
 def clean_name(raw: str) -> str:

@@ -7,9 +7,10 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.live_settings import LiveSection
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders, SheetValues
-from invoicebot.modules.sales import ids
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import drive, ids
 from invoicebot.modules.sales.settings import SalesSettings
 from invoicebot.sunat.port import SunatPort
 
@@ -23,6 +24,19 @@ class Seams:
     sheets: SheetValues
     sunat: SunatPort
     operations_folder_id: str
+    matching: catalog_api.Matching
+
+
+def files_of(task: TaskContext, seams: Seams) -> drive.Files:
+    """What a file job run after the commit works with."""
+    return drive.Files(
+        task.transaction,
+        seams.folders,
+        seams.sheets,
+        seams.settings.current,
+        seams.operations_folder_id,
+        task.timezone,
+    )
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
