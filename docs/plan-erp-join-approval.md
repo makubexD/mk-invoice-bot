@@ -81,3 +81,22 @@ Files: `modules/admin/join.py` (new), `modules/admin/{handler,texts_es}.py`, `ke
   without an open conversation; a second or late press says the request is answered.
 
 Test: `uv run pytest -q tests/integration/test_erp_join_requests.py`
+
+## Finish notes
+
+All steps are committed and pushed. Full suite before the last test fix: 8,221 passed, 2 failed (`test_schema.py`,
+fixed since and passing), coverage 93.95%. Left: reviews (`py-code-reviewer` and `py-security-auditor`), PR, merge on
+`pr-ready` 0. No deploy.
+
+For the PR body:
+
+- Migration `0035` chains on `0034`, as `erp/quotations-a`'s `0033` does: whoever merges second rechains.
+- `erp/whatsapp-free-notices` also edits `test_erp_admin_channels.py`: expect a small conflict.
+- Codes open at the deploy stop working (E-D222). Set `whatsapp_bot_number` in `erp.yaml` to get `wa.me` links.
+- New texts to read: K-017, AD-138 to AD-145.
+
+Second PR (receipt users), after this one merges, with its own spec and plan. Owner's decisions, relayed by the
+coordinator 2026-12-07: the owner's Drive with one folder per person; the company's RUC as buyer; capture and filing
+only, none of the owner's personal or work flows; a person sees and corrects only their own, owner and admins see
+all. Everything free, set up in `/admin` with no server access. Brief:
+`../brief-join-by-approval.md`. ERP code never edits `pipeline/` or `rules/`; capture meets R-K21 today.
