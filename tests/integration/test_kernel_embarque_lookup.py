@@ -73,17 +73,3 @@ async def test_a_document_filed_twice_counts_once(conn: Conn) -> None:
     found = await embarque_lookup.shipped(conn, [1])
 
     assert found[1].invoiced == Decimal(90)
-
-
-async def test_something_typed_and_unconfirmed_is_not_counted(conn: Conn) -> None:
-    """R-W9, R-E25: not until the admin confirms it or the invoice step is done."""
-    operation = await embarque(conn, 1, "a", date(2026, 12, 1))
-    await export_file(conn, operation, "invoice", "100")
-    await conn.execute("UPDATE exports_files SET typed_unconfirmed = true")
-
-    assert (await embarque_lookup.shipped(conn, [1]))[1].invoiced is None
-
-    await conn.execute(
-        "INSERT INTO exports_documents (operation_id, invoice_ok_at) VALUES (%s, now())", (operation,)
-    )
-    assert (await embarque_lookup.shipped(conn, [1]))[1].invoiced == Decimal(100)

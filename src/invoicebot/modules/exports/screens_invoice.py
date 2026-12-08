@@ -379,6 +379,5 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
-    unconfirmed = not rights.allowed(ctx.areas, "accept")
-    await records.set_read(ctx.conn, int(state["file"]), doc, None, unconfirmed=unconfirmed)
+    await records.set_read(ctx.conn, int(state["file"]), doc, None)
     await _accepted(ctx, operation, doc)

@@ -22,10 +22,8 @@ _SHIPPED_SQL = """
 """
 # shortcut: an export file has no currency; its amount is taken as the quotation's (E-D463).
 _ISSUED_SQL = """
-    SELECT f.id, f.operation_id, f.kind, f.doc, f.total,
-           f.typed_unconfirmed AND d.invoice_ok_at IS NULL
-    FROM exports_files f LEFT JOIN exports_documents d USING (operation_id)
-    WHERE f.operation_id = ANY(%s) AND f.kind IN ('invoice', 'credit_note') ORDER BY f.id
+    SELECT id, operation_id, kind, doc, total FROM exports_files
+    WHERE operation_id = ANY(%s) AND kind IN ('invoice', 'credit_note') ORDER BY id
 """
 _LOADED_SQL = """
     SELECT quote_id FROM exports_operations
@@ -39,7 +37,7 @@ class Shipped:
     """One quotation's embarque.
 
     ``invoiced`` is its export invoices less its credit notes, None until there is a numbered
-    invoice and every document has its amount, and while something typed waits for the admin.
+    invoice and every document has its amount.
     """
 
     load_date: date | None
@@ -53,12 +51,11 @@ class _File:
     kind: str
     doc: str | None
     total: Decimal | None
-    waits: bool
 
 
 def _invoiced(filed: list[_File]) -> Decimal | None:
     documents = export_amounts.counted(filed)
-    if not any(f.kind == "invoice" for f in documents) or any(f.total is None or f.waits for f in documents):
+    if not any(f.kind == "invoice" for f in documents) or any(f.total is None for f in documents):
         return None
     return export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in documents)
 
