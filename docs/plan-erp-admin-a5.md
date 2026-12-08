@@ -66,6 +66,7 @@ daily, invoice and settings tests.
 - `specs/erp/admin/spec.md`: R-A25 and E-D230 to E-D232.
 - `config/erp.example.yaml`, `docs/runbook.md`: these keys are defaults; `/admin` → Ajustes changes them.
 - `docs/plan-erp.md`: A5 done.
-- An integration test: the admin changes a time and a day in the chat, and the module's task reads them.
+- Tests: a changed time is the one each module's task reads, a time stored before startup is used from the first
+  look, and the chat change of a time and a day is covered by the kinds tests on a made-up module.
 
-Test: `uv run pytest -q tests/integration/test_admin_settings_times.py` (or beside the A4 settings tests).
+Test: `uv run pytest -q tests/integration/test_erp_schedules.py tests/integration/test_kernel_wiring.py`.
