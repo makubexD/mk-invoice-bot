@@ -127,9 +127,8 @@ async def received(conn: AsyncConnection[Any], quote_id: int, *, without: int | 
 
 
 async def owed(conn: AsyncConnection[Any], quote: records.Quote, *, without: int | None = None) -> Decimal:
-    """The current version's total minus the shares received (R-Q41); negative with money in favour."""
-    version = await records.current_version(conn, quote)
-    return version.total - await received(conn, quote.id, without=without)
+    """``records.money_total`` minus the shares received (R-Q41); negative with money in favour."""
+    return await records.money_total(conn, quote.id) - await received(conn, quote.id, without=without)
 
 
 async def _evidence_name(conn: AsyncConnection[Any], quote_ids: list[int], ext: str) -> str:
@@ -159,8 +158,7 @@ async def _settle(  # noqa: PLR0913  # one quotation's new pay state and what it
     amount: Decimal,
     account: str,
 ) -> None:
-    version = await records.current_version(conn, quote)
-    await records.set_pay_state(conn, quote.id, version.total)
+    await records.set_pay_state(conn, quote.id)
     detail = {"receipt": receipt_id, "amount": str(amount), "account": account}
     await audit_change(conn, by, action, quote.number, detail)
 

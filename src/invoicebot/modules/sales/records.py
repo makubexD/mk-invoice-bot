@@ -175,21 +175,32 @@ _SET_PAY_STATE_SQL = """
     FROM (SELECT coalesce(sum(amount), 0) AS paid FROM sales_shares WHERE quote_id = %(id)s) p
     WHERE q.id = %(id)s AND q.pay_state <> 'closed'
 """
+# A discarded version's number is not used again (R-E20).
 _NEW_VERSION_SQL = """
     INSERT INTO sales_versions
         (quote_id, version, language, terms, validity_days, margin_pct, rate, total)
-    SELECT quote_id, version + 1, language, terms, validity_days, margin_pct, rate, total
-    FROM sales_versions WHERE id = %s
-    RETURNING id
+    SELECT quote_id, (SELECT max(m.version) + 1 FROM sales_versions m WHERE m.quote_id = o.quote_id),
+           language, terms, validity_days, margin_pct, rate, total
+    FROM sales_versions o WHERE id = %s
+    RETURNING id, version
 """
 _COPY_LINES_SQL = """
     INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
     SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
     FROM sales_lines WHERE version_id = %s
 """
-_REOPEN_SQL = "UPDATE sales_quotes SET state = 'draft', current_version = current_version + 1 WHERE id = %s"
+# A held quotation stays "Aceptada" while its new version is a draft (R-E20).
+_REOPEN_SQL = """
+    UPDATE sales_quotes
+    SET current_version = %s, state = CASE WHEN held_at IS NULL THEN 'draft' ELSE state END
+    WHERE id = %s
+"""
 _EARLIER_FILE_SQL = """
-    SELECT file_id FROM sales_versions WHERE quote_id = %s AND version = %s AND language = %s
+    SELECT file_id
+    FROM (SELECT file_id, language FROM sales_versions
+          WHERE quote_id = %s AND version < %s AND discarded_at IS NULL
+          ORDER BY version DESC LIMIT 1) earlier
+    WHERE language = %s
 """
 _SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
 _SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
@@ -256,7 +267,7 @@ _ADOPT_SQL = """
     WHERE q.id = %s AND q.held_at IS NOT NULL AND q.versions_closed_at IS NULL AND q.state = 'accepted'
       AND v.quote_id = q.id AND v.version = %s AND v.version = q.current_version
       AND v.version > q.agreed_version AND v.pdf_file_id IS NOT NULL AND v.discarded_at IS NULL
-    RETURNING q.number, v.total
+    RETURNING q.number
 """
 _DISCARD_VERSIONS_SQL = """
     UPDATE sales_versions v SET discarded_at = now()
@@ -275,9 +286,10 @@ _CLOSE_VERSIONS_SQL = """
     WHERE id = %s AND held_at IS NOT NULL AND versions_closed_at IS NULL
     RETURNING number
 """
-_AGREED_TOTAL_SQL = """
+# Money follows the agreed version of a held quotation, never its draft (R-E20).
+_MONEY_TOTAL_SQL = """
     SELECT v.total FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
-    WHERE q.id = %s AND v.version = q.agreed_version
+    WHERE q.id = %s AND v.version = coalesce(q.agreed_version, q.current_version)
 """
 
 
@@ -329,10 +341,9 @@ async def adopt(conn: AsyncConnection[Any], by: By, quote_id: int, version: int)
     row = await (await conn.execute(_ADOPT_SQL, (quote_id, version))).fetchone()
     if row is None:
         return False
-    number, total = row
     await conn.execute(_FREEZE_SQL, (quote_id, version))
-    await set_pay_state(conn, quote_id, total)
-    await audit_change(conn, by, "adopt", number, {"version": version})
+    await set_pay_state(conn, quote_id)
+    await audit_change(conn, by, "adopt", row[0], {"version": version})
     return True
 
 
@@ -345,9 +356,7 @@ async def discard(conn: AsyncConnection[Any], by: By, quote_id: int) -> bool:
     if not dropped:
         return False
     await conn.execute(_BACK_TO_AGREED_SQL, (quote_id,))
-    row = await (await conn.execute(_AGREED_TOTAL_SQL, (quote_id,))).fetchone()
-    if row is not None:
-        await set_pay_state(conn, quote_id, row[0])
+    await set_pay_state(conn, quote_id)
     await audit_change(conn, by, "discard", quote.number, {"versions": sorted(dropped)})
     return True
 
@@ -367,6 +376,7 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     elif quote.current_version > held.agreed_version:
         await conn.execute(_TO_DRAFT_SQL, (quote_id,))
     await conn.execute(_UNHOLD_SQL, (quote_id,))
+    await set_pay_state(conn, quote_id)  # a kept draft's total counts from here
     await audit_change(conn, by, "release", quote.number, {})
 
 
@@ -432,8 +442,17 @@ async def add_favor(conn: AsyncConnection[Any], quote_id: int, extra: Decimal) -
     await conn.execute(_ADD_FAVOR_SQL, (extra, quote_id))
 
 
-async def set_pay_state(conn: AsyncConnection[Any], quote_id: int, total: Decimal) -> None:
-    """Pendiente, Parcial or Pagada from the shares against ``total``; a closed one stays closed."""
+async def money_total(conn: AsyncConnection[Any], quote_id: int) -> Decimal:
+    """The total the customer owes: the agreed version's while held, else the current one's."""
+    row = await (await conn.execute(_MONEY_TOTAL_SQL, (quote_id,))).fetchone()
+    if row is None:
+        raise RuntimeError(f"quotation {quote_id} has no version to owe")
+    return Decimal(row[0])
+
+
+async def set_pay_state(conn: AsyncConnection[Any], quote_id: int) -> None:
+    """Pendiente, Parcial or Pagada from the shares against ``money_total``; closed stays closed."""
+    total = await money_total(conn, quote_id)
     await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote_id})
 
 
@@ -522,14 +541,16 @@ async def replace_lines(
         await conn.execute(_INSERT_LINE_SQL, row)
     total = total_of(lines) if total is None else total
     await conn.execute(_SET_TOTAL_SQL, (total, version.id))
-    await set_pay_state(conn, quote.id, total)
+    await set_pay_state(conn, quote.id)
     detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
     await audit_change(conn, by, "lines", quote.number, detail)
     return total
 
 
 async def new_version(conn: AsyncConnection[Any], by: By, quote: Quote) -> None:
-    """Copy the current version as n+1, a draft; the older one is not touched (R-Q36).
+    """Copy the current version as a draft after the highest ever made (R-Q36, R-E20).
+
+    The older one is not touched.
 
     The caller holds the quotation's lock.
     """
@@ -538,8 +559,8 @@ async def new_version(conn: AsyncConnection[Any], by: By, quote: Quote) -> None:
     if row is None:
         raise RuntimeError(f"{quote.number} got no new version")
     await conn.execute(_COPY_LINES_SQL, (row[0], old.id))
-    await conn.execute(_REOPEN_SQL, (quote.id,))
-    await audit_change(conn, by, "version", quote.number, {"version": old.version + 1})
+    await conn.execute(_REOPEN_SQL, (row[1], quote.id))
+    await audit_change(conn, by, "version", quote.number, {"version": row[1]})
 
 
 async def earlier_file(conn: AsyncConnection[Any], quote: Quote, version: Version) -> str | None:

@@ -139,7 +139,7 @@ async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
         customer=await customer_name(ctx, quote),
         state=ctx.texts[_STATES[quote.state]],
         valid=f" · {until}" if until else "",
-        total=drafts.money(quote.currency, version.total),
+        total=drafts.money(quote.currency, await records.money_total(ctx.conn, quote.id)),
         pay=ctx.texts[_PAY_STATES[quote.pay_state]],
         version=version.version,
         creator=(await records.people_names(ctx.conn)).get(quote.created_by, ""),
