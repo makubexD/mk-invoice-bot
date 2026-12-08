@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
-from datetime import time
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button
@@ -15,8 +14,6 @@ from invoicebot.modules.bank import coverage, ids
 from invoicebot.modules.bank.names import account_list_label, capped, month_name, month_runs
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import FOLDER, LATER, SEND
-
-REMINDER_AT = time(9, 0)
 
 _ALL_FILED = "BA-004"
 _LAST_MONTH_MISSING = "BA-001"
@@ -83,4 +80,4 @@ def reminder_task(live: LiveSection[BankSettings], folders: Folders) -> ModuleTa
                 conn, ctx.owner, status.text_id, record=status.record, buttons=buttons, **status.values
             )
 
-    return ModuleTask(ids.TASK, REMINDER_AT, run)
+    return ModuleTask(ids.TASK, lambda: live.current.reminder_at, run)

@@ -13,6 +13,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
 from invoicebot.kernel.live_settings import (
     ChoiceKind,
+    DayKind,
     FolderKind,
     NumberKind,
     PairsKind,
@@ -60,14 +61,15 @@ _ASK: dict[type[SettingKind], str] = {
     FolderKind: "AD-067",
     SheetKind: "AD-068",
     NumberKind: "AD-069",
+    DayKind: "AD-097",
     PercentKind: "AD-080",
     TextKind: "AD-081",
     TimeKind: "AD-082",
     ChoiceKind: "AD-083",
 }
 _NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
-#: What a saved and a restored value say; a time may already have passed today (E-D208).
-_APPLIES: dict[type[SettingKind], tuple[str, str]] = {TimeKind: ("AD-084", "AD-085")}
+#: What a saved and a restored value say; today's run of a time or a day may already be done (E-D208).
+_APPLIES: dict[type[SettingKind], tuple[str, str]] = dict.fromkeys((TimeKind, DayKind), ("AD-084", "AD-085"))
 _APPLIES_NOW = ("AD-077", "AD-079")
 #: What :func:`_tried` returns for a refused value; None is a value a choice may hold.
 _REFUSED = object()
@@ -177,6 +179,7 @@ _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage
     FolderKind: _take_folder,
     SheetKind: _take_sheet,
     NumberKind: _take_number,
+    DayKind: _take_number,
     PercentKind: _take_percent,
     TextKind: _take_text,
     TimeKind: _take_time,
