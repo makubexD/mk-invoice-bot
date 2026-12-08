@@ -125,16 +125,33 @@ def document_payload(to: str, media_id: str, filename: str, caption: str) -> dic
     }
 
 
-def template_payload(to: str, name: str, language: str, body_params: Sequence[str]) -> dict[str, Any]:
-    """Build a template message, omitting the components key when it has no body params."""
+def template_payload(
+    to: str, name: str, language: str, body_params: Sequence[str], *, quick_reply: str | None = None
+) -> dict[str, Any]:
+    """Build a template message, omitting the components key when it has none.
+
+    ``quick_reply`` is the payload Meta sends back when the template's first button is pressed (R-Q8).
+    """
     template: dict[str, Any] = {"name": name, "language": {"code": language}}
+    components: list[dict[str, Any]] = []
     if body_params:
-        template["components"] = [
+        components.append(
             {
                 "type": "body",
                 "parameters": [{"type": "text", "text": param} for param in body_params],
             }
-        ]
+        )
+    if quick_reply is not None:
+        components.append(
+            {
+                "type": "button",
+                "sub_type": "quick_reply",
+                "index": "0",
+                "parameters": [{"type": "payload", "payload": quick_reply}],
+            }
+        )
+    if components:
+        template["components"] = components
     return {
         "messaging_product": PRODUCT,
         "to": to,

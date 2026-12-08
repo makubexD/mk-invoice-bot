@@ -23,7 +23,7 @@ from invoicebot.channels.whatsapp.client import (
     whatsapp_secrets,
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
-from invoicebot.channels.whatsapp.transport import make_transport
+from invoicebot.channels.whatsapp.transport import Holder, holding_transport, make_transport
 from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
@@ -44,7 +44,8 @@ class WhatsAppBuilder:
 
     It is bound to the process's data directory, where the transport reads documents (D194).
     ``sender_fallback`` extends the sender index, and ``extra_addresses`` is the live
-    ``{profile id: WhatsApp number}`` map added to the config's (R-K19).
+    ``{profile id: WhatsApp number}`` map added to the config's (R-K19). ``holder`` keeps the
+    module messages that find the window closed (R-Q8).
     """
 
     def __init__(
@@ -53,10 +54,12 @@ class WhatsAppBuilder:
         *,
         sender_fallback: SenderFallback | None = None,
         extra_addresses: Mapping[str, str] | None = None,
+        holder: Holder | None = None,
     ) -> None:
         self._data_dir = data_dir
         self._sender_fallback = sender_fallback
         self._extra_addresses = extra_addresses
+        self._holder = holder
 
     def configured(self, cfg: Config) -> bool:
         """Return whether ``cfg`` enables this channel, whatever its secrets (D183)."""
@@ -83,9 +86,7 @@ class WhatsAppBuilder:
         )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
-            transport=_transport(
-                cfg, channel, client, intake_deps.pool, self._data_dir, self._extra_addresses
-            ),
+            transport=self._transport(cfg, channel, client, intake_deps.pool),
             media_source=WhatsAppMediaSource(client),
             router=make_router(
                 _webhook_deps(
@@ -98,6 +99,30 @@ class WhatsAppBuilder:
             ),
         )
 
+    def _transport(
+        self, cfg: Config, channel: WhatsAppChannel, client: WhatsAppClient, pool: Pool
+    ) -> Transport:
+        """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
+        numbers: Mapping[str, str] = {
+            name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp
+        }
+        if self._extra_addresses is not None:
+            numbers = ConfigFirst(numbers, self._extra_addresses)
+        on_token_rejected = partial(alert_channel_token, pool, cfg, "WhatsApp")
+        transport = make_transport(
+            client,
+            pool,
+            numbers=numbers,
+            data_dir=self._data_dir,
+            channel=channel,
+            on_token_rejected=on_token_rejected,
+        )
+        if self._holder is None:
+            return transport
+        return holding_transport(
+            transport, client, self._holder, numbers=numbers, on_token_rejected=on_token_rejected
+        )
+
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:
         """Return the code of the first secret a configured WhatsApp channel lacks (R-9.6)."""
         if not self.configured(cfg):
@@ -107,30 +132,6 @@ class WhatsAppBuilder:
         if not channel_secrets(store).enabled:
             return "secrets:channels"
         return None
-
-
-def _transport(
-    cfg: Config,
-    channel: WhatsAppChannel,
-    client: WhatsAppClient,
-    pool: Pool,
-    data_dir: Path,
-    extra_addresses: Mapping[str, str] | None,
-) -> Transport:
-    """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-    numbers: Mapping[str, str] = {
-        name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp
-    }
-    if extra_addresses is not None:
-        numbers = ConfigFirst(numbers, extra_addresses)
-    return make_transport(
-        client,
-        pool,
-        numbers=numbers,
-        data_dir=data_dir,
-        channel=channel,
-        on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),
-    )
 
 
 def _webhook_deps(
