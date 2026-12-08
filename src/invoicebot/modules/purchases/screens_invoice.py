@@ -18,7 +18,7 @@ from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.purchases import assembly, check, invoice, payments, records
+from invoicebot.modules.purchases import assembly, check, invoice, mail_records, payments, records
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
@@ -27,6 +27,7 @@ from invoicebot.modules.purchases.screens import (
     button,
     expense_closed,
     may_pay,
+    number_in,
     product_name,
     screen,
     sent_file,
@@ -57,6 +58,7 @@ _HIDDEN = "—"
 _NOTE_CHARS = 200
 #: SUNAT's type of a factura.
 _FACTURA = "01"
+_PDF_START = b"%PDF-"
 
 
 async def _record(ctx: ModuleContext, request: records.Request) -> str:
@@ -172,6 +174,11 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     if (total := typed_amount(text)) is None:
         await _ask_total(ctx, request)
         return
+    if (mail := state.get("mail")) is not None:
+        await ctx.close_focus()
+        typed_in = (state["doc"], total)
+        ctx.after_commit(lambda task: _from_mail(seams, task, msg, request.id, mail, typed_in))
+        return
     attachment = Attachment.model_validate(state["attachment"])
     kept = msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
     try:
@@ -185,6 +192,70 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         return
     typed = invoice.Found(state["doc"], total, request.currency, file.data, file.mime, ext)
     await _file(ctx, seams, request, typed, "CP-180")
+
+
+@screen("mailinv")
+async def _from_thread(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Es la factura" on a file of the thread (R-Q67): a PDF asks number and total, an XML says them."""
+    request_arg, _, held = arg.partition("_")
+    if (request := await _fileable(ctx, seams, msg, request_arg)) is None:
+        return
+    event, _, place = held.partition("_")
+    found = await mail_records.reply_file(ctx.conn, request.id, number_in(event), number_in(place))
+    if found is None:
+        await SCREENS["card"](ctx, seams, msg, request_arg)
+        return
+    mail = [found[0], number_in(place), found[1]]
+    if found[1].lower().endswith(".pdf"):
+        await ctx.set_focus(_DOC, {"request": request.id, "mail": mail})
+        await ctx.reply("CP-076", record=await _record(ctx, request))
+        return
+    await ctx.close_focus()
+    ctx.after_commit(lambda task: _from_mail(seams, task, msg, request.id, mail, None))
+
+
+async def _from_mail(
+    seams: Seams,
+    task: TaskContext,
+    msg: InboundMessage,
+    request_id: int,
+    mail: list[Any],
+    typed: tuple[str, Decimal] | None,
+) -> None:
+    """Read the file once the press is committed and file it; ``typed`` is a PDF's number and total."""
+    message_id, place, name = mail
+    try:
+        files = await seams.mailbox.attachments(message_id)
+    except expenses_api.StorageUnavailable as err:
+        logger.warning("purchases: the mail could not be read: %s", type(err).__name__)
+        files = None
+    env, said, person = None, None, ""
+    async with seams.filing, task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        # The person's rights and the request may have changed while the mail answered.
+        request = await visible_request(ctx, str(request_id), lock=True)
+        if request is None or request.state != "accepted" or not may_pay(ctx):
+            return
+        record = await _record(ctx, request)
+        if files is None:
+            await ctx.reply("CP-198", record=record)
+            return
+        data = files[place].data if place < len(files) else b""
+        if typed is None:
+            found = await _read_xml(ctx, seams, request, MediaFile(data, "application/xml", name))
+            if found is None or not found.total:
+                supplier = await supplier_name(ctx, request.supplier_id)
+                await ctx.reply("CP-178", record=record, supplier=supplier)
+                return
+        elif data.startswith(_PDF_START):
+            found = invoice.Found(typed[0], typed[1], request.currency, data, "application/pdf", "pdf")
+        else:
+            await ctx.reply("CP-199", record=record, file=name)
+            return
+        env, person = seams.expenses_env(ctx), ctx.person
+        said, _ = await _filed(ctx, seams, env, request, found, "CP-198")
+    if said is not None and env is not None:
+        await expenses_api.sync(env, said.expense_id, person=person)(task)
 
 
 async def _file(

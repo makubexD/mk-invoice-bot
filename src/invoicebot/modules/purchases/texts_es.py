@@ -252,6 +252,8 @@ PURCHASES = Catalog(
         "CP-195": "No pude leer el hilo en el correo. Prueba más tarde.",
         "CP-196": "No pude guardar {file} en Drive. Lo intento de nuevo.",
         "CP-197": "{file} no es un PDF que pueda guardar. Los precios quedan.",
+        "CP-198": 'Ahora no pude guardar y no guardé nada. Toca "Es la factura" otra vez en un rato.',
+        "CP-199": "{file} no es un PDF que pueda guardar. No guardé nada.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
