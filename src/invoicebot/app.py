@@ -82,6 +82,7 @@ from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.held import CHECKED_ON_RELEASE
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
@@ -240,6 +241,7 @@ def _hold_policy(cfg: Config, wirings: Sequence[ChannelWiring], pool: Pool) -> H
         reachable={wiring.name: wiring.anytime for wiring in wirings if wiring.anytime is not None},
         limits=cfg.limits.held_notices,
         on_overflow=partial(alert_held_overflow, pool, cfg),
+        unswept=CHECKED_ON_RELEASE,
     )
 
 

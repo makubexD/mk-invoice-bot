@@ -39,7 +39,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.kernel.summary import PENDING_PRESS, answer_pending
+from invoicebot.kernel.summary import answer_pending, is_pending_press
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -107,7 +107,7 @@ def _button_decision(
 ) -> Decision:
     """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
     button = msg.button_id or ""
-    if button == PENDING_PRESS:
+    if is_pending_press(button):
         return ShowPending()
     if button == NOTICES_PRESS:
         return Swallow()  # R-Q8: the release before this decision was all it asked for
@@ -205,7 +205,7 @@ class FrontDoor:
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
-        await release(conn, msg, self.held_limits, await self._lost_prefixes(conn, msg))
+        await release(conn, msg, self.held_limits, *await self._held_rights(conn, msg))
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
@@ -232,14 +232,16 @@ class FrontDoor:
             self._start_after_commit(ctx)
         return True
 
-    async def _lost_prefixes(self, conn: AsyncConnection[Any], msg: InboundMessage) -> list[str]:
-        """The text id prefixes of the business modules whose area the sender does not hold."""
+    async def _held_rights(
+        self, conn: AsyncConnection[Any], msg: InboundMessage
+    ) -> tuple[frozenset[str], list[str]]:
+        """The sender's areas, and the text id prefixes of the business modules outside them."""
         if msg.channel != HELD_CHANNEL:  # only that channel holds messages
-            return []
+            return frozenset(), []
         async with conn.transaction():
             granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         areas = areas_for(msg.sender_role, granted)
-        return [
+        return areas, [
             m.catalog.prefix
             for m in self.registry.modules
             if m.area in BUSINESS_AREAS and m.area not in areas

@@ -26,6 +26,7 @@ from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, LiveTexts
+from invoicebot.kernel.texts_es import SUMMARY_TEXT
 from invoicebot.queue.outbox import OutboxSender, Transport, add
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import touch_window
@@ -425,3 +426,45 @@ async def test_the_owner_gets_every_held_message_without_grants(db_pool: Pool) -
     await _writes(db_pool)
 
     assert [message["text"] for message in await _queued(db_pool)] == ["gasto", "cobertura"]
+
+
+@pytest.mark.parametrize(
+    ("button_id", "role", "granted", "released"),
+    [
+        ("k_pend:ventas", "sender", (), False),
+        ("k_pend:ventas,compras", "sender", ("compras",), False),
+        ("k_pend:ventas", "sender", ("ventas",), True),
+        ("k_pend:ventas", "sender", ("ventas", "compras"), True),
+        ("k_pend:ventas,admin", "admin", (), True),
+        ("k_pend:admin", "sender", ("ventas",), False),
+        ("k_pend:ventas,admin", "sender", ("ventas",), False),
+        ("k_pend", "owner", (), False),
+    ],
+    ids=[
+        "area lost",
+        "one of two lost",
+        "kept",
+        "one gained",
+        "still admin",
+        "no longer admin",
+        "demoted, area kept",
+        "bare",
+    ],
+)
+async def test_a_held_summary_needs_what_it_speaks_of(
+    db_pool: Pool, button_id: str, role: SenderRole, granted: tuple[str, ...], released: bool
+) -> None:
+    """R-Q8, E-D276: a held daily summary does not reach someone who lost what it speaks of."""
+    press = Button(id=button_id, title="Ver pendientes")
+    await _queue(db_pool, "Resumen", rule_id=SUMMARY_TEXT, buttons=(press,))
+    await _queue(db_pool, "Gasto", rule_id=EXPENSE_ID)
+    await _deliver(db_pool, _transport(db_pool, Meta(), _notice(db_pool)))
+    async with db_pool.connection() as conn:
+        for area in granted:
+            await store.grant(conn, PERSON, area, "p-owner", datetime.now(UTC) - timedelta(minutes=1))
+
+    await _writes(db_pool, role=role)
+
+    texts = [message["text"] for message in await _queued(db_pool)]
+    assert ("Resumen" in texts) is released
+    assert ("Gasto" in texts) is (role != "sender")

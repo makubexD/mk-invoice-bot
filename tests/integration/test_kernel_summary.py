@@ -150,7 +150,7 @@ async def test_summary_waits_for_the_hour_and_is_sent_once_a_day(db_pool: Pool) 
     [message] = await _sent(db_pool, OWNER)
     assert message["text"] == "Resumen · miércoles 10/03\nGastos: 1 gastos sin documento."
     assert [(button["id"], button["title"]) for button in message["buttons"]] == [
-        (PENDING_PRESS, "Ver pendientes")
+        (f"{PENDING_PRESS}:gastos,admin", "Ver pendientes")
     ]
     assert message["rule_id"] == "K-012"
 
@@ -219,6 +219,8 @@ async def test_admin_gets_yesterday_s_deliveries_as_the_last_line(db_pool: Pool)
     [worker] = await _sent(db_pool, WORKER)
     assert owner["text"].endswith("\nFacturas: 2 guardadas ayer.")
     assert "Facturas" not in worker["text"]
+    assert [button["id"] for button in owner["buttons"]] == [f"{PENDING_PRESS}:gastos,admin"]
+    assert [button["id"] for button in worker["buttons"]] == [f"{PENDING_PRESS}:gastos"]
 
 
 async def test_longest_summary_still_fits_with_its_button(db_pool: Pool) -> None:

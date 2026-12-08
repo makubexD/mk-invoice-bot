@@ -240,12 +240,17 @@ async def _linked_expense(
     return None, parsed
 
 
+def to_cents(value: Decimal) -> Decimal:
+    """Round a sheet's money half up, as ``numeric`` rounds: a row and the book's total alike."""
+    return value.quantize(_CENT, ROUND_HALF_UP)
+
+
 def _amount(cell: Cell) -> Decimal | None:
     """Return the cell as the column stores it, rounded as ``numeric`` rounds, or None."""
     if not isinstance(cell, Decimal) or abs(cell) >= _AMOUNT_LIMIT:
         return None
     # A formula's cell carries float noise, and rounding may reach the limit.
-    stored = cell.quantize(_CENT, ROUND_HALF_UP)
+    stored = to_cents(cell)
     return stored if abs(stored) < _AMOUNT_LIMIT else None
 
 

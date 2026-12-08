@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
@@ -11,7 +11,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel import store, texts_es
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.capture_lookup import delivered_count
@@ -32,8 +32,27 @@ _MAX_ROWS = 9
 _EVERY = timedelta(minutes=1)
 _WEEKDAYS = tuple(texts_es.WEEKDAYS)
 _ADMIN_ROLES = ("owner", "admin")
+#: What the button names for an owner's or admin's summary: its lines count everyone's records.
+_ADMIN_MARK = "admin"
 
 logger = logging.getLogger(__name__)
+
+
+def is_pending_press(button_id: str) -> bool:
+    """Whether the id is "Ver pendientes", with or without what its summary speaks of."""
+    return button_id.partition(":")[0] == PENDING_PRESS
+
+
+def may_still_read(button_ids: Sequence[str], role: SenderRole, areas: frozenset[str]) -> bool:
+    """Whether a held summary speaks only of what its reader still holds (R-Q8, E-D276).
+
+    ``button_ids`` are the summary's own; one that names nothing cannot be checked, so it is refused.
+    """
+    named = {name for each in button_ids for name in each.partition(":")[2].split(",") if name}
+    holds = set(areas) - {_ADMIN_MARK}
+    if role in _ADMIN_ROLES:
+        holds.add(_ADMIN_MARK)
+    return bool(named) and named <= holds
 
 
 def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, SummarySource]]:
@@ -50,16 +69,16 @@ async def _area_lines(
     texts: Mapping[str, str],
     scope: SummaryScope,
     areas: frozenset[str],
-) -> list[str]:
-    """One K-013 line per area that has something to say."""
+) -> dict[str, str]:
+    """One K-013 line per area that has something to say, by area."""
     parts: dict[str, list[str]] = {}
     for area, source in _sources(registry, areas):
         for line in await source.lines(conn, scope):
             parts.setdefault(area, []).append(texts[line.text_id].format(**line.values))
-    return [
-        texts[texts_es.SUMMARY_AREA_LINE].format(area=AREA_TITLES[area], parts=" ".join(said))
+    return {
+        area: texts[texts_es.SUMMARY_AREA_LINE].format(area=AREA_TITLES[area], parts=" ".join(said))
         for area, said in parts.items()
-    ]
+    }
 
 
 @dataclass(frozen=True)
@@ -112,7 +131,9 @@ class Summary:
             )
             if cur.rowcount == 0:
                 return
-            lines = await _area_lines(conn, self.registry, self.texts, scope, areas)
+            said = await _area_lines(conn, self.registry, self.texts, scope, areas)
+            named = [*said, _ADMIN_MARK] if admin else list(said)
+            lines = list(said.values())
             if admin:
                 saved = await delivered_count(conn, day - timedelta(days=1), self.services.timezone)
                 if saved:
@@ -124,7 +145,8 @@ class Summary:
                 date=f"{day:%d/%m}",
                 lines="\n".join(lines),
             )
-            buttons = fit_buttons((Button(id=PENDING_PRESS, title=self.texts[texts_es.BUTTON_PENDING]),))
+            press = f"{PENDING_PRESS}:{','.join(named)}"  # a held copy is checked by these names
+            buttons = fit_buttons((Button(id=press, title=self.texts[texts_es.BUTTON_PENDING]),))
             to = Addressee(self.services.recipient_channel(person), person)
             await queue_message(conn, to, fit(body, buttons), rule_id=texts_es.SUMMARY_TEXT, buttons=buttons)
 

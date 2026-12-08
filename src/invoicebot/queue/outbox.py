@@ -454,7 +454,7 @@ class OutboxSender:
         sent = 0
         async with self._pool.connection() as conn:
             async with conn.transaction():
-                await release(conn, self._policy.limits)
+                await release(conn, self._policy.limits, unswept=self._policy.unswept)
             while True:
                 overflowed = False
                 async with conn.transaction():
