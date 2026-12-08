@@ -442,3 +442,14 @@ def test_a_code_from_an_unknown_sender_is_a_code_start(cfg: Config) -> None:
     assert (start.code, start.user_id, start.number) == ("ABCD2345", USER_ID, None)
     assert "ABCD2345" not in repr(start)
     assert parsed.unknown_senders == []
+
+
+def test_a_code_from_a_numbered_sender_without_a_user_id_is_a_code_start(cfg: Config) -> None:
+    """E-D221: a wa.me link opened from an ordinary account may carry only the number."""
+    index = ProfileIndex.from_config(cfg, invite_pattern=CODE_PATTERN)
+    message = _message(**{"from": "51900000000", "text": {"body": "inv-ABCD2345"}})
+
+    parsed = _parse(_payload(message), index)
+
+    [start] = parsed.code_starts
+    assert (start.code, start.user_id, start.number) == ("ABCD2345", None, "51900000000")

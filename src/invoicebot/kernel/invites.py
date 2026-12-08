@@ -116,45 +116,52 @@ async def redeem_whatsapp(
 ) -> Redeemed | Linked | None:
     """Redeem an invite or a link code an unknown WhatsApp sender sent (R-K26, E-D215).
 
+    A sender without a user id can take an invite with a free number, never a link code (E-D221).
     None when the code is unknown, used or expired, or its person left. Does not commit; as
     in ``redeem``, a new person joins ``services.db_senders`` as the last step.
     """
     if await store.code_failures(conn, start.digest) >= _MAX_CODE_FAILURES:
         return None
+    number = start.number
+    # Held by someone who left: the new person is known by the user id alone, when there is one.
+    if number is not None and await store.whatsapp_taken(conn, number):
+        number = None
+    if number is None and start.user_id is None:
+        return None
     code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
-        number = start.number
-        # Held by someone who left: the new person is known by the user id alone.
-        if number is not None and await store.whatsapp_taken(conn, number):
-            number = None
         arrival = _Arrival(
             _WHATSAPP, start.external_id, start.received_at, whatsapp=number, user_id=start.user_id
         )
         return await _admit(conn, arrival, invite, code_hash, services, registry)
-    link = await store.take_link_code(conn, code_hash, start.received_at)
-    if link is None:
+    link = None
+    if start.user_id is not None:
+        link = await store.take_link_code(conn, code_hash, start.received_at)
+    if link is None or start.user_id is None:
         await store.add_code_failure(conn, start.digest)
         return None
-    return await _link(conn, start, link, services=services, registry=registry, roles=roles)
+    binding = Binding(start.user_id, link.profile_id)
+    return await _link(conn, start, (binding, link), services=services, registry=registry, roles=roles)
 
 
 async def _link(
     conn: AsyncConnection[Any],
     start: CodeStart,
-    link: store.LinkCode,
+    taken: tuple[Binding, store.LinkCode],
     *,
     services: KernelServices,
     registry: Registry,
     roles: Roles,
 ) -> Linked | None:
     """Bind the sender's user id to the code's person, audit it and tell both."""
+    binding, link = taken
     people = await store.list_people(conn)
     person = next((p for p in people if p.profile_id == link.profile_id), None)
     if person is None:
         return None
     now = await store.db_now(conn)
-    await bind(conn, Binding(start.user_id, person.profile_id))
+    await bind(conn, binding)
     arrival = _Arrival(_WHATSAPP, start.external_id, start.received_at)
     await _store_start(conn, arrival, person.profile_id)
     detail = {"created_by": link.created_by}

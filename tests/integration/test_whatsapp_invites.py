@@ -182,3 +182,38 @@ async def test_five_wrong_codes_block_that_sender_only(db_pool: Pool) -> None:
 
     assert blocked is None
     assert isinstance(other, Redeemed)
+
+
+async def test_an_invite_needs_only_the_number_but_a_link_code_needs_the_user_id(db_pool: Pool) -> None:
+    """E-D221: a numbered sender joins with an invite; a link code without a user id does nothing."""
+    services = _services()
+    numbered = replace(_start(await _invite(db_pool), number=_number()), user_id=None)
+
+    joined = await _redeem(db_pool, numbered, services)
+
+    assert isinstance(joined, Redeemed)
+    assert joined.person.whatsapp == numbered.number
+    link = await _link_code(db_pool, joined.person.profile_id)
+    unbound = replace(_start(link, number=_number()), user_id=None)
+    assert await _redeem(db_pool, unbound, services) is None
+    [(used,)] = await _rows(
+        db_pool, "SELECT used_at FROM k_link_codes WHERE code_hash = %s", hash_code(CODE_KEY, link)
+    )
+    assert used is None
+
+
+async def test_a_taken_number_without_a_user_id_leaves_the_invite_unused(db_pool: Pool) -> None:
+    """E-D221: nothing could name the new person, so the invite stays open for another try."""
+    services = _services()
+    number = _number()
+    first = await _redeem(db_pool, _start(await _invite(db_pool), number=number), services)
+    assert isinstance(first, Redeemed)
+    code = await _invite(db_pool)
+
+    outcome = await _redeem(db_pool, replace(_start(code, number=number), user_id=None), services)
+
+    assert outcome is None
+    [(used,)] = await _rows(
+        db_pool, "SELECT used_at FROM k_invites WHERE code_hash = %s", hash_code(CODE_KEY, code)
+    )
+    assert used is None

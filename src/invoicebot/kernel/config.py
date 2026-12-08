@@ -22,7 +22,8 @@ class ErpConfig(BaseModel):
     """Enabled modules, the focus timeout, the bot's Telegram username and per-module sections.
 
     ``telegram_bot_username`` builds invite links (E-D012); without it the admin cannot invite
-    by Telegram.
+    by Telegram. ``whatsapp_bot_number`` (digits with country code) turns WhatsApp codes into
+    ``wa.me`` links (R-K27).
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -30,6 +31,7 @@ class ErpConfig(BaseModel):
     enabled: tuple[str, ...] = ()
     focus_timeout_minutes: int = Field(default=120, ge=1, le=1440)
     telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
+    whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
     modules: dict[str, dict[str, Any]] = Field(default_factory=dict)
 
 

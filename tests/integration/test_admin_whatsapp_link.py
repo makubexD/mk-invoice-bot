@@ -9,7 +9,7 @@ import pytest_asyncio
 from code_key import CODE_KEY
 
 from integration.admin_chat import OWNER, Chat, Pool, titles
-from integration.settings_shop import Shop, start
+from integration.settings_shop import ERP_YAML, Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
@@ -112,3 +112,23 @@ async def test_another_admin_cannot_link_the_owner(owner: Owner) -> None:
     [again] = await helper.say(button_id=f"ad_wlink_{tag_of(OWNER)}")
     assert again.rule_id == "AD-004"
     assert await _rows(owner, "SELECT 1 FROM k_link_codes") == []
+
+
+async def test_with_the_bot_number_both_codes_are_links(db_pool: Pool, tmp_path: Path) -> None:
+    """R-K27: the invite and the link code are answered as a wa.me link that types the code."""
+    await _forget_codes(db_pool)
+    shop = Shop()
+    yaml_text = ERP_YAML + "whatsapp_bot_number: '51999999999'\n"
+    owner = Owner(await start(db_pool, tmp_path, shop, yaml_text=yaml_text), shop)
+
+    [invite] = await owner.press(await _number_question(owner), "No tengo el número")
+    [people] = await owner.say(button_id="ad_view")
+    [person] = await owner.say(button_id=people.buttons[0].id)
+    [link] = await owner.press(person, "Vincular WhatsApp")
+
+    for reply in (invite, link):
+        assert reply.rule_id == "AD-012"
+        assert f"https://wa.me/51999999999?text=inv-{_code(reply)}" in reply.text
+    await _forget_codes(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))

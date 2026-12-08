@@ -150,7 +150,8 @@ class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
     ``bot_username`` is the bot's Telegram username for invite links, or None when invites go
-    by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
+    by WhatsApp only (E-D012). With ``whatsapp_number``, WhatsApp codes are answered as links
+    (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29).
     """
 
@@ -159,11 +160,13 @@ class AdminHandler:
         roles: Roles,
         bot_username: str | None = None,
         *,
+        whatsapp_number: str | None = None,
         catalog_enabled: bool = False,
         bank_enabled: bool = False,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
+        self._whatsapp_number = whatsapp_number
         self._catalog_enabled = catalog_enabled
         self._bank_enabled = bank_enabled
         self._screens: dict[str, _Screen] = {
@@ -176,7 +179,7 @@ class AdminHandler:
             DONE_BUTTON: self._areas_done,
             TELEGRAM_BUTTON: self._invite_by_telegram,
             WHATSAPP_BUTTON: partial(_ask_number, menu=self._menu),
-            NO_NUMBER_BUTTON: partial(_invite_by_code, menu=self._menu),
+            NO_NUMBER_BUTTON: partial(_invite_by_code, number=whatsapp_number, menu=self._menu),
             COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
@@ -315,7 +318,7 @@ class AdminHandler:
         await store.create_link_code(ctx.conn, ctx.hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
         await ctx.audit("link_code_created", person.profile_id, {})
         await ctx.close_focus()
-        await ctx.reply("AD-095", name=person.display_name, invite=f"inv-{code}")
+        await _give_code(ctx, person.display_name, code, self._whatsapp_number)
 
     def _may_link(self, actor: str, target: str) -> bool:
         """Whether ``actor`` may give ``target`` a link code (E-D215).
@@ -716,14 +719,22 @@ async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str)
     return code
 
 
-async def _invite_by_code(ctx: ModuleContext, *, menu: _Screen) -> None:
+async def _give_code(ctx: ModuleContext, name: str, code: str, number: str | None) -> None:
+    """Answer a WhatsApp code: the ``wa.me`` link that types it (AD-012, R-K27), else the code (AD-095)."""
+    if number is None:
+        await ctx.reply("AD-095", name=name, invite=f"inv-{code}")
+        return
+    await ctx.reply("AD-012", name=name, link=f"https://wa.me/{number}?text=inv-{code}")
+
+
+async def _invite_by_code(ctx: ModuleContext, *, number: str | None, menu: _Screen) -> None:
     """Invite a person whose number the admin cannot use: answer the code they send (AD-095, R-K26)."""
     state = _step_state(ctx, INVITE_NUMBER_STEP)
     if state is None:
         await menu(ctx)
         return
     code = await _store_invite(ctx, state, "whatsapp")
-    await ctx.reply("AD-095", name=state["name"], invite=f"inv-{code}")
+    await _give_code(ctx, state["name"], code, number)
 
 
 async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:

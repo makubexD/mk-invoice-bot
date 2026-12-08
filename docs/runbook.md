@@ -546,6 +546,13 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person
      exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it would need an
      approved template (E-D010). Tell them to send the bot any message; from then on it answers them.
+     Or tap **No tengo el número**: with `whatsapp_bot_number: '51999999999'` (the bot's own number) in
+     `erp.yaml` you get a `wa.me` link to forward, and they only press send; without it you get a code they type.
+     "Vincular WhatsApp" on a person answers the same way (R-K27).
+   - **Nobody invited:** when a stranger writes to the bot they get one short answer and you get **Aprobar** /
+     **Rechazar**. Aprobar asks their areas. Rechazar is final: you are not asked about that sender again. At most
+     10 requests wait at once, 20 arrive per day, and one expires after 7 days (`join_requests` in `erp.yaml`).
+   - Codes open during the deploy of this version stop working: give a new one (E-D222).
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of

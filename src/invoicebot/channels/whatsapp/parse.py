@@ -33,7 +33,7 @@ class CodeStart:
     """An unknown sender whose whole text is an invite or link code (E-D215)."""
 
     code: str = field(repr=False)
-    user_id: str
+    user_id: str | None
     number: str | None
     external_id: str
     received_at: datetime
@@ -127,7 +127,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
     profile_id = _identify(number, user_id, senders, parsed)
     if profile_id is None:
         code = _code(raw, senders.index)
-        if code is None or user_id is None:
+        if code is None:
             parsed.unknown_senders.append(digest)
         else:
             start = CodeStart(code, user_id, number, external_id, received_at, digest)

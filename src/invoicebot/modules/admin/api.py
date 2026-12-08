@@ -22,6 +22,7 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
         handle=AdminHandler(
             roles,
             erp.telegram_bot_username,
+            whatsapp_number=erp.whatsapp_bot_number,
             catalog_enabled="catalog" in erp.enabled,
             bank_enabled="bank" in erp.enabled,
         ),
