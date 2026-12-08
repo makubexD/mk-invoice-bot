@@ -593,7 +593,7 @@ class OutboxSender:
 async def _refuse(conn: AsyncConnection[Any], row: OutboxRow) -> None:
     """Close a row its person may no longer read: not a failed send, so it is never held again."""
     await conn.execute("UPDATE outbox SET state = 'dead', last_error = %s WHERE id = %s", (AREA_LOST, row.id))
-    logger.info("outbox row %d on channel %s not sent: %s", row.id, row.channel, AREA_LOST)
+    logger.debug("outbox row %d on channel %s not sent: %s", row.id, row.channel, AREA_LOST)
 
 
 def _outbox_row(raw: tuple[Any, ...]) -> OutboxRow:

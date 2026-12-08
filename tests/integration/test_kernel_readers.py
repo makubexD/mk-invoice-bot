@@ -2,19 +2,22 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime, timedelta
+from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
+import invoicebot.modules
 from invoicebot.channels.base import Button, OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.readers import SendCheck
+from invoicebot.kernel.readers import ADMIN_ANSWERS, SendCheck
 from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.texts import Catalog
-from invoicebot.kernel.texts_es import SUMMARY_TEXT
+from invoicebot.kernel.texts_es import PENDING_LIST, SUMMARY_TEXT
 from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import (
     OutboxRow,
@@ -202,7 +205,7 @@ async def test_a_deactivated_person_gets_nothing_about_an_area(db_pool: Pool) ->
     assert whatsapp.sent == []
 
 
-@pytest.mark.parametrize("rule_id", ["BA-901", "CA-901", "GA-901", "RC-901", "ZZ-901"])
+@pytest.mark.parametrize("rule_id", ["AD-140", "BA-901", "CA-901", "GA-901", "GA-544", "ZZ-901"])
 async def test_an_area_text_needs_its_area(db_pool: Pool, rule_id: str) -> None:
     """R-Q8, E-D277: checked with the module switched off, and for an enabled module's own prefix."""
     added = Module("sales", "ventas", "Ventas", (), "zz_", _unused, Catalog("ZZ-", {}))
@@ -223,8 +226,20 @@ async def test_an_area_text_needs_its_area(db_pool: Pool, rule_id: str) -> None:
         ("BR-S01", PERSON, None),
         ("AD-027", PERSON, None),
         (None, PERSON, None),
+        ("GA-544", PERSON, "admin"),
+        ("CA-370", PERSON, "admin"),
+        ("AD-006", PERSON, None),
     ],
-    ids=["area kept", "owner", "capture", "cover notice", "no rule id"],
+    ids=[
+        "area kept",
+        "owner",
+        "capture",
+        "cover notice",
+        "no rule id",
+        "refused cash",
+        "refused annex",
+        "own admin",
+    ],
 )
 async def test_what_is_still_sent(db_pool: Pool, rule_id: str | None, to: str, granted: str | None) -> None:
     """E-D277: only a row about an area its person lost is stopped."""
@@ -249,3 +264,27 @@ async def test_a_daily_summary_is_checked_by_what_it_speaks_of(db_pool: Pool, ke
     await _sender(db_pool, whatsapp).send_pending()
 
     assert whatsapp.sent == (["aviso"] if kept else [])
+
+
+@pytest.mark.parametrize("kept", [True, False], ids=["kept", "lost"])
+async def test_the_pending_list_needs_the_area_of_each_record(db_pool: Pool, kept: bool) -> None:
+    """R-Q5, E-D277: a delayed K-015 names records, so it needs their areas."""
+    if kept:
+        await _grant(db_pool)
+    await _queue(db_pool, PENDING_LIST, button_id="gas_open_1")
+    whatsapp = Channel()
+
+    await _sender(db_pool, whatsapp).send_pending()
+
+    assert whatsapp.sent == (["aviso"] if kept else [])
+
+
+async def test_every_refusal_of_a_setting_reaches_a_person_with_only_admin() -> None:
+    """R-A16, E-D277: Ajustes answers with the module's own text, whatever its area."""
+    roots = Path(invoicebot.modules.__file__).parent
+    source = "".join(path.read_text() for path in roots.rglob("*.py"))
+
+    declared = set(re.findall(r'Setting\(.*, "((?:CA|GA)-\d{3})"\),', source))
+    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|GA)-\d{3})"', source))
+
+    assert declared == ADMIN_ANSWERS - {"GA-542"}  # copy.tab_refusal returns that one

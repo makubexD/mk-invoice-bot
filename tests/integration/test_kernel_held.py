@@ -36,7 +36,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 PERSON = "p-held"
 NUMBER = "51999999999"
 BEARER = "synthetic-bearer-value"
-TEXT_ID = "AD-901"
+TEXT_ID = "AD-027"
 EXPENSE_ID = "GA-901"
 TEMPLATE = NoticeTemplate(name="example_notices", language="es")
 CHANNEL = WhatsAppChannel(
@@ -388,7 +388,7 @@ async def _hold_both(pool: Pool) -> None:
 
 
 async def test_a_lost_area_drops_its_held_messages_and_keeps_the_rest(db_pool: Pool) -> None:
-    """R-Q8: a revoked grant's message is dead, an ``admin`` text still goes out."""
+    """R-Q8: a revoked grant's message is dead, a cover notice still goes out."""
     await _hold_both(db_pool)
 
     await _writes(db_pool, role="sender")
