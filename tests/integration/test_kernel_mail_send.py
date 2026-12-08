@@ -1,0 +1,223 @@
+"""R-Q9, E-D180: a module's mail leaves once, against real Postgres and a mailbox in memory."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
+
+from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.mail import DraftGone, MailDraft
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+SELLER = "p-mail-seller"
+CREATOR = "p-mail-creator"
+DRAFT = MailDraft(
+    ("buyer@example.com",), "Hola", "Cotizacion", files=(MediaFile(b"\x00pdf", "application/pdf", "C.pdf"),)
+)
+
+
+class Rig:
+    def __init__(self, pool: Pool) -> None:
+        self.pool = pool
+        self.mail = FakeMail()
+        self.handler = Records()
+        self.task: KernelTaskContext = sales_task(pool, self.handler)
+        self.sender = MailSender(self.mail, {"sales": self.handler})
+
+    async def send(self, record: str = "C-1", draft: MailDraft = DRAFT) -> str | None:
+        return await self.sender.send(self.task, "sales", record, draft, SELLER, CREATOR)
+
+    async def sweep(self, *, due: bool = True) -> None:
+        if due:
+            await self.execute("UPDATE k_mail_sends SET next_try_at = now() WHERE state = 'sending'")
+        await self.sender.sweep({"sales": self.task})
+
+    async def execute(self, sql: str, *values: object) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, values)
+            return await cur.fetchall() if cur.description else []
+
+    async def states(self) -> list[str]:
+        return [row[0] for row in await self.execute("SELECT state FROM k_mail_sends ORDER BY created_at")]
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def rig(db_pool: Pool) -> AsyncIterator[Rig]:
+    await clear_mail_tables(db_pool)
+    yield Rig(db_pool)
+    await clear_mail_tables(db_pool)
+
+
+async def test_a_send_leaves_once_and_registers_its_thread(rig: Rig) -> None:
+    """R-Q9: the mail leaves, the row is sent, the thread belongs to the module, the module is told."""
+    send_id = await rig.send()
+
+    assert rig.mail.sent == [DRAFT]
+    assert rig.handler.calls == [("sent", "C-1", SELLER)]
+    rows = await rig.execute("SELECT rfc_message_id, state, mail FROM k_mail_sends")
+    assert rows == [(send_id, "sent", None)]
+    assert await rig.execute("SELECT module, record FROM k_mail_threads") == [("sales", "C-1")]
+
+
+@pytest.mark.parametrize("email", ["creator@example.com", None])
+async def test_the_creator_is_in_copy_when_they_have_an_email(rig: Rig, email: str | None) -> None:
+    """R-Q14: the record's creator is in copy."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, created_at) "
+        "VALUES (%s, 'Creator', 'config', %s, now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email",
+        CREATOR,
+        email,
+    )
+
+    await rig.send()
+
+    assert rig.mail.sent[0].cc == ((email,) if email else ())
+
+
+async def test_gmail_down_before_the_draft_is_retried_with_the_same_mail(rig: Rig) -> None:
+    """R-Q9: the sweep saves and sends once, files included; a lease keeps it off until it is due."""
+    rig.mail.fail["save_draft"] = [StorageUnavailable()]
+    await rig.send()
+    await rig.sweep(due=False)
+    assert rig.mail.sent == []
+
+    await rig.sweep()
+    await rig.sweep()
+
+    assert rig.mail.sent == [DRAFT]
+    assert rig.handler.calls == [("sent", "C-1", SELLER)]
+
+
+async def test_a_crash_after_the_draft_sends_that_draft(rig: Rig) -> None:
+    """R-Q9: a saved, unsent draft is sent by the sweep, and no second one is made."""
+    rig.mail.fail["send_draft"] = [StorageUnavailable()]
+    await rig.send()
+
+    await rig.sweep()
+
+    assert len(rig.mail.sent) == 1
+    assert rig.mail.drafts == {}
+
+
+async def test_a_lost_answer_is_found_in_sent_and_not_sent_again(rig: Rig) -> None:
+    """R-Q9: a mail that left is looked up before anything is sent again."""
+    rig.mail.lose_answer = [StorageUnavailable()]
+    await rig.send()
+
+    await rig.sweep()
+
+    assert len(rig.mail.sent) == 1
+    assert rig.handler.calls == [("sent", "C-1", SELLER)]
+    assert await rig.states() == ["sent"]
+
+
+async def test_a_refusal_is_final_and_tells_the_module(rig: Rig) -> None:
+    """R-Q9: Gmail refuses, the row is failed and the module is told."""
+    rig.mail.fail["send_draft"] = [StorageRefused()]
+
+    await rig.send()
+    await rig.sweep()
+
+    assert (await rig.states(), rig.mail.sent) == (["failed"], [])
+    assert rig.handler.calls == [("failed", "C-1", SELLER)]
+
+
+async def test_a_mail_that_cannot_be_written_fails_at_once(rig: Rig) -> None:
+    """R-Q9: an address that is not one is not retried."""
+    rig.mail.fail["save_draft"] = [ValueError("address")]
+
+    await rig.send()
+
+    assert await rig.states() == ["failed"]
+
+
+async def test_the_retries_end_in_failed(rig: Rig) -> None:
+    """R-Q9: after the last attempt with nothing in Sent, the send is given up, once."""
+    rig.mail.fail["save_draft"] = [StorageUnavailable()] * (MAX_ATTEMPTS + 1)
+    await rig.send()
+
+    for _ in range(MAX_ATTEMPTS + 1):
+        await rig.sweep()
+
+    assert await rig.states() == ["failed"]
+    assert rig.handler.calls == [("failed", "C-1", SELLER)]
+
+
+async def test_a_deleted_draft_is_never_written_again(rig: Rig) -> None:
+    """R-Q9: after DraftGone only lookups follow."""
+    rig.mail.fail["send_draft"] = [DraftGone()] * MAX_ATTEMPTS
+    await rig.send()
+    drafts = len(rig.mail.history)
+
+    for _ in range(MAX_ATTEMPTS):
+        await rig.sweep()
+
+    assert (await rig.states(), rig.mail.sent, len(rig.mail.history)) == (["failed"], [], drafts)
+
+
+async def test_a_failed_send_found_in_sent_is_not_sent_again(rig: Rig) -> None:
+    """E-D180: the next "Enviar" looks first, and the record counts as sent by the first sender."""
+    rig.mail.lose_answer = [StorageRefused()]
+    first = await rig.send()
+    assert await rig.states() == ["failed"]
+
+    await rig.send()
+
+    assert len(rig.mail.sent) == 1
+    assert await rig.execute("SELECT rfc_message_id, state FROM k_mail_sends") == [(first, "sent")]
+    assert rig.handler.calls == [("failed", "C-1", SELLER), ("sent", "C-1", SELLER)]
+
+
+async def test_a_failed_send_that_never_left_lets_the_next_one_go(rig: Rig) -> None:
+    """R-Q9: the next "Enviar" writes a new row."""
+    rig.mail.fail["send_draft"] = [StorageRefused()]
+    await rig.send()
+
+    await rig.send()
+
+    assert (await rig.states(), len(rig.mail.sent)) == (["failed", "sent"], 1)
+
+
+async def test_a_slow_send_is_the_only_one(rig: Rig) -> None:
+    """R-Q9: one live send for a record, and the first attempt holds it against the sweep."""
+    started, gate = asyncio.Event(), asyncio.Event()
+    save = rig.mail.save_draft
+
+    async def slow(draft: MailDraft, send_id: str, draft_id: str | None = None) -> Any:
+        started.set()
+        await gate.wait()
+        return await save(draft, send_id, draft_id)
+
+    rig.mail.save_draft = slow  # type: ignore[method-assign]  # the fake's own method, slowed
+    sending = asyncio.create_task(rig.send())
+    await started.wait()
+    await rig.sweep(due=False)
+    assert await rig.send() is None
+    gate.set()
+
+    assert await sending is not None
+    assert len(rig.mail.sent) == 1
+
+
+async def test_sent_reported_twice_tells_the_module_once(rig: Rig) -> None:
+    """R-Q9: only the move to sent calls the module."""
+    send_id = await rig.send()
+    assert send_id is not None
+    found = await rig.mail.find_sent(send_id, rig.task.now(), None)
+    assert found is not None
+
+    async with rig.task.transaction() as conn:
+        await rig.sender.mark_sent({"sales": rig.task}, conn, send_id, found)
+
+    assert rig.handler.calls == [("sent", "C-1", SELLER)]
