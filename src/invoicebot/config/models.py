@@ -892,6 +892,16 @@ class MediaLimits(BaseModel):
     zip_max_ratio: int
 
 
+class HeldNotices(BaseModel):
+    """Bounds on the notices held until a person writes again (E-D220)."""
+
+    model_config = ConfigDict(frozen=True, extra="forbid")
+
+    max_per_person: int = Field(default=20, ge=1)
+    release_batch: int = Field(default=5, ge=1)
+    release_spacing_min: int = Field(default=10, ge=1)
+
+
 class Limits(BaseModel):
     model_config = ConfigDict(extra="forbid")
 
@@ -912,6 +922,7 @@ class Limits(BaseModel):
     bounce_check_every_s: int = Field(default=300, gt=0)
     #: D207: the bounce watch of one send ends this long after the send.
     bounce_watch_s: int = Field(default=1800, gt=0)
+    held_notices: HeldNotices = Field(default_factory=HeldNotices)
 
 
 #: D93: a profile id is the natural key, so it cannot carry the ``|`` the key encodes.

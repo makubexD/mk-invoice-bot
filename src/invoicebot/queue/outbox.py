@@ -9,8 +9,9 @@ and stores the message id the channel returned. A failure increments
 backoff; once ``max_attempts`` is reached the row becomes ``dead`` and is
 logged. A :class:`PermanentSendError` marks the row ``dead`` at once, whatever
 the attempt count, and a :class:`SendLater` reschedules the row by the delay it
-carries without counting an attempt (R-11.10). All scheduling uses the database
-clock.
+carries without counting an attempt (R-11.10). An :class:`OutsideWindow` row is
+moved to another channel or held (:mod:`invoicebot.queue.held`, E-D220). All
+scheduling uses the database clock.
 """
 
 import logging
@@ -22,6 +23,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Json
 
+from invoicebot.queue.held import HELD, HoldPolicy, park, release
 from invoicebot.queue.retry import backoff_minutes, describe_error
 from invoicebot.store.db import Pool
 
@@ -54,6 +56,10 @@ class PermanentSendError(Exception):
     """The row can never be sent; retrying is pointless."""
 
 
+class OutsideWindow(Exception):
+    """The channel cannot send this row free now, though it could later or elsewhere (E-D220)."""
+
+
 class SendLater(Exception):
     """Reschedule the row by ``delay`` without counting an attempt (R-11.10).
 
@@ -74,6 +80,7 @@ class _Failure:
     error: str
     permanent: bool = False
     delay: timedelta | None = None
+    outside_window: bool = False
 
 
 async def add(
@@ -419,10 +426,12 @@ class OutboxSender:
         transports: Mapping[str, Transport],
         *,
         max_attempts: int = MAX_ATTEMPTS,
+        policy: HoldPolicy | None = None,
     ) -> None:
         self._pool = pool
         self._transports = dict(transports)
         self._max_attempts = max_attempts
+        self._policy = policy or HoldPolicy()
 
     async def send_pending(self) -> int:
         """Send every due row once and return how many were delivered.
@@ -433,7 +442,10 @@ class OutboxSender:
         """
         sent = 0
         async with self._pool.connection() as conn:
+            async with conn.transaction():
+                await release(conn, self._policy.limits)
             while True:
+                overflowed = False
                 async with conn.transaction():
                     cur = await conn.execute(
                         """
@@ -460,8 +472,12 @@ class OutboxSender:
                             {"id": row.id, "message_id": message_id},
                         )
                         sent += 1
+                    elif failure.outside_window:
+                        overflowed = await park(conn, row.id, row.channel, row.to, self._policy)
                     else:
                         await self._record_failure(conn, row, failure)
+                if overflowed and self._policy.on_overflow is not None:
+                    await self._policy.on_overflow()
 
     async def _deliver(self, row: OutboxRow) -> tuple[str | None, _Failure | None]:
         """Call the row's transport.
@@ -474,6 +490,8 @@ class OutboxSender:
             return None, _Failure(f"no transport for channel {row.channel}")
         try:
             message_id = await transport(row)
+        except OutsideWindow:
+            return None, _Failure(HELD, outside_window=True)
         except SendLater as exc:
             return None, _Failure(exc.reason, delay=exc.delay)
         except Exception as exc:  # CancelledError is a BaseException and propagates

@@ -15,6 +15,7 @@ from typing import cast
 
 from invoicebot.config.models import Profile, SelfAlerts
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
+from invoicebot.queue.held import HELD
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.db import Pool
 
@@ -54,14 +55,16 @@ async def check(
 
     The pending count and the oldest pending age come from one query on the
     database clock. Gap ``github`` rows waiting on a ``SendLater`` are still
-    ``pending``, so they count toward BR-O01 with no special case. Both alerts
+    ``pending``, so they count toward BR-O01 with no special case; held rows wait
+    for their person and do not (E-D220). Both alerts
     are queued in one transaction per check run. ``disk_usage`` returns the used
     percentage of the volume and is called off the event loop.
     """
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT count(*), now() - min(created_at) FROM outbox WHERE state = %s",
-            (PENDING,),
+            "SELECT count(*), now() - min(created_at) FROM outbox "
+            "WHERE state = %s AND last_error IS DISTINCT FROM %s",
+            (PENDING, HELD),
         )
         row = await cur.fetchone()
     if row is None:
