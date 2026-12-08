@@ -1194,3 +1194,9 @@ printf 'Authorization: Bearer %s\n' "$WA_TOKEN" |
 ```
 
 It answers `{"success": true}`. The same command without `-X POST` lists the subscribed apps. Then `unset WA_TOKEN`.
+
+### Compras (`purchases`): keep it off
+
+Do not add `purchases` to the host config yet. Still to build: the mail steps of E5a, E5b and E5c, later versions,
+refunds and credit notes, and cancelling. When they are done, turn it on after P1 to P8 of
+`specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
