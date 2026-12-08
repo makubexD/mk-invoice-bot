@@ -95,6 +95,8 @@ class ReadMail:
     send_id: str = ""
     report: bool = False
     bounced_id: str = ""
+    #: The plain text, cut; lines end in "\n". A mail with no plain-text part has none.
+    body: str = ""
 
     @property
     def sent(self) -> bool:

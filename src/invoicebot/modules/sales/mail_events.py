@@ -15,7 +15,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, mail_records, payments, records
+from invoicebot.modules.sales import drafts, mail_records, payments, records, requests
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import button
 
@@ -38,12 +38,15 @@ class SalesMail:
     def _admins(self) -> tuple[str, ...]:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
 
-    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:  # noqa: ARG002  the MailClaimer signature
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
         """Take a new mail whose sender is on exactly one customer's card (R-Q10, R-Q24)."""
         found = await catalog_api.customers_by_email(conn, _AREAS, mail.sender)
         if len(found) > 1:
             logger.warning("mail %s left: its sender is on more than one customer card", mail.id)
-        return len(found) == 1
+        if len(found) != 1:
+            return False
+        await requests.record(task, conn, self.roles.owner_profile, found[0], mail)
+        return True
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """ "Enviada", the money in favour used, and who sent it told (R-Q33, E-D355)."""

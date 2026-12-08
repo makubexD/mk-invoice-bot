@@ -36,6 +36,8 @@ class Seams:
     roles: Roles
     mail: CompanyMail
     mail_sender: MailSenderSlot
+    #: The company mailbox's address, for the links into Gmail.
+    account: str
     turns: drive.Turns = field(default_factory=drive.Turns)
     #: One Gmail job per quotation at a time.
     mail_turns: drive.Turns = field(default_factory=drive.Turns)

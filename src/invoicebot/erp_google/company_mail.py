@@ -63,6 +63,8 @@ _PAGE_SIZE = "100"
 _MAX_NAMES = 20
 _MAX_REFERENCES = 20
 _MAX_TEXT_CHARS = 500
+#: How much of a mail's text is kept: a request's lines are near its start.
+_MAX_BODY_CHARS = 20_000
 #: Search compares a send's time with Gmail's own, which may differ by a little.
 _CLOCK_SLACK = timedelta(minutes=1)
 
@@ -135,6 +137,25 @@ def _line(value: object) -> str:
     return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
 
 
+def _body(message: Message) -> str:
+    """Return the first plain-text part that is not a file, its lines cleaned as headers are.
+
+    shortcut: an HTML-only mail gives nothing; the mail programs customers use send both.
+    """
+    for part in message.walk():
+        if part.get_content_type() != "text/plain" or part.get_filename():
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            continue
+        try:
+            text = payload.decode(part.get_content_charset() or "utf-8", "replace")
+        except LookupError:
+            text = payload.decode("utf-8", "replace")
+        return "\n".join(_line(line) for line in text[:_MAX_BODY_CHARS].splitlines())
+    return ""
+
+
 def _bounded_parse(raw: bytes) -> Message:
     """Parse the message, giving up at the first part past :data:`_MAX_PARTS`."""
     parts = 0
@@ -201,6 +222,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         send_id=_line(message.get(SEND_HEADER)),
         report=report,
         bounced_id=bounced,
+        body=_body(message),
     )
 
 

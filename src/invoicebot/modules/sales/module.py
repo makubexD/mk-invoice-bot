@@ -109,6 +109,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         roles,
         deps.company_mail,
         deps.mail_sender,
+        erp.mail.account,
     )
     return Module(
         name=NAME,

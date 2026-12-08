@@ -4,6 +4,9 @@ from __future__ import annotations
 
 import logging
 from dataclasses import replace
+from typing import Any, Protocol
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import numbers
@@ -147,8 +150,25 @@ async def create_draft(task: TaskContext, seams: Seams, msg: InboundMessage, cus
         await ctx.reply("VE-006", record=quote.number)
 
 
+class Origin(Protocol):
+    """What a draft is made from when it may give only one, such as a customer's mail (R-Q24)."""
+
+    async def still_open(self, conn: AsyncConnection[Any]) -> bool:
+        """Hold it to the commit and say whether it has no quotation yet; asked before the number."""
+        ...
+
+    async def started(self, ctx: ModuleContext, quote: records.Quote) -> None:
+        """Fill the new draft in the transaction that made it."""
+        ...
+
+
 async def new_quote(
-    task: TaskContext, seams: Seams, msg: InboundMessage, customer_id: int, source: records.Quote | None
+    task: TaskContext,
+    seams: Seams,
+    msg: InboundMessage,
+    customer_id: int,
+    source: records.Quote | None,
+    origin: Origin | None = None,
 ) -> records.Quote | None:
     """The new draft, empty or with ``source``'s content, and its file; None when none was made.
 
@@ -170,6 +190,8 @@ async def new_quote(
         if customer is None:
             await leave_creating(ctx)
             return None
+        if origin is not None and not await origin.still_open(conn):
+            return None
         by = By(ctx.person, ctx.now)
         new = records.NewQuote(
             customer.id, customer.currency, DEFAULT_LANGUAGE, ctx.texts["VE-303"], settings.validity_days
@@ -181,6 +203,8 @@ async def new_quote(
         quote = await records.create_quote(conn, by, new, series)
         if source is not None:
             await records.copy_content(conn, by, source, quote)
+        if origin is not None:
+            await origin.started(ctx, quote)
     names_in_file = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
     try:
         await drive.write_file(files_of(task, seams), quote.id, by, names_in_file)
