@@ -28,7 +28,7 @@ from integration.test_purchases_supplier import _press, _ruc, _titles
 from invoicebot.kernel.files import FileText, InvoiceLine
 from invoicebot.store.db import Pool
 from invoicebot.sunat.fake import FakeSunat
-from invoicebot.sunat.port import SunatUnavailable
+from invoicebot.sunat.port import DocKey, Fetched, SunatUnavailable
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("clean_paying")]
 
@@ -207,5 +207,77 @@ async def test_an_invoice_in_another_currency_is_said_with_both_amounts(
     await chat.press(_press(replies, "Registrar merma"))
     await chat.send("-")
 
-    assert "S/ 23.60 → " in replies[-1].text
+    assert "S/ 23.60 → USD 6.40" in replies[-1].text
     assert await _rows(db_pool, "SELECT note FROM purchases_merma") == [("USD",)]
+
+
+class _SlowSunat(FakeSunat):
+    """SUNAT that answers only after ``change`` has run, as a slow search leaves time for."""
+
+    def __init__(self, pool: Pool, documents: dict[str, dict[str, bytes]]) -> None:
+        super().__init__({}, documents)
+        self.pool, self.change = pool, ""
+
+    async def fetch_document(self, key: DocKey, kinds: frozenset[str]) -> Fetched:
+        async with self.pool.connection() as conn:
+            await conn.execute(self.change)
+        return await super().fetch_document(key, kinds)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE purchases_requests SET created_by = 'nadie'",
+        "UPDATE purchases_requests SET state = 'cancelled'",
+        "DELETE FROM k_grants WHERE profile_id = 'daniel' AND area = 'gastos'",
+    ],
+    ids=["no longer seen", "no longer accepted", "no longer may pay"],
+)
+async def test_a_search_answered_after_the_rights_changed_files_nothing(
+    db_pool: Pool, tmp_path: Path, change: str
+) -> None:
+    """R-Q77: rights and state are checked again when SUNAT has answered."""
+    key = f"{_ruc(1)}-01-F001-123"
+    sunat = _SlowSunat(db_pool, {key: {"pdf": b"%PDF", "xml": _XML}})
+    world = _world(db_pool, tmp_path, sunat=sunat)
+    request = await ordered(world.chat(), db_pool)
+    chat = world.chat(sender="daniel")
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = 'daniel'")
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('daniel', 'gastos', 'o')"
+            " ON CONFLICT DO NOTHING"
+        )
+    await chat.press(f"com_invsunat_{request}")
+    sunat.change = change
+
+    replies = await chat.send("F001-123")
+
+    assert replies == []
+    assert await _rows(db_pool, "SELECT 1 FROM expenses_documents") == []
+
+
+async def test_the_folder_of_an_expense_the_buyer_cannot_see_is_not_linked(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q77: seeing the request does not give the Drive folder of someone else's expense."""
+    world = _world(db_pool, tmp_path)
+    owner = world.chat()
+    request = await ordered(owner, db_pool)
+    await pay(owner, request, "10")
+    seen = await owner.press(f"com_docs_{request}")
+    chat = world.chat(sender="daniel")
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = 'daniel'")
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('daniel', 'gastos', 'o')"
+            " ON CONFLICT DO NOTHING"
+        )
+
+    replies = await chat.press(f"com_docs_{request}")
+
+    assert [sent.rule_id for sent in seen] == ["CP-067"]
+    assert replies
+    assert "CP-067" not in [sent.rule_id for sent in replies]

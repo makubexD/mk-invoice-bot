@@ -34,6 +34,7 @@ from invoicebot.modules.expenses.book_load import load as load_book
 from invoicebot.modules.expenses.door import (
     PaymentShown,
     Standing,
+    changeable,
     env_from,
     file_extension,
     may_change,
@@ -124,16 +125,9 @@ async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset
 
 
 async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
-    expense = await expenses.get(conn, expense_id)
+    expense = await changeable(conn, areas, person, expense_id)
     if expense is None:
-        raise ExpensesDenied("change")  # a missing id answers like an unseen one
-    rights.require(
-        areas,
-        "change",
-        person=person,
-        created_by=expense.created_by,
-        covered=await _covered(conn, person, areas),
-    )
+        raise ExpensesDenied("change")
     return expense
 
 

@@ -120,3 +120,88 @@ async def test_another_buyers_supplier_and_money_are_not_shown(db_pool: Pool, tm
     assert "Compradas 10 (—)" in short
     assert "(— con IGV)" in short
     assert "Cajas Uno" not in short
+
+
+@pytest.mark.parametrize(
+    ("second_currency", "value"),
+    [("PEN", "S/ 9.44"), ("USD", "S/ 4.72 + USD 4.72")],
+    ids=["one currency", "two currencies"],
+)
+async def test_who_sees_every_purchase_is_told_the_suppliers_and_the_cost(
+    db_pool: Pool, tmp_path: Path, second_currency: str, value: str
+) -> None:
+    """R-Q69: the units not assembled cost their share of each purchase, by currency, with IGV."""
+    (maker, other, warehouse), (box, work) = await _seed(
+        db_pool, ["Cajas Uno", "Cajas Dos", "Almacén Sur"], ["Caja de cartón", "Armado de caja"]
+    )
+    line = InvoiceLine("Armado de caja", Decimal(16), None)
+    read = FileText(
+        "",
+        doc="F001-9",
+        total=Decimal("18.88"),
+        currency="PEN",
+        issuer=_ruc(3),
+        kind="factura",
+        lines=(line,),
+    )
+    chat = Paying(db_pool, tmp_path, reader=FakeReader({_XML: read})).chat()
+    chat.erp_modules["purchases"] = {"assembly": [[str(work), str(box)]]}
+    await _order(chat, db_pool, maker, box, "2")
+    second = await _order(chat, db_pool, other, box, "2")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE purchases_requests SET currency = %s WHERE id = %s", (second_currency, second)
+        )
+    service = await _order(chat, db_pool, warehouse, work, "1")
+    await chat.press(f"com_invhave_{service}")
+
+    replies = await chat.send_file("factura.xml", "application/xml", _XML)
+
+    short = next(sent.text for sent in replies if sent.rule_id == "CP-062")
+    assert "Compradas 20 (Cajas Uno, Cajas Dos)" in short
+    assert f"({value} con IGV)" in short
+
+
+async def test_a_buyer_who_sees_part_is_told_those_suppliers_and_no_cost(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q77: a cost that includes another buyer's purchase is not shown, even in part."""
+    (maker, other, warehouse), (box, work) = await _seed(
+        db_pool, ["Cajas Uno", "Cajas Dos", "Almacén Sur"], ["Caja de cartón", "Armado de caja"]
+    )
+    line = InvoiceLine("Armado de caja", Decimal(16), None)
+    read = FileText(
+        "",
+        doc="F001-9",
+        total=Decimal("18.88"),
+        currency="PEN",
+        issuer=_ruc(3),
+        kind="factura",
+        lines=(line,),
+    )
+    world = Paying(db_pool, tmp_path, reader=FakeReader({_XML: read}))
+    section = {"assembly": [[str(work), str(box)]]}
+    owner = world.chat()
+    owner.erp_modules["purchases"] = section
+    mine = await _order(owner, db_pool, maker, box, "2")
+    await _order(owner, db_pool, other, box, "2")
+    service = await _order(owner, db_pool, warehouse, work, "1")
+    chat = world.chat(sender="daniel")
+    chat.erp_modules["purchases"] = section
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE purchases_requests SET created_by = 'daniel' WHERE id = ANY(%s)", ([mine, service],)
+        )
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('daniel', 'gastos', 'o')"
+            " ON CONFLICT DO NOTHING"
+        )
+    await chat.press(f"com_invhave_{service}")
+
+    replies = await chat.send_file("factura.xml", "application/xml", _XML)
+
+    short = next(sent.text for sent in replies if sent.rule_id == "CP-062")
+    assert "Compradas 20 (Cajas Uno)" in short
+    assert "(— con IGV)" in short
+    assert "Cajas Dos" not in short

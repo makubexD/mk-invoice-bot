@@ -11,7 +11,7 @@ from psycopg import AsyncConnection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.expenses import after, drive, expenses, names, queries, rights, screens
-from invoicebot.modules.expenses.records import ExpensesEnv, Payment, StagedFile
+from invoicebot.modules.expenses.records import Expense, ExpensesEnv, Payment, StagedFile
 
 Conn = AsyncConnection[Any]
 
@@ -76,13 +76,19 @@ def sync(env: ExpensesEnv, expense_id: int, *, person: str) -> after.Job:
     return after.after_message(env, expense_id, person=person, rewrite=True)
 
 
-async def may_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> bool:
-    """Whether this person may add to the expense, to say so before asking them anything."""
+async def changeable(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense | None:
+    """The expense when this person may add to it; a missing id answers like an unseen one."""
     expense = await expenses.get(conn, expense_id)
     if expense is None:
-        return False
+        return None
     covered = (await queries.scope(conn, person, areas)).creators
-    return rights.allowed(areas, "change", person=person, created_by=expense.created_by, covered=covered)
+    allowed = rights.allowed(areas, "change", person=person, created_by=expense.created_by, covered=covered)
+    return expense if allowed else None
+
+
+async def may_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> bool:
+    """Whether this person may add to the expense, to say so before asking them anything."""
+    return await changeable(conn, areas, person, expense_id) is not None
 
 
 async def settle(ctx: ModuleContext, env: ExpensesEnv, expense_id: int, staged: StagedFile | None) -> None:
