@@ -19,6 +19,11 @@ Notes for the steps below:
 - The watch already records an unthreaded message as seen: Step 3 proves it with a test, Step 4 adds the claim hook.
 - Open from PR #179, low: a send that keeps raising an unexpected error stays `sending`.
 
+Shared with the purchases mail lane (`lane-expenses`, 2026-12-08): it was told to add the `MailSender` seam
+(`ModuleDeps.mail_sender`, a `MailSenderSlot` that `wiring.py` fills) and reply attachments (`ReadMail.attachments`,
+`CompanyMail.read_attachment`). Before Step 1 and Step 5, fetch and look for them on `origin/main` or its branch, and
+use them instead of adding a second one.
+
 ## Step 1: sending `[inline: never send twice, judgment]`
 
 Files: those of part 1's Step 13, plus `src/invoicebot/kernel/wiring.py` and `modules/sales/mail_events.py`.
