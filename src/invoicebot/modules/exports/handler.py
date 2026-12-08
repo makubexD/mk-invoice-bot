@@ -17,6 +17,7 @@ from invoicebot.modules.exports import (
     screens_load,  # noqa: F401  registers its screens
     screens_packing,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
+    screens_send,  # noqa: F401  registers its screens
     screens_ticket,  # noqa: F401  registers its screens
     screens_unit,  # noqa: F401  registers its screens
     screens_version,  # noqa: F401  registers its screens

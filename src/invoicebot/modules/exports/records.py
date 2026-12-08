@@ -156,6 +156,18 @@ WHERE o.state = 'open' AND o.load_mode = 'branch' AND o.load_date IS NOT NULL
   AND o.load_time IS NOT NULL AND u.guide_done_at IS NULL
 ON CONFLICT DO NOTHING
 """
+_PLAN_DOCUMENTS_SQL = """
+INSERT INTO exports_reminders (operation_id, kind, due_at)
+SELECT o.id, 'documents', CASE
+    WHEN t.ticket::time < %(documents_at)s::time THEN t.ticket::date + %(documents_at)s::time
+    ELSE t.ticket::date + 1 + %(summary_at)s::time
+  END AT TIME ZONE %(zone)s
+FROM exports_operations o
+JOIN exports_documents d ON d.operation_id = o.id
+CROSS JOIN LATERAL (SELECT d.ticket_at AT TIME ZONE %(zone)s AS ticket) t
+WHERE o.state = 'open' AND d.ticket_at IS NOT NULL AND d.sent_at IS NULL
+ON CONFLICT DO NOTHING
+"""
 _DUE_SQL = """
 SELECT operation_id FROM exports_reminders WHERE kind = %s AND due_at <= now()
 ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED
@@ -343,6 +355,17 @@ async def finish_guide(conn: AsyncConnection[Any], by: By, operation: Operation)
 async def plan_guide_reminders(conn: AsyncConnection[Any], timezone: str) -> None:
     """Give each loading that still lacks its guide a reminder at its date and hour (R-E18)."""
     await conn.execute(_PLAN_GUIDE_SQL, (timezone,))
+
+
+async def plan_document_reminders(
+    conn: AsyncConnection[Any], timezone: str, documents_at: str, summary_at: time
+) -> None:
+    """Give each operation with a ticket and unsent documents its first reminder (R-E26).
+
+    ``documents_at`` of the ticket's day, or ``summary_at`` of the next one when that hour had passed.
+    """
+    params = {"zone": timezone, "documents_at": documents_at, "summary_at": summary_at}
+    await conn.execute(_PLAN_DOCUMENTS_SQL, params)
 
 
 async def due_reminder(conn: AsyncConnection[Any], kind: ReminderKind) -> int | None:

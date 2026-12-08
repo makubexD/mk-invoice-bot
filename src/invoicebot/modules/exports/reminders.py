@@ -1,4 +1,7 @@
-"""The loading reminder and the sweep that sends what is due (R-E18, R-E19, mvp3 spec §4)."""
+"""The reminders of the loading and the unsent documents, and the sweep that sends what is due.
+
+R-E18, R-E19, R-E26 and mvp3 spec §4.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +14,9 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.notices import notice_settings
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import ids, records
+from invoicebot.modules.exports import documents, ids, records
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
@@ -49,11 +53,46 @@ def next_due(now: datetime, loading: date, window: Window) -> datetime:
 
 
 async def run(task: TaskContext, settings: LiveSection[ExportsSettings]) -> None:
-    """Plan the new loadings, then send each due reminder in its own transaction."""
+    """Plan the new reminders, then send each due one in its own transaction."""
+    summary_at = notice_settings(task.settings).summary_at
     async with task.transaction() as conn:
         await records.plan_guide_reminders(conn, task.timezone)
+        documents_at = settings.current.documents_at
+        await records.plan_document_reminders(conn, task.timezone, documents_at, summary_at)
     while await _one_due(task, settings.current):
         pass
+    while await _one_unsent(task, summary_at):
+        pass
+
+
+async def _one_unsent(task: TaskContext, summary_at: time) -> bool:
+    """Handle one due reminder of unsent documents; False when none is left (EM-054)."""
+    async with task.transaction() as conn:
+        if (operation_id := await records.due_reminder(conn, "documents")) is None:
+            return False
+        operation = await records.get_operation(conn, operation_id)
+        sent_at = (await documents.get(conn, operation_id)).sent_at
+        if operation is None or operation.state != "open" or sent_at is not None:
+            await records.drop_reminder(conn, operation_id, "documents")
+            return True
+        now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))
+        sale = await sales_api.sale(conn, operation.quote_id)
+        if sale is not None and sale.state != "cancelled":
+            to = dict.fromkeys((await _load_owner(task, conn, operation), task.owner))
+            buttons = (button("open", task.texts["EM-178"], operation.id),)
+            for person in to:
+                await task.notify(conn, person, "EM-054", record=operation.number, buttons=buttons)
+        tomorrow = datetime.combine(now.date() + timedelta(days=1), summary_at, now.tzinfo)
+        await records.move_reminder(conn, operation_id, "documents", tomorrow)
+    return True
+
+
+async def _load_owner(task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation) -> str:
+    """The operation's load owner; the admin when none was named, or they lost the area."""
+    person = operation.load_owner
+    if person is None or person not in await task.holders(conn, ids.AREA):
+        return task.owner
+    return person
 
 
 async def _one_due(task: TaskContext, settings: ExportsSettings) -> bool:
@@ -94,9 +133,7 @@ async def _remind(
     sale = await sales_api.sale(conn, operation.quote_id)
     if sale is None or sale.state == "cancelled":
         return
-    person = operation.load_owner
-    if person not in await task.holders(conn, ids.AREA):  # none was named, or they lost the area
-        person = task.owner
+    person = await _load_owner(task, conn, operation)
     confirmed = unit is not None and unit.confirmed_at is not None
     do = ("guide", "EM-125") if confirmed else ("unit", "EM-120")
     buttons = (

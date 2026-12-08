@@ -146,6 +146,31 @@ def _summary(ctx: ModuleContext, made: packing_file.Made) -> dict[str, str]:
     }
 
 
+async def new_lines(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
+    """Another version is in use: its lines go in the Sheet of the unsent list (R-E20, EM-085).
+
+    A weight still unknown is asked first, which writes the Sheet once all are known.
+    """
+    noted = await documents.get(ctx.conn, operation.id)
+    if noted.packing_sheet_id is None:
+        return
+    _, lines = await _read(ctx, operation)
+    nets = [line.sold.quantity * line.net_kg for line in lines if line.net_kg is not None]
+    ticket_kg = noted.ticket_kg
+    if ticket_kg is None or len(nets) < len(lines) or sum(nets, Decimal(0)) > ticket_kg:
+        await _advance(ctx, seams, operation)
+        return
+    try:
+        async with seams.slots.hold():
+            await packing_file.rewrite(seams, noted.packing_sheet_id, _weighed(lines, ticket_kg), ticket_kg)
+    except (packing_data.PackingListError, MediaUnavailable, StorageUnavailable):
+        again = button("packing", ctx.texts["EM-130"], operation.id)  # writes the lines again
+        await ctx.reply("EM-064", record=operation.number, buttons=(again,))
+        return
+    buttons = (button("repdf", ctx.texts["EM-533"], operation.id),)
+    await ctx.reply("EM-085", record=operation.number, buttons=buttons)
+
+
 @screen("repdf")
 async def _again(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Nuevo PDF": the Sheet as it is now. With no Sheet yet, the list is made from the weights."""

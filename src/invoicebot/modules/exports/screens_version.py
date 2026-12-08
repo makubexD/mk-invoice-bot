@@ -10,6 +10,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_card import (
     card,
@@ -18,6 +19,7 @@ from invoicebot.modules.exports.screens_card import (
     waiting_version,
 )
 from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.exports.screens_packing import new_lines
 from invoicebot.modules.sales import api as sales_api
 
 #: The changed lines EM-031 shows; the PDF has them all.
@@ -152,6 +154,10 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     buttons = (button("open", ctx.texts["EM-117"], operation.id),)
     values = {"version": version, "text": text}
     await ctx.reply("EM-032", record=operation.number, buttons=buttons, **values)
+    # What was made for the old version is not done any more; nothing was sent, or versions were closed.
+    changes = {"packing_list_at": None, "invoice_ok_at": None, "invoice_ok_by": None}
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await new_lines(ctx, seams, operation)
 
 
 @screen("discard")

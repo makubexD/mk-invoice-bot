@@ -91,6 +91,20 @@ async def make(
     return Made(data, sheet_id, pdf_id)
 
 
+async def rewrite(
+    seams: Seams, sheet_id: str, lines: Sequence[packing_data.Line], ticket_kg: Decimal
+) -> None:
+    """Write these lines in the Sheet and draw nothing: the person asks for the PDF.
+
+    Raises:
+        PackingListError: the Sheet's rows cannot be named.
+        StorageUnavailable: Drive or Sheets cannot be used now.
+    """
+    tab = (await seams.sheets.tabs(sheet_id))[0]
+    rows = await _rows(seams, sheet_id, tab)
+    await _write_lines(seams, (sheet_id, tab), rows, lines, ticket_kg)
+
+
 async def _rows(seams: Seams, sheet_id: str, tab: str) -> list[list[Cell]]:
     return await seams.sheets.read(sheet_id, tab, 1, None, "A", "E")
 
