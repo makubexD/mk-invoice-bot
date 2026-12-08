@@ -10,13 +10,14 @@ from urllib.parse import quote
 import httpx
 
 from invoicebot.erp_google import TIMEOUT_S, storage_errors
-from invoicebot.kernel.storage import DriveItem
+from invoicebot.kernel.storage import DriveItem, FileFacts
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, json_object, raise_google_error
 from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, escape_query, read_id
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
+_FACT_FIELDS = "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canAddChildren)"
 
 
 def _item(raw: object) -> DriveItem:
@@ -59,6 +60,34 @@ class GoogleFolders:
         """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""
         async with storage_errors():
             return (await self._drive.put_file(folder_id, name, data, mime)).id
+
+    async def look(self, file_id: str) -> FileFacts | None:
+        """Return the facts of the folder or file, or None when it is in the bin.
+
+        Anything Google does not state as true counts as not owned and not writable.
+        """
+        async with storage_errors():
+            response = await self._http.get(
+                f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+                params={"fields": _FACT_FIELDS},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            )
+            raise_google_error(response, self._account)
+            body = json_object(response)
+            if body.get("trashed") is True:
+                return None
+            if not isinstance(name := body.get("name"), str):
+                raise GoogleError()
+        is_folder = body.get("mimeType") == FOLDER_MIME
+        allowed = body.get("capabilities")
+        right = "canAddChildren" if is_folder else "canEdit"
+        return FileFacts(
+            name,
+            is_folder=is_folder,
+            owned=body.get("ownedByMe") is True,
+            writable=isinstance(allowed, dict) and allowed.get(right) is True,
+        )
 
     async def folder_name(self, folder_id: str) -> str | None:
         """Return the folder's name, or None when the id is no folder or it is in the bin."""
