@@ -25,6 +25,10 @@ uv run mypy src && uv run lint-imports
 uv run pytest -q --cov                                       # full suite with branch coverage (floor 90%): once, before a PR
 ```
 
+Test runs on this machine share the dev Postgres: a run takes at most 3 workers whatever `-n` says, and waits while
+other runs hold them (`tests/db_slots.py`). A full run then takes about 6 minutes, so run it in the background.
+Parallel checkouts still need their own `TEST_DATABASE_URL`.
+
 Dependencies are managed with `uv` and `uv.lock` (build backend `hatchling`); this project does not use Poetry. Add
 one with the `py-add-package` skill, which vets it first, and only when the plan step says so.
 
