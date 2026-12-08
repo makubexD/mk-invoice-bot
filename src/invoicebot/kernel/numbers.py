@@ -62,6 +62,10 @@ async def next_in(conn: AsyncConnection[Any], series: Series, at: datetime) -> s
     return await next_number(conn, series.prefix, year, series.folder_names)
 
 
+#: Where a quotation, ours or a supplier's, is kept inside a record's folder.
+QUOTE_FOLDER = "1_Cotizacion"
+
+
 def folder_name(number: str, short_name: str) -> str:
     """``<number>_<short name>``, with nothing Drive or a download would trip on."""
     safe = "".join(c if c.isprintable() and c not in "/\\" else " " for c in short_name)

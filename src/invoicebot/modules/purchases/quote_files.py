@@ -1,0 +1,105 @@
+"""The supplier's PDF, from the mail to the request's folder (R-Q58), E-D380."""
+
+from __future__ import annotations
+
+import logging
+from typing import Any
+
+from psycopg import AsyncConnection
+
+from invoicebot.kernel import numbers
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import ids, records
+from invoicebot.modules.purchases.audit import By
+from invoicebot.modules.purchases.screens import Seams
+
+logger = logging.getLogger(__name__)
+
+_SUPPLIER_FOLDER = "Proveedores"
+_PDF_MIME = "application/pdf"
+_PDF_START = b"%PDF-"
+_AREAS = frozenset({ids.AREA})
+
+
+async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool = True) -> None:
+    """Save one version's PDF once; a file that is no PDF is given up and said.
+
+    A mailbox or Drive that cannot be reached leaves it for :func:`save_waiting`, said when
+    ``tell``.
+    """
+    async with seams.filing:
+        async with task.transaction() as conn:
+            waiting = await records.waiting_file(conn, version_id)
+        if waiting is None:
+            return
+        try:
+            await _file(task, seams, waiting)
+        except StorageUnavailable as err:
+            logger.warning("a supplier's PDF was not saved", extra={"error_type": type(err).__name__})
+            if tell:
+                async with task.transaction() as conn:
+                    await _say(task, conn, waiting, "CP-196")
+
+
+async def save_waiting(seams: Seams, task: TaskContext) -> None:
+    """The module's task: try again every PDF not saved yet, without saying it again."""
+    async with task.transaction() as conn:
+        pending = await records.waiting_files(conn)
+    for version_id in pending:
+        await save(task, seams, version_id, tell=False)
+
+
+async def _file(task: TaskContext, seams: Seams, waiting: records.WaitingFile) -> None:
+    files = await seams.mailbox.attachments(waiting.message_id)
+    data = files[waiting.place].data if waiting.place < len(files) else b""
+    if not data.startswith(_PDF_START):
+        async with task.transaction() as conn:
+            await records.drop_file(conn, waiting.version_id)
+            await _say(task, conn, waiting, "CP-197")
+        return
+    async with task.transaction() as conn:
+        request = await records.get_request(conn, waiting.request_id)
+        if request is None:
+            return
+        supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
+    short = "" if supplier is None else supplier.short_name
+    folder = await _request_folder(task, seams, request, short)
+    folder = await seams.folders.ensure_folder(folder, numbers.QUOTE_FOLDER)
+    folder = await seams.folders.ensure_folder(folder, _SUPPLIER_FOLDER)
+    stem = numbers.folder_name(numbers.folder_name(f"{request.number}_compra", short), waiting.reference)
+    # shortcut: a crash between the upload and the commit uploads it again under the next name.
+    name, copy = f"{stem}.pdf", 1
+    while await seams.folders.child(folder, name) is not None:
+        copy += 1
+        name = f"{stem} ({copy}).pdf"
+    file_id = await seams.folders.put_file(folder, name, data, _PDF_MIME)
+    async with task.transaction() as conn:
+        await records.set_version_file(conn, waiting.version_id, file_id)
+
+
+async def _request_folder(task: TaskContext, seams: Seams, request: records.Request, supplier: str) -> str:
+    """The sale's folder, else the request's own, made now if it was not.
+
+    Raises:
+        StorageUnavailable: the sale's folder is not there yet, or Drive cannot be reached.
+    """
+    if request.folder_id is not None:
+        return request.folder_id
+    if request.from_sale:
+        for item in await seams.folders.children(seams.operations_folder_id):
+            if item.name.startswith(f"{request.number}_"):
+                return item.id
+        raise StorageUnavailable("the sale has no folder yet")
+    name = numbers.folder_name(request.number, supplier)
+    folder_id = await seams.folders.ensure_folder(seams.operations_folder_id, name)
+    async with task.transaction() as conn:
+        await records.set_folder(conn, By(request.created_by, task.now()), request, folder_id)
+    return folder_id
+
+
+async def _say(
+    task: TaskContext, conn: AsyncConnection[Any], waiting: records.WaitingFile, text_id: str
+) -> None:
+    await task.notify(conn, waiting.person, text_id, record=waiting.number, file=f"{waiting.reference}.pdf")

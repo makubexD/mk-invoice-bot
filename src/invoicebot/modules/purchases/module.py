@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
+from datetime import timedelta
+from functools import partial
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
@@ -15,17 +17,33 @@ from invoicebot.kernel.live_settings import (
     Setting,
 )
 from invoicebot.kernel.numbers import PREFIX_KEY
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module, ModuleOff
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    FileSteps,
+    MenuEntry,
+    Module,
+    ModuleOff,
+    PeriodicTask,
+)
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import assembly, handler, ids, screens, screens_invoice, screens_pay
+from invoicebot.modules.purchases import (
+    assembly,
+    handler,
+    ids,
+    quote_files,
+    screens,
+    screens_invoice,
+    screens_pay,
+)
 from invoicebot.modules.purchases.mail_events import PurchasesMail
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
 NAME = ids.NAME
+_FILES_EVERY = timedelta(minutes=10)
 
 
 def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
@@ -94,6 +112,7 @@ def build(
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
+        periodic=(PeriodicTask("quote_files", _FILES_EVERY, partial(quote_files.save_waiting, seams)),),
         summary=PurchasesSummary(settings),
         mail=PurchasesMail(roles),
     )

@@ -12,10 +12,11 @@ from typing import Any
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import typed_lines
+from invoicebot.kernel.amounts import money
 from invoicebot.kernel.igv import igv_pct
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import records, versions
+from invoicebot.modules.purchases import mail_records, quote_files, records, versions
 from invoicebot.modules.purchases.order import after_prices
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
@@ -23,6 +24,7 @@ from invoicebot.modules.purchases.screens import (
     Seams,
     button,
     next_day,
+    number_in,
     product_name,
     screen,
     state_at,
@@ -44,13 +46,24 @@ _DATE = "price_date"
 @screen("price")
 async def _start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """CP-015, every time; a request that takes no prices shows its card."""
-    arg = arg.partition("_")[0]  # a reply's button also names its file (E-D379)
+    arg, _, held = arg.partition("_")  # a reply's button also names its file (E-D379)
     request = await visible_request(ctx, arg)
     if request is None or request.state not in OPEN_STATES:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
-    await ctx.set_focus(_IGV, {"request": request.id})
+    await ctx.set_focus(_IGV, {"request": request.id, "file": await _pdf(ctx, request.id, held)})
     await _ask_igv(ctx, request)
+
+
+async def _pdf(ctx: ModuleContext, request_id: int, held: str) -> list[Any] | None:
+    """``[mail, place, name]`` of the PDF a reply's button named; None for prices by hand."""
+    event, _, place = held.partition("_")
+    if not place.isdecimal():
+        return None
+    found = await mail_records.reply_file(ctx.conn, request_id, number_in(event), number_in(place))
+    if found is None or not found[1].lower().endswith(".pdf"):
+        return None
+    return [found[0], number_in(place), found[1]]
 
 
 @screen("igv")
@@ -190,16 +203,40 @@ async def _save(
     state: dict[str, Any],
     valid_until: date | None,
 ) -> None:
-    """One version and its prices in the message's transaction, then CP-017 or CP-018."""
+    """One version and its prices in the message's transaction, then CP-017, CP-018 or CP-026.
+
+    Prices read from a PDF take its name as their reference; it is saved after the commit.
+    """
     if (request := await _open(ctx, seams, msg, state, lock=True)) is None:
         return
     offer = with_values(_offer(await _asked(ctx, request), state), valid_until=valid_until)
-    saved = await versions.save_offer(ctx, request, offer)
+    version, saved = await versions.save_offer(ctx, request, offer)
     await ctx.close_focus()
-    who = (await records.people_names(ctx.conn)).get(ctx.person, "")
     record = await _record(ctx, request)
-    await ctx.reply("CP-017" if saved == 1 else "CP-018", record=record, n=saved, who=who)
+    if offer.source is None:
+        who = (await records.people_names(ctx.conn)).get(ctx.person, "")
+        await ctx.reply("CP-017" if saved == 1 else "CP-018", record=record, n=saved, who=who)
+    else:
+        await _answer_pdf(ctx, seams, request, version, record)
     await after_prices(ctx, request)
+
+
+async def _answer_pdf(
+    ctx: ModuleContext, seams: Seams, request: records.Request, version: records.Version, record: str
+) -> None:
+    """CP-026, and the PDF saved once the version is committed."""
+    await ctx.reply(
+        "CP-026",
+        record=record,
+        reference=version.reference,
+        net=money(version.total_net or Decimal(0), request.currency),
+        gross=money(version.total_gross or Decimal(0), request.currency),
+    )
+
+    async def keep(task: TaskContext) -> None:
+        await quote_files.save(task, seams, version.id)
+
+    ctx.after_commit(keep)
 
 
 async def _open(
@@ -239,7 +276,11 @@ def _offer(lines: list[records.Line], state: dict[str, Any]) -> records.Offer:
     priced = [
         with_values(line, price=Decimal(price)) for line, price in zip(swapped, state["prices"], strict=False)
     ]
-    return records.Offer((*priced, *swapped[len(priced) :]), includes_igv=state["igv"])
+    offer = records.Offer((*priced, *swapped[len(priced) :]), includes_igv=state["igv"])
+    if (file := state.get("file")) is None:
+        return offer
+    message_id, place, name = file
+    return with_values(offer, reference=name[: -len(".pdf")] or name, source=(message_id, place))
 
 
 async def _ask_igv(ctx: ModuleContext, request: records.Request) -> None:

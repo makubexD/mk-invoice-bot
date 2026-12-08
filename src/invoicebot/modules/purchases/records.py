@@ -105,6 +105,21 @@ class Offer:
     includes_igv: bool
     reference: str | None = None
     valid_until: date | None = None
+    #: The mail and the place in it of the PDF the prices were read from (E-D380).
+    source: tuple[str, int] | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class WaitingFile:
+    """A version whose PDF is still in the mail; ``person`` wrote its prices."""
+
+    version_id: int
+    request_id: int
+    number: str
+    reference: str
+    person: str
+    message_id: str
+    place: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -197,9 +212,11 @@ _REQUEST_SQL = """
 _LOCK_REQUEST_SQL = _REQUEST_SQL + " FOR UPDATE"
 _INSERT_VERSION_SQL = """
     INSERT INTO purchases_versions
-        (request_id, version, reference, includes_igv, valid_until, total_net, total_gross, created_by)
+        (request_id, version, reference, includes_igv, valid_until, total_net, total_gross, created_by,
+         source_message_id, source_attachment)
     SELECT %(request_id)s, coalesce(max(version) + 1, 0), %(reference)s, %(includes_igv)s,
-           %(valid_until)s, %(total_net)s, %(total_gross)s, %(created_by)s
+           %(valid_until)s, %(total_net)s, %(total_gross)s, %(created_by)s,
+           %(source_message_id)s, %(source_attachment)s
     FROM purchases_versions WHERE request_id = %(request_id)s
     RETURNING id, version, reference, includes_igv, valid_until, total_net, total_gross, state
 """
@@ -470,6 +487,8 @@ async def add_version(
         "total_net": totals.net,
         "total_gross": totals.gross,
     }
+    if offer.source is not None:
+        priced["source_message_id"], priced["source_attachment"] = offer.source[0], str(offer.source[1])
     version = await _insert_version(conn, by, request, offer.lines, priced)
     detail = {
         "request": request.id,
@@ -562,7 +581,8 @@ async def _insert_version(
     conn: AsyncConnection[Any], by: By, request: Request, lines: Sequence[Line], priced: dict[str, Any]
 ) -> Version:
     """Insert the next version number; ``priced`` is empty for what was asked."""
-    params = dict.fromkeys(("reference", "includes_igv", "valid_until", "total_net", "total_gross"))
+    keys = ("reference", "includes_igv", "valid_until", "total_net", "total_gross")
+    params = dict.fromkeys((*keys, "source_message_id", "source_attachment"))
     params |= {**priced, "request_id": request.id, "created_by": by.actor}
     async with conn.cursor(row_factory=class_row(Version)) as cursor:
         await cursor.execute(_INSERT_VERSION_SQL, params)
@@ -678,3 +698,37 @@ async def yesterday(
     params = {"creators": None if creators is None else sorted(creators), "zone": timezone}
     row = await (await conn.execute(_YESTERDAY_SQL, params)).fetchone()
     return (0, 0) if row is None else (int(row[0]), int(row[1]))
+
+
+_WAITING_FILE_SQL = """
+    SELECT v.id AS version_id, r.id AS request_id, r.number, v.reference, v.created_by AS person,
+           v.source_message_id AS message_id, v.source_attachment::integer AS place
+    FROM purchases_versions v JOIN purchases_requests r ON r.id = v.request_id
+    WHERE v.id = %s AND v.file_id IS NULL AND v.source_message_id IS NOT NULL
+"""
+_WAITING_FILES_SQL = """
+    SELECT id FROM purchases_versions
+    WHERE file_id IS NULL AND source_message_id IS NOT NULL ORDER BY id
+"""
+
+
+async def waiting_file(conn: AsyncConnection[Any], version_id: int) -> WaitingFile | None:
+    """What is needed to save the version's PDF; None once saved or given up."""
+    async with conn.cursor(row_factory=class_row(WaitingFile)) as cursor:
+        await cursor.execute(_WAITING_FILE_SQL, (version_id,))
+        return await cursor.fetchone()
+
+
+async def waiting_files(conn: AsyncConnection[Any]) -> list[int]:
+    """The versions whose PDF is still to be saved, oldest first."""
+    return [row[0] for row in await (await conn.execute(_WAITING_FILES_SQL)).fetchall()]
+
+
+async def set_version_file(conn: AsyncConnection[Any], version_id: int, file_id: str) -> None:
+    """Keep the Drive id of the version's PDF."""
+    await conn.execute("UPDATE purchases_versions SET file_id = %s WHERE id = %s", (file_id, version_id))
+
+
+async def drop_file(conn: AsyncConnection[Any], version_id: int) -> None:
+    """The mail holds no PDF to save: stop looking."""
+    await conn.execute("UPDATE purchases_versions SET source_message_id = NULL WHERE id = %s", (version_id,))

@@ -23,13 +23,15 @@ def fits(offer: records.Offer, igv_pct: Decimal) -> bool:
     return max(totals.net, totals.gross) <= _TOTAL_MAX
 
 
-async def save_offer(ctx: ModuleContext, request: records.Request, offer: records.Offer) -> int:
-    """Add the next version and each price to the history; return how many prices.
+async def save_offer(
+    ctx: ModuleContext, request: records.Request, offer: records.Offer
+) -> tuple[records.Version, int]:
+    """Add the next version and each price to the history; return it and how many prices.
 
     The caller holds the request's lock; the message's transaction keeps both or neither.
     """
     by = By(ctx.person, ctx.now)
-    await records.add_version(ctx.conn, by, request, offer, igv_pct(ctx.settings))
+    version = await records.add_version(ctx.conn, by, request, offer, igv_pct(ctx.settings))
     priced = [(line.product_id, line.price) for line in offer.lines if line.price is not None]
     for product_id, price in priced:
         added = catalog_api.PriceRequest(
@@ -43,4 +45,4 @@ async def save_offer(ctx: ModuleContext, request: records.Request, offer: record
             offer.includes_igv,
         )
         await catalog_api.add_price(ctx.conn, ctx.areas, added, actor=by.actor, now=by.at)
-    return len(priced)
+    return version, len(priced)

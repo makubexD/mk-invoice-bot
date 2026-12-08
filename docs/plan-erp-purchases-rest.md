@@ -14,7 +14,7 @@ in so that "Más tarde" loses nothing.
 
 ## State
 
-- Done: Steps 1 to 6. Branch `erp/purchases-rest`, not pushed.
+- Done: Steps 1 to 7. Branch `erp/purchases-rest`, not pushed.
 - Brief (`../brief-purchases-rest.md`): run to the end with no GO. Finish with `py-code-reviewer`,
   `py-security-auditor`, the full suite, merge `origin/main`, PR, merge on `pr-ready` 0. Other lanes are in
   `modules/admin`, `modules/exports` and receipts/expenses: stay inside purchases and its seams.
@@ -28,7 +28,7 @@ in so that "Más tarde" loses nothing.
   E-D374's open point). Step 10: keep the proof's channel attachment in the focus and read it again with
   `seams.media.read`. Step 16: the new migration comes after `origin/main`'s head (0046 on 2026-12-08); re-check
   when merging.
-- Next free ids: CP-196, E-D380. A file button is `<request>_<event>_<place>` (`price`, and `mailinv` for Step 9); the event keeps names by place.
+- Next free ids: CP-198, E-D381. Step 8: `quote_files.py` saves the PDF (`records.waiting_file`, `file_id`). A file button is `<request>_<event>_<place>` (`price`, and `mailinv` for Step 9); the event keeps names by place.
 
 ## Step 1: mails in the supplier's thread `[inline: never send twice, judgment]`
 

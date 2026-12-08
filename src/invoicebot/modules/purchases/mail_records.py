@@ -110,6 +110,20 @@ async def add_event(
     return int(row[0])
 
 
+_FILE_SQL = """
+    SELECT message_id, attachments->>%s::integer FROM purchases_events
+    WHERE id = %s AND request_id = %s AND kind = 'reply'
+"""
+
+
+async def reply_file(
+    conn: AsyncConnection[Any], request_id: int, event_id: int, place: int
+) -> tuple[str, str] | None:
+    """The mail and the name of one file of a reply, or None."""
+    row = await (await conn.execute(_FILE_SQL, (place, event_id, request_id))).fetchone()
+    return None if row is None or not row[1] else (row[0], row[1])
+
+
 async def reply(
     conn: AsyncConnection[Any], request_id: int, event_id: int
 ) -> tuple[str, tuple[str, ...]] | None:
