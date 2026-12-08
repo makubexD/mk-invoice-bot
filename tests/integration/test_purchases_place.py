@@ -338,11 +338,13 @@ async def test_a_cancel_begun_while_saving_waits_and_offers_the_new_request(
     question = await seller.press(f"ven_cancel_{quote}")
 
     saving = asyncio.create_task(buyer.send("14/01"))
-    async with asyncio.timeout(10):
-        await asked.wait()
-    cancelling = asyncio.create_task(seller.press(_press(question, "Solo anular")))
-    await _waits_on_a_lock(db_pool, "%FROM sales_quotes WHERE id%FOR UPDATE%")
-    go_on.set()
+    try:
+        async with asyncio.timeout(10):
+            await asked.wait()
+        cancelling = asyncio.create_task(seller.press(_press(question, "Solo anular")))
+        await _waits_on_a_lock(db_pool, "%FROM sales_quotes WHERE id%FOR UPDATE%")
+    finally:
+        go_on.set()  # a failure above must not leave the save holding the sale
     await saving
     done = await cancelling
 
