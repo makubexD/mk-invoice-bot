@@ -590,6 +590,18 @@ after today's run applies from tomorrow. A list of pairs is added to and removed
 `/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in
 `k_people.email`; the audit row says the field changed and never holds the address. Nothing sends mail to it yet.
 
+### Cotizaciones: host settings (mvp2b spec R-Q2)
+
+Three optional keys of `erp.yaml`, shown in `config/erp.example.yaml`. Add them only once the image that knows them
+is running: an older image refuses an unknown key and starts with **every** ERP module off. For the same reason,
+remove them before rolling back to such an image.
+
+- `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
+  add the key, then sign the account in again (§1) so the stored token gets the scopes to read, draft and send.
+  `mail.poll_minutes` defaults to 5.
+- `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
+- `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command

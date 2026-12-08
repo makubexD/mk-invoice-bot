@@ -185,3 +185,57 @@ def test_a_bad_mail_section_is_invalid(tmp_path: Path, body: str) -> None:
 
     with pytest.raises(ValidationError):
         load_erp_config(tmp_path)
+
+
+def test_operations_folder_and_notice_template_are_read(tmp_path: Path) -> None:
+    """R-Q2: the operations folder and the WhatsApp notice template are host settings."""
+    (tmp_path / "erp.yaml").write_text(
+        "operations_folder_id: example-operations-folder-id\n"
+        "notices:\n  whatsapp_template:\n    name: example_notices\n    language: es_PE\n"
+    )
+
+    cfg = load_erp_config(tmp_path)
+
+    assert cfg.operations_folder_id == "example-operations-folder-id"
+    template = cfg.notices.whatsapp_template
+    assert template is not None
+    assert (template.name, template.language) == ("example_notices", "es_PE")
+
+
+def test_the_new_host_keys_are_optional(tmp_path: Path) -> None:
+    """R-Q2: without them there is no operations folder and no notice template."""
+    cfg = load_erp_config(tmp_path)
+
+    assert (cfg.operations_folder_id, cfg.notices.whatsapp_template) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "operations_folder_id: https://drive.google.com/drive/folders/x\n",
+        "notices:\n  summary_at: '08:00'\n",
+        "notices:\n  whatsapp_template:\n    name: example_notices\n",
+        "notices:\n  whatsapp_template:\n    name: Bad Name\n    language: es\n",
+    ],
+)
+def test_a_bad_notice_or_folder_setting_is_invalid(tmp_path: Path, body: str) -> None:
+    """R-Q2: a pasted link, an unknown key or a template Meta could not hold fails validation."""
+    (tmp_path / "erp.yaml").write_text(body)
+
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)
+
+
+def test_the_example_with_the_new_keys_uncommented_loads(tmp_path: Path) -> None:
+    """R-Q2: the commented examples are valid once uncommented."""
+    text = (EXAMPLE_DIR / "erp.example.yaml").read_text(encoding="utf-8")
+    start, end = text.index("# mail:"), text.index("# Per-module sections")
+    block = [line for line in text[start:end].splitlines() if re.match(r"# (\w|  )", line)]
+    keys = [line for line in block if re.match(r"# ( +)?[a-z_]+:", line)]
+    (tmp_path / "erp.yaml").write_text("\n".join(line.removeprefix("# ") for line in keys) + "\n")
+
+    cfg = load_erp_config(tmp_path)
+
+    assert cfg.mail is not None
+    assert cfg.operations_folder_id is not None
+    assert cfg.notices.whatsapp_template is not None
