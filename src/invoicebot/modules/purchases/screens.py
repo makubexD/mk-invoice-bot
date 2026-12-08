@@ -25,6 +25,7 @@ from invoicebot.kernel.files import (
     SlowSlots,
 )
 from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import today as today
 from invoicebot.kernel.storage import Folders
@@ -70,6 +71,8 @@ class Seams:
     reader: FileReader | None
     sale_cancelled: SaleCancelled
     mail: MailSenderSlot
+    #: The company mailbox, for reading a thread.
+    mailbox: CompanyMail
     #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
     #: none of ``slots``, so a queue of them never makes another person's file wait.
     filing: asyncio.Lock = field(default_factory=asyncio.Lock)

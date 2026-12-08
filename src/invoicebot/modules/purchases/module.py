@@ -80,6 +80,7 @@ def build(
         deps.reader,
         sale_cancelled=sale_cancelled,
         mail=deps.mail_sender,
+        mailbox=deps.company_mail,
     )
     return Module(
         name=NAME,

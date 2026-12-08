@@ -249,6 +249,7 @@ PURCHASES = Catalog(
         "CP-192": "No pude enviar el correo a {supplier}. La solicitud sigue igual.",
         "CP-193": "Escribió {writer} en este hilo. No es la dirección de {supplier}: míralo en Gmail.",
         "CP-194": "❗ No se pudo entregar a {to}: {reason}. La solicitud no cambia.",
+        "CP-195": "No pude leer el hilo en el correo. Prueba más tarde.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
