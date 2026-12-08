@@ -4,7 +4,7 @@ Owner 2026-12-07: only with their approval, on Telegram and WhatsApp, nothing pa
 receipt users (capture for an approved person) get their own plan after the owner's answers. All steps are inline:
 the owner excludes `mk-exec`.
 
-Migration `0035` chains on `0034`. `erp/quotations-a` (`0033`) also revises `0034`: whoever merges second rechains.
+Migration `0035` chains on `0033` (rechained at the finish, after `erp/quotations-a` merged as #158).
 
 ## Step 1: spec and constitution `[inline: owner excludes mk-exec]`
 
@@ -84,16 +84,29 @@ Test: `uv run pytest -q tests/integration/test_erp_join_requests.py`
 
 ## Finish notes
 
-All steps are committed and pushed. Full suite before the last test fix: 8,221 passed, 2 failed (`test_schema.py`,
-fixed since and passing), coverage 93.95%. Left: reviews (`py-code-reviewer` and `py-security-auditor`), PR, merge on
-`pr-ready` 0. No deploy.
+Done 2026-12-07. Full suite: 8,407 passed, 1 pool timeout in `test_cli_auth.py` that passed on rerun; coverage
+94.01%. No deploy.
 
 For the PR body:
 
-- Migration `0035` chains on `0034`, as `erp/quotations-a`'s `0033` does: whoever merges second rechains.
+- Migration `0035` chains on `0033`.
+- Codes open at the deploy stop working (E-D222).
+- `whatsapp_bot_number` is noted in `config/erp.example.yaml` and the runbook; the coordinator adds it to the live
+  `erp.yaml` at deploy, with or after the new image.
 - `erp/whatsapp-free-notices` also edits `test_erp_admin_channels.py`: expect a small conflict.
-- Codes open at the deploy stop working (E-D222). Set `whatsapp_bot_number` in `erp.yaml` to get `wa.me` links.
 - New texts to read: K-017, AD-138 to AD-145.
+
+Known gaps, written down and not fixed:
+
+- Without `notices.whatsapp_template`, the welcome of a WhatsApp request approved over 24 hours later is not sent.
+- Without the template, if the owner's own WhatsApp window is closed, AD-140 does not arrive, and no `/admin` screen
+  lists waiting requests: settle this before turning it on for an owner who prefers WhatsApp.
+- AD-140's name and contact stay in the outbox and held messages for the usual retention.
+- Failed codes are counted without a lock, so parallel deliveries can pass 5 slightly.
+- An approval and a code redeemed for the same sender in the same instant are not serialized.
+- While the `admin` module is off, an expired request is not erased.
+- A WhatsApp user id learned with a number that now belongs to someone else, writing with no number, is ignored
+  instead of getting a request. It gains no access; invite that person again.
 
 Second PR (receipt users), after this one merges, with its own spec and plan. Owner's decisions, relayed by the
 coordinator 2026-12-07: the owner's Drive with one folder per person; the company's RUC as buyer; capture and filing
