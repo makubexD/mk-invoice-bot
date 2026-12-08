@@ -6,7 +6,7 @@ A new one lives in the focus draft until its last answer, which saves it with it
 from __future__ import annotations
 
 import re
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from typing import Any, Final
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -74,7 +74,7 @@ async def _show_sublist(
     await show(
         ctx,
         text_id,
-        [*actions, back(ids.button_id("supplier", record=party.id))],
+        [*actions, back(ctx, ids.button_id("supplier", record=party.id))],
         record=party.short_name,
         lines="\n".join(clip(line) for line in lines[:_LISTED]),
     )
@@ -86,7 +86,7 @@ def _sublist_actions(
     """Return "add", and "Editar o quitar" for who may do either when there is a row to pick."""
     actions = [button(ids.button_id(new, record=party.id), new_title)]
     if picker and (allowed(ctx.areas, "edit_supplier") or allowed(ctx.areas, "hide")):
-        actions.append(button(ids.button_id(picker, record=party.id), texts_es.EDIT_OR_REMOVE))
+        actions.append(button(ids.button_id(picker, record=party.id), ctx.texts[texts_es.EDIT_OR_REMOVE]))
     return actions
 
 
@@ -104,14 +104,14 @@ async def show_contacts(ctx: CatalogContext, party: parties.Party) -> None:
     """Show a supplier's contacts and what can be done with them."""
     lines = [contact_line(contact) for contact in await parties.contacts(ctx.conn, party.id)]
     picker = "conlist" if lines else None
-    actions = _sublist_actions(ctx, party, "newcontact", texts_es.ADD_CONTACT, picker)
-    await _show_sublist(ctx, party, "CA-130", lines or [texts_es.PIECES["no_contacts"]], actions)
+    actions = _sublist_actions(ctx, party, "newcontact", ctx.texts[texts_es.ADD_CONTACT], picker)
+    await _show_sublist(ctx, party, "CA-130", lines or [ctx.texts[texts_es.PIECES["no_contacts"]]], actions)
 
 
 def contact_line(contact: parties.Contact) -> str:
     """Return a contact's title with whatever reaches them."""
     parts = (contact_title(contact), contact.email, contact.phone)
-    return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
+    return texts_es.FORMATS["detail_separator"].join(part for part in parts if part)
 
 
 @screen("newcontact", "add_contact")
@@ -136,7 +136,7 @@ async def _contact_name(ctx: CatalogContext, msg: InboundMessage, text: str) -> 
 async def _ask_role(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     draft = stamped(draft)
     rows = [button(choice_id("conrole", key, draft), role) for key, role in _ROLES.items()]
-    rows.append(button(choice_id("conrole", _OTHER_ROLE, draft), texts_es.OTHER))
+    rows.append(button(choice_id("conrole", _OTHER_ROLE, draft), ctx.texts[texts_es.OTHER]))
     await ask(ctx, "con_role", "CA-132", party, draft, rows)
 
 
@@ -223,15 +223,17 @@ async def _branches(ctx: CatalogContext, msg: InboundMessage, arg: str) -> None:
 
 async def show_branches(ctx: CatalogContext, party: parties.Party) -> None:
     """Show a supplier's branches and what can be done with them."""
-    lines = [branch_line(branch) for branch in await parties.branches(ctx.conn, party.id)]
-    actions = _sublist_actions(ctx, party, "newbranch", texts_es.ADD_BRANCH, "brlist" if lines else None)
-    await _show_sublist(ctx, party, "CA-137", lines or [texts_es.PIECES["no_branches"]], actions)
+    lines = [branch_line(ctx.texts, branch) for branch in await parties.branches(ctx.conn, party.id)]
+    actions = _sublist_actions(
+        ctx, party, "newbranch", ctx.texts[texts_es.ADD_BRANCH], "brlist" if lines else None
+    )
+    await _show_sublist(ctx, party, "CA-137", lines or [ctx.texts[texts_es.PIECES["no_branches"]]], actions)
 
 
-def branch_line(branch: parties.Branch) -> str:
+def branch_line(texts: Mapping[str, str], branch: parties.Branch) -> str:
     """Return a branch's title with its services."""
-    parts = (branch_title(branch), ", ".join(branch.services))
-    return texts_es.PIECES["detail_separator"].join(part for part in parts if part)
+    parts = (branch_title(texts, branch), ", ".join(branch.services))
+    return texts_es.FORMATS["detail_separator"].join(part for part in parts if part)
 
 
 @screen("newbranch", "add_branch")
@@ -280,7 +282,7 @@ async def _ask_services(ctx: CatalogContext, party: parties.Party, draft: dict[s
         marked = service in draft["services"]
         title = texts_es.MARKED.format(name=service) if marked else service
         rows.append(button(choice_id("brsvc", f"toggle{number}", draft), title))
-    rows.append(button(choice_id("brsvc", "done", draft), texts_es.DONE))
+    rows.append(button(choice_id("brsvc", "done", draft), ctx.texts[texts_es.DONE]))
     await ask(ctx, "br_services", "CA-140", party, draft, rows)
 
 
@@ -318,7 +320,7 @@ async def _ask_anexo(ctx: CatalogContext, party: parties.Party, draft: dict[str,
 async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[str, Any]) -> None:
     # The draft keeps the setting's list the buttons were built from.
     lines = [
-        texts_es.PIECES["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
+        texts_es.FORMATS["anexo_line"].format(code=code, address=address) for code, address in draft["anexos"]
     ]
     # An edit marks the branch's anexo, or offers to keep it when the list does not hold it.
     kept = draft.get("anexo")
@@ -327,8 +329,10 @@ async def _show_anexos(ctx: CatalogContext, party: parties.Party, draft: dict[st
         for (code, _), line in zip(draft["anexos"], lines, strict=True)
     ]
     if kept is not None and all(code != kept for code, _ in draft["anexos"]):
-        rows.append(button(choice_id("branexo", "keep", draft), texts_es.KEEP_ANEXO.format(code=kept)))
-    rows.append(button(choice_id("branexo", "none", draft), texts_es.NO_BRANCH_ANEXO))
+        rows.append(
+            button(choice_id("branexo", "keep", draft), ctx.texts[texts_es.KEEP_ANEXO].format(code=kept))
+        )
+    rows.append(button(choice_id("branexo", "none", draft), ctx.texts[texts_es.NO_BRANCH_ANEXO]))
     await ctx.set_focus("br_anexo", focus_state("supplier", record=party.id, draft=draft))
     await show(ctx, "CA-141", rows, record=party.short_name, lines="\n".join(clip(line) for line in lines))
 

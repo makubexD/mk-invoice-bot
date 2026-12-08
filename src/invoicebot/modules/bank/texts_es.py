@@ -1,28 +1,29 @@
 """The bank module's Spanish texts: its ``BA-`` catalog and the pieces around it (R-K5, spec §4)."""
 
-from invoicebot.kernel.text_check import LABEL
+from invoicebot.kernel.text_check import LABEL, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
-#: Button and row titles; each fits a channel button (R-K16).
+#: The area's name, on the button /admin opens it with (E-D201: not a text).
 STATEMENTS = "Estados de cuenta"
-SEND = "Enviar estados"
-LATER = "Recordarme mañana"
-FOLDER = "Ver carpeta"
 
-#: The ``{action}`` of BA-002 and BA-011: whether a password was removed.
-ACTION_UNLOCKED = "Quité la clave y lo guardé como"
-ACTION_PLAIN = "Lo guardé como"
-
-#: The bank lines of GA-023 (R-G34, E-D038): ``title`` is ``Banco A · PEN``; amounts are money texts.
-BANK_LINE_SAME = "\n{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."
-BANK_LINE_DIFFERS = "\n✗ {title}: el libro difiere del estado de cuenta en {diffs}."
-BANK_LINE_MISSING = "\n✗ {title}: falta el estado de cuenta."
-BANK_LINE_UNREADABLE = "\n✗ {title}: no pude leer los totales."
-
-#: The pieces of ``{diffs}``, joined by ``DIFF_JOINER`` when both sides differ (D12).
-DIFF_IN = "entradas {amount}"
-DIFF_OUT = "salidas {amount}"
-DIFF_JOINER = " y "
+#: Each constant below holds the id of its text, read from the effective texts (R-A3).
+SEND = "BA-101"
+LATER = "BA-102"
+FOLDER = "BA-103"
+#: ``{action}`` of BA-002 and BA-011: whether a password was removed.
+ACTION_UNLOCKED = "BA-501"
+ACTION_PLAIN = "BA-502"
+#: The bank lines of GA-023 (R-G34, E-D038): ``title`` is ``Banco A · PEN``.
+BANK_LINE_SAME = "BA-503"
+BANK_LINE_DIFFERS = "BA-504"
+BANK_LINE_MISSING = "BA-505"
+BANK_LINE_UNREADABLE = "BA-506"
+#: The pieces of ``{diffs}`` (D12).
+DIFF_IN = "BA-507"
+DIFF_OUT = "BA-508"
+#: Closes a list that was cut (spec §4).
+MORE_LINES = "BA-509"
+CURRENCY_WORDS = {"PEN": "BA-510", "USD": "BA-511"}
 
 BANK = Catalog(
     "BA-",
@@ -41,10 +42,40 @@ BANK = Catalog(
             "{account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}."
         ),
         "BA-012": "Carpeta de estados",
+        "BA-101": "Enviar estados",
+        "BA-102": "Recordarme mañana",
+        "BA-103": "Ver carpeta",
+        "BA-501": "Quité la clave y lo guardé como",
+        "BA-502": "Lo guardé como",
+        "BA-503": ("{title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta."),
+        "BA-504": "✗ {title}: el libro difiere del estado de cuenta en {diffs}.",
+        "BA-505": "✗ {title}: falta el estado de cuenta.",
+        "BA-506": "✗ {title}: no pude leer los totales.",
+        "BA-507": "entradas {amount}",
+        "BA-508": "salidas {amount}",
+        "BA-509": "y {n} más",
+        "BA-510": "soles",
+        "BA-511": "dólares",
     },
-    kinds={"BA-012": LABEL},
+    kinds={
+        "BA-012": LABEL,
+        "BA-101": LABEL,
+        "BA-102": LABEL,
+        "BA-103": LABEL,
+        "BA-503": SUMMARY_LINE,
+        "BA-504": SUMMARY_LINE,
+        "BA-505": SUMMARY_LINE,
+        "BA-506": SUMMARY_LINE,
+        "BA-510": VALUE_WORD,
+        "BA-511": VALUE_WORD,
+    },
     title=STATEMENTS,
     samples={
+        "amount": ("el monto", "S/ 25.00"),
+        "amount_in": ("lo que entró", "S/ 1,200.00"),
+        "amount_out": ("lo que salió", "S/ 800.00"),
+        "diffs": ("en qué difieren", "entradas S/ 25.00"),
+        "title": ("el banco y su moneda", "Banco A · PEN"),
         "account": ("la cuenta", "Cuenta soles"),
         "action": ("lo que se hizo con el archivo", "Guardado como"),
         "currency": ("la moneda del PDF", "USD"),
@@ -54,6 +85,7 @@ BANK = Catalog(
         "month": ("el mes del estado", "noviembre"),
         "n": ("cuántos faltan", "2"),
         "name": ("el nombre del archivo", "2026-11_soles.pdf"),
+        "BA-509.n": ("cuántas líneas más hay", "2"),
         "period": ("el periodo que dice el PDF", "01/11 al 15/11"),
         "year": ("el año", "2026"),
     },

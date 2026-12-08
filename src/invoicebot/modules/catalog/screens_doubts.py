@@ -90,12 +90,12 @@ async def _ask(
     b, b_source = await _first_name(ctx, doubt.product_b)
     # A merge can close other doubts too, so the count never runs past the total.
     position = min(review["done"] + len(review["skipped"]) + 1, review["total"])
-    rows = [button(ids.button_id(_STEP, choice, doubt.id), title) for choice, title in _CHOICES]
+    rows = [button(ids.button_id(_STEP, choice, doubt.id), ctx.texts[title]) for choice, title in _CHOICES]
     await show(
         ctx,
         "CA-020",
         rows,
-        record=texts_es.PIECES["doubt_heading"].format(position=position, total=review["total"]),
+        record=ctx.texts[texts_es.PIECES["doubt_heading"]].format(position=position, total=review["total"]),
         a=clip(a),
         a_source=a_source,
         b=clip(b),
@@ -107,8 +107,8 @@ async def _first_name(ctx: CatalogContext, product_id: int) -> tuple[str, str]:
     """Return the text a product was first known by, and where and when it came from."""
     first = (await products.aliases(ctx.conn, product_id))[0]
     seen = first.created_at.astimezone(ZoneInfo(ctx.timezone))
-    source = texts_es.PIECES["alias_source"].format(
-        label=texts_es.ALIAS_SOURCES[first.source], month=month(seen)
+    source = texts_es.FORMATS["alias_source"].format(
+        label=ctx.texts[texts_es.ALIAS_SOURCES[first.source]], month=month(seen)
     )
     return first.raw, source
 

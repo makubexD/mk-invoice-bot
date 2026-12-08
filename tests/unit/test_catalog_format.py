@@ -10,6 +10,7 @@ import pytest
 from invoicebot.channels.base import InboundMessage
 from invoicebot.modules.catalog import handler, ids
 from invoicebot.modules.catalog.format import currency_word, day, money, month, numbered, row_title, strike
+from invoicebot.modules.catalog.texts_es import CATALOG
 
 # A record id far past what the database will reach.
 _HUGE_ID = 10**12
@@ -40,7 +41,7 @@ def test_money_writes_symbol_and_two_decimals(amount: str, currency: str, writte
 @pytest.mark.parametrize(("code", "word"), [("PEN", "soles"), ("USD", "dólares"), ("EUR", "euros")])
 def test_currency_word_is_the_spanish_plural(code: str, word: str) -> None:
     """R-C11: a currency is named in Spanish."""
-    assert currency_word(code) == word
+    assert currency_word(CATALOG.entries, code) == word
 
 
 def test_month_and_day_use_numbers() -> None:

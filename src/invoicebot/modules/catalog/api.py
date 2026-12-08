@@ -74,6 +74,7 @@ from invoicebot.modules.catalog.parties import NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
+from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.search import Hit, HitKind
 from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
 from invoicebot.modules.catalog.suppliers import (
@@ -401,7 +402,7 @@ async def add_price(
 class VendorInvalid:
     """The text is not a RUC; ``reason`` says why."""
 
-    reason: str
+    reason: RucProblem
 
 
 @dataclass(frozen=True)
@@ -507,7 +508,7 @@ def report_message(report: LoadReport, stored: Iterable[StoredText]) -> tuple[st
     ``stored`` are the changed texts: this runs outside the bot's process, so it has no live mapping.
     """
     texts = LiveTexts([CATALOG])
-    texts.load(row for row in stored if row.text_id == "CA-030")
+    texts.load(row for row in stored if row.text_id in CATALOG.entries)
     if report.first_date is None or report.last_date is None:
         period = _NO_PERIOD
     else:
@@ -524,9 +525,9 @@ def report_message(report: LoadReport, stored: Iterable[StoredText]) -> tuple[st
         scans=report.files_scans,
     )
     buttons = (
-        Button(id=ids.button_id("doubts"), title=LOAD_REVIEW),
-        Button(id=ids.button_id("loadsum"), title=LOAD_SUMMARY),
-        Button(id=ids.button_id("doubts", "later"), title=LATER),
+        Button(id=ids.button_id("doubts"), title=texts[LOAD_REVIEW]),
+        Button(id=ids.button_id("loadsum"), title=texts[LOAD_SUMMARY]),
+        Button(id=ids.button_id("doubts", "later"), title=texts[LATER]),
     )
     return f"{heading(ids.AREA)}\n{text}", buttons
 

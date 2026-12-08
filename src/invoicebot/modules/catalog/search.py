@@ -56,7 +56,7 @@ hits AS (
     SELECT 5, 'category', c.id, c.name, (
         SELECT count(*) FROM catalog_products p
         WHERE p.category_id = c.id AND p.hidden_at IS NULL AND p.merged_into IS NULL
-    ) || ' productos'
+    )::text
     FROM catalog_categories c
     JOIN catalog_groups g ON g.id = c.group_id
     WHERE c.hidden_at IS NULL AND g.hidden_at IS NULL AND g.purpose = 'catalog' AND NOT EXISTS (

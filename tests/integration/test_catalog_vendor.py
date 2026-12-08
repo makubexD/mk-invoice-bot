@@ -29,6 +29,7 @@ from invoicebot.modules.catalog.api import (
 )
 from invoicebot.modules.catalog.parties import NewSupplier
 from invoicebot.modules.catalog.rights import Action, allowed
+from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.sunat.port import SunatInvalid
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -104,7 +105,7 @@ async def test_a_ruc_with_a_wrong_check_digit_is_invalid_without_a_port_call(db_
         result = await _create(conn, GASTOS, port, "Grifo Sur", BAD_DIGIT_RUC)
         assert await _vendor_count(conn) == 0
 
-    assert result == VendorInvalid("el dígito verificador no cuadra")
+    assert result == VendorInvalid(RucProblem("check_digit"))
     assert port.calls == []
 
 

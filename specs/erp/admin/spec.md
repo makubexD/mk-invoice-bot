@@ -220,6 +220,7 @@ Texts of A4, e-mail per person (R-A22):
 | E-D207 | 2026-12-07. A percent takes up to two decimals, with `.` or `,` and an optional `%`; the module's model sets the range.                                                                                                                                                                          |
 | E-D208 | 2026-12-07. A time's confirmation says it applies from tomorrow when today's run already happened; every other A4 kind applies from now.                                                                                                                                                         |
 | E-D209 | 2026-12-07. A list of pairs is stored whole, as `[[first id, second id], ...]`, in the setting's one row.                                                                                                                                                                                        |
+| E-D210 | 2026-12-07. A format with no Spanish word, a month name and a date phrase built from month names are not texts.                                                                                                                                                                                  |
 
 ## 6. Capture (A7)
 

@@ -9,6 +9,7 @@ import pytest
 import pytest_asyncio
 
 from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.transport import make_transport
@@ -16,7 +17,7 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel.store import Cover, add_cover
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
-from invoicebot.kernel.wiring import erp_wiring
+from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin.messages import TEXT_STEPS
 from invoicebot.queue.outbox import OutboxRow
@@ -34,7 +35,8 @@ async def _start(pool: Pool, tmp_path: Path, channel: Channel, enabled: str = "a
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
-    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE)
+    deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
+    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE, deps=deps)
     assert erp is not None
     return Chat(pool, erp.front_door, channel)
 
@@ -480,3 +482,32 @@ async def test_only_the_admin_area_reaches_mensajes(db_pool: Pool, tmp_path: Pat
     assert [reply.rule_id for reply in replies] == ["K-002", "K-002", "K-002"]
     assert await _stored(db_pool) == {}
     assert await _audits(db_pool) == []
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_a_catalog_label_is_found_changed_and_restored(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-A9, R-A3, R-A15: a catalog row is found by its word, and the catalog says the change at once."""
+    chat = await _start(db_pool, tmp_path, channel, enabled="admin, catalog")
+    await chat.mensajes()
+    [found] = await chat.send("Proveedores")
+    while "CA-301 Proveedores" not in titles(found):
+        [found] = await chat.press(found, "Más")
+    _, card = await chat.press(found, "CA-301 Proveedores")
+    [asked] = await chat.press(card, "Cambiar")
+    [preview] = await chat.send("Mis proveedores")
+    [saved] = await chat.press(preview, "Guardar")
+    [home] = await chat.send(button_id="cat_open")
+    assert "Mis proveedores" in titles(home)
+
+    await chat.mensajes()
+    _, changed_card = await chat.send("CA-301")
+    [ask] = await chat.press(changed_card, "Original")
+    [done] = await chat.press(ask, "Sí, volver")
+    [home_again] = await chat.send(button_id="cat_open")
+
+    assert "Proveedores" in titles(home_again)
+    assert [asked.rule_id, saved.rule_id, done.rule_id] == ["AD-049", "AD-051", "AD-053"]
+    if channel == "whatsapp":
+        assert await _send_on_whatsapp(db_pool, tmp_path, chat.fake.sent) == len(chat.fake.sent)

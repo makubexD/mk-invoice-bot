@@ -178,3 +178,12 @@ async def test_report_message_uses_the_changed_text() -> None:
 
     assert changed != default
     assert "Cargado " in changed
+
+
+def test_report_buttons_say_the_stored_labels() -> None:
+    """R-A3: the report the command line builds takes the changed button labels."""
+    stored = [StoredText("CA-363", "Ver mis dudas", "admin", NOW)]
+
+    _, buttons = api.report_message(LoadReport(), stored)
+
+    assert buttons[0].title == "Ver mis dudas"

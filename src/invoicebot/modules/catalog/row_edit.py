@@ -6,7 +6,7 @@ confirmation on screen removes it. Each kind's own module registers the screens.
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Awaitable, Callable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Final, Protocol
@@ -64,8 +64,8 @@ class RowKind[R: Row]:
     confirm_text: str
     removed_text: str
     rows: Callable[[AsyncConnection[Any], int], Awaitable[Sequence[R]]]
-    title: Callable[[R], str]
-    line: Callable[[R], str]
+    title: Callable[[Mapping[str, str], R], str]
+    line: Callable[[Mapping[str, str], R], str]
     hide: Hide
     show_sublist: Callable[[CatalogContext, parties.Party], Awaitable[None]]
 
@@ -100,13 +100,13 @@ async def pick[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKind[R
     if page * _PAGE_ROWS >= len(found):
         page = 0
     rows = [
-        button(ids.button_id(kind.one, str(party.id), row.id), kind.title(row))
+        button(ids.button_id(kind.one, str(party.id), row.id), kind.title(ctx.texts, row))
         for row in found[page * _PAGE_ROWS : (page + 1) * _PAGE_ROWS]
     ]
     if len(found) > _PAGE_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(ids.button_id(kind.pick_list, f"p{page + 1}", party.id), texts_es.MORE))
-    rows.append(back(ids.button_id(kind.sublist, record=party.id)))
+        rows.append(button(ids.button_id(kind.pick_list, f"p{page + 1}", party.id), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id(kind.sublist, record=party.id)))
     # Typing here goes back to the card, as on the sub-list.
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
     await show(ctx, kind.pick_text, rows, record=party.short_name)
@@ -120,12 +120,12 @@ async def show_one[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKi
     party, row = pressed
     rows = []
     if allowed(ctx.areas, "edit_supplier"):
-        rows.append(button(ids.button_id(kind.edit, str(party.id), row.id), texts_es.CARD_EDIT))
+        rows.append(button(ids.button_id(kind.edit, str(party.id), row.id), ctx.texts[texts_es.CARD_EDIT]))
     if allowed(ctx.areas, "hide"):
-        rows.append(button(ids.button_id(kind.remove, str(party.id), row.id), texts_es.REMOVE))
-    rows.append(back(ids.button_id(kind.pick_list, record=party.id)))
+        rows.append(button(ids.button_id(kind.remove, str(party.id), row.id), ctx.texts[texts_es.REMOVE]))
+    rows.append(back(ctx, ids.button_id(kind.pick_list, record=party.id)))
     await ctx.set_focus("sup_card", focus_state("supplier", record=party.id))
-    await show(ctx, "CA-212", rows, record=party.short_name, line=kind.line(row))
+    await show(ctx, "CA-212", rows, record=party.short_name, line=kind.line(ctx.texts, row))
 
 
 async def ask_to_remove[R: Row](ctx: CatalogContext, msg: InboundMessage, kind: RowKind[R], arg: str) -> None:
@@ -139,8 +139,8 @@ async def _confirm[R: Row](ctx: CatalogContext, kind: RowKind[R], party: parties
     state = focus_state("supplier", record=party.id, draft={"row_id": row.id})
     await ctx.set_focus(kind.confirm_step, state)
     rows = [
-        button(ids.button_id(kind.confirmed, str(party.id), row.id), texts_es.REMOVE),
-        button(ids.button_id(kind.sublist, record=party.id), texts_es.CANCEL),
+        button(ids.button_id(kind.confirmed, str(party.id), row.id), ctx.texts[texts_es.REMOVE]),
+        button(ids.button_id(kind.sublist, record=party.id), ctx.texts[texts_es.CANCEL]),
     ]
     await show(ctx, kind.confirm_text, rows, record=party.short_name, name=row.name)
 
