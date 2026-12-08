@@ -79,7 +79,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
-        text_steps=frozenset(screens.STEPS),
+        text_steps=frozenset(screens.TABLE.steps),
         files=FileSteps(frozenset({screens_files.FILE_STEP}), lambda _focus: None, screens_files.FILE_STEP),
         handle=handler.ExportsHandler(seams),
         catalog=CATALOG,

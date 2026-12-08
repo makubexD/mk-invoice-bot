@@ -6,6 +6,7 @@ from collections.abc import Sequence
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import gate, records, rights, steps
 from invoicebot.modules.exports.screens import Seams, button, screen
@@ -42,6 +43,11 @@ async def home(ctx: ModuleContext, offset: int = 0) -> None:
     if offset == 0 and await records.closed_operations(ctx.conn):
         rows += (button("closed", ctx.texts["EM-107"], 0),)
     await ctx.reply("EM-001", buttons=rows)
+
+
+@screen(HOME)
+async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    await home(ctx)
 
 
 async def _rows(ctx: ModuleContext, found: Sequence[Record], offset: int, more: str) -> tuple[Button, ...]:
