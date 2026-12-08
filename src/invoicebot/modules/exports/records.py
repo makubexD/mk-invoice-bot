@@ -115,6 +115,7 @@ _ONE_SQL = "SELECT * FROM exports_operations WHERE id = %s"
 _LOCKED_SQL = "SELECT * FROM exports_operations WHERE id = %s FOR UPDATE"
 _LIVE_SQL = "SELECT * FROM exports_operations WHERE quote_id = %s AND state <> 'cancelled'"
 _OPEN_SQL = "SELECT * FROM exports_operations WHERE state = 'open' ORDER BY confirmed_at, id"
+_CLAIM_ASK_SQL = "INSERT INTO exports_asked (quote_id) VALUES (%s) ON CONFLICT DO NOTHING"
 _CANCEL_SQL = "UPDATE exports_operations SET state = 'cancelled' WHERE id = %s AND state = 'open'"
 _UNIT_SQL = "SELECT * FROM exports_units WHERE operation_id = %s"
 _ADD_FILE_SQL = """
@@ -164,6 +165,12 @@ async def open_operations(conn: AsyncConnection[Any]) -> list[Operation]:
     async with conn.cursor(row_factory=class_row(Operation)) as cur:
         await cur.execute(_OPEN_SQL)
         return await cur.fetchall()
+
+
+async def claim_ask(conn: AsyncConnection[Any], quote_id: int) -> bool:
+    """Take the one question about this quotation's container; False when it was asked (R-E4)."""
+    cur = await conn.execute(_CLAIM_ASK_SQL, (quote_id,))
+    return cur.rowcount == 1
 
 
 async def update_operation(

@@ -1,0 +1,69 @@
+"""What the exports chat tests share: the modules, their seams, and an accepted quotation."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import UTC, datetime
+from pathlib import Path
+
+import pytest_asyncio
+
+from integration.catalog_chat import OWNER, CatalogChat, Channel
+from integration.sales_chat import FACTORIES as SALES_FACTORIES
+from integration.sales_chat import SALES_SECTION, sales_deps, with_data_dir
+from integration.sales_pay_chat import add_quote
+from integration.task_context import task_context
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.modules.exports import module
+from invoicebot.store.db import Pool
+
+FACTORIES = SALES_FACTORIES | {module.NAME: module.build}
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def clean_exports(db_pool: Pool) -> None:
+    """Empty the exports tables; no test sees another's operations."""
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "TRUNCATE exports_reminders, exports_asked, exports_representatives, "
+            "exports_remembered, exports_files, exports_units, exports_operations CASCADE"
+        )
+
+
+def exports_chat(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> CatalogChat:
+    """One person chatting with admin, the catalog, sales and exports."""
+    deps = with_data_dir(sales_deps(), tmp_path)
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
+    chat.erp_modules = {"sales": SALES_SECTION}
+    chat.erp_keys = {"operations_folder_id": "example-operations-folder-id", "mail": {"account": "ejemplo"}}
+    return chat
+
+
+async def accepted_quote(pool: Pool, number: str, days_ago: int = 0) -> int:
+    """An accepted quotation of one line, accepted ``days_ago`` days ago."""
+    quote_id = await add_quote(pool, number, state="accepted")
+    async with pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_quotes SET accepted_at = now() - make_interval(days => %s) WHERE id = %s",
+            (days_ago, quote_id),
+        )
+    return quote_id
+
+
+async def run_gate(chat: CatalogChat, pool: Pool) -> None:
+    """Run the module's 5-minute task once; the chat must have had its first message."""
+    door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    exports = door.registry.by_name(module.NAME)
+    assert exports is not None
+    [task] = exports.periodic
+    context = task_context(pool, exports, datetime.now(UTC))
+    await task.run(replace(context, owner=OWNER))  # the chat's owner, not the example config's
+
+
+async def sent(pool: Pool, text_id: str) -> list[OutboundMessage]:
+    """The queued messages of one catalog text, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+        queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+    return [message for message in queued if message.rule_id == text_id]

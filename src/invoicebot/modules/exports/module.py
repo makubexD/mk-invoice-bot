@@ -2,22 +2,16 @@
 
 from __future__ import annotations
 
-from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleContext, ModuleOff
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff, PeriodicTask
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.exports import ids
+from invoicebot.modules.exports import gate, handler, ids
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
-
-
-async def _home(ctx: ModuleContext, msg: InboundMessage) -> None:  # noqa: ARG001  # the Handler port
-    """EM-001; the operations under it come with the next steps of the plan."""
-    await ctx.reply("EM-001")
 
 
 def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
@@ -54,7 +48,8 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
-        handle=_home,
+        handle=handler.handle,
         catalog=CATALOG,
         settings=_live(erp),
+        periodic=(PeriodicTask("gate", gate.EVERY, gate.ask),),
     )
