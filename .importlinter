@@ -428,6 +428,40 @@ source_modules =
 forbidden_modules =
     invoicebot.modules.purchases
 
+[importlinter:contract:exports-uses-module-apis]
+name = Exports imports only the sales' and catalog's apis (mvp3 changes)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.exports
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.sales
+ignore_imports =
+    invoicebot.modules.exports.** -> invoicebot.modules.sales.api
+    invoicebot.modules.exports.** -> invoicebot.modules.catalog.api
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:exports-private]
+name = No other ERP module imports exports (mvp3 changes)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.sales
+forbidden_modules =
+    invoicebot.modules.exports
+
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
 type = forbidden

@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -22,17 +23,17 @@ _FRESH_SQL = """
     SELECT 1 FROM sales_versions WHERE quote_id = %s AND version = %s AND send_started_at >= now() - %s
 """
 # ``valid_until`` of an earlier try is dropped, so this one counts from its own day (R-Q34).
-_STAMP_SQL = """
+_STAMP_SQL = f"""
     UPDATE sales_versions v SET send_started_at = clock_timestamp(), valid_until = NULL
     FROM sales_quotes q
-    WHERE q.id = %s AND q.state = 'draft' AND v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s AND v.quote_id = q.id AND v.version = q.current_version AND {records.EDITABLE}
         AND (v.send_started_at IS NULL OR v.send_started_at < now() - %s)
     RETURNING v.send_started_at
-"""
-_CURRENT_SQL = """
+"""  # noqa: S608  # nosec B608  # fixed text
+_CURRENT_SQL = f"""
     SELECT 1 FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
-    WHERE q.id = %s AND q.state = 'draft' AND v.version = q.current_version AND v.send_started_at = %s
-"""
+    WHERE q.id = %s AND v.version = q.current_version AND v.send_started_at = %s AND {records.EDITABLE}
+"""  # noqa: S608  # nosec B608  # fixed text
 _READY_SQL = """
     UPDATE sales_versions SET valid_until = %s, reply_subject = %s
     WHERE quote_id = %s AND version = %s
@@ -45,16 +46,24 @@ _SENT_VERSION_SQL = """
     UPDATE sales_versions
     SET sent_at = now(), sent_by = %s, send_started_at = NULL, draft_id = NULL, bounced_at = NULL
     WHERE quote_id = %s AND version = %s
-    RETURNING pdf_name, reply_subject
+    RETURNING pdf_name, reply_subject, total, (
+        SELECT max(e.version) FROM sales_versions e
+        WHERE e.quote_id = sales_versions.quote_id AND e.version < sales_versions.version
+            AND e.discarded_at IS NULL
+    ) AS previous
 """
 _SENT_QUOTE_SQL = """
     UPDATE sales_quotes SET state = 'sent' WHERE id = %s AND current_version = %s AND state = 'draft'
 """
-# Only while the bounced version is the one waiting for an answer (R-Q46).
-_UNSEND_SQL = """
-    UPDATE sales_quotes SET state = 'draft' WHERE id = %s AND current_version = %s AND state = 'sent'
-    RETURNING id
-"""
+# Only while the bounced version is the one waiting for an answer (R-Q46). A held quotation stays
+# "Aceptada", and a version it adopted no longer waits (R-E20).
+_UNSEND_SQL = f"""
+    UPDATE sales_quotes q SET state = CASE q.state WHEN 'sent' THEN 'draft' ELSE q.state END
+    FROM sales_versions v
+    WHERE q.id = %s AND q.current_version = %s AND v.quote_id = q.id AND v.version = q.current_version
+        AND (q.state = 'sent' OR (v.sent_at IS NOT NULL AND {records.HELD_PENDING}))
+    RETURNING q.id
+"""  # noqa: S608  # nosec B608  # fixed text
 _BOUNCED_SQL = """
     UPDATE sales_versions
     SET bounced_at = now(), sent_at = NULL, sent_by = NULL, draft_id = NULL, valid_until = NULL
@@ -81,6 +90,9 @@ class SentVersion:
     pdf_name: str | None
     #: The subject of the customer's thread it was sent in; None for a thread of its own.
     reply_subject: str | None
+    total: Decimal
+    #: The version it replaces, discarded ones skipped; None for the first.
+    previous: int | None
 
 
 def record_of(quote_id: int, version: int) -> str:
@@ -97,7 +109,7 @@ async def pending(conn: AsyncConnection[Any], quote: records.Quote) -> bool:
 
 
 async def stamp(conn: AsyncConnection[Any], quote_id: int) -> datetime | None:
-    """Claim the send of a draft; None when it is no draft or a send of it was just claimed."""
+    """Claim the send; None when the version may not be sent or a send of it was just claimed."""
     row = await (await conn.execute(_STAMP_SQL, (quote_id, STALE))).fetchone()
     return None if row is None else row[0]
 
@@ -120,7 +132,10 @@ async def release(conn: AsyncConnection[Any], quote_id: int, version: int) -> bo
 
 
 async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent_by: str) -> SentVersion:
-    """The mail left: stamp the version, and a draft of that version becomes "Enviada"."""
+    """The mail left: stamp the version, and a draft of that version becomes "Enviada".
+
+    A held quotation stays "Aceptada" (R-E20).
+    """
     async with conn.cursor(row_factory=class_row(SentVersion)) as cursor:
         await cursor.execute(_SENT_VERSION_SQL, (sent_by, quote_id, version))
         sent = await cursor.fetchone()
@@ -131,7 +146,10 @@ async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent
 
 
 async def set_bounced(conn: AsyncConnection[Any], quote_id: int, version: int) -> bool:
-    """Put an "Enviada" version back to "Borrador"; False when it no longer waits for an answer."""
+    """Unsend a version; False when it no longer waits for an answer.
+
+    An "Enviada" quotation goes back to "Borrador"; a held one stays "Aceptada".
+    """
     if await (await conn.execute(_UNSEND_SQL, (quote_id, version))).fetchone() is None:
         return False
     await conn.execute(_BOUNCED_SQL, (quote_id, version))
@@ -141,8 +159,11 @@ async def set_bounced(conn: AsyncConnection[Any], quote_id: int, version: int) -
 async def set_sent_from_gmail(
     conn: AsyncConnection[Any], quote: records.Quote, at: datetime, today: date, files: tuple[str, ...]
 ) -> bool:
-    """A draft whose PDF is among ``files`` is "Enviada" at ``at``; ``today`` is that day here (R-Q34)."""
-    if quote.state != "draft":
+    """Mark the version sent at ``at`` when its PDF is among ``files``; False when it may not be.
+
+    A draft becomes "Enviada", a held quotation stays "Aceptada". ``today`` is that day here (R-Q34).
+    """
+    if not await records.editable(conn, quote.id):
         return False
     version = await records.current_version(conn, quote)
     valid_until = today + timedelta(days=version.validity_days)

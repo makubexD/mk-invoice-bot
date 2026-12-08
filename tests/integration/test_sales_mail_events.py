@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
@@ -17,7 +18,8 @@ from integration.test_sales_send import Desk, clean  # noqa: F401  clean is auto
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import wiring
 from invoicebot.kernel.mail_watch import MailWatch
-from invoicebot.modules.sales import mail_records
+from invoicebot.modules.sales import drive, mail_records, records
+from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -289,3 +291,88 @@ async def test_a_sender_on_two_cards_is_left_and_logged(
     assert await desk.sql("SELECT routed_to FROM k_mail_seen WHERE message_id = %s", theirs.id) == [(None,)]
     assert theirs.id in caplog.text
     assert "compras@example.com" not in caplog.text
+
+
+async def _hold(desk: Desk) -> By:
+    """An operation takes the quotation, accepted with its sent v1."""
+    by = By(OWNER, datetime(2027, 1, 14, 12, 0, tzinfo=UTC))
+    await desk.press()
+    await desk.sql("UPDATE sales_quotes SET state = 'accepted'")
+    async with desk.pool.connection() as conn:
+        assert await records.hold(conn, by, desk.quote_id)
+    return by
+
+
+async def test_a_bounce_of_a_held_version_keeps_it_accepted(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46, R-E20: v2 is unsent and VE-179 told; the quotation stays "Aceptada"."""
+    desk, watch = watched
+    await _hold(desk)
+    await desk.press("newver")
+    await desk.press()
+    await _bounce(desk)
+
+    told = [m.rule_id for m in await _told(desk, watch)]
+
+    assert "VE-179" in told
+    assert "VE-086" not in told
+    assert await desk.sql(
+        "SELECT q.state, v.sent_at IS NULL, v.bounced_at IS NOT NULL FROM sales_quotes q"
+        " JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version"
+    ) == [("accepted", True, True)]
+
+
+async def test_the_history_named_skips_a_discarded_version(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q36, R-E20: after v2 is discarded, sending v3 names v1."""
+    desk, _ = watched
+    by = await _hold(desk)
+    await desk.press("newver")
+    async with desk.pool.connection() as conn:
+        assert await records.discard(conn, by, desk.quote_id)
+    await desk.press("newver")
+
+    replies = await desk.press()
+
+    (sent,) = [m for m in replies if m.rule_id == "VE-042"]
+    assert "La v1 queda" in sent.text
+
+
+async def test_a_frozen_versions_pdf_is_not_exported_again(watched: tuple[Desk, MailWatch]) -> None:
+    """R-E20: it keeps the PDF it has, so no fresh export passes for it."""
+    desk, _ = watched
+    await _hold(desk)
+    files = drive.Files(desk.pool.connection, desk.folders, desk.sheet, None, "", "America/Lima")
+
+    with pytest.raises(LookupError, match="frozen"):
+        await drive.save_pdf(files, desk.quote_id)
+
+
+async def test_a_held_version_bounced_can_be_sent_again(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46, R-E20: after the bounce, "Enviar" sends it once more."""
+    desk, watch = watched
+    await _hold(desk)
+    await desk.press("newver")
+    await desk.press()
+    await _bounce(desk)
+    await _told(desk, watch)
+
+    await desk.press()
+
+    assert len(desk.mail.sent) == 3
+
+
+async def test_a_bounce_after_adoption_is_told_and_unsends_nothing(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q46, R-E20: VE-179 without "Corregir correo"; the agreed version stays sent."""
+    desk, watch = watched
+    by = await _hold(desk)
+    await desk.press("newver")
+    await desk.press()
+    async with desk.pool.connection() as conn:
+        assert await records.adopt(conn, by, desk.quote_id, 2)
+    await _bounce(desk)
+
+    (told,) = [m for m in await _told(desk, watch) if m.rule_id == "VE-179"]
+
+    assert [b.id.split("_")[1] for b in told.buttons] == ["open", "exit"]
+    assert await desk.sql("SELECT sent_at IS NOT NULL FROM sales_versions WHERE version = 2") == [(True,)]

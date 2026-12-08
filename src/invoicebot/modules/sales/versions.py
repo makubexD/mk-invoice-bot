@@ -19,11 +19,13 @@ from invoicebot.modules.sales.screens import Seams, screen
 
 @screen("newver")
 async def _new_version(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """Version n+1 as a draft. A second press finds a draft and makes nothing."""
+    """A new draft version. A second press finds the draft and makes nothing (R-Q36, R-E20)."""
     if (seen := await screens_card.visible_quote(ctx, arg)) is None:
         return
     quote = await records.get_quote(ctx.conn, seen.id, lock=True)
     if quote is None or quote.state not in records.REOPENS:
+        return
+    if await drafts.refused_closed(ctx, quote) or await records.editable(ctx.conn, quote.id):
         return
     before = await records.current_version(ctx.conn, quote)
     await records.new_version(ctx.conn, By(ctx.person, ctx.now), quote)

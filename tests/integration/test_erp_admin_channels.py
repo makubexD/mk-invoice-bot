@@ -392,6 +392,7 @@ async def test_an_invite_neither_offers_catalogo_nor_takes_a_forged_choice(chats
         "Embarques",
         "Gastos",
         "Recibos",
+        "Contenedor",
         "Listo",
     ]
 

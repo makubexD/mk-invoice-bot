@@ -297,3 +297,46 @@ class _StoppingSheet(FakeSheet):
         if name == self.stop_at:
             raise StorageUnavailable
         await super().write_named(spreadsheet_id, name, rows)
+
+
+async def test_a_pdf_of_a_file_behind_the_record_stays_stale(db_pool: Pool) -> None:
+    """R-E20: an edit not yet written to the sheet is not in the PDF, so it is not offered."""
+    folders, sheet = FakeFolders(), FakeSheet()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    await _lines(db_pool, quote, "Gaseosa B")
+
+    await drive.save_pdf(files, quote.id)
+    behind = await _stale(db_pool, quote.id)
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    await drive.save_pdf(files, quote.id)
+
+    assert (behind, await _stale(db_pool, quote.id)) == (True, False)
+
+
+async def _stale(pool: Pool, quote_id: int) -> bool:
+    async with pool.connection() as conn:
+        row = await (
+            await conn.execute("SELECT pdf_stale FROM sales_versions WHERE quote_id = %s", (quote_id,))
+        ).fetchone()
+    assert row is not None
+    return bool(row[0])
+
+
+async def test_an_edit_during_the_export_leaves_the_pdf_stale(db_pool: Pool) -> None:
+    """R-E20: the exported PDF lacks a change made while it was being made."""
+    folders, sheet = FakeFolders(), FakeSheet()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    export = sheet.export_tab_pdf
+
+    async def edit_then_export(file_id: str, tab: str) -> bytes:
+        await _lines(db_pool, quote, "Gaseosa B")
+        return await export(file_id, tab)
+
+    sheet.export_tab_pdf = edit_then_export  # type: ignore[method-assign]  # the fake port, mid-export
+    await drive.save_pdf(files, quote.id)
+
+    assert await _stale(db_pool, quote.id)

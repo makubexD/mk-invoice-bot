@@ -88,7 +88,11 @@ async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | Non
         return False
     if fixing is None and quote.pay_state not in ("pending", "partial"):
         return False
-    lines = await drafts.lines_of(ctx, quote)
+    sale = await records.sale(ctx.conn, quote.id)
+    if sale is None:
+        return False
+    # A held quotation's draft never hides the payment of what was agreed (R-E20).
+    lines = await records.sale_lines(ctx.conn, quote.id, sale.agreed_version or sale.current_version)
     if not lines or any(line.price is None for line in lines):
         return False
     return await payments.owed(ctx.conn, quote, without=fixing) > 0
@@ -139,7 +143,7 @@ async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
         customer=await customer_name(ctx, quote),
         state=ctx.texts[_STATES[quote.state]],
         valid=f" · {until}" if until else "",
-        total=drafts.money(quote.currency, version.total),
+        total=drafts.money(quote.currency, await records.money_total(ctx.conn, quote.id)),
         pay=ctx.texts[_PAY_STATES[quote.pay_state]],
         version=version.version,
         creator=(await records.people_names(ctx.conn)).get(quote.created_by, ""),
@@ -148,7 +152,8 @@ async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
 
 async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Version) -> tuple[Button, ...]:
     rows: list[Button] = []
-    if quote.state == "draft":
+    editable = await records.editable(ctx.conn, quote.id)
+    if editable:
         kept = await records.version_lines(ctx.conn, version.id)
         unnamed = not kept or any(line.product_id is None for line in kept)
         rows.append(button("resume" if unnamed else "edit", ctx.texts["VE-132"], quote.id))
@@ -156,7 +161,7 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
             rows.append(button("pdf", ctx.texts["VE-133"], quote.id))
     elif version.pdf_file_id is not None:
         rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
-    if quote.state in records.REOPENS:
+    if quote.state in records.REOPENS and not editable:
         rows.append(button("newver", ctx.texts["VE-147"], quote.id))
     if await payable(ctx, quote):
         rows.append(button("pay", ctx.texts["VE-154"], quote.id))

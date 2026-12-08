@@ -235,6 +235,21 @@ sequenceDiagram
     E->>E: the book row and folder drop FACTURA PENDIENTE
 ```
 
+## ERP exports (mvp3 R-E1 to R-E20)
+
+One operation per container, up to the guide; packing list, invoice, BL and sailing come with E6b.
+
+```mermaid
+flowchart LR
+    accepted[accepted quotation] -- "Confirmar (holds it)" --> place[loading place]
+    place --> load[loading data]
+    load --> unit[unit data]
+    unit --> guide[guide filed]
+```
+
+While it is held, a newer proforma version is a Ventas draft; "Usar" makes it the agreed one, "Descartar" drops it.
+Exports reaches sales only through `sales.api`.
+
 ## Deploy topology (local MVP host)
 
 The MVP runs on the owner's Ubuntu machine (D141) as the rootless Podman

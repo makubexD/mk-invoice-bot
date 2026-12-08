@@ -5,7 +5,18 @@ from dataclasses import replace
 import pytest
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel.registry import FileSteps, MenuEntry, Module, ModuleContext, Registry
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    COVER_AREAS,
+    INVITE_AREAS,
+    NOTICE_AREAS,
+    FileSteps,
+    GuestAccess,
+    MenuEntry,
+    Module,
+    ModuleContext,
+    Registry,
+)
 from invoicebot.kernel.texts import Catalog
 
 
@@ -102,3 +113,38 @@ def test_attach_step_outside_the_file_steps_is_rejected() -> None:
 
     with pytest.raises(ValueError, match="attach step"):
         Registry.build([module], frozenset())
+
+
+def test_contenedor_is_given_like_receipts_but_never_covered() -> None:
+    """R-E5: given at invite and in "Permisos", never passed by a cover, with no notices or summary."""
+    assert "contenedor" in INVITE_AREAS
+    assert AREA_TITLES["contenedor"] == "Contenedor"
+    assert "contenedor" not in COVER_AREAS
+    assert "contenedor" not in NOTICE_AREAS
+
+
+@pytest.mark.parametrize(
+    ("area", "buttons", "texts"),
+    [
+        ("ventas", ("emb_ok_",), "EM-007"),
+        ("contenedor", ("ven_ok_",), "EM-007"),
+        ("contenedor", (), "VE-001"),
+    ],
+    ids=["not a guest area", "another module's button", "another module's text"],
+)
+def test_a_module_opens_only_its_own_ids_to_a_guest_area(
+    area: str, buttons: tuple[str, ...], texts: str
+) -> None:
+    """R-E5: the registry refuses a guest opening that reaches outside the module."""
+
+    async def refused(_conn: object, _profile_id: str, _button_id: str) -> bool:
+        return False
+
+    async def handle(_ctx: ModuleContext, _msg: InboundMessage) -> None:
+        return None
+
+    guest = GuestAccess(area, buttons, frozenset({texts}), refused)
+    module = Module("exports", "embarques", "Embarques", (), "emb_", handle, Catalog("EM-", {}), guest=guest)
+
+    with pytest.raises(ValueError, match="exports"):
+        Registry.build((module,), frozenset())

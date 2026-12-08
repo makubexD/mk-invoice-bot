@@ -1,0 +1,92 @@
+"""The exports module as the kernel registers it (R-E1)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from functools import partial
+
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.live_settings import (
+    EXPORTS,
+    ChoiceKind,
+    LiveSection,
+    NumberKind,
+    Setting,
+    TextKind,
+    TimeKind,
+)
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    FileSteps,
+    MenuEntry,
+    Module,
+    ModuleOff,
+    PeriodicTask,
+)
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.exports import gate, handler, ids, reminders, screens, screens_files
+from invoicebot.modules.exports.settings import ExportsSettings, exports_section
+from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
+
+NAME = ids.NAME
+
+
+def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    return (("admin", words["EM-526"]), (ids.AREA, words["EM-527"]))
+
+
+def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
+    time, word = TimeKind(), TextKind()
+    items = (
+        Setting("exports.load_hour", EXPORTS, "EM-184", time),
+        Setting("exports.guide_gross_kg", EXPORTS, "EM-185", NumberKind(), "EM-036"),
+        Setting("exports.guide_from", EXPORTS, "EM-186", time),
+        Setting("exports.guide_until", EXPORTS, "EM-187", time),
+        Setting("exports.payment_terms", EXPORTS, "EM-188", word),
+        Setting("exports.incoterm", EXPORTS, "EM-189", word),
+        Setting("exports.loading_port", EXPORTS, "EM-190", word),
+        Setting("exports.documents_at", EXPORTS, "EM-191", time),
+        Setting("exports.bl_from", EXPORTS, "EM-192", time),
+        Setting("exports.bl_until", EXPORTS, "EM-193", time),
+        Setting("exports.collected_visible_to", EXPORTS, "EM-525", ChoiceKind(_collected_choices)),
+    )
+    follows = catalog_api.ANEXOS_KEY
+    return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """Return the exports module.
+
+    Raises:
+        ModuleOff: Drive or ``sales`` is missing; the others still start.
+        ValueError: ``modules.exports`` holds a bad value or an unknown key.
+    """
+    if "sales" not in erp.enabled:
+        raise ModuleOff("sales is not enabled")
+    if deps is None or deps.folders is None or erp.operations_folder_id is None:
+        raise ModuleOff("Drive is not wired")
+    if deps.media is None:
+        raise ModuleOff("the channels' files are not wired")
+    settings = _live(erp)
+    seams = screens.Seams(
+        roles, settings, deps.folders, erp.operations_folder_id, deps.media, deps.slots, deps.reader
+    )
+    return Module(
+        name=NAME,
+        area=ids.AREA,
+        title=AREA_TITLES[ids.AREA],
+        commands=(MenuEntry(ids.COMMAND, "EM-194"),),
+        button_prefix=ids.PREFIX,
+        text_steps=frozenset(screens.STEPS),
+        files=FileSteps(frozenset({screens_files.FILE_STEP}), lambda _focus: None, screens_files.FILE_STEP),
+        handle=handler.ExportsHandler(seams),
+        catalog=CATALOG,
+        settings=settings,
+        guest=gate.GUEST,
+        periodic=(
+            PeriodicTask("gate", gate.EVERY, gate.ask),
+            PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
+        ),
+    )

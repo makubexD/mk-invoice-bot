@@ -624,14 +624,14 @@ async def _answer_after_commit(
     answers: list[tuple[records.Quote, str, str, tuple[Button, ...], dict[str, Any]]] = []
     for share in new.shares:
         quote = share.quote
-        version = await records.current_version(ctx.conn, quote)
+        total = await records.money_total(ctx.conn, quote.id)
         paid = await payments.received(ctx.conn, quote.id)
         stored = await payments.evidence(ctx.conn, receipt_id, quote.id)
-        text_id = "VE-062" if paid >= version.total else "VE-061"
+        text_id = "VE-062" if paid >= total else "VE-061"
         values: dict[str, Any] = {
             "paid": drafts.money(quote.currency, paid),
-            "total": drafts.money(quote.currency, version.total),
-            "owed": drafts.money(quote.currency, version.total - paid),
+            "total": drafts.money(quote.currency, total),
+            "owed": drafts.money(quote.currency, total - paid),
             "tab": "" if book is None else book.tab,
             "row": row,
         }

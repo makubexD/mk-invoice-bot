@@ -1,0 +1,138 @@
+""" "Datos de unidad" in the chat (R-E13, R-E14), against real Postgres."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+from pathlib import Path
+
+import pytest
+
+from integration.catalog_chat import (
+    CatalogChat,
+    Channel,
+    Replies,
+    Sent,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.exports_chat import (
+    accepted_quote,
+    clean_exports,  # noqa: F401  autouse once imported
+    exports_chat,
+)
+from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from invoicebot.modules.exports import records
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+def _one(replies: Replies, text_id: str) -> Sent:
+    [message] = [reply for reply in replies if reply.rule_id == text_id]
+    return message
+
+
+async def _operation(pool: Pool, chat: CatalogChat) -> int:
+    quote_id = await accepted_quote(pool, "COT-2027-001")
+    await chat.press(f"emb_ok_{quote_id}")
+    async with pool.connection() as conn:
+        operation = await records.live_operation(conn, quote_id)
+    assert operation is not None
+    return operation.id
+
+
+async def _unit(pool: Pool, operation_id: int) -> records.Unit:
+    async with pool.connection() as conn:
+        found = await records.get_unit(conn, operation_id)
+    assert found is not None
+    return found
+
+
+async def _paste(chat: CatalogChat, operation_id: int, block: str) -> Sent:
+    _one(await chat.press(f"emb_unit_{operation_id}"), "EM-020")
+    return _one(await chat.send(block), "EM-019")
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_the_block_is_shown_and_confirmed(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-E13: EM-019 shows what was read; "Correcto" does the step."""
+    chat = exports_chat(db_pool, tmp_path, channel)
+    operation_id = await _operation(db_pool, chat)
+
+    shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567\nPlaca: nada\nTara: 3900")
+
+    assert "Contenedor: ABCU1234567" in shown.text
+    assert "Placa: —" in shown.text
+    assert "Tara: 3900 kg" in shown.text
+    assert [b.title for b in shown.buttons] == ["Correcto", "Corregir"]
+    assert (await _unit(db_pool, operation_id)).confirmed_at is None
+    card = _one(await chat.press(shown.buttons[0].id), "EM-011")
+    assert "✓ Unidad" in card.text
+
+
+async def test_a_correction_replaces_only_what_it_holds(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E13: "Corregir" takes the block again; the other values stay."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567\nTara: 3900\nPlaca: AAA-111")
+
+    _one(await chat.press(shown.buttons[1].id), "EM-020")
+    await chat.send("Placa: BBB-222\nContenedor: malo")
+
+    noted = await _unit(db_pool, operation_id)
+    assert (noted.plate_tractor, noted.tare_kg, noted.container) == ("BBB-222", Decimal("3900"), None)
+
+
+async def test_a_message_with_no_known_line_is_asked_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E13: nothing is saved, and the next message is still read."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    await chat.press(f"emb_unit_{operation_id}")
+
+    _one(await chat.send("no tengo los datos"), "EM-066")
+
+    _one(await chat.send("Placa: AAA-111"), "EM-019")
+
+
+async def test_what_was_typed_once_fills_itself(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E14: the MTC by RUC, the TUC by plate and the DNI by licence."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    await _paste(
+        chat,
+        operation_id,
+        "RUC: 20000000001\nMTC: MTC-1\nPlaca: AAA-111\nTUC: TUC-1\nLicencia: Q1\nDNI: 00000001",
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM exports_units")
+
+    shown = await _paste(chat, operation_id, "RUC: 20000000001\nPlaca: aaa111\nLicencia: q-1")
+
+    assert "MTC: MTC-1" in shown.text
+    assert "TUC: TUC-1" in shown.text
+    assert "DNI: 00000001" in shown.text
+    assert (await _unit(db_pool, operation_id)).driver_dni == "00000001"
+
+
+async def test_another_driver_does_not_keep_the_noted_dni(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E14: a new licence with no known DNI leaves it missing; the same licence keeps it."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    await _paste(chat, operation_id, "Licencia: Q1\nDNI: 00000001")
+    await _paste(chat, operation_id, "Licencia: Q1")
+    assert (await _unit(db_pool, operation_id)).driver_dni == "00000001"
+
+    await _paste(chat, operation_id, "Licencia: Q2")
+
+    assert (await _unit(db_pool, operation_id)).driver_dni is None
+
+
+async def test_a_new_block_waits_for_correct_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E13: values pasted after "Correcto" are unconfirmed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567")
+    await chat.press(shown.buttons[0].id)
+
+    await _paste(chat, operation_id, "Contenedor: ABCU7654321")
+
+    assert (await _unit(db_pool, operation_id)).confirmed_at is None

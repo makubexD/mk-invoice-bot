@@ -77,9 +77,9 @@ Files: `src/invoicebot/modules/sales/drafts.py`, `drive.py`, `versions.py`, `scr
 
 - Read every place that tests `state == 'draft'` before changing one: the edit screens, the file and the PDF follow the
   draft version, not the quotation's state, only when held.
-- A frozen version is never edited and its PDF never replaced. With `versions_closed_at`: VE-098. Any send path to the
+- A frozen version is never edited and its PDF never replaced. With `versions_closed_at`: VE-178. Any send path to the
   customer built by then keeps the state `accepted`.
-- Cases: the draft's lines edit and its PDF is made; closed versions answer VE-098 from the card and from a stale
+- Cases: the draft's lines edit and its PDF is made; closed versions answer VE-178 from the card and from a stale
   press; a frozen version refuses edits; a discarded version is not listed, copied or offered.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_card.py`.
 
@@ -220,6 +220,8 @@ Files: `modules/exports/screens_version.py`, `screens_card.py`, `handler.py`,
 - Cases: a newer version without a PDF is not offered; EM-031 lists added, removed and changed lines; adopting twice is
   harmless; discarding leaves the agreed version and the next draft takes a new number; cancelling with a pending draft leaves the
   quotation a "Borrador"; an adopted version cannot be edited in Ventas; on and after loading day it is still allowed.
+- Found in Step 5: a held draft can be edited after its PDF was made. Offer and adopt only a version whose PDF is not
+  older than its last change; this adds the sales files it needs to this step.
 - Test: `uv run pytest -q tests/integration/test_exports_version.py`.
 
 ## Step 19: both channels, docs and finish `[inline: finish]`
@@ -231,3 +233,14 @@ Files: `tests/integration/test_exports_flow.py`, `docs/architecture.md`, `docs/r
 - Full gate of `CLAUDE.md`, then `py-code-reviewer` and `py-security-auditor` on the whole diff (R-E5, uploaded files,
   pasted text).
 - Test: `uv run pytest -q tests/integration/test_exports_flow.py`.
+
+## Step 20: who sees the amount collected `[inline: owner decision added at the finish]`
+
+Files: `modules/exports/settings.py`, `module.py`, `rights.py`, `screens_card.py`, `texts_es.py`,
+`tests/integration/test_exports_card.py`.
+
+- E-D419 (owner, 2026-12-08): the setting `exports.collected_visible_to`, `admin` (default) or `embarques`, edited in
+  /admin "Ajustes" (label EM-525, choices EM-526 and EM-527). Nothing about who sees it stays fixed in code.
+- Cases: by default a person with only `embarques` sees no amount and the admin does; set to `embarques`, both see it;
+  the choice made in Ajustes applies without a restart.
+- Test: `uv run pytest -q tests/integration/test_exports_card.py`.

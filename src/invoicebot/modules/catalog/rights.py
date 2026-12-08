@@ -25,6 +25,7 @@ Action = Literal[
     "add_vendor",
     "view_payees",
     "pick_categories",
+    "view_bank",
 ]
 
 #: What only ``gastos`` and the admin do: the expenses module's way into the catalog (E-D046).
@@ -40,6 +41,7 @@ _RIGHTS: dict[str, frozenset[Action]] = {
             "view_suppliers",
             "view_products",
             "view_prices",
+            "view_bank",
             "add_supplier",
             "edit_supplier",
             "add_contact",
@@ -50,6 +52,8 @@ _RIGHTS: dict[str, frozenset[Action]] = {
         }
     ),
     "ventas": frozenset({"view_products", "view_customers", "add_customer", "edit_customer", "add_product"}),
+    # Where goods load and what the export invoice must say; no price, account or payee (R-E6, R-E24).
+    "embarques": frozenset({"view_suppliers", "view_products", "view_customers"}),
 }
 
 
