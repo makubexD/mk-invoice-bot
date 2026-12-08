@@ -309,7 +309,7 @@ class AdminHandler:
         if (person := await _person_by_tag(ctx, tag)) is None:
             await self._menu(ctx)
             return
-        await person_email.take(ctx, person, text, _back_to_person(ctx, tag))
+        await person_email.take(ctx, person, text, _back_to_person(ctx, tag), PERSON_STEP)
 
     async def _change(self, ctx: ModuleContext, rest: str, *, giving: bool) -> None:
         """Give or take one own area from the button's person, audited (AD-005, AD-006, AD-007, R-K13)."""

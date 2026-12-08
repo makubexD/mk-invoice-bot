@@ -108,7 +108,7 @@ _TEN_PAIRS_YAML = f"""
 enabled: [admin, shop]
 modules:
   shop:
-    assembly: [{", ".join(f"[S{n}, P{n}]" for n in range(1, 10))}]
+    assembly: [{", ".join(f"[S{n}, P{n}]" for n in range(2, 11))}]
 """
 
 
@@ -158,7 +158,7 @@ async def test_a_list_of_long_pairs_fits_the_channel(db_pool: Pool, tmp_path: Pa
     second = await _step(chat, await _step(chat, "Armado"), 0)
     preview = await _step(chat, await _step(chat, "Caja"), 1)
     assert second.rule_id == "AD-086"
-    assert preview.rule_id in {"AD-076", "AD-088"}
+    assert preview.rule_id == "AD-076"
 
 
 @pytest.mark.usefixtures("empty_settings")

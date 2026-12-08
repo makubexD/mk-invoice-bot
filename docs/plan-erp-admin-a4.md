@@ -79,6 +79,8 @@ only.
   removed; the config-people sync keeps it.
 - Test: that file.
 
+Done differently: `email_of` was left out, as nothing reads the address before E5a, which adds the read.
+
 ## Step 6: "Correo" on a person's screen `[inline: owner rule, no worker]`
 
 - `modules/admin/person_email.py` (new), `handler.py`, `texts_es.py` (`AD-036` to `AD-038`, `AD-060`, `AD-103`).

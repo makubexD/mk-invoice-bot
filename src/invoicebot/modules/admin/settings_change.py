@@ -362,7 +362,7 @@ async def press(ctx: ModuleContext, button: str) -> None:
         if verb == "more":
             await _show_options(ctx, {**state, "page": state["page"] + 1})
             return
-        if verb == "pick" and subject.isdigit() and int(subject) < len(state["titles"]):
+        if verb == "pick" and subject.isdecimal() and int(subject) < len(state["titles"]):
             await _take_option(ctx, state, int(subject))
             return
     await screens.show(ctx, button)

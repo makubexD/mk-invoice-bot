@@ -99,6 +99,7 @@ async def _pairs_page(
     ctx: ModuleContext, setting: Setting, kind: PairsKind, value: Any, page: int
 ) -> tuple[str, list[Button]]:
     """One page of the pairs as the card's value, and the buttons that change the list."""
+    value = value or []  # a model's list may be None
     if page * _PAIRS_PAGE_ROWS >= len(value):
         page = 0
     start = page * _PAIRS_PAGE_ROWS
@@ -208,7 +209,7 @@ async def show(ctx: ModuleContext, button: str) -> None:
         await card(ctx, button.removeprefix(CARD))
         return
     page, _, key = button.removeprefix(_PAGE).partition("_")
-    if button.startswith(_PAGE) and page.isdigit():
+    if button.startswith(_PAGE) and page.isdecimal():
         await card(ctx, key, int(page))
         return
     group = button.removeprefix(_GROUP)

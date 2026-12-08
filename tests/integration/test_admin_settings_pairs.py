@@ -59,10 +59,17 @@ class PairSettings(BaseModel):
         return pairs
 
 
+class NoListSettings(BaseModel):
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    assembly: tuple[tuple[str, str], ...] | None = None
+
+
 class Pairs(Shop):
     """A made-up module with one list of pairs over a made-up catalog."""
 
     known: dict[str, str]
+    model: type[BaseModel] = PairSettings
 
     async def search(self, conn: AsyncConnection[Any], side: int, words: str) -> Sequence[tuple[str, str]]:
         names = SERVICES if side == 0 else PRODUCTS
@@ -75,7 +82,7 @@ class Pairs(Shop):
         self.known = {**SERVICES, **PRODUCTS}
         kind = PairsKind("SH-2", "SH-3", self.search, self.names)
         items = (Setting(KEY, PURCHASES, "SH-1", kind),)
-        self.section = LiveSection(erp.modules["shop"], PairSettings.model_validate, items)
+        self.section = LiveSection(erp.modules["shop"], self.model.model_validate, items)
         return Module(
             name="shop",
             area="admin",
@@ -145,6 +152,18 @@ async def test_an_empty_list_offers_only_agregar(empty: Owner) -> None:
 
     assert card.text.endswith("ninguno")
     assert titles(card) == ["Agregar", "Volver"]
+
+
+async def test_a_list_that_is_none_is_shown_and_added_to(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A21: a module whose list defaults to None works like an empty one."""
+    shop = Pairs()
+    shop.model = NoListSettings
+    owner = Owner(await start(db_pool, tmp_path, shop, yaml_text=EMPTY_YAML), shop)
+
+    assert titles(await _card(owner)) == ["Agregar", "Volver"]
+    assert (await _add(owner, "Armado 2", "Caja 3")).rule_id == "AD-091"
+    assert await owner.rows() == {KEY: [["S2", "P3"]]}
+    await _closed(db_pool)
 
 
 async def test_a_pair_is_searched_picked_saved_and_audited(owner: Owner) -> None:

@@ -80,7 +80,7 @@ async def _rows_now(ctx: ModuleContext, key: str) -> tuple[list[StoredSetting], 
         settings = section.candidate(stored, key, mine)
     except ValueError:  # a stored list the model no longer takes is not used (E-D203)
         settings = section.candidate(stored, key, None)
-    return stored, section.value(key, settings)
+    return stored, section.value(key, settings) or []  # a model's list may be None
 
 
 async def _fits(ctx: ModuleContext, kind: PairsKind, key: str, pair: list[str]) -> list[list[str]] | None:
@@ -123,7 +123,10 @@ async def _write(ctx: ModuleContext, key: str, rows: list[list[str]], detail: di
     """Store the whole list, or nothing when it is the original again, with one audit row."""
     section, _setting = step.of(ctx, key)
     stored = await stored_settings(ctx.conn)
-    original = section.value(key, section.candidate(stored, key, None))
+    try:
+        original = section.value(key, section.candidate(stored, key, None)) or []
+    except ValueError:  # the host list no longer fits another stored change: keep a row
+        original = None
     row = None if rows == original else StoredSetting(key, rows, ctx.person, ctx.now)
     await step.store(ctx, key, row, "setting_changed", detail)
 
@@ -218,7 +221,7 @@ ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
 
 
 def _listed(items: Sequence[Any], index: str) -> Any:
-    return items[int(index)] if index.isdigit() and int(index) < len(items) else None
+    return items[int(index)] if index.isdecimal() and int(index) < len(items) else None
 
 
 async def _press_hit(ctx: ModuleContext, kind: PairsKind, state: dict[str, Any], index: str) -> bool:

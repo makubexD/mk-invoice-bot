@@ -73,6 +73,11 @@ async def test_an_address_is_saved_and_removed_without_being_audited(owner: Owne
     "typed",
     [
         "ana@example",
+        "ñandú@example.com",
+        "ana..perez@example.com",
+        "ana@...",
+        "=?utf-8?q?ana?=@example.com",
+        "ana%otro.example@example.com",
         "ana@example.com, otro@example.com",
         "Ana <ana@example.com>",
         "ana@example.com\nBcc: otro@example.com",
