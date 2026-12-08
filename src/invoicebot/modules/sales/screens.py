@@ -13,6 +13,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.kernel.wiring import MailSenderSlot
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drive, ids
 from invoicebot.modules.sales.settings import SalesSettings
@@ -34,6 +35,7 @@ class Seams:
     slots: SlowSlots
     roles: Roles
     mail: CompanyMail
+    mail_sender: MailSenderSlot
     turns: drive.Turns = field(default_factory=drive.Turns)
     #: One Gmail job per quotation at a time.
     mail_turns: drive.Turns = field(default_factory=drive.Turns)

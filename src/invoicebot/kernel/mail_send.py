@@ -77,6 +77,7 @@ _LATER_SQL = """
 """
 _DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sending'"
 _SENT_IDS_SQL = "SELECT message_id FROM k_mail_sends WHERE message_id = ANY(%s)"
+_SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
 
 
 @dataclass(frozen=True)
@@ -121,6 +122,11 @@ async def sent_by_bot(conn: AsyncConnection[Any], message_ids: Sequence[str]) ->
     """Return which of these sent messages are recorded as a send of the bot's."""
     cur = await conn.execute(_SENT_IDS_SQL, (list(message_ids),))
     return {row[0] for row in await cur.fetchall()}
+
+
+async def is_sending(conn: AsyncConnection[Any], module: str, record: str) -> bool:
+    """Whether a mail of the module's record is still on its way."""
+    return await (await conn.execute(_SENDING_SQL, (module, record))).fetchone() is not None
 
 
 class MailSender:

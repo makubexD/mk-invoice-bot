@@ -15,7 +15,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import drive, mail_draft, proforma, records, rights
+from invoicebot.modules.sales import drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, files_of
 
@@ -31,12 +31,20 @@ type Written = Literal["written", "edited", "failed"]
 
 
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
-    """The quotation, locked, when it is a draft this person may change (R-Q49)."""
+    """The quotation, locked, when it is a draft this person may change now (R-Q49).
+
+    While its mail is on its way nothing may change it, and VE-015 says so.
+    """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
     if quote is None or quote.state != "draft":
         return None
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    return quote if rights.allowed(visible, quote.created_by) else None
+    if not rights.allowed(visible, quote.created_by):
+        return None
+    if await mail_records.pending(ctx.conn, quote):
+        await ctx.reply("VE-015", number=quote.number)
+        return None
+    return quote
 
 
 def token(line: records.Line) -> int:
@@ -112,6 +120,9 @@ async def _keep_draft(
         return
     async with seams.mail_turns.of(quote_id):
         async with task.transaction() as conn:
+            quote = await records.get_quote(conn, quote_id)
+            if quote is None or quote.state != "draft" or await mail_records.pending(conn, quote):
+                return
             if (await records.mail_state(conn, quote_id)).draft_id is not None:
                 return
             sender = (await records.people_names(conn)).get(by.actor, "")

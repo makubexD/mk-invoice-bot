@@ -60,6 +60,13 @@ class SeamSlot:
     held: object = None
 
 
+@dataclass(slots=True)
+class MailSenderSlot:
+    """Where a module finds the sender, built after the modules; None when no mail is wired."""
+
+    held: MailSender | None = None
+
+
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
     """What a module needs from outside the ERP config: SUNAT, the RUC and the file and mail seams."""
@@ -77,6 +84,7 @@ class ModuleDeps:
     mail: MailSearch | None = None
     #: The company mailbox, when ``erp.yaml`` has a ``mail`` section (R-Q9).
     company_mail: CompanyMail | None = None
+    mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     pdf_unlocker: PdfUnlocker | None = None
     #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
     receipt_folders: Folders | None = None
@@ -173,6 +181,7 @@ async def erp_wiring(
         }
         if handlers:
             sender = MailSender(deps.company_mail, handlers)
+            deps.mail_sender.held = sender
             watch = MailWatch(deps.company_mail, sender, erp.mail.account, tasks, handlers)
             every = timedelta(minutes=erp.mail.poll_minutes)
             periodic = (*periodic, partial(repeat, "mail_watch", every, watch.tick))

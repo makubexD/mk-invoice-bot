@@ -32,6 +32,7 @@ SALES = Catalog(
         ),
         "VE-013": 'Parecidos a "{text}":',
         "VE-014": "{contact} ({customer}) pidió cotización por correo. Leí {n} líneas:\n{lines}",
+        "VE-015": "{number} se está enviando. Te aviso cuando salga o si falla.",
         "VE-016": "Hilo en Gmail: {link}",
         "VE-017": "Listo, no abro cotización.",
         "VE-018": (

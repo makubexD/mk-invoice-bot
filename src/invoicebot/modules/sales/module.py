@@ -32,7 +32,16 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import evidence, handler, ids, lapse, screens, screens_pay, summary
+from invoicebot.modules.sales import (
+    evidence,
+    handler,
+    ids,
+    lapse,
+    mail_events,
+    screens,
+    screens_pay,
+    summary,
+)
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
 
@@ -84,7 +93,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("Drive and Sheets are not wired")
     if deps.media is None or deps.data_dir is None:
         raise ModuleOff("the media seam and a data folder are not wired")
-    if deps.company_mail is None:
+    if deps.company_mail is None or erp.mail is None:
         raise ModuleOff("the company mailbox is not wired")
     settings = _live(erp)
     seams = screens.Seams(
@@ -99,6 +108,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.slots,
         roles,
         deps.company_mail,
+        deps.mail_sender,
     )
     return Module(
         name=NAME,
@@ -110,6 +120,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
+        mail=mail_events.SalesMail(roles, erp.mail.account),
         summary=summary.SalesSummary(),
         before_summary=lapse.lapse,
         periodic=(PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),),
