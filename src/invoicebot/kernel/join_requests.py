@@ -27,6 +27,7 @@ _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
 REJECT_PREFIX = "ad_joinno_"
 _ANSWER = "K-017"
+_NO_ACCESS = "K-020"
 _NOTICE = "AD-140"
 NO_CONTACT = "AD-145"
 _APPROVE_TITLE = "AD-143"
@@ -89,6 +90,15 @@ class Pending:
     created_at: datetime
 
 
+def _admin_on(services: KernelServices) -> bool:
+    return any(module.name == _ADMIN_MODULE for module in services.registry.modules)
+
+
+def no_access_answer(services: KernelServices) -> str | None:
+    """What an unknown sender's button press is answered, or None with the admin module off (R-K35)."""
+    return services.registry.texts[_NO_ACCESS] if _admin_on(services) else None
+
+
 async def request(
     conn: AsyncConnection[Any], ask: JoinAsk, *, services: KernelServices, owner: str
 ) -> str | None:
@@ -99,8 +109,7 @@ async def request(
     Does not commit.
     """
     addresses = _addresses(ask)
-    admin_off = all(module.name != _ADMIN_MODULE for module in services.registry.modules)
-    if admin_off or not addresses or await _address_taken(conn, ask, services.address_taken):
+    if not _admin_on(services) or not addresses or await _address_taken(conn, ask, services.address_taken):
         return None
     keys = [sender_hash(services.code_key, f"{ask.channel}:{value}") for value in addresses]
     limits = services.join_limits

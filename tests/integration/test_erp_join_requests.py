@@ -605,3 +605,35 @@ async def test_only_an_admin_sees_and_decides_the_requests(bot: _Bot, areas: tup
     assert ("AD-169" in listed) is allowed
     rejected = await bot.rows("SELECT 1 FROM k_join_requests WHERE rejected_at IS NOT NULL")
     assert (rejected != []) is allowed
+
+
+async def test_an_unknown_telegram_press_is_alerted_and_files_nothing(bot: _Bot) -> None:
+    """R-K35: someone who lost access gets K-020 on the press, and no request to join."""
+    await bot.press("ad_view", sender=STRANGER)
+
+    [alert] = bot.sent
+    assert alert["text"] == bot.erp.services.registry.texts["K-020"]
+    assert alert["show_alert"] is True
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert await bot.queued() == []
+
+
+@pytest.mark.parametrize("kind", ["interactive", "button"])
+async def test_an_unknown_whatsapp_press_is_answered_and_files_nothing(bot: _Bot, kind: str) -> None:
+    """R-K35: one text, and no request to join."""
+    await bot.whatsapp(kind=kind)
+
+    [answer] = bot.answers()
+    assert answer["text"]["body"] == bot.erp.services.registry.texts["K-020"]
+    assert answer["to"] == STRANGER_NUMBER
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert await bot.queued() == []
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [catalog]\n"], indirect=True)
+async def test_with_the_admin_module_off_an_unknown_press_gets_nothing(bot: _Bot) -> None:
+    """R-K35: only the admin module answers."""
+    await bot.press("ad_view", sender=STRANGER)
+    await bot.whatsapp(kind="interactive")
+
+    assert bot.sent == []

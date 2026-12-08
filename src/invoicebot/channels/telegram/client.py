@@ -21,6 +21,8 @@ from invoicebot.secrets import Secrets, SecretStore
 
 API_BASE_URL = "https://api.telegram.org"
 REQUEST_TIMEOUT_SECONDS = 30.0
+#: The most characters ``answerCallbackQuery`` shows.
+ALERT_MAX_CHARS = 200
 GETFILE_MAX_BYTES = 20 * 1024 * 1024  # R-1.11: Telegram's own getFile limit
 NOT_SENT_STATUS = 0  # the status of an error raised before any answer
 OK_STATUS = 200  # the Bot API answers every ok: true call with 200, so a bad result keeps it
@@ -223,9 +225,15 @@ class TelegramClient:
         )
         return _message_ids(result, "sendDocument")
 
-    async def answer_callback_query(self, callback_query_id: str) -> None:
-        """Acknowledge a button press so the client stops showing it as pending (D177)."""
-        await self.call("answerCallbackQuery", {"callback_query_id": callback_query_id})
+    async def answer_callback_query(self, callback_query_id: str, alert: str | None = None) -> None:
+        """Acknowledge a button press so the client stops showing it as pending (D177).
+
+        ``alert`` is shown in a box the presser has to close, cut to what Telegram takes.
+        """
+        payload: dict[str, Any] = {"callback_query_id": callback_query_id}
+        if alert is not None:
+            payload |= {"text": alert[:ALERT_MAX_CHARS], "show_alert": True}
+        await self.call("answerCallbackQuery", payload)
 
     async def edit_reply_markup(
         self, chat_id: int, message_id: int, inline_keyboard: list[list[dict[str, str]]]

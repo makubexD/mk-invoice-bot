@@ -108,6 +108,7 @@ class TelegramBuilder:
                 deps,
                 on_invite_start=_erp_invites(cfg, self._erp, intake_deps.pool, client),
                 on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
+                stale_press_alert=partial(join_requests.no_access_answer, self._erp.services),
             )
         user_ids = self._user_ids(cfg)
         return ChannelWiring(

@@ -35,6 +35,8 @@ logger = logging.getLogger(__name__)
 #: Redeems one code in its own transaction; True when it was used (E-D215).
 CodeHandler = Callable[[CodeStart], Awaitable[bool]]
 JoinHandler = Callable[[JoinAsk], Awaitable[None]]
+#: Answers the press of an unknown sender at the given address (R-K35).
+PressHandler = Callable[[str], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,7 @@ class WebhookDeps:
     #: Set only with ERP on.
     on_code: CodeHandler | None = None
     on_join: JoinHandler | None = None
+    on_stale_press: PressHandler | None = None
 
 
 def make_router(deps: WebhookDeps) -> APIRouter:
@@ -97,7 +100,11 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
     response = await intake(deps.intake_deps, parsed.messages)
     if response.status_code != 200:
         return response
-    return await _unknown_arrivals(deps, parsed, response)
+    response = await _unknown_arrivals(deps, parsed, response)
+    if response.status_code == 200 and deps.on_stale_press is not None:
+        for address in dict.fromkeys(parsed.stale_presses):
+            await deps.on_stale_press(address)
+    return response
 
 
 async def _unknown_arrivals(deps: WebhookDeps, parsed: ParsedWebhook, stored: Response) -> Response:
