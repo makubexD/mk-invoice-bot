@@ -15,10 +15,10 @@ from uuid import uuid4
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Attachment, ChannelName, InboundMessage
-from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.channels.profiles import sender_role
 from invoicebot.config.models import Config
 from invoicebot.fetchers.base import is_pdf
+from invoicebot.kernel.wiring import InvoiceRefused
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.pipeline.intake import RULE_ACK
 from invoicebot.pipeline.intake_config import admin_profiles
@@ -41,6 +41,11 @@ class CaptureRegistrar:
     cfg: Config
     data_dir: Path
 
+    @property
+    def max_pdf_bytes(self) -> int:
+        """Capture's PDF cap."""
+        return self.cfg.limits.media.max_bytes.pdf
+
     def can_register(self, profile_id: str) -> bool:
         """Only a config profile has capture flows to route an invoice to."""
         return profile_id in self.cfg.profiles
@@ -54,15 +59,15 @@ class CaptureRegistrar:
         the second one as a duplicate (BR-E04).
 
         Raises:
-            MediaRejected: the file is over capture's PDF cap or is not a PDF; nothing is written.
+            InvoiceRefused: the file is over capture's PDF cap or is not a PDF; nothing is written.
             ValueError: the profile cannot capture.
         """
         if not self.can_register(profile_id):
             raise ValueError("this profile has no capture flow")
-        if len(pdf) > self.cfg.limits.media.max_bytes.pdf:
-            raise MediaRejected("too_large")
+        if len(pdf) > self.max_pdf_bytes:
+            raise InvoiceRefused("too large")
         if not is_pdf(pdf):
-            raise MediaRejected("unsupported_type")
+            raise InvoiceRefused("not a PDF")
         ref = f"{HANDED_REF}-{uuid4().hex}"
         path = self.data_dir / TMP_DIRECTORY / f"{ref}.pdf"
         await asyncio.to_thread(_write, path, pdf)

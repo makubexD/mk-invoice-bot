@@ -92,6 +92,7 @@ def build(
         asyncio.Lock(),
         deps.mail,
         containers,
+        deps.invoices,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)
     every = timedelta(minutes=settings.current.copy_delay_minutes)

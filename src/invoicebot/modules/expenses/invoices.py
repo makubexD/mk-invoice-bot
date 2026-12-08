@@ -162,9 +162,18 @@ def _one_at_a_time(env: ExpensesEnv, job: after.Job) -> after.Job:
 
 
 def pick(
-    env: ExpensesEnv, expense_id: int, doc: str, *, person: str, typed: tuple[Decimal, str] | None = None
+    env: ExpensesEnv,
+    expense_id: int,
+    doc: str,
+    *,
+    person: str,
+    typed: tuple[Decimal, str] | None = None,
+    offer: Callable[[TaskContext, int], Awaitable[None]] | None = None,
 ) -> after.Job:
-    """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none."""
+    """Return the job that files the number ``person`` chose, with the total they ``typed`` if it has none.
+
+    ``offer`` asks about registering it in capture, once a mailed one is filed (R-W19).
+    """
 
     async def file_it(task: TaskContext) -> None:
         expense, found, mail_down = await _again(env, task, expense_id)
@@ -185,10 +194,13 @@ def pick(
                 await _say_not_filed(task, person, doc)
             return
         try:
-            await file_candidate(env, task, expense_id, candidate, person=person)
+            filed = await file_candidate(env, task, expense_id, candidate, person=person)
         except StorageUnavailable:
             logger.warning("expenses invoices: Drive is unavailable; the chosen invoice was not filed")
             await _say_not_filed(task, person, doc)
+            return
+        if filed and candidate.mailed and offer is not None:
+            await offer(task, expense_id)
 
     return _one_at_a_time(env, file_it)
 

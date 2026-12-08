@@ -83,6 +83,13 @@ class Folders(Protocol):
         """Return the facts of the folder or file, or None when it is in the bin; never write (R-A20)."""
         ...
 
+    async def read_file(self, file_id: str, max_bytes: int) -> bytes:
+        """Return the file's bytes, reading no further than one byte past ``max_bytes`` (R-W19).
+
+        A longer result than ``max_bytes`` is how the caller knows the file is over it.
+        """
+        ...
+
     async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
         """Copy the file into ``folder_id`` as ``name`` and return the copy's id (R-Q13).
 

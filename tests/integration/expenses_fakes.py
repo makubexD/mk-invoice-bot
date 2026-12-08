@@ -98,6 +98,12 @@ class FakeFolders:
             item.name: self._data[item.id] for item in self._items.get(folder_id, []) if not item.is_folder
         }
 
+    async def read_file(self, file_id: str, max_bytes: int) -> bytes:
+        """Return the file's bytes, at most one past ``max_bytes``."""
+        self.calls.append(("read_file", (file_id, max_bytes)))
+        self._failures.check("read_file")
+        return self._data[file_id][: max_bytes + 1]
+
     async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
         """Copy a file into ``folder_id``; one of that name already there is kept."""
         self.calls.append(("copy_file", (file_id, folder_id, name)))

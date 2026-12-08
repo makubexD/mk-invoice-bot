@@ -67,8 +67,16 @@ class MailSenderSlot:
     held: MailSender | None = None
 
 
+class InvoiceRefused(ValueError):
+    """The file is not one capture takes: over its PDF cap, or not a PDF."""
+
+
 class InvoiceRegistrar(Protocol):
     """Capture's door for a module that holds an invoice's PDF (R-W19); ``api`` implements it."""
+
+    @property
+    def max_pdf_bytes(self) -> int:
+        """The largest PDF capture takes."""
 
     def can_register(self, profile_id: str) -> bool:
         """Whether this person's invoices can enter capture."""
@@ -76,7 +84,7 @@ class InvoiceRegistrar(Protocol):
     async def register(
         self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
     ) -> int:
-        """Return the new invoice's id; ``MediaRejected`` for a file capture refuses."""
+        """Return the new invoice's id; ``InvoiceRefused`` for a file capture refuses."""
 
 
 @dataclass(frozen=True, slots=True)

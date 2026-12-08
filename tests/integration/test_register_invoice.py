@@ -11,9 +11,9 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.api.register_invoice import CaptureRegistrar
-from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.kernel.wiring import InvoiceRefused
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
 from invoicebot.store.invoices import file_holder
 
@@ -85,7 +85,7 @@ async def test_the_same_file_twice_is_captures_duplicate(db_pool: Pool, tmp_path
 
 @pytest.mark.parametrize(
     ("pdf", "reason"),
-    [(b"not a pdf", "unsupported_type"), (b"%PDF-" + b"0" * 64, "too_large")],
+    [(b"not a pdf", "not a PDF"), (b"%PDF-" + b"0" * 64, "too large")],
 )
 async def test_a_refused_file_writes_nothing(db_pool: Pool, tmp_path: Path, pdf: bytes, reason: str) -> None:
     """R-1.11: a file over the PDF cap, or not a PDF, leaves no row and no file."""
@@ -97,10 +97,10 @@ async def test_a_refused_file_writes_nothing(db_pool: Pool, tmp_path: Path, pdf:
     registrar = CaptureRegistrar(cfg.model_copy(update={"limits": limits}), tmp_path)
 
     async with db_pool.connection() as conn, conn.transaction():
-        with pytest.raises(MediaRejected) as refused:
+        with pytest.raises(InvoiceRefused) as refused:
             await registrar.register(conn, profile_id, "telegram", pdf)
 
-    assert refused.value.reason == reason
+    assert str(refused.value) == reason
     async with db_pool.connection() as conn:
         for query in (INVOICES, MESSAGES, REPLIES):
             assert await _rows(conn, query, profile_id) == []

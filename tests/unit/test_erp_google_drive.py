@@ -289,3 +289,24 @@ async def test_replace_file_sends_the_new_bytes_to_the_same_id() -> None:
     await _folders(respond).replace_file("synthetic-pdf", b"%PDF-new", "application/pdf")
 
     assert sent == [("PATCH", "/upload/drive/v3/files/synthetic-pdf", "application/pdf", b"%PDF-new")]
+
+
+@pytest.mark.parametrize(
+    ("cap", "expected"), [(10, b"%PDF-12345"), (4, b"%PDF-")], ids=["within the cap", "over the cap"]
+)
+async def test_read_file_stops_one_byte_past_the_cap(cap: int, expected: bytes) -> None:
+    """R-W19: the bytes come back whole, or one past the cap so the caller can tell."""
+    seen: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        seen.append(request)
+        return httpx.Response(200, content=b"%PDF-12345")
+
+    assert await _folders(respond).read_file("synthetic-a1", cap) == expected
+    assert seen[0].url.params["alt"] == "media"
+
+
+async def test_read_file_that_drive_cannot_serve_is_unavailable() -> None:
+    """R-W19: a server error is one a retry may fix."""
+    with pytest.raises(StorageUnavailable):
+        await _folders(lambda _: httpx.Response(503)).read_file("synthetic-a1", 10)
