@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+import re
 from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from datetime import date
 from decimal import Decimal
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.amounts import plain
@@ -13,7 +16,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, records
+from invoicebot.modules.purchases import ids, records, rights
 from invoicebot.modules.purchases.settings import PurchasesSettings
 
 #: No list is longer, its fixed rows included (R-Q19).
@@ -21,6 +24,9 @@ _ROWS = 10
 #: A text lists this many lines, then " y {n} más", with names cut (§5).
 _LINES_SHOWN = 9
 _NAME_CHARS = 20
+_DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
+#: 29/02 comes back within this many years.
+_YEARS_AHEAD = 8
 
 
 @dataclass(frozen=True)
@@ -108,3 +114,43 @@ async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
     text = "\n".join(shown)
     rest = len(lines) - len(shown)
     return f"{text} y {rest} más" if rest else text
+
+
+def state_at(ctx: ModuleContext, name: str) -> dict[str, Any] | None:
+    """The focus state at the step ``name``; None for a press on an old message."""
+    if ctx.focus is None or ctx.focus.module != ids.NAME or ctx.focus.step != name:
+        return None
+    return ctx.focus.state
+
+
+def today(ctx: ModuleContext) -> date:
+    """The date where the company is."""
+    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
+
+
+def next_day(text: str, start: date) -> date | None:
+    """The next ``dd/mm`` from ``start``, that day included; None when it is no date."""
+    if (found := _DAY.fullmatch(text)) is None:
+        return None
+    day, month = int(found[1]), int(found[2])
+    for year in range(start.year, start.year + _YEARS_AHEAD + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate >= start:
+            return candidate
+    return None
+
+
+async def supplier_name(ctx: ModuleContext, party_id: int) -> str:
+    """The supplier's short name, empty when it is not shown any more."""
+    party = await catalog_api.get_supplier(ctx.conn, ctx.areas, party_id)
+    return "" if party is None else party.short_name
+
+
+async def visible_request(ctx: ModuleContext, arg: str, *, lock: bool = False) -> records.Request | None:
+    """The request ``arg`` names, if this person may see it (R-Q77)."""
+    request = await records.get_request(ctx.conn, int(arg), lock=lock) if arg.isdecimal() else None
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    return request if request is not None and rights.allowed(visible, request.created_by) else None
