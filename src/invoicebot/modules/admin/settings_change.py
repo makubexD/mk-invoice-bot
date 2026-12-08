@@ -13,6 +13,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
 from invoicebot.kernel.live_settings import (
     ChoiceKind,
+    DayKind,
     FolderKind,
     NumberKind,
     PairsKind,
@@ -60,6 +61,7 @@ _ASK: dict[type[SettingKind], str] = {
     FolderKind: "AD-067",
     SheetKind: "AD-068",
     NumberKind: "AD-069",
+    DayKind: "AD-097",
     PercentKind: "AD-080",
     TextKind: "AD-081",
     TimeKind: "AD-082",
@@ -177,6 +179,7 @@ _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage
     FolderKind: _take_folder,
     SheetKind: _take_sheet,
     NumberKind: _take_number,
+    DayKind: _take_number,
     PercentKind: _take_percent,
     TextKind: _take_text,
     TimeKind: _take_time,

@@ -61,6 +61,11 @@ class NumberKind:
 
 
 @dataclass(frozen=True)
+class DayKind:
+    """A day of the month every month has; the module's model holds the range."""
+
+
+@dataclass(frozen=True)
 class PercentKind:
     """A percent, stored as text such as ``"12.5"`` (E-D207)."""
 
@@ -101,7 +106,7 @@ class PairsKind:
 
 
 type SettingKind = (
-    FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+    FolderKind | SheetKind | NumberKind | DayKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
 )
 
 

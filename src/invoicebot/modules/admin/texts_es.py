@@ -143,6 +143,7 @@ ADMIN_CATALOG = Catalog(
         "AD-093": "«{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa "
         "cuenta y pega su enlace.",
         "AD-094": "No puedo escribir en «{name}». Quita su bloqueo en Drive y pega el enlace otra vez.",
+        "AD-097": "Escribe el día del mes, del 1 al 28.",
         "AD-095": "Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence "
         "en 24 h:\n{invite}",
         "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",

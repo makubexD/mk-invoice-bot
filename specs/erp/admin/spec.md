@@ -178,6 +178,7 @@ Texts of A4, the value kinds (R-A19, R-A21):
 | AD-092 | Listo: quité {row}. Se usa desde ahora.                                                                      |
 | AD-093 | «{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa cuenta y pega su enlace. |
 | AD-094 | No puedo escribir en «{name}». Quita su bloqueo en Drive y pega el enlace otra vez.                          |
+| AD-097 | Escribe el día del mes, del 1 al 28.                                                                         |
 | AD-129 | Horarios                                                                                                     |
 | AD-130 | Ventas                                                                                                       |
 | AD-131 | Compras                                                                                                      |

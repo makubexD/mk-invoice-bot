@@ -21,6 +21,7 @@ from invoicebot.kernel.live_settings import (
     SALES,
     SCHEDULES,
     ChoiceKind,
+    DayKind,
     LiveSection,
     PercentKind,
     Setting,
@@ -46,6 +47,7 @@ _LABELS = {
     "SH-3": "Hora resumen",
     "SH-4": "Código efectivo",
     "SH-5": "Cuenta habitual",
+    "SH-6": "Día de cierre",
 }
 CATALOG = Catalog("SH-", _LABELS, title="Tienda", kinds=dict.fromkeys(_LABELS, LABEL))
 
@@ -58,6 +60,7 @@ class TradeSettings(BaseModel):
     summary_at: time = time(8, 0)
     cash_code: str = "Efectivo"
     account: str | None = None
+    close_day: int = Field(3, ge=1, le=28)
 
 
 #: Ten made-up accounts, so the list needs a second page.
@@ -75,6 +78,7 @@ def _items() -> tuple[Setting, ...]:
         Setting("shop.summary_at", SCHEDULES, "SH-3", TimeKind()),
         Setting("shop.cash_code", EXPENSES, "SH-4", TextKind()),
         Setting("shop.account", SALES, "SH-5", ChoiceKind(_accounts)),
+        Setting("shop.close_day", SCHEDULES, "SH-6", DayKind()),
     )
 
 
@@ -279,3 +283,24 @@ async def test_a_value_no_longer_offered_shows_as_itself(owner: Owner) -> None:
     [card] = await owner.say(button_id="ad_s_card_shop.account")
 
     assert card.text.endswith("OLD")
+
+
+@pytest.mark.parametrize("typed", ["0", "29", "mañana"])
+async def test_a_day_the_month_may_not_have_is_refused(owner: Owner, typed: str) -> None:
+    """R-A17, R-A25: a day of the month is asked for as one, and only 1 to 28 is taken."""
+    [card] = await owner.say(button_id="ad_s_card_shop.close_day")
+    [asked] = await owner.press(card, "Cambiar")
+    assert asked.rule_id == "AD-097"
+
+    [refused] = await owner.say(typed)
+
+    assert refused.rule_id == "AD-097"
+    assert await owner.rows() == {}
+
+
+async def test_a_day_of_the_month_is_saved_and_applies_now(owner: Owner) -> None:
+    """R-A18, R-A25: a day is stored as a number."""
+    done = await _save(owner, "shop.close_day", "5")
+
+    assert done.rule_id == "AD-077"
+    assert await owner.rows() == {"shop.close_day": 5}
