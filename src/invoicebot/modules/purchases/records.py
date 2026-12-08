@@ -32,6 +32,7 @@ class Request:
     final_version: int | None
     folder_id: str | None
     created_by: str
+    expense_id: int | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -104,11 +105,11 @@ _INSERT_REQUEST_SQL = """
     VALUES (%(number)s, %(from_sale)s, %(supplier_id)s, %(currency)s, %(place_branch_id)s,
             %(deliver_on)s, %(folder_id)s, %(created_by)s)
     RETURNING id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
-              final_version, folder_id, created_by
+              final_version, folder_id, created_by, expense_id
 """
 _REQUEST_SQL = """
     SELECT id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
-              final_version, folder_id, created_by
+              final_version, folder_id, created_by, expense_id
     FROM purchases_requests WHERE id = %s
 """
 _LOCK_REQUEST_SQL = _REQUEST_SQL + " FOR UPDATE"
@@ -169,7 +170,7 @@ _LAST_ORDERS_SQL = """
 """
 _RECENT_SQL = """
     SELECT id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
-              final_version, folder_id, created_by
+              final_version, folder_id, created_by, expense_id
     FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
     ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s
@@ -179,6 +180,15 @@ _LAST_PLACE_SQL = """
     WHERE supplier_id = %s AND place_branch_id IS NOT NULL ORDER BY id DESC LIMIT 1
 """
 _FOLDER_SQL = "UPDATE purchases_requests SET folder_id = %s WHERE id = %s AND folder_id IS NULL"
+_SHOWN_VERSION_SQL = """
+    SELECT id, version, reference, includes_igv, valid_until, total_net, total_gross, state
+    FROM purchases_versions
+    WHERE request_id = %s AND version > 0 AND (%s::integer IS NULL OR version = %s)
+    ORDER BY version DESC LIMIT 1
+"""
+_PAID_SQL = """
+    SELECT coalesce(sum(amount), 0) FROM purchases_payments WHERE request_id = %s AND direction = 'out'
+"""
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
@@ -265,6 +275,20 @@ async def get_version(conn: AsyncConnection[Any], request_id: int, version: int)
     async with conn.cursor(row_factory=class_row(Version)) as cursor:
         await cursor.execute(_VERSION_SQL, (request_id, version))
         return await cursor.fetchone()
+
+
+async def shown_version(conn: AsyncConnection[Any], request: Request) -> Version | None:
+    """The final version, else the newest priced one; None while there is only what was asked."""
+    final = request.final_version
+    async with conn.cursor(row_factory=class_row(Version)) as cursor:
+        await cursor.execute(_SHOWN_VERSION_SQL, (request.id, final, final))
+        return await cursor.fetchone()
+
+
+async def paid(conn: AsyncConnection[Any], request_id: int) -> Decimal:
+    """What has been paid to the supplier for this request, in its currency."""
+    row = await (await conn.execute(_PAID_SQL, (request_id,))).fetchone()
+    return Decimal(0) if row is None else row[0]
 
 
 async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Line]:

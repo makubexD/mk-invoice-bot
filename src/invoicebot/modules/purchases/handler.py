@@ -11,6 +11,7 @@ from invoicebot.modules.purchases import (
     ids,
     records,
     rights,
+    screens_card,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
     screens_supplier,  # noqa: F401  registers its screens
