@@ -582,6 +582,13 @@ def _plain(lines: Sequence[Line]) -> list[dict[str, Any]]:
     ]
 
 
+async def cancel_note(conn: AsyncConnection[Any], request_id: int) -> str | None:
+    """What was said about the money of a cancelled request; None when there is nothing."""
+    sql = "SELECT cancel_note FROM purchases_requests WHERE id = %s"
+    row = await (await conn.execute(sql, (request_id,))).fetchone()
+    return None if row is None else row[0]
+
+
 async def cancel(conn: AsyncConnection[Any], by: By, request: Request, note: str | None) -> None:
     """Anulada: the number stays taken and what was paid stays on it (R-Q75).
 

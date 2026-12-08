@@ -134,7 +134,7 @@ PURCHASES = Catalog(
         "CP-079": 'Envío a {supplier} en su hilo: "{text}"',
         "CP-080": "¿Anulo la solicitud a {supplier}? No le escribo.",
         "CP-081": "¿Cuánto fue en {account} ({account_currency})?",
-        "CP-082": "Ya pagaste {paid} a {supplier}. ¿Qué se hace con ese dinero?",
+        "CP-082": "Se pagó {paid} a {supplier}. ¿Qué se hace con ese dinero?",
         "CP-083": "Anulada. Pagado {paid} · nota: {note}. El gasto {expense} queda con la misma nota.",
         "CP-084": "Anulada.",
         "CP-085": "❗ No se pudo entregar a {to}: {reason}. La solicitud sigue en Borrador.",
@@ -241,6 +241,9 @@ PURCHASES = Catalog(
         "CP-184": "otras compras",
         "CP-185": "Un proveedor",
         "CP-186": "Escribe la nota.",
+        "CP-187": "La venta {number} fue anulada: no pedí nada.",
+        "CP-188": "La solicitud fue anulada: no guardé la factura de SUNAT.",
+        "CP-189": "{supplier} · {state}{sale}\nPagado {paid} · nota: {note}",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

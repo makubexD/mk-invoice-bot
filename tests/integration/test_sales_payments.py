@@ -173,7 +173,7 @@ async def test_drive_down_keeps_the_receipt_and_files_it_later(db_pool: Pool, tm
 
 
 async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q41, E-D356: VE-099, never "faltan 0.00", with "Corregir monto" alone."""
+    """R-Q41, E-D356: VE-100, never "faltan 0.00", with "Corregir monto" alone."""
     quote = await add_quote(db_pool, "COT-2027-007")
     folders = _drive()
     chat = _chat(db_pool, tmp_path, folders)
@@ -182,7 +182,7 @@ async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Po
 
     replies = await chat.press(_confirm(shown))
 
-    assert replies[-1].rule_id == "VE-099"
+    assert replies[-1].rule_id == "VE-100"
     assert "faltan" not in replies[-1].text
     assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
 

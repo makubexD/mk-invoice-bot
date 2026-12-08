@@ -98,6 +98,9 @@ async def test_cancel_with_money_paid(
     ((subject, state),) = await _rows(db_pool, _EXPENSE)
     assert state != "cancelled"
     assert (await _rows(db_pool, _NOTES))[before:] == [(subject, note)]
+    card = await chat.press(f"com_card_{request}")
+    assert card[-1].rule_id == "CP-189"
+    assert f"Pagado S/ 10.00 · nota: {note}" in card[-1].text
 
 
 async def test_cancel_with_a_typed_note(db_pool: Pool, tmp_path: Path) -> None:

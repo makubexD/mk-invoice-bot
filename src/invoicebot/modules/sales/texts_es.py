@@ -127,7 +127,8 @@ SALES = Catalog(
         "VE-083": "Anulada. Pagado {paid} · nota: {note}.",
         "VE-084": "Anulada.",
         "VE-085": (
-            "{number} tiene {n} compras abiertas. ¿Anulo alguna? Algunas cosas pueden estar ya compradas."
+            "Compras abiertas de {number} que puedes anular: {n}. ¿Anulo alguna? "
+            "Algunas cosas pueden estar ya compradas."
         ),
         "VE-086": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.",
         "VE-087": "Escribe el correo correcto de {customer}.",
@@ -152,7 +153,8 @@ SALES = Catalog(
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
-        "VE-099": (
+        "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
+        "VE-100": (
             "Pagado {total} completo. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),

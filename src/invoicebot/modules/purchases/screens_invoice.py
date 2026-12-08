@@ -403,6 +403,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         # The person's rights and the request may have changed while SUNAT answered.
         request = await visible_request(ctx, str(request_id), lock=True)
         if request is None or request.state != "accepted" or not may_pay(ctx):
+            if request is not None and request.state == "cancelled":
+                await ctx.reply("CP-188", record=await _record(ctx, request))
             return
         record = await _record(ctx, request)
         supplier = await supplier_name(ctx, request.supplier_id)

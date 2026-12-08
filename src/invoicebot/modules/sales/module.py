@@ -1,4 +1,4 @@
-"""The sales module as the kernel registers it (R-Q21). There is no ``sales.api`` (R-Q50)."""
+"""The sales module as the kernel registers it (R-Q21)."""
 
 from __future__ import annotations
 

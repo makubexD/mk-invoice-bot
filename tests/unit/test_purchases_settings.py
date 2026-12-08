@@ -1,5 +1,7 @@
 """R-Q2, R-Q51, spec §3: what the purchases module reads from the host file and /admin."""
 
+from unittest.mock import AsyncMock
+
 import pytest
 
 from invoicebot.kernel.access import Roles
@@ -42,4 +44,4 @@ def test_a_missing_key_turns_only_purchases_off(key: str) -> None:
 
     assert missing_keys(erp) == [key]
     with pytest.raises(ModuleOff, match=key):
-        module.build(erp, Roles.__new__(Roles), None)
+        module.build(erp, Roles.__new__(Roles), None, sale_cancelled=AsyncMock())
