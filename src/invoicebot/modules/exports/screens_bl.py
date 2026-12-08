@@ -111,13 +111,13 @@ def resealed(held: dict[str, Any], column: str, old: str, new: str) -> dict[str,
                 row = row | {"mark": "✓", "found": None}
             row = row | {"expected": new}
         rows.append(row)
-    return held | {"rows": rows}
+    return held | {"rows": rows, "reseals": held.get("reseals", 0) + 1}
 
 
 async def _show(ctx: ModuleContext, operation: records.Operation, noted: documents.Documents) -> None:
     """EM-055 or EM-056; only who may approve is offered it, and only while not approved."""
     held = noted.bl_checks or {}
-    draft = f"{operation.id}_{held['file']}"
+    draft = bl.draft_arg(operation.id, held)
     approves = noted.bl_approved_at is None and rights.allowed(ctx.areas, "approve")
     clean = _clean(held["rows"])
     fix = button("blfix", ctx.texts["EM-141"], draft)
@@ -168,15 +168,14 @@ async def _current(
 ) -> tuple[records.Operation, documents.Documents] | None:
     """The operation of a button still about its newest draft, not yet approved.
 
-    Else None, with the card when the draft was replaced or approved since, or when ``approving``
-    is not this person's to do.
+    Else None, with the card when the draft was replaced or approved or a seal changed since, or
+    when ``approving`` is not this person's to do.
     """
-    operation_arg, _, file_arg = arg.partition("_")
-    if (operation := await workable(ctx, operation_arg)) is None:
+    if (operation := await workable(ctx, arg.partition("_")[0])) is None:
         return None
     noted = await documents.get(ctx.conn, operation.id)
     held = noted.bl_checks
-    stale = held is None or str(held["file"]) != file_arg or noted.bl_approved_at is not None
+    stale = held is None or arg != bl.draft_arg(operation.id, held) or noted.bl_approved_at is not None
     if stale or (approving and not rights.allowed(ctx.areas, "approve")):
         await card(ctx, seams, operation.id)
         return None

@@ -32,7 +32,7 @@ from integration.test_exports_invoice_chat import _matching
 from integration.test_exports_mail_send import Reply
 from integration.test_exports_packing_file import seller  # noqa: F401  autouse once imported
 from invoicebot.kernel.files import FileText
-from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports import bl, documents, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.store.db import Pool
 
@@ -75,7 +75,8 @@ async def _documents_to_closed(chat: CatalogChat, pool: Pool, op: int, files: di
     _one(await chat.press(f"emb_sail_{op}"), "EM-060")
     await chat.send("14/01\nNave Ejemplo\n02/02")
     _one(await chat.press(f"emb_kind_{op}_dam"), "EM-017")
-    _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-061")
+    asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")
+    _one(await chat.press(asked.buttons[0].id), "EM-061")
 
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
@@ -144,7 +145,7 @@ async def test_a_booking_goes_from_the_first_mail_to_the_approved_bl(reply: Repl
         checks = {"file": 1, "rows": [{"label": "Cajas", "expected": "10", "mark": "✓"}]}
         by = By(OWNER, datetime.now(UTC))
         await documents.save(conn, by, reply.operation, {"bl_checks": checks})
-    approved = _one(await chat.press(f"emb_blok_{op}_1"), "EM-058")
+    approved = _one(await chat.press(f"emb_blok_{bl.draft_arg(op, checks)}"), "EM-058")
     shown = _one(await chat.press(approved.buttons[0].id), "EM-077")
     await chat.press(shown.buttons[0].id)
 

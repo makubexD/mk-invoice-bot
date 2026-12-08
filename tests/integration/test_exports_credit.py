@@ -13,7 +13,10 @@ from integration.catalog_chat import (
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
-from integration.exports_chat import clean_exports  # noqa: F401  autouse once imported
+from integration.exports_chat import (
+    clean_exports,  # noqa: F401  autouse once imported
+    exports_chat,
+)
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.test_exports_guide import _one
 from integration.test_exports_invoice_chat import _PDF, _XML, _noted, _ready, _upload
@@ -129,3 +132,105 @@ async def test_mas_offers_the_correction_once_there_is_an_invoice(db_pool: Pool,
 
     assert "Corregir factura" not in [b.title for b in before.buttons]
     assert "Corregir factura" in [b.title for b in after.buttons]
+
+
+async def _holder(pool: Pool, tmp_path: Path) -> CatalogChat:
+    """Someone with `embarques` and not the admin."""
+    other = exports_chat(pool, tmp_path, "telegram", sender="daniel")
+    await other.ready()
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by, granted_at) "
+            "VALUES ('daniel', 'embarques', 'o', now())"
+        )
+    return other
+
+
+async def _unread_note(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int, str]:
+    """A note whose total was not read, and the amount that makes a second invoice add up."""
+    chat, files, operation_id, matching = await _invoiced(pool, tmp_path)
+    files[_XML] = replace(matching, doc="E001-13")
+    await _upload(chat, operation_id, _XML)
+    files[_NOTE] = _note(None)
+    _one(await _correct(chat, operation_id), "EM-067")
+    return chat, operation_id, f"{matching.stated_total:,.2f}"
+
+
+async def test_a_total_typed_by_a_holder_waits_for_the_admin(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E2, R-E25: the sum matches, the step stays open until the admin confirms from the card."""
+    chat, operation_id, amount = await _unread_note(db_pool, tmp_path)
+    other = await _holder(db_pool, tmp_path)
+    _one(await other.press(f"emb_nonew_{operation_id}"), "EM-067")
+
+    asked = _one(await other.send(amount), "EM-051")
+    waits = _one(await other.press(asked.buttons[1].id), "EM-068")
+
+    assert [b.title for b in waits.buttons] == ["Volver"]
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+    assert card.buttons[0].title == "Confirmar importes"
+    shown = _one(await chat.press(card.buttons[0].id), "EM-068")
+    await other.press(shown.buttons[0].id)
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+
+    said = _one(await chat.press(shown.buttons[0].id), "EM-052")
+
+    assert said.text.endswith("Coincide")
+    noted = await _noted(db_pool, operation_id)
+    assert noted.invoice_ok_at is not None
+    assert noted.invoice_ok_by != "daniel"
+
+
+async def test_a_total_the_admin_types_settles_at_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E25: nothing to confirm."""
+    chat, operation_id, amount = await _unread_note(db_pool, tmp_path)
+    asked = _one(await chat.send(amount), "EM-051")
+
+    said = _one(await chat.press(asked.buttons[1].id), "EM-052")
+
+    assert said.text.endswith("Coincide")
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is not None
+
+
+async def test_a_typed_total_that_does_not_add_up_says_so(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E25: nothing to confirm while the sum is wrong."""
+    chat, operation_id, _ = await _unread_note(db_pool, tmp_path)
+    other = await _holder(db_pool, tmp_path)
+    await other.press(f"emb_nonew_{operation_id}")
+
+    asked = _one(await other.send("1.00"), "EM-051")
+    said = _one(await other.press(asked.buttons[1].id), "EM-052")
+
+    assert said.text.endswith("No coincide")
+    card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+    assert "Confirmar importes" not in [b.title for b in card.buttons]
+
+
+async def test_a_number_typed_by_a_holder_waits_too(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E25: a typed number that repeats another's changes the sum, so it settles nothing."""
+    chat, files, operation_id, matching = await _invoiced(db_pool, tmp_path)
+    files[_NOTE] = FileText(f"NOTA DE CREDITO\nImporte Total : {matching.stated_total:,.2f}")
+    _one(await _correct(chat, operation_id), "EM-065")
+    files[_XML] = replace(matching, doc="E001-13")
+    await _upload(chat, operation_id, _XML)
+    other = await _holder(db_pool, tmp_path)
+    _one(await other.press(f"emb_nonew_{operation_id}"), "EM-065")
+
+    _one(await other.send("E001-3"), "EM-068")
+
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is None
+
+
+async def test_a_confirm_is_stale_once_another_file_arrives(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E25: the admin confirms what was shown, nothing filed after it."""
+    chat, operation_id, amount = await _unread_note(db_pool, tmp_path)
+    other = await _holder(db_pool, tmp_path)
+    await other.press(f"emb_nonew_{operation_id}")
+    asked = _one(await other.send(amount), "EM-051")
+    await other.press(asked.buttons[1].id)
+    shown = _one(await chat.press(f"emb_totals_{operation_id}"), "EM-068")
+    await _correct(chat, operation_id)
+
+    await chat.press(shown.buttons[0].id)
+
+    assert (await _noted(db_pool, operation_id)).invoice_ok_at is None

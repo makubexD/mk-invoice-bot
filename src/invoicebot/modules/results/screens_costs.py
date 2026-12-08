@@ -116,7 +116,10 @@ async def _add(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         return
     sold, offset = opened
     goods = await purchases_api.figures.supplier_expenses(ctx.conn)
-    offered = await expenses_api.containers.unlinked(ctx.conn, offset=offset, limit=_PAGE + 1, skip=goods)
+    dropped = await sales_api.figures.cancelled(ctx.conn)
+    offered = await expenses_api.containers.unlinked(
+        ctx.conn, offset=offset, limit=_PAGE + 1, skip=goods, dropped=dropped
+    )
     if not offered:
         await ctx.reply("RS-014", record=_record(ctx, sold), buttons=(_back(ctx, sold),))
         return
@@ -140,9 +143,13 @@ async def _link(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         return
     sold, expense_id = opened
     goods = await purchases_api.figures.supplier_expenses(ctx.conn)
-    done = expense_id not in goods and await expenses_api.containers.link(
-        ctx.conn, expense_id, sold.quote_id, sold.number, actor=ctx.person, now=ctx.now
-    )
+    dropped = await sales_api.figures.cancelled(ctx.conn)
+    done = expense_id not in goods
+    if done:
+        await expenses_api.containers.release(ctx.conn, expense_id, dropped, actor=ctx.person, now=ctx.now)
+        done = await expenses_api.containers.link(
+            ctx.conn, expense_id, sold.quote_id, sold.number, actor=ctx.person, now=ctx.now
+        )
     if not done:
         await ctx.reply("RS-018")
     await _costs(ctx, sold)

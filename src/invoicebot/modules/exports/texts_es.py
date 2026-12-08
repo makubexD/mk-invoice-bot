@@ -79,6 +79,11 @@ EXPORTS = Catalog(
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
         "EM-067": "Importe total del documento:",
+        "EM-068": (
+            "Con lo escrito a mano, facturas menos notas dan {total}, como la proforma."
+            "\n{typed}\nFalta que el administrador lo confirme."
+        ),
+        "EM-069": "La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.",
         "EM-070": "Llegó el booking {booking} ({sender}). ¿De qué operación es?",
         "EM-071": (
             "Llegó el booking {booking} y ninguna operación espera booking. ¿Confirmo un contenedor y lo uno?"
@@ -266,6 +271,8 @@ EXPORTS = Catalog(
         "EM-532": "Firma del packing",
         "EM-533": "Nuevo PDF",
         "EM-534": "{lines}",
+        "EM-535": "Confirmar importes",
+        "EM-536": "Cerrar operación",
         "EM-540": "Correos de agencia",
         "EM-541": "Escribe los correos de la agencia completos, separados por comas.",
         "EM-542": "Correos del embarque:\n{link}",
@@ -374,6 +381,8 @@ EXPORTS = Catalog(
                 "EM-531",
                 "EM-532",
                 "EM-533",
+                "EM-535",
+                "EM-536",
                 "EM-540",
                 "EM-148",
             ),
@@ -455,6 +464,7 @@ EXPORTS = Catalog(
         ),
     },
     samples={
+        "typed": ("lo escrito a mano", "Nota de crédito E001-3: USD 500.00"),
         "lines": ("las líneas", "1200 Producto: 21,600 / 22,100 kg"),
         "cell": ("la celda de la hoja", "B2"),
         "links": ("los enlaces", "https://drive.google.com/file/d/abc/view"),
