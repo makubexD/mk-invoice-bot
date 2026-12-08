@@ -3,14 +3,15 @@
 from __future__ import annotations
 
 import json
+from collections.abc import AsyncIterator
 from decimal import Decimal
 from typing import Any
 
 import httpx
 import pytest
 
-from invoicebot.erp_google.sheets import GoogleSheetRows
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.erp_google.sheets import MAX_PDF_BYTES, GoogleSheetRows
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
 pytestmark = pytest.mark.asyncio
 
@@ -153,3 +154,130 @@ async def test_is_empty_refuses_an_answer_that_is_no_grid() -> None:
     """R-A20: an unreadable tab is never taken for an empty one."""
     with pytest.raises(StorageUnavailable):
         await _Sheet('{"values": "x"}').rows.is_empty("s", "2026")
+
+
+_PROPERTIES = {"sheets": [{"properties": {"title": "Cliente", "sheetId": 7}}]}
+
+
+def _exporting(answers: list[httpx.Response]) -> tuple[GoogleSheetRows, list[httpx.Request]]:
+    """A client whose tab lookup finds ``Cliente`` and whose downloads answer in order."""
+    downloads: list[httpx.Request] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.url.host == "sheets.googleapis.com":
+            return httpx.Response(200, json=_PROPERTIES)
+        downloads.append(request)
+        return answers.pop(0)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(respond))
+    return GoogleSheetRows(http, _Tokens(), account="synthetic-google"), downloads
+
+
+def _redirect(location: str) -> httpx.Response:
+    return httpx.Response(307, headers={"location": location})
+
+
+async def test_export_tab_pdf_asks_for_the_tab_and_keeps_the_token_on_google_docs() -> None:
+    """R-Q13: the tab's gid is exported; the signed download address gets no token."""
+    rows, downloads = _exporting(
+        [
+            _redirect("https://doc-00-sheets.googleusercontent.com/export/signed"),
+            httpx.Response(200, content=b"%PDF-1.4 synthetic"),
+        ]
+    )
+
+    assert await rows.export_tab_pdf("synthetic-sheet", "Cliente") == b"%PDF-1.4 synthetic"
+
+    first, second = downloads
+    assert (first.method, first.url.path) == ("GET", "/spreadsheets/d/synthetic-sheet/export")
+    assert dict(first.url.params) == {"format": "pdf", "gid": "7"}
+    assert "authorization" in first.headers
+    assert "authorization" not in second.headers
+
+
+@pytest.mark.parametrize(
+    "location",
+    [
+        "https://accounts.google.com/signin",
+        "http://doc-00-sheets.googleusercontent.com/export",
+        "https://googleusercontent.com.example.org/export",
+        "https://example.org/export",
+    ],
+)
+async def test_export_tab_pdf_refuses_a_redirect_elsewhere(location: str) -> None:
+    """R-Q13: only Google's two hosts, over HTTPS."""
+    rows, downloads = _exporting([_redirect(location)])
+
+    with pytest.raises(StorageRefused):
+        await rows.export_tab_pdf("synthetic-sheet", "Cliente")
+
+    assert len(downloads) == 1
+
+
+async def test_export_tab_pdf_over_the_cap_is_refused_before_it_is_read_whole() -> None:
+    """R-Q13: the read stops at the first chunk over the cap."""
+    read: list[int] = []
+
+    async def chunks() -> AsyncIterator[bytes]:
+        for number in range(100):
+            read.append(number)
+            yield b"%PDF-" + b"x" * (MAX_PDF_BYTES // 2)
+
+    rows, _ = _exporting([httpx.Response(200, content=chunks())])
+
+    with pytest.raises(StorageRefused):
+        await rows.export_tab_pdf("synthetic-sheet", "Cliente")
+
+    assert len(read) < 5
+
+
+@pytest.mark.parametrize(
+    ("answer", "error"),
+    [
+        (httpx.Response(200, headers={"content-length": str(MAX_PDF_BYTES + 1)}), StorageRefused),
+        (httpx.Response(200, content=b"<html>sign in</html>"), StorageRefused),
+        (httpx.Response(404), StorageRefused),
+        (httpx.Response(503), StorageUnavailable),
+    ],
+    ids=["declared too large", "not a PDF", "404", "503"],
+)
+async def test_export_tab_pdf_maps_a_failure(answer: httpx.Response, error: type[Exception]) -> None:
+    """R-Q13, R-G9: a bad answer is one of the two storage errors."""
+    rows, _ = _exporting([answer])
+
+    with pytest.raises(error) as raised:
+        await rows.export_tab_pdf("synthetic-sheet", "Cliente")
+
+    assert type(raised.value) is error
+
+
+async def test_read_named_keeps_decimals() -> None:
+    """R-Q13: a named range reads like any other range."""
+    sheet = _Sheet('{"values": [["valve", 12.50]]}')
+
+    assert await sheet.rows.read_named("s", "lines") == [["valve", Decimal("12.50")]]
+    assert sheet.reads[0].url.path.endswith("/s/values/lines")
+
+
+async def test_write_named_blanks_what_the_range_held_beyond_the_rows() -> None:
+    """R-Q13: one line fewer leaves no old line behind."""
+    sheet = _Sheet('{"values": [["a", 1], ["b", 2]]}')
+
+    await sheet.rows.write_named("s", "lines", [["c", Decimal("3")]])
+
+    assert sheet.changes == [("PUT", {"values": [["c", 3.0], ["", ""]]})]
+
+
+@pytest.mark.parametrize(("status", "error"), [(404, StorageRefused), (503, StorageUnavailable)])
+@pytest.mark.parametrize("method", ["read_named", "write_named"])
+async def test_named_range_calls_map_a_failure(method: str, status: int, error: type[Exception]) -> None:
+    """R-Q13, R-G9: the same two errors as the other methods."""
+    sheet = _Sheet(status=status)
+
+    with pytest.raises(error) as raised:
+        if method == "read_named":
+            await sheet.rows.read_named("s", "lines")
+        else:
+            await sheet.rows.write_named("s", "lines", [["c"]])
+
+    assert type(raised.value) is error

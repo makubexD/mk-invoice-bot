@@ -5,9 +5,11 @@ from __future__ import annotations
 from collections.abc import Collection
 from typing import Literal
 
-Action = Literal["create", "view", "change", "cancel", "change_category"]
+Action = Literal["create", "view", "change", "cancel", "change_category", "income"]
 
 _ADMIN = "admin"
+#: A customer's payment writes its money-in row with this area alone (E-D154).
+_SALES = "ventas"
 AREA = "gastos"
 _SHARED_ACTIONS = ("view", "change")
 
@@ -35,6 +37,8 @@ def allowed(
     """
     if _ADMIN in areas:
         return True
+    if action == "income":
+        return _SALES in areas
     if AREA not in areas:
         return False
     if action == "create":

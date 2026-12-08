@@ -36,7 +36,13 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.modules.admin import messages, person_email, settings_change, settings_screens
+from invoicebot.modules.admin import (
+    messages,
+    notices,
+    person_email,
+    settings_change,
+    settings_screens,
+)
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -151,7 +157,8 @@ class AdminHandler:
 
     ``bot_username`` is the bot's Telegram username for invite links, or None when invites go
     by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
-    ``bank_enabled`` the "Estados de cuenta" row after it (R-G29).
+    ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
+    module sends notices (R-Q6).
     """
 
     def __init__(
@@ -208,6 +215,9 @@ class AdminHandler:
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
             return
+        if button.startswith(notices.PREFIX) and notices.available(ctx):
+            await notices.press(ctx, button)
+            return
         if (screen := self._screens.get(button)) is not None:
             await screen(ctx)
             return
@@ -223,7 +233,8 @@ class AdminHandler:
         catalog = catalog_api.open_catalog(ctx.areas) if self._catalog_enabled else None
         statements = bank_api.open_statements(ctx.areas) if self._bank_enabled else None
         *screens, leave = _named(ctx, _MENU_BUTTONS)
-        others = tuple(button for button in (catalog, statements) if button is not None)
+        avisos = notices.menu_button(ctx)
+        others = tuple(button for button in (catalog, statements, avisos) if button is not None)
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
         adjust = settings_screens.settings_button(ctx)
         found = (find,) if adjust is None else (find, adjust)

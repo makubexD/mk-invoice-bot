@@ -86,12 +86,17 @@ async def insert_document(conn: Conn, new: NewDocument, *, actor: str, now: date
         return _returned(await cur.fetchone())
 
 
+#: The book's money columns, in the sheet's order.
+_MONEY_COLUMNS = ("in_pen", "out_pen", "in_usd", "out_usd")
+
+
 async def _insert_book_row(conn: Conn, expense: Expense, payment: Payment, sheet_code: str) -> None:
-    amounts = (payment.amount, None) if payment.currency == "PEN" else (None, payment.amount)
+    column = f"{payment.direction}_{payment.currency.lower()}"
+    amounts = [payment.amount if name == column else None for name in _MONEY_COLUMNS]
     await conn.execute(
         "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
-        "out_pen, out_usd, state, expense_id, payment_id) "
-        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)",
+        "in_pen, out_pen, in_usd, out_usd, state, expense_id, payment_id) "
+        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, %s, %s, 'pending', %s, %s)",
         (
             f"pay:{payment.id}",
             sheet_code,
@@ -115,7 +120,8 @@ async def record_payment(
 ) -> Payment:
     """Write a payment, its proof document, its pending book row and its audit row (R-G11, R-G25).
 
-    The proof is named after its place among the expense's payment proofs, filed or not, ``Pago_02.jpg``.
+    The proof is named after its place among the expense's proofs of its direction, filed or not,
+    ``Pago_02.jpg``; a refund's is ``Devolucion_01.jpg`` (R-Q16).
     """
     if new.currency != new.account.currency:
         raise ValueError(f"a {new.currency} payment cannot go on account {new.account.code}")
@@ -125,19 +131,30 @@ async def record_payment(
     if new.proof_ext is not None:
         await lock_for_naming(conn, expense.id)
         cur = await conn.execute(
-            "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s",
-            (expense.id, _PROOF_KIND),
+            "SELECT COUNT(*) FROM expenses_documents WHERE expense_id = %s AND kind = %s "
+            "AND starts_with(file_name, %s)",
+            (expense.id, _PROOF_KIND, names.PROOF_PREFIXES[new.direction]),
         )
         place = int(_returned(await cur.fetchone())[0]) + 1
-        proof = NewDocument(
-            expense.id, _PROOF_KIND, expected=False, file_name=names.proof_file_name(place, new.proof_ext)
-        )
+        file_name = names.proof_file_name(place, new.proof_ext, new.direction)
+        proof = NewDocument(expense.id, _PROOF_KIND, expected=False, file_name=file_name)
         proof_id = (await insert_document(conn, proof, actor=actor, now=now)).id
     async with conn.cursor(row_factory=class_row(Payment)) as cur:
         await cur.execute(
             "INSERT INTO expenses_payments (expense_id, account_code, paid_on, amount, currency, "
-            "proof_document_id, created_by, created_at) VALUES (%s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
-            (expense.id, new.account.code, new.paid_on, new.amount, new.currency, proof_id, actor, now),
+            "proof_document_id, created_by, created_at, direction) "
+            "VALUES (%s, %s, %s, %s, %s, %s, %s, %s, %s) RETURNING *",
+            (
+                expense.id,
+                new.account.code,
+                new.paid_on,
+                new.amount,
+                new.currency,
+                proof_id,
+                actor,
+                now,
+                new.direction,
+            ),
         )
         payment = _returned(await cur.fetchone())
     await _insert_book_row(conn, expense, payment, new.account.sheet_code)
@@ -147,7 +164,8 @@ async def record_payment(
         "paid_on": new.paid_on.isoformat(),
         "account": new.account.code,
     }
-    await audit_change(conn, now, actor, "payment_added", expense.number, detail)
+    action = "refund_added" if new.direction == "in" else "payment_added"
+    await audit_change(conn, now, actor, action, expense.number, detail)
     return payment
 
 

@@ -53,3 +53,14 @@ async def delivered(conn: AsyncConnection[Any], ruc: str, since: date) -> tuple[
         for serie, numero, tipo, total, currency, issued_on, path in await cur.fetchall()
     ]
     return await asyncio.to_thread(lambda: tuple(i for i in found if i.pdf_path.is_file()))
+
+
+async def delivered_count(conn: AsyncConnection[Any], day: date, timezone: str) -> int:
+    """Return how many invoices capture finished on ``day`` in ``timezone`` (R-Q5). Does not commit."""
+    # shortcut: capture stores no delivery time; a delivered invoice touched later counts on that day.
+    cur = await conn.execute(
+        "SELECT count(*) FROM invoices WHERE state = %s AND (updated_at AT TIME ZONE %s)::date = %s",
+        (DONE, timezone, day),
+    )
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])

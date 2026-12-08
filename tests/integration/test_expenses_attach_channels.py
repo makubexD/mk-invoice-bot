@@ -42,6 +42,8 @@ FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog", "expenses")}
 BANK = {"accounts": [{"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"}]}
 OPENED = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 FOLDER = "root/2026/11/Compras - Pagos/01_Grifo Sur"
+#: The same folder while its invoice is missing (E-D144).
+PENDING_FOLDER = f"{FOLDER} -- FACTURA PENDIENTE"
 PDF = b"invoice pdf"
 SCAN = b"scanned pdf"
 XML = b"<invoice/>"
@@ -257,7 +259,7 @@ async def test_other_documents_are_saved_under_the_bots_name(
         document = next(d for d in await expenses.documents(conn, expense.id) if d.kind == kind)
     assert document.file_name == saved
     if folder is not None:
-        assert saved in fakes.folders.files_in(fakes.folders.mkdir(FOLDER + folder))
+        assert saved in fakes.folders.files_in(fakes.folders.mkdir(PENDING_FOLDER + folder))
     else:
         assert document.label == "contrato marco"
 
@@ -378,7 +380,7 @@ async def test_a_second_other_document_of_the_same_name_is_saved_too(db_pool: Po
         await _choose_kind(chat, expense, "other")
         await _pdf(chat, "scan.pdf", data)
 
-    saved = fakes.folders.files_in(fakes.folders.mkdir(FOLDER))
+    saved = fakes.folders.files_in(fakes.folders.mkdir(PENDING_FOLDER))
     assert (saved["scan.pdf"], saved["scan_02.pdf"]) == (b"first", b"second")
 
 

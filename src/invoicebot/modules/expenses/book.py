@@ -6,18 +6,19 @@ import asyncio
 import logging
 from collections.abc import Collection
 from dataclasses import dataclass, field, replace
-from datetime import datetime
+from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 
+from invoicebot.kernel import store
 from invoicebot.kernel.storage import Cell, SheetValues
 from invoicebot.modules.expenses import expenses, names
 from invoicebot.modules.expenses.audit import audit_change
-from invoicebot.modules.expenses.records import BookRow, Expense, Tx
-from invoicebot.modules.expenses.settings import BookSettings
+from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv, Tx
+from invoicebot.modules.expenses.settings import Account, BookSettings
 
 logger = logging.getLogger(__name__)
 
@@ -33,6 +34,7 @@ _LAST_SCANNED_COL = "K"
 _CONCEPT_INDEX = 2
 _BOT_COLUMNS = 7
 _ACTOR = "bot"
+_INCOME = "income"
 #: Audit markers of one append, in order: chosen before the write, written right after it, confirmed by the
 #: read-back (``book_row_written``). They tell a write that never landed from one the sheet then changed.
 _STARTED = "book_row_append_started"
@@ -59,7 +61,9 @@ def row_values(row: BookRow) -> list[Cell]:
 
 
 async def target_concept(conn: Conn, row: BookRow) -> str:
-    """Return the concept the row's expense wants now."""
+    """Return the concept the row's expense wants now; a money-in row keeps its own (R-Q16)."""
+    if row.kind == _INCOME:
+        return row.concept
     if row.expense_id is None:
         raise ValueError(f"book row {row.id} has no expense")
     expense = await expenses.get(conn, row.expense_id)
@@ -95,7 +99,8 @@ async def _pending(tx: Tx) -> list[int]:
     async with tx() as conn:
         cur = await conn.execute(
             "SELECT id FROM expenses_book_rows "
-            "WHERE origin = 'bot' AND state = 'pending' AND expense_id IS NOT NULL ORDER BY id"
+            "WHERE origin = 'bot' AND state = 'pending' AND (expense_id IS NOT NULL OR kind = 'income') "
+            "ORDER BY id"
         )
         return [int(found[0]) for found in await cur.fetchall()]
 
@@ -140,6 +145,9 @@ async def _mark_present(tx: Tx, row: BookRow, now: datetime, *, concept: str, sh
 
 
 async def _audit(conn: Conn, row: BookRow, now: datetime, action: str, detail: dict[str, Any]) -> None:
+    if row.kind == _INCOME:
+        await _audit_income(conn, row.id, now, _ACTOR, action, detail)
+        return
     if row.expense_id is None:
         raise ValueError(f"book row {row.id} has no expense")
     expense = await expenses.get(conn, row.expense_id)
@@ -386,3 +394,164 @@ async def rewrite_at(
             return False
         row = await _store_sheet_row(tx, row, sheet_row)
         return await _apply_rewrite(tx, sheets, book, row, target, now) is not None
+
+
+async def _audit_income(
+    conn: Conn, row_id: int, now: datetime, actor: str, action: str, detail: dict[str, Any]
+) -> None:
+    await store.audit(conn, now, store.AuditEntry(actor, "expenses", action, f"book:{row_id}", detail))
+
+
+@dataclass(frozen=True)
+class NewIncome:
+    """Money that came in and belongs to no expense (R-Q16)."""
+
+    account: Account
+    received_on: date
+    amount: Decimal
+    currency: str
+    concept: str
+
+
+#: What a correction did. Only ``corrected`` changed anything the person asked for.
+Correction = Literal["corrected", "not_found", "ambiguous", "not_written"]
+
+
+def _in_columns(income: NewIncome) -> tuple[Decimal | None, Decimal | None]:
+    """The amount in the soles or the dollars "in" column."""
+    return (income.amount, None) if income.currency == "PEN" else (None, income.amount)
+
+
+def _holding(row: BookRow, income: NewIncome) -> BookRow:
+    """``row`` with the values of ``income``."""
+    in_pen, in_usd = _in_columns(income)
+    return replace(
+        row,
+        sheet_code=income.account.sheet_code,
+        row_date=income.received_on,
+        date_text=names.date_text(income.received_on),
+        concept=income.concept,
+        in_pen=in_pen,
+        out_pen=None,
+        in_usd=in_usd,
+        out_usd=None,
+    )
+
+
+def _logged(row: BookRow) -> dict[str, Any]:
+    return {
+        "account": row.sheet_code,
+        "date": row.date_text,
+        "concept": row.concept,
+        "pen": None if row.in_pen is None else str(row.in_pen),
+        "usd": None if row.in_usd is None else str(row.in_usd),
+    }
+
+
+async def record_income(conn: Conn, income: NewIncome, *, ref: str, actor: str, now: datetime) -> int:
+    """Record the pending money-in row of the receipt ``ref``, once; return its id (R-Q16).
+
+    A second call for the same ``ref`` changes nothing: ``correct_income`` changes a row.
+    """
+    key = f"{_INCOME}:{ref}"
+    in_pen, in_usd = _in_columns(income)
+    cur = await conn.execute(
+        "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+        "in_pen, in_usd, state, kind, ref) "
+        "VALUES ('bot', %s, %s, %s, %s, %s, %s, %s, 'pending', 'income', %s) "
+        "ON CONFLICT (idem_key) DO NOTHING RETURNING id",
+        (
+            key,
+            income.account.sheet_code,
+            income.received_on,
+            names.date_text(income.received_on),
+            income.concept,
+            in_pen,
+            in_usd,
+            ref,
+        ),
+    )
+    if (created := await cur.fetchone()) is None:
+        cur = await conn.execute("SELECT id FROM expenses_book_rows WHERE idem_key = %s", (key,))
+        found = await cur.fetchone()
+        if found is None:
+            raise RuntimeError(f"the book row {key} conflicts and cannot be read")
+        return int(found[0])
+    detail = {"book_row": int(created[0]), "ref": ref, "amount": str(income.amount)}
+    await _audit_income(conn, int(created[0]), now, actor, "income_added", detail)
+    return int(created[0])
+
+
+async def _income_row(tx: Tx, row_id: int) -> BookRow | None:
+    async with tx() as conn, conn.cursor(row_factory=class_row(BookRow)) as cur:
+        await cur.execute(
+            "SELECT * FROM expenses_book_rows WHERE id = %s AND origin = 'bot' AND kind = 'income'",
+            (row_id,),
+        )
+        return await cur.fetchone()
+
+
+async def _store_income(tx: Tx, old: BookRow, new: BookRow, actor: str, now: datetime) -> None:
+    async with tx() as conn:
+        await conn.execute(
+            "UPDATE expenses_book_rows SET sheet_code = %s, row_date = %s, date_text = %s, "
+            "concept = %s, in_pen = %s, in_usd = %s, synced_at = %s WHERE id = %s",
+            (new.sheet_code, new.row_date, new.date_text, new.concept, new.in_pen, new.in_usd, now, old.id),
+        )
+        detail = {"old": _logged(old), "new": _logged(new)}
+        await _audit_income(conn, old.id, now, actor, "income_corrected", detail)
+
+
+# shortcut: a correction that reaches the sheet and is not read back keeps the old values here, so an
+# owner-row sync before the retry takes the sheet's row for the owner's and reports the bot's as gone.
+async def _rewrite_income(
+    tx: Tx, sheets: SheetValues, book: BookSettings, row: BookRow, new: BookRow, now: datetime
+) -> Correction:
+    """Make the sheet row of a present money-in row hold ``new``, found as R-G16 finds one."""
+    book = book_of(row, book)
+    cells = await _read_row(sheets, book, row.sheet_row) if row.sheet_row is not None else []
+    if row.sheet_row is not None and same_values(cells, new, {new.concept}):
+        return "corrected"  # an earlier attempt wrote it
+    if row.sheet_row is None or not same_values(cells, row, {row.concept}):
+        found = await _candidates(sheets, book, row, {row.concept})
+        if not found:
+            async with tx() as conn:
+                await conn.execute("UPDATE expenses_book_rows SET state = 'gone' WHERE id = %s", (row.id,))
+                await _audit(conn, row, now, "book_row_gone", {"sheet_row": row.sheet_row})
+            return "not_found"
+        if len(found) > 1:
+            return "ambiguous"
+        row = await _store_sheet_row(tx, row, found[0])
+    target = row.sheet_row
+    if target is None:
+        raise ValueError(f"book row {row.id} has no sheet row")
+    await sheets.write(book.spreadsheet_id, book.tab, target, _FIRST_COL, row_values(new))
+    if not same_values(await _read_row(sheets, book, target), new, {new.concept}):
+        logger.warning("book row %s: sheet row %s was not corrected", row.id, target)
+        return "not_written"
+    return "corrected"
+
+
+async def correct_income(
+    tx: Tx, env: ExpensesEnv, row_id: int, income: NewIncome, *, actor: str, now: datetime
+) -> Correction:
+    """Change a money-in row, on the sheet when it is there, and audit it (R-Q16, E-D142).
+
+    A row that is not found, or is found more than once, is left as it is and reported.
+    ``StorageUnavailable`` stops it; calling again finishes it.
+    """
+    sheets, book = env.sheets, env.settings.book
+    async with BOOK_LOCK:
+        row = await _income_row(tx, row_id)
+        if row is not None and row.state == "pending" and row.sheet_row is not None:
+            _, held = await _settle_earlier_attempt(tx, sheets, book, row, now)
+            row = None if held else await _income_row(tx, row_id)
+        if row is None or row.state == "gone":
+            return "not_found"
+        new = _holding(row, income)
+        outcome: Correction = "corrected"
+        if row.state == "present":
+            outcome = await _rewrite_income(tx, sheets, book, row, new, now)
+        if outcome == "corrected":
+            await _store_income(tx, row, new, actor, now)
+        return outcome

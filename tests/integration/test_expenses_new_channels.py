@@ -276,7 +276,7 @@ async def test_the_category_press_creates_the_expense_once(
     assert "/Compras - Pagos/01_Grifo Sur" in saved
     assert CONCEPT in saved
     month = saved.split("Facturas/")[1].split("/Compras")[0]
-    proofs = folders.mkdir(f"root/{month}/Compras - Pagos/01_Grifo Sur/Comprobantes")
+    proofs = folders.mkdir(f"root/{month}/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")
     assert folders.files_in(proofs) == {"Pago_01.jpg": PROOF}
     assert len(sheet.writes) == 1
     assert await _count(db_pool, "expenses_expenses") == 2

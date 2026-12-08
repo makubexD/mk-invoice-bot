@@ -359,8 +359,7 @@ async def _typed_email(ctx: CatalogContext, msg: InboundMessage, text: str) -> N
     if email is None:
         await _ask(ctx, "cus_email", "CA-123", party.id, {})
         return
-    emails = tuple(dict.fromkeys([*party.emails, email.lower()]))
-    await parties.update_party(ctx.conn, party.id, {"emails": emails}, actor=ctx.person, now=ctx.now)
+    await parties.add_email(ctx.conn, party.id, email, actor=ctx.person, now=ctx.now)
     await _saved(ctx, party.id)
 
 

@@ -8,15 +8,19 @@ fails at once (D194). A failure that no retry can fix (no number for the
 recipient, no configured template, a missing or oversized document, a permanent
 Meta error code) raises ``PermanentSendError``, so the outbox kills the row at
 once. The window is read on its own pooled connection, never inside a
-transaction held across the HTTP call.
+transaction held across the HTTP call. With a ``Holder``, a module message that
+finds the window closed is kept and announced instead (R-Q8).
 """
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Awaitable, Callable, Mapping
+from dataclasses import dataclass
+from datetime import datetime
+from enum import Enum, auto
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 from invoicebot.channels.base import Document, OutboundMessage
 from invoicebot.channels.documents import read_document
@@ -81,6 +85,54 @@ DOCUMENT_MAX_BYTES = 100 * 1024 * 1024
 
 class TemplateMissing(Exception):
     """The message needs a template, but no configured template covers it (R-1.10)."""
+
+
+@dataclass(frozen=True)
+class Window:
+    """A recipient's 24-hour window: whether it is open, and when they last wrote."""
+
+    is_open: bool
+    last_inbound_at: datetime | None
+
+
+class Held(Enum):
+    """What is left to do for a row that was kept instead of sent."""
+
+    ANNOUNCE = auto()
+    DONE = auto()
+
+
+class Holder(Protocol):
+    """Keeps the messages that wait for the recipient to write again (R-Q8).
+
+    A kept message is never sent by the transport: the holder queues it anew when the person writes.
+    """
+
+    button_id: str
+    template_name: str
+    template_language: str
+
+    def covers(self, message: OutboundMessage) -> bool:
+        """Whether this message waits when the window is closed."""
+        ...
+
+    async def window(self, recipient: str) -> Window:
+        """Return the recipient's window as it is now."""
+        ...
+
+    async def lookup(self, outbox_id: int) -> Held | None:
+        """Return what a kept row still needs, or None when the row was never kept."""
+        ...
+
+    async def hold(
+        self, outbox_id: int, recipient: str, message: OutboundMessage, seen: datetime | None
+    ) -> bool:
+        """Keep the message once per row; return False, keeping nothing, if they wrote after ``seen``."""
+        ...
+
+    async def announced(self, recipient: str) -> None:
+        """Remember that the recipient has been told, until they write."""
+        ...
 
 
 def template_slot(msg: OutboundMessage) -> str | None:
@@ -159,6 +211,66 @@ def make_transport(
         return _channel_message_id(row, message_id)
 
     return transport
+
+
+def holding_transport(
+    inner: Transport,
+    client: WhatsAppClient,
+    holder: Holder,
+    *,
+    address_of: AddressOf,
+    on_token_rejected: Callable[[], Awaitable[None]],
+) -> Transport:
+    """Wrap ``inner`` so a message the holder covers waits for the window instead of failing (R-Q8).
+
+    Documents, uncovered messages and unknown recipients go to ``inner`` unchanged.
+    """
+
+    async def transport(row: OutboxRow) -> str | None:
+        msg = OutboundMessage.model_validate(row.payload)
+        to = await address_of(row.to)
+        if to is None or msg.document is not None or not holder.covers(msg):
+            return await inner(row)
+        if await holder.lookup(row.id) is None:
+
+            async def free_form() -> str | None:
+                message_id = await _send(client, _free_form_payload(to, msg), on_token_rejected)
+                return _channel_message_id(row, message_id)
+
+            message_id = await _send_or_keep(holder, row, msg, free_form)
+            if message_id is not None:
+                return message_id
+        if await holder.lookup(row.id) is Held.ANNOUNCE:
+            notice = template_payload(
+                to, holder.template_name, holder.template_language, [], quick_reply=holder.button_id
+            )
+            await _send(client, notice, on_token_rejected)
+            await holder.announced(row.to)
+        return None
+
+    return transport
+
+
+async def _send_or_keep(
+    holder: Holder,
+    row: OutboxRow,
+    msg: OutboundMessage,
+    free_form: Callable[[], Awaitable[str | None]],
+) -> str | None:
+    """Send inside the window; otherwise keep the message and return None (R-Q8).
+
+    If the person writes while this decides, the message is sent: their release has already run.
+    """
+    window = await holder.window(row.to)
+    if window.is_open:
+        try:
+            return await free_form()
+        except WindowExpired:
+            pass
+    kept = msg.model_copy(update={"text": _caption(msg), "links": []})
+    if await holder.hold(row.id, row.to, kept, window.last_inbound_at):
+        return None
+    return await free_form()
 
 
 async def _document_message_id(

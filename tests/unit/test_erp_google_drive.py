@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import json
 from collections.abc import Callable
 
 import httpx
@@ -214,3 +215,64 @@ async def test_look_at_an_unknown_id_is_refused() -> None:
     """R-A20: a file the account cannot open is not saved."""
     with pytest.raises(StorageRefused):
         await _folders(lambda _: httpx.Response(404, json={})).look("synthetic-a1")
+
+
+async def test_copy_file_copies_into_the_folder_under_the_name() -> None:
+    """R-Q13: the copy is made in the named folder and its id comes back."""
+    sent: list[tuple[str, str, bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "GET":
+            return httpx.Response(200, json={"files": []})
+        sent.append((request.method, request.url.path, request.content))
+        return httpx.Response(200, json={"id": "synthetic-copy"})
+
+    copied = await _folders(respond).copy_file("synthetic-template", "synthetic-folder", "v1")
+
+    assert copied == "synthetic-copy"
+    [(method, path, body)] = sent
+    assert (method, path) == ("POST", "/drive/v3/files/synthetic-template/copy")
+    assert json.loads(body) == {"name": "v1", "parents": ["synthetic-folder"]}
+
+
+async def test_copy_file_keeps_a_file_of_that_name() -> None:
+    """R-Q13: a retried copy makes no second file."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return httpx.Response(200, json={"files": [{"id": "synthetic-there"}]})
+
+    copied = await _folders(respond).copy_file("synthetic-template", "synthetic-folder", "v1")
+
+    assert (copied, methods) == ("synthetic-there", ["GET"])
+
+
+async def test_rename_folder_changes_only_the_name() -> None:
+    """R-Q13: one PATCH with the new name."""
+    sent: list[tuple[str, str, bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path, request.content))
+        return httpx.Response(200, json={"id": "synthetic-folder"})
+
+    await _folders(respond).rename_folder("synthetic-folder", "01_grifo")
+
+    [(method, path, body)] = sent
+    assert (method, path) == ("PATCH", "/drive/v3/files/synthetic-folder")
+    assert json.loads(body) == {"name": "01_grifo"}
+
+
+@pytest.mark.parametrize(("status", "error"), [(404, StorageRefused), (503, StorageUnavailable)])
+@pytest.mark.parametrize("method", ["copy_file", "rename_folder"])
+async def test_new_drive_calls_map_a_failure(method: str, status: int, error: type[Exception]) -> None:
+    """R-Q13, R-G9: the same two errors as the other methods."""
+    folders = _folders(lambda _: httpx.Response(status))
+
+    with pytest.raises(error) as raised:
+        if method == "copy_file":
+            await folders.copy_file("synthetic-template", "synthetic-folder", "v1")
+        else:
+            await folders.rename_folder("synthetic-folder", "01_grifo")
+
+    assert type(raised.value) is error

@@ -21,7 +21,7 @@ from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.client import MEDIA_ID_PATTERN
-from invoicebot.channels.whatsapp.payloads import USER_ID_PATTERN
+from invoicebot.channels.whatsapp.payloads import BUTTON_ID_MAX_CHARS, USER_ID_PATTERN
 from invoicebot.store.whatsapp_ids import Binding
 from invoicebot.text import replace_unsafe_chars
 
@@ -235,6 +235,14 @@ def _interactive_content(message: dict[str, Any]) -> _Content | None:
     return None
 
 
+def _template_button_content(message: dict[str, Any]) -> _Content:
+    """A template's quick reply: its payload is the button id; one without it stays empty text (R-Q8)."""
+    payload = _str_field(message.get("button"), "payload")
+    if payload is None or not 0 < len(payload) <= BUTTON_ID_MAX_CHARS:
+        return _Content()
+    return _Content(button_id=payload)
+
+
 def _media_fields(media: object) -> tuple[str, str] | None:
     media_ref = _str_field(media, "id")
     mime = _str_field(media, "mime_type")
@@ -284,4 +292,5 @@ _BUILDERS: dict[str, _Builder] = {
     "image": _image_content,
     "document": _document_content,
     "interactive": _interactive_content,
+    "button": _template_button_content,
 }

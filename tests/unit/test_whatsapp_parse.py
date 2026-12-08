@@ -368,6 +368,26 @@ def test_media_id_at_the_length_cap_is_kept(index: ProfileIndex) -> None:
     ]
 
 
+@pytest.mark.parametrize(
+    ("button", "button_id"),
+    [
+        ({"payload": "k_avisos", "text": "Ver avisos"}, "k_avisos"),
+        ({"text": "Ver avisos"}, None),
+        ({"payload": ""}, None),
+        ({"payload": "x" * 257}, None),
+    ],
+    ids=["payload", "no payload", "empty", "too long"],
+)
+def test_template_quick_reply_sets_button_id(
+    index: ProfileIndex, button: dict[str, str], button_id: str | None
+) -> None:
+    """R-Q8: the payload of a template's button is its id; without a usable one the message is empty."""
+    message = _only(_parse(_payload(_message(message_type="button", button=button)), index))
+
+    assert message.button_id == button_id
+    assert message.text == ""
+
+
 USER_ID = "PE.A000000000000000001"
 CODE_PATTERN = re.compile(r"inv-([A-Z0-9]{8})", re.IGNORECASE)
 

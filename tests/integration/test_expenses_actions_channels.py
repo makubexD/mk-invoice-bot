@@ -137,7 +137,9 @@ async def test_a_second_payment_adds_its_proof_and_book_row(
         "Pago de S/ 300.00 registrado (Banco A · PEN, 20/11/2026). Fila agregada al libro de bancos."
     )
     assert "(pagado S/ 1,500.00)" in replies[1].text
-    proofs = fakes.folders.mkdir("root/2026/11/Compras - Pagos/01_Grifo Sur/Comprobantes")
+    proofs = fakes.folders.mkdir(
+        "root/2026/11/Compras - Pagos/01_Grifo Sur -- FACTURA PENDIENTE/Comprobantes"
+    )
     assert fakes.folders.files_in(proofs)["Pago_02.jpg"] == PROOF
     assert len(fakes.sheet.writes) == 2
     async with db_pool.connection() as conn:

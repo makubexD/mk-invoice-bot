@@ -176,6 +176,30 @@ offer press (`pipeline/portal_offer.py`); anything else goes to
 button per open invoice, each carrying the command and the invoice id it runs
 (D189).
 
+## ERP notices outside WhatsApp's window
+
+The daily summary (`kernel/summary.py`) and module notices are ordinary outbox
+rows. WhatsApp takes free text only for 24 hours after the person's last
+message, so the transport decides at send time what to keep (`kernel/held.py`,
+R-Q8). Capture's own messages keep their templates and are never held.
+
+```mermaid
+sequenceDiagram
+    participant M as Module or summary
+    participant O as Outbox sender
+    participant H as Held messages
+    participant W as WhatsApp
+    participant P as Person
+    M->>O: queue the message
+    O->>H: window closed: keep it
+    O->>W: one "you have notices" template
+    W->>P: template with "Ver avisos"
+    P->>W: presses it, or writes anything
+    W->>H: front door releases, oldest first
+    H->>O: queue them again
+    O->>W: free text with their buttons
+```
+
 ## Deploy topology (local MVP host)
 
 The MVP runs on the owner's Ubuntu machine (D141) as the rootless Podman

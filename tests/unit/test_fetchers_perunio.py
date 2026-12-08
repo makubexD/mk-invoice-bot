@@ -378,6 +378,9 @@ class _RecordingPort:
     async def lookup_ruc(self, ruc: str) -> Taxpayer:
         raise NotImplementedError
 
+    async def exchange_rate(self, day: date) -> Decimal:
+        raise NotImplementedError
+
 
 def _paid(out_dir: Path, key: str = KEY) -> Path:
     return out_dir.parent / PAID_DIRECTORY / key

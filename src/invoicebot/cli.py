@@ -57,6 +57,7 @@ from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
     DRIVE_SCOPE,
+    GMAIL_COMPOSE_SCOPE,
     GMAIL_READ_SCOPE,
     IDENTITY_SCOPES,
     SHEETS_SCOPE,
@@ -1054,7 +1055,10 @@ class _SignIn:
 
 
 def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
-    """Return what the enabled ERP modules need of each Google account (E-D049)."""
+    """Return what the ERP needs of each Google account: its modules' and the company mailbox's.
+
+    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module.
+    """
     erp = load_erp_config(config_dir)
     needs: dict[str, list[str]] = {}
     if "expenses" in erp.enabled:
@@ -1064,6 +1068,9 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
     bank = drive_account(erp)
     if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
         needs[bank].append(DRIVE_SCOPE)
+    if erp.mail is not None:
+        scopes = needs.setdefault(erp.mail.account, [])
+        scopes.extend(scope for scope in (GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE) if scope not in scopes)
     return needs
 
 

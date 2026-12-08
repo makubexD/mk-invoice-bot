@@ -1,6 +1,6 @@
 """Drive folders and files for the ERP modules, over flow A's Drive client (R-G2, R-G9, R-G10).
 
-Nothing here deletes, moves or renames.
+Nothing here deletes or moves; the one rename is for a folder the bot created (R-G10, R-Q13).
 """
 
 from __future__ import annotations
@@ -75,6 +75,16 @@ class GoogleFolders:
         """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""
         async with storage_errors():
             return (await self._drive.put_file(folder_id, name, data, mime)).id
+
+    async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Copy the file into ``folder_id`` as ``name``; one already there is kept (R-Q13)."""
+        async with storage_errors():
+            return await self._drive.copy_file(file_id, folder_id, name)
+
+    async def rename_folder(self, folder_id: str, name: str) -> None:
+        """Rename a folder. The caller passes only a folder the bot created (R-G10, R-Q13)."""
+        async with storage_errors():
+            await self._drive.rename(folder_id, name)
 
     async def look(self, file_id: str) -> FileFacts | None:
         """Return the facts of the folder or file, or None when it is in the bin.

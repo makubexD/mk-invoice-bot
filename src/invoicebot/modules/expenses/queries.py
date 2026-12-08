@@ -102,9 +102,11 @@ async def _all_pending(conn: Conn, scope_: Scope) -> list[PendingRow]:
     return [row for row in await _rows(conn, found) if row.missing]
 
 
-async def pending(conn: Conn, scope_: Scope, *, offset: int = 0, limit: int = _PAGE) -> list[PendingRow]:
-    """Return a page of the open expenses that lack something, oldest first."""
-    return (await _all_pending(conn, scope_))[offset : offset + limit]
+async def pending(
+    conn: Conn, scope_: Scope, *, offset: int = 0, limit: int | None = _PAGE
+) -> list[PendingRow]:
+    """Return a page of the open expenses that lack something, oldest first; all of them with no limit."""
+    return (await _all_pending(conn, scope_))[offset : None if limit is None else offset + limit]
 
 
 async def count_pending(conn: Conn, scope_: Scope) -> int:

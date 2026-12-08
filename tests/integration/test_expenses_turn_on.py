@@ -152,7 +152,7 @@ async def test_the_turn_on_day_with_a_book_that_stopped_weeks_before(db_pool: Po
     assert write[4][:3] == ("A S/", "04/12/2026", "(01_GRIFO SUR) -- FACTURA PENDIENTE")
     folder = setup.folders.mkdir(f"{SETTINGS['facturas_folder_id']}/2026/12/Compras - Pagos")
     [expense_folder] = await setup.folders.children(folder)
-    assert expense_folder.name == "01_GRIFO SUR"
+    assert expense_folder.name == "01_GRIFO SUR -- FACTURA PENDIENTE"
 
     await setup.task(chat, "periodic")
     book = [_cells(setup.sheet, _BOOK, row) for row in range(1, 11)]

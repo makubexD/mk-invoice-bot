@@ -13,6 +13,7 @@ from invoicebot.auth.providers import (
     DRIVE_FILE_SCOPE,
     DRIVE_SCOPE,
     EMAIL_SCOPE,
+    GMAIL_COMPOSE_SCOPE,
     GMAIL_READ_SCOPE,
     OPENID_SCOPE,
     SHEETS_SCOPE,
@@ -32,12 +33,16 @@ def example_config() -> Config:
     return load_config(_EXAMPLE_CONFIG)
 
 
-def _needs(tmp_path: Path, *, account: str, mailbox: str, enabled: bool = True) -> dict[str, list[str]]:
+def _needs(
+    tmp_path: Path, *, account: str, mailbox: str, enabled: bool = True, mail: str | None = None
+) -> dict[str, list[str]]:
     """Return the CLI's ERP needs for an ``erp.yaml`` naming these accounts."""
-    erp = {
+    erp: dict[str, object] = {
         "enabled": ["expenses"] if enabled else [],
         "modules": {"expenses": {**SETTINGS, "account": account, "mailbox_account": mailbox}},
     }
+    if mail is not None:
+        erp["mail"] = {"account": mail}
     (tmp_path / "erp.yaml").write_text(json.dumps(erp), encoding="utf-8")  # JSON is YAML
     return cli._erp_google_scopes(tmp_path)
 
@@ -99,3 +104,24 @@ def test_an_erp_account_that_is_not_pinned_is_refused(
 
     assert exit_info.value.code == 2
     assert "missing from google.accounts" in capsys.readouterr().err
+
+
+def test_the_company_mailbox_asks_its_scopes_without_a_module(tmp_path: Path) -> None:
+    """R-Q9, P4: ``mail`` alone asks to read and to draft and send."""
+    needs = _needs(tmp_path, account="erp", mailbox="erp", enabled=False, mail="company")
+
+    assert needs == {"company": [GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE]}
+
+
+def test_without_mail_no_account_may_draft_or_send(tmp_path: Path) -> None:
+    """R-Q9: the compose scope is asked only when ``mail`` is set."""
+    needs = _needs(tmp_path, account="erp", mailbox="mail")
+
+    assert all(GMAIL_COMPOSE_SCOPE not in scopes for scopes in needs.values())
+
+
+def test_a_mail_account_shared_with_expenses_gets_both_sets_once(tmp_path: Path) -> None:
+    """R-Q9, E-D049: one account for expenses and the company mailbox asks each scope once."""
+    needs = _needs(tmp_path, account="erp", mailbox="erp", mail="erp")
+
+    assert needs == {"erp": [DRIVE_SCOPE, SHEETS_SCOPE, GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE]}

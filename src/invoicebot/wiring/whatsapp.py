@@ -26,7 +26,13 @@ from invoicebot.channels.whatsapp.client import (
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import CodeStart
-from invoicebot.channels.whatsapp.transport import AddressOf, address_book, make_transport
+from invoicebot.channels.whatsapp.transport import (
+    AddressOf,
+    Holder,
+    address_book,
+    holding_transport,
+    make_transport,
+)
 from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Linked, Redeemed, redeem_whatsapp
@@ -53,7 +59,8 @@ class WhatsAppBuilder:
     ``sender_fallback`` and ``person_exists`` extend the sender index, and
     ``extra_addresses`` is the live ``{profile id: WhatsApp number}`` map added to the
     config's (R-K19). With ``erp``, an unknown sender may redeem a code that fits
-    ``invite_pattern`` (E-D215).
+    ``invite_pattern`` (E-D215). The wiring's holder keeps the
+    module messages that find the window closed (R-Q8).
     """
 
     def __init__(
@@ -108,16 +115,40 @@ class WhatsAppBuilder:
             deps = replace(deps, on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles))
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
-            transport=_transport(
+            transport=self._transport(
                 cfg,
                 channel,
                 client,
                 intake_deps.pool,
-                self._data_dir,
                 address_book(intake_deps.pool, _numbers(cfg, self._extra_addresses), index.exists),
             ),
             media_source=WhatsAppMediaSource(client),
             router=make_router(deps),
+        )
+
+    def _transport(
+        self,
+        cfg: Config,
+        channel: WhatsAppChannel,
+        client: WhatsAppClient,
+        pool: Pool,
+        address_of: AddressOf,
+    ) -> Transport:
+        """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
+        on_token_rejected = partial(alert_channel_token, pool, cfg, "WhatsApp")
+        transport = make_transport(
+            client,
+            pool,
+            address_of=address_of,
+            data_dir=self._data_dir,
+            channel=channel,
+            on_token_rejected=on_token_rejected,
+        )
+        holder: Holder | None = None if self._erp is None else self._erp.holder
+        if holder is None:
+            return transport
+        return holding_transport(
+            transport, client, holder, address_of=address_of, on_token_rejected=on_token_rejected
         )
 
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:
@@ -154,25 +185,6 @@ def _numbers(cfg: Config, extra_addresses: Mapping[str, str] | None) -> Mapping[
     """Return ``{profile id: WhatsApp number}``, the config's first (R-K19)."""
     numbers = {name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp}
     return numbers if extra_addresses is None else ConfigFirst(numbers, extra_addresses)
-
-
-def _transport(
-    cfg: Config,
-    channel: WhatsAppChannel,
-    client: WhatsAppClient,
-    pool: Pool,
-    data_dir: Path,
-    address_of: AddressOf,
-) -> Transport:
-    """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-    return make_transport(
-        client,
-        pool,
-        address_of=address_of,
-        data_dir=data_dir,
-        channel=channel,
-        on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),
-    )
 
 
 def _webhook_deps(

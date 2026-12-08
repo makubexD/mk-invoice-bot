@@ -142,7 +142,7 @@ async def test_sync_files_creates_folders_and_saves_the_proof(
         "2026",
         "11",
         "Compras - Pagos",
-        "14_Grifo Sur",
+        "14_Grifo Sur -- FACTURA PENDIENTE",
         "Comprobantes",
     ]
     async with db_pool.connection() as conn:
@@ -151,7 +151,7 @@ async def test_sync_files_creates_folders_and_saves_the_proof(
     assert stored is not None
     assert stored.folder_id is not None
     assert proof.file_id is not None
-    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur/Comprobantes")
+    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")
     assert folders.files_in(proofs) == {"Pago_01.jpg": b"proof-bytes"}
     assert not drive.stage_path(tmp_path, proof.id, "jpg").exists()
 
@@ -165,7 +165,7 @@ async def test_sync_files_reuses_the_month_folders_already_on_drive(
     await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)
     month_id = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos")
     created = [args for method, args in folders.calls if method == "ensure_folder" and args[0] == month_id]
-    assert created == [(month_id, "14_Grifo Sur")]
+    assert created == [(month_id, "14_Grifo Sur -- FACTURA PENDIENTE")]
     assert _ensure_calls(folders)[-1] == "Comprobantes"
 
 
@@ -182,9 +182,9 @@ async def test_sync_files_retry_after_a_failed_save_does_not_recreate_the_folder
         stored = await expenses.get(conn, expense.id)
     assert stored is not None
     assert stored.folder_id is not None
-    before = _ensure_calls(folders).count("14_Grifo Sur")
+    before = _ensure_calls(folders).count("14_Grifo Sur -- FACTURA PENDIENTE")
     assert await drive.sync_files(db_pool.connection, env, expense.id) == ["Pago_01.jpg"]
-    assert _ensure_calls(folders).count("14_Grifo Sur") == before
+    assert _ensure_calls(folders).count("14_Grifo Sur -- FACTURA PENDIENTE") == before
 
 
 async def test_stage_writes_a_private_file_in_a_private_directory(tmp_path: Path) -> None:
@@ -282,7 +282,7 @@ async def test_sync_files_records_the_name_it_had_to_use(
 ) -> None:
     """E-D122: another file holds the proof's name, so the proof is saved and recorded beside it."""
     folders = FakeFolders(ROOT)
-    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur/Comprobantes")
+    proofs = folders.mkdir(f"{ROOT}/2026/11/Compras - Pagos/14_Grifo Sur -- FACTURA PENDIENTE/Comprobantes")
     await folders.put_file(proofs, "Pago_01.jpg", b"someone-else", "image/jpeg")
 
     saved = await drive.sync_files(db_pool.connection, _env(folders, tmp_path), expense.id)

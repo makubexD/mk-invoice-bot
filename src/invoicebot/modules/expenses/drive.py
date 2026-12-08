@@ -9,7 +9,7 @@ import os
 import time
 from pathlib import Path
 
-from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.storage import Folders, StorageUnavailable
 from invoicebot.modules.expenses import changes, expenses, names
 from invoicebot.modules.expenses.records import Expense, ExpensesEnv, StagedFile, Tx
 
@@ -65,12 +65,49 @@ async def month_nns(folders: Folders, root_id: str, year: int, month: int) -> se
     return {number for number in numbers if number is not None}
 
 
-async def ensure_expense_folder(folders: Folders, root_id: str, expense: Expense) -> str:
-    """Return the id of the expense's folder, creating each missing level (R-G9)."""
+async def ensure_expense_folder(
+    folders: Folders, root_id: str, expense: Expense, *, pending: bool
+) -> tuple[str, bool]:
+    """Return the expense's folder id, creating each missing level, and whether it was created suffixed.
+
+    A folder already there under either name is used as it is. Only one created here, with ``pending``,
+    counts as suffixed: the company names folders that way by hand, and those are never renamed (E-D144).
+    """
     parent_id = root_id
-    for name in (*month_path(expense.year, expense.month), expense.folder_name):
+    for name in month_path(expense.year, expense.month):
         parent_id = await folders.ensure_folder(parent_id, name)
-    return parent_id
+    suffixed = names.pending_folder_name(expense.folder_name)
+    for name in (expense.folder_name, suffixed):
+        found = await folders.child(parent_id, name)
+        if found is not None and found.is_folder:
+            return found.id, False
+    name = suffixed if pending else expense.folder_name
+    return await folders.ensure_folder(parent_id, name), pending
+
+
+def lacks_invoice(expense: Expense) -> bool:
+    """Say whether the expense's folder should say its invoice is pending (E-D144)."""
+    return expense.invoice_state == "missing" and expense.state != "cancelled"
+
+
+async def _drop_suffix(tx: Tx, env: ExpensesEnv, expense_id: int) -> None:
+    """Give a folder the bot suffixed its plain name once no invoice is awaited (R-G16, E-D144).
+
+    A failure leaves the flag set, so the periodic sync tries again.
+    """
+    async with tx() as conn:
+        expense = await expenses.get(conn, expense_id)
+    if expense is None or expense.folder_id is None or not expense.folder_suffixed:
+        return
+    if expense.invoice_state == "missing":
+        return
+    try:
+        await env.folders.rename_folder(expense.folder_id, expense.folder_name)
+    except StorageUnavailable:
+        logger.warning("expense %s: its folder was not renamed; left for the next sync", expense.number)
+        return
+    async with tx() as conn:
+        await changes.clear_folder_suffix(conn, expense_id)
 
 
 def file_name_for(
@@ -194,7 +231,7 @@ async def _remove_orphans(tx: Tx, data_dir: Path) -> None:
 
 
 async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
-    """Create the expense's folder and save its staged files; return the names saved (R-G9).
+    """Create the expense's folder, save its staged files and settle its name; return the names saved (R-G9).
 
     Each step commits on its own, so after ``StorageUnavailable`` a retry continues where this stopped.
     """
@@ -204,9 +241,11 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
         raise ValueError(f"no expense {expense_id}")
     folder_id = expense.folder_id
     if folder_id is None:
-        folder_id = await ensure_expense_folder(env.folders, env.settings.facturas_folder_id, expense)
+        folder_id, suffixed = await ensure_expense_folder(
+            env.folders, env.settings.facturas_folder_id, expense, pending=lacks_invoice(expense)
+        )
         async with tx() as conn:
-            await changes.set_folder(conn, expense_id, folder_id)
+            await changes.set_folder(conn, expense_id, folder_id, suffixed=suffixed)
     async with tx() as conn:
         documents = await expenses.documents(conn, expense_id)
     await _remove_orphans(tx, env.data_dir)
@@ -225,4 +264,5 @@ async def sync_files(tx: Tx, env: ExpensesEnv, expense_id: int) -> list[str]:
             await changes.set_document_file(conn, document.id, file_id, name)
         await asyncio.to_thread(staged.unlink, missing_ok=True)
         saved.append(name)
+    await _drop_suffix(tx, env, expense_id)
     return saved
