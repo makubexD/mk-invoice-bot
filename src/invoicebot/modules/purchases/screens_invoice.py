@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -325,7 +326,7 @@ async def _tell_assembly(
     """CP-062 for each product bought and not assembled, with its notice (R-Q69)."""
     for gap in short:
         bought_from = [await supplier_name(ctx, party) for party in gap.supplier_ids]
-        # No money means some of the purchases are not this person's, so say there were more.
+        # No money means some of the purchases are not this person's, so say there are more.
         if bought_from and not gap.values:
             bought_from.append(ctx.texts["CP-184"])
         warehouse = await supplier_name(ctx, request.supplier_id)
@@ -395,8 +396,9 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         logger.warning("purchases: SUNAT could not be asked: %s", type(err).__name__)
         failed = "CP-078"
     env, said, person = None, None, ""
-    # The search is paid for, so wait for a slot, and wait before there is a connection to hold.
-    async with seams.slots.queued(), task.transaction() as conn:
+    # A fetched pair is paid for, so it waits its turn instead of being refused.
+    turn = seams.filing if failed is None else nullcontext()
+    async with turn, task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         # The person's rights and the request may have changed while SUNAT answered.
         request = await visible_request(ctx, str(request_id), lock=True)

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from pathlib import Path
 
 import pytest
@@ -16,14 +15,7 @@ from invoicebot.channels.base import (
 )
 from invoicebot.channels.media_limits import MediaRejected
 from invoicebot.config.models import MediaLimits
-from invoicebot.kernel.files import (
-    ChannelMedia,
-    MediaFile,
-    MediaRefused,
-    MediaSlot,
-    MediaUnavailable,
-    SlowSlots,
-)
+from invoicebot.kernel.files import ChannelMedia, MediaFile, MediaRefused, MediaSlot, MediaUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 
 LIMITS = MediaLimits.model_construct(
@@ -103,34 +95,6 @@ async def test_media_slot_fails_until_filled_then_delegates(tmp_path: Path) -> N
     assert (await slot.read("telegram", PDF)).data == b"abc"
     with pytest.raises(RuntimeError):
         slot.fill(_media(tmp_path, _Source()))
-
-
-async def test_slow_slots_refuse_at_once_but_a_queued_job_waits_for_one() -> None:
-    """R-Q67: with both slots taken, ``hold`` fails and ``queued`` gets the next one, ahead of it."""
-    slots = SlowSlots()
-    got = asyncio.Event()
-    release = asyncio.Event()
-
-    async def job() -> None:
-        async with slots.queued():
-            got.set()
-            await release.wait()
-
-    async with slots.hold():
-        async with slots.hold():
-            waiting = asyncio.create_task(job())
-            await asyncio.sleep(0)
-            assert not got.is_set()
-            with pytest.raises(MediaUnavailable):
-                async with slots.hold():
-                    pass
-        # One slot is free again, and it is the waiter's.
-        with pytest.raises(MediaUnavailable):
-            async with slots.hold():
-                pass
-        await asyncio.wait_for(got.wait(), timeout=1)
-        release.set()
-        await waiting
 
 
 def test_module_deps_builds_with_only_the_original_fields() -> None:

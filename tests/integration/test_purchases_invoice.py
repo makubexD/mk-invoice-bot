@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import asyncio
 from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
@@ -156,9 +155,7 @@ async def test_buscar_en_sunat(db_pool: Pool, tmp_path: Path, failure: str | Non
     assert [name.endswith(".pdf") for (name,) in filed] == ([True] if failure is None else [])
 
 
-async def test_a_search_made_while_both_slots_are_busy_waits_and_is_filed(
-    db_pool: Pool, tmp_path: Path
-) -> None:
+async def test_a_search_made_while_both_slots_are_busy_is_filed(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q67: a paid SUNAT pair is never dropped because other files are being worked on."""
     sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
     chat = _world(db_pool, tmp_path, sunat=sunat).chat()
@@ -166,10 +163,7 @@ async def test_a_search_made_while_both_slots_are_busy_waits_and_is_filed(
     await chat.press(f"com_invsunat_{request}")
 
     async with chat.slots.hold(), chat.slots.hold():
-        sending = asyncio.create_task(chat.send("F001-123"))
-        done, _ = await asyncio.wait({sending}, timeout=1)
-        assert not done
-    replies = await sending
+        replies = await chat.send("F001-123")
 
     assert [sent.rule_id for sent in replies] == ["CP-060"]
     assert [call for call, _ in sunat.calls] == ["fetch"]

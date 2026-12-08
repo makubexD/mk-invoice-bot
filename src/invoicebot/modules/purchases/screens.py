@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -58,6 +59,9 @@ class Seams:
     expenses: SeamSlot
     sunat: SunatPort
     reader: FileReader | None
+    #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
+    #: none of ``slots``, so a queue of them never makes another person's file wait.
+    filing: asyncio.Lock = field(default_factory=asyncio.Lock)
 
     def expenses_env(self, ctx: ModuleContext) -> expenses_api.ExpensesEnv:
         """What ``expenses`` writes with; ask :func:`may_pay` first."""

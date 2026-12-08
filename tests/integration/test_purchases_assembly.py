@@ -202,6 +202,6 @@ async def test_a_buyer_who_sees_part_is_told_those_suppliers_and_no_cost(
     replies = await chat.send_file("factura.xml", "application/xml", _XML)
 
     short = next(sent.text for sent in replies if sent.rule_id == "CP-062")
-    assert "Compradas 20 (Cajas Uno, otros)" in short
+    assert "Compradas 20 (Cajas Uno, otras compras)" in short
     assert "(— con IGV)" in short
     assert "Cajas Dos" not in short

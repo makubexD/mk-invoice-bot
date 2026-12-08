@@ -176,7 +176,8 @@ async def _create(
     for supplier_id in state["suppliers"]:
         party = await suggest.supplier(ctx.conn, ctx.areas, supplier_id)
         if party is None:
-            await ctx.reply("CP-183", supplier=await supplier_name(ctx, supplier_id))
+            name = await supplier_name(ctx, supplier_id) or ctx.texts["CP-185"]
+            await ctx.reply("CP-183", supplier=name)
             continue
         new = records.NewRequest(party.id, party.currency, lines, state["place"], day, state["folder_id"])
         request = await records.create_request(ctx.conn, by, new, number)

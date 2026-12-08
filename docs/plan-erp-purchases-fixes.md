@@ -12,6 +12,8 @@ Integration tests use this lane's own database: `TEST_DATABASE_URL=.../invoicebo
 Not fixed, and why:
 
 - A real Drive failure still drops a fetched SUNAT pair (the `shortcut:` stays): keeping it needs a place to store it.
+- A database error while a fetched pair is filed still ends the job with only a log line, and the turn has no
+  deadline: a deadline would drop the paid pair again.
 - The stale "Pedir a proveedor" press: its reply lives in `modules/sales`.
 - No cap on chosen suppliers: each is one press from a list, and no requirement names a limit.
 - One reply per unreadable line: already bounded by `LINE_ROWS`.
@@ -19,20 +21,18 @@ Not fixed, and why:
   test-style nits.
 - E-D295 and E-D301 are questions for the owner.
 
-## Step 1: A fetched SUNAT pair waits for its slot `[inline: no mk-exec, by the coordinator]`
+## Step 1: A fetched SUNAT pair waits its turn `[inline: no mk-exec, by the coordinator]`
 
-Files: `src/invoicebot/kernel/files.py`, `src/invoicebot/modules/purchases/screens_invoice.py`,
-`tests/unit/test_kernel_files.py`, `tests/integration/test_purchases_invoice.py`.
+Files: `modules/purchases/screens.py`, `modules/purchases/screens_invoice.py`, `tests/integration/catalog_chat.py`,
+`tests/integration/test_purchases_invoice.py`.
 
-`SlowSlots` is backed by an `asyncio.Semaphore`. `hold()` keeps its contract (never waits; raises when none is free).
-A new `queued()` waits for a slot, for a job that holds no connection yet. `_fetch` takes it before its transaction;
-the message paths keep `hold()`.
+`_fetch` files under a lock of its own (`Seams.filing`), taken before its transaction and only when there is a pair to
+file. It takes none of the shared slots, so it is never refused and never makes another person's file wait. (The first
+version queued on the shared slots; the finish review showed that would stall every module.)
 
-Cases: with both slots taken `hold()` raises, `queued()` waits and then gets one, and `hold()` does not jump a waiter.
-With both slots taken a SUNAT search files nothing yet and says nothing; once one is free the invoice is filed, CP-181
-is not sent and SUNAT was asked once.
+Case: with both slots taken a SUNAT search is filed, says CP-060 and asks SUNAT once.
 
-Test: `uv run pytest -q tests/unit/test_kernel_files.py tests/integration/test_purchases_invoice.py`
+Test: `uv run pytest -q tests/integration/test_purchases_invoice.py`
 
 ## Step 2: A busy slot is not "Drive failed" or "bad file" `[inline: no mk-exec, by the coordinator]`
 
@@ -55,7 +55,8 @@ Files: `modules/purchases/screens_place.py`, `modules/purchases/texts_es.py`, `s
 `tests/integration/test_purchases_place.py`.
 
 `_create` asks `suggest.supplier`, and each supplier it refuses is said with CP-183
-("{supplier} ya no está disponible: no le pedí precios."), so a save is never silent.
+("{supplier} ya no está disponible: no le pedí precios."), so a save is never silent. A supplier that can no longer be
+read is called CP-185 ("Un proveedor").
 
 Cases: one of two suppliers hidden before the date: one request, CP-183 for the other. The only one hidden: no
 request, CP-183.
@@ -64,24 +65,24 @@ Test: `uv run pytest -q tests/integration/test_purchases_place.py`
 
 ## Step 4: A sale's quantity fits its column `[inline: no mk-exec, by the coordinator]`
 
-Files: `modules/purchases/records.py`, `modules/purchases/suggest.py`, `tests/integration/test_purchases_records.py`.
+Files: `modules/purchases/records.py`, `modules/purchases/suggest.py`, `tests/integration/test_purchases_supplier.py`.
 
 `records.QUANTITY_MAX` names the cap the merma SQL repeats, and `to_buy` caps `quantity * factor` at it; the person
 sees the number in the list before anything is saved.
 
 Case: a sale quantity whose product factor takes it past the column gives a line of `QUANTITY_MAX`.
 
-Test: `uv run pytest -q tests/integration/test_purchases_records.py`
+Test: `uv run pytest -q tests/integration/test_purchases_supplier.py`
 
 ## Step 5: CP-062 says there were other suppliers `[inline: no mk-exec, by the coordinator]`
 
 Files: `modules/purchases/screens_invoice.py`, `modules/purchases/texts_es.py`, `specs/erp/mvp2b/spec.md`,
 `tests/integration/test_purchases_assembly.py`.
 
-When the person sees only some of the purchases, the visible suppliers are followed by CP-184 ("otros"). The decision
+When the person sees only some of the purchases, the visible suppliers are followed by CP-184 ("otras compras"). The decision
 row E-D330 records steps 1 to 5.
 
-Case: a partial view reads "<supplier>, otros", with no money; a full view is unchanged.
+Case: a partial view reads "<supplier>, otras compras", with no money; a full view is unchanged.
 
 Test: `uv run pytest -q tests/integration/test_purchases_assembly.py`
 

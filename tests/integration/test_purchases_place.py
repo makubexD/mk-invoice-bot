@@ -255,6 +255,20 @@ async def test_a_supplier_hidden_meanwhile_gets_no_request_and_is_named(
     assert len(await _requests(db_pool)) == len(names) - len(hidden)
 
 
+async def test_a_supplier_that_can_no_longer_be_read_is_still_said(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q54: with no name to show, the reply still says one supplier was not asked."""
+    alfa, _ = await _one_supplier(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, "telegram", deps=sales_deps(FakeFolders(OPERATIONS)))
+    await _to_place(chat, "Gaseosa A")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET kind = 'customer' WHERE id = %s", (alfa,))
+
+    answered = await chat.send("14/01")
+
+    assert "Un proveedor ya no está disponible" in answered[-1].text
+    assert await _requests(db_pool) == []
+
+
 async def test_goods_asked_meanwhile_are_not_asked_twice(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q52: what another request took between the choice and the date is left out."""
     alfa, soda = await _one_supplier(db_pool)
