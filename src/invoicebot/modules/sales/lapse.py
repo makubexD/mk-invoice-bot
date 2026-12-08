@@ -10,6 +10,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.modules.sales import records
 from invoicebot.modules.sales.audit import By, audit_change
 
 _ACTOR = "bot"
@@ -25,6 +26,11 @@ _REVIVE_SQL = """
     UPDATE sales_quotes SET state = 'sent', lapsed_at = NULL
     WHERE id = %s AND state = 'lapsed' RETURNING number
 """
+
+
+def may_lapse(quote: records.Quote) -> bool:
+    """Whether the quotation can still become "Vencida": the states ``_LAPSE_SQL`` takes."""
+    return quote.state == "sent" and quote.pay_state == "pending"
 
 
 async def lapse(conn: AsyncConnection[Any], local: datetime) -> None:
