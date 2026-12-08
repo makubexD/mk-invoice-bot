@@ -327,6 +327,9 @@ The kind words of R-E10 are labels of the file list: EM-161 Booking, EM-162 Guí
 EM-165 Nota de crédito, EM-166 BL borrador, EM-167 BL final, EM-168 DAM, EM-169 Otro. VE-098 (Ventas): "El packing list
 ya se envió: la proforma no cambia."
 
+Added in E6a step 6: EM-036 (Ajustes' refusal of a weight): "El peso de la guía va de 1 a 100000 kg.". The setting names of §3,
+in its order, are EM-184 to EM-193: Hora de carga, Peso bruto en guía, Avisos guía desde, Avisos guía hasta, Forma de pago, Incoterm, Puerto de embarque, Hora de documentos, Avisos BL desde, Avisos BL hasta. EM-194 (menu): "Los embarques abiertos".
+
 ## 6. Decisions
 
 | Id     | Decision                                                                                                                                                                                                                                                                                                                                                                |

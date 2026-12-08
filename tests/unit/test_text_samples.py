@@ -2,6 +2,8 @@
 
 import importlib
 import pkgutil
+import re
+from pathlib import Path
 
 import pytest
 
@@ -9,6 +11,7 @@ from invoicebot import modules
 from invoicebot.kernel.text_check import LABEL, MESSAGE, check_edit, fields
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import KERNEL
+from invoicebot.modules.exports.texts_es import EXPORTS
 
 
 def _catalogs() -> list[Catalog]:
@@ -47,3 +50,11 @@ def test_no_two_labels_of_a_catalog_say_the_same(catalog: Catalog) -> None:
     """R-A6: two equal defaults would refuse each other's restore."""
     labels = [catalog.entries[i].casefold() for i, kind in catalog.kinds.items() if kind is LABEL]
     assert len(labels) == len(set(labels))
+
+
+def test_every_text_the_exports_requirements_name_is_in_its_catalog() -> None:
+    """R-E1: an id the E6a requirements cite has its text."""
+    spec = (Path(__file__).parents[2] / "specs/erp/mvp3/spec.md").read_text(encoding="utf-8")
+    e6a = spec[spec.index("### The operation (E6a)") : spec.index("### Documents and closing (E6b)")]
+
+    assert set(re.findall(r"EM-\d{3}", e6a)) - EXPORTS.entries.keys() == set()

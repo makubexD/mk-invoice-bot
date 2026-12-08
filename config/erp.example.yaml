@@ -162,6 +162,10 @@ modules: {}
   #   # Purchases also needs operations_folder_id, mail and modules.expenses.account (its Drive).
   #   # /admin changes these two (defaults shown); without default_account, the first active PEN account.
   #   unanswered_hours: 24
+  # exports:
+  #   # Export operations also need sales on, operations_folder_id and modules.expenses.account (Drive).
+  #   # /admin changes these (default shown).
+  #   load_hour: "19:00"
   # sales:
   #   # R-Q30: the proforma template of each language ("es" is required) and the tab the PDF is made of.
   #   # Sales also needs operations_folder_id, mail and modules.expenses.account (its Drive and Sheets).
