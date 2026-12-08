@@ -162,6 +162,9 @@ class ModuleContext(Protocol):
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Run ``job`` after this message commits; a failed handler drops it (D5)."""
 
+    def hand_over(self, name: str) -> ModuleContext:
+        """The same person's context as the enabled module ``name``, which takes the focus (E-D283)."""
+
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus on this module."""
 

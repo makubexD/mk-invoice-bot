@@ -8,6 +8,7 @@ from decimal import ROUND_HALF_UP, Decimal
 from typing import Protocol
 
 _CENT = Decimal("0.01")
+_PRICE = Decimal("0.0001")
 _HUNDRED = Decimal(100)
 #: A REEMPLAZO that is still pending, or refused, is not part of the offer (R-Q59).
 _COUNTED = frozenset({"none", "accepted"})
@@ -36,14 +37,22 @@ def _cents(amount: Decimal) -> Decimal:
     return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
 
 
+def counted(line: Priced) -> bool:
+    """Whether the line is part of the offer: priced, and no REEMPLAZO still open or refused."""
+    return line.price is not None and line.replacement in _COUNTED
+
+
+def net_price(price: Decimal, includes_igv: bool, igv_pct: Decimal) -> Decimal:
+    """A unit price without IGV, to the four decimals a price keeps (E-D161)."""
+    if not includes_igv:
+        return price
+    return (price * _HUNDRED / (_HUNDRED + igv_pct)).quantize(_PRICE, rounding=ROUND_HALF_UP)
+
+
 def totals(lines: Iterable[Priced], includes_igv: bool, igv_pct: Decimal) -> Totals:
     """Sum the rounded line amounts as typed, and derive the other total from the IGV rate."""
     typed = sum(
-        (
-            _cents(line.quantity * line.price)
-            for line in lines
-            if line.price is not None and line.replacement in _COUNTED
-        ),
+        (_cents(line.quantity * line.price) for line in lines if counted(line) and line.price is not None),
         Decimal("0.00"),
     )
     with_igv = _HUNDRED + igv_pct

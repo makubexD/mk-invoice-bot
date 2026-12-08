@@ -253,7 +253,9 @@ class FrontDoor:
                 extra={"erp_module": ctx.module.name},
             )
             return
-        self.after.start(ctx.module, list(ctx.after_jobs))
+        # A hand-over (E-D283) can leave jobs of two modules; each runs as its own.
+        for module in {owner.name: owner for owner, _ in ctx.after_jobs}.values():
+            self.after.start(module, [job for owner, job in ctx.after_jobs if owner.name == module.name])
 
     async def _refresh_menus(self, ctx: KernelContext) -> None:
         """After the commit, republish the Menú of the people the handler named (R-K24)."""

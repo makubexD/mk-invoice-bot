@@ -5,7 +5,7 @@ from __future__ import annotations
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass
-from datetime import date
+from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -61,6 +61,19 @@ class Line:
     unit: str | None = None
     price: Decimal | None = None
     replacement: str = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class OrderedLine:
+    """A line of a confirmed order, with what its price means."""
+
+    asked_product_id: int
+    quantity: Decimal
+    price: Decimal | None
+    replacement: str
+    includes_igv: bool
+    currency: str
+    confirmed_at: datetime
 
 
 @dataclass(frozen=True, slots=True)
@@ -129,10 +142,33 @@ _ACCEPT_SQL = """
     UPDATE purchases_requests SET state = 'accepted', final_version = %s, confirmed_at = now()
     WHERE id = %s AND state IN ('draft', 'sent')
 """
+# Oldest confirmation first, so a later one replaces it.
+_ORDERED_SQL = """
+    SELECT l.asked_product_id, l.quantity, l.price, l.replacement, v.includes_igv, r.currency,
+           r.confirmed_at
+    FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    JOIN purchases_lines l ON l.version_id = v.id
+    WHERE r.number = %s AND r.state = 'accepted'
+    ORDER BY r.confirmed_at, r.id, l.id
+"""
+_STATES_SQL = "SELECT id, supplier_id, state FROM purchases_requests WHERE number = %s ORDER BY id"
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
 """
+
+
+async def ordered_lines(conn: AsyncConnection[Any], number: str) -> list[OrderedLine]:
+    """The final lines of every accepted request of ``number``, oldest order first."""
+    async with conn.cursor(row_factory=class_row(OrderedLine)) as cursor:
+        await cursor.execute(_ORDERED_SQL, (number,))
+        return await cursor.fetchall()
+
+
+async def states_of(conn: AsyncConnection[Any], number: str) -> list[tuple[int, int, str]]:
+    """Id, supplier and state of every request of ``number``, oldest first."""
+    return await (await conn.execute(_STATES_SQL, (number,))).fetchall()
 
 
 async def create_request(
