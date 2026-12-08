@@ -220,6 +220,8 @@ Files: `modules/exports/screens_version.py`, `screens_card.py`, `handler.py`,
 - Cases: a newer version without a PDF is not offered; EM-031 lists added, removed and changed lines; adopting twice is
   harmless; discarding leaves the agreed version and the next draft takes a new number; cancelling with a pending draft leaves the
   quotation a "Borrador"; an adopted version cannot be edited in Ventas; on and after loading day it is still allowed.
+- Found in Step 5: a held draft can be edited after its PDF was made. Offer and adopt only a version whose PDF is not
+  older than its last change; this adds the sales files it needs to this step.
 - Test: `uv run pytest -q tests/integration/test_exports_version.py`.
 
 ## Step 19: both channels, docs and finish `[inline: finish]`
