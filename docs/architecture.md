@@ -148,6 +148,10 @@ flowchart LR
 | `filetext`     | Reads a photo, PDF or XML for the ERP, in the sandboxed helper (E-D045).                       |
 | `events`       | Signed event webhooks to subscribers; a placeholder until v1.1.                                |
 
+**Receipt users (E-D240).** A person added in the bot is not in `config.yaml`. For their messages and jobs,
+`wiring/receipts.py` gives capture a copy of the config that holds them and one filing-only flow, so `pipeline/` and
+`rules/` do not know about them.
+
 Two rules shape the arrows:
 
 - **The outbox.** Nothing sends to a channel or to GitHub directly. A state
