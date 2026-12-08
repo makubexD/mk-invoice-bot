@@ -83,6 +83,10 @@ COMPANY_MAIL = "AD-194"
 PROFORMA_TEMPLATE = "AD-195"
 VALUE_MISSING = "AD-196"
 VALUE_SET = "AD-197"
+NEW_ACCOUNT = "AD-198"
+OPENS_WITHOUT = "AD-513"
+FORMAT_RANGE = "AD-514"
+FORMAT_MONTH = "AD-515"
 _DATA_LABELS = tuple(f"AD-{number}" for number in range(184, 196))
 MODULE_TITLES = {
     "receipts": "AD-178",
@@ -304,6 +308,10 @@ ADMIN_CATALOG = Catalog(
         "AD-181": "Resultados",
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
+        NEW_ACCOUNT: "Nueva cuenta",
+        OPENS_WITHOUT: "Sin contraseña",
+        FORMAT_RANGE: "Dos fechas",
+        FORMAT_MONTH: "Nombre del mes",
         MODULE_DATA: "Datos",
         GOOGLE_ACCOUNT: "Cuenta Google",
         MAILBOX_ACCOUNT: "Correo de facturas",
@@ -341,6 +349,23 @@ ADMIN_CATALOG = Catalog(
         "otra vez.",
         "AD-629": "Listo: guardé {setting}.",
         "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
+        "AD-631": "Cuenta nueva. Escribe un código corto para ella, como BCP-S.",
+        "AD-632": "Escribe el nombre de la cuenta.",
+        "AD-633": "¿En qué moneda es la cuenta?",
+        "AD-634": "Escribe los 4 últimos dígitos de la cuenta.",
+        "AD-635": "Escribe el nombre de la carpeta del banco, dentro de la carpeta de estados.",
+        "AD-636": "Escribe el nombre de la carpeta de la moneda, dentro de la del banco.",
+        "AD-637": "¿Cómo dice el estado de cuenta de qué mes es?",
+        "AD-638": "Escribe el primer mes que se archiva, como 2026-01.",
+        "AD-639": "Escribe el código del libro de esta cuenta.",
+        "AD-640": "¿Con qué contraseña se abre el PDF? Las contraseñas se ponen en el servidor.",
+        "AD-641": "No lo puedo usar así. Escríbelo de otra forma o elige una opción.",
+        "AD-642": "El servidor ya tiene una cuenta {account}. Escribe otro código.",
+        "AD-643": "Cuenta {account}: {name}\nMoneda: {currency}\nTermina en: {digits}\n"
+        "Carpetas: {folders}\nEl mes sale de: {kind}\nDesde: {month}\n"
+        "Código del libro: {sheet}\nContraseña: {password}",
+        "AD-644": "No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no "
+        "comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -409,9 +434,21 @@ ADMIN_CATALOG = Catalog(
             LABEL,
         ),
         **dict.fromkeys(
-            (MODULES, SWITCH_ON, SWITCH_OFF, "AD-178", "AD-179", "AD-180", "AD-181", *_DATA_LABELS), LABEL
+            (
+                MODULES,
+                SWITCH_ON,
+                SWITCH_OFF,
+                "AD-178",
+                "AD-179",
+                "AD-180",
+                "AD-181",
+                NEW_ACCOUNT,
+                *_DATA_LABELS,
+            ),
+            LABEL,
         ),
         **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET), VALUE_WORD),
+        **dict.fromkeys((OPENS_WITHOUT, FORMAT_RANGE, FORMAT_MONTH), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,

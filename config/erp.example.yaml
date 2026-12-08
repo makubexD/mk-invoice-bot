@@ -105,7 +105,7 @@ modules: {}
   #   # Time of day of that reminder. /admin changes both (R-A25).
   #   reminder_at: "09:00"
   #   # E-D047: Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this same list.
-  #   # /admin changes `name`, `sheet_code` and `active`; a new account is added here (R-A27, E-D252).
+  #   # /admin changes `name`, `sheet_code` and `active`; a new account is added here or there (R-A27, R-A34).
   #   accounts:
   #     - code: BA-PEN
   #       name: Banco A

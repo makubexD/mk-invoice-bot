@@ -38,6 +38,10 @@ class ModuleControl(Protocol):
         """The Google accounts a setting may name."""
         ...
 
+    def password_names(self) -> Sequence[str]:
+        """The names of the statement passwords the server holds, never a value."""
+        ...
+
     async def look(self, account: str, file_id: str) -> FileFacts | None:
         """What ``account`` may do with the file, None when it is in the bin."""
         ...

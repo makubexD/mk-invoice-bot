@@ -1,8 +1,9 @@
 """The ERP config in use: ``erp.yaml`` with the admin's module choices on top (admin spec E-D520).
 
 A choice is a row of ``k_settings``: ``switch/<module>`` (a boolean) turns a module on or off, and
-``setup/<path>`` replaces the value at that dotted path of the file. Every reader of ``erp.yaml``
-that decides what runs takes it through :func:`apply`, so they all agree.
+``setup/<path>`` replaces the value at that dotted path of the file;
+``setup/modules.bank.accounts.<code>`` adds the account with that code, or replaces it. Every reader of
+``erp.yaml`` that decides what runs takes it through :func:`apply`, so they all agree.
 """
 
 import logging
@@ -19,6 +20,8 @@ logger = logging.getLogger(__name__)
 
 SWITCH = "switch/"
 SETUP = "setup/"
+#: The one list of the file whose items a choice names, by their ``code``.
+_ACCOUNTS = ["modules", "bank", "accounts"]
 
 
 def is_choice(key: str) -> bool:
@@ -42,7 +45,10 @@ def apply(erp: ErpConfig, rows: Iterable[StoredSetting]) -> ErpConfig:
             document["enabled"] = _switched(document["enabled"], row.key.removeprefix(SWITCH), row.value)
             continue
         path = row.key.removeprefix(SETUP).split(".")
-        tried = _put(document, path, row.value)
+        if path[:-1] == _ACCOUNTS:
+            tried = _put(document, _ACCOUNTS, _with_item(document, path[-1], row.value))
+        else:
+            tried = _put(document, path, row.value)
         try:
             ErpConfig.model_validate(tried)
         except ValidationError:
@@ -73,6 +79,19 @@ def _switched(enabled: Sequence[str], module: str, on: object) -> tuple[str, ...
     if on is False:
         return tuple(name for name in enabled if name != module)
     return tuple(enabled)
+
+
+def _with_item(document: Mapping[str, Any], code: str, item: Any) -> list[Any]:  # JSON
+    """Return the accounts with ``item`` in place of the one with ``code``, or after the last."""
+    node: Any = document
+    for part in _ACCOUNTS:
+        node = node.get(part) if isinstance(node, Mapping) else None
+    items = list(node) if isinstance(node, list | tuple) else []
+    for number, old in enumerate(items):
+        if isinstance(old, Mapping) and old.get("code") == code:
+            items[number] = item
+            return items
+    return [*items, item]
 
 
 def _put(node: Mapping[str, Any], path: Sequence[str], value: Any) -> dict[str, Any]:  # JSON

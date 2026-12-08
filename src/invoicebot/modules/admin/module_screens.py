@@ -11,7 +11,7 @@ from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_setup import SWITCH
 from invoicebot.kernel.registry import ModuleContext, ModuleProblem, ModuleState, TaskContext
 from invoicebot.kernel.setting_store import StoredSetting, lock_settings, save_setting, stored_settings
-from invoicebot.modules.admin import module_fields
+from invoicebot.modules.admin import module_accounts, module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
@@ -25,6 +25,8 @@ _DO = {f"{PREFIX}yes_on_": True, f"{PREFIX}yes_off_": False}
 _CONFIRM_STEP = "mod_confirm"
 #: Any ``ad_`` id the handler does not know shows the admin menu.
 _TO_MENU = "ad_back"
+#: The steps of "Datos" where typed text is the answer.
+TEXT_STEPS = module_fields.TEXT_STEPS | module_accounts.TEXT_STEPS
 
 
 def menu_button(ctx: ModuleContext) -> Button:
@@ -154,6 +156,14 @@ def _is_waiting(ctx: ModuleContext, name: str, on: bool) -> bool:
     return focus is not None and focus.step == _CONFIRM_STEP and focus.state == {"module": name, "on": on}
 
 
+async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: ModuleControl) -> None:
+    """Give typed text to the question that asked for it."""
+    if ctx.focus is not None and ctx.focus.step in module_accounts.TEXT_STEPS:
+        await module_accounts.typed(ctx, text, control)
+        return
+    await module_fields.typed(ctx, text, msg, control)
+
+
 async def press(
     ctx: ModuleContext, button: str, msg: InboundMessage, control: ModuleControl | None = None
 ) -> None:
@@ -163,6 +173,9 @@ async def press(
     """
     is_data = button.startswith(module_fields.PREFIX)
     if control is not None and is_data and await module_fields.press(ctx, msg, control):
+        return
+    is_account = button.startswith(module_accounts.PREFIX)
+    if control is not None and is_account and await module_accounts.press(ctx, msg, control):
         return
     states = {n: s for n, s in ctx.module_states().items() if n in texts.MODULE_TITLES}
     if control is not None:

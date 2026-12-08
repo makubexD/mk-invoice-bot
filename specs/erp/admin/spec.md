@@ -74,6 +74,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A31 | The running bot publishes the Telegram Menú once at each start, as `telegram commands` does, so a module turned on or off shows there without that command. A refused chat does not stop the others; a failure that can pass is tried again.                                                                                                                                                                                                |
 | R-A32 | A module's card has "Encender" or "Apagar" (amends R-A30), asked again before it counts. "Encender" is refused with the reason while the module would not start, "Apagar" while a running module would stop with it. A switch is stored (E-D520) and audited, and the bot restarts after the commit. `admin` has no switch.                                                                                                                 |
 | R-A33 | A module's card has "Datos": each setting the module needs, and whether it is there. A Google account is picked from `google.accounts`; a folder or a sheet and its tab are checked as R-A20 says, with the module's account, then previewed and saved (E-D520). Without that account's sign-in the bot says it is done on the server. The bot restarts only when a running module reads the value or a module with an error can now start. |
+| R-A34 | The bank's "Datos" has "Nueva cuenta" (amends R-A27): each field of an account is asked and checked by the bank's model, then the account is previewed, saved (E-D523) and audited. One that clashes with the others, or would stop a module that reads the accounts, is refused. The old files' name pattern and the password itself stay on the server.                                                                                   |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.
@@ -224,73 +225,91 @@ Texts of A4, e-mail per person (R-A22):
 Texts of A6 (R-A25 to R-A28). Chat texts of this spec go on from `AD-601`: `AD-039` to `AD-099` are nearly full. The
 account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' are `CA-369` and `CA-370` (mvp2a).
 
-| Id     | Text                                                                                                                           |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------ |
-| AD-160 | Empresa                                                                                                                        |
-| AD-161 | Cuentas                                                                                                                        |
-| AD-162 | Correos                                                                                                                        |
-| AD-163 | Hojas                                                                                                                          |
-| AD-164 | Nombre                                                                                                                         |
-| AD-165 | Código del libro                                                                                                               |
-| AD-166 | Activar                                                                                                                        |
-| AD-167 | Desactivar                                                                                                                     |
-| AD-510 | activa                                                                                                                         |
-| AD-511 | inactiva                                                                                                                       |
-| AD-512 | las de inicio                                                                                                                  |
-| AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                                   |
-| AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                       |
-| AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                                                  |
-| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} letras.                                                       |
-| AD-605 | Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}                                                                 |
-| AD-606 | Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. Si tiene fondo transparente, envíala como archivo.        |
-| AD-607 | Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.                                                |
-| AD-608 | sin imagen                                                                                                                     |
-| AD-609 | imagen guardada                                                                                                                |
-| AD-610 | ¿Qué módulo quieres ver?                                                                                                       |
-| AD-611 | {module}: encendido.                                                                                                           |
-| AD-612 | {module}: apagado.                                                                                                             |
-| AD-613 | {module}: con error. Faltan datos en la configuración del servidor: {keys}                                                     |
-| AD-614 | {module}: con error. La configuración tiene datos que el bot no conoce: {keys}                                                 |
-| AD-615 | {module}: con error. La configuración tiene un valor que no sirve en: {keys}                                                   |
-| AD-616 | {module}: con error. Antes tiene que funcionar: {needed}.                                                                      |
-| AD-617 | {module}: con error. Falta algo en el servidor, como una clave o el permiso de Google. El detalle está en el registro del bot. |
-| AD-618 | Todavía no se puede encender {module}.                                                                                         |
-| AD-619 | No se puede apagar {module}: lo necesita {needed}. Apaga eso primero.                                                          |
-| AD-620 | ¿Encender {module}? El bot se reinicia y no contesta por un momento.                                                           |
-| AD-621 | ¿Apagar {module}? El bot se reinicia y no contesta por un momento.                                                             |
-| AD-622 | {module}: guardado. El bot se está reiniciando.                                                                                |
-| AD-623 | {module}: ¿qué dato quieres poner?                                                                                             |
-| AD-624 | Pega el enlace de la carpeta de Drive para «{setting}».                                                                        |
-| AD-625 | Pega el enlace de la hoja de cálculo para «{setting}».                                                                         |
-| AD-626 | ¿Qué cuenta Google para «{setting}»?                                                                                           |
-| AD-627 | Primero elige la cuenta Google de este módulo.                                                                                 |
-| AD-628 | Falta iniciar la sesión de esa cuenta en el servidor. Cuando esté, pega el enlace otra vez.                                    |
-| AD-629 | Listo: guardé {setting}.                                                                                                       |
-| AD-630 | Listo: guardé {setting}. El bot se está reiniciando.                                                                           |
-| AD-174 | Módulos                                                                                                                        |
-| AD-175 | encendido                                                                                                                      |
-| AD-176 | apagado                                                                                                                        |
-| AD-177 | con error                                                                                                                      |
-| AD-178 | Recibos                                                                                                                        |
-| AD-179 | Catálogo                                                                                                                       |
-| AD-180 | Estados de cuenta                                                                                                              |
-| AD-181 | Resultados                                                                                                                     |
-| AD-182 | Encender                                                                                                                       |
-| AD-183 | Apagar                                                                                                                         |
-| AD-184 | Datos                                                                                                                          |
-| AD-185 | Cuenta Google                                                                                                                  |
-| AD-186 | Correo de facturas                                                                                                             |
-| AD-187 | Carpeta de recibos                                                                                                             |
-| AD-188 | Hoja de recibos                                                                                                                |
-| AD-189 | Carpeta de facturas                                                                                                            |
-| AD-190 | Libro de gastos                                                                                                                |
-| AD-191 | Copia contable                                                                                                                 |
-| AD-192 | Carpeta de estados                                                                                                             |
-| AD-193 | Carpeta operaciones                                                                                                            |
-| AD-194 | Correo de la empresa                                                                                                           |
-| AD-195 | Plantilla proforma                                                                                                             |
-| AD-196 | falta                                                                                                                          |
-| AD-197 | puesto                                                                                                                         |
+| Id     | Text                                                                                                                                                                               |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| AD-160 | Empresa                                                                                                                                                                            |
+| AD-161 | Cuentas                                                                                                                                                                            |
+| AD-162 | Correos                                                                                                                                                                            |
+| AD-163 | Hojas                                                                                                                                                                              |
+| AD-164 | Nombre                                                                                                                                                                             |
+| AD-165 | Código del libro                                                                                                                                                                   |
+| AD-166 | Activar                                                                                                                                                                            |
+| AD-167 | Desactivar                                                                                                                                                                         |
+| AD-510 | activa                                                                                                                                                                             |
+| AD-511 | inactiva                                                                                                                                                                           |
+| AD-512 | las de inicio                                                                                                                                                                      |
+| AD-513 | Sin contraseña                                                                                                                                                                     |
+| AD-514 | Dos fechas                                                                                                                                                                         |
+| AD-515 | Nombre del mes                                                                                                                                                                     |
+| AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                                                                                       |
+| AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                                                                           |
+| AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                                                                                                      |
+| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} letras.                                                                                                           |
+| AD-605 | Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}                                                                                                                     |
+| AD-606 | Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. Si tiene fondo transparente, envíala como archivo.                                                            |
+| AD-607 | Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.                                                                                                    |
+| AD-608 | sin imagen                                                                                                                                                                         |
+| AD-609 | imagen guardada                                                                                                                                                                    |
+| AD-610 | ¿Qué módulo quieres ver?                                                                                                                                                           |
+| AD-611 | {module}: encendido.                                                                                                                                                               |
+| AD-612 | {module}: apagado.                                                                                                                                                                 |
+| AD-613 | {module}: con error. Faltan datos en la configuración del servidor: {keys}                                                                                                         |
+| AD-614 | {module}: con error. La configuración tiene datos que el bot no conoce: {keys}                                                                                                     |
+| AD-615 | {module}: con error. La configuración tiene un valor que no sirve en: {keys}                                                                                                       |
+| AD-616 | {module}: con error. Antes tiene que funcionar: {needed}.                                                                                                                          |
+| AD-617 | {module}: con error. Falta algo en el servidor, como una clave o el permiso de Google. El detalle está en el registro del bot.                                                     |
+| AD-618 | Todavía no se puede encender {module}.                                                                                                                                             |
+| AD-619 | No se puede apagar {module}: lo necesita {needed}. Apaga eso primero.                                                                                                              |
+| AD-620 | ¿Encender {module}? El bot se reinicia y no contesta por un momento.                                                                                                               |
+| AD-621 | ¿Apagar {module}? El bot se reinicia y no contesta por un momento.                                                                                                                 |
+| AD-622 | {module}: guardado. El bot se está reiniciando.                                                                                                                                    |
+| AD-623 | {module}: ¿qué dato quieres poner?                                                                                                                                                 |
+| AD-624 | Pega el enlace de la carpeta de Drive para «{setting}».                                                                                                                            |
+| AD-625 | Pega el enlace de la hoja de cálculo para «{setting}».                                                                                                                             |
+| AD-626 | ¿Qué cuenta Google para «{setting}»?                                                                                                                                               |
+| AD-627 | Primero elige la cuenta Google de este módulo.                                                                                                                                     |
+| AD-628 | Falta iniciar la sesión de esa cuenta en el servidor. Cuando esté, pega el enlace otra vez.                                                                                        |
+| AD-629 | Listo: guardé {setting}.                                                                                                                                                           |
+| AD-630 | Listo: guardé {setting}. El bot se está reiniciando.                                                                                                                               |
+| AD-631 | Cuenta nueva. Escribe un código corto para ella, como BCP-S.                                                                                                                       |
+| AD-632 | Escribe el nombre de la cuenta.                                                                                                                                                    |
+| AD-633 | ¿En qué moneda es la cuenta?                                                                                                                                                       |
+| AD-634 | Escribe los 4 últimos dígitos de la cuenta.                                                                                                                                        |
+| AD-635 | Escribe el nombre de la carpeta del banco, dentro de la carpeta de estados.                                                                                                        |
+| AD-636 | Escribe el nombre de la carpeta de la moneda, dentro de la del banco.                                                                                                              |
+| AD-637 | ¿Cómo dice el estado de cuenta de qué mes es?                                                                                                                                      |
+| AD-638 | Escribe el primer mes que se archiva, como 2026-01.                                                                                                                                |
+| AD-639 | Escribe el código del libro de esta cuenta.                                                                                                                                        |
+| AD-640 | ¿Con qué contraseña se abre el PDF? Las contraseñas se ponen en el servidor.                                                                                                       |
+| AD-641 | No lo puedo usar así. Escríbelo de otra forma o elige una opción.                                                                                                                  |
+| AD-642 | El servidor ya tiene una cuenta {account}. Escribe otro código.                                                                                                                    |
+| AD-643 | Cuenta {account}: {name}\nMoneda: {currency}\nTermina en: {digits}\nCarpetas: {folders}\nEl mes sale de: {kind}\nDesde: {month}\nCódigo del libro: {sheet}\nContraseña: {password} |
+| AD-644 | No guardé la cuenta: choca con otra. Dos cuentas activas de la misma moneda no comparten los 4 dígitos ni el código del libro, y el del efectivo tampoco se repite.                |
+| AD-174 | Módulos                                                                                                                                                                            |
+| AD-175 | encendido                                                                                                                                                                          |
+| AD-176 | apagado                                                                                                                                                                            |
+| AD-177 | con error                                                                                                                                                                          |
+| AD-178 | Recibos                                                                                                                                                                            |
+| AD-179 | Catálogo                                                                                                                                                                           |
+| AD-180 | Estados de cuenta                                                                                                                                                                  |
+| AD-181 | Resultados                                                                                                                                                                         |
+| AD-182 | Encender                                                                                                                                                                           |
+| AD-183 | Apagar                                                                                                                                                                             |
+| AD-184 | Datos                                                                                                                                                                              |
+| AD-185 | Cuenta Google                                                                                                                                                                      |
+| AD-186 | Correo de facturas                                                                                                                                                                 |
+| AD-187 | Carpeta de recibos                                                                                                                                                                 |
+| AD-188 | Hoja de recibos                                                                                                                                                                    |
+| AD-189 | Carpeta de facturas                                                                                                                                                                |
+| AD-190 | Libro de gastos                                                                                                                                                                    |
+| AD-191 | Copia contable                                                                                                                                                                     |
+| AD-192 | Carpeta de estados                                                                                                                                                                 |
+| AD-193 | Carpeta operaciones                                                                                                                                                                |
+| AD-194 | Correo de la empresa                                                                                                                                                               |
+| AD-195 | Plantilla proforma                                                                                                                                                                 |
+| AD-196 | falta                                                                                                                                                                              |
+| AD-197 | puesto                                                                                                                                                                             |
+| AD-198 | Nueva cuenta                                                                                                                                                                       |
 
 ## 5. Decisions
 
@@ -334,6 +353,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | E-D520 | 2026-12-08. What the admin chooses for a module is a row of `k_settings`: `switch/<module>` (on or off, over `enabled` of `erp.yaml`) and `setup/<path>` (over the same key of the file). "Original" removes the row. Startup, the seams, the Google accounts and scopes and the CLI read the file with these on top. A value the config refuses is left out.                                                                                                                                                                                                                                                                                                                                                                     |
 | E-D521 | 2026-12-08. Module switches move from the host to `/admin` (amends §1). The check before a switch builds the modules without reaching outside, so what only the server holds (a password, a Google sign-in) shows on the card after the restart. The restart is the SIGHUP reload: a bad `config.yaml` refuses it and the choice waits for the next start.                                                                                                                                                                                                                                                                                                                                                                        |
 | E-D522 | 2026-12-08. The accounts a module uses are set from `/admin` too (amends §1 and E-D251, which kept the mailbox on the host): picked from `google.accounts`, never typed. Signing in stays on the server, and its scopes cover a module with saved settings. A value saved in "Datos" removes the Ajustes change of the same key, which would otherwise stay on top.                                                                                                                                                                                                                                                                                                                                                               |
+| E-D523 | 2026-12-08. New bank accounts are added from `/admin` (amends E-D252), stored as `setup/modules.bank.accounts.<code>`, which adds that account to the file's list or replaces it. A code of `erp.yaml` is refused; one added in chat can be written again, which also drops its Ajustes change. The password is picked by name from the store's `bank_*` secrets, never typed.                                                                                                                                                                                                                                                                                                                                                    |
 
 ## 6. Capture (A7)
 

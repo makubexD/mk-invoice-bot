@@ -29,7 +29,7 @@ def test_a_mail_section_gives_the_mailbox_and_its_account(tmp_path: Path) -> Non
     inputs = _inputs(tmp_path, "mail:\n  account: company\n")
 
     assert isinstance(with_company_mail(_deps(), inputs).company_mail, GmailCompanyMail)
-    assert company_mail_account(tmp_path) == "company"
+    assert company_mail_account(inputs.erp_or_none()) == "company"
 
 
 def test_no_mail_section_or_no_google_gives_none(tmp_path: Path) -> None:

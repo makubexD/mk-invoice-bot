@@ -137,6 +137,10 @@ class SecretStore:
             )
         return Secrets(self, adapter_name, normalized)
 
+    def names(self, prefix: str) -> tuple[str, ...]:
+        """The names under ``prefix`` that hold a value, sorted; never the values."""
+        return tuple(sorted(key for key, value in self._values.items() if key.startswith(prefix) and value))
+
     def values(self) -> frozenset[str]:
         """Every secret value, for the logging redaction filter (R-9.16)."""
         return frozenset(self._values.values())

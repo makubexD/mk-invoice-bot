@@ -104,6 +104,7 @@ def _control(config_dir: Path) -> app_module._AppModuleControl:
         cast(Any, object()),
         cast(Any, object()),
         cast(Any, object()),
+        (),
     )
 
 
@@ -128,3 +129,26 @@ def test_sign_in_covers_a_module_that_is_still_half_filled(tmp_path: Path) -> No
     rows = _rows(("setup/modules.receipts.account", "box"))
 
     assert cli._erp_google_scopes(tmp_path, rows) == {"box": [DRIVE_SCOPE, SHEETS_SCOPE]}
+
+
+def test_an_account_choice_adds_one_or_replaces_it_by_code() -> None:
+    """R-A34: the file's other accounts stay."""
+    erp = ErpConfig(modules={"bank": {"accounts": [{"code": "A", "name": "uno"}]}})
+    now = datetime(2026, 12, 8, tzinfo=UTC)
+    rows = [
+        StoredSetting("setup/modules.bank.accounts.B", {"code": "B", "name": "dos"}, "p", now),
+        StoredSetting("setup/modules.bank.accounts.A", {"code": "A", "name": "otro"}, "p", now),
+    ]
+
+    accounts = apply(erp, rows).modules["bank"]["accounts"]
+
+    assert [(a["code"], a["name"]) for a in accounts] == [("A", "otro"), ("B", "dos")]
+
+
+def test_an_account_choice_makes_the_list_it_needs() -> None:
+    """R-A34: the first account of a bank with no section yet."""
+    row = StoredSetting(
+        "setup/modules.bank.accounts.A", {"code": "A"}, "p", datetime(2026, 12, 8, tzinfo=UTC)
+    )
+
+    assert apply(ErpConfig(), [row]).modules["bank"]["accounts"] == [{"code": "A"}]

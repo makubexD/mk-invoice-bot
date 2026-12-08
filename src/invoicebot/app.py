@@ -471,7 +471,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     data_dir=settings.data_dir,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
-                    control=_AppModuleControl(app, cfg, settings, sunat_port, http, late.tokens),
+                    control=_AppModuleControl(
+                        app, cfg, settings, sunat_port, http, late.tokens, store.names("bank_")
+                    ),
                 ),
                 SeamInputs(
                     cfg,
@@ -668,6 +670,11 @@ class _AppModuleControl:
     sunat: SunatPort
     http: httpx.AsyncClient
     tokens: Callable[[str], GoogleTokenSource]
+    passwords: tuple[str, ...]
+
+    def password_names(self) -> Sequence[str]:
+        """The ``bank_*`` secrets of the store (E-D125)."""
+        return self.passwords
 
     def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig | None:
         """The ERP config with ``stored`` on top."""

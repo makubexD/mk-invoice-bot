@@ -40,7 +40,6 @@ from invoicebot.kernel.registry import (
 from invoicebot.modules.admin import (
     join,
     messages,
-    module_fields,
     module_screens,
     notices,
     person_email,
@@ -288,8 +287,8 @@ class AdminHandler:
             await messages.typed(ctx, text)
         elif step in settings_change.TEXT_STEPS:
             await settings_change.typed(ctx, text, msg)
-        elif step in module_fields.TEXT_STEPS and self._control is not None:
-            await module_fields.typed(ctx, text, msg, self._control)
+        elif step in module_screens.TEXT_STEPS and self._control is not None:
+            await module_screens.typed(ctx, text, msg, self._control)
         else:
             await self._menu(ctx)
 

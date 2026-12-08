@@ -119,12 +119,17 @@ class _Control:
         self.needs: dict[str, str] = {}
         self.broken: dict[str, ModuleProblem] = {}
         self.restarts = 0
+        self.file_accounts: list[dict[str, str]] = []
         self.facts: FileFacts | SignInNeeded | None = FileFacts(
             "Recibos", is_folder=False, owned=True, writable=True
         )
 
     def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig:
-        return apply(ErpConfig(enabled=("admin", "catalog", "sales")), stored)
+        modules = {"bank": {"accounts": self.file_accounts}} if self.file_accounts else {}
+        return apply(ErpConfig(enabled=("admin", "catalog", "sales"), modules=modules), stored)
+
+    def password_names(self) -> Sequence[str]:
+        return ("bank_a",)
 
     def accounts(self) -> Sequence[str]:
         return ("owner",)
@@ -213,7 +218,7 @@ async def _stored(db_pool: Pool) -> dict[str, object]:
 
 async def _audited(db_pool: Pool) -> list[tuple[str, str]]:
     async with db_pool.connection() as conn:
-        cur = await conn.execute("SELECT action, subject FROM k_audit WHERE action = 'module_switched'")
+        cur = await conn.execute("SELECT action, subject FROM k_audit WHERE action LIKE 'module%'")
         return [(row[0], row[1]) for row in await cur.fetchall()]
 
 
@@ -430,6 +435,110 @@ async def test_a_value_a_running_module_reads_restarts_the_bot(
 async def test_an_old_save_button_stores_nothing(switching: Chat, db_pool: Pool) -> None:
     """R-A33: "Guardar" counts only while its preview is the open step."""
     [answer] = await switching.send(button_id="ad_mod_data_save")
+
+    assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+#: One answer per question of a new account, in the order asked; True is a button.
+_ACCOUNT_ANSWERS = (
+    ("bcp-s", False),
+    ("Banco Soles", False),
+    ("PEN", True),
+    ("1234", False),
+    ("Banco A", False),
+    ("Soles", False),
+    ("Dos fechas", True),
+    ("2026-01", False),
+    ("BCA", False),
+    ("bank_a", True),
+)
+_ACCOUNT = {
+    "code": "BCP-S",
+    "name": "Banco Soles",
+    "currency": "PEN",
+    "last4": "1234",
+    "bank_folder": "Banco A",
+    "currency_folder": "Soles",
+    "format": "range",
+    "first_month": "2026-01",
+    "sheet_code": "BCA",
+    "password_secret": "bank_a",
+}
+
+
+async def _new_account(chat: Chat) -> OutboundMessage:
+    [asked] = await chat.press(
+        (await chat.press(await _card_of(chat, "Estados de cuenta"), "Datos"))[0], "Nueva cuenta"
+    )
+    return asked
+
+
+async def _answered(chat: Chat) -> OutboundMessage:
+    """Answer every question and return what comes after the last."""
+    shown = await _new_account(chat)
+    for value, is_button in _ACCOUNT_ANSWERS:
+        [shown] = await (chat.press(shown, value) if is_button else chat.send(value))
+    return shown
+
+
+@_ASYNC
+async def test_a_new_account_is_asked_previewed_and_stored(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A34: each field is asked, nothing is stored before "Guardar", the bank being off."""
+    preview = await _answered(switching)
+    assert preview.rule_id == "AD-643"
+    assert await _stored(db_pool) == {}
+
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    assert await _stored(db_pool) == {"setup/modules.bank.accounts.BCP-S": _ACCOUNT}
+    assert ("module_setting_changed", "setup/modules.bank.accounts.BCP-S") in await _audited(db_pool)
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_an_answer_the_model_refuses_is_asked_again(switching: Chat) -> None:
+    """R-A34: the bank's model checks each answer as it comes."""
+    await _new_account(switching)
+
+    [refused] = await switching.send("un código demasiado largo")
+    assert refused.rule_id == "AD-641"
+
+    [name] = await switching.send("BCP-S")
+    assert name.rule_id == "AD-632"
+
+
+@_ASYNC
+async def test_a_code_of_the_server_file_is_not_taken(switching: Chat, control: _Control) -> None:
+    """R-A34, E-D523: the file's accounts are not written over from chat."""
+    control.file_accounts = [{**_ACCOUNT, "last4": "9999"}]
+    await _new_account(switching)
+
+    [taken] = await switching.send("BCP-S")
+
+    assert taken.rule_id == "AD-642"
+
+
+@_ASYNC
+async def test_an_account_that_clashes_is_not_stored(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A34, R-G30: two active accounts of a currency cannot share the last four digits."""
+    control.file_accounts = [{**_ACCOUNT, "code": "OTRA", "sheet_code": "OTR"}]
+
+    refused = await _answered(switching)
+
+    assert refused.rule_id == "AD-644"
+    assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_an_old_account_save_button_stores_nothing(switching: Chat, db_pool: Pool) -> None:
+    """R-A34: "Guardar" counts only while its preview is the open step."""
+    [answer] = await switching.send(button_id="ad_mod_acc_save")
 
     assert answer.rule_id == "AD-610"
     assert await _stored(db_pool) == {}

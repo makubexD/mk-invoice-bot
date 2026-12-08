@@ -36,6 +36,9 @@ _LIST = f"{PREFIX}list_"
 _FIELD = f"{PREFIX}field_"
 _OPTION = f"{PREFIX}option_"
 _SAVE = f"{PREFIX}save"
+#: "Nueva cuenta" of the bank's list and the buttons that follow it (R-A34).
+ACCOUNT_PREFIX = "ad_mod_acc_"
+NEW_ACCOUNT = f"{ACCOUNT_PREFIX}new"
 _ASK_STEP = "mod_ask"
 _PICK_STEP = "mod_pick"
 _CONFIRM_STEP = "mod_value"
@@ -124,8 +127,14 @@ async def _in_use(ctx: ModuleContext, control: ModuleControl) -> ErpConfig:
     return control.in_use(await stored_settings(ctx.conn)) or ErpConfig()
 
 
-def _cancel(ctx: ModuleContext, module: str) -> Button:
+def cancel(ctx: ModuleContext, module: str) -> Button:
+    """The "Cancelar" button, back to ``module``'s list."""
     return Button(id=f"{_LIST}{module}", title=ctx.texts["AD-113"])
+
+
+def list_back(ctx: ModuleContext, module: str) -> Button:
+    """The "Volver" button to ``module``'s list."""
+    return screens.back(ctx, f"{_LIST}{module}")
 
 
 async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) -> None:
@@ -139,6 +148,8 @@ async def _show_fields(ctx: ModuleContext, module: str, control: ModuleControl) 
         )
         for number, field in enumerate(FIELDS[module])
     )
+    if module == "bank":
+        rows = (*rows, Button(id=NEW_ACCOUNT, title=ctx.texts[texts.NEW_ACCOUNT]))
     name = ctx.texts[texts.MODULE_TITLES[module]]
     await ctx.reply("AD-623", buttons=(*rows, screens.back(ctx, f"{CARD_PREFIX}{module}")), module=name)
 
@@ -154,11 +165,11 @@ async def _ask(ctx: ModuleContext, module: str, number: int, control: ModuleCont
         return
     if not _value(await _in_use(ctx, control), field.account):
         await ctx.set_focus(screens.VIEW_STEP, {})
-        await ctx.reply("AD-627", buttons=(_cancel(ctx, module),))
+        await ctx.reply("AD-627", buttons=(cancel(ctx, module),))
         return
     await ctx.set_focus(_ASK_STEP, state)
     text_id = "AD-624" if field.kind == "folder" else "AD-625"
-    await ctx.reply(text_id, buttons=(_cancel(ctx, module),), setting=label)
+    await ctx.reply(text_id, buttons=(cancel(ctx, module),), setting=label)
 
 
 async def _offer(ctx: ModuleContext, state: dict[str, Any], text_id: str, **words: str) -> None:
@@ -167,7 +178,7 @@ async def _offer(ctx: ModuleContext, state: dict[str, Any], text_id: str, **word
     rows = tuple(
         Button(id=f"{_OPTION}{row}", title=title) for row, title in enumerate(state["titles"][:PAGE_ROWS])
     )
-    await ctx.reply(text_id, buttons=(*rows, _cancel(ctx, state["module"])), **words)
+    await ctx.reply(text_id, buttons=(*rows, cancel(ctx, state["module"])), **words)
 
 
 async def _preview(ctx: ModuleContext, state: Mapping[str, Any], values: dict[str, str], shown: str) -> None:
@@ -176,7 +187,7 @@ async def _preview(ctx: ModuleContext, state: Mapping[str, Any], values: dict[st
     save = Button(id=_SAVE, title=ctx.texts["AD-112"])
     await ctx.reply(
         "AD-076",
-        buttons=(save, _cancel(ctx, state["module"])),
+        buttons=(save, cancel(ctx, state["module"])),
         setting=ctx.texts[field.label],
         value=shown,
     )
@@ -189,7 +200,7 @@ async def _picked(ctx: ModuleContext, title: str, msg: InboundMessage, control: 
     state = ctx.focus.state
     field = FIELDS[state["module"]][state["field"]]
     if title not in state["titles"]:
-        await ctx.reply("AD-075", buttons=(_cancel(ctx, state["module"]),), tab=title)
+        await ctx.reply("AD-075", buttons=(cancel(ctx, state["module"]),), tab=title)
         return
     if field.kind == "account":
         await _preview(ctx, state, {field.path: title}, title)
@@ -233,7 +244,7 @@ def _ask_again(state: Mapping[str, Any], text_id: str, **words: str) -> _Answer:
 
     async def answer(ctx: ModuleContext) -> None:
         await ctx.set_focus(_ASK_STEP, {"module": state["module"], "field": state["field"]})
-        await ctx.reply(text_id, buttons=(_cancel(ctx, state["module"]),), **words)
+        await ctx.reply(text_id, buttons=(cancel(ctx, state["module"]),), **words)
 
     return answer
 
@@ -317,7 +328,7 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage, control: Mod
     folder = field.kind == "folder"
     new = folder_id(text) if folder else spreadsheet_id(text)
     if new is None:
-        await ctx.reply("AD-070" if folder else "AD-071", buttons=(_cancel(ctx, state["module"]),))
+        await ctx.reply("AD-070" if folder else "AD-071", buttons=(cancel(ctx, state["module"]),))
         return
     account = str(_value(await _in_use(ctx, control), field.account))
     check = partial(_check_file, control, account, state, new)
@@ -340,7 +351,7 @@ async def _save(ctx: ModuleContext, control: ModuleControl) -> bool:
     await ctx.audit("module_setting_changed", f"{SETUP}{field.path}", {"after": values})
     await ctx.set_focus(screens.VIEW_STEP, {})
     restart = _changes_what_runs(ctx, module, field, control.would_be_off(await stored_settings(ctx.conn)))
-    back = screens.back(ctx, f"{_LIST}{module}")
+    back = list_back(ctx, module)
     await ctx.reply("AD-630" if restart else "AD-629", buttons=(back,), setting=ctx.texts[field.label])
     if restart:
 
