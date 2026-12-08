@@ -1215,3 +1215,7 @@ built yet.
 - **Anexo codes:** a loading branch needs one of the company's `company_anexos` (see Catalog) to be the origin of a
   guide. Without it the guide step stays blocked until the code is saved on the branch.
 
+Rollback: before going back to an image without this module, remove the area `contenedor` from whoever has it
+("Permisos"); the older image has no title for it and fails on that person's screens.
+
+The guide check never marks a digits-only seal as different: read it yourself on the PDF.

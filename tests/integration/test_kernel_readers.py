@@ -310,3 +310,14 @@ async def test_a_representative_receives_only_the_named_texts(
     await _sender(db_pool, whatsapp, None, exports).send_pending()
 
     assert whatsapp.sent == (["aviso"] if kept else [])
+
+
+async def test_the_guide_weight_question_reaches_a_holder_of_its_area(db_pool: Pool) -> None:
+    """R-E15: EM-036 also answers Ajustes, yet ``embarques`` alone still receives it."""
+    await _grant(db_pool, "embarques")
+    await _queue(db_pool, "EM-036")
+    whatsapp = Channel()
+
+    await _sender(db_pool, whatsapp).send_pending()
+
+    assert whatsapp.sent == ["aviso"]

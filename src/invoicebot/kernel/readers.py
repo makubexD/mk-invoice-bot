@@ -64,7 +64,7 @@ class Reader:
         if rule_id in _ANYONE or self.guest_texts.get(rule_id) in self.areas:
             return True
         if rule_id in ADMIN_ANSWERS:
-            return "admin" in self.areas
+            return "admin" in self.areas or self._holds(rule_id, self.areas_by_prefix)
         if rule_id == texts_es.PENDING_LIST:
             return all(self._holds(button_id, self.areas_by_button) for button_id in button_ids)
         return self._holds(rule_id, self.areas_by_prefix)

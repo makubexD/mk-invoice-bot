@@ -138,8 +138,13 @@ async def save_pdf(files: Files, quote_id: int) -> str:
             await files.folders.replace_file(pdf_id, data, _PDF_MIME)
         else:
             pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
+        # An edit may not be in the file yet, or land during the export: the PDF is then out of date.
+        content = proforma.content_of(record.lines, version.total, version.terms)
+        behind = version.file_digest != proforma.digest(content)
         async with files.transaction() as conn:
-            await records.set_pdf(conn, quote, pdf_id, name)
+            now = await _record(conn, quote_id, lock=True)
+            stale = behind or (now.version, now.lines) != (version, record.lines)
+            await records.set_pdf(conn, quote, pdf_id, name, stale=stale)
     return pdf_id
 
 

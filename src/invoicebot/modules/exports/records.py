@@ -129,6 +129,13 @@ ORDER BY confirmed_at DESC, id DESC LIMIT 1
 _CLOSED_SQL = "SELECT * FROM exports_operations WHERE state = 'closed' ORDER BY confirmed_at DESC, id DESC"
 _NOTICE_SQL = "UPDATE exports_operations SET noticed_at = CASE WHEN %s THEN now() END WHERE id = %s"
 _CLAIM_ASK_SQL = "INSERT INTO exports_asked (quote_id) VALUES (%s) ON CONFLICT DO NOTHING"
+_REASK_SQL = """
+INSERT INTO exports_asked (quote_id) VALUES (%s)
+ON CONFLICT (quote_id) DO UPDATE SET answerable = true
+"""
+_ANSWERABLE_SQL = "SELECT 1 FROM exports_asked WHERE quote_id = %s AND answerable"
+_UNANSWERABLE_SQL = "UPDATE exports_asked SET answerable = false WHERE quote_id = %s"
+_UNCONFIRM_UNIT_SQL = "UPDATE exports_units SET confirmed_at = NULL WHERE operation_id = %s"
 _REPRESENTATIVE_SQL = "SELECT profile_id FROM exports_representatives WHERE customer_id = %s"
 _SET_REPRESENTATIVE_SQL = """
 INSERT INTO exports_representatives (customer_id, profile_id) VALUES (%s, %s)
@@ -224,6 +231,16 @@ async def claim_ask(conn: AsyncConnection[Any], quote_id: int) -> bool:
     return cur.rowcount == 1
 
 
+async def ask_again(conn: AsyncConnection[Any], quote_id: int) -> None:
+    """Open the question about this quotation's container for its representative (R-E5)."""
+    await conn.execute(_REASK_SQL, (quote_id,))
+
+
+async def answerable(conn: AsyncConnection[Any], quote_id: int) -> bool:
+    """Whether a representative may still answer: asked, and no cancellation since (R-E5)."""
+    return await (await conn.execute(_ANSWERABLE_SQL, (quote_id,))).fetchone() is not None
+
+
 async def representative(conn: AsyncConnection[Any], customer_id: int) -> str | None:
     """The person linked to confirm for the customer, or None (R-E5)."""
     row = await (await conn.execute(_REPRESENTATIVE_SQL, (customer_id,))).fetchone()
@@ -271,6 +288,7 @@ async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operat
     cur = await conn.execute(_CANCEL_SQL, (operation.id,))
     if cur.rowcount == 0:
         return False
+    await conn.execute(_UNANSWERABLE_SQL, (operation.quote_id,))
     await audit_change(conn, by, "cancel", operation.number, {"operation": operation.id})
     return True
 
@@ -309,6 +327,11 @@ async def confirm_unit(conn: AsyncConnection[Any], by: By, operation: Operation)
     """A person said the noted unit is right (R-E13); nothing happens while nothing of it is noted."""
     if (await conn.execute(_CONFIRM_UNIT_SQL, (operation.id,))).rowcount:
         await audit_change(conn, by, "unit confirmed", operation.number, {"operation": operation.id})
+
+
+async def unconfirm_unit(conn: AsyncConnection[Any], operation_id: int) -> None:
+    """A new block was noted: the unit waits for "Correcto" again (R-E13)."""
+    await conn.execute(_UNCONFIRM_UNIT_SQL, (operation_id,))
 
 
 async def finish_guide(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:

@@ -21,7 +21,7 @@ from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.sales import api as sales_api
 
 #: The changed lines EM-031 shows; the PDF has them all.
-_CHANGES_MAX = 15
+_CHANGES_MAX = 9
 
 
 async def _changeable(
@@ -96,7 +96,7 @@ def _changes(before: Sequence[sales_api.SaleLine], after: Sequence[sales_api.Sal
                 rows.append(f"- {was.text}: {_amount(was, currency)}")
             elif (was.quantity, was.price) != (now.quantity, now.price):
                 rows.append(f"{now.text}: {_amount(was, currency)} → {_amount(now, currency)}")
-    more = ["…"] if len(rows) > _CHANGES_MAX else []
+    more = [f"y {len(rows) - _CHANGES_MAX} más"] if len(rows) > _CHANGES_MAX else []
     return "\n".join(rows[:_CHANGES_MAX] + more)
 
 

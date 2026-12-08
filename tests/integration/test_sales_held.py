@@ -276,3 +276,19 @@ async def test_a_frozen_version_is_not_edited(db_pool: Pool, tmp_path: Path) -> 
     assert said == []
     assert "newver" in _buttons(card)
     assert "edit" not in _buttons(card)
+
+
+async def test_a_new_version_copies_the_file_of_the_one_before(db_pool: Pool) -> None:
+    """R-Q36: version 3 starts from version 2's file when nothing was discarded."""
+    quote_id = await add_quote(db_pool, "COT-2027-007", state="accepted")
+    await _new_version(db_pool, quote_id)
+    await _new_version(db_pool, quote_id)
+
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET file_id = 'file-' || version WHERE quote_id = %s", (quote_id,)
+        )
+        quote = await records.get_quote(conn, quote_id)
+        assert quote is not None
+        version = await records.current_version(conn, quote)
+        assert (version.version, await records.earlier_file(conn, quote, version)) == (3, "file-2")

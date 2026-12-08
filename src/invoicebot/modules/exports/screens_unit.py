@@ -113,6 +113,7 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
     if (noted := await note(ctx, operation, read)) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
         return
+    await records.unconfirm_unit(ctx.conn, operation.id)
     await ctx.close_focus()
     buttons = (
         button("unitok", ctx.texts["EM-123"], operation.id),

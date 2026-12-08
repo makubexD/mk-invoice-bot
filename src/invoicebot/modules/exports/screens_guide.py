@@ -17,7 +17,7 @@ from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
-from invoicebot.modules.exports.screens_place import workable
+from invoicebot.modules.exports.screens_place import refuse_origin, workable
 from invoicebot.modules.exports.screens_unit import facts, note
 from invoicebot.modules.sales import api as sales_api
 
@@ -86,6 +86,8 @@ async def _data(
     branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
     if branch is None:
         raise RuntimeError("an operation without its loading branch")
+    if await refuse_origin(ctx, seams, operation, branch):
+        return
     gross = noted.gross_kg or Decimal(seams.settings.current.guide_gross_kg)
     seals = f"aduana {noted.seal_customs} · línea {noted.seal_line}"
     if noted.seal_extra:

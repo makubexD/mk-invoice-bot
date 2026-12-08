@@ -445,7 +445,6 @@ forbidden_modules =
 ignore_imports =
     invoicebot.modules.exports.** -> invoicebot.modules.sales.api
     invoicebot.modules.exports.** -> invoicebot.modules.catalog.api
-# Nothing in exports imports either until its screens are built.
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:exports-private]

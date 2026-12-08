@@ -148,6 +148,7 @@ async def test_a_representatives_confirmation_asks_the_admin_where(db_pool: Pool
             "SELECT customer_id, %s FROM sales_quotes WHERE id = %s",
             (profile_id, quote_id),
         )
+        await records.ask_again(conn, quote_id)
 
     await chat.press(f"emb_ok_{quote_id}")
 

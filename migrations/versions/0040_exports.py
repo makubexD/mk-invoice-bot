@@ -1,8 +1,7 @@
 """The ``exports_`` tables of E6a and the area ``contenedor`` (R-E1 to R-E20, E-D404).
 
 Expand-only: new tables, new nullable columns on sales' tables and two widened CHECKs. No foreign key
-to another module's table. The previous image never reads or writes any of them. 0039 is taken by a
-branch not yet merged; whichever of the two merges second re-points its ``down_revision``.
+to another module's table. The previous image never reads or writes any of them.
 
 Revision ID: 0040
 Revises: 0039
@@ -97,7 +96,8 @@ _TABLES = (
     """
     CREATE TABLE exports_asked (
         quote_id bigint PRIMARY KEY,
-        asked_at timestamptz NOT NULL DEFAULT now()
+        asked_at timestamptz NOT NULL DEFAULT now(),
+        answerable boolean NOT NULL DEFAULT true
     )
     """,
     """

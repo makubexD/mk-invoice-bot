@@ -171,3 +171,19 @@ async def test_made_in_sol_needs_no_file(db_pool: Pool, tmp_path: Path) -> None:
     card = _one(await chat.press(f"emb_sol_{operation_id}"), "EM-011")
 
     assert "✓ Guía de remisión" in card.text
+
+
+async def test_an_unregistered_branch_blocks_the_guide(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E6: EM-009 and no guide data until the branch's code is the company's."""
+    chat = _chat(db_pool, tmp_path)
+    operation_id = await _operation(db_pool, chat, _UNIT | _SEALS)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_branches SET anexo_code = NULL")
+
+    await chat.press(f"emb_guide_{operation_id}")
+    for answer in ("MTC-1", "TUC-1", "TUC-2"):
+        await chat.send(answer)
+    replies = await chat.send("20")
+
+    _one(replies, "EM-009")
+    assert replies.texts_with("EM-024") == []

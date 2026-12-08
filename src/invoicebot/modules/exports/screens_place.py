@@ -95,18 +95,27 @@ async def show_places(ctx: ModuleContext, operation: records.Operation, offset: 
     await ctx.reply("EM-008", record=operation.number, buttons=buttons, **values)
 
 
+async def refuse_origin(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, branch: catalog_api.Branch
+) -> bool:
+    """Answer EM-009 when the branch cannot be a guide's origin (R-E6)."""
+    if branch.anexo_code in {anexo.code for anexo in seams.settings.current.company_anexos}:
+        return False
+    buttons = (
+        button("places", ctx.texts["EM-105"], f"{operation.id}_0"),
+        button("keep", ctx.texts["EM-106"], f"{operation.id}_{branch.id}"),
+    )
+    await ctx.reply("EM-009", record=operation.number, buttons=buttons, branch=branch.name)
+    return True
+
+
 @screen("at")
 async def _at(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Take a branch; one that cannot be a guide's origin asks first (EM-009)."""
     if (found := await _chosen(ctx, arg)) is None:
         return
     operation, branch = found
-    if branch.anexo_code not in {anexo.code for anexo in seams.settings.current.company_anexos}:
-        buttons = (
-            button("places", ctx.texts["EM-105"], f"{operation.id}_0"),
-            button("keep", ctx.texts["EM-106"], f"{operation.id}_{branch.id}"),
-        )
-        await ctx.reply("EM-009", record=operation.number, buttons=buttons, branch=branch.name)
+    if await refuse_origin(ctx, seams, operation, branch):
         return
     await load_at(ctx, seams, operation, branch)
 

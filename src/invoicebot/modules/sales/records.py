@@ -165,7 +165,7 @@ _SET_FILE_SQL = (
     "UPDATE sales_versions SET file_id = %s, file_digest = %s WHERE quote_id = %s AND version = %s"
 )
 _SET_PDF_SQL = (
-    "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s, pdf_stale = false "
+    "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s, pdf_stale = %s "
     "WHERE quote_id = %s AND version = %s"
 )
 # A change of what the customer sees leaves the exported PDF out of date (R-E20).
@@ -600,7 +600,7 @@ async def new_version(conn: AsyncConnection[Any], by: By, quote: Quote) -> None:
 
 async def earlier_file(conn: AsyncConnection[Any], quote: Quote, version: Version) -> str | None:
     """The file of the version before ``version``, when it is in the same language."""
-    params = (quote.id, version.version - 1, version.language)
+    params = (quote.id, version.version, version.language)
     row = await (await conn.execute(_EARLIER_FILE_SQL, params)).fetchone()
     return None if row is None else row[0]
 
@@ -649,9 +649,9 @@ async def set_file(
     await conn.execute(_SET_FILE_SQL, (file_id, digest, quote.id, quote.current_version))
 
 
-async def set_pdf(conn: AsyncConnection[Any], quote: Quote, file_id: str, name: str) -> None:
-    """Remember the current version's exported PDF."""
-    await conn.execute(_SET_PDF_SQL, (file_id, name, quote.id, quote.current_version))
+async def set_pdf(conn: AsyncConnection[Any], quote: Quote, file_id: str, name: str, *, stale: bool) -> None:
+    """Remember the current version's exported PDF; ``stale`` when it lacks the record's last edit."""
+    await conn.execute(_SET_PDF_SQL, (file_id, name, stale, quote.id, quote.current_version))
 
 
 def _plain(values: dict[str, Any]) -> dict[str, Any]:  # an audit detail is JSON

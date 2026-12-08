@@ -127,6 +127,7 @@ async def _pick(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     if sale.state != "accepted" or sale.agreed_version is not None:
         await home(ctx)
         return
+    await records.ask_again(ctx.conn, sale.id)
     values = await gate.proforma(ctx.conn, sale)
     answers = gate.answers(ctx.texts, sale.id)
     await ctx.notify(profile_id, "EM-003", record=sale.number, buttons=answers, **values)

@@ -62,7 +62,7 @@ async def _draft(pool: Pool, quote_id: int, *lines: sales_records.Line, pdf: str
         if lines:
             await sales_records.replace_lines(conn, by, quote, lines)
         if pdf is not None:
-            await sales_records.set_pdf(conn, quote, pdf, "v.pdf")
+            await sales_records.set_pdf(conn, quote, pdf, "v.pdf", stale=False)
 
 
 def _line(text: str, quantity: int, price: int) -> sales_records.Line:
@@ -106,7 +106,7 @@ async def test_draft_edited_after_its_pdf_waits_for_a_new_one(db_pool: Pool, tmp
     async with db_pool.connection() as conn, conn.transaction():
         quote = await sales_records.get_quote(conn, quote_id, lock=True)
         assert quote is not None
-        await sales_records.set_pdf(conn, quote, "pdf-again", "v.pdf")
+        await sales_records.set_pdf(conn, quote, "pdf-again", "v.pdf", stale=False)
     card = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
     assert "Usar v2" in _titles(card)
 

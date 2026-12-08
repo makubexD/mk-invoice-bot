@@ -124,3 +124,15 @@ async def test_another_driver_does_not_keep_the_noted_dni(db_pool: Pool, tmp_pat
     await _paste(chat, operation_id, "Licencia: Q2")
 
     assert (await _unit(db_pool, operation_id)).driver_dni is None
+
+
+async def test_a_new_block_waits_for_correct_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E13: values pasted after "Correcto" are unconfirmed."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id = await _operation(db_pool, chat)
+    shown = await _paste(chat, operation_id, "Contenedor: ABCU1234567")
+    await chat.press(shown.buttons[0].id)
+
+    await _paste(chat, operation_id, "Contenedor: ABCU7654321")
+
+    assert (await _unit(db_pool, operation_id)).confirmed_at is None

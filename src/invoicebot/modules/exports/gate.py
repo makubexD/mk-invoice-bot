@@ -88,9 +88,11 @@ async def active_representative(conn: AsyncConnection[Any], customer_id: int) ->
 
 
 async def represents(conn: AsyncConnection[Any], profile_id: str, quote_id: int) -> bool:
-    """Whether ``profile_id`` is linked to the customer of this quotation (R-E5)."""
+    """Whether ``profile_id`` is linked to this quotation's customer and it still asks (R-E5)."""
     sale = await sales_api.sale(conn, quote_id)
-    return sale is not None and await records.representative(conn, sale.customer_id) == profile_id
+    if sale is None or not await records.answerable(conn, quote_id):
+        return False
+    return await records.representative(conn, sale.customer_id) == profile_id
 
 
 async def _may_press(conn: AsyncConnection[Any], profile_id: str, button_id: str) -> bool:
