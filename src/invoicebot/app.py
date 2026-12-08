@@ -209,7 +209,7 @@ from invoicebot.wiring.channels import (
     channel_secrets,
 )
 from invoicebot.wiring.console import ConsoleBuilder
-from invoicebot.wiring.telegram import TelegramBuilder
+from invoicebot.wiring.telegram import TelegramBuilder, menus_at_start
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
 
 logger = logging.getLogger(__name__)
@@ -528,7 +528,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(cfg, _daily_runs(started, drive, github_app))
         background = _background_tasks(started, worker, sender, daily_tasks, erp)
-        background |= _optional_tasks(deliver, erp)
+        background |= _optional_tasks(deliver, erp, menus_at_start(cfg, store, http, pool, erp))
         async with (
             _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
             _erp_settled(erp),
@@ -645,9 +645,13 @@ def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
             app.include_router(wiring.router)
 
 
-def _optional_tasks(deliver: DeliverHandlers | None, erp: ErpWiring | None) -> dict[str, TaskFactory]:
-    """Return the background loops only some setups have: the laptop sink's and the modules' own."""
+def _optional_tasks(
+    deliver: DeliverHandlers | None, erp: ErpWiring | None, menus: TaskFactory | None = None
+) -> dict[str, TaskFactory]:
+    """Return the tasks only some setups have: the laptop sink, the modules' own and the Menú."""
     tasks: dict[str, TaskFactory] = {}
+    if menus is not None:
+        tasks["menus"] = menus
     if deliver is not None and deliver.laptop is not None:
         tasks["laptop"] = deliver.laptop
     for number, loop in enumerate(() if erp is None else erp.periodic):

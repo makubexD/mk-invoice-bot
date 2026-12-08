@@ -71,6 +71,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | ----- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
 | R-A29 | One module's bad or missing value turns off that module alone (amends R-K17): an unknown or missing key, a bad value, a module it needs that did not start. The reason names keys and modules, never a value. `scripts/check_erp_config.py` builds every enabled module as startup does and prints every problem. |
 | R-A30 | `/admin` has "Módulos": every module but `admin` with "encendido", "apagado" or "con error". A module's card says why it did not start, by key and module names, never a value. Admin only, both channels; the texts can be changed in Mensajes.                                                                  |
+| R-A31 | The running bot publishes the Telegram Menú once at each start, as `telegram commands` does, so a module turned on or off shows there without that command. A refused chat does not stop the others; a failure that can pass is tried again.                                                                      |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.

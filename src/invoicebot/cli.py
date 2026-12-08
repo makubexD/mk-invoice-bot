@@ -72,7 +72,6 @@ from invoicebot.auth.providers import (
     smtp_scopes_for,
 )
 from invoicebot.catalog_load.command import LoadRun, google_files, run_load
-from invoicebot.channels.base import SenderRole
 from invoicebot.channels.telegram.client import (
     TelegramClient,
     TelegramError,
@@ -116,9 +115,8 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals,
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_usable_erp_config
 from invoicebot.kernel.files import MediaSlot
-from invoicebot.kernel.menu import db_person_menu, menu_extras, with_receipt_entries
+from invoicebot.kernel.menu import module_menus
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.store import db_now, db_people, granted_areas
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -875,22 +873,10 @@ async def _module_menu_extras(
         if built is None:
             return {}, {}
         registry, _erp = built
-        roles = Roles(cfg.owner.profile, admin_profiles(cfg))
         async with pool.connection() as conn:
             registry.texts.load(await stored_texts(conn))
-            now = await db_now(conn)
-            people = await db_people(conn)
-            by_role: dict[str, SenderRole] = {pid: roles.of(pid) for pid in cfg.profiles}
-            by_role.update({person.profile_id: "sender" for person in people})
-            extras = await menu_extras(conn, registry, by_role, now)
-            for person in people:
-                areas = await granted_areas(conn, person.profile_id, now)
-                entries = with_receipt_entries(registry, areas, extras.get(person.profile_id, []))
-                extras[person.profile_id] = db_person_menu(entries, registry.texts)
-            telegram_ids = {
-                p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
-            }
-            return extras, telegram_ids
+            roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+            return await module_menus(conn, registry, roles, cfg.profiles)
     finally:
         await pool.close()
 
