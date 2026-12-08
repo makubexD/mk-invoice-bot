@@ -24,6 +24,7 @@ from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
 from invoicebot.api.intake_route import IntakeDeps
+from invoicebot.api.register_invoice import CaptureRegistrar
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GoogleTokens, google_secrets
 from invoicebot.auth.msal_cache import TokenProvider
 from invoicebot.auth.providers import (
@@ -448,7 +449,13 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             cfg,
             store,
             _module_deps(
-                ModuleDeps(sunat_port, cfg.owner.ruc, media=late.media, data_dir=settings.data_dir),
+                ModuleDeps(
+                    sunat_port,
+                    cfg.owner.ruc,
+                    media=late.media,
+                    data_dir=settings.data_dir,
+                    invoices=CaptureRegistrar(cfg, settings.data_dir),
+                ),
                 SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
                 store,
             ),
