@@ -225,8 +225,8 @@ async def test_a_persons_pdf_of_the_same_name_is_not_replaced(db_pool: Pool) -> 
     assert await drive.save_pdf(files, quote.id) != theirs
 
 
-async def test_a_change_made_while_the_file_is_read_is_not_overwritten(db_pool: Pool) -> None:
-    """R-Q31: the hand edit is left for the newer change's own job."""
+async def test_a_change_made_while_the_file_is_read_still_meets_the_hand_edit(db_pool: Pool) -> None:
+    """R-Q31: the job looks again and says the file was edited, never "written"."""
     folders, sheet = FakeFolders(), _HeldRead()
     files = _files(db_pool, folders, sheet)
     quote = await _draft(db_pool, "Gaseosa A")
@@ -239,11 +239,11 @@ async def test_a_change_made_while_the_file_is_read_is_not_overwritten(db_pool: 
     await _lines(db_pool, quote, "Gaseosa B")
     sheet.release.set()
 
-    assert await job is None
+    assert await job is not None
     async with db_pool.connection() as conn:
         version = await records.current_version(conn, quote)
         stored = await records.version_lines(conn, version.id)
-    assert [line.text for line in stored] == ["Gaseosa B"]
+    assert (version.terms, [line.text for line in stored]) == ("A 30 días", ["Gaseosa A"])
 
 
 class _HeldRead(FakeSheet):

@@ -132,7 +132,7 @@ def test_an_edited_cell_is_a_hand_edit(name: str, row: int, column: int, value: 
 
     assert proforma.is_hand_edit(found, proforma.digest(content), content)
     edit = proforma.hand_edit(found, RECORD, proforma.digest(content), content)
-    total = sheets.named["total"][0][0] if name == "total" else records.total_of(edit.lines)
+    total = records.total_of(edit.lines) if name == "lines" else sheets.named["total"][0][0]
     assert (len(edit.lines), edit.total, edit.terms) == (2, total, sheets.named["terms"][0][0])
 
 
@@ -188,6 +188,16 @@ def test_a_range_made_bigger_by_hand_is_an_error(grown: str) -> None:
 
     with pytest.raises(proforma.ProformaUnreadable):
         _edit(sheets, content)
+
+
+def test_an_edit_of_the_terms_keeps_a_total_set_by_hand() -> None:
+    """R-Q31, E-D280: a total that is not the sum of the lines survives another edit."""
+    sheets, _ = _written()
+    content = proforma.content_of(RECORD, Decimal("80.00"), TERMS)
+    asyncio.run(proforma.write(sheets, "file", HEADING, content))
+    sheets.named["terms"] = [["A 30 días"]]
+
+    assert _edit(sheets, content).total == Decimal("80.00")
 
 
 def test_terms_of_several_lines_are_kept() -> None:

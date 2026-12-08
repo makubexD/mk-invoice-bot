@@ -54,6 +54,7 @@ async def _paste(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if not await screens_new.confirmed(ctx, seams, msg, arg):
         return
     if (source := await screens_card.visible_quote(ctx, str(wanted))) is None:
+        await ctx.close_focus()  # nothing to copy any more, so no step is left waiting
         return
 
     async def create(task: TaskContext) -> None:

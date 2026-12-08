@@ -117,7 +117,7 @@ async def confirmed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
     return True
 
 
-async def _leave_creating(ctx: ModuleContext) -> None:
+async def leave_creating(ctx: ModuleContext) -> None:
     """Nothing was made, so the next "Es este" starts over instead of being ignored."""
     if ctx.focus is not None and ctx.focus.step == CREATING:
         await ctx.close_focus()
@@ -159,7 +159,7 @@ async def new_quote(
     except StorageUnavailable:
         async with task.transaction() as conn:
             ctx = await task.message_context(conn, msg)
-            await _leave_creating(ctx)
+            await leave_creating(ctx)
             await ctx.reply("VE-092")
         return None
     settings = seams.settings.current
@@ -167,7 +167,7 @@ async def new_quote(
         ctx = await task.message_context(conn, msg)
         customer = await catalog_api.get_customer(conn, ctx.areas, customer_id)
         if customer is None:
-            await _leave_creating(ctx)
+            await leave_creating(ctx)
             return None
         by = By(ctx.person, ctx.now)
         new = records.NewQuote(
