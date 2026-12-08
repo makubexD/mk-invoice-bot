@@ -52,14 +52,16 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K23 | (E1b) The admin can end a cover early from the covering person's "Permisos" screen. A cover never changes the covering person's own grants, and "Quitar <área>" removes only their own grant. |
 | R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
 | R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a database person's only channel; else the config profile's preferred channel; else its only channel with an id; else Telegram. On WhatsApp outside the 24-hour window such a notice follows R-1.10: Telegram, else it waits until the person writes (E-D220); the change it reports stands either way. |
-| R-K26 | (E1b) A WhatsApp user with a username may reach the bot without a phone number. The admin can invite them without a number ("No tengo el número"), or link their WhatsApp to a person already in the bot ("Vincular WhatsApp"). Both answer a one-time code, `inv-<code>`, valid for 24 hours, that the person sends to the bot from WhatsApp. A code works only while its maker holds `admin`. |
+| R-K26 | (E1b) A WhatsApp user with a username may reach the bot without a phone number. The admin can invite them without a number ("No tengo el número"), or link their WhatsApp to a person already in the bot ("Vincular WhatsApp"). Both answer a one-time code, `inv-<code>`, valid for 24 hours, that the person sends to the bot from WhatsApp. A code works only while its maker holds `admin`. "Vincular WhatsApp" is not offered for a person added in chat who arrived through WhatsApp (R-K29). |
 | R-K27 | WhatsApp invite by link: when `erp.yaml` has `whatsapp_bot_number`, the code answers of R-K26 are the link `https://wa.me/<number>?text=inv-<code>` (AD-012). Opening it writes the code; the person only presses send. Without the key the bot answers the code (AD-095). One use, 24 hours, only the keyed hash stored. |
 | R-K28 | A sender with 5 failed codes in 24 hours has further codes ignored, on both channels. |
-| R-K29 | A person with a WhatsApp linked by code shows "Desvincular WhatsApp" in place of "Vincular WhatsApp"; pressing it removes the link and ends their open link codes. A new link code ends the person's earlier unused ones. Who may unlink is who may link (E-D215). |
+| R-K29 | A person with a WhatsApp linked by code shows "Desvincular WhatsApp" in place of "Vincular WhatsApp"; pressing it removes the link and ends their open link codes. A new link code ends the person's earlier unused ones. Who may unlink is who may link (E-D215). A person added in chat, with no Telegram, who has written on WhatsApp is offered neither button, and an old press of either changes nothing (E-D443). |
 | R-K30 | Request to join (admin module on): a private message from an unknown sender that is not a code gets one short answer (K-017), and the owner gets AD-140 with "Aprobar" and "Rechazar". Further messages from that sender get nothing, and a sender with no usable address is ignored. |
 | R-K31 | A request keeps the channel, a keyed digest of the sender, the address needed to answer, the channel profile name (at most 40 characters), the contact the owner can check (WhatsApp number or Telegram @username) and its times. Never the message, a file or its caption. |
 | R-K32 | Requests are bounded (`join_requests` in `erp.yaml`): at most 10 waiting, at most 20 new in 24 hours, a waiting one expires after 7 days. Over a limit the sender is ignored. A held owner notice is dropped with its request, decided or expired. |
 | R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). While one waits, "Personas" shows "Solicitudes", which lists them oldest first for any admin to open and decide. |
+| R-K34 | "Dar de baja" (AD-170) on a person's "Permisos" screen asks to confirm (AD-171). It deactivates a person added in chat (join or invite): their grants, the covers they hold and those of their work, their channel addresses and their open link codes go, and it is audited. Their records stay under their name, and they may ask to join again or be invited. It is never offered for the owner, a config profile or the person pressing. Over 10 rows the screen ends in "Más". |
+| R-K35 | (Admin module on) A button press from a sender the bot does not know answers K-020 and nothing else: it files no request to join. Telegram shows it as an alert on the press; WhatsApp gets one text. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -124,6 +126,7 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-513 | la foto |
 | K-514 | el archivo |
 | K-515 | Ver qué puedes hacer |
+| K-020 | Ya no tienes acceso. Escríbeme si quieres pedirlo de nuevo. |
 | AD-008 | ¿Cómo se llama la persona? |
 | AD-009 | ¿Qué áreas tendrá {name}? Toca cada una y luego "Listo". |
 | AD-010 | Elige al menos un área. |
@@ -148,6 +151,10 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-145 | sin número ni usuario |
 | AD-168 | Solicitudes ({n}) |
 | AD-169 | Solicitudes para entrar. Toca una para decidir:{more} |
+| AD-170 | Dar de baja |
+| AD-171 | ¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que registró se conserva. |
+| AD-172 | Sí, dar de baja |
+| AD-173 | Listo: {name} ya no tiene acceso. |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
@@ -192,3 +199,7 @@ name cut to 20 characters.
 | E-D223 | Failed codes are counted per keyed sender digest (R-K28). No limit across senders: a stranger could use it to block real invites. A failed code is never a join request. |
 | E-D224 | The answer K-017 goes straight through the channel client after the commit, as K-003 does (E-D011): the sender has no profile for an outbox row. It is free, since their message just opened the window. The owner's notice and the welcome go through the outbox, so outside the window they follow R-1.10 and cost nothing unless paying is on: Telegram, else held until the person writes (E-D220, R-Q8). |
 | E-D225 | The channel profile name is untrusted and anyone can choose it, so the notice also shows the number or @username. The name: unsafe characters are replaced, it is cut to 40, never logged, and erased from the request when it is decided, or by the next request or the daily task once it expires. The owner's notice already queued keeps name and contact as long as any sent message. The owner needs it to know who asks. |
+| E-D440 | Removal clears the addresses on the person's row and deletes their WhatsApp bindings, because an address held by someone who left counts as taken. Coming back makes a new person; old records stay on the old id. A receipt of theirs still in the queue fails, and their typed commands count as a stranger's message (R-K30). |
+| E-D441 | Covers end both ways: those they hold and those of their work, whose holders get AD-029. The admin still sees and changes every record. Their e-mail stays on the row, so their mail still reads as ours, but gets no more copies. |
+| E-D442 | A press only exists on a message the bot sent, so an unknown presser is someone who lost access, and answering them tells a stranger nothing. The answer goes straight through the channel client, as K-017 does (E-D224). |
+| E-D443 | "Arrived through WhatsApp" is a database person with no Telegram who has written on WhatsApp. One added by a typed number who never wrote keeps "Vincular WhatsApp": their WhatsApp may hide the number. To change the WhatsApp of someone who has written, remove them and let them in again. |
