@@ -134,7 +134,7 @@ ADMIN_CATALOG = Catalog(
         "AD-060": "Listo: quité el correo de {name}.",
         "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
         "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
-        "AD-082": "Escribe la hora, de 00:00 a 23:59. Ejemplo: 08:00.",
+        "AD-082": "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00.",
         "AD-083": "Toca una opción o escribe su nombre.",
         "AD-084": "Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.",
         "AD-085": "Listo: {setting} vuelve al original. Si hoy ya se cumplió, vale desde mañana.",
@@ -148,6 +148,7 @@ ADMIN_CATALOG = Catalog(
         "AD-093": "«{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa "
         "cuenta y pega su enlace.",
         "AD-094": "No puedo escribir en «{name}». Quita su bloqueo en Drive y pega el enlace otra vez.",
+        "AD-097": "Escribe el día del mes, del 1 al 28.",
         "AD-095": "Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence "
         "en 24 h:\n{invite}",
         "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",

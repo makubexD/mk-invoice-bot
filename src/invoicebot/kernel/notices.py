@@ -14,6 +14,7 @@ from typing import Any
 from pydantic import BaseModel, ConfigDict, model_validator
 
 from invoicebot.kernel import texts_es
+from invoicebot.kernel.config import TimeOfDay
 from invoicebot.kernel.live_settings import (
     SCHEDULES,
     ChoiceKind,
@@ -72,7 +73,7 @@ class NoticeSettings(BaseModel):
 
     model_config = ConfigDict(extra="allow", frozen=True)
 
-    summary_at: time = time(8, 0)
+    summary_at: TimeOfDay = time(8, 0)
 
     @model_validator(mode="before")
     @classmethod

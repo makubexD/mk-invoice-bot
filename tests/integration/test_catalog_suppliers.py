@@ -123,7 +123,7 @@ async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
 
 async def _run_recheck(pool: Pool, port: FakeSunat) -> None:
     """Run the task with the kernel's own context, as the ops loop does."""
-    task = suppliers.recheck_task(port, CatalogSettings())
+    task = suppliers.recheck_task(port, CatalogSettings().recheck_at)
     module = Module("catalog", "catalogo", "Catálogo", (), "ca_", _ignore, Catalog("CA-", {}), (task,))
     senders = DbSenders()
     services = KernelServices(
@@ -239,7 +239,7 @@ async def test_recheck_task_is_keyed_and_timed_by_the_settings() -> None:
     """R-C21: the task is ``recheck``, at the configured time."""
     settings = CatalogSettings()
 
-    task = suppliers.recheck_task(catalog_fake_sunat(), settings)
+    task = suppliers.recheck_task(catalog_fake_sunat(), settings.recheck_at)
 
     assert (task.key, task.at) == ("recheck", settings.recheck_at)
 

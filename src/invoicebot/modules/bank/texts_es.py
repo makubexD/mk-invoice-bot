@@ -42,6 +42,8 @@ BANK = Catalog(
             "{account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}."
         ),
         "BA-012": "Carpeta de estados",
+        "BA-013": "Aviso estados: día",
+        "BA-014": "Aviso estados: hora",
         "BA-101": "Enviar estados",
         "BA-102": "Recordarme mañana",
         "BA-103": "Ver carpeta",
@@ -59,6 +61,8 @@ BANK = Catalog(
     },
     kinds={
         "BA-012": LABEL,
+        "BA-013": LABEL,
+        "BA-014": LABEL,
         "BA-101": LABEL,
         "BA-102": LABEL,
         "BA-103": LABEL,

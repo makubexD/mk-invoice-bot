@@ -237,3 +237,20 @@ async def test_github_health_success_drops_the_cache_and_queues_no_alert(
     assert app.invalidations == 1
     assert row is not None
     assert row[0] == 0
+
+
+async def test_a_changed_time_is_read_at_the_next_sweep(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A25: the time is read at each sweep, and a day that already ran does not run again."""
+    key = f"{KEY_PREFIX}live"
+    calls: list[str] = []
+    now_at = [ALMOST_MIDNIGHT]
+    task = DailyTask(key, lambda: now_at[0], _recorder(calls, key))
+
+    assert await run_due(db_pool, TIMEZONE, [task]) == []
+    now_at[0] = ALL_DUE
+    assert await run_due(db_pool, TIMEZONE, [task]) == [key]
+    now_at[0] = time(0, 1)
+    assert await run_due(db_pool, TIMEZONE, [task]) == []
+    assert calls == [key]

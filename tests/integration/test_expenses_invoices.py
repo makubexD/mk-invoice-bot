@@ -50,9 +50,11 @@ class _Mail:
     texts: dict[bytes, FileText] = field(default_factory=dict)
     during: Callable[[], Awaitable[None]] | None = None
     down: bool = False
+    asked: list[date] = field(default_factory=list)
 
     async def find(self, term: str, since: date) -> list[MailMessage]:
         assert term == _RUC
+        self.asked.append(since)
         if self.down:
             raise StorageUnavailable("mailbox down")
         if self.during is not None:
@@ -165,6 +167,19 @@ async def test_one_equal_candidate_is_filed_and_the_row_rewritten(search: _Searc
     [(state, concept)] = await search.world.book_states()
     assert (state, concept.endswith("-- F001-5")) == ("present", True)
     assert "-- F001-5" in str(search.world.sheet.writes[-1])
+
+
+async def test_the_search_starts_the_set_number_of_days_before(search: _Search) -> None:
+    """R-G20, R-A25: the window is the setting in use, 15 days unless changed."""
+    await search.expense()
+    await search.run_in()
+    shorter = search.env.settings.model_copy(update={"invoice_days_before": 5})
+
+    env = replace(search.env, settings=shorter)
+    await search.world.run(search.world.chat(), lambda task: invoices.run(env, task))
+
+    first, second = search.mail.asked
+    assert second - first == timedelta(days=10)
 
 
 async def test_a_mailed_invoice_is_offered_never_filed(search: _Search) -> None:

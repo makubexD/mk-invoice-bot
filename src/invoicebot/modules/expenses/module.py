@@ -11,12 +11,15 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
     FILES,
+    SCHEDULES,
+    DayKind,
     FolderKind,
     LiveSection,
     NumberKind,
     Setting,
     SheetKind,
     TextKind,
+    TimeKind,
 )
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -67,7 +70,7 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
 
 
 def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
-    """The book, its first row, the accountants' copy, the Facturas folder and cash's name (R-A16, R-Q17)."""
+    """Files, cash's name, the daily times and the invoice window (R-A16, R-A25, R-Q17)."""
     sheet = SheetKind(sheets.tabs, folders.look)
     overwritten = SheetKind(sheets.tabs, folders.look, partial(copy.tab_refusal, sheets))
     return (
@@ -76,6 +79,9 @@ def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...
         Setting("expenses.accountants_copy", FILES, "GA-538", overwritten, "GA-540"),
         Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
         Setting("expenses.cash_sheet_code", live_settings.EXPENSES, "GA-543", TextKind(), "GA-544"),
+        Setting("expenses.daily_at", SCHEDULES, "GA-545", TimeKind()),
+        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind()),
+        Setting("expenses.invoice_days_before", live_settings.EXPENSES, "GA-547", NumberKind(), "GA-548"),
     )
 
 
@@ -123,7 +129,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
             screens_attach.ATTACH_STEP,
             named=record_name,
         ),
-        daily=(ModuleTask("daily", live.current.daily_at, partial(_daily, seams, erp)),),
+        daily=(ModuleTask("daily", lambda: live.current.daily_at, partial(_daily, seams, erp)),),
         periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
         settings=live,
         summary=daily.MissingSummary(),
