@@ -14,7 +14,21 @@ in so that "Más tarde" loses nothing.
 
 ## State
 
-- Done: nothing yet. Tests run with this lane's own `TEST_DATABASE_URL`.
+- Done: Steps 1 to 3. Branch `erp/purchases-rest`, not pushed.
+- Brief (`../brief-purchases-rest.md`): run to the end with no GO. Finish with `py-code-reviewer`,
+  `py-security-auditor`, the full suite, merge `origin/main`, PR, merge on `pr-ready` 0. Other lanes are in
+  `modules/admin`, `modules/exports` and receipts/expenses: stay inside purchases and its seams.
+- Tests: `export TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_purchases_test`
+  (the name must end in `_test`). All of purchases: `uv run pytest -q -n 3 tests/integration/test_purchases_*.py`.
+- Built to reuse: `thread_mail.py` (`of`, `compose`, `post`, `already_sent`, one constant per mail kind),
+  `confirm_send.py` (`Proposed`, `hold`: preview, then "Enviar"; Steps 4, 11 and 16 use it), `mails.follow_up`,
+  `tests/integration/test_purchases_thread_mail.asked_and_priced`. In tests, `mail.fail["send_draft"]` makes a send
+  fail; `_seed` can be called only once per test.
+- Step 6: `ReadMail.verified` is the mailbox's own authentication result; require it before a file is read (settles
+  E-D374's open point). Step 10: keep the proof's channel attachment in the focus and read it again with
+  `seams.media.read`. Step 16: the new migration comes after `origin/main`'s head (0046 on 2026-12-08); re-check
+  when merging.
+- Next free ids: CP-195, E-D377.
 
 ## Step 1: mails in the supplier's thread `[inline: never send twice, judgment]`
 
