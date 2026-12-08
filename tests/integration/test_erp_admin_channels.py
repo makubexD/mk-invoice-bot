@@ -476,10 +476,10 @@ async def test_personas_with_many_people_fits_the_text_limit(chats: _Chats) -> N
 
 
 async def test_every_area_and_its_rows_fit_one_whatsapp_list(chats: _Chats) -> None:
-    """R-U1, R-K16: the person screen offers Recibos and still has at most 10 rows."""
+    """R-U1, R-K16, R-A15: the person screen offers Recibos behind "Más", at most 10 rows a list."""
     person = await chats.open_person("Yo")
 
-    titles = [button.title for button in person.buttons]
+    later = await chats.press(OWNER, person, "Más")
 
-    assert "Quitar Recibos" in titles
-    assert len(titles) <= 10
+    assert "Quitar Recibos" in [button.title for button in later.buttons]
+    assert max(len(person.buttons), len(later.buttons)) <= 10
