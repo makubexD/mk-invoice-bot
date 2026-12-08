@@ -6,13 +6,14 @@ as it is once the job has its turn.
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
-from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.sales import proforma, records
@@ -28,7 +29,8 @@ _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
 class Files:
     """What the file jobs work with."""
 
-    pool: AsyncConnectionPool[AsyncConnection[Any]]
+    #: A connection whose transaction commits when the ``with`` body ends without error.
+    transaction: Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]
     folders: Folders
     sheets: SheetValues
     settings: SalesSettings
@@ -55,7 +57,7 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
         proforma.ProformaUnreadable: the edited file cannot be read.
         proforma.TooManyLines: the record has more lines than the file holds.
     """
-    async with files.pool.connection() as conn, conn.transaction():
+    async with files.transaction() as conn:
         quote = await _take_turn(conn, quote_id)
         if quote.state != "draft":
             return None
@@ -87,7 +89,7 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
         LookupError: the version has no file yet (:func:`write_file` makes it).
     """
-    async with files.pool.connection() as conn, conn.transaction():
+    async with files.transaction() as conn:
         quote = await _take_turn(conn, quote_id)
         version = await records.current_version(conn, quote)
         if quote.folder_id is None or version.file_id is None:

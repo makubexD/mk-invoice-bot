@@ -134,6 +134,7 @@ SALES = Catalog(
             "El archivo se editó a mano. Tomé lo que dice:\n{lines}\nTotal {total}\nHaz tu cambio otra vez."
         ),
         "VE-091": "La proforma admite hasta {n} líneas. Quita algunas.",
+        "VE-092": "No pude abrir la cotización ahora. Inténtalo en un rato.",
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",

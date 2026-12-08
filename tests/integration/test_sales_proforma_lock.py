@@ -38,7 +38,7 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
 
 
 def _files(pool: Pool, folders: FakeFolders, sheet: FakeSheet) -> drive.Files:
-    return drive.Files(pool, folders, sheet, SETTINGS, folders.root_id, "America/Lima")
+    return drive.Files(pool.connection, folders, sheet, SETTINGS, folders.root_id, "America/Lima")
 
 
 async def _draft(pool: Pool, *texts: str) -> records.Quote:

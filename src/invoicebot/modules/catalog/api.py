@@ -241,6 +241,25 @@ async def search(
     return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
 
 
+async def search_customers(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    text: str,
+    *,
+    offset: int = 0,
+    limit: int = catalog_search.PAGE_SIZE,
+) -> list[Hit]:
+    """Return one page of the customers that match ``text`` (R-C4, R-Q18).
+
+    :func:`search` lists suppliers first, so its first page can hold no customer.
+
+    Raises:
+        CatalogDenied: the areas may not view customers.
+    """
+    require(areas, "view_customers")
+    return await catalog_search.search(conn, text, kinds={"customer"}, offset=offset, limit=limit)
+
+
 #: What a payee viewer sees of a party; a field added to ``Party`` later is hidden until listed here.
 _REDUCED_FIELDS = frozenset(
     {"id", "kind", "short_name", "legal_name", "ruc"}
