@@ -15,6 +15,9 @@ from psycopg import AsyncConnection
 from invoicebot.config.models import HeldNotices
 
 OVERFLOWED = "held limit reached"
+#: WhatsApp dates a message in whole seconds on its own clock, so one written while a send was
+#: deciding to hold can read as slightly older than the hold.
+_CLOCK_SLACK = timedelta(minutes=1)
 
 _MOVE_SQL = """
     UPDATE outbox
@@ -23,8 +26,6 @@ _MOVE_SQL = """
         run_after = now(), attempts = 0, last_error = NULL
     WHERE id = %(id)s
 """
-#: ``created_at`` is the start of the send's transaction, so a message the person wrote while the
-#: send was running still counts as written after the hold.
 _HOLD_SQL = """
     WITH closed AS (
         UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = %(id)s
@@ -56,7 +57,7 @@ _RELEASE_SQL = """
         FROM outbox AS o
         JOIN channel_windows AS w ON w.channel = o.channel AND w.recipient = o."to"
         WHERE o.id = h.outbox_id AND h.released_at IS NULL
-          AND CASE WHEN %(recipient)s::text IS NULL THEN w.last_inbound_at > h.created_at
+          AND CASE WHEN %(recipient)s::text IS NULL THEN w.last_inbound_at > h.created_at - %(slack)s
                    ELSE h.profile_id = %(recipient)s::text END
         RETURNING h.id, o.channel, o."to", o.payload_json, o.template, o.invoice_id
     )
@@ -118,6 +119,7 @@ async def release(conn: AsyncConnection[Any], limits: HeldNotices, recipient: st
         _RELEASE_SQL,
         {
             "recipient": recipient,
+            "slack": _CLOCK_SLACK,
             "batch": limits.release_batch,
             "spacing": timedelta(minutes=limits.release_spacing_min),
         },

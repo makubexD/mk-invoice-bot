@@ -60,6 +60,13 @@ async def _rows(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> list[tuple[A
         return await cur.fetchall()
 
 
+async def _waiting(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> list[str]:
+    """The texts of the unreleased held entries, oldest first."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT body FROM k_held_messages WHERE released_at IS NULL ORDER BY id")
+        return [row[0] for row in await cur.fetchall()]
+
+
 async def test_a_row_outside_the_window_is_held_not_killed(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
@@ -74,6 +81,7 @@ async def test_a_row_outside_the_window_is_held_not_killed(
 
     assert await sender.send_pending() == 0
     assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "sent", None)]
+    assert await _waiting(db_pool) == ["aviso"]
 
 
 async def test_a_person_reachable_elsewhere_gets_the_row_there(
@@ -108,6 +116,7 @@ async def test_a_person_the_other_channel_does_not_know_is_held(
     await OutboxSender(db_pool, {"whatsapp": _WindowedChannel()}, policy=policy).send_pending()
 
     assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "sent", None)]
+    assert await _waiting(db_pool) == ["aviso"]
 
 
 async def test_writing_releases_the_held_rows_in_order(
@@ -125,6 +134,21 @@ async def test_writing_releases_the_held_rows_in_order(
 
     assert await sender.send_pending() == 2
     assert channel.sent == ["uno", "dos"]
+
+
+async def test_a_message_dated_just_before_the_hold_still_releases_it(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q8: the channel's clock and its whole seconds do not strand a message."""
+    await _reset(db_pool)
+    await _queue(db_pool, "aviso")
+    channel = _WindowedChannel()
+    sender = OutboxSender(db_pool, {"whatsapp": channel})
+    await sender.send_pending()
+    channel.open = True
+    await _writes(db_pool, ago=timedelta(seconds=5))
+
+    assert await sender.send_pending() == 1
 
 
 async def test_a_message_older_than_the_hold_releases_nothing(
@@ -187,6 +211,7 @@ async def test_the_oldest_held_row_is_given_up_past_the_limit_and_reported(
         ("sent", None),
         ("sent", None),
     ]
+    assert await _waiting(db_pool) == ["2", "3", "otro"]
     assert reports == ["overflow"]
 
 
@@ -221,5 +246,9 @@ async def test_a_held_document_is_kept_and_released_with_its_invoice(
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT invoice_id, payload_json FROM outbox ORDER BY id DESC LIMIT 1")
         assert await cur.fetchone() == (invoice_id, payload)
+        await conn.execute("UPDATE k_held_messages SET released_at = now() - interval '999 days'")
+        await prune(conn, RetentionDays(messages_payload=1, outbox=1, events=1, jobs=1))
+        cur = await conn.execute("SELECT count(*) FROM k_held_messages")
+        assert await cur.fetchone() == (0,)
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM invoices WHERE id = %s", (invoice_id,))
