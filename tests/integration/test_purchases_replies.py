@@ -37,18 +37,13 @@ async def _sent_request(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, FakeMa
 
 
 async def _answered(
-    pool: Pool,
-    chat: CatalogChat,
-    mail: FakeMail,
-    *files: str,
-    snippet: str = "Le escribo mañana",
-    sent: bool = False,
-    sender: str = "ventas@example.com",
+    pool: Pool, chat: CatalogChat, mail: FakeMail, *files: str, sent: bool = False, **fields: Any
 ) -> list[OutboundMessage]:
     """One more message in the thread; what the bot queued about it."""
     thread = next(m.thread_id for m in mail.messages.values() if m.sent)
     labels = ("SENT",) if sent else ()
-    mail.add(thread, *labels, sender=sender, attachment_names=files, snippet=snippet)
+    given = {"sender": "ventas@example.com", "snippet": "Le escribo mañana", "verified": True, **fields}
+    mail.add(thread, *labels, attachment_names=files, **given)
     await mail_tick(chat)
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
@@ -79,7 +74,9 @@ async def test_a_pdf_is_offered_to_the_creator_and_the_admin(db_pool: Pool, tmp_
 
     assert [message.rule_id for message in told] == ["CP-019", "CP-019"]
     assert told[0].text.endswith("cotizacion.PDF")
-    assert _ids(told[0]) == [f"com_price_{request}", f"com_ignore_{request}"]
+    price, ignore = _ids(told[0])
+    assert (price.startswith(f"com_price_{request}_"), ignore) == (True, f"com_ignore_{request}")
+    assert price.endswith("_0")
     assert await state_of(db_pool, request) == "sent"
     assert await _events(db_pool) == [("reply", ["cotizacion.PDF"])]
 
@@ -120,7 +117,7 @@ async def test_text_only_offers_to_wait_or_read_it(db_pool: Pool, tmp_path: Path
         ("precios.zip", ["precios.zip"], "CP-020"),
         ("../../etc/lista.pdf", ["lista.pdf"], "CP-019"),
         ("..\\..\\lista.pdf", ["lista.pdf"], "CP-019"),
-        ("..", [], "CP-020"),
+        ("..", [""], "CP-020"),
         (f"{'a' * 300}.pdf", [f"{'a' * 91}…aaaa.pdf"], "CP-019"),
     ],
 )
@@ -148,16 +145,51 @@ async def test_a_closed_request_gets_no_buttons(db_pool: Pool, tmp_path: Path, s
     assert not any(message.buttons for message in told)
 
 
-async def test_an_ordered_request_takes_no_prices(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q57: after an order a PDF offers "Otra cosa" only, which changes nothing."""
+async def test_after_an_order_a_pdf_may_be_the_invoice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: "Es la factura", "Escribir precios" and "Otra cosa", which changes nothing."""
     chat, mail, request = await _sent_request(db_pool, tmp_path)
     await _set_state(db_pool, request, "accepted")
 
     told = await _answered(db_pool, chat, mail, "a.pdf")
 
-    assert [button.title for button in told[0].buttons] == ["Otra cosa"]
+    titles = [button.title for button in told[0].buttons]
+    assert titles == ["Es la factura", "Escribir precios", "Otra cosa"]
     assert [s.rule_id for s in await chat.press(f"com_ignore_{request}")] == ["CP-031"]
     assert await state_of(db_pool, request) == "accepted"
+
+
+@pytest.mark.parametrize(
+    ("state", "name", "verified", "titles"),
+    [
+        ("sent", "a.pdf", True, ["Escribir precios", "No es cotización"]),
+        ("sent", "a.pdf", False, ["Precio a mano", "No es cotización"]),
+        ("sent", "F001-1.XML", True, ["Es la factura", "Otra cosa"]),
+        ("sent", "F001-1.xml", False, ["Otra cosa"]),
+        ("accepted", "a.pdf", False, ["Precio a mano", "Otra cosa"]),
+    ],
+)
+async def test_a_file_is_read_only_from_a_vouched_for_mail(
+    db_pool: Pool, tmp_path: Path, state: str, name: str, verified: bool, titles: list[str]
+) -> None:
+    """E-D379: a button that reads the file needs ``verified``; the reply is told either way."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    await _set_state(db_pool, request, state)
+
+    told = await _answered(db_pool, chat, mail, name, verified=verified)
+
+    assert told[0].rule_id == "CP-019"
+    assert [button.title for button in told[0].buttons] == titles
+
+
+async def test_each_file_button_keeps_its_place_and_five_are_offered(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D379: the place is the file's in the mail, whatever stands before it; five at most."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+    names = ["logo.png", "..", *(f"{n}.pdf" for n in range(7))]
+
+    told = await _answered(db_pool, chat, mail, *names)
+
+    places = [_ids(message)[0].rsplit("_", 1)[-1] for message in told]
+    assert sorted(places) == sorted(["2", "3", "4", "5", "6"] * 2)
 
 
 async def test_two_people_answer_the_same_reply(db_pool: Pool, tmp_path: Path) -> None:

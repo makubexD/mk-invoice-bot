@@ -44,6 +44,7 @@ _DATE = "price_date"
 @screen("price")
 async def _start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """CP-015, every time; a request that takes no prices shows its card."""
+    arg = arg.partition("_")[0]  # a reply's button also names its file (E-D379)
     request = await visible_request(ctx, arg)
     if request is None or request.state not in OPEN_STATES:
         await SCREENS["card"](ctx, seams, msg, arg)

@@ -29,8 +29,10 @@ _AREAS = frozenset({ids.AREA})
 #: A reply's attachment names kept, and the length of each.
 _NAMES_KEPT = 10
 _NAME_CHARS = 100
-#: PDFs of one reply that get their own message.
-_PDFS_SHOWN = 5
+#: Files of one reply that get their own message.
+_FILES_SHOWN = 5
+#: One message of a reply notice: its text, its values and its buttons.
+type _Said = tuple[str, dict[str, str], tuple[Button, ...]]
 #: Keeps CP-020, with its heading, under 1024 characters.
 _SNIPPET_CHARS = 800
 #: The longest address mail allows; a longer one is not shown.
@@ -141,22 +143,41 @@ def _base_name(name: str) -> str:
     return f"{base[: _NAME_CHARS - 9]}…{base[-8:]}"
 
 
-def _reply_buttons(
-    task: TaskContext, request: records.Request, event_id: int, pdf: bool
-) -> tuple[Button, ...]:
-    """What a person can do about a reply; an ordered request takes no more prices (E-D372)."""
+def _text_buttons(task: TaskContext, request: records.Request, event_id: int) -> tuple[Button, ...]:
+    """What a person can do about a reply with no file; an ordered request takes no price by hand."""
     if request.state in CLOSED_STATES:
         return ()
     texts = task.texts
     price = (button("price", texts["CP-117"], request.id),) if request.state in OPEN_STATES else ()
-    if pdf:
-        ignore = texts["CP-121" if price else "CP-161"]
-        return (*price, button("ignore", ignore, request.id))
     return (
         button("wait", texts["CP-122"], request.id),
         *price,
         button("inbox", texts["CP-114"], f"{request.id}_{event_id}"),
     )
+
+
+def _file_buttons(
+    task: TaskContext, request: records.Request, name: str, held: str | None
+) -> tuple[Button, ...]:
+    """What a person can do about one file (R-Q57, E-D379).
+
+    ``held`` names the file for the buttons that read it; None when the mail is not vouched for, so
+    none is offered.
+    """
+    if request.state in CLOSED_STATES:
+        return ()
+    texts = task.texts
+    invoice = () if held is None else (button("mailinv", texts["CP-160"], held),)
+    other = button("ignore", texts["CP-161"], request.id)
+    if name.lower().endswith(".xml"):
+        return (*invoice, other)
+    if held is None:
+        price = button("price", texts["CP-117"], request.id)
+    else:
+        price = button("price", texts["CP-120"], held)
+    if request.state in OPEN_STATES:
+        return (price, button("ignore", texts["CP-121"], request.id))
+    return (*invoice, price, other)
 
 
 @dataclass(frozen=True)
@@ -226,11 +247,12 @@ class PurchasesMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A message in the thread, told to the creator and the admins (R-Q57, E-D372, E-D374).
+        """A message in the thread, told to the creator and the admins (R-Q57, E-D374, E-D379).
 
         What our own people write, from Gmail or from their address, is only recorded (R-Q11).
         Another address is named and nothing of it is kept. The supplier's reply is kept; its
-        attachments are not downloaded: a file's type is its name's.
+        attachments are not downloaded: a file's type is its name's. A name keeps its place in
+        the mail, which is how a button points at its file (E-D379).
         """
         if (about := await _about(task, conn, record)) is None:
             return
@@ -242,30 +264,27 @@ class PurchasesMail:
         if not _is_suppliers(mail.sender, about.supplier):
             shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
             writer = mail.sender if shown else task.texts["CP-525"]
-            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer})])
+            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer}, ())])
             return
-        names = [base for name in mail.attachment_names if (base := _base_name(name))]
+        names = [_base_name(name) for name in mail.attachment_names[:_NAMES_KEPT]]
         snippet = mail.snippet[:_SNIPPET_CHARS]
-        event_id = await mail_records.add_event(
-            conn, request.id, "reply", mail.id, snippet, names[:_NAMES_KEPT]
-        )
-        pdfs = [name for name in names if name.lower().endswith(".pdf")][:_PDFS_SHOWN]
-        buttons = _reply_buttons(task, request, event_id, bool(pdfs))
-        said = [("CP-019", {"file": name}) for name in pdfs] or [("CP-020", {"snippet": snippet})]
-        await self._tell_reply(task, conn, about, said, buttons)
+        event_id = await mail_records.add_event(conn, request.id, "reply", mail.id, snippet, names)
+        files = [(i, name) for i, name in enumerate(names) if name.lower().endswith((".pdf", ".xml"))]
+        said: list[_Said] = []
+        for place, name in files[:_FILES_SHOWN]:
+            held = f"{request.id}_{event_id}_{place}" if mail.verified else None
+            said.append(("CP-019", {"file": name}, _file_buttons(task, request, name, held)))
+        if not said:
+            said = [("CP-020", {"snippet": snippet}, _text_buttons(task, request, event_id))]
+        await self._tell_reply(task, conn, about, said)
 
     async def _tell_reply(
-        self,
-        task: TaskContext,
-        conn: AsyncConnection[Any],
-        about: _About,
-        said: list[tuple[str, dict[str, str]]],
-        buttons: tuple[Button, ...] = (),
+        self, task: TaskContext, conn: AsyncConnection[Any], about: _About, said: list[_Said]
     ) -> None:
-        """The ``reply`` notice: each text of ``said`` to the creator and the admins."""
+        """The ``reply`` notice: each text of ``said``, with its buttons, to the creator and admins."""
 
         async def tell(profile_id: str) -> None:
-            for text_id, values in said:
+            for text_id, values, buttons in said:
                 await task.notify(
                     conn,
                     profile_id,
