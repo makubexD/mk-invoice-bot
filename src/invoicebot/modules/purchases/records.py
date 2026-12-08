@@ -202,8 +202,11 @@ _SHOWN_VERSION_SQL = """
     WHERE request_id = %s AND version > 0 AND (%s::integer IS NULL OR version = %s)
     ORDER BY version DESC LIMIT 1
 """
-_PAID_SQL = """
-    SELECT coalesce(sum(amount), 0) FROM purchases_payments WHERE request_id = %s AND direction = 'out'
+_MOVED_SQL = """
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.direction = 'out'), 0),
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'in'), 0), r.money_back
+    FROM purchases_requests r LEFT JOIN purchases_payments p ON p.request_id = r.id
+    WHERE r.id = %s GROUP BY r.id
 """
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
@@ -312,10 +315,12 @@ async def shown_version(conn: AsyncConnection[Any], request: Request) -> Version
         return await cursor.fetchone()
 
 
-async def paid(conn: AsyncConnection[Any], request_id: int) -> Decimal:
-    """What has been paid to the supplier for this request, in its currency."""
-    row = await (await conn.execute(_PAID_SQL, (request_id,))).fetchone()
-    return Decimal(0) if row is None else row[0]
+async def moved(conn: AsyncConnection[Any], request_id: int) -> tuple[Decimal, Decimal, Decimal]:
+    """What was paid, refunded and credited on the request, in its currency."""
+    async with conn.cursor() as cur:
+        await cur.execute(_MOVED_SQL, (request_id,))
+        row = await cur.fetchone()
+    return (Decimal(0), Decimal(0), Decimal(0)) if row is None else (row[0], row[1], row[2])
 
 
 async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Line]:

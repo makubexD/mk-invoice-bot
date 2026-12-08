@@ -59,3 +59,15 @@ def totals(lines: Iterable[Priced], includes_igv: bool, igv_pct: Decimal) -> Tot
     if includes_igv:
         return Totals(net=_cents(typed * _HUNDRED / with_igv), gross=typed)
     return Totals(net=typed, gross=_cents(typed * with_igv / _HUNDRED))
+
+
+def owed(gross: Decimal, paid: Decimal, refunded: Decimal, noted: Decimal) -> Decimal:
+    """What is still to pay on a request, in its currency; below zero the supplier owes it back (R-Q64).
+
+    ``noted`` is the credit notes' total. A note counts only toward a return, and moves the balance up to
+    zero at most, so one for an already lowered quotation is never counted twice (E-D295).
+    """
+    balance = gross - paid + refunded
+    if balance >= 0:
+        return balance
+    return min(balance + noted, Decimal(0))
