@@ -88,3 +88,19 @@ async def test_an_empty_month_and_a_container_with_no_rate(db_pool: Pool, tmp_pa
     [nothing] = empty.texts_with("RS-020")
     assert "Embarques cargados: 0\n" in nothing
     assert "(al " not in nothing
+
+
+async def test_a_gasto_of_a_cancelled_sale_counts_as_loose(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W17: a cancelled quotation is no container, so its gastos are not lost from the month."""
+    async with db_pool.connection() as conn:
+        quote = await results_db.sale(conn, "RK-2026-011", "100")
+        await results_db.gasto(conn, 11, "600", (quote, "RK-2026-011"))
+        await conn.execute(
+            "UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now() WHERE id = %s", (quote,)
+        )
+    chat = chat_for(db_pool, tmp_path, "telegram")
+
+    shown = await chat.press("res_month_202612")
+
+    [text] = shown.texts_with("RS-020")
+    assert "− Gastos sin embarque: S/ 600.00" in text

@@ -13,6 +13,8 @@ from psycopg.rows import class_row
 
 from invoicebot.modules.sales import payments, records
 
+_CANCELLED_SQL = "SELECT id FROM sales_quotes WHERE state = 'cancelled'"
+
 #: The money version is the one ``records.money_total`` reads.
 _SOLD_SQL = """
     SELECT q.id AS quote_id, q.number, p.short_name AS customer, q.currency, v.total, v.rate,
@@ -61,3 +63,9 @@ async def to_collect(conn: AsyncConnection[Any]) -> dict[str, Decimal]:
         if owed > 0:
             total[quote.currency] += owed
     return dict(total)
+
+
+async def cancelled(conn: AsyncConnection[Any]) -> list[int]:
+    """The ids of the cancelled quotations: no longer containers, so their gastos count as loose."""
+    cur = await conn.execute(_CANCELLED_SQL)
+    return [row[0] for row in await cur.fetchall()]

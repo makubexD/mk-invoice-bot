@@ -100,6 +100,9 @@ async def test_a_press_adds_and_another_removes(owner: Owner) -> None:
     assert await owner.rows() == {KEY: [1, 2]}
     assert "✓ Clase 2" in titles(added)
 
+    # With "Más", the original and "Volver", WhatsApp takes no more than 10 rows.
+    assert len(added.buttons) <= 10
+
     await owner.press(added, "✓ Clase 1")
     assert await owner.rows() == {KEY: [2]}
 

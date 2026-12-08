@@ -131,9 +131,12 @@ async def unlinked(conn: Conn, *, offset: int, limit: int, skip: Collection[int]
 
 
 async def spent_without_container(
-    conn: Conn, year: int, month: int, skip: Collection[int] = ()
+    conn: Conn, year: int, month: int, skip: Collection[int] = (), dropped: Collection[int] = ()
 ) -> list[Spent]:
-    """What was paid that month for gastos with no container, per category and currency (R-W17)."""
+    """What was paid that month for gastos with no container, per category and currency (R-W17).
+
+    A gasto of a container in ``dropped`` has no container any more.
+    """
     cur = await conn.execute(
         "SELECT c.name, y.currency, "
         "SUM(CASE WHEN y.direction = 'in' THEN -y.amount ELSE y.amount END) AS total "
@@ -141,10 +144,11 @@ async def spent_without_container(
         "JOIN expenses_expenses e ON e.id = y.expense_id "
         "JOIN catalog_categories c ON c.id = e.category_id "
         "LEFT JOIN expenses_containers b ON b.expense_id = e.id "
-        "WHERE e.cancelled_at IS NULL AND b.expense_id IS NULL AND NOT (e.id = ANY(%s)) "
+        "WHERE e.cancelled_at IS NULL AND (b.expense_id IS NULL OR b.container_id = ANY(%s)) "
+        "AND NOT (e.id = ANY(%s)) "
         "AND EXTRACT(YEAR FROM y.paid_on) = %s AND EXTRACT(MONTH FROM y.paid_on) = %s "
         "GROUP BY c.name, y.currency ORDER BY total DESC, c.name",
-        (list(skip), year, month),
+        (list(dropped), list(skip), year, month),
     )
     return [Spent(*row) for row in await cur.fetchall()]
 

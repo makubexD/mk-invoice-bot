@@ -62,7 +62,10 @@ async def _read(ctx: ModuleContext, first: date) -> _Read:
     found = await gather.containers(ctx.conn, [sold[one] for one in loaded if one in sold])
     outcomes = [(one.sold.number, amounts.container_result(one)) for one in found]
     goods = await purchases_api.figures.supplier_expenses(ctx.conn)
-    spent = await expenses_api.containers.spent_without_container(ctx.conn, first.year, first.month, goods)
+    dropped = await sales_api.figures.cancelled(ctx.conn)
+    spent = await expenses_api.containers.spent_without_container(
+        ctx.conn, first.year, first.month, goods, dropped
+    )
     provisional = [number for number, one in outcomes if isinstance(one, amounts.Result) and one.missing]
     return _Read(amounts.month_sum(outcomes, spent), provisional)
 

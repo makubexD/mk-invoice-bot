@@ -14,7 +14,8 @@ from invoicebot.modules.purchases import money, records
 _CENTS = Decimal("0.01")
 #: A sale's requests that are still alive, with the order each confirmed.
 _BOUGHT_SQL = """
-    SELECT p.short_name, r.currency, r.invoice_doc, r.invoice_total, v.total_net, v.total_gross,
+    SELECT p.short_name, r.currency, r.invoice_doc, r.invoice_total,
+           r.invoice_lines->>'currency', v.total_net, v.total_gross,
            coalesce((SELECT sum(n.amount) FROM purchases_credit_notes n WHERE n.request_id = r.id), 0)
     FROM purchases_requests r
     JOIN catalog_parties p ON p.id = r.supplier_id
@@ -26,7 +27,7 @@ _BOUGHT_SQL = """
 
 @dataclass(frozen=True)
 class Bought:
-    """What one supplier was bought for a sale, in the request's currency.
+    """What one supplier was bought for a sale, in the invoice's currency, else the request's.
 
     ``net`` is without IGV and ``gross`` with it; both are None while no order is confirmed.
     ``invoice`` is the supplier invoice's number, None while it has not arrived.
@@ -53,8 +54,11 @@ async def bought(conn: AsyncConnection[Any], number: str) -> list[Bought]:
     """The goods of the sale ``number``, one per supplier request, oldest first."""
     cur = await conn.execute(_BOUGHT_SQL, (number,))
     found = []
-    for supplier, currency, doc, invoiced, order_net, order_gross, noted in await cur.fetchall():
+    for supplier, currency, doc, invoiced, billed, order_net, order_gross, noted in await cur.fetchall():
         net, gross = _of(invoiced, order_net, order_gross, noted)
+        # A credit note is in its invoice's currency; the order only gives the net to gross proportion.
+        if invoiced is not None and billed:
+            currency = billed
         found.append(Bought(supplier, currency, doc, net, gross))
     return found
 

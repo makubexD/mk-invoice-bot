@@ -84,3 +84,16 @@ async def test_a_cancelled_request_is_not_goods(conn: Conn) -> None:
     assert await purchases.figures.bought(conn, "COT-2026-013") == []
     assert await purchases.figures.supplier_expenses(conn) == [7]
     assert await purchases.figures.to_pay(conn) == {"PEN": Decimal("118.00")}
+
+
+async def test_goods_invoiced_in_another_currency_keep_it(conn: Conn) -> None:
+    """R-W11, E-D466: a dollar invoice on a soles order is dollars, never read as soles."""
+    request = await purchase(conn, "COT-2026-013", "44000", "51920", Order(invoiced="15270"))
+    await conn.execute(
+        'UPDATE purchases_requests SET invoice_lines = \'{"currency": "USD", "lines": []}\' WHERE id = %s',
+        (request,),
+    )
+
+    [found] = await purchases.figures.bought(conn, "COT-2026-013")
+
+    assert (found.currency, found.gross) == ("USD", Decimal("15270"))

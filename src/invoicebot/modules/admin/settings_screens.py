@@ -45,6 +45,8 @@ HOME = f"{PREFIX}home"
 _GROUP = f"{PREFIX}group_"
 _PAGE = f"{PREFIX}page_"
 _PAIRS_PAGE_ROWS = 8
+#: One less than the pairs: with "Más", the original and "Volver" a WhatsApp list holds 10 rows.
+PICKS_PAGE_ROWS = 7
 #: Eight pairs of this length still fit a message with buttons.
 _PAIR_SIDE_CHARS = 45
 #: Eight anexos with addresses of this length still fit a message with buttons.
@@ -115,17 +117,17 @@ async def _picks_page(
     """The marked names as the card's value, and one button per option that adds or removes it."""
     options = list(await kind.options(ctx.conn))
     marked = set(await kind.defaults(ctx.conn) if value is None else value)
-    if page * _PAIRS_PAGE_ROWS >= len(options):
+    if page * PICKS_PAGE_ROWS >= len(options):
         page = 0
-    start = page * _PAIRS_PAGE_ROWS
+    start = page * PICKS_PAGE_ROWS
     buttons = [
         Button(
             id=f"{PREFIX}{'pout' if found in marked else 'pin'}{found}_{setting.key}",
             title=f"✓ {name}" if found in marked else name,
         )
-        for found, name in options[start : start + _PAIRS_PAGE_ROWS]
+        for found, name in options[start : start + PICKS_PAGE_ROWS]
     ]
-    if len(options) > _PAIRS_PAGE_ROWS:
+    if len(options) > PICKS_PAGE_ROWS:
         buttons.append(Button(id=f"{_PAGE}{page + 1}_{setting.key}", title=ctx.texts[texts.MORE]))
     names = [name for found, name in options if found in marked]
     return "\n".join(names) or ctx.texts["AD-509"], buttons

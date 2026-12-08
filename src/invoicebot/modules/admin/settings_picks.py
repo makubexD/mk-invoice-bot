@@ -12,7 +12,6 @@ from invoicebot.modules.admin import settings_step as step
 
 _ADD = "pin"
 _REMOVE = "pout"
-_PAGE_ROWS = 8
 
 
 async def press(ctx: ModuleContext, verb: str, key: str) -> bool:
@@ -33,7 +32,7 @@ async def press(ctx: ModuleContext, verb: str, key: str) -> bool:
     options = [found for found, _name in await kind.options(ctx.conn)]
     chosen = int(picked)
     after = before | {chosen} if adding else before - {chosen}
-    page = options.index(chosen) // _PAGE_ROWS if chosen in options else 0
+    page = options.index(chosen) // screens.PICKS_PAGE_ROWS if chosen in options else 0
     saved = None
     if after != before and chosen in options:
         rows = sorted(after.intersection(options))

@@ -14,6 +14,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+# shortcut: an export file has no currency and a document filed twice would count twice; the amounts
+# are taken as the quotation's until Embarques, which writes them, has an API (E-D463).
 _SHIPPED_SQL = """
     SELECT o.quote_id, o.load_date,
            sum(CASE f.kind WHEN 'invoice' THEN f.total WHEN 'credit_note' THEN -f.total END),
