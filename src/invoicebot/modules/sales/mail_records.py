@@ -50,6 +50,24 @@ _SENT_VERSION_SQL = """
 _SENT_QUOTE_SQL = """
     UPDATE sales_quotes SET state = 'sent' WHERE id = %s AND current_version = %s AND state = 'draft'
 """
+# Only while the bounced version is the one waiting for an answer (R-Q46).
+_UNSEND_SQL = """
+    UPDATE sales_quotes SET state = 'draft' WHERE id = %s AND current_version = %s AND state = 'sent'
+    RETURNING id
+"""
+_BOUNCED_SQL = """
+    UPDATE sales_versions
+    SET bounced_at = now(), sent_at = NULL, sent_by = NULL, draft_id = NULL, valid_until = NULL
+    WHERE quote_id = %s AND version = %s
+"""
+# R-Q11: sent by someone in Gmail, so nobody of ours sent it.
+_GMAIL_SENT_SQL = """
+    UPDATE sales_versions
+    SET sent_at = %s, sent_by = NULL, valid_until = %s, send_started_at = NULL, draft_id = NULL
+    WHERE quote_id = %s AND version = %s AND pdf_name = ANY(%s)
+    RETURNING id
+"""
+_EVENT_SQL = "INSERT INTO sales_events (quote_id, kind, message_id, snippet) VALUES (%s, %s, %s, %s)"
 
 
 @dataclass(frozen=True, slots=True)
@@ -106,3 +124,33 @@ async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent
         raise LookupError(f"quotation {quote_id} has no version {version}")
     await conn.execute(_SENT_QUOTE_SQL, (quote_id, version))
     return sent
+
+
+async def set_bounced(conn: AsyncConnection[Any], quote_id: int, version: int) -> bool:
+    """Put an "Enviada" version back to "Borrador"; False when it no longer waits for an answer."""
+    if await (await conn.execute(_UNSEND_SQL, (quote_id, version))).fetchone() is None:
+        return False
+    await conn.execute(_BOUNCED_SQL, (quote_id, version))
+    return True
+
+
+async def set_sent_from_gmail(
+    conn: AsyncConnection[Any], quote: records.Quote, at: datetime, today: date, files: tuple[str, ...]
+) -> bool:
+    """A draft whose PDF is among ``files`` is "Enviada" at ``at``; ``today`` is that day here (R-Q34)."""
+    if quote.state != "draft":
+        return False
+    version = await records.current_version(conn, quote)
+    valid_until = today + timedelta(days=version.validity_days)
+    params = (at, valid_until, quote.id, version.version, list(files))
+    if await (await conn.execute(_GMAIL_SENT_SQL, params)).fetchone() is None:
+        return False
+    await conn.execute(_SENT_QUOTE_SQL, (quote.id, version.version))
+    return True
+
+
+async def add_event(
+    conn: AsyncConnection[Any], quote_id: int, kind: str, message_id: str, snippet: str | None = None
+) -> None:
+    """Record one thing the mailbox said about the quotation."""
+    await conn.execute(_EVENT_SQL, (quote_id, kind, message_id, snippet))

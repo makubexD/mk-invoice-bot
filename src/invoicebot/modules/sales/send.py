@@ -16,6 +16,7 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.mail_send import is_sending
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
@@ -25,19 +26,22 @@ from invoicebot.modules.sales import (
     drive,
     ids,
     mail_draft,
+    mail_events,
     mail_records,
     proforma,
     records,
     screens_send,
 )
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, files_of, screen
+from invoicebot.modules.sales.screens import SCREENS, Seams, button, files_of, screen, step
 
 logger = logging.getLogger(__name__)
 
 #: The send job's deadline, well inside :data:`mail_records.STALE`.
 _JOB_SECONDS = 300
 _PDF_MIME = "application/pdf"
+#: The focus step: the customer's right address, after a bounce.
+_ADDRESS = "send_address"
 
 
 @dataclass(frozen=True)
@@ -72,6 +76,35 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     claim = _Claim(quote, customer, By(ctx.person, ctx.now), stamped)
     ctx.after_commit(partial(_leave, seams=seams, msg=msg, claim=claim))
+
+
+@screen("readdr")
+async def _ask_address(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Corregir correo" (R-Q46)."""
+    if not arg.isdecimal() or (quote := await drafts.draft(ctx, int(arg))) is None:
+        return
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+    if customer is None:
+        return
+    await ctx.set_focus(_ADDRESS, {"quote": quote.id})
+    await ctx.reply("VE-087", customer=customer.short_name)
+
+
+@step(_ADDRESS)
+async def _typed_address(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """Keep the address with the customer's others and show the send card again."""
+    quote_id = None if ctx.focus is None else ctx.focus.state.get("quote")
+    if not isinstance(quote_id, int) or (quote := await drafts.draft(ctx, quote_id)) is None:
+        return
+    if not is_mail_address(text):
+        customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+        await ctx.reply("VE-087", customer="" if customer is None else customer.short_name)
+        return
+    await catalog_api.add_customer_email(
+        ctx.conn, ctx.areas, quote.customer_id, text, actor=ctx.person, now=ctx.now
+    )
+    await ctx.close_focus()
+    await SCREENS["card"](ctx, seams, msg, str(quote.id))
 
 
 async def _leave(task: TaskContext, *, seams: Seams, msg: InboundMessage, claim: _Claim) -> None:
@@ -109,7 +142,22 @@ async def _prepare(task: TaskContext, seams: Seams, msg: InboundMessage, claim: 
         return
     pdf = await drive.save_pdf(files, quote.id)
     async with seams.mail_turns.of(quote.id):
-        await _hand_over(task, seams, claim, MediaFile(pdf.data, _PDF_MIME, pdf.name))
+        gone = await _hand_over(task, seams, claim, MediaFile(pdf.data, _PDF_MIME, pdf.name))
+    if gone is not None:
+        await _already_left(task, seams, msg, claim, gone)
+
+
+async def _already_left(
+    task: TaskContext, seams: Seams, msg: InboundMessage, claim: _Claim, mail: ReadMail
+) -> None:
+    """The draft left from Gmail: send nothing, note it and show the card if that was this version."""
+    async with task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        if await mail_events.sent_from_gmail(task, conn, claim.quote.id, mail):
+            await SCREENS["open"](ctx, seams, msg, str(claim.quote.id))
+            return
+        await mail_records.release(conn, claim.quote.id, claim.quote.current_version)
+        await ctx.reply("VE-041")
 
 
 async def _show_edit(task: TaskContext, msg: InboundMessage, claim: _Claim, edit: proforma.HandEdit) -> None:
@@ -128,8 +176,11 @@ async def _show_edit(task: TaskContext, msg: InboundMessage, claim: _Claim, edit
         await ctx.reply("VE-040", buttons=buttons, lines=drafts.listing(edit.lines), total=total)
 
 
-async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaFile) -> None:
-    """Write the mail over the version's draft and give it to the kernel while the claim holds."""
+async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaFile) -> ReadMail | None:
+    """Write the mail over the version's draft and give it to the kernel while the claim holds.
+
+    Returns the mail that already left, when the draft was sent from Gmail.
+    """
     sender = seams.mail_sender.held
     if sender is None:
         raise RuntimeError("sales is on without the company mail")
@@ -141,20 +192,21 @@ async def _hand_over(task: TaskContext, seams: Seams, claim: _Claim, pdf: MediaF
     draft = await mail_draft.compose(task, quote.id, letter)
     saved = await mail_draft.save(task, seams.mail, quote.id, draft)
     if isinstance(saved, ReadMail):
-        raise LookupError("the draft already left from Gmail")
+        return saved
     subject = await _thread_subject(seams, saved.thread_id)
     async with task.transaction() as conn:
         await records.get_quote(conn, quote.id, lock=True)
         if not await mail_records.stamp_is_current(conn, quote.id, claim.stamped):
-            return
+            return None
         version = await records.current_version(conn, quote)
         await mail_records.set_ready(conn, quote, drive.valid_until(version, today), subject)
     mail = replace(draft, files=(pdf,), thread_id=saved.thread_id, replaces=saved.id)
     await sender.send(task, ids.NAME, claim.record, mail, claim.by.actor, quote.created_by)
+    return None
 
 
 async def _thread_subject(seams: Seams, thread_id: str) -> str | None:
-    """The subject of the mail the thread already holds, or None when it holds only the draft."""
+    """The subject of the customer's thread, or None when the thread is one the company started."""
     held = await seams.mail.thread_messages(thread_id)
     first = await seams.mail.read(held[0]) if held else None
-    return None if first is None else first.subject
+    return None if first is None or first.sent else first.subject

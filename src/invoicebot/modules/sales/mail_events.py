@@ -1,28 +1,33 @@
-"""What becomes of a quotation's mail (R-Q33): it leaves, or it does not."""
+"""What becomes of a quotation's mail (R-Q11, R-Q33, R-Q46): it leaves, fails, bounces or is sent by hand."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import notices
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, mail_records, payments, records
 from invoicebot.modules.sales.audit import By, audit_change
+from invoicebot.modules.sales.screens import button
 
 _AREAS = frozenset({"admin"})
 #: A customer's own subject is shown cut to this.
 _SUBJECT_MAX = 150
+#: Who the audit names for what was done in Gmail itself.
+_GMAIL = "gmail"
 
 
 @dataclass(frozen=True)
 class SalesMail:
-    """Moves a quotation along as its mail leaves or fails."""
+    """Moves a quotation along as its mail leaves, fails, bounces or is sent from Gmail."""
 
     roles: Roles
     account: str
@@ -79,9 +84,58 @@ class SalesMail:
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
         """A message of the quotation's thread."""
+        if mail.sent:
+            await sent_from_gmail(task, conn, int(record.partition(":")[0]), mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """A mail that could not be delivered."""
+        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46)."""
+        quote_id, version = _version_of(send.record)
+        quote = await records.get_quote(conn, quote_id, lock=True)
+        if quote is None:
+            return
+        # A report has no message of ours to name: the send it is about stands for it.
+        await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
+        if not await mail_records.set_bounced(conn, quote_id, version):
+            return
+        await audit_change(conn, By(_GMAIL, task.now()), "bounce", quote.number, {"version": version})
+        customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
+        buttons = (
+            button("readdr", task.texts["VE-173"], quote_id),
+            button("open", task.texts["VE-174"], quote_id),
+            button("exit", task.texts["VE-175"]),
+        )
+        to = "" if customer is None else ", ".join(customer.emails)
+        for person in dict.fromkeys((send.sent_by, quote.created_by)):
+            await task.notify(
+                conn,
+                person,
+                "VE-086",
+                record=quote.number,
+                buttons=buttons,
+                to=to,
+                reason=task.texts["VE-513"],
+            )
+
+
+async def sent_from_gmail(
+    task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+) -> bool:
+    """Note a company mail the bot did not send; True when it was the draft's own PDF (R-Q11)."""
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        return False
+    known = await sent_by_bot(conn, (mail.id,)) | await records.mail_events(conn, quote_id)
+    if mail.id in known:
+        return False
+    await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id, task.texts["VE-524"])
+    today = mail.received.astimezone(ZoneInfo(task.timezone)).date()
+    names = mail.attachment_names
+    if not await mail_records.set_sent_from_gmail(conn, quote, mail.received, today, names):
+        return False
+    by = By(_GMAIL, task.now())
+    await audit_change(conn, by, "send", quote.number, {"from": _GMAIL})
+    await payments.apply_favor(conn, by, quote_id)
+    return True
 
 
 def _version_of(record: str) -> tuple[int, int]:

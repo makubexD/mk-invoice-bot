@@ -1,0 +1,198 @@
+"""A quotation sent from Gmail itself, and a bounce (R-Q11, R-Q46), through the kernel's watch."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    OWNER,
+    clean_catalog_chat,
+)
+from integration.test_sales_send import Desk, clean  # noqa: F401  clean is autouse once imported
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import wiring
+from invoicebot.kernel.mail_watch import MailWatch
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+_REPORT = "<report@mail.example.com>"
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def watched(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> AsyncIterator[tuple[Desk, MailWatch]]:
+    """A priced draft and the watch the wiring built for it, past its first look."""
+    built: list[MailWatch] = []
+
+    class Kept(MailWatch):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(wiring, "MailWatch", Kept)
+    desk = Desk(db_pool)
+    await desk.open(tmp_path, ["compras@example.com"])
+    (watch,) = built
+    await watch.tick()
+    yield desk, watch
+
+
+async def _told(desk: Desk, watch: MailWatch) -> list[OutboundMessage]:
+    ((last,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
+    await watch.tick()
+    rows = await desk.sql("SELECT payload_json FROM outbox WHERE id > %s ORDER BY id", last)
+    return [OutboundMessage.model_validate(row[0]) for row in rows]
+
+
+async def _gmail_send(desk: Desk, *files: str) -> None:
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    desk.mail.add(thread, "SENT", attachment_names=files)
+
+
+async def _pdf_name(desk: Desk) -> str:
+    ((name,),) = await desk.sql("SELECT pdf_name FROM sales_versions ORDER BY version DESC LIMIT 1")
+    return str(name)
+
+
+async def _bounce(desk: Desk) -> None:
+    """The report of the mail last sent."""
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    ((send_id,),) = await desk.sql(
+        "SELECT rfc_message_id FROM k_mail_sends WHERE state = 'sent' ORDER BY created_at DESC LIMIT 1"
+    )
+    desk.mail.message_ids[_REPORT] = send_id
+    desk.mail.add(thread, "INBOX", report=True, bounced_id=_REPORT)
+
+
+async def _events(desk: Desk) -> list[tuple[Any, ...]]:
+    return await desk.sql("SELECT kind, answered_by FROM sales_events ORDER BY id")
+
+
+async def test_gmail_send_with_the_pdf_marks_the_version_sent(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q11, R-Q34: "Enviada" at that time, with no sender and its validity from that day."""
+    desk, watch = watched
+    await _gmail_send(desk, await _pdf_name(desk))
+
+    await watch.tick()
+    await watch.tick()
+
+    assert await desk.state() == ("sent", True, None, True)
+    assert await _events(desk) == [("gmail_sent", None)]
+    assert desk.mail.sent == []
+
+
+async def test_gmail_send_without_the_pdf_is_only_noted(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q11: another mail of the thread leaves the draft a draft."""
+    desk, watch = watched
+    await _gmail_send(desk, "otra.pdf")
+
+    await watch.tick()
+
+    assert (await desk.state())[0] == "draft"
+    assert await _events(desk) == [("gmail_sent", None)]
+
+
+async def test_a_later_forward_with_the_same_pdf_changes_nothing(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q11: only a draft is marked sent."""
+    desk, watch = watched
+    name = await _pdf_name(desk)
+    await _gmail_send(desk, name)
+    await watch.tick()
+    first = await desk.sql("SELECT sent_at, valid_until FROM sales_versions")
+
+    await _gmail_send(desk, name)
+    await watch.tick()
+
+    assert await desk.sql("SELECT sent_at, valid_until FROM sales_versions") == first
+
+
+async def test_send_of_a_draft_that_left_from_gmail_sends_nothing(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q11, E-D358: "Enviar" finds it gone, notes it and shows the card."""
+    desk, _watch = watched
+    ((draft_id, thread),) = await desk.sql(
+        "SELECT v.draft_id, q.thread_id FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id"
+    )
+    del desk.mail.messages[desk.mail.drafts.pop(draft_id)[2]]
+    desk.mail.add(thread, "SENT", attachment_names=(await _pdf_name(desk),))
+
+    replies = await desk.press()
+
+    assert [reply.rule_id for reply in replies] == ["VE-051"]
+    assert desk.mail.sent == []
+    assert (await desk.state())[0] == "sent"
+
+
+async def test_a_bounce_goes_back_to_draft_and_is_told_once(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46: "Borrador", unlocked, VE-086 with its three buttons."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk)
+
+    (told,) = [m for m in await _told(desk, watch) if m.rule_id == "VE-086"]
+
+    assert "compras@example.com" in told.text
+    assert [b.title for b in told.buttons] == ["Corregir correo", "Ver tarjeta", "Más tarde"]
+    assert await desk.state() == ("draft", True, None, False)
+    ((bounced, draft_id),) = await desk.sql("SELECT bounced_at IS NOT NULL, draft_id FROM sales_versions")
+    assert (bounced, draft_id) == (True, None)
+    assert await _events(desk) == [("bounce", None)]
+    assert await _told(desk, watch) == []
+
+
+async def test_bounce_then_correct_then_send_leaves_one_more_mail(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q46: the address is added, and the next send reaches it."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk)
+    await watch.tick()
+
+    assert [r.rule_id for r in await desk.press("readdr")] == ["VE-087"]
+    assert [r.rule_id for r in await desk.chat.send("no es correo")] == ["VE-087"]
+    card = await desk.chat.send("nuevo@example.com")
+    assert card[-1].rule_id == "VE-032"
+    replies = await desk.press()
+
+    assert [r.rule_id for r in replies] == ["VE-038"]
+    assert len(desk.mail.sent) == 2
+    assert "nuevo@example.com" in desk.mail.sent[1].to
+    assert (await desk.state())[:3] == ("sent", True, OWNER)
+
+
+@pytest.mark.parametrize(
+    "change",
+    [
+        "UPDATE sales_quotes SET state = 'cancelled'",
+        "UPDATE sales_quotes SET current_version = 2, state = 'draft'",
+        "UPDATE sales_quotes SET state = 'accepted'",
+    ],
+)
+async def test_a_bounce_of_a_quotation_that_moved_on_changes_nothing(
+    watched: tuple[Desk, MailWatch], change: str
+) -> None:
+    """R-Q46: an older version, a cancelled or an accepted quotation keeps its state."""
+    desk, watch = watched
+    await desk.press()
+    await desk.sql(
+        "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days)"
+        " SELECT id, 2, 'es', 'Contado', 15 FROM sales_quotes"
+    )
+    await desk.sql(change)
+    before = await desk.sql("SELECT state, current_version FROM sales_quotes")
+    await _bounce(desk)
+
+    told = await _told(desk, watch)
+
+    assert [m for m in told if m.rule_id == "VE-086"] == []
+    assert await desk.sql("SELECT state, current_version FROM sales_quotes") == before
