@@ -167,6 +167,14 @@ class CompanyMail(Protocol):
         """Return the ids of the thread's messages, drafts left out, oldest first; none when it is gone."""
         ...
 
+    async def thread_headers(self, thread_id: str) -> tuple[ReadMail, ...]:
+        """Return what :meth:`thread_messages` names, as their headers alone say it.
+
+        No message is downloaded: each has its id, labels, time, sender, recipients, whether it is a
+        delivery report and whether it is verified, and no subject, text or files.
+        """
+        ...
+
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message, or None when it is gone."""
         ...

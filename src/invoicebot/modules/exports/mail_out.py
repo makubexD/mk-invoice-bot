@@ -19,7 +19,7 @@ from invoicebot.modules.exports import documents, letters, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 
-#: The newest messages of a thread that are read for its addresses.
+#: The newest messages of a thread that count for its addresses.
 _THREAD_READ = 30
 #: Mail Gmail set aside, or a person threw away, says nothing about who is in the thread.
 _SET_ASIDE = frozenset({"SPAM", "TRASH"})
@@ -50,9 +50,8 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
     Raises:
         StorageUnavailable: the mailbox cannot be read now.
     """
-    held = (await mailbox.thread_messages(thread_id))[-_THREAD_READ:]
-    read = [mail for message_id in held if (mail := await mailbox.read(message_id)) is not None]
-    mails = [mail for mail in read if not _SET_ASIDE.intersection(mail.labels)]
+    held = (await mailbox.thread_headers(thread_id))[-_THREAD_READ:]
+    mails = [mail for mail in held if not _SET_ASIDE.intersection(mail.labels)]
     outside = [i for i, mail in enumerate(mails) if not (mail.sent or mail.report)]
     outside = [i for i in outside if mails[i].sender != company]
     if not outside:
