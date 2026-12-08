@@ -86,7 +86,8 @@ def _request_id(record: str) -> int:
 
 
 def _kind(record: str) -> str:
-    return record.partition(":")[2]
+    """The kind of a record; what follows a "-" only tells mails of one kind apart."""
+    return record.partition(":")[2].partition("-")[0]
 
 
 @dataclass(frozen=True)

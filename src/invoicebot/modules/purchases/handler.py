@@ -9,6 +9,8 @@ from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import (
+    changes,  # noqa: F401  registers its screens
+    confirm_send,  # noqa: F401  registers its screens
     ids,
     order,  # noqa: F401  registers its screens
     owing,

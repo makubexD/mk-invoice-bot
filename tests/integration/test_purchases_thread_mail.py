@@ -50,7 +50,7 @@ async def test_confirmar_pedido_sends_one_mail_in_the_thread(
     db_pool: Pool, tmp_path: Path, channel: Channel
 ) -> None:
     """R-Q60: accepted, CP-204 in the request's thread once, confirmed with CP-064."""
-    chat, mail, request, offered = await asked_and_priced(db_pool, tmp_path, channel)
+    chat, mail, _request, offered = await asked_and_priced(db_pool, tmp_path, channel)
     assert _titles(offered) == ["Confirmar pedido", "Ver correo", "Solo pagar"]
     shown = await chat.press(_press(offered, "Ver correo"))
     assert "Procedemos con el pedido" in shown[-2].text

@@ -56,6 +56,13 @@ async def compose(ctx: ModuleContext, thread: Thread, text_id: str, **values: st
     return replace(draft, thread_id=thread.thread_id)
 
 
+async def already_sent(ctx: ModuleContext, request_id: int, kind: str) -> bool:
+    """Whether the mail of this kind left, or is leaving."""
+    record = mail_records.record_of(request_id, kind)
+    sent = await thread_of(ctx.conn, ids.NAME, record) is not None
+    return sent or await is_sending(ctx.conn, ids.NAME, record)
+
+
 async def post(ctx: ModuleContext, seams: Seams, thread: Thread, kind: str, draft: MailDraft) -> bool:
     """Leave ``draft`` to be sent after the commit; False, with CP-191, while one is on its way.
 

@@ -33,10 +33,12 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
     if line is None or line.price is None:
         return False
     arg = f"{request.id}_{version.version}_{index}"
-    buttons = (
+    buttons: tuple[Button, ...] = (
         button("accept", ctx.texts["CP-125"], arg),
         button("refuse", ctx.texts["CP-126"], arg),
     )
+    if await thread_mail.of(ctx, request) is not None:
+        buttons = (*buttons, button("original", ctx.texts["CP-127"], arg))
     await ctx.reply(
         "CP-027",
         buttons=buttons,
