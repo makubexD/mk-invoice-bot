@@ -1,13 +1,19 @@
 """R-G36: the first load records the book's rows once, whatever the owner sync did before or after."""
 
+import asyncio
+import shutil
 from collections.abc import AsyncIterator
 from contextlib import asynccontextmanager
 from datetime import UTC, date, datetime
 from decimal import Decimal
+from pathlib import Path
 from typing import Any, cast
 
+import httpx
+import pyrage
 import pytest
 import pytest_asyncio
+import yaml
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
 from psycopg_pool import AsyncConnectionPool
@@ -15,6 +21,9 @@ from psycopg_pool import AsyncConnectionPool
 from integration.catalog_db import clear_catalog
 from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.auth.google_oauth import TOKEN_URL, save_refresh_token
+from invoicebot.auth.providers import google_token_path
+from invoicebot.cli import main
 from invoicebot.config.models import Config
 from invoicebot.expenses_load import LoadRun, report_lines, run_load
 from invoicebot.kernel import setting_store
@@ -294,3 +303,52 @@ async def test_the_command_waits_while_a_bot_row_is_being_appended(
 
     assert (result, len(await _rows(db_pool))) == (1, 1)
     assert "still being appended" in shown[0]
+
+
+def _host(tmp_path: Path, url: str) -> Settings:
+    """A config folder, an age store and the account's token, as the host has them; all synthetic."""
+    config_dir = tmp_path / "config"
+    config_dir.mkdir()
+    example = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+    shutil.copy(example, config_dir / "config.yaml")
+    erp = {"enabled": ["admin"], "modules": {"expenses": {**SECTION, "account": "owner"}}}
+    (config_dir / "erp.yaml").write_text(yaml.safe_dump(erp), encoding="utf-8")
+    identity = pyrage.x25519.Identity.generate()
+    (tmp_path / "identity.txt").write_text(str(identity), encoding="utf-8")
+    secrets = yaml.safe_dump({"google_client_secret": "synthetic-client-secret"}).encode()
+    (tmp_path / "secrets.age").write_bytes(pyrage.encrypt(secrets, [identity.to_public()]))
+    save_refresh_token(google_token_path(tmp_path / "data", "owner"), identity, "synthetic-refresh")
+    return Settings(
+        config_path=config_dir / "config.yaml",
+        database_url=url,
+        data_dir=tmp_path / "data",
+        secrets_path=tmp_path / "secrets.age",
+        age_identity_path=tmp_path / "identity.txt",
+    )
+
+
+async def test_the_cli_reads_the_book_from_google(
+    db_pool: Pool, test_database_url: str, tmp_path: Path
+) -> None:
+    """R-G36: ``invoicebot expenses-book-load`` reads the book's tab with the ERP account's token."""
+    asked: list[str] = []
+
+    def google(request: httpx.Request) -> httpx.Response:
+        if str(request.url) == TOKEN_URL:
+            return httpx.Response(200, json={"access_token": "a", "expires_in": 3600})
+        asked.append(request.method + " " + request.url.path)
+        return httpx.Response(200, json={"values": [["BCP S/", "01/12/2026", "Alquiler", 10]]})
+
+    shown: list[str] = []
+    code = await asyncio.to_thread(
+        main,
+        ["expenses-book-load"],
+        settings=_host(tmp_path, test_database_url),
+        show=shown.append,
+        http_transport=httpx.MockTransport(google),
+    )
+
+    assert code == 0
+    assert "filas nuevas: 1" in shown
+    assert [r.concept for r in await _rows(db_pool)] == ["Alquiler"]
+    assert asked == ["GET /v4/spreadsheets/book-sheet-id/values/'2026'!A7:K"]
