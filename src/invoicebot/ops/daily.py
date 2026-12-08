@@ -20,12 +20,16 @@ logger = logging.getLogger(__name__)
 DAILY_SWEEP_S = 300
 
 
+#: A time of day, or how to read one that can change while the app runs (R-A25).
+type DailyTime = time | Callable[[], time]
+
+
 @dataclass(frozen=True)
 class DailyTask:
     """One task that runs once per local date after ``at`` in the owner's timezone."""
 
     key: str
-    at: time
+    at: DailyTime
     run: Callable[[], Awaitable[None]]
 
 
@@ -37,8 +41,9 @@ async def run_due(pool: Pool, timezone: str, tasks: Sequence[DailyTask]) -> list
     """
     started: list[str] = []
     for task in tasks:
+        at = task.at() if callable(task.at) else task.at
         async with pool.connection() as conn, conn.transaction():
-            claimed = await claim_daily(conn, task.key, timezone, task.at)
+            claimed = await claim_daily(conn, task.key, timezone, at)
         if not claimed:
             continue
         started.append(task.key)
