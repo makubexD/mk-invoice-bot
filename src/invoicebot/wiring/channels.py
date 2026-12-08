@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Iterator, Mapping
+from collections.abc import Container, Iterator, Mapping
 from dataclasses import dataclass
 from datetime import timedelta
 from typing import Protocol
@@ -63,6 +63,8 @@ class ChannelWiring:
     transport: Transport
     media_source: MediaSource | None
     router: APIRouter | None
+    #: The profiles a channel with no send window can reach, as a live view; None for a windowed one (E-D220).
+    anytime: Container[str] | None = None
 
 
 class ChannelBuilder(Protocol):
@@ -105,6 +107,20 @@ def _fallback_channel(profile: Profile, rejected: str, fallbacks: set[str]) -> s
     if not profile.admin or profile.preferred_channel != rejected:
         return None
     return next((name for name in sorted(fallbacks) if profile.sender_id(name) is not None), None)
+
+
+async def alert_held_overflow(pool: Pool, cfg: Config) -> None:
+    """Tell the admins that held WhatsApp notices were given up (BR-S04, E-D220)."""
+    logger.error("held notices over the limit")
+    async with pool.connection() as conn, conn.transaction():
+        await queue_rate_limited_alert(
+            conn,
+            alert_profiles(cfg, "WhatsApp"),
+            "BR-S04:held",
+            timedelta(hours=cfg.ops.self_alerts.realert_hours),
+            "BR-S04",
+            MESSAGES["BR-S04"],
+        )
 
 
 async def alert_channel_token(pool: Pool, cfg: Config, channel: str) -> None:

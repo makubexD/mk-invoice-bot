@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import asyncio
 import logging
-import re
 from collections.abc import Callable, Mapping
 from dataclasses import replace
 from functools import partial
@@ -32,15 +31,15 @@ from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.channels.whatsapp.payloads import text_payload
 from invoicebot.channels.whatsapp.transport import (
     AddressOf,
-    Holder,
+    PaidTemplates,
     address_book,
-    holding_transport,
     make_transport,
 )
-from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
+from invoicebot.config.models import Config, whatsapp_channel
 from invoicebot.kernel import join_requests
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Linked, Redeemed, redeem_whatsapp
+from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.queue.outbox import Transport
@@ -65,9 +64,9 @@ class WhatsAppBuilder:
     It is bound to the process's data directory, where the transport reads documents (D194).
     ``sender_fallback`` and ``person_exists`` extend the sender index, and
     ``extra_addresses`` is the live ``{profile id: WhatsApp number}`` map added to the
-    config's (R-K19). With ``erp``, an unknown sender may redeem a code that fits
-    ``invite_pattern`` (E-D215). The wiring's holder keeps the
-    module messages that find the window closed (R-Q8).
+    config's (R-K19). With ``erp``, an unknown sender may redeem a WhatsApp code
+    (E-D215), and the wiring's notice announces held module messages (R-Q8).
+    ``paid_templates`` says at each send whether a template may be paid for (E-D220).
     """
 
     def __init__(
@@ -76,16 +75,16 @@ class WhatsAppBuilder:
         *,
         sender_fallback: SenderFallback | None = None,
         extra_addresses: Mapping[str, str] | None = None,
+        paid_templates: Callable[[], bool] = lambda: False,
         person_exists: Callable[[str], bool] | None = None,
-        invite_pattern: re.Pattern[str] | None = None,
         erp: ErpWiring | None = None,
     ) -> None:
-        self._invite_pattern = invite_pattern
         self._erp = erp
         self._person_exists = person_exists
         self._data_dir = data_dir
         self._sender_fallback = sender_fallback
         self._extra_addresses = extra_addresses
+        self._paid_templates = paid_templates
 
     def configured(self, cfg: Config) -> bool:
         """Return whether ``cfg`` enables this channel, whatever its secrets (D183)."""
@@ -113,7 +112,7 @@ class WhatsAppBuilder:
         index = ProfileIndex.from_config(
             cfg,
             fallback=self._sender_fallback,
-            invite_pattern=self._invite_pattern,
+            invite_pattern=None if self._erp is None else WHATSAPP_CODE_PATTERN,
             person_exists=self._person_exists,
         )
         deps = _webhook_deps(index, cfg, secrets, shared, intake_deps)
@@ -128,7 +127,7 @@ class WhatsAppBuilder:
             name=WHATSAPP_ADAPTER,
             transport=self._transport(
                 cfg,
-                channel,
+                PaidTemplates(channel, self._paid_templates, None if self._erp is None else self._erp.notice),
                 client,
                 intake_deps.pool,
                 address_book(intake_deps.pool, _numbers(cfg, self._extra_addresses), index.exists),
@@ -140,26 +139,19 @@ class WhatsAppBuilder:
     def _transport(
         self,
         cfg: Config,
-        channel: WhatsAppChannel,
+        paid: PaidTemplates,
         client: WhatsAppClient,
         pool: Pool,
         address_of: AddressOf,
     ) -> Transport:
         """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-        on_token_rejected = partial(alert_channel_token, pool, cfg, "WhatsApp")
-        transport = make_transport(
+        return make_transport(
             client,
             pool,
             address_of=address_of,
             data_dir=self._data_dir,
-            channel=channel,
-            on_token_rejected=on_token_rejected,
-        )
-        holder: Holder | None = None if self._erp is None else self._erp.holder
-        if holder is None:
-            return transport
-        return holding_transport(
-            transport, client, holder, address_of=address_of, on_token_rejected=on_token_rejected
+            paid=paid,
+            on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),
         )
 
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:

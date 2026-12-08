@@ -1,15 +1,13 @@
-"""Deliver WhatsApp outbox rows, using a template outside the 24 h window (R-1.10, PT-4).
+"""Deliver WhatsApp outbox rows, paying for nothing unless the admin allows it (R-1.10, E-D220).
 
-Free-form messages are only allowed inside the customer service window. When the
-window is closed, or Meta answers that it has just closed, the same text goes
-through an approved template instead (BR-S04). A message that carries a document
-is uploaded and sent as a document inside the window only: outside it, the row
-fails at once (D194). A failure that no retry can fix (no number for the
-recipient, no configured template, a missing or oversized document, a permanent
-Meta error code) raises ``PermanentSendError``, so the outbox kills the row at
-once. The window is read on its own pooled connection, never inside a
-transaction held across the HTTP call. With a ``Holder``, a module message that
-finds the window closed is kept and announced instead (R-Q8).
+Free-form messages and documents are only allowed inside the customer service window. Outside it, or
+when Meta answers that it has just closed (PT-4), a paid template goes out only while the admin has
+switched paying on: the message's own, else for a module message the "Ver avisos" notice (R-Q8).
+Otherwise the row raises ``OutsideWindow``, so the outbox moves it to another channel or holds it
+(BR-S04). A failure that no retry can fix (no number for the recipient, a missing or oversized
+document, a permanent Meta error code) raises ``PermanentSendError``, so the outbox kills the row at
+once. The window is read on its own pooled connection, never inside a transaction held across the
+HTTP call.
 """
 
 from __future__ import annotations
@@ -17,10 +15,10 @@ from __future__ import annotations
 import logging
 from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
-from datetime import datetime
-from enum import Enum, auto
 from pathlib import Path
 from typing import Any, Protocol
+
+import psycopg
 
 from invoicebot.channels.base import Document, OutboundMessage
 from invoicebot.channels.documents import read_document
@@ -34,7 +32,13 @@ from invoicebot.channels.whatsapp.payloads import (
     text_payload,
 )
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
-from invoicebot.queue.outbox import OutboxRow, PermanentSendError, SendLater, Transport
+from invoicebot.queue.outbox import (
+    OutboxRow,
+    OutsideWindow,
+    PermanentSendError,
+    SendLater,
+    Transport,
+)
 from invoicebot.queue.retry import RULE_TOKEN_REJECTED, TOKEN_RETRY_DELAY
 from invoicebot.rules.messages_es import LIST_BUTTON
 from invoicebot.store.db import Pool
@@ -47,7 +51,7 @@ logger = logging.getLogger(__name__)
 #: message undeliverable, unsupported message type, message type that takes no user id.
 PERMANENT_META_CODES = frozenset({100, 131009, 131026, 131051, 131062})
 
-#: Rules whose out-of-window message has an approved template (R-1.10, BR-S04).
+#: Rules whose out-of-window message has an approved template, used when paid (R-1.10, BR-S04).
 TEMPLATE_SLOT_BY_RULE: dict[str, str] = {
     "BR-F07": "manual_required",
     "BR-F12": "resume_notice",
@@ -79,60 +83,41 @@ TEMPLATE_PARAM_MAX_CHARS = 1024
 TOKEN_REJECTED_STATUS = 401
 TOKEN_REJECTED_CODE = 190
 
+#: A template answer worth another try; any other refusal means Meta will not take it.
+RATE_LIMITED_STATUS = 429
+SERVER_ERROR_STATUS = 500
+
 #: Meta's document cap in bytes (D194).
 DOCUMENT_MAX_BYTES = 100 * 1024 * 1024
 
 
-class TemplateMissing(Exception):
-    """The message needs a template, but no configured template covers it (R-1.10)."""
-
-
-@dataclass(frozen=True)
-class Window:
-    """A recipient's 24-hour window: whether it is open, and when they last wrote."""
-
-    is_open: bool
-    last_inbound_at: datetime | None
-
-
-class Held(Enum):
-    """What is left to do for a row that was kept instead of sent."""
-
-    ANNOUNCE = auto()
-    DONE = auto()
-
-
-class Holder(Protocol):
-    """Keeps the messages that wait for the recipient to write again (R-Q8).
-
-    A kept message is never sent by the transport: the holder queues it anew when the person writes.
-    """
+class Notice(Protocol):
+    """The template that tells a person messages wait for them, sent once until they write (R-Q8)."""
 
     button_id: str
     template_name: str
     template_language: str
 
     def covers(self, message: OutboundMessage) -> bool:
-        """Whether this message waits when the window is closed."""
+        """Whether this message is announced by the notice."""
         ...
 
-    async def window(self, recipient: str) -> Window:
-        """Return the recipient's window as it is now."""
-        ...
-
-    async def lookup(self, outbox_id: int) -> Held | None:
-        """Return what a kept row still needs, or None when the row was never kept."""
-        ...
-
-    async def hold(
-        self, outbox_id: int, recipient: str, message: OutboundMessage, seen: datetime | None
-    ) -> bool:
-        """Keep the message once per row; return False, keeping nothing, if they wrote after ``seen``."""
+    async def due(self, recipient: str) -> bool:
+        """Whether the person has not been told since they last wrote."""
         ...
 
     async def announced(self, recipient: str) -> None:
-        """Remember that the recipient has been told, until they write."""
+        """Remember that the person has been told."""
         ...
+
+
+@dataclass(frozen=True)
+class PaidTemplates:
+    """The channel's approved templates and whether the admin allows paying for them now (E-D220)."""
+
+    channel: WhatsAppChannel
+    enabled: Callable[[], bool]
+    notice: Notice | None = None
 
 
 def template_slot(msg: OutboundMessage) -> str | None:
@@ -170,7 +155,7 @@ def make_transport(
     *,
     address_of: AddressOf,
     data_dir: Path,
-    channel: WhatsAppChannel,
+    paid: PaidTemplates,
     on_token_rejected: Callable[[], Awaitable[None]],
 ) -> Transport:
     """Build the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4).
@@ -178,8 +163,8 @@ def make_transport(
     The returned id is Meta's message id, or None when Meta's answer carried
     none, which the outbox stores as the row's ``channel_message_id`` (D102).
     A rejected token awaits ``on_token_rejected`` so the owner is alerted, then
-    reschedules the row instead of failing it (BR-O03). Templates and their
-    language come from ``channel``; a document is read from under ``data_dir`` (D194).
+    reschedules the row instead of failing it (BR-O03). ``paid`` is asked at each
+    send; a document is read from under ``data_dir`` (D194).
     """
 
     async def transport(row: OutboxRow) -> str | None:
@@ -188,89 +173,64 @@ def make_transport(
         if to is None:
             raise PermanentSendError(f"no WhatsApp address for {row.to}")
         document = msg.document
-        if document is not None:
-            if not await _recipient_window_open(pool, msg, row.to):
-                raise PermanentSendError("document outside the 24-hour window")
-            message_id = await _document_message_id(client, msg, document, to, data_dir, on_token_rejected)
-            return _channel_message_id(row, message_id)
         if await _recipient_window_open(pool, msg, row.to):
             try:
-                message_id = await _send(client, _free_form_payload(to, msg), on_token_rejected)
+                if document is not None:
+                    message_id = await _document_message_id(
+                        client, msg, document, to, data_dir, on_token_rejected
+                    )
+                else:
+                    message_id = await _send(client, _free_form_payload(to, msg), on_token_rejected)
                 return _channel_message_id(row, message_id)
             except WindowExpired:
                 pass
-        try:
-            name = _template_name(channel.templates, msg)
-        except TemplateMissing as exc:
-            raise PermanentSendError(str(exc)) from exc
-        message_id = await _send(
-            client,
-            template_payload(to, name, channel.template_language, [_template_parameter(msg)]),
-            on_token_rejected,
-        )
-        return _channel_message_id(row, message_id)
+        return await _send_paid(client, paid, row, to, on_token_rejected)
 
     return transport
 
 
-def holding_transport(
-    inner: Transport,
+async def _send_paid(
     client: WhatsAppClient,
-    holder: Holder,
-    *,
-    address_of: AddressOf,
-    on_token_rejected: Callable[[], Awaitable[None]],
-) -> Transport:
-    """Wrap ``inner`` so a message the holder covers waits for the window instead of failing (R-Q8).
-
-    Documents, uncovered messages and unknown recipients go to ``inner`` unchanged.
-    """
-
-    async def transport(row: OutboxRow) -> str | None:
-        msg = OutboundMessage.model_validate(row.payload)
-        to = await address_of(row.to)
-        if to is None or msg.document is not None or not holder.covers(msg):
-            return await inner(row)
-        if await holder.lookup(row.id) is None:
-
-            async def free_form() -> str | None:
-                message_id = await _send(client, _free_form_payload(to, msg), on_token_rejected)
-                return _channel_message_id(row, message_id)
-
-            message_id = await _send_or_keep(holder, row, msg, free_form)
-            if message_id is not None:
-                return message_id
-        if await holder.lookup(row.id) is Held.ANNOUNCE:
-            notice = template_payload(
-                to, holder.template_name, holder.template_language, [], quick_reply=holder.button_id
-            )
-            await _send(client, notice, on_token_rejected)
-            await holder.announced(row.to)
-        return None
-
-    return transport
-
-
-async def _send_or_keep(
-    holder: Holder,
+    paid: PaidTemplates,
     row: OutboxRow,
-    msg: OutboundMessage,
-    free_form: Callable[[], Awaitable[str | None]],
+    to: str,
+    on_token_rejected: Callable[[], Awaitable[None]],
 ) -> str | None:
-    """Send inside the window; otherwise keep the message and return None (R-Q8).
+    """Pay for the template that stands for the row, or raise ``OutsideWindow`` (E-D220).
 
-    If the person writes while this decides, the message is sent: their release has already run.
+    A template carries no document. One Meta refuses leaves the row to the free path.
     """
-    window = await holder.window(row.to)
-    if window.is_open:
-        try:
-            return await free_form()
-        except WindowExpired:
-            pass
-    kept = msg.model_copy(update={"text": _caption(msg), "links": []})
-    if await holder.hold(row.id, row.to, kept, window.last_inbound_at):
-        return None
-    return await free_form()
+    msg = OutboundMessage.model_validate(row.payload)
+    if msg.document is not None or not paid.enabled():
+        raise OutsideWindow
+    try:
+        name = _template_name(paid.channel.templates, msg)
+        if name:
+            language = paid.channel.template_language
+            payload = template_payload(to, name, language, [_template_parameter(msg)])
+            return _channel_message_id(row, await _send(client, payload, on_token_rejected))
+        notice = paid.notice
+        if notice is None or not notice.covers(msg):
+            raise OutsideWindow
+        if await notice.due(row.to):
+            payload = template_payload(
+                to, notice.template_name, notice.template_language, [], quick_reply=notice.button_id
+            )
+            await _send(client, payload, on_token_rejected)
+            try:
+                await notice.announced(row.to)
+            except psycopg.Error as exc:
+                # Meta already took the paid template: hold this row rather than retry it and pay again.
+                logger.warning("outbox row %d: notice not recorded: %s", row.id, type(exc).__name__)
+        raise OutsideWindow(announced=True)
+    except WhatsAppError as exc:
+        if exc.status >= SERVER_ERROR_STATUS or exc.status == RATE_LIMITED_STATUS:
+            raise
+        logger.warning("outbox row %d: Meta refused the template, code %s", row.id, exc.code)
+        raise OutsideWindow from exc
+    except PermanentSendError as exc:
+        logger.warning("outbox row %d: Meta refused the template: %s", row.id, exc)
+        raise OutsideWindow from exc
 
 
 async def _document_message_id(
@@ -281,23 +241,16 @@ async def _document_message_id(
     data_dir: Path,
     on_token_rejected: Callable[[], Awaitable[None]],
 ) -> str | None:
-    """Upload ``document`` and send it with the message text as its caption (D194).
-
-    A closed window answered by Meta on the document send is permanent: a
-    document has no template to fall back to.
-    """
+    """Upload ``document`` and send it with the message text as its caption (D194)."""
     data = await read_document(document, data_dir, DOCUMENT_MAX_BYTES)
     media_id = await _deliver(
         lambda: client.upload_media(data, document.filename, document.mime), on_token_rejected
     )
-    try:
-        return await _send(
-            client,
-            document_payload(to, media_id, document.filename, _caption(msg)),
-            on_token_rejected,
-        )
-    except WindowExpired as exc:
-        raise PermanentSendError("document outside the 24-hour window") from exc
+    return await _send(
+        client,
+        document_payload(to, media_id, document.filename, _caption(msg)),
+        on_token_rejected,
+    )
 
 
 async def _send(
@@ -372,12 +325,9 @@ def _link_lines(msg: OutboundMessage) -> str:
 
 
 def _template_name(templates: ChannelTemplates, msg: OutboundMessage) -> str:
-    """Return the configured template name, or raise ``TemplateMissing``."""
+    """Return the configured template name of ``msg``, or an empty string."""
     slot = template_slot(msg)
-    name = getattr(templates, slot, "") if slot is not None else ""
-    if not name:
-        raise TemplateMissing(slot or msg.rule_id or "?")
-    return str(name)
+    return str(getattr(templates, slot, "")) if slot is not None else ""
 
 
 def _template_parameter(msg: OutboundMessage) -> str:

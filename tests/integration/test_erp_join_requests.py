@@ -25,14 +25,16 @@ from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
 from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, TelegramChannel
-from invoicebot.kernel import store
-from invoicebot.kernel.people import INVITE_PATTERN, WHATSAPP_CODE_PATTERN
+from invoicebot.kernel import join_requests, store
+from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.intake_config import intake_settings
+from invoicebot.queue.held import HoldPolicy
+from invoicebot.queue.outbox import OutboxSender
 from invoicebot.secrets import SecretStore
 from invoicebot.store.whatsapp_ids import Binding, bind
-from invoicebot.wiring.channels import CHANNEL_SECRETS
+from invoicebot.wiring.channels import CHANNEL_SECRETS, ChannelWiring
 from invoicebot.wiring.telegram import TelegramBuilder
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
 
@@ -50,10 +52,10 @@ MESSAGE = "mensaje privado que no se guarda"
 _IDS = itertools.count(8_000_000)
 
 
-def _config() -> Config:
+def _config(prefers: str = "telegram") -> Config:
     cfg = load_config(EXAMPLE_CONFIG)
     owner = cfg.profiles[OWNER].model_copy(
-        update={"telegram_user_id": OWNER_TELEGRAM, "preferred_channel": "telegram"}
+        update={"telegram_user_id": OWNER_TELEGRAM, "preferred_channel": prefers}
     )
     channels = [
         channel.model_copy(update={"enabled": True}) if isinstance(channel, TelegramChannel) else channel
@@ -70,6 +72,13 @@ class _Bot:
     erp: ErpWiring
     web: httpx.AsyncClient
     sent: list[dict[str, Any]] = field(default_factory=list)
+    wirings: list[ChannelWiring] = field(default_factory=list)
+
+    async def deliver(self) -> None:
+        """Run the outbox once over the wired transports, as the app does."""
+        policy = HoldPolicy(reachable={w.name: w.anytime for w in self.wirings if w.anytime is not None})
+        transports = {w.name: w.transport for w in self.wirings}
+        await OutboxSender(self.pool, transports, policy=policy).send_pending()
 
     async def telegram(self, sender: int = STRANGER, *, text: str = MESSAGE, **who: Any) -> None:
         """Deliver one private Telegram message."""
@@ -148,7 +157,15 @@ async def _forget(pool: Pool) -> None:
         await conn.execute("DELETE FROM whatsapp_user_ids WHERE profile_id ~ '^p-[0-9]+$'")
         await conn.execute("DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$'")
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s OR recipient ~ '^p-'", (OWNER,))
-        for table in ("outbox", "k_join_requests", "k_grants", "k_audit", "k_focus", "k_people"):
+        for table in (
+            "k_held_messages",
+            "outbox",
+            "k_join_requests",
+            "k_grants",
+            "k_audit",
+            "k_focus",
+            "k_people",
+        ):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
 
 
@@ -157,10 +174,15 @@ def erp_yaml(request: pytest.FixtureRequest) -> str:
     return str(getattr(request, "param", "enabled: [admin]\n"))
 
 
+@pytest.fixture
+def owner_prefers(request: pytest.FixtureRequest) -> str:
+    return str(getattr(request, "param", "telegram"))
+
+
 @pytest_asyncio.fixture(loop_scope="session")
-async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str) -> AsyncIterator[_Bot]:
+async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str, owner_prefers: str) -> AsyncIterator[_Bot]:
     await _forget(db_pool)
-    cfg = _config()
+    cfg = _config(owner_prefers)
     (tmp_path / "erp.yaml").write_text(erp_yaml, encoding="utf-8")
     erp = await erp_wiring(
         db_pool,
@@ -181,6 +203,7 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str) -> AsyncIterator[_Bo
     deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
     senders = erp.services.db_senders
     app = FastAPI()
+    wirings: list[ChannelWiring] = []
     async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as out:
         for builder in (
             TelegramBuilder(
@@ -189,16 +212,17 @@ async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str) -> AsyncIterator[_Bo
             WhatsAppBuilder(
                 tmp_path,
                 sender_fallback=senders.resolve,
+                extra_addresses=senders.whatsapp_numbers,
                 person_exists=senders.is_db,
-                invite_pattern=WHATSAPP_CODE_PATTERN,
                 erp=erp,
             ),
         ):
             wiring = builder(cfg, secrets, out, deps)
             assert wiring is not None
             app.include_router(wiring.router)
+            wirings.append(wiring)
         async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bot") as web:
-            yield _Bot(db_pool, erp, web, sent)
+            yield _Bot(db_pool, erp, web, sent, wirings)
     await _forget(db_pool)
 
 
@@ -426,3 +450,51 @@ async def test_a_bound_user_id_asks_only_once_its_number_is_nobodys(
     await bot.whatsapp(number=None, user_id="PE.stranger80")
 
     assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == requests
+
+
+@pytest.mark.parametrize("owner_prefers", ["whatsapp"], indirect=True)
+async def test_the_owner_notice_outside_the_window_moves_to_telegram_unpaid(bot: _Bot) -> None:
+    """E-D220, R-K30: AD-140 for a closed WhatsApp window goes to the owner's Telegram."""
+    await bot.telegram()
+
+    await bot.deliver()
+
+    assert [body for body in bot.sent if body.get("type") == "template"] == []
+    [to_owner] = [body for body in bot.sent if body.get("chat_id") == OWNER_TELEGRAM]
+    assert "quiere usar el bot" in to_owner["text"]
+    assert await bot.rows('SELECT channel FROM outbox WHERE "to" = %s', OWNER) == [("telegram",)]
+
+
+async def test_a_late_welcome_on_whatsapp_is_held_unpaid(bot: _Bot) -> None:
+    """E-D220, R-K33: approved over 24 hours later, the welcome waits for the person to write."""
+    await bot.whatsapp()
+    await bot.rows("UPDATE k_join_requests SET created_at = now() - interval '2 days' RETURNING 1")
+    await _let_in(bot)
+
+    await bot.deliver()
+
+    assert [body for body in bot.sent if body.get("type") == "template"] == []
+    [(person,)] = await bot.rows("SELECT profile_id FROM k_people WHERE whatsapp = %s", STRANGER_NUMBER)
+    assert await bot.rows("SELECT profile_id FROM k_held_messages WHERE released_at IS NULL") == [(person,)]
+
+
+@pytest.mark.parametrize("decision", ["reject", "expire"])
+async def test_a_held_notice_goes_with_its_request(bot: _Bot, decision: str) -> None:
+    """R-K32, R-K33: the held copy of AD-140, with the sender's name, does not outlive the request."""
+    await bot.telegram()
+    await bot.rows(
+        "INSERT INTO k_held_messages (outbox_id, profile_id, body, buttons, rule_id) "
+        "SELECT id, \"to\", payload_json->>'text', payload_json->'buttons', 'AD-140' FROM outbox "
+        "RETURNING 1"
+    )
+    async with bot.pool.connection() as conn:
+        [(request_id,)] = await bot.rows("SELECT id FROM k_join_requests")
+        await join_requests.purge_expired(conn)
+        assert len(await bot.rows("SELECT 1 FROM k_held_messages")) == 1
+        if decision == "reject":
+            await join_requests.reject(conn, request_id, OWNER)
+        else:
+            await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+            await join_requests.purge_expired(conn)
+
+    assert await bot.rows("SELECT 1 FROM k_held_messages") == []

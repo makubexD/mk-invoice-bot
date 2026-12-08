@@ -275,7 +275,10 @@ MESSAGES: dict[str, str] = {
         "administrador; puedes reintentar con /reprocesar {id}."
     ),
     "BR-S03_admin": "⚙️ Falló el trabajo {step} del comprobante #{id}: {error_code}.",
-    "BR-S04": "📨 Falta la plantilla aprobada «{template}» en WhatsApp; hay mensajes en espera.",
+    "BR-S04": (
+        "📨 Hay demasiados avisos de WhatsApp esperando a que alguien le escriba al bot: "
+        "los más antiguos ya no se enviarán."
+    ),
     "BR-S05": "🔐 {client} pide {action_desc} del comprobante #{id}. ¿Lo apruebo?",
     "BR-S06": "Gracias. El administrador lo revisará y te aviso lo que decida.",
     "BR-S06_owner": (

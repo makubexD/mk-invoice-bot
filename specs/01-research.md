@@ -65,7 +65,7 @@ Facts marked **(verified 2026-11-10)** come from a later check. Older text that 
 - **Meta WhatsApp Cloud API (chosen):**
   - Pricing is **per message** **(verified 2026-11-10)**:
     - **service messages** (replies inside the 24 h customer-service window): **1,000 free per month per number**, then billed;
-    - **utility templates** (needed outside the window): charged per message with **no free tier**, and since **2026-10-01** they are charged even when sent inside the window.
+    - **utility templates** (needed outside the window): charged per message with **no free tier**, and since **2026-10-01** they are charged even when sent inside the window. *(2026-12-07: the owner pays for nothing, so they are off by default, E-D220.)*
   - ~~**A card on file is required** even at $0.~~ *(2026-11-10: free-tier service messages are delivered without a card; templates need a payment method.)*
   - Budget: ≤ 200 invoices × ~3–4 messages ≈ 600–800 per month, which fits the free service allowance but is close. **Keep messages per invoice ≤ 4** (see R-9.3) and avoid templates on the happy path.
   - Media flow: the webhook gives a media id → `GET /{id}` returns a URL valid for **5 minutes** → download it with the Bearer token. The **media id stays valid for 7 days**, so a retry re-requests a fresh URL **(verified 2026-11-10)**.

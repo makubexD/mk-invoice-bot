@@ -52,6 +52,15 @@ _COLUMNS = "id, channel, telegram_user_id, whatsapp, user_id, name, created_at"
 _OPEN = "id = %s AND rejected_at IS NULL AND expires_at > now()"
 _PENDING_SQL = f"SELECT {_COLUMNS} FROM k_join_requests WHERE {_OPEN} FOR UPDATE"  # noqa: S608  # nosec B608  # constants
 _DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
+#: A held notice names the sender, so it goes with its request. Its first button carries the id.
+_DROP_NOTICES_SQL = """
+    DELETE FROM k_held_messages h
+    WHERE h.released_at IS NULL AND h.rule_id = %(rule)s AND NOT EXISTS (
+        SELECT 1 FROM k_join_requests r
+        WHERE r.rejected_at IS NULL AND r.expires_at > now()
+          AND h.buttons->0->>'id' = %(prefix)s || r.id::text
+    )
+"""
 _REJECT_SQL = f"""
     UPDATE k_join_requests
     SET rejected_at = now(), decided_by = %s, telegram_user_id = NULL, whatsapp = NULL, user_id = NULL,
@@ -109,6 +118,7 @@ async def request(
 async def purge_expired(conn: AsyncConnection[Any]) -> None:
     """Erase every waiting request past its expiry, name and address with it (E-D225). Does not commit."""
     await conn.execute(_PURGE_SQL)
+    await _drop_notices(conn)
 
 
 async def pending(conn: AsyncConnection[Any], request_id: int) -> Pending | None:
@@ -133,6 +143,7 @@ async def admit(
     commit (R-K33).
     """
     await conn.execute(_DELETE_SQL, (asked.id,))
+    await _drop_notices(conn)
     if await _address_taken(conn, asked, taken):
         return None
     now = await store.db_now(conn)
@@ -150,7 +161,13 @@ async def admit(
 async def reject(conn: AsyncConnection[Any], request_id: int, by: str) -> bool:
     """Erase the open request's name and address and keep its digests (R-K33). Does not commit."""
     cur = await conn.execute(_REJECT_SQL, (by, request_id))
-    return await cur.fetchone() is not None
+    rejected = await cur.fetchone() is not None
+    await _drop_notices(conn)
+    return rejected
+
+
+async def _drop_notices(conn: AsyncConnection[Any]) -> None:
+    await conn.execute(_DROP_NOTICES_SQL, {"rule": _NOTICE, "prefix": APPROVE_PREFIX})
 
 
 def _addresses(ask: JoinAsk) -> list[str]:
