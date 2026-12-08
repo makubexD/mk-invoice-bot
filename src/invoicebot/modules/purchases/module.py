@@ -54,6 +54,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         commands=(MenuEntry(ids.COMMAND, "CP-109"),),
         button_prefix=ids.PREFIX,
         handle=handler.PurchasesHandler(seams),
+        text_steps=frozenset(screens.STEPS),
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,

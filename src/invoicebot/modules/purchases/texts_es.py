@@ -153,6 +153,7 @@ PURCHASES = Catalog(
         "CP-096": "¿Qué categoría?",
         "CP-097": "Proveedores de {category}:",
         "CP-098": "¿De cuál compra copio las líneas?",
+        "CP-099": "Ya está pedido todo lo de esta venta que tiene producto.",
         "CP-101": "Mis compras ({n})",
         "CP-102": "Compras ({n})",
         "CP-103": "Por producto",

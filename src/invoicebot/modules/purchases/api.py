@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from decimal import Decimal
@@ -10,10 +11,11 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.purchases import money, records
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.purchases import ids, money, records, rights, screens_supplier
 from invoicebot.modules.purchases.screens import button
 
-__all__ = ["Cost", "SaleRequest", "costs", "open_request", "requests_of"]
+__all__ = ["Cost", "SaleRequest", "costs", "open_request", "requests_of", "start_request"]
 
 
 @dataclass(frozen=True, slots=True)
@@ -53,6 +55,21 @@ async def costs(conn: AsyncConnection[Any], number: str, igv_pct: Decimal) -> di
 async def requests_of(conn: AsyncConnection[Any], number: str) -> list[SaleRequest]:
     """Every request of the sale ``number``, oldest first (R-Q47)."""
     return [SaleRequest(*row) for row in await records.states_of(conn, number)]
+
+
+async def start_request(
+    ctx: ModuleContext, number: str, folder_id: str | None, wanted: Sequence[tuple[int | None, Decimal]]
+) -> bool:
+    """Hand the person over to Compras to ask for what the sale still needs (R-Q52).
+
+    ``wanted`` is each of the sale's lines: its product, if it has one, and the quantity sold.
+    False, with nothing done, for a person who may not buy (R-Q77), whatever button was shown.
+    """
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    if not rights.allowed(visible, ctx.person):
+        return False
+    await screens_supplier.start(ctx.hand_over(ids.NAME), number, folder_id, wanted)
+    return True
 
 
 def open_request(request_id: int, title: str) -> Button:

@@ -9,6 +9,7 @@ from decimal import Decimal
 from typing import Literal
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel import amounts
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -99,13 +100,12 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
 
 def number(value: Decimal) -> str:
     """A quantity, price or percent without idle zeros."""
-    return f"{value.normalize():,f}"
+    return amounts.plain(value)
 
 
 def money(currency: str, amount: Decimal) -> str:
     """An amount with its currency, cents shown."""
-    mark = "S/" if currency == "PEN" else currency
-    return f"{mark} {amount:,.2f}"
+    return amounts.money(amount, currency)
 
 
 def listing(shown: Sequence[records.Line]) -> str:

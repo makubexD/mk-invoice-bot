@@ -153,6 +153,20 @@ _ORDERED_SQL = """
     ORDER BY r.confirmed_at, r.id, l.id
 """
 _STATES_SQL = "SELECT id, supplier_id, state FROM purchases_requests WHERE number = %s ORDER BY id"
+_ASKED_SQL = """
+    SELECT l.asked_product_id FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = 0
+    JOIN purchases_lines l ON l.version_id = v.id
+    WHERE r.number = %s AND r.state NOT IN ('cancelled', 'rejected')
+"""
+_LAST_ORDERS_SQL = """
+    SELECT r.supplier_id, r.confirmed_at FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    WHERE r.state = 'accepted'
+      AND EXISTS (SELECT 1 FROM purchases_lines l
+                  WHERE l.version_id = v.id AND l.product_id = ANY(%s::bigint[]))
+    ORDER BY r.confirmed_at DESC, r.id DESC
+"""
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
@@ -169,6 +183,16 @@ async def ordered_lines(conn: AsyncConnection[Any], number: str) -> list[Ordered
 async def states_of(conn: AsyncConnection[Any], number: str) -> list[tuple[int, int, str]]:
     """Id, supplier and state of every request of ``number``, oldest first."""
     return await (await conn.execute(_STATES_SQL, (number,))).fetchall()
+
+
+async def asked_products(conn: AsyncConnection[Any], number: str) -> set[int]:
+    """The products a live request of ``number`` already asks for."""
+    return {row[0] for row in await (await conn.execute(_ASKED_SQL, (number,))).fetchall()}
+
+
+async def last_orders(conn: AsyncConnection[Any], products: Sequence[int]) -> list[tuple[int, datetime]]:
+    """Supplier and date of each confirmed order holding any of ``products``, newest first."""
+    return await (await conn.execute(_LAST_ORDERS_SQL, (list(products),))).fetchall()
 
 
 async def create_request(

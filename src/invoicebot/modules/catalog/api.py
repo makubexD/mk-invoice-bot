@@ -122,6 +122,7 @@ __all__ = [
     "LoadSource",
     "Matching",
     "NameMatch",
+    "Party",
     "PriceLine",
     "PriceRequest",
     "Product",
