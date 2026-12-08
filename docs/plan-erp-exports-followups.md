@@ -33,7 +33,8 @@ Files: `migrations/versions/0045_exports_typed_totals.py`, `modules/exports/reco
 `screens_invoice.py`, `screens_card.py`, `texts_es.py`, `specs/erp/mvp3/spec.md` (R-E2, R-E25, E-D472),
 `tests/integration/test_exports_credit.py`.
 
-- `exports_files.total_unconfirmed` is set when someone who may not accept types a total: a credit note's, or the
+- `exports_files.typed_unconfirmed` is set when someone who may not accept types a number or total in a correction:
+  a credit note's, or the
   new invoice's after it (the same step, the same hole).
 - While such a total is counted and the sum matches the proforma, the invoice step stays open: EM-068 names the typed
   totals; the admin gets "Confirmar importes" there and on the card.
