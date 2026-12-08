@@ -8,7 +8,7 @@ from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from functools import cached_property
-from typing import TYPE_CHECKING, Any, Protocol
+from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from psycopg import AsyncConnection
 
@@ -366,6 +366,19 @@ class MailHandler(Protocol):
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """A mail that left could not be delivered."""
+        ...
+
+
+@runtime_checkable
+class MailClaimer(Protocol):
+    """The optional hook of a :class:`MailHandler` for a message in no registered thread (R-Q10).
+
+    The company's own mail and delivery reports are never offered, and everything in ``mail`` that
+    :class:`~ReadMail` calls untrusted stays so.
+    """
+
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        """Say whether the module takes the message, writing in the caller's transaction only if so."""
         ...
 
 

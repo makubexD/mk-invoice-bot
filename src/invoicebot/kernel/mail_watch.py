@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
 from invoicebot.kernel.mail_send import MailSender
-from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
+from invoicebot.kernel.registry import MailClaimer, MailHandler, MailSend, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
 logger = logging.getLogger(__name__)
@@ -173,8 +173,19 @@ class MailWatch:
     async def _deliver(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
         """Hand the message to its thread's module and name it, or None when nobody takes it."""
         row = await (await conn.execute(_THREAD_SQL, (mail.thread_id,))).fetchone()
-        if row is None or row[0] not in self._handlers:
-            return None
+        if row is None:
+            return await self._offer(conn, mail)
         module, record = row
+        if module not in self._handlers:
+            return None
         await self._handlers[module].message(self._tasks[module], conn, record, mail)
         return str(module)
+
+    async def _offer(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
+        """Offer a message of no registered thread to the modules that claim such mail."""
+        if mail.sent or mail.sender == self._account.lower():
+            return None
+        for module, handler in self._handlers.items():
+            if isinstance(handler, MailClaimer) and await handler.claim(self._tasks[module], conn, mail):
+                return module
+        return None

@@ -130,10 +130,20 @@ class FakeMail:
 
 @dataclass
 class Records:
-    """A ``MailHandler``; ``raises`` names the records whose message cannot be handled."""
+    """A ``MailHandler`` that claims the unthreaded mails whose subject is in ``claims``.
+
+    ``raises`` names the records whose message cannot be handled.
+    """
 
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     raises: set[str] = field(default_factory=set)
+    claims: set[str] = field(default_factory=set)
+
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        if mail.subject not in self.claims:
+            return False
+        self.calls.append(("claim", mail.sender, mail.subject))
+        return True
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         self.calls.append(("sent", send.record, send.sent_by))

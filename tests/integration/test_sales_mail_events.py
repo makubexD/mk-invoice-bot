@@ -196,3 +196,34 @@ async def test_a_bounce_of_a_quotation_that_moved_on_changes_nothing(
 
     assert [m for m in told if m.rule_id == "VE-086"] == []
     assert await desk.sql("SELECT state, current_version FROM sales_quotes") == before
+
+
+async def test_a_new_mail_of_one_customer_is_claimed(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q24: sales takes it; a sender on no card is left for E7."""
+    desk, watch = watched
+    theirs = desk.mail.add("new-1", sender="compras@example.com")
+    unknown = desk.mail.add("new-2", sender="nadie@example.com")
+
+    await watch.tick()
+
+    seen = dict(await desk.sql("SELECT message_id, routed_to FROM k_mail_seen"))
+    assert (seen[theirs.id], seen[unknown.id]) == ("sales", None)
+
+
+async def test_a_sender_on_two_cards_is_left_and_logged(
+    watched: tuple[Desk, MailWatch], caplog: pytest.LogCaptureFixture
+) -> None:
+    """R-Q24: two customers with the address: neither is guessed, and only the message id is logged."""
+    desk, watch = watched
+    await desk.sql(
+        "INSERT INTO catalog_parties (kind, short_name, currency, emails, created_by, created_at) "
+        "SELECT kind, 'Cliente Dos', currency, emails, created_by, created_at "
+        "FROM catalog_parties WHERE 'compras@example.com' = ANY (emails)"
+    )
+    theirs = desk.mail.add("new-1", sender="compras@example.com")
+
+    await watch.tick()
+
+    assert await desk.sql("SELECT routed_to FROM k_mail_seen WHERE message_id = %s", theirs.id) == [(None,)]
+    assert theirs.id in caplog.text
+    assert "compras@example.com" not in caplog.text

@@ -1,7 +1,8 @@
-"""What becomes of a quotation's mail (R-Q11, R-Q33, R-Q46): it leaves, fails, bounces or is sent by hand."""
+"""What becomes of ``sales`` mail (R-Q11, R-Q24, R-Q33, R-Q46): a quotation's, and a customer's own."""
 
 from __future__ import annotations
 
+import logging
 from dataclasses import dataclass
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -17,6 +18,8 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, mail_records, payments, records
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import button
+
+logger = logging.getLogger(__name__)
 
 _AREAS = frozenset({"admin"})
 #: A customer's own subject is shown cut to this.
@@ -34,6 +37,13 @@ class SalesMail:
 
     def _admins(self) -> tuple[str, ...]:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
+
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:  # noqa: ARG002  the MailClaimer signature
+        """Take a new mail whose sender is on exactly one customer's card (R-Q10, R-Q24)."""
+        found = await catalog_api.customers_by_email(conn, _AREAS, mail.sender)
+        if len(found) > 1:
+            logger.warning("mail %s left: its sender is on more than one customer card", mail.id)
+        return len(found) == 1
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """ "Enviada", the money in favour used, and who sent it told (R-Q33, E-D355)."""

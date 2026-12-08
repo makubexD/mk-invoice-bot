@@ -295,6 +295,15 @@ async def party_by_ruc(conn: AsyncConnection[Any], ruc: str) -> Party | None:
     return parties[0] if parties else None
 
 
+async def customers_with_email(conn: AsyncConnection[Any], email: str) -> list[Party]:
+    """Return the visible customers whose card lists ``email``, compared without case (R-Q24)."""
+    clause = sql.SQL(
+        "WHERE kind = 'customer' AND hidden_at IS NULL "
+        "AND lower(%s) IN (SELECT lower(address) FROM unnest(emails) AS address) ORDER BY id"
+    )
+    return await _parties(conn, clause, (email,))
+
+
 async def get_party(conn: AsyncConnection[Any], party_id: int) -> Party | None:
     """Return the party ``party_id``, hidden or not."""
     parties = await _parties(conn, sql.SQL("WHERE id = %s"), (party_id,))
