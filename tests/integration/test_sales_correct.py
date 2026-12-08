@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date
+from datetime import UTC, date, datetime
 from decimal import Decimal
 from pathlib import Path
 
@@ -27,6 +27,9 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     pay_chat,
     rows,
 )
+from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.sales import payments, records
+from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -183,3 +186,68 @@ async def test_a_payment_above_the_total_is_corrected(db_pool: Pool, tmp_path: P
     done = await _confirm(chat, await _again(chat, answered[-1].buttons[0].id, "1000"))
     assert done[-1].rule_id == "VE-076"
     assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", None)]
+
+
+async def _two_with_favor(pool: Pool, chat: CatalogChat) -> tuple[int, str]:
+    """1,000 owed: 600, then 600 that leaves 200 in favour; the first one's "Corregir monto"."""
+    quote_id = await add_quote(pool, "COT-2027-001")
+    fix = await _paid(chat, quote_id)
+    over = await _confirm(chat, await ask_payment(chat, quote_id, "600"))
+    await chat.press(_button(over, "Queda a favor"))
+    return quote_id, fix
+
+
+@pytest.mark.parametrize(
+    ("amount", "second", "state", "favor"),
+    [("300", 600, "partial", None), ("500", 500, "paid", Decimal(100))],
+)
+async def test_correcting_an_earlier_payment_uses_the_favor(
+    db_pool: Pool, tmp_path: Path, amount: str, second: int, state: str, favor: Decimal | None
+) -> None:
+    """R-Q44, R-Q42, E-D343: no money stays in favour while the quotation owes."""
+    chat = _chat(db_pool, tmp_path)
+    quote_id, fix = await _two_with_favor(db_pool, chat)
+    done = await _confirm(chat, await _again(chat, fix, amount))
+    assert done[-1].rule_id == "VE-076"
+    shares = "SELECT amount FROM sales_shares ORDER BY receipt_id"
+    assert await rows(db_pool, shares) == [(Decimal(amount),), (Decimal(second),)]
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [(state, favor)]
+
+
+async def test_a_correction_that_waited_reads_the_moved_favor(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D343: the receipt read before another correction moved its favour is not trusted."""
+    chat = _chat(db_pool, tmp_path)
+    quote_id, fix = await _two_with_favor(db_pool, chat)
+    [(second_id,)] = await rows(db_pool, "SELECT max(id) FROM sales_receipts")
+    async with db_pool.connection() as conn:
+        stale = await payments.get_receipt(conn, second_id)
+    assert stale is not None
+    await _confirm(chat, await _again(chat, fix, "300"))
+    account = expenses_api.Account(code="usd", name="USD", currency="USD", sheet_code="BANCOB")
+    income = expenses_api.NewIncome(account, stale.arrived_on, Decimal(600), "USD", "pago")
+    async with db_pool.connection() as conn:
+        quote = await records.get_quote(conn, quote_id, lock=True)
+        assert quote is not None
+        new = payments.NewReceipt(Decimal(600), "jpg", income, (payments.Share(quote, Decimal(600)),))
+        await payments.rewrite(conn, By(stale.created_by, datetime.now(UTC)), stale, new)
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [("partial", None)]
+
+
+async def test_the_favor_of_two_payments_is_used_in_their_order(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D343: the first registered gives first, no more than is owed; the money is unchanged."""
+    chat = _chat(db_pool, tmp_path)
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    first = await _paid(chat, quote_id, "300")
+    second = await _paid(chat, quote_id, "300")
+    over = await _confirm(chat, await ask_payment(chat, quote_id, "600"))
+    await chat.press(_button(over, "Queda a favor"))
+    raised = await _confirm(chat, await _again(chat, second, "500"))
+    await chat.press(_button(raised, "Queda a favor"))
+    await _confirm(chat, await _again(chat, first, "50"))
+    amounts = "SELECT amount FROM sales_receipts ORDER BY id"
+    assert await rows(db_pool, amounts) == [(Decimal(50),), (Decimal(500),), (Decimal(600),)]
+    shares = "SELECT amount FROM sales_shares ORDER BY receipt_id"
+    assert await rows(db_pool, shares) == [(Decimal(50),), (Decimal(500),), (Decimal(450),)]
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", Decimal(150))]
+    moved = "SELECT detail->>'amount' FROM k_audit WHERE action = 'favor_applied' ORDER BY id"
+    assert await rows(db_pool, moved) == [("200.00",), ("50.00",)]
