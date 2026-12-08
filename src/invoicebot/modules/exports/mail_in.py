@@ -9,7 +9,9 @@ from __future__ import annotations
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
+from datetime import time
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
@@ -19,9 +21,10 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import ids, records
+from invoicebot.modules.exports import ids, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import button
+from invoicebot.modules.exports.screens_load import load_day
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
 
@@ -36,6 +39,17 @@ _LINKABLE_CHARS = 5
 #: A WhatsApp list holds ten rows, and one is "Ninguna".
 _ROWS_MAX = 9
 _SUBJECT_MAX = 60
+#: A loading day and hour as a button carries them.
+DAY_ARG = "%Y%m%d"
+HOUR_ARG = "%H%M"
+
+#: A text to send about a mail: its id, buttons and values.
+type Offer = tuple[str, tuple[Button, ...], dict[str, object]]
+
+
+def news(mail: ReadMail) -> str:
+    """What the message itself says: its plain text, else its HTML's, without the older ones."""
+    return mail_text.latest(mail.body or mail.html_text)
 
 
 def _written(mail: ReadMail) -> str:
@@ -65,6 +79,84 @@ async def link(
     await records.answer_mail(conn, by, mail.message_id, operation.id)
 
 
+def _at(hour: time | None) -> str:
+    return f", {hour:%H:%M} h" if hour else ""
+
+
+async def _loading_offer(
+    task: TaskContext, operation: records.Operation, mail: ReadMail, text: str
+) -> Offer | None:
+    """EM-072 or EM-073 for a day the operation does not have; None when it says nothing new."""
+    if (found := mail_text.loading(text)) is None:
+        return None
+    today = mail.received.astimezone(ZoneInfo(task.timezone)).date()
+    if (day := load_day(f"{found.day}/{found.month}", today)) is None:
+        return None
+    old, kept = operation.load_date, operation.load_time
+    if day == old and found.hour in (None, kept):
+        return None
+    arg = f"{operation.id}_{day:{DAY_ARG}}" + (f"_{found.hour:{HOUR_ARG}}" if found.hour else "")
+    words = task.texts
+    buttons: tuple[Button, ...]
+    if old is None or (day == old and kept is None):
+        buttons = (
+            button("mdate", words["EM-101"], arg),
+            button("edit", words["EM-151"], f"{operation.id}_date"),
+        )
+        return "EM-072", buttons, {"date": f"{day:%d/%m/%Y}", "hour": _at(found.hour)}
+    buttons = (
+        button("mdate", words["EM-149"], arg),
+        button("open", words["EM-150"], operation.id),
+    )
+    was, now = f"{old:%d/%m/%Y}{_at(kept)}", f"{day:%d/%m/%Y}{_at(found.hour or kept)}"
+    return "EM-073", buttons, {"old": was, "new": now}
+
+
+async def _unit_offer(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    operation: records.Operation,
+    mail: ReadMail,
+    text: str,
+) -> Offer | None:
+    """EM-019 with what the mail says of the unit, unless it is all noted already."""
+    read = mail_text.unit_facts(text)
+    noted = await records.get_unit(conn, operation.id)
+    if all(name in unit.EXTRAS or getattr(noted, name, None) == value for name, value in read.items()):
+        return None
+    shown = "\n".join(unit.line(name, read[name]) for name in unit.names() if name in read)
+    buttons = (
+        button("munit", task.texts["EM-123"], f"{operation.id}_{mail.id}"),
+        button("unit", task.texts["EM-124"], operation.id),
+    )
+    return "EM-019", buttons, {"unit": shown}
+
+
+async def _offer(
+    task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, mail: ReadMail
+) -> None:
+    """Tell what the forwarder's mail says; nothing changes until a tap (R-E34)."""
+    text = news(mail)
+    offers = [
+        await _loading_offer(task, operation, mail, text),
+        await _unit_offer(task, conn, operation, mail, text),
+    ]
+    if mail_text.inspection(text):
+        seals = (
+            button("seal", task.texts["EM-114"], operation.id),
+            button("open", task.texts["EM-156"], operation.id),
+        )
+        offers.append(("EM-074", seals, {}))
+    found = [offer for offer in offers if offer is not None]
+    if not found:
+        return
+    for person in sorted(await task.holders(conn, ids.AREA)):
+        if not mail.verified:
+            await task.notify(conn, person, "EM-081", record=operation.number)
+        for text_id, buttons, values in found:
+            await task.notify(conn, person, text_id, record=operation.number, buttons=buttons, **values)
+
+
 @dataclass(frozen=True)
 class ExportsMail:
     """What exports does about mail: takes the forwarder's and asks whose it is."""
@@ -83,6 +175,8 @@ class ExportsMail:
         if len(named) == 1 and mail.verified:
             await register_thread(conn, mail.thread_id, ids.NAME, str(named[0].id))
             await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, "linked", named[0].id))
+            await _offer(task, conn, named[0], mail)
+        # shortcut: a mail that is asked about is not read; its text is gone by the time of the answer.
         elif not await records.thread_asked(conn, mail.thread_id):
             waiting = [*named, *(o for o in operations if o.booking is None)]
             await _ask(task, conn, mail, waiting[:_ROWS_MAX])
@@ -91,7 +185,12 @@ class ExportsMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A message of an operation's thread: nothing is read from it yet."""
+        """Read a forwarder's message in an open operation's thread (R-E34)."""
+        if mail.sender not in self.settings.current.forwarders:
+            return
+        operation = await records.get_operation(conn, int(record))
+        if operation is not None and operation.state == "open":
+            await _offer(task, conn, operation, mail)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Exports sends no mail yet."""

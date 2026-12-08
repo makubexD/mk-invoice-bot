@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from decimal import Decimal
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
@@ -21,7 +20,8 @@ _KEPT: Mapping[str, tuple[records.Remembered, str]] = {
 }
 
 
-async def _ask(ctx: ModuleContext, operation: records.Operation) -> None:
+async def ask(ctx: ModuleContext, operation: records.Operation) -> None:
+    """Ask for the pasted block (EM-020)."""
     await ctx.set_focus("unit", {"operation": operation.id})
     await ctx.reply("EM-020", record=operation.number)
 
@@ -84,19 +84,14 @@ async def note(
 
 async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
     """One line per fact, "—" for what is missing."""
-    lines = []
-    for name, value in (await facts(ctx, noted)).items():
-        if isinstance(value, Decimal):
-            value = f"{value.normalize():f} kg"
-        lines.append(f"{unit.label(name)}: {value or '—'}")
-    return "\n".join(lines)
+    return "\n".join(unit.line(name, value) for name, value in (await facts(ctx, noted)).items())
 
 
 @screen("unit")
 async def _unit(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """The card's "Datos de unidad" and EM-019's "Corregir"."""
     if (operation := await workable(ctx, arg)) is not None:
-        await _ask(ctx, operation)
+        await ask(ctx, operation)
 
 
 @step("unit")
