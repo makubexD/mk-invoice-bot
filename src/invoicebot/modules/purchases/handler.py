@@ -15,6 +15,7 @@ from invoicebot.modules.purchases import (
     order,  # noqa: F401  registers its screens
     owing,
     records,
+    reminders,  # noqa: F401  registers its screens
     replace,  # noqa: F401  registers its screens
     replies,  # noqa: F401  registers its screens
     rights,

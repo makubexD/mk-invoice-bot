@@ -93,6 +93,6 @@ def build(
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
-        summary=PurchasesSummary(),
+        summary=PurchasesSummary(settings),
         mail=PurchasesMail(roles),
     )
