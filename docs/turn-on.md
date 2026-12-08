@@ -3,7 +3,7 @@
 What is built but off, in the order to turn it on. The server commands are in [the runbook](runbook.md) (§19 unless said
 otherwise); this page says what each step needs. Settings are named, never their values.
 
-- **[server]**: only possible on the server today. Whoever looks after the server does it.
+- **[server]**: only possible on the server. Whoever looks after the server does it.
 - **[/admin]**: done in the chat, by the owner or an admin.
 
 ## Where things stand (2026-12-08)
@@ -15,7 +15,7 @@ otherwise); this page says what each step needs. Settings are named, never their
   step also names the secrets and `google.accounts` entries it needs.
 - SUNAT lookups use the fake port (`sunat.port` is not set) and the SUNAT validity check is off
   (`sunat.validez_api.enabled: false`).
-- The live image is one merge behind `main` (the exports follow-ups). Deploy before the first step.
+- The live image is behind `main` (no "Módulos" screen yet). Deploy before the first step.
 
 | Order | What               | Why here                                                      |
 | ----- | ------------------ | ------------------------------------------------------------- |
@@ -31,26 +31,23 @@ otherwise); this page says what each step needs. Settings are named, never their
 
 ## Every time a module is turned on
 
-`/admin` cannot turn a module on or off. Each turn-on is:
+1. **[server]** Once per module, if it needs them: its secrets and `google.accounts` entries in `config.yaml`.
+2. **[/admin]** "Módulos" → the module → "Datos": pick the Google accounts, paste the folder and sheet links. The bot
+   checks each file before saving it. Settings not listed there still go in `erp.yaml` (**[server]**;
+   `config/erp.example.yaml` shows the shape).
+3. **[server]** Sign the Google accounts in (runbook §1, copy the token into the container) when the module needs a new
+   account or new permissions. The permissions asked cover the modules that are on or have saved "Datos", so choose the
+   account first, sign in, then paste the links.
+4. **[/admin]** "Módulos" → the module → "Encender" → "Confirmar". It is refused with the reason while the module would
+   not start. The bot restarts and publishes the Menú by itself.
+5. **[/admin]** Open the card again. "encendido" is good; "con error" says which key or module is the problem. What only
+   the server holds (a password, a sign-in) shows here, after the restart.
 
-1. **[server]** Add the module to `enabled` and its section to `erp.yaml` (`config/erp.example.yaml` shows the shape).
-2. **[server]** `uv run python scripts/check_erp_config.py <erp.yaml>`. It checks only `catalog`, `bank` and `expenses`:
-   for the others, `ok` proves nothing.
-3. **[server]** Sign the Google accounts in again (runbook §1, copy the token into the container). The permissions asked
-   depend on which modules are on. The owner may have to accept Google's screen.
-4. **[server]** Restart, then `invoicebot telegram commands` (the Menú).
-5. **[server]** Check the log. No output is good:
+A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
+unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
+`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**).
 
-   ```sh
-   podman logs --since 5m "$APP" 2>&1 | grep -E "ERP modules rejected|ERP module .* stays off|erp\.yaml (rejected|names)|cannot start|bank password secret missing"
-   ```
-
-A wrong value or an unknown key in **any** module's section turns **every** module off, `/admin` included (a pasted link
-where an id belongs is enough). Capture keeps working. Only a _missing_ key in `sales`, `purchases`, `exports` or
-`results` turns off just that one.
-
-"Ajustes" shows a module's settings only once it is on, so the first values always go in `erp.yaml`. Later changes made
-in "Ajustes" win over the file.
+What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
 
 ## 1. `receipts` (Recibos)
 
@@ -62,7 +59,7 @@ in "Ajustes" win over the file.
 - Which Google account owns them.
 - Who may send receipts.
 
-**[server]** `modules.receipts`: `account`, `folder_id`, `sheet.spreadsheet_id`, `sheet.tab`; then the turn-on steps.
+**[/admin]** "Módulos" → "Recibos" → "Datos": the Google account, the folder, the sheet and tab; then the turn-on steps.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Recibos" (or invite them, or approve their request to
 join). Later, the folder and sheet are under "Ajustes" → "Archivos".
@@ -108,7 +105,7 @@ database, a hand test on the phone of whoever will keep the catalog, one trial l
 - For the first load: the Google account, the Drive folder with the old invoices and sheets, what each one holds, and
   which senders' mail to read.
 
-**[server]** `catalog` in `enabled`; every setting has a default. The first load needs `modules.catalog.load`, then
+**[/admin]** "Encender"; every setting has a default. **[server]** The first load needs `modules.catalog.load`, then
 `invoicebot catalog-load --drive <folder id>` (`--dry-run` first), with its own read-only Google sign-in, revoked
 afterwards.
 
@@ -128,12 +125,14 @@ afterwards.
   first month wanted, its code in the Gastos book, and the PDF password if it has one.
 - A list of the old file names, so the bot recognises the months you already have.
 
-**[server]** `modules.bank` (folder and accounts). Also write the **whole** `modules.expenses` section of step 5, but
-leave `expenses` out of `enabled`: the check script refuses a partial one. Store each password as a `bank_…` secret.
+**[server]** Store each PDF password as a `bank_…` secret. The old file names (`legacy_pattern`) go in `erp.yaml`, on an
+account written there: an account added in the chat cannot have them.
 
-**[/admin]** "Ajustes" → "Archivos" → "Carpeta de estados"; "Horarios" → "Aviso estados"; "Cuentas" (name, book code, on
-or off). A new account or any other field is **[server]**. Changing a book code makes the check of past months compare
-the new code with old rows (E-D254, still open). Give "Admin" only to people allowed to know the statement passwords.
+**[/admin]** "Módulos" → "Estados de cuenta" → "Datos": the Google account, the statements folder and "Nueva cuenta" for
+each account (the password is picked by its secret name). Later: "Ajustes" → "Archivos" → "Carpeta de estados";
+"Horarios" → "Aviso estados"; "Cuentas" (name, book code, on or off). Changing a book code makes the check of past
+months compare the new code with old rows (E-D254, still open). Give "Admin" only to people allowed to know the
+statement passwords.
 
 **First check:** `/admin` → "Estados de cuenta" lists the missing months. Send one PDF: it answers with the account, the
 month and the saved name. Have the first real one checked on the server.
@@ -150,8 +149,8 @@ month and the saved name. Have the first real one checked on the server.
 **You provide:** the invoices folder, the book and its tab, the accountants' copy (a different file; the bot overwrites
 that whole tab), and which mailbox receives invoices.
 
-**[server]** Finish `modules.expenses` (`account`, `mailbox_account`, `facturas_folder_id`, `book`, `accountants_copy`),
-add `expenses` to `enabled`, sign both accounts in.
+**[/admin]** "Módulos" → "Gastos" → "Datos": both Google accounts, the invoices folder, the book and the copy.
+**[server]** Sign both accounts in.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Gastos". "Ajustes" → "Archivos" (book, first row, copy,
 invoices folder), "Horarios", "Gastos" (cash name, days to search an invoice).
@@ -180,8 +179,11 @@ bancos" switch); the wording of a few Gastos messages.
 - The company mailbox, and a Drive folder for quotations and purchases in the Gastos account's Drive.
 - Customers with their e-mail in the catalog.
 
-**[server]** `mail.account` (pin its address under `google.accounts` in `config.yaml`), `operations_folder_id`,
-`modules.sales.proforma_templates.es` and `proforma_tab`. The mailbox sign-in lets the bot read and send mail.
+**[server]** Pin the mailbox's address under `google.accounts` in `config.yaml` and sign it in; that sign-in lets the bot
+read and send mail.
+
+**[/admin]** "Módulos" → "Ventas" → "Datos": the Google account, the company mail, the operations folder and the
+proforma with its tab.
 
 **[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Ventas" and "Correo". "Ajustes" → "Ventas" (number prefix,
 validity days, margin, usual account). "Mensajes": payment terms (VE-303), the mail texts (VE-201 to VE-203) and the
@@ -206,7 +208,7 @@ Catálogo; an address cannot be removed): otherwise later mail from it counts as
 
 **You provide:** nothing.
 
-**[server]** `results` in `enabled`.
+**[/admin]** "Módulos" → "Resultados" → "Encender".
 
 **[/admin]** "Ajustes" → "Gastos" → "Categorías embarque" (owner only): expenses in these categories ask for their
 container.
@@ -221,7 +223,7 @@ and anexo codes in the catalog (no anexo, no guide).
 **You provide:** the letterhead lines, the seller block, and a logo, header and signature image (PNG or JPEG, up to 3
 MB; send transparent ones as files). The spec expects the images; the bot makes the PDF without them.
 
-**[server]** `exports` in `enabled`, sign in again.
+**[/admin]** "Módulos" → "Embarques" → "Datos", then "Encender". **[server]** Sign in again.
 
 **[/admin]** "Mensajes": EM-301 (letterhead) and EM-304 (seller; without it no packing PDF). "Ajustes" → "Embarques"
 (loading time, weight, Incoterm, port, notice hours, who sees amounts, the images). "Permisos" → "Ver permisos" → the
@@ -255,15 +257,11 @@ Meta (**[server]**) and "Ajustes" → "WhatsApp" → "Pagar plantillas" (owner o
 
 Recommended, not built, most useful first:
 
-| #   | Today on the server                                      | Recommendation                                                                                                        |
-| --- | -------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| 1   | Which modules are on, and why one failed (log only)      | A "Módulos" screen showing on, off and the reason. Small.                                                             |
-| 2   | One bad value turns every module off, `/admin` included  | Turn off only the bad module. Make the check script check every module. Small; do it before 3.                        |
-| 3   | Turning a module on or off, and its first settings       | An on/off switch in "Módulos" that lets you fill the missing settings first. A switch alone would not be enough.      |
-| 4   | Folders, sheets, proforma and tab, mailbox, new accounts | Put them in "Ajustes", editable while the module is off (part of 3).                                                  |
-| 5   | The Menú after a module is turned on or off              | Publish it automatically. Small.                                                                                      |
-| 6   | Google sign-in, also when a token expires                | A sign-in link in the chat. Needs a fixed web address first (the tunnel's changes) and another kind of Google client. |
-| 7   | Perunio credits left                                     | Show them in `/admin`. Small.                                                                                         |
+| #   | Today on the server                       | Recommendation                                                                                                        |
+| --- | ----------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| 1   | Google sign-in, also when a token expires | A sign-in link in the chat. Needs a fixed web address first (the tunnel's changes) and another kind of Google client. |
+| 2   | Undoing a value chosen in "Datos"         | "Original" there, as in "Ajustes". Small.                                                                             |
+| 3   | Perunio credits left                      | Show them in `/admin`. Small.                                                                                         |
 
-Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores. Without 6, a
+Keep on the server: secrets (bank passwords, API keys, tokens), first loads, deploys, backups and restores. Without 1, a
 new module that needs new Google permissions still needs the server once.

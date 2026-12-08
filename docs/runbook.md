@@ -498,19 +498,28 @@ The order to turn the modules on, and what each one needs, is in [turn-on.md](tu
 
 The ERP modules sit in front of capture; capture works the same with every module off.
 
-1. **Turn a module on.** Copy `config/erp.example.yaml` to `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, and
-   list the modules under `enabled`. Check it, then restart the app; `erp.yaml` is read only at startup:
+1. **Turn a module on.** `/admin` → **Módulos** → the module → **Datos** if it needs values, then **Encender**
+   ([turn-on.md](turn-on.md)). The bot restarts by itself. The first time, copy `config/erp.example.yaml` to
+   `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, with `enabled: [admin]`. A hand edit of that file is read only
+   at startup: check it, then restart:
 
    ```sh
    uv run python scripts/check_erp_config.py "$LIVE_ROOT/config/erp.yaml"
    podman restart -t 90 "$APP"
    ```
 
-   The check prints `ok` or the reason. A missing file means no module is on; an invalid one starts the bot with
-   every module off.
+   The check prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
+   module alone, and only a file wrong as a whole turns every module off.
 
-2. **Publish the Menú.** Run the command from §11 again. Each person with a Telegram id gets the commands of the
-   areas they hold:
+   What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.
+   To go back to the file, delete the row and restart (`PG` as in step 4):
+
+   ```sh
+   podman exec "$PG" psql -U invoicebot -d invoicebot -c "DELETE FROM k_settings WHERE key = 'switch/<module>'"
+   ```
+
+2. **Publish the Menú.** The bot does it at each start. By hand, each person with a Telegram id gets the commands
+   of the areas they hold:
 
    ```sh
    podman exec "$APP" invoicebot telegram commands
@@ -608,8 +617,9 @@ for. The values in `erp.yaml` are only the defaults (admin spec R-A25).
 
 Empresa holds the company's own anexos, added and removed one at a time (admin spec R-A26). Cuentas, shown with `bank`
 on, changes an account's name, book code and whether it is on (R-A27); rows already in the book keep their old code, so
-the check of a past month compares the new code with them. A new account, and every other field of one, is added in
-`erp.yaml` (E-D252). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
+the check of a past month compares the new code with them. A new account is added in
+**Módulos** → Estados de cuenta → Datos → Nueva cuenta (R-A34) or in `erp.yaml`; its other fields are changed where it
+was added (a code added in the chat can be written again). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
 
 ### A person's e-mail (admin spec R-A22)
 
@@ -670,7 +680,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   120 characters, at most 8 entries and no repeated code. Take the real values from the company's Ficha RUC (SUNAT
   SOL) and put them only in the live `erp.yaml`. An empty or missing list means branches are saved without an anexo.
   `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then restart. A
-  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns every module off.
+  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the catalog stays off.
 - **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
   because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
   runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in
