@@ -40,7 +40,16 @@ EXPECTED_TABLES = {
     "k_audit",
     "k_focus",
     "k_grants",
+    "k_held_messages",
+    "k_held_template",
     "k_invites",
+    "k_mail_cursor",
+    "k_mail_failures",
+    "k_mail_seen",
+    "k_mail_sends",
+    "k_mail_threads",
+    "k_notice_sent",
+    "k_numbers",
     "k_people",
     "k_settings",
     "k_texts",
@@ -434,3 +443,66 @@ async def test_padron_has_the_address_columns(
         "kilometro",
     }
     assert expected <= await _columns(db_pool, "padron")
+
+
+@pytest.mark.parametrize(
+    ("table", "column"),
+    [
+        ("expenses_expenses", "folder_suffixed"),
+        ("expenses_payments", "direction"),
+        ("expenses_book_rows", "kind"),
+        ("expenses_book_rows", "ref"),
+        ("k_held_messages", "outbox_id"),
+        ("k_mail_sends", "next_try_at"),
+        ("k_mail_sends", "thread_id"),
+    ],
+)
+async def test_the_quotations_seams_add_their_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], table: str, column: str
+) -> None:
+    """R-Q8, R-Q9, R-Q16, E-D213: the columns of the quotations seams exist after upgrade head."""
+    assert column in await _columns(db_pool, table)
+
+
+INSERT_BOT_ROW = """
+    INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, date_text, concept, state, kind)
+    VALUES ('bot', %s, 'DEMO', '07/12', 'invented', 'pending', %s)
+"""
+
+
+async def test_a_bot_book_row_without_a_payment_must_be_income(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q16: an income row has no payment; an expense row of the bot still needs one."""
+    async with db_pool.connection() as conn:
+        await conn.execute(INSERT_BOT_ROW, ("income-1", "income"))
+        with pytest.raises(CheckViolation):
+            await conn.execute(INSERT_BOT_ROW, ("expense-1", "expense"))
+        await conn.rollback()
+
+
+async def test_an_outbox_row_is_held_once(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-Q8, E-D213: a retried outbox row cannot be held a second time."""
+    held = (
+        "INSERT INTO k_held_messages (outbox_id, profile_id, body, rule_id) "
+        "VALUES (1, 'tester', 'invented', 'K-012')"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(held)
+        with pytest.raises(UniqueViolation):
+            await conn.execute(held)
+        await conn.rollback()
+
+
+async def test_a_record_has_one_live_send(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """R-Q9, E-D213: a second ``sending`` row for one record is refused; a finished one is not live."""
+    send = (
+        "INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, state) "
+        "VALUES (%s, 'demo', '1', 'tester', %s)"
+    )
+    async with db_pool.connection() as conn:
+        await conn.execute(send, ("a@example.invalid", "failed"))
+        await conn.execute(send, ("b@example.invalid", "sending"))
+        with pytest.raises(UniqueViolation):
+            await conn.execute(send, ("c@example.invalid", "sending"))
+        await conn.rollback()
