@@ -31,6 +31,8 @@ class PaymentShown:
     row: str
     next_proof: int
     cancelled: bool
+    expense_id: int
+    payment_id: int | None
 
 
 @dataclass(frozen=True)
@@ -50,6 +52,17 @@ def env_from(slot: SeamSlot, timezone: str) -> ExpensesEnv:
     if not isinstance(slot.held, screens.Seams):
         raise RuntimeError("expenses is not built")
     return slot.held.env(timezone)
+
+
+def short_name(name: str) -> str:
+    """A supplier's name as an expense folder takes it: no parentheses, cleaned of what Drive refuses."""
+    bare = name.replace("(", "").replace(")", "")
+    return names.clean_short_name(bare) or bare
+
+
+def proof_extension(mime: str) -> str | None:
+    """The extension a proof of this type is filed with, or None when it is no photo or PDF."""
+    return next((ext for ext, known in drive.EXTENSIONS.items() if known == mime and ext != "xml"), None)
 
 
 async def settle(ctx: ModuleContext, env: ExpensesEnv, expense_id: int, staged: StagedFile | None) -> None:
@@ -81,6 +94,8 @@ async def shown(conn: Conn, expense_id: int, payment: Payment | None = None) -> 
         names.concept(expense.folder_name, expense.invoice_state, expense.invoice_doc),
         1 + sum(name.startswith(names.PROOF_PREFIXES["out"]) for name in proofs),
         expense.state == "cancelled",
+        expense_id,
+        None if payment is None else payment.id,
     )
 
 

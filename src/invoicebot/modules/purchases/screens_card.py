@@ -17,6 +17,7 @@ from invoicebot.modules.purchases.screens import (
     Seams,
     button,
     listing,
+    may_pay,
     number_in,
     screen,
     supplier_name,
@@ -62,8 +63,7 @@ async def _card(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     await _show(ctx, request)
 
 
-# shortcut: paying and cancelling are part 2's; until then their rows show the card again.
-screen("pay")(_card)
+# shortcut: cancelling is not built yet; until then its row shows the card again, as "Más tarde" does.
 screen("later")(_card)
 screen("cancel")(_card)
 
@@ -99,7 +99,7 @@ def _rows(ctx: ModuleContext, request: records.Request, owed: Decimal) -> tuple[
     rows = []
     if request.state in OPEN_STATES:
         rows.append(button("price", ctx.texts["CP-120"], request.id))
-    visible_pay = "gastos" in ctx.areas
+    visible_pay = may_pay(ctx)
     if owed and visible_pay:
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
     if request.expense_id is not None and visible_pay:

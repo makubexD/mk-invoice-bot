@@ -8,11 +8,11 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import PURCHASES, ChoiceKind, LiveSection, NumberKind, Setting
 from invoicebot.kernel.numbers import PREFIX_KEY
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import handler, ids, screens
+from invoicebot.modules.purchases import handler, ids, screens, screens_pay
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
@@ -45,9 +45,18 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff(f"missing {', '.join(missing)}")
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
+    if deps.media is None:
+        raise ModuleOff("the channels' files are not wired")
     settings = _live(erp)
     seams = screens.Seams(
-        settings, deps.folders, erp.operations_folder_id, catalog_api.load_matching(erp), roles
+        settings,
+        deps.folders,
+        erp.operations_folder_id,
+        catalog_api.load_matching(erp),
+        roles,
+        deps.media,
+        deps.slots,
+        deps.expenses_seams,
     )
     return Module(
         name=NAME,
@@ -57,6 +66,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=handler.PurchasesHandler(seams),
         text_steps=frozenset(screens.STEPS),
+        files=FileSteps(screens_pay.FILE_STEPS, lambda _focus: None, "payproof"),
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,

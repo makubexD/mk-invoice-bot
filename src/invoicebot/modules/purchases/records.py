@@ -100,6 +100,17 @@ class Offer:
     valid_until: date | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Payment:
+    """One payment to the supplier: ``amount`` in the request's currency, the account's in its own."""
+
+    amount: Decimal
+    paid_on: date
+    account_code: str
+    account_amount: Decimal
+    expense_payment_id: int | None
+
+
 _INSERT_REQUEST_SQL = """
     INSERT INTO purchases_requests
         (number, from_sale, supplier_id, currency, place_branch_id, deliver_on, folder_id, created_by)
@@ -207,6 +218,14 @@ _MOVED_SQL = """
            coalesce(sum(p.amount) FILTER (WHERE p.direction = 'in'), 0), r.money_back
     FROM purchases_requests r LEFT JOIN purchases_payments p ON p.request_id = r.id
     WHERE r.id = %s GROUP BY r.id
+"""
+_EXPENSE_SQL = "UPDATE purchases_requests SET expense_id = %s WHERE id = %s AND expense_id IS NULL"
+_INSERT_PAYMENT_SQL = """
+    INSERT INTO purchases_payments
+        (request_id, direction, amount, currency, paid_on, account_code, account_amount,
+         expense_payment_id, created_by)
+    VALUES (%(request_id)s, 'out', %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
+            %(account_amount)s, %(expense_payment_id)s, %(created_by)s)
 """
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
@@ -447,3 +466,17 @@ def _plain(lines: Sequence[Line]) -> list[dict[str, Any]]:
         {key: str(value) if isinstance(value, Decimal) else value for key, value in asdict(line).items()}
         for line in lines
     ]
+
+
+async def set_expense(conn: AsyncConnection[Any], by: By, request: Request, expense_id: int) -> None:
+    """Record the request's expense; the caller holds the request's lock."""
+    await conn.execute(_EXPENSE_SQL, (expense_id, request.id))
+    await audit_change(conn, by, "expense", request.number, {"request": request.id, "expense": expense_id})
+
+
+async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, payment: Payment) -> None:
+    """Record a payment to the supplier (R-Q65); the caller holds the request's lock."""
+    params = {**asdict(payment), "request_id": request.id, "currency": request.currency}
+    await conn.execute(_INSERT_PAYMENT_SQL, {**params, "created_by": by.actor})
+    detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
+    await audit_change(conn, by, "payment", request.number, detail)

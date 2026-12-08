@@ -225,6 +225,11 @@ PURCHASES = Catalog(
         "CP-167": "No pude leer Drive y no guardé la solicitud. Escribe la fecha otra vez en un rato.",
         "CP-168": "{supplier} · {state}{sale}\n{lines}\nSin precios todavía.",
         "CP-169": "{supplier} · {state}{sale}\nÚltima versión: {reference} · {net} sin IGV",
+        "CP-170": "Pago de {amount} desde {account}. Faltan {owed}.",
+        "CP-171": "Pago de {amount} desde {account}. Pagado completo.",
+        "CP-172": "El gasto de esta compra está anulado: no guardé nada.",
+        "CP-173": "No puedes cambiar el gasto de esta compra: no guardé nada.",
+        "CP-174": "No pude leer Drive y no guardé nada. Envíame el archivo otra vez en un rato.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

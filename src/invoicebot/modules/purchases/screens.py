@@ -13,10 +13,13 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
+from invoicebot.kernel.files import Media, MediaFile, MediaRefused, MediaUnavailable, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records, rights
 from invoicebot.modules.purchases.settings import PurchasesSettings
 
@@ -43,6 +46,29 @@ class Seams:
     operations_folder_id: str
     matching: catalog_api.Matching
     roles: Roles
+    media: Media
+    slots: SlowSlots
+    expenses: SeamSlot
+
+    def expenses_env(self, ctx: ModuleContext) -> expenses_api.ExpensesEnv:
+        """What ``expenses`` writes with; ask :func:`may_pay` first."""
+        return expenses_api.env_from(self.expenses, ctx.timezone)
+
+
+def may_pay(ctx: ModuleContext) -> bool:
+    """Whether this person may write the expense a payment or an invoice goes into (R-Q64, R-Q77)."""
+    return "gastos" in ctx.areas and ctx.module_on("expenses")
+
+
+async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
+    """The file of the message, or None when it brings none that can be read."""
+    if not msg.attachments:
+        return None
+    try:
+        async with seams.slots.hold():
+            return await seams.media.read(msg.channel, msg.attachments[0])
+    except (MediaRefused, MediaUnavailable):
+        return None
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
