@@ -23,6 +23,8 @@ ROUTE_NOW = "K-109"
 ROUTE_SUMMARY = "K-110"
 ROUTE_OFF = "K-111"
 SUMMARY_AT_LABEL = "K-516"
+IGV_LABEL = "K-517"
+IGV_REFUSED = "K-518"
 #: R-Q3: the notice types' names.
 _NOTICE_LABELS = {
     "K-102": "Cotización enviada",
@@ -90,6 +92,8 @@ KERNEL = Catalog(
         ROUTE_OFF: "Silencio",
         **_ROUTE_WORDS,
         SUMMARY_AT_LABEL: "Hora del resumen",
+        IGV_LABEL: "IGV",
+        IGV_REFUSED: "El IGV va de 0 a 99 %.",
     },
     title="General",
     kinds={
@@ -102,7 +106,9 @@ KERNEL = Catalog(
         FILE_PHOTO: VALUE_WORD,
         FILE_OTHER: VALUE_WORD,
         AYUDA_MENU_DESCRIPTION: MENU_DESCRIPTION,
-        **dict.fromkeys((*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL), LABEL),
+        **dict.fromkeys(
+            (*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL, IGV_LABEL), LABEL
+        ),
         BUTTON_PENDING: LABEL,
         **dict.fromkeys((*_ROUTE_WORDS, *WEEKDAYS), VALUE_WORD),
     },

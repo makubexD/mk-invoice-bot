@@ -7,7 +7,10 @@ E4a part 3's monthly check (R-G19) calls ``month_lines`` and appends each line's
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
+from typing import Any, Literal
+
+from pydantic import BaseModel, ConfigDict
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
@@ -38,9 +41,11 @@ __all__ = [
     "ACCOUNT_KEYS",
     "NAME",
     "OPEN_BUTTON_ID",
+    "AccountFacts",
     "BankLine",
     "BookTotals",
     "build",
+    "host_accounts",
     "month_lines",
     "month_name",
     "open_statements",
@@ -50,6 +55,24 @@ NAME = ids.NAME
 OPEN_BUTTON_ID = ids.OPEN
 #: The prefix of the accounts' settings; a module that reads the accounts follows it (E-D253).
 ACCOUNT_KEYS = "bank.accounts."
+
+
+class AccountFacts(BaseModel):
+    """What another module reads of a company account; its statement keys stay the bank's."""
+
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    code: str
+    name: str
+    currency: Literal["PEN", "USD"]
+    sheet_code: str
+    active: bool = True
+
+
+def host_accounts(erp: ErpConfig) -> Sequence[Any]:  # the host file's YAML
+    """The accounts as ``erp.yaml`` gives them; a reader follows :data:`ACCOUNT_KEYS` for changes."""
+    accounts: Sequence[Any] = erp.modules.get("bank", {}).get("accounts", [])
+    return accounts
 
 
 def open_statements(areas: frozenset[str]) -> Button | None:

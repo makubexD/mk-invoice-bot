@@ -150,3 +150,13 @@ modules: {}
   #   invoice_days_before: 15
   #   # Minutes between two writes of the accountants' copy (1-1440).
   #   copy_delay_minutes: 5
+  # sales:
+  #   # R-Q30: the proforma template of each language ("es" is required) and the tab the PDF is made of.
+  #   # Sales also needs operations_folder_id, mail and modules.expenses.account (its Drive and Sheets).
+  #   proforma_templates:
+  #     es: "example-template-es-id"
+  #   proforma_tab: "Cliente"
+  #   # /admin changes these four (defaults shown); without default_account, the first active USD account.
+  #   number_prefix: "COT"
+  #   validity_days: 2
+  #   margin_pct: 10

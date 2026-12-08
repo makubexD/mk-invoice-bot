@@ -182,13 +182,13 @@ company's real wording in /admin; the public defaults are neutral (E-D158).
 
 Host config `config/erp.yaml` (R-Q2), each with its reason:
 
-| Key                                                                   | Reason                                                                                                                |
-| --------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `mail.account`                                                        | The Google account whose OAuth token the bot holds: a secret's name, pinned in `google.accounts` (P4).                |
-| `mail.poll_minutes` (default 5)                                       | Load on the Gmail API quota and the server; not a business choice.                                                    |
-| `operations_folder_id`                                                | A Drive folder id, set once by the runbook; a top-level key, since `sales`, `purchases` and the number series use it. |
-| `sales.proforma_templates` (language → file id), `sales.proforma_tab` | Drive file ids and the template's tab name, which must match the file's structure (P5).                               |
-| `notices.whatsapp_template` (name, language)                          | The name Meta registered (P7); its wording is Meta's, not the bot's (E-D131).                                         |
+| Key                                                                                   | Reason                                                                                                                |
+| ------------------------------------------------------------------------------------- | --------------------------------------------------------------------------------------------------------------------- |
+| `mail.account`                                                                        | The Google account whose OAuth token the bot holds: a secret's name, pinned in `google.accounts` (P4).                |
+| `mail.poll_minutes` (default 5)                                                       | Load on the Gmail API quota and the server; not a business choice.                                                    |
+| `operations_folder_id`                                                                | A Drive folder id, set once by the runbook; a top-level key, since `sales`, `purchases` and the number series use it. |
+| `modules.sales.proforma_templates` (language → file id), `modules.sales.proforma_tab` | Drive file ids and the template's tab name, which must match the file's structure (P5).                               |
+| `notices.whatsapp_template` (name, language)                                          | The name Meta registered (P7); its wording is Meta's, not the bot's (E-D131).                                         |
 
 ## 4. Data (expand-only; one migration per phase)
 
@@ -271,6 +271,8 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 | K-509  | en el resumen                       |
 | K-510  | silencio                            |
 | K-516  | Hora del resumen                    |
+| K-517  | IGV                                 |
+| K-518  | El IGV va de 0 a 99 %.              |
 | AD-030 | ¿Qué aviso cambio?                  |
 | AD-031 | {type}: {route}. ¿Cómo lo quieres?  |
 | AD-032 | Listo: {type}, {route}.             |
@@ -488,6 +490,13 @@ The template of R-Q8 is not a text of this table (E-D131).
 | VE-524 | enviado desde Gmail directamente                                                                                                                    |
 | VE-525 | un Excel                                                                                                                                            |
 | VE-526 | este archivo                                                                                                                                        |
+| VE-530 | Prefijo de número                                                                                                                                   |
+| VE-531 | Días de validez                                                                                                                                     |
+| VE-532 | Margen sugerido                                                                                                                                     |
+| VE-533 | Cuenta habitual                                                                                                                                     |
+| VE-534 | El prefijo son de 1 a 8 letras o números.                                                                                                           |
+| VE-535 | La validez va de 1 a 90 días.                                                                                                                       |
+| VE-536 | El margen va de 0 a 1000 %.                                                                                                                         |
 
 Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's contact who wrote, else the customer's
 short name. VE-018 `{prices}` is `Gaseosa A 1.00 · Gaseosa B 2.00 USD`. VE-051 `{valid}` is ` · vence {date}` while
@@ -753,3 +762,5 @@ CP-522 or the typed note. CP-079 `{text}` is the mail it will send (CP-209 or CP
 | E-D214 | 2026-12-07. R-Q8 holds at send, not at queueing, so a window that closes in between is covered. The outbox closes the held row as sent, lists it in `k_held_messages` and queues a copy of it when the person writes (changed by E-D220: one hold store for modules and capture, documents included). The outbox payload does not change, so an older image reads it. The template carries one quick reply, "Ver avisos", whose payload the bot sets; the template Meta approves needs that button.                                                                                                                                                                                                                                                                                                                                                                    |
 | E-D216 | 2026-12-07. `expenses.cash_sheet_code` is the Ajustes → Gastos text GA-543; it may not be the book code of a bank account (GA-544), or cash would count in that bank's line of R-G34. `add_income` writes one row per receipt reference. `correct_income` runs after the commit and answers corrected, not found, more than one, or not written; it changes the stored row only when corrected.                                                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | E-D267 | 2026-12-07. The sales schema additions: `sales_events.attachments` (Gmail attachment id, cleaned name, `file_id` null until saved); `sales_versions.file_digest` (what the bot last wrote in the file, R-Q31) and `send_started_at`; `sales_quotes.accepted_at` and `lapsed_at` (VE-406, R-Q37); and `sales_mail_requests`, since R-Q24 asks before any record exists.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| E-D268 | 2026-12-07. The IGV setting: `purchases.igv_pct` is declared by the kernel (`kernel/igv.py`), offered while a module that works with it is on, so E5b reads it before E5c exists and E5c does not declare it again. Its label and refusal are K-517 and K-518. Capture's `extraction.igv_rates`, the rates a document may show, stays its own.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                         |
+| E-D269 | 2026-12-07. `sales` reads its templates from `modules.sales.*` and uses the ERP's Drive account, `modules.expenses.account` (as E-D120 for the bank), for Drive and Sheets. A missing key leaves only `sales` off, with the key in the log; a bad value or unknown key still turns every module off, as for the others. The /admin labels and refusals of §3's sales settings are VE-530 to VE-536.                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |

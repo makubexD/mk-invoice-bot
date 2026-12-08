@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
+from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.notices import notice_section
 from invoicebot.kernel.setting_store import StoredSetting
@@ -332,6 +333,12 @@ class Module:
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
+    #: It works with the IGV rate, so the kernel offers that setting (E-D268).
+    reads_igv: bool = False
+
+
+class ModuleOff(ValueError):
+    """A factory's refusal that leaves only its own module off; the message names what is missing."""
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:
@@ -425,6 +432,8 @@ class Registry:
         own = [module.settings for module in self.modules if module.settings is not None]
         if any(module.area in NOTICE_AREAS for module in self.modules):
             own.append(notice_section())
+        if any(module.reads_igv for module in self.modules):
+            own.append(igv_section())
         return LiveSettings(own)
 
     def by_name(self, name: str) -> Module:

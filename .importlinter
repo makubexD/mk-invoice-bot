@@ -362,6 +362,38 @@ ignore_imports =
     invoicebot.modules.admin.** -> invoicebot.modules.bank.api
     invoicebot.modules.expenses.** -> invoicebot.modules.bank.api
 
+[importlinter:contract:sales-uses-module-apis]
+name = Sales imports only the catalog's, expenses' and bank's apis (R-Q20)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.sales
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+ignore_imports =
+    invoicebot.modules.sales.** -> invoicebot.modules.bank.api
+    invoicebot.modules.sales.** -> invoicebot.modules.catalog.api
+    invoicebot.modules.sales.** -> invoicebot.modules.expenses.api
+# Nothing in sales imports expenses until the payments of part 2.
+unmatched_ignore_imports_alerting = none
+
+[importlinter:contract:sales-private]
+name = No other ERP module imports sales (R-Q20, R-Q50)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+forbidden_modules =
+    invoicebot.modules.sales
+
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)
 type = forbidden
