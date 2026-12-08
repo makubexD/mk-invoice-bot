@@ -107,6 +107,8 @@ EXPENSES = Catalog(
         "GA-537": "Primera fila libro",
         "GA-538": "Copia contadores",
         "GA-539": "Carpeta Facturas",
+        "GA-543": "Nombre del efectivo",
+        "GA-544": "Ese nombre ya es de un banco. Escribe otro.",
         "GA-540": "La copia de los contadores no puede estar en el mismo archivo que el libro.",
         "GA-541": "La primera fila es un número desde 7.",
         "GA-542": "La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía "
@@ -120,6 +122,7 @@ EXPENSES = Catalog(
     kinds={
         "GA-501": MENU_DESCRIPTION,
         "GA-101": LABEL,
+        "GA-543": LABEL,
         "GA-102": LABEL,
         "GA-103": LABEL,
         "GA-104": LABEL,

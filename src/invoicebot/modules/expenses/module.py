@@ -6,6 +6,7 @@ import asyncio
 from datetime import timedelta
 from functools import partial
 
+from invoicebot.kernel import live_settings
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
@@ -15,6 +16,7 @@ from invoicebot.kernel.live_settings import (
     NumberKind,
     Setting,
     SheetKind,
+    TextKind,
 )
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -65,7 +67,7 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
 
 
 def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
-    """The book, its first row, the accountants' copy and the Facturas folder (admin spec R-A16)."""
+    """The book, its first row, the accountants' copy, the Facturas folder and cash's name (R-A16, R-Q17)."""
     sheet = SheetKind(sheets.tabs, folders.look)
     overwritten = SheetKind(sheets.tabs, folders.look, partial(copy.tab_refusal, sheets))
     return (
@@ -73,6 +75,7 @@ def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...
         Setting("expenses.book.first_row", FILES, "GA-537", NumberKind(), "GA-541"),
         Setting("expenses.accountants_copy", FILES, "GA-538", overwritten, "GA-540"),
         Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
+        Setting("expenses.cash_sheet_code", live_settings.EXPENSES, "GA-543", TextKind(), "GA-544"),
     )
 
 

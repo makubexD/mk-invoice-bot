@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import (
+    book,
     changes,
     drive,
     expenses,
@@ -23,6 +24,7 @@ from invoicebot.modules.expenses import (
     queries,
     rights,
 )
+from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -34,13 +36,20 @@ from invoicebot.modules.expenses.records import (
     NewPayment,
     Payment,
     StagedFile,
+    Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
+from invoicebot.modules.expenses.settings import account_of
 
 __all__ = [
+    "Correction",
     "ExpensesDenied",
+    "NewIncome",
     "StorageUnavailable",
+    "account_of",
+    "add_income",
     "add_payment",
+    "correct_income",
     "create_expense",
     "file_document",
     "get_expense",
@@ -135,6 +144,48 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
     await _require_change(conn, areas, person, expense_id)
     added = await changes.add_payment(conn, expense_id, payment, actor=person, now=now)
     return added, _staged_proof(added.proof_document_id, payment.proof_ext, proof)
+
+
+def _check_income(income: NewIncome) -> None:
+    if income.currency not in ("PEN", "USD") or income.currency != income.account.currency:
+        raise ValueError("an income is in its account's currency, soles or dollars")
+    if not income.amount.is_finite() or income.amount <= 0:
+        raise ValueError("an income is more than zero")
+    if not income.concept.strip():
+        raise ValueError("an income needs a concept")
+
+
+async def add_income(  # the same shape as the other door functions (R-G24)
+    conn: Conn,
+    areas: Collection[str],
+    income: NewIncome,
+    *,
+    person: str,
+    ref: str,
+    now: datetime,
+) -> int:
+    """Record money in with no expense, once per receipt ``ref``; return its book row's id (R-Q16)."""
+    rights.require(areas, "income", person=person)
+    _check_income(income)
+    if not ref:
+        raise ValueError("an income needs the receipt it belongs to")
+    return await book.record_income(conn, income, ref=ref, actor=person, now=now)
+
+
+async def correct_income(  # noqa: PLR0913  # the same shape as the other door functions (R-G24)
+    tx: Tx,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    row_id: int,
+    income: NewIncome,
+    *,
+    person: str,
+    now: datetime,
+) -> Correction:
+    """Correct a money-in row after the commit, as it reaches the sheet (R-Q16)."""
+    rights.require(areas, "income", person=person)
+    _check_income(income)
+    return await book.correct_income(tx, env, row_id, income, actor=person, now=now)
 
 
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:

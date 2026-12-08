@@ -12,6 +12,8 @@ from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId
 
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
+#: Cash: a fixed account with no statement, so no bank account may take its code (R-Q17).
+CASH_CODE = "CASH"
 
 
 class BookSettings(BaseModel):
@@ -51,6 +53,21 @@ def account_for(accounts: Sequence[Account], currency: str) -> Account | None:
     return found[0] if len(found) == 1 else None
 
 
+def account_of(settings: ExpenseSettings, code: str, currency: Literal["PEN", "USD"]) -> Account:
+    """Return the account a payment names: cash, or an active bank account in ``currency`` (R-Q17).
+
+    Raises:
+        ValueError: no active account has that code and currency.
+    """
+    if code == CASH_CODE:
+        name = settings.cash_sheet_code
+        return Account(code=CASH_CODE, name=name, currency=currency, sheet_code=name)
+    for account in settings.accounts:
+        if account.active and (account.code, account.currency) == (code, currency):
+            return account
+    raise ValueError(f"no active account {code!r} in {currency}")
+
+
 class ExpenseSettings(BaseModel):
     """Expenses settings; ``account`` is the Google account whose Drive and Sheets the bot uses (E-D049)."""
 
@@ -64,6 +81,8 @@ class ExpenseSettings(BaseModel):
     daily_at: time = time(8, 0)
     month_check_day: int = Field(3, ge=1, le=28)
     copy_delay_minutes: int = Field(5, ge=1, le=1440)
+    #: How the book and the screens name cash.
+    cash_sheet_code: str = Field("Efectivo", min_length=1)
     accounts: tuple[Account, ...] = ()
 
     @model_validator(mode="after")
@@ -79,6 +98,16 @@ class ExpenseSettings(BaseModel):
         repeated = sorted({code for code in codes if codes.count(code) > 1})
         if repeated:
             raise ValueError(f"account code used twice: {', '.join(repeated)}")
+        return self
+
+    @model_validator(mode="after")
+    def _cash_is_not_a_bank(self) -> Self:
+        if any(account.code == CASH_CODE for account in self.accounts):
+            raise ValueError(f"the account code {CASH_CODE} is cash's own")
+        # A shared book code would count cash inside that bank's line of the month check.
+        cash = self.cash_sheet_code.casefold()
+        if any(account.sheet_code.casefold() == cash for account in self.accounts):
+            raise ValueError("cash_sheet_code is a bank account's sheet code")
         return self
 
     @classmethod
