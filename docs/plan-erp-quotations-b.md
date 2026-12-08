@@ -33,6 +33,14 @@ is a catalog id (R-Q1), every change writes an audit row (R-Q20). Screens stay w
 and WhatsApp payloads (R-Q19). A new decision takes the next free `E-D` id when its step runs (check
 `specs/erp/*/spec.md` on a fresh `origin/main` and the open branches); this plan calls them by name.
 
+**Amendment, 2026-12-07 (coordinator).** E5a's mail steps (its steps 1 and 11 to 14) are not built: they wait for the
+owner's Gmail check. This overrides the "E5a built" row for this run:
+
+- Build now: steps 1 to 5, 7 to 12, 15 and 16.
+- Leave for later: steps 6, 13, 14 and 17, and any part of another step that needs the mail port (the Gmail draft,
+  "Enviar", "Ver hilo", the thread). Offer no button for a part that is left out.
+- `sales` stays out of the host config. This partial set is reviewed and merged without `Plan-Done`.
+
 ## Step 1: the sales migration `[inline: owner rule, no worker]`
 
 Files: `migrations/versions/<next>_sales.py`, `tests/integration/test_schema.py`, `specs/erp/mvp2b/spec.md`.
