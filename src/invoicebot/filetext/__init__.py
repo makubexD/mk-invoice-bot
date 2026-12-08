@@ -14,7 +14,13 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 
 from invoicebot.config.models import Extraction, MediaLimits
-from invoicebot.extract.ubl import XmlRejected, invoice_currency, invoice_lines, parse_invoice_xml
+from invoicebot.extract.ubl import (
+    XmlRejected,
+    invoice_buyer,
+    invoice_currency,
+    invoice_lines,
+    parse_invoice_xml,
+)
 from invoicebot.helper import run_helper
 from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
 from invoicebot.pipeline.extract import extract_helper_env
@@ -87,15 +93,17 @@ def _from_xml(data: bytes) -> FileText:
     serie, numero = reading.fields.get("serie"), reading.fields.get("numero")
     doc = None if serie is None or numero is None else f"{serie.value}-{numero.value}"
     issuer, tipo = reading.fields.get("ruc_emisor"), reading.fields.get("tipo")
+    currency, total = invoice_currency(data), reading.amount("total")
     base = FileText(
         "",
         doc=doc,
         issuer=None if issuer is None else issuer.value,
         kind=None if tipo is None else _KINDS.get(tipo.value),
         lines=tuple(InvoiceLine(*line) for line in invoice_lines(data)),
+        buyer=invoice_buyer(data),
+        stated_total=total,
+        stated_currency=currency,
     )
-    currency = invoice_currency(data)
     if currency not in _CURRENCIES:
         return base
-    total = reading.amount("total")
     return replace(base, total=total, currency=None if total is None else currency)

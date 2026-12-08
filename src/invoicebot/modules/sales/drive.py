@@ -18,6 +18,7 @@ from zoneinfo import ZoneInfo
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import numbers
+from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.audit import By
@@ -210,7 +211,7 @@ async def _still_there(folders: Folders, file_id: str) -> bool:
 
 def pdf_link(file_id: str) -> str:
     """Where a person opens the exported PDF."""
-    return f"https://drive.google.com/file/d/{file_id}/view"
+    return file_url(file_id)
 
 
 def valid_until(version: records.Version, today: date) -> date:

@@ -14,11 +14,15 @@ from typing import Any
 from psycopg import AsyncConnection
 from pydantic import BaseModel
 
+from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
 
 #: The last day of the month every month has; ``AD-097`` says it too.
 DAY_OF_MONTH_MAX = 28
+#: The biggest picture /admin takes, and its longest side; ``AD-606`` and ``AD-607`` say them too.
+IMAGE_MAX_BYTES = 3 * 1024 * 1024
+IMAGE_MAX_SIDE = 4000
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 
@@ -145,6 +149,21 @@ class AnexoKind:
     address_max: int
 
 
+@dataclass(frozen=True)
+class ImageKind:
+    """A picture the module keeps itself: no stored setting and no host value (R-E39).
+
+    ``read`` downloads an attachment and returns the bytes to keep, None when it is refused; it is
+    called with no transaction open and raises ``MediaUnavailable``. ``save`` stores them as the
+    person's change and ``stored`` returns who changed it and when, None with no picture; both use
+    the caller's connection.
+    """
+
+    read: Callable[[ChannelName, Attachment], Awaitable[bytes | None]]
+    save: Callable[[AsyncConnection[Any], bytes, str], Awaitable[None]]
+    stored: Callable[[AsyncConnection[Any]], Awaitable[tuple[str, datetime] | None]]
+
+
 type SettingKind = (
     FolderKind
     | SheetKind
@@ -158,6 +177,7 @@ type SettingKind = (
     | PicksKind
     | AccountKind
     | AnexoKind
+    | ImageKind
 )
 
 

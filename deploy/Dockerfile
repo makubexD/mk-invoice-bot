@@ -30,8 +30,9 @@ RUN groupadd --gid 10001 bot \
     && useradd --uid 10001 --gid bot --create-home --shell /usr/sbin/nologin bot
 
 # OCR engine (D81): the image helper runs `tesseract` as a subprocess with the Spanish model.
+# The two font packages draw the packing list (E-D450).
 RUN apt-get update \
-    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa postgresql-client \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends tesseract-ocr tesseract-ocr-spa postgresql-client fonts-crosextra-carlito fonts-liberation \
     && rm -rf /var/lib/apt/lists/*
 
 COPY --from=builder /app/.venv /app/.venv

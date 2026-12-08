@@ -320,3 +320,53 @@ async def test_read_file_that_runs_past_its_deadline_is_unavailable() -> None:
 
     with pytest.raises(StorageUnavailable):
         await _folders(respond).read_file("synthetic-a1", 10)
+
+
+async def test_create_spreadsheet_creates_one_in_the_folder() -> None:
+    """R-E37: an empty file of Drive's spreadsheet type."""
+    posts: list[bytes] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            posts.append(request.content)
+            return httpx.Response(200, json={"id": "synthetic-sheet"})
+        return httpx.Response(200, json={"files": []})
+
+    created = await _folders(respond).create_spreadsheet("synthetic-folder", "PL 001")
+
+    assert created == "synthetic-sheet"
+    assert [json.loads(body) for body in posts] == [
+        {
+            "name": "PL 001",
+            "parents": ["synthetic-folder"],
+            "mimeType": "application/vnd.google-apps.spreadsheet",
+        }
+    ]
+
+
+async def test_create_spreadsheet_makes_no_second_file() -> None:
+    """R-E37: a retried call returns the file already there."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        return httpx.Response(200, json={"files": [_entry("synthetic-there", "PL 001")]})
+
+    created = await _folders(respond).create_spreadsheet("synthetic-folder", "PL 001")
+
+    assert (created, methods) == ("synthetic-there", ["GET"])
+
+
+@pytest.mark.parametrize(("status", "error"), [(403, StorageRefused), (503, StorageUnavailable)])
+async def test_create_spreadsheet_maps_a_failed_create(status: int, error: type[Exception]) -> None:
+    """R-E37, R-G9: the same two errors as the other methods."""
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST":
+            return httpx.Response(status)
+        return httpx.Response(200, json={"files": []})
+
+    with pytest.raises(error) as raised:
+        await _folders(respond).create_spreadsheet("synthetic-folder", "PL 001")
+
+    assert type(raised.value) is error

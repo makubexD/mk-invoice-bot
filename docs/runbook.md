@@ -1203,8 +1203,8 @@ refunds and credit notes, and cancelling. When they are done, turn it on after P
 
 ### Embarques (`exports`)
 
-E6a covers the container up to the guide and the new proforma version. Packing list, invoice, BL and DAM are not
-built yet.
+E6 covers the container from the confirmation to the DAM that closes it. The documents are sent to the forwarder by
+hand: the bot gives the text to copy and "Ya los envié" records it.
 
 - **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
   either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1
@@ -1219,3 +1219,16 @@ Rollback: before going back to an image without this module, remove the area `co
 ("Permisos"); the older image has no title for it and fails on that person's screens.
 
 The guide check never marks a digits-only seal as different: read it yourself on the PDF.
+
+Before the first packing list (P4), once:
+
+1. In /admin, "Mensajes", fill EM-301 (letterhead, at most 4 lines) and EM-304 (seller, at most 6). Until
+   EM-304 is filled the bot makes the Sheet and answers EM-083 for the seller's cell, with no PDF.
+2. In /admin, "Ajustes", "Embarques", send the logo, header art and signature: PNG or JPEG, at most 3 MB and
+   4000 pixels a side. Send one with a transparent background as a file, not as a photo.
+3. The Carlito and Liberation fonts must be installed where the bot runs; the container image has them.
+
+The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed in the Sheet is printed by
+"Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
+
+After "Ya los envié" the proforma takes no new version. A closed operation only takes files.

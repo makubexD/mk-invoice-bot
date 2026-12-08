@@ -59,7 +59,8 @@ async def test_an_invoice_xml_gives_its_document_total_and_currency() -> None:
     """E-D045: an invoice XML fills the document, total and currency."""
     read = await _reader().read(_xml())
 
-    assert read == FileText("", doc="F001-123", total=Decimal("118.00"), currency="PEN")
+    stated = {"stated_total": Decimal("118.00"), "stated_currency": "PEN"}
+    assert read == FileText("", doc="F001-123", total=Decimal("118.00"), currency="PEN", **stated)
 
 
 @pytest.mark.parametrize(("tipo", "kind"), [("01", "factura"), ("03", "boleta"), ("08", None)])
@@ -74,8 +75,17 @@ async def test_an_invoice_xml_names_its_issuer_and_kind(tipo: str, kind: str | N
 
 
 async def test_a_currency_an_expense_cannot_hold_leaves_the_total_empty() -> None:
-    """E-D045: only the document is taken from an invoice in another currency."""
-    assert await _reader().read(_xml("EUR")) == FileText("", doc="F001-123")
+    """E-D045: only the document is taken from an invoice in another currency; R-E24 keeps what it states."""
+    stated = FileText("", doc="F001-123", stated_total=Decimal("118.00"), stated_currency="EUR")
+    assert await _reader().read(_xml("EUR")) == stated
+
+
+async def test_an_invoice_xml_names_a_foreign_buyer_as_written() -> None:
+    """R-E24: a foreign tax id has no fixed shape."""
+    party = "<AccountingCustomerParty><Party><PartyIdentification><ID>12-3456789</ID>"
+    party += "</PartyIdentification></Party></AccountingCustomerParty>"
+
+    assert (await _reader().read(_xml(extra=party))).buyer == "12-3456789"
 
 
 @pytest.mark.parametrize(

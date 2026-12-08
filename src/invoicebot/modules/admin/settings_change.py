@@ -4,6 +4,7 @@ A pasted address gives only a file id, and the file is checked after the message
 (E-D205). Nothing is stored before "Guardar"; the module's own model checks every change.
 """
 
+import hashlib
 import re
 from collections.abc import Awaitable, Callable
 from functools import partial
@@ -11,12 +12,14 @@ from typing import Any
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
+from invoicebot.kernel.files import MediaUnavailable
 from invoicebot.kernel.live_settings import (
     AccountKind,
     AnexoKind,
     ChoiceKind,
     DayKind,
     FolderKind,
+    ImageKind,
     NumberKind,
     PairsKind,
     PercentKind,
@@ -43,9 +46,11 @@ from invoicebot.modules.admin import texts_es as texts
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
 _PICK_STEP = "set_pick"
+#: Waits for a picture: the one step of /admin a file goes to (R-E39).
+IMAGE_STEP = "set_image"
 _RESTORE_STEP = "set_restore"
 #: The steps where typed text is the answer, even "gastos" (R-A23).
-TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP}) | pairs.TEXT_STEPS | records.TEXT_STEPS
+TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP, IMAGE_STEP}) | pairs.TEXT_STEPS | records.TEXT_STEPS
 
 _PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
@@ -67,8 +72,14 @@ _ASK: dict[type[SettingKind], str] = {
     TextKind: "AD-081",
     TimeKind: "AD-082",
     ChoiceKind: "AD-083",
+    ImageKind: "AD-606",
 }
-_NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
+_NOT_THAT: dict[type[SettingKind], str] = {
+    **_ASK,
+    FolderKind: "AD-070",
+    SheetKind: "AD-071",
+    ImageKind: "AD-607",
+}
 
 
 def _applies(kind: SettingKind) -> tuple[str, str]:
@@ -91,7 +102,8 @@ async def _ask(ctx: ModuleContext, key: str) -> None:
         values, titles = [value for value, _ in options], [title for _, title in options]
         await _show_options(ctx, {"key": key, "values": values, "titles": titles, "page": 0})
         return
-    await ctx.set_focus(_ASK_STEP, {"key": key})
+    at = IMAGE_STEP if isinstance(setting.kind, ImageKind) else _ASK_STEP
+    await ctx.set_focus(at, {"key": key})
     await ctx.reply(_ASK[type(setting.kind)], buttons=(step.cancel(ctx, key),), max=step.TEXT_MAX_CHARS)
 
 
@@ -174,6 +186,13 @@ async def _take_time(ctx: ModuleContext, key: str, text: str, msg: InboundMessag
     await _confirm(ctx, key, f"{int(found[1]):02}:{found[2]}")
 
 
+async def _take_image(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
+    if not msg.attachments:
+        await _say_refused(ctx, key, (step.cancel(ctx, key),))
+        return
+    await _check_later(ctx, msg, IMAGE_STEP, {"key": key}, partial(_check_image, key, msg))
+
+
 _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage], Awaitable[None]]] = {
     FolderKind: _take_folder,
     SheetKind: _take_sheet,
@@ -182,6 +201,7 @@ _TAKE: dict[type[SettingKind], Callable[[ModuleContext, str, str, InboundMessage
     PercentKind: _take_percent,
     TextKind: _take_text,
     TimeKind: _take_time,
+    ImageKind: _take_image,
 }
 
 
@@ -289,6 +309,34 @@ async def _check_tab(
 
     async def answer(ctx: ModuleContext) -> None:
         await _confirm(ctx, key, value, shown)
+
+    return answer
+
+
+async def _check_image(key: str, msg: InboundMessage, task: TaskContext) -> _Answer:
+    kind = _kind_of(task, key, ImageKind)
+    try:
+        data = await kind.read(msg.channel, msg.attachments[0])
+    except MediaUnavailable:
+        data, why = None, "AD-073"
+    else:
+        why = "AD-607"
+
+    async def answer(ctx: ModuleContext) -> None:
+        if data is None:
+            await ctx.set_focus(IMAGE_STEP, {"key": key})
+            await ctx.reply(why, buttons=(step.cancel(ctx, key),))
+            return
+        _section, setting = step.of(ctx, key)
+        before = await kind.stored(ctx.conn)
+        await kind.save(ctx.conn, data, ctx.person)
+        detail = {
+            "before": None if before is None else {"by": before[0], "at": before[1].isoformat()},
+            "after": {"bytes": len(data), "sha256": hashlib.sha256(data).hexdigest()},
+        }
+        await ctx.audit("setting_changed", key, detail)
+        await ctx.set_focus(screens.VIEW_STEP, {})
+        await ctx.reply("AD-077", buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
 
     return answer
 

@@ -1,0 +1,189 @@
+"""The bill of lading draft in the chat: comparison, approval and reminder (R-E27, R-E28)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from dataclasses import replace
+from datetime import datetime, time, timedelta
+from pathlib import Path
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (
+    CatalogChat,
+    Replies,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.expenses_fakes import FakeReader, NewFileSheets
+from integration.exports_chat import (
+    clean_exports,  # noqa: F401  autouse once imported
+    exports_chat,
+    run_gate,
+    sent,
+)
+from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.sales_chat import sales_deps, with_data_dir
+from integration.test_exports_guide import _SEALS, _UNIT, _one, _operation
+from invoicebot.kernel.files import FileText
+from invoicebot.modules.exports import documents
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_CLEAN = b"%PDF-1.4 clean draft"
+_BLANK = b"%PDF-1.4 blank draft"
+_READ = {_CLEAN: FileText("PORT OF LOADING: CALLAO"), _BLANK: FileText("")}
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def empty_outbox(db_pool: Pool) -> AsyncIterator[None]:
+    """The reminder is read from the outbox."""
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox")
+    yield
+
+
+async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, int]:
+    deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=FakeReader(dict(_READ)))
+    chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
+    return chat, await _operation(pool, chat, _UNIT | _SEALS)
+
+
+async def _upload(chat: CatalogChat, operation_id: int, data: bytes, kind: str = "bl_draft") -> Replies:
+    _one(await chat.press(f"emb_kind_{operation_id}_{kind}"), "EM-017")
+    return await chat.send_file("bl.pdf", "application/pdf", data)
+
+
+async def _noted(pool: Pool, operation_id: int) -> documents.Documents:
+    async with pool.connection() as conn:
+        return await documents.get(conn, operation_id)
+
+
+def _titles(buttons: tuple[object, ...]) -> list[str]:
+    return [button.title for button in buttons]  # type: ignore[attr-defined]  # channel buttons
+
+
+async def test_conforme_approves_and_gives_the_reply_to_copy(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E27, R-E28: EM-055, "Conforme", EM-058 with EM-204."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    shown = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
+    assert _titles(shown.buttons) == ["Conforme", "Ver BL", "Pedir corrección"]
+
+    done = _one(await chat.press(shown.buttons[0].id), "EM-058")
+
+    assert "conforme con el borrador del BL." in done.text
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is not None
+
+
+async def test_a_draft_with_nothing_read_is_not_conforme(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E27: EM-056, and "Aprobar igual" asks once more before it approves and is audited."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    shown = _one(await _upload(chat, operation_id, _BLANK), "EM-056")
+    assert _titles(shown.buttons) == ["Pedir corrección", "Aprobar igual", "Ver BL"]
+
+    asked = _one(await chat.press(shown.buttons[1].id), "EM-057")
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is None
+    _one(await chat.press(asked.buttons[0].id), "EM-058")
+
+    assert (await _noted(db_pool, operation_id)).bl_approved_by is not None
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT count(*) FROM k_audit WHERE detail ? 'bl_approved_by'")
+        assert (await cur.fetchone() or (0,))[0] >= 1
+
+
+async def test_pedir_correccion_notes_that_it_was_asked(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E28: the text to copy, then "Ya la pedí"; the BL stays unapproved."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    shown = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
+
+    text = _one(await chat.press(shown.buttons[2].id), "EM-053")
+    assert "por favor corregir en el BL: …" in text.text
+    await chat.press(text.buttons[0].id)
+
+    noted = await _noted(db_pool, operation_id)
+    assert noted.bl_asked_at is not None
+    assert noted.bl_approved_at is None
+
+
+async def test_only_the_admin_approves(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E27: another person sees the comparison, no "Conforme", and their press changes nothing."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    shown = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
+    other = exports_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    await other.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by, granted_at) "
+            "VALUES ('daniel', 'embarques', 'o', now())"
+        )
+
+    seen = _one(await other.press(f"emb_blsee_{operation_id}"), "EM-055")
+    await other.press(shown.buttons[0].id)
+
+    assert _titles(seen.buttons) == ["Ver BL", "Pedir corrección"]
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is None
+
+
+async def test_a_new_draft_clears_the_approval_and_old_buttons(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E27: compared again; "Conforme" of the replaced draft does nothing."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    first = _one(await _upload(chat, operation_id, _CLEAN), "EM-055")
+    await chat.press(first.buttons[0].id)
+
+    _one(await _upload(chat, operation_id, _BLANK), "EM-056")
+    await chat.press(first.buttons[0].id)
+
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is None
+
+
+async def _due_now(pool: Pool, chat: CatalogChat) -> datetime | None:
+    """Plan, make it due and run the sweep; the next time, or None when it was dropped."""
+    await run_gate(chat, pool, "reminders")
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE exports_reminders SET due_at = now() WHERE kind = 'bl'")
+    await run_gate(chat, pool, "reminders")
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT due_at FROM exports_reminders WHERE kind = 'bl'")
+        row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+async def _all_day(pool: Pool) -> None:
+    """The window holds whenever the test runs."""
+    async with pool.connection() as conn:
+        for key, value in (("exports.bl_from", time(0, 0)), ("exports.bl_until", time(23, 59, 59))):
+            await conn.execute(
+                "INSERT INTO k_settings (key, value, changed_by, changed_at)"
+                " VALUES (%s, to_jsonb(%s::text), 'test', now())",
+                (key, value.strftime("%H:%M")),
+            )
+
+
+async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E28: EM-059 with "Ver comparación" and "Ya lo aprobé", which stops it."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    await _all_day(db_pool)
+    await _upload(chat, operation_id, _CLEAN)
+
+    due = await _due_now(db_pool, chat)
+
+    [reminder] = await sent(db_pool, "EM-059")
+    assert _titles(reminder.buttons) == ["Ver comparación", "Ya lo aprobé"]
+    assert due is not None
+    assert due - datetime.now(due.tzinfo) > timedelta(minutes=1)
+
+    await chat.press(reminder.buttons[1].id)
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is not None
+    assert await _due_now(db_pool, chat) is None
+
+
+async def test_the_final_bl_stops_the_reminder(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E28: filing the final BL drops it and nothing is sent."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    await _upload(chat, operation_id, _CLEAN)
+    await run_gate(chat, db_pool, "reminders")
+    await _upload(chat, operation_id, _BLANK, "bl_final")
+
+    assert await _due_now(db_pool, chat) is None
+    assert await sent(db_pool, "EM-059") == []
