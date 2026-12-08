@@ -384,3 +384,24 @@ async def test_a_very_long_file_name_is_cut_in_the_answer(owner: Owner) -> None:
 
     assert answer.rule_id == "AD-093"
     assert len(answer.text) < 300
+
+
+async def test_a_page_turn_drops_the_tab_check_still_running(owner: Owner) -> None:
+    """R-A20: no preview arrives over a list the person has moved on to."""
+    owner.shop.drive.sheets[SHEET_B] = [f"T{n}" for n in range(1, 11)]
+    await owner.change("shop.copy_book")
+    [first] = await owner.say(SHEET_LINK)
+    [tab] = [button for button in first.buttons if button.title == "T1"]
+    [more] = [button for button in first.buttons if button.title == "Más"]
+    owner.shop.drive.answering.clear()
+    await owner.chat.send(button_id=tab.id)
+    [second] = await owner.chat.send(button_id=more.id)
+    sent = len(owner.chat.fake.sent)
+
+    owner.shop.drive.answering.set()
+    await owner.chat.settle()
+    await OutboxSender(owner.chat.pool, {"telegram": owner.chat.fake.transport()}).send_pending()
+
+    assert titles(second) == ["T9", "T10", "Más", "Cancelar"]
+    assert owner.chat.fake.sent[sent:] == []
+    assert await owner.rows() == {}

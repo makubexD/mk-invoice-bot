@@ -108,6 +108,7 @@ class FakeDrive:
         return FileFacts(self.folders[file_id], is_folder=True, owned=True, writable=True)
 
     async def refusal(self, tx: object, spreadsheet_id: str, tab: str) -> str | None:
+        await self.answering.wait()
         if self.failure is not None:
             raise self.failure
         return "AD-075" if tab in self.used else None

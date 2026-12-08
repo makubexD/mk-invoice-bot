@@ -312,7 +312,9 @@ async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int, ms
         return
     value = {"spreadsheet_id": state["id"], "tab": state["titles"][index]}
     _section, setting = step.of(ctx, key)
-    shown = f"{state['name']}\n{screens.shown(ctx, setting, value)}"
+    # A list opened before this release carries no file name.
+    lines = (state.get("name"), screens.shown(ctx, setting, value))
+    shown = "\n".join(line for line in lines if line)
     refusal = setting.kind.tab_refusal if isinstance(setting.kind, SheetKind) else None
     # The model's own refusal first: a tab of the book's file is never called merely "in use".
     if refusal is None or await _tried(ctx, key, value) is _REFUSED:
