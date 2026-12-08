@@ -20,6 +20,7 @@ _UPGRADE = (
         operation_id bigint REFERENCES exports_operations (id),
         thread_id text NOT NULL,
         kind text NOT NULL,
+        booking text,
         answered_by text,
         answered_at timestamptz
     )

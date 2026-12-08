@@ -202,6 +202,53 @@ ON CONFLICT (kind, key) DO UPDATE SET value = excluded.value
 _REMEMBERED_SQL = "SELECT value FROM exports_remembered WHERE kind = %s AND key = %s"
 
 
+_ADD_MAIL_SQL = """
+INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking)
+VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+"""
+_THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
+_ASKED_MAIL_SQL = """
+SELECT thread_id, booking FROM exports_mail
+WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
+"""
+_ANSWER_MAIL_SQL = """
+UPDATE exports_mail SET operation_id = %s, answered_by = %s, answered_at = now() WHERE message_id = %s
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class MailRow:
+    """One mail the module took: linked by itself, or asked about (R-E31)."""
+
+    message_id: str
+    thread_id: str
+    kind: Literal["linked", "ask"]
+    operation_id: int | None = None
+    booking: str | None = None
+
+
+async def add_mail(conn: AsyncConnection[Any], mail: MailRow) -> None:
+    """Record a mail; one already recorded stays as it is."""
+    values = (mail.message_id, mail.thread_id, mail.kind, mail.operation_id, mail.booking)
+    await conn.execute(_ADD_MAIL_SQL, values)
+
+
+async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:
+    """Whether this thread was already asked about, answered or not."""
+    return await (await conn.execute(_THREAD_ASKED_SQL, (thread_id,))).fetchone() is not None
+
+
+async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | None:
+    """The question about this mail still unanswered, held until the transaction ends; else None."""
+    row = await (await conn.execute(_ASKED_MAIL_SQL, (message_id,))).fetchone()
+    return None if row is None else MailRow(message_id, row[0], "ask", booking=row[1])
+
+
+async def answer_mail(conn: AsyncConnection[Any], by: By, message_id: str, operation_id: int | None) -> None:
+    """Record the answer to :func:`asked_mail`; no operation means "Ninguna"."""
+    await conn.execute(_ANSWER_MAIL_SQL, (operation_id, by.actor, message_id))
+
+
 async def create_operation(
     conn: AsyncConnection[Any], by: By, quote_id: int, number: str, customer_id: int
 ) -> Operation | None:

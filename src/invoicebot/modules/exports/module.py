@@ -27,7 +27,16 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, handler, ids, images, reminders, screens, screens_files
+from invoicebot.modules.exports import (
+    gate,
+    handler,
+    ids,
+    images,
+    mail_in,
+    reminders,
+    screens,
+    screens_files,
+)
 from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
@@ -99,6 +108,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         guest=gate.GUEST,
+        mail=mail_in.ExportsMail(settings),
         periodic=(
             PeriodicTask("gate", gate.EVERY, gate.ask),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),

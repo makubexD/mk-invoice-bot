@@ -155,7 +155,7 @@ Each migration takes the next free number when it is built.
 | `exports_documents`       | `operation_id` (primary key), `ticket_kg`, `ticket_at`, `packing_list_at`, `packing_sheet_id`, `invoice_ok_at`, `invoice_ok_by`, `sent_at`, `sent_by`, `bl_checks` jsonb, `bl_approved_at`, `bl_approved_by`, `bl_asked_at`, `sailed_on`, `vessel`, `arrives_on`, `closed_at`                                                                    | E6b   |
 | `exports_weights`         | `operation_id`, `position`, `net_kg` (numeric 10,3); primary key (`operation_id`, `position`): only for a line whose weight is not in the catalog                                                                                                                                                                                                | E6b   |
 | `exports_images`          | `slot` (`logo`, `header`, `signature`; primary key), `data` bytea, `changed_by`, `changed_at`: R-E39                                                                                                                                                                                                                                             | E6b   |
-| `exports_mail`            | `message_id` (primary key), `operation_id` (nullable), `thread_id`, `kind`, `answered_by`, `answered_at`                                                                                                                                                                                                                                         | E6c   |
+| `exports_mail`            | `message_id` (primary key), `operation_id` (nullable), `thread_id`, `kind`, `booking` (the number the question showed), `answered_by`, `answered_at`                                                                                                                                                                                             | E6c   |
 
 - `sales_quotes` gains `held_at`, `agreed_version` and `versions_closed_at`; `sales_versions` gains `frozen_at`, `discarded_at` and `pdf_stale` (E6a). `agreed_version` is the only record of the version an operation ships.
 - The products table gains `net_weight_kg` (numeric 10,3, nullable) (E6b).
@@ -390,7 +390,7 @@ Added in E6b step 10: EM-533 "Nuevo PDF", the button of R-E23.
 
 Added in E6b step 11: EM-534 "{lines}", the message without buttons with the invoice lines past the ninth (R-E24).
 
-Added in E6c step 4, the name and the refusal of `exports.forwarder_emails`: EM-540 "Correos de la agencia" and EM-541
+Added in E6c step 4, the name and the refusal of `exports.forwarder_emails`: EM-540 "Correos de agencia" and EM-541
 "Escribe los correos de la agencia completos, separados por comas.".
 EM-134 has no text of its own: the "Nota de crédito" button reads EM-165, since two equal labels would refuse each
 other's restore (R-A6).
