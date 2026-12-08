@@ -159,6 +159,7 @@ async def _writes(
     text: str = "hola",
     button_id: str | None = None,
     role: SenderRole = "owner",
+    minutes_ago: int = 0,
 ) -> bool:
     message = InboundMessage(
         channel=channel,
@@ -167,7 +168,7 @@ async def _writes(
         sender_role=role,
         text=text,
         button_id=button_id,
-        received_at=datetime.now(UTC),
+        received_at=datetime.now(UTC) - timedelta(minutes=minutes_ago),
     )
     async with pool.connection() as conn:
         return await _door()(conn, message)
@@ -468,3 +469,16 @@ async def test_a_held_summary_needs_what_it_speaks_of(
     texts = [message["text"] for message in await _queued(db_pool)]
     assert ("Resumen" in texts) is released
     assert ("Gasto" in texts) is (role != "sender")
+
+
+async def test_a_cover_that_ended_before_a_late_message_arrived_counts_for_nothing(db_pool: Pool) -> None:
+    """R-Q8, E-D277: areas are read when the release runs, not at the message's own time."""
+    now = datetime.now(UTC)
+    async with db_pool.connection() as conn:
+        cover = store.Cover(PERSON, "p-away", frozenset({"gastos"}), now - timedelta(minutes=5))
+        await store.add_cover(conn, cover, "p-owner", now - timedelta(days=1))
+    await _hold_both(db_pool)
+
+    await _writes(db_pool, role="sender", minutes_ago=10)
+
+    assert [message["text"] for message in await _queued(db_pool)] == ["cobertura"]

@@ -5,8 +5,7 @@ What is held, and where, is :mod:`invoicebot.queue.held`'s job.
 
 from __future__ import annotations
 
-from collections.abc import Container, Sequence
-from functools import partial
+from collections.abc import Container, Iterable
 from typing import Any, Final
 
 from psycopg import AsyncConnection
@@ -15,7 +14,8 @@ from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.config.models import HeldNotices
 from invoicebot.kernel import texts_es
 from invoicebot.kernel.config import NoticeTemplate
-from invoicebot.kernel.summary import may_still_read
+from invoicebot.kernel.readers import reader
+from invoicebot.kernel.registry import Module
 from invoicebot.queue import held
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import touch_window, window_open
@@ -68,21 +68,18 @@ async def release(
     conn: AsyncConnection[Any],
     message: InboundMessage,
     limits: HeldNotices,
-    areas: frozenset[str],
-    refused: Sequence[str],
+    modules: Iterable[Module],
 ) -> None:
     """On a WhatsApp message, open the person's window and queue what was held, oldest first (R-Q8).
 
     One transaction of its own, before the message is handled, so the held messages go out first.
-    ``areas`` are the ones the person holds now. What is held under a ``refused`` text id prefix is for
-    an area they lost, and so is a daily summary that speaks of one (E-D276): both are dropped.
+    What is about an area they no longer hold is dropped first (E-D277). ``modules`` are the enabled ones.
     """
     if message.channel != CHANNEL:
         return
     async with conn.transaction():
         await touch_window(conn, CHANNEL, message.profile_id, message.received_at)
         if await window_open(conn, CHANNEL, message.profile_id):  # not a late redelivery
-            await held.give_up(conn, message.profile_id, refused, held.AREA_LOST)
-            keeps = partial(may_still_read, role=message.sender_role, areas=areas)
-            await held.give_up_unless(conn, message.profile_id, texts_es.SUMMARY_TEXT, keeps, held.AREA_LOST)
+            now = await reader(conn, message.profile_id, message.sender_role, modules)
+            await held.give_up_unless(conn, message.profile_id, now.may_read, held.AREA_LOST)
             await held.release(conn, limits, message.profile_id)
