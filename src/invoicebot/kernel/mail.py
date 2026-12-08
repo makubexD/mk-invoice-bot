@@ -110,6 +110,8 @@ class ReadMail:
     verified: bool = False
     #: The start of the text, as one line.
     snippet: str = ""
+    #: Too big to read: only the headers are known, so it has no text and no file names (E-D481).
+    oversized: bool = False
 
     @property
     def sent(self) -> bool:

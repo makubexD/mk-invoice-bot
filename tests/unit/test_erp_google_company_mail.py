@@ -312,6 +312,7 @@ async def test_a_message_over_the_cap_comes_with_its_headers_only(
 
     assert read is not None
     assert (read.sender, read.subject, read.attachment_names) == ("a@example.com", "Fotos", ())
+    assert read.oversized
 
 
 async def test_a_deleted_message_reads_as_none(mail: GmailCompanyMail) -> None:

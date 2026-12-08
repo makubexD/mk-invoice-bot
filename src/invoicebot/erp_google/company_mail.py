@@ -551,6 +551,7 @@ class GmailCompanyMail:
             subject=_line(meta.headers.get("subject")),
             send_id=_line(meta.headers.get(SEND_HEADER.lower())),
             recipients=_addresses([meta.headers.get("to", ""), meta.headers.get("cc", "")]),
+            oversized=True,
         )
 
     async def _metadata(self, message_id: str) -> _Meta | None:

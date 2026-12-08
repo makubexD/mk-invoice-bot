@@ -177,3 +177,21 @@ async def test_the_customers_file_asks_whether_it_is_a_payment(files: Files) -> 
     [question] = await sent(files.rig.pool, "EM-076")
     assert "http" in question.text
     assert [b.title for b in question.buttons] == ["Registrar pago", "No es un pago"]
+
+
+@pytest.mark.parametrize("sender", [FORWARDER, CUSTOMER])
+async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) -> None:
+    """R-E34, R-E35: its files cannot be saved, so a person is told to open it."""
+    async with files.rig.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE catalog_parties SET emails = ARRAY[%s] WHERE kind = 'customer'", (CUSTOMER,)
+        )
+    await files.arrives()  # the forwarder's first mail takes the thread
+
+    await files.arrives(sender=sender, oversized=True, verified=False)
+    await files.run()
+    await files.run()
+
+    [told] = await sent(files.rig.pool, "EM-087")
+    assert sender in told.text
+    assert await files.saved() == []

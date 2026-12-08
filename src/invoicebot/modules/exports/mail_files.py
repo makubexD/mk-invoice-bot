@@ -63,11 +63,24 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
         async with task.transaction() as conn:
             await mail_in.offer(task, conn, operation, mail)
             await records.set_mail_kind(conn, row.message_id, "files")
+    if mail.oversized and (theirs or forwarder):
+        await _give_up(task, operation, row.message_id, "EM-087", mail.sender)
+        return
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
     for part, file in enumerate(found[:_MAX_FILES]):
         await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail), file, theirs)
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, row.message_id, "linked")
+
+
+async def _give_up(
+    task: TaskContext, operation: records.Operation, message_id: str, text_id: str, sender: str
+) -> None:
+    """Tell that the mail has to be opened in Gmail, and read it no more, in one transaction."""
+    async with task.transaction() as conn:
+        await records.set_mail_kind(conn, message_id, "linked")
+        for person in sorted(await task.holders(conn, ids.AREA)):
+            await task.notify(conn, person, text_id, record=operation.number, sender=sender)
 
 
 async def _keep(

@@ -100,6 +100,7 @@ EXPORTS = Catalog(
         "EM-081": "⚠ No pude verificar el remitente.",
         "EM-082": "Llegó {file}. ¿Es el {kind}?",
         "EM-086": "{text}",
+        "EM-087": "El correo de {sender} es muy grande y no lo pude leer. Ábrelo en Gmail.",
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
         "EM-103": "Quién confirma",

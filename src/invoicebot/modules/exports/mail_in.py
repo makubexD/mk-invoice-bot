@@ -70,6 +70,11 @@ def _booking_in(text: str) -> str | None:
     return next((b.upper() for b in found if sum(c.isdigit() for c in b) >= _NAMED_DIGITS), None)
 
 
+def _has_files(mail: ReadMail) -> bool:
+    # One too big to read may have files; the reading after the commit says so (R-E34).
+    return bool(mail.attachment_names) or mail.oversized
+
+
 async def link(
     conn: AsyncConnection[Any], by: By, operation: records.Operation, mail: records.MailRow
 ) -> None:
@@ -195,7 +200,7 @@ class ExportsMail:
             return
         if mail.sender in self.settings.current.forwarders:
             await self._take(task, conn, operation, mail)
-        elif mail.attachment_names and await _is_customers(conn, operation, mail.sender):
+        elif _has_files(mail) and await _is_customers(conn, operation, mail.sender):
             row = records.MailRow(mail.id, mail.thread_id, "receipt", operation.id)
             await records.add_mail(conn, row)
 
@@ -203,7 +208,7 @@ class ExportsMail:
         self, task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, mail: ReadMail
     ) -> None:
         """Offer what the forwarder's text says now; its files are read after the commit."""
-        kind: Literal["files", "linked"] = "files" if mail.attachment_names else "linked"
+        kind: Literal["files", "linked"] = "files" if _has_files(mail) else "linked"
         await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, kind, operation.id))
         await offer(task, conn, operation, mail)
 
