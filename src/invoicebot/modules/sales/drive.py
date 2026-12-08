@@ -143,7 +143,9 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         behind = version.file_digest != proforma.digest(content)
         async with files.transaction() as conn:
             now = await _record(conn, quote_id, lock=True)
-            stale = behind or (now.version, now.lines) != (version, record.lines)
+            # After a switch of version, the exported one is no longer edited: only its sheet can lag.
+            moved = now.version.id == version.id and (now.version, now.lines) != (version, record.lines)
+            stale = behind or moved
             await records.set_pdf(conn, quote, pdf_id, name, stale=stale)
     return pdf_id
 

@@ -270,7 +270,7 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
 @screen("stands")
 async def _stands(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Vale la guía": the operation takes what the guide says."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await _blocked(ctx, seams, operation):
         return
     focus = ctx.focus
     if focus is None or focus.step != "checked" or focus.state.get("operation") != operation.id:

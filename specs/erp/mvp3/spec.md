@@ -337,6 +337,8 @@ EM-197 Puerto de destino, EM-198 Lugar de carga, EM-199 Contacto de carga.
 Added in E6a step 20, the setting of E-D419: EM-525 "Quién ve lo cobrado" and its two choices, EM-526 "Solo el admin"
 and EM-527 "Todo Embarques".
 
+Added in the E6a review: EM-528 "y {n} más", after the nine changed lines EM-031 names.
+
 Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-038 "Aún no hay archivos.".
 
 ## 6. Decisions

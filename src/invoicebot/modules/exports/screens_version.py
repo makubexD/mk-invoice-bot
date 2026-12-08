@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from itertools import zip_longest
 
@@ -75,7 +75,7 @@ async def _use(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
         "cases": plain(sum((line.quantity for line in after), Decimal(0))),
         "total": money(totals[newer], sale.currency),
         "old_total": money(totals[sale.agreed_version], sale.currency),
-        "changes": _changes(before, after, sale.currency),
+        "changes": _changes(ctx.texts, before, after, sale.currency),
     }
     buttons = (
         button("adopt", ctx.texts["EM-181"], f"{operation.id}_{newer}"),
@@ -84,7 +84,12 @@ async def _use(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
     await ctx.reply("EM-031", record=operation.number, buttons=buttons, **values)
 
 
-def _changes(before: Sequence[sales_api.SaleLine], after: Sequence[sales_api.SaleLine], currency: str) -> str:
+def _changes(
+    texts: Mapping[str, str],
+    before: Sequence[sales_api.SaleLine],
+    after: Sequence[sales_api.SaleLine],
+    currency: str,
+) -> str:
     """One row per line added (+), removed (-) or changed (old → new)."""
     old, new = _by_item(before), _by_item(after)
     rows: list[str] = []
@@ -96,7 +101,8 @@ def _changes(before: Sequence[sales_api.SaleLine], after: Sequence[sales_api.Sal
                 rows.append(f"- {was.text}: {_amount(was, currency)}")
             elif (was.quantity, was.price) != (now.quantity, now.price):
                 rows.append(f"{now.text}: {_amount(was, currency)} → {_amount(now, currency)}")
-    more = [f"y {len(rows) - _CHANGES_MAX} más"] if len(rows) > _CHANGES_MAX else []
+    hidden = len(rows) - _CHANGES_MAX
+    more = [texts["EM-528"].format(n=hidden)] if hidden > 0 else []
     return "\n".join(rows[:_CHANGES_MAX] + more)
 
 

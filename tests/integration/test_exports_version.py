@@ -218,3 +218,15 @@ async def test_person_without_ventas_is_sent_to_ventas(db_pool: Pool, tmp_path: 
 
     _one(replies, "EM-034")
     assert (await _sale(db_pool, quote_id)).agreed_version == 1
+
+
+async def test_use_names_nine_changed_lines_then_how_many_more(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E20: spec §5, a list names nine and counts the rest."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _draft(db_pool, quote_id, *(_line(f"Jugo {n:02d}", 1, 5) for n in range(1, 12)))
+
+    shown = _one(await chat.press(f"emb_use_{operation_id}"), "EM-031")
+
+    assert shown.text.count(" × ") == 9
+    assert "y 3 más" in shown.text

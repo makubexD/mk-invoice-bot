@@ -150,6 +150,7 @@ EXPORTS = Catalog(
         "EM-525": "Quién ve lo cobrado",
         "EM-526": "Solo el admin",
         "EM-527": "Todo Embarques",
+        "EM-528": "y {n} más",
     },
     kinds={
         **dict.fromkeys(
@@ -261,6 +262,7 @@ EXPORTS = Catalog(
                 "EM-522",
                 "EM-523",
                 "EM-524",
+                "EM-528",
             ),
             VALUE_WORD,
         ),
@@ -282,6 +284,7 @@ EXPORTS = Catalog(
         "guide": ("los datos de la guía", "Placa: ABC-123"),
         "hint": ("cómo escribirlo", "Usa dd/mm."),
         "kind": ("qué archivo", "booking"),
+        "n": ("cuántas más", "3"),
         "next": ("la versión nueva", "3"),
         "old_total": ("el total anterior", "USD 9,800.00"),
         "paid": ("lo cobrado", "USD 5,000.00"),
