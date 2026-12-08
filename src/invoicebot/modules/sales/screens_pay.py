@@ -26,7 +26,7 @@ from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import correct, drafts, evidence, payments, records
+from invoicebot.modules.sales import correct, drafts, evidence, payments, records, replies, reply_files
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, files_of, screen, step
 from invoicebot.modules.sales.screens_card import payable, visible_quote
@@ -100,7 +100,7 @@ def new_ask() -> int:
 
 def restart(draft: Draft) -> Draft:
     """What stays of a draft asked again from the amount; a new token, so older buttons are stale."""
-    kept: Draft = {key: draft[key] for key in ("quote", "fix", "was", "resplit") if key in draft}
+    kept: Draft = {key: draft[key] for key in ("quote", "fix", "was", "resplit", "event") if key in draft}
     return {**kept, "ask": new_ask()}
 
 
@@ -127,6 +127,20 @@ async def _pay(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
         await SCREENS["open"](ctx, seams, msg, arg)
         return
     await ask_amount(ctx, quote, {"quote": quote.id, "ask": new_ask()})
+
+
+@screen("rpay")
+async def _paid_reply(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Aceptó y pagó" under a customer's reply: nothing is answered before "Confirmar" (R-Q40)."""
+    if (found := await replies.open_reply(ctx, seams, msg, arg)) is None:
+        return
+    reply, quote = found
+    if quote.state == "draft" or not await replies.still_open(ctx, quote, reply):
+        return
+    if not await payable(ctx, quote):
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+        return
+    await ask_amount(ctx, quote, {"quote": quote.id, "ask": new_ask(), "event": reply.id})
 
 
 async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
@@ -212,7 +226,7 @@ async def _picked_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     if account.currency != quote.currency:
         await _ask_account_amount(ctx, quote, draft, account)
         return
-    await _ask_proof(ctx, quote, {**draft, "account_amount": draft["amount"]})
+    await _after_account(ctx, seams, quote, {**draft, "account_amount": draft["amount"]})
 
 
 async def _ask_account_amount(
@@ -234,13 +248,75 @@ async def _typed_account_amount(ctx: ModuleContext, seams: Seams, msg: InboundMe
     if (amount := typed(text, account.currency)) is None:
         await _ask_account_amount(ctx, quote, draft, account)
         return
-    await _ask_proof(ctx, quote, {**draft, "account_amount": str(amount)})
+    await _after_account(ctx, seams, quote, {**draft, "account_amount": str(amount)})
 
 
 async def _ask_proof(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
     await ctx.set_focus(PROOF, draft)
     text_id = "VE-058" if draft["account"] == expenses_api.CASH_CODE else "VE-057"
     await ctx.reply(text_id, record=quote.number)
+
+
+async def _after_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
+    """The evidence is the reply's file when there is one; VE-068 asks which of several."""
+    reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
+    if reply is None or not reply.attachments:
+        await _ask_proof(ctx, quote, draft)
+        return
+    if len(reply.attachments) == 1:
+        await _with_reply_file(ctx, seams, quote, draft, reply, reply.attachments[0])
+        return
+    await ctx.set_focus(PROOF, draft)
+    rows = tuple(
+        button(
+            "pfile", file["name"][:BUTTONS_LABEL_MAX_CHARS], f"{draft['ask']}_{file['part']}", file["name"]
+        )
+        for file in reply.attachments
+    )
+    await ctx.reply("VE-068", record=quote.number, buttons=rows)
+
+
+async def _with_reply_file(  # a payment screen's three, its draft and the file picked
+    ctx: ModuleContext,
+    seams: Seams,
+    quote: records.Quote,
+    draft: Draft,
+    reply: replies.Reply,
+    file: reply_files.File,
+) -> None:
+    proof = {"mail": reply.message_id, "part": file["part"], "name": file["name"]}
+    await show(ctx, seams, quote, {"on": today(ctx).isoformat(), **draft, "proof": proof})
+
+
+@screen("pfile")
+async def _picked_file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
+        return
+    draft, quote = open_
+    token, _, part = arg.partition("_")
+    reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
+    files = () if reply is None else reply.attachments
+    file = next((found for found in files if str(found["part"]) == part), None)
+    if ctx.focus is None or ctx.focus.step != PROOF or token != str(draft["ask"]) or file is None:
+        await ask_again(ctx, seams, msg)
+        return
+    if reply is not None:
+        await _with_reply_file(ctx, seams, quote, draft, reply, file)
+
+
+async def _proof_bytes(seams: Seams, proof: dict[str, Any]) -> tuple[MediaFile | None, str | None]:
+    """The evidence read again: from the customer's mail, or from the chat."""
+    if "mail" not in proof:
+        return await evidence_of(seams, proof["channel"], Attachment.model_validate(proof["attachment"]))
+    async with seams.slots.hold():
+        try:
+            found = await seams.mail.attachments(proof["mail"])
+        except StorageUnavailable:
+            return None, None
+    if proof["part"] >= len(found):
+        return None, None
+    file = found[proof["part"]]
+    return file, reply_files.kind_of(file.data)
 
 
 async def evidence_of(
@@ -401,9 +477,7 @@ async def register(
     The draft's ``split`` and ``parts`` share it among quotations, and its ``favor`` accepts more
     than is owed. Whatever no longer fits what is owed is asked again.
     """
-    proof = draft["proof"]
-    attachment = Attachment.model_validate(proof["attachment"])
-    file, ext = await evidence_of(seams, proof["channel"], attachment)
+    file, ext = await _proof_bytes(seams, draft["proof"])
     if file is None or ext is None:
         await _ask_proof(ctx, quote, draft)
         return
@@ -415,6 +489,10 @@ async def register(
             await ctx.close_focus()
             await SCREENS["open"](ctx, seams, msg, str(quote.id))
             return
+    # The reply is locked before any quotation, as answering it does (R-Q39).
+    reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
+    if reply is not None and not await _still_to_answer(ctx, quote, reply):
+        return
     amount = Decimal(draft["amount"])
     shares = await _locked_shares(ctx, quote, draft, amount, old)
     if shares is None:
@@ -441,6 +519,8 @@ async def register(
     else:
         receipt_id = old.id
         await payments.rewrite(ctx.conn, by, old, new)
+    if reply is not None:
+        await replies.accept(ctx.conn, by, quote, reply, "accepted_paid")
     stored = await payments.evidence(ctx.conn, receipt_id, shares[0].quote.id)
     await evidence.stage(seams.data_dir, receipt_id, stored.name, file.data)
     await ctx.close_focus()
@@ -449,6 +529,19 @@ async def register(
         return
     await _announce(ctx, seams, name, new)
     await _answer_after_commit(ctx, seams, receipt_id, new)
+
+
+async def _still_to_answer(ctx: ModuleContext, quote: records.Quote, reply: replies.Reply) -> bool:
+    """Whether the reply may still be answered with this payment; else say why and drop it."""
+    if reply.answered_by is not None:
+        await ctx.close_focus()
+        await replies.already(ctx, quote, reply)
+        return False
+    found = await records.get_quote(ctx.conn, quote.id, lock=True)
+    if found is None or not await replies.still_open(ctx, found, reply):
+        await ctx.close_focus()
+        return False
+    return True
 
 
 async def _locked_shares(

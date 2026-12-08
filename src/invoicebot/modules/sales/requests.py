@@ -10,7 +10,6 @@ from dataclasses import dataclass
 from decimal import Decimal
 from itertools import islice
 from typing import Any
-from urllib.parse import quote as url_quote
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -22,14 +21,13 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, ids, records, screens_lines, screens_new
+from invoicebot.modules.sales import drafts, ids, records, replies, screens_lines, screens_new
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 
 #: What VE-014 shows of the contact and of the lines, so the whole message fits with its buttons.
 _CONTACT_MAX = 80
 _LINES_MAX = 700
-_THREAD_URL = "https://mail.google.com/mail/?authuser={account}#all/{thread}"
 
 _WAITING_SQL = "SELECT 1 FROM sales_mail_requests WHERE thread_id = %s AND dismissed_by IS NULL"
 _LAST_CREATOR_SQL = "SELECT created_by FROM sales_quotes WHERE customer_id = %s ORDER BY id DESC LIMIT 1"
@@ -124,8 +122,7 @@ async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, reque
 async def _see(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (request := await _request(ctx.conn, arg)) is None:
         return
-    link = _THREAD_URL.format(account=url_quote(seams.account), thread=url_quote(request.thread_id))
-    await ctx.reply("VE-016", link=link)
+    await ctx.reply("VE-016", link=replies.thread_link(seams.account, request.thread_id))
 
 
 @screen("reqno")

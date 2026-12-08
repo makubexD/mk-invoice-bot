@@ -15,7 +15,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, mail_records, payments, records, requests
+from invoicebot.modules.sales import drafts, mail_records, payments, records, replies, requests
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import button
 
@@ -97,8 +97,11 @@ class SalesMail:
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
         """A message of the quotation's thread."""
+        quote_id = int(record.partition(":")[0])
         if mail.sent:
-            await sent_from_gmail(task, conn, int(record.partition(":")[0]), mail)
+            await sent_from_gmail(task, conn, quote_id, mail)
+        else:
+            await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46)."""

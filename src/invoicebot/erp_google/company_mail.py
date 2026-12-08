@@ -12,17 +12,19 @@ import logging
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage, Message
 from email.policy import Policy, default
 from email.utils import parseaddr
+from html import unescape
 from typing import Any
 
 import httpx
 
 from invoicebot.erp_google import storage_errors
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
     HistoryGone,
@@ -137,6 +139,16 @@ def _line(value: object) -> str:
     return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
 
 
+def _files(message: Message) -> list[Message]:
+    return [part for part in message.walk() if part.get_filename()][:_MAX_NAMES]
+
+
+def _file(part: Message) -> MediaFile:
+    payload = part.get_payload(decode=True)
+    data = payload if isinstance(payload, bytes) else b""
+    return MediaFile(data, part.get_content_type(), _line(part.get_filename()))
+
+
 def _body(message: Message) -> str:
     """Return the first plain-text part that is not a file, its lines cleaned as headers are.
 
@@ -210,7 +222,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
     if report and ours and _failed(message):
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
-    names = (_line(part.get_filename()) for part in message.walk() if part.get_filename())
+    names = (_line(part.get_filename()) for part in _files(message))
     return ReadMail(
         meta.id,
         meta.thread_id,
@@ -218,7 +230,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         meta.received,
         sender=sender,
         subject=_line(message.get("Subject")),
-        attachment_names=tuple(names)[:_MAX_NAMES],
+        attachment_names=tuple(names),
         send_id=_line(message.get(SEND_HEADER)),
         report=report,
         bounced_id=bounced,
@@ -340,7 +352,8 @@ class GmailCompanyMail:
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-                return _parsed(_meta(body), raw)
+                snippet = _line(unescape(str(body.get("snippet", ""))))
+                return replace(_parsed(_meta(body), raw), snippet=snippet)
             except _TooLarge:
                 return await self._headers_only(message_id)
             except ValueError as err:
@@ -348,6 +361,22 @@ class GmailCompanyMail:
             except GoogleError as err:
                 if err.status == httpx.codes.NOT_FOUND:
                     return None
+                raise
+
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        """Return a message's files (R-Q38)."""
+        async with storage_errors():
+            try:
+                body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                message = _bounded_parse(base64.urlsafe_b64decode(_text(body.get("raw"))))
+                return tuple(_file(part) for part in _files(message))
+            except _TooLarge:
+                return ()
+            except ValueError as err:
+                raise GoogleError() from err
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    return ()
                 raise
 
     async def cursor_now(self) -> str:

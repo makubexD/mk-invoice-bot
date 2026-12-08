@@ -38,6 +38,7 @@ from invoicebot.modules.sales import (
     ids,
     lapse,
     mail_events,
+    reply_files,
     screens,
     screens_pay,
     summary,
@@ -48,6 +49,8 @@ from invoicebot.modules.sales.texts_es import SALES as CATALOG
 NAME = ids.NAME
 #: How often an evidence Drive did not take is tried again.
 _EVIDENCE_EVERY = timedelta(minutes=10)
+#: VE-044 says its files are in Drive: they are filed soon after it.
+_REPLY_FILES_EVERY = timedelta(minutes=1)
 
 
 def _no_record(_focus: Focus) -> str | None:
@@ -57,6 +60,10 @@ def _no_record(_focus: Focus) -> str | None:
 
 async def _file_evidence(seams: screens.Seams, task: TaskContext) -> None:
     await evidence.file_waiting(screens.files_of(task, seams), seams.data_dir)
+
+
+async def _file_replies(seams: screens.Seams, task: TaskContext) -> None:
+    await reply_files.file_waiting(task, screens.files_of(task, seams), seams.mail)
 
 
 def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:
@@ -124,6 +131,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         mail=mail_events.SalesMail(roles, erp.mail.account),
         summary=summary.SalesSummary(),
         before_summary=lapse.lapse,
-        periodic=(PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),),
+        periodic=(
+            PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),
+            PeriodicTask("reply_files", _REPLY_FILES_EVERY, partial(_file_replies, seams)),
+        ),
         files=FileSteps(frozenset({screens_pay.PROOF}), _no_record, screens_pay.PROOF),
     )

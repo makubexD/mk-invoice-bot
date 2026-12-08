@@ -109,6 +109,7 @@ SALES = Catalog(
             "Pagado {total} completo; quedan {extra} a favor del cliente en {number}.\nFila en "
             "Gastos › {tab}:\n{row}"
         ),
+        "VE-068": "¿Cuál es el comprobante?",
         "VE-069": "Escribe la nota.",
         "VE-070": 'Cerrada con nota: faltaron {gap}, "{note}". No toco Gastos.',
         "VE-071": "Por cobrar:",
@@ -154,6 +155,7 @@ SALES = Catalog(
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
+        "VE-098": "Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.",
         "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-100": (
             "Pagado {total} completo. Aún no pude guardar {file} en Drive; "

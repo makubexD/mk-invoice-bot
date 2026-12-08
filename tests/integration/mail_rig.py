@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
     HistoryGone,
@@ -40,6 +41,7 @@ class FakeMail:
     """The ``CompanyMail`` port; ``fail[method]`` holds the errors its next calls raise."""
 
     messages: dict[str, ReadMail] = field(default_factory=dict)
+    files: dict[str, tuple[MediaFile, ...]] = field(default_factory=dict)
     drafts: dict[str, tuple[MailDraft, str, str]] = field(default_factory=dict)
     sent: list[MailDraft] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
@@ -53,6 +55,10 @@ class FakeMail:
     def _raise(self, method: str) -> None:
         if self.fail.get(method):
             raise self.fail[method].pop(0)
+
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        self._raise("attachments")
+        return self.files.get(message_id, ())
 
     def add(self, thread_id: str, *labels: str, **fields: Any) -> ReadMail:
         message_id = f"m{next(_ids)}"

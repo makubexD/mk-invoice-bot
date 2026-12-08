@@ -97,6 +97,8 @@ class ReadMail:
     bounced_id: str = ""
     #: The plain text, cut; lines end in "\n". A mail with no plain-text part has none.
     body: str = ""
+    #: The start of the text, as one line.
+    snippet: str = ""
 
     @property
     def sent(self) -> bool:
@@ -154,6 +156,13 @@ class CompanyMail(Protocol):
 
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message, or None when it is gone."""
+        ...
+
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        """Return a message's files in the order of ``attachment_names``, with their declared type.
+
+        Names, types and bytes are untrusted. A message that is gone or over the size cap has none.
+        """
         ...
 
     async def cursor_now(self) -> str:
