@@ -12,6 +12,7 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
+    CLOSED_STATES,
     SCREENS,
     Seams,
     button,
@@ -22,8 +23,6 @@ from invoicebot.modules.purchases.screens import (
     visible_request,
 )
 
-#: A request in one of these has nothing left to cancel.
-CLOSED: Final = ("cancelled", "rejected")
 _NOTE: Final = "cancel_note"
 _NOTE_CHARS: Final = 500
 #: By the word a money button carries: its label and the note it keeps.
@@ -59,7 +58,7 @@ async def _cancellable(
 ) -> records.Request | None:
     """The request, while it can be cancelled; otherwise its card, or the home."""
     request = await visible_request(ctx, arg, lock=lock)
-    if request is None or request.state in CLOSED:
+    if request is None or request.state in CLOSED_STATES:
         await ctx.close_focus()
         await SCREENS["card"](ctx, seams, msg, arg)
         return None
@@ -74,7 +73,10 @@ async def _start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 
 @screen("cdo")
 async def _confirmed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """ "Solo anular"; money paid meanwhile is asked about instead."""
+    """ "Solo anular"; money paid meanwhile is asked about instead.
+
+    An invoice may have opened an expense with nothing paid; its history says what happened.
+    """
     if (request := await _cancellable(ctx, seams, msg, arg, lock=True)) is None:
         return
     if await _paid(ctx, request):
@@ -82,6 +84,8 @@ async def _confirmed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
         return
     await ctx.close_focus()
     await records.cancel(ctx.conn, By(ctx.person, ctx.now), request, None)
+    if request.expense_id is not None:
+        await expenses_api.add_note(ctx.conn, ctx.now, ctx.person, request.expense_id, ctx.texts["CP-508"])
     await ctx.reply("CP-084", record=request.number)
 
 

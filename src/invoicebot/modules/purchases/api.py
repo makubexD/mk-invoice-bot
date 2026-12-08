@@ -12,8 +12,8 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import ids, money, records, rights, screens_cancel, screens_supplier
-from invoicebot.modules.purchases.screens import button
+from invoicebot.modules.purchases import ids, money, records, rights, screens_supplier
+from invoicebot.modules.purchases.screens import CLOSED_STATES, button
 
 __all__ = [
     "Cost",
@@ -69,7 +69,7 @@ async def requests_of(conn: AsyncConnection[Any], number: str) -> list[SaleReque
 
 async def cancellable(ctx: ModuleContext, number: str) -> tuple[int, list[SaleRequest]]:
     """How many requests of the sale ``number`` are not closed, and those this person may cancel."""
-    still = [r for r in await requests_of(ctx.conn, number) if r.state not in screens_cancel.CLOSED]
+    still = [r for r in await requests_of(ctx.conn, number) if r.state not in CLOSED_STATES]
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     mine = []
     for found in still:
@@ -99,6 +99,6 @@ def open_request(request_id: int, title: str) -> Button:
     return button(f"card_{request_id}", title)
 
 
-def cancel_button(request_id: int, title: str) -> Button:
+def cancel_button(request_id: int, title: str, description: str | None) -> Button:
     """A button that asks before it cancels the request; Compras checks the presser (R-Q47, R-Q75)."""
-    return button(f"cancel_{request_id}", title)
+    return button(f"cancel_{request_id}", title, description=description)

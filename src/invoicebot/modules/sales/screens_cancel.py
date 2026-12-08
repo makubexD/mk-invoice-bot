@@ -142,6 +142,8 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
     if not mine:
         await ctx.reply("VE-096", record=quote.number, number=quote.number, n=count)
         return
+    # shortcut: the offset counts rows of a list read again, so after a cancellation "Más" can skip
+    # one; it takes more than nine open purchases of one sale.
     shown, room = mine[offset:], _PURCHASE_ROWS
     more: tuple[Button, ...] = ()
     if len(shown) > room:
@@ -157,8 +159,7 @@ async def _purchase_row(ctx: ModuleContext, request: purchases_api.SaleRequest) 
     supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
     name = "" if supplier is None else supplier.short_name
     title = ctx.texts["VE-171"].format(supplier=name)[:BUTTONS_LABEL_MAX_CHARS]
-    row = purchases_api.cancel_button(request.id, title)
-    return row.model_copy(update={"description": name or None})
+    return purchases_api.cancel_button(request.id, title, name or None)
 
 
 @screen("cbuys")

@@ -232,3 +232,23 @@ async def test_a_stale_pedir_a_proveedor_shows_the_card(db_pool: Pool, tmp_path:
 
     assert replies[-1].rule_id == "VE-051"
     assert await rows(db_pool, _REQUESTS) == []
+
+
+async def test_a_closed_or_anothers_purchase_gets_no_row(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q47, R-Q77: a rejected one is not counted; another buyer's is counted, not offered."""
+    chat = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    me = await chat.ready()
+    await revoke(db_pool, me)
+    async with db_pool.connection() as conn:
+        for area in ("ventas", "compras"):
+            await grant(conn, me, area, me, NOW)
+    quote = await add_quote(db_pool, "COT-2027-001", by=me)
+    mine, rejected, theirs = await _bought(db_pool, "COT-2027-001", me, 3)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'rejected' WHERE id = %s", (rejected,))
+        await conn.execute("UPDATE purchases_requests SET created_by = 'ana' WHERE id = %s", (theirs,))
+
+    done = await _cancel_sale(chat, quote)
+
+    assert "2 compras abiertas" in done[-1].text
+    assert [b.id for b in done[-1].buttons] == [f"com_cancel_{mine}", f"ven_open_{quote}"]

@@ -11,6 +11,7 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import records, rights
 from invoicebot.modules.purchases.screens import (
+    CLOSED_STATES,
     OPEN_STATES,
     ROWS,
     SCREENS,
@@ -103,7 +104,7 @@ def _rows(ctx: ModuleContext, request: records.Request, owed: Decimal) -> tuple[
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
     if request.expense_id is not None and visible_pay:
         rows.append(expenses_api.open_expense(request.expense_id, ctx.texts["CP-141"]))
-    if request.state not in ("rejected", "cancelled"):
+    if request.state not in CLOSED_STATES:
         rows.append(button("cancel", ctx.texts["CP-159"], request.id))
     rows.append(button("list", ctx.texts["CP-112"]))
     return tuple(rows)

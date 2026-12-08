@@ -140,3 +140,21 @@ async def test_a_cancelled_request_takes_no_payment(db_pool: Pool, tmp_path: Pat
 
     assert replies[-1].rule_id != "CP-049"
     assert await _rows(db_pool, "SELECT count(*) FROM purchases_payments") == [(0,)]
+
+
+async def test_an_invoiced_request_with_nothing_paid_notes_its_expense(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q75: the expense an invoice opened keeps a note that the request was cancelled."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invhave_{request}")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF-1.4 factura")
+    await chat.send("F001-123")
+    await chat.send("23.60")
+    ((subject, _),) = await _rows(db_pool, _EXPENSE)
+    ((before,),) = await _rows(db_pool, _NOTE_COUNT)
+
+    asked = await _ask(chat, request)
+    done = await chat.press(_press(asked, "Solo anular"))
+
+    assert done[-1].rule_id == "CP-084"
+    assert (await _rows(db_pool, _NOTES))[before:] == [(subject, "Anulada")]
