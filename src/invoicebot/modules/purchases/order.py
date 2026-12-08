@@ -7,7 +7,7 @@ from invoicebot.kernel import notices
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases import compare, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
@@ -47,8 +47,11 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
 
 
 async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
-    """The next question of a priced request: a REEMPLAZO still open, else the order (CP-033)."""
+    """The next question of a priced request: an open REEMPLAZO, the comparison or the order."""
     if await _ask_pending(ctx, request):
+        return
+    if len(asked := await compare.rivals(ctx, request)) > 1:
+        await compare.show(ctx, asked)
         return
     version = await records.shown_version(ctx.conn, request)
     if version is None or not version.total_net:
@@ -67,9 +70,14 @@ async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
 
 @screen("order")
 async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """ "Solo pagar": the request is accepted with no mail; an old button shows the card."""
+    """ "Solo pagar" or a row of CP-038: accepted with no mail, its rivals rejected (R-Q61)."""
     request_id, _, number = arg.partition("_")
-    request = await visible_request(ctx, request_id, lock=True)
+    request = await visible_request(ctx, request_id)
+    asked: list[records.Request] = []
+    if request is not None:
+        # Every rival's row is locked first, in id order, so two choices cannot cross.
+        asked = await compare.rivals(ctx, request, lock=True)
+        request = await records.get_request(ctx.conn, request.id, lock=True)
     version = None
     if request is not None and request.state in OPEN_STATES:
         version = await records.shown_version(ctx.conn, request)
@@ -81,7 +89,11 @@ async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
     if version.total_net is None or version.total_gross is None or not version.total_net:
         await SCREENS["card"](ctx, seams, msg, request_id)
         return
-    await records.set_final(ctx.conn, By(ctx.person, ctx.now), request, version.version)
+    by = By(ctx.person, ctx.now)
+    await records.set_final(ctx.conn, by, request, version.version)
+    for rival in asked:
+        if rival.id != request.id:
+            await records.reject(ctx.conn, by, rival)
     await _announce(ctx, seams, request, version)
 
 

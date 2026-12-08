@@ -160,6 +160,14 @@ _ORDERED_SQL = """
     WHERE r.number = %s AND r.state = 'accepted'
     ORDER BY r.confirmed_at, r.id, l.id
 """
+_OPEN_OF_SQL = """
+    SELECT id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
+              final_version, folder_id, created_by, expense_id
+    FROM purchases_requests WHERE number = %s AND state IN ('draft', 'sent') ORDER BY id
+"""
+_REJECT_SQL = """
+    UPDATE purchases_requests SET state = 'rejected' WHERE id = %s AND state IN ('draft', 'sent')
+"""
 _STATES_SQL = "SELECT id, supplier_id, state FROM purchases_requests WHERE number = %s ORDER BY id"
 _ASKED_SQL = """
     SELECT l.asked_product_id FROM purchases_requests r
@@ -354,6 +362,22 @@ async def recount(conn: AsyncConnection[Any], version: Version, igv_pct: Decimal
         raise ValueError(f"version {version.id} holds no prices")
     totals = money.totals(await version_lines(conn, version.id), version.includes_igv, igv_pct)
     await conn.execute(_TOTALS_SQL, (totals.net, totals.gross, version.id))
+
+
+async def open_of(conn: AsyncConnection[Any], number: str, *, lock: bool = False) -> list[Request]:
+    """The open requests of ``number``, oldest first; ``lock`` takes their rows in that order."""
+    async with conn.cursor(row_factory=class_row(Request)) as cursor:
+        await cursor.execute(_OPEN_OF_SQL + " FOR UPDATE" if lock else _OPEN_OF_SQL, (number,))
+        return await cursor.fetchall()
+
+
+async def reject(conn: AsyncConnection[Any], by: By, request: Request) -> None:
+    """Another offer was chosen: an open request becomes "Rechazada" (R-Q61).
+
+    The caller holds the request's lock.
+    """
+    if (await conn.execute(_REJECT_SQL, (request.id,))).rowcount:
+        await audit_change(conn, by, "reject", request.number, {"request": request.id})
 
 
 async def set_final(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
