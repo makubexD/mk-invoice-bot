@@ -250,7 +250,7 @@ async def test_a_closed_or_anothers_purchase_gets_no_row(db_pool: Pool, tmp_path
 
     done = await _cancel_sale(chat, quote)
 
-    assert [r.rule_id for r in done] == ["VE-084", "VE-098", "VE-085"]
+    assert [r.rule_id for r in done] == ["VE-084", "VE-099", "VE-085"]
     assert "otras compras abiertas (1)" in done[1].text
     assert "que puedes anular: 1." in done[-1].text
     assert [b.id for b in done[-1].buttons] == [f"com_cancel_{mine}", f"ven_open_{quote}"]

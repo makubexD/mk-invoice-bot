@@ -153,7 +153,7 @@ SALES = Catalog(
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
-        "VE-098": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
+        "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",
