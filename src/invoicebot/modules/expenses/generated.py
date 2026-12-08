@@ -59,7 +59,8 @@ def _prefix(spreadsheet_id: str) -> str:
 def _content(rows: Sequence[BookRow]) -> list[list[Cell]]:
     content: list[list[Cell]] = [list(_TOTAL_HEADINGS)]
     for (code, currency), total in sorted(totals.by_bank(rows).items()):
-        content.append([code, currency, total.total_in, total.total_out])
+        if total.total_in or total.total_out:
+            content.append([code, currency, total.total_in, total.total_out])
     content += [[], list(_HEADINGS)]
     for r in rows:
         money: list[Cell] = [r.in_pen, r.out_pen, r.in_usd, r.out_usd]

@@ -81,10 +81,7 @@ async def test_refresh_two_years_writes_each_tab_and_todos_with_totals(
     assert _concepts(sheet, "2026") == ["c"]
     assert _concepts(sheet, "Todos") == ["a", "b", "c"]
     zero = Decimal(0)
-    assert _totals(sheet, "2025") == [
-        ["BCA", "PEN", zero, Decimal("7.50")],
-        ["BCA", "USD", zero, zero],
-    ]
+    assert _totals(sheet, "2025") == [["BCA", "PEN", zero, Decimal("7.50")]]
     assert _totals(sheet, "Todos")[0] == ["BCA", "PEN", zero, Decimal("17.50")]
 
 
