@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import Folders, StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
     changes,
@@ -73,6 +73,7 @@ __all__ = [
     "open_expense",
     "open_expenses",
     "proof_extension",
+    "save_once",
     "typed_amount",
     "typed_date",
 ]
@@ -357,6 +358,14 @@ def income_facts(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
     """The book and the name of cash as ``erp.yaml`` gives them; follow :data:`INCOME_KEYS`."""
     section = erp.modules.get("expenses", {})
     return {key: section[key] for key in ("book", "cash_sheet_code") if key in section}
+
+
+async def save_once(folders: Folders, folder_id: str, name: str, data: bytes, ext: str) -> tuple[str, str]:
+    """Save ``data`` as ``name`` in ``folder_id``; return its Drive id and the name it has there.
+
+    A file of that name with the same content is reused, so a retry saves it once (E-D122).
+    """
+    return await drive.save_file(folders, folder_id, "", name, data, drive.mime_of(ext))
 
 
 def proof_extension(mime: str) -> str | None:

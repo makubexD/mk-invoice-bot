@@ -179,6 +179,16 @@ async def count_owed(conn: AsyncConnection[Any], creators: frozenset[str] | None
     return 0 if row is None else int(row[0])
 
 
+async def set_pay_state(conn: AsyncConnection[Any], quote_id: int, total: Decimal) -> None:
+    """Pendiente, Parcial or Pagada from the shares against ``total``; a closed one stays closed."""
+    await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote_id})
+
+
+async def set_folder(conn: AsyncConnection[Any], quote_id: int, folder_id: str) -> None:
+    """Remember the quotation's Drive folder."""
+    await conn.execute(_SET_FOLDER_SQL, (folder_id, quote_id))
+
+
 def line_amount(quantity: Decimal, price: Decimal) -> Decimal:
     """Quantity times price, rounded half up to cents."""
     return (quantity * price).quantize(_CENT, rounding=ROUND_HALF_UP)
@@ -253,7 +263,7 @@ async def replace_lines(
         await conn.execute(_INSERT_LINE_SQL, row)
     total = total_of(lines) if total is None else total
     await conn.execute(_SET_TOTAL_SQL, (total, version.id))
-    await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote.id})
+    await set_pay_state(conn, quote.id, total)
     detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
     await audit_change(conn, by, "lines", quote.number, detail)
     return total
@@ -320,7 +330,7 @@ async def set_file(
     conn: AsyncConnection[Any], quote: Quote, folder_id: str, file_id: str, digest: str
 ) -> None:
     """Remember where the current version's proforma is and what was last written in it."""
-    await conn.execute(_SET_FOLDER_SQL, (folder_id, quote.id))
+    await set_folder(conn, quote.id, folder_id)
     await conn.execute(_SET_FILE_SQL, (file_id, digest, quote.id, quote.current_version))
 
 

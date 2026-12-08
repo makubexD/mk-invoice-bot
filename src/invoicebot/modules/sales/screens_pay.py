@@ -12,13 +12,23 @@ from decimal import Decimal
 from typing import Any, Final
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
+from invoicebot.channels.base import (
+    BUTTONS_LABEL_MAX_CHARS,
+    Attachment,
+    Button,
+    ChannelName,
+    InboundMessage,
+)
+from invoicebot.kernel import notices
 from invoicebot.kernel.files import MediaFile, MediaRefused
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import drafts, records
-from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen, step
+from invoicebot.modules.sales import drafts, evidence, payments, records
+from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.screens import SCREENS, Seams, button, files_of, screen, step
 from invoicebot.modules.sales.screens_card import payable, visible_quote
 
 AMOUNT: Final = "pay_amount"
@@ -186,11 +196,13 @@ async def _ask_proof(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> 
     await ctx.reply(text_id, record=quote.number)
 
 
-async def evidence_of(seams: Seams, msg: InboundMessage) -> tuple[MediaFile | None, str | None]:
-    """The message's file and the extension it is saved with; no extension for one evidence may not be."""
+async def evidence_of(
+    seams: Seams, channel: ChannelName, attachment: Attachment
+) -> tuple[MediaFile | None, str | None]:
+    """A sent file and the extension it is saved with; no extension for one evidence may not be."""
     async with seams.slots.hold():
         try:
-            file = await seams.media.read(msg.channel, msg.attachments[0])
+            file = await seams.media.read(channel, attachment)
         except MediaRefused:
             return None, None
     return file, expenses_api.proof_extension(file.mime)
@@ -208,7 +220,9 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
     if not msg.attachments and text:
         await _ask_proof(ctx, quote, draft)
         return
-    file, ext = await evidence_of(seams, msg) if msg.attachments else (None, None)
+    file, ext = (None, None)
+    if msg.attachments:
+        file, ext = await evidence_of(seams, msg.channel, msg.attachments[0])
     if file is None or ext is None:
         await ctx.set_focus(PROOF, draft)
         await ctx.reply("VE-078", record=quote.number, kind=ctx.texts["VE-526"])
@@ -311,3 +325,104 @@ async def _change(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     if (open_ := await confirming(ctx, seams, msg, arg)) is not None:
         draft, quote = open_
         await ask_amount(ctx, quote, {"quote": quote.id, "ask": draft["ask"]})
+
+
+@screen("pok")
+async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """R-Q41: write the payment; the answer follows once its evidence has been tried."""
+    if (open_ := await confirming(ctx, seams, msg, arg)) is None:
+        return
+    draft, quote = open_
+    proof = draft["proof"]
+    attachment = Attachment.model_validate(proof["attachment"])
+    file, ext = await evidence_of(seams, proof["channel"], attachment)
+    if file is None or ext is None:
+        await _ask_proof(ctx, quote, draft)
+        return
+    # Locked after the download, and looked at again: another person may have registered it.
+    locked = await records.get_quote(ctx.conn, quote.id, lock=True)
+    if locked is None or not await payable(ctx, locked):
+        await ctx.close_focus()
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+        return
+    if (account := account_of(ctx, seams, draft, locked.currency)) is None:
+        await _ask_account(ctx, seams, locked, draft)
+        return
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, locked.customer_id)
+    name = "" if customer is None else customer.short_name
+    concept = "VE-302" if account.code == expenses_api.CASH_CODE else "VE-301"
+    income = expenses_api.NewIncome(
+        account=expenses_api.Account.model_validate(account.model_dump()),
+        received_on=date.fromisoformat(draft["on"]),
+        amount=Decimal(draft["account_amount"]),
+        currency=account.currency,
+        concept=ctx.texts[concept].format(customer=name, numbers=locked.number),
+    )
+    new = payments.NewReceipt(Decimal(draft["amount"]), ext, income)
+    receipt_id = await payments.record(ctx.conn, By(ctx.person, ctx.now), ctx.areas, locked, new)
+    await evidence.stage(seams.data_dir, receipt_id, ext, file.data)
+    await ctx.close_focus()
+    await _announce(ctx, seams, locked, name, new)
+    await _answer_after_commit(ctx, seams, locked, receipt_id, income)
+
+
+async def _announce(
+    ctx: ModuleContext, seams: Seams, quote: records.Quote, customer: str, new: payments.NewReceipt
+) -> None:
+    """The ``payment`` notice: the creator and the admins, never who registered it (VE-089)."""
+    who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
+    admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
+
+    async def queue(profile_id: str) -> None:
+        await ctx.notify(
+            profile_id,
+            "VE-089",
+            record=quote.number,
+            who=who,
+            customer=customer,
+            amount=drafts.money(quote.currency, new.amount),
+            account=new.income.account.name,
+        )
+
+    recipients = (quote.created_by, *admins)
+    await notices.send_notice(ctx.settings, "payment", recipients, queue, actor=ctx.person)
+
+
+async def _answer_after_commit(
+    ctx: ModuleContext,
+    seams: Seams,
+    quote: records.Quote,
+    receipt_id: int,
+    income: expenses_api.NewIncome,
+) -> None:
+    """VE-061 or VE-062 once the evidence is saved; VE-095 while Drive does not take it."""
+    version = await records.current_version(ctx.conn, quote)
+    paid = await payments.received(ctx.conn, quote.id)
+    stored = await payments.evidence(ctx.conn, receipt_id, quote.id)
+    row_text = "VE-304" if income.currency == "PEN" else "VE-305"
+    book = seams.settings.current.book
+    values: dict[str, Any] = {
+        "paid": drafts.money(quote.currency, paid),
+        "total": drafts.money(quote.currency, version.total),
+        "owed": drafts.money(quote.currency, version.total - paid),
+        "tab": "" if book is None else book.tab,
+        "row": ctx.texts[row_text].format(
+            code=income.account.sheet_code,
+            date=f"{income.received_on:%d/%m/%Y}",
+            concept=income.concept,
+            amount=drafts.money(income.currency, income.amount),
+        ),
+    }
+    answer = "VE-062" if paid >= version.total else "VE-061"
+    person = ctx.person
+
+    async def job(task: TaskContext) -> None:
+        text_id, name = answer, f"{quote.number}_{stored.name}"
+        try:
+            name = await evidence.file_share(files_of(task, seams), seams.data_dir, receipt_id, quote.id)
+        except (StorageUnavailable, StorageRefused):
+            text_id = "VE-095"
+        async with task.transaction() as conn:
+            await task.notify(conn, person, text_id, record=quote.number, file=name, **values)
+
+    ctx.after_commit(job)
