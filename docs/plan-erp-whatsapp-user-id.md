@@ -59,3 +59,18 @@ person's screen has "Vincular WhatsApp", which gives a link code.
 
 Test: `uv run pytest -q tests/integration/test_admin_whatsapp_link.py`: both buttons store a hash only and show the
 code once.
+
+## Handoff (2026-12-07, after step 5)
+
+From the owner's brief (`../brief-whatsapp-bsuid.md`): never use mk-exec, no deploy, merge on `pr-ready` 0. Tests use
+`TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/erp_expenses_test`. Branch
+`erp/whatsapp-user-id`. Step 1 went in with the plan commit.
+
+Step 6 notes: `store.create_invite` / `store.create_link_code` / `store.LinkCode` and `AD-096` exist. Still to add:
+`AD-095` (placeholder `{invite}`, not `{code}`, which the catalog's samples use for a message code), labels `AD-136`
+and `AD-137`, as written in `specs/erp/mvp0/spec.md`. Check the person screen stays within WhatsApp's 10 list rows.
+
+Finish: review with `py-code-reviewer` and `py-security-auditor` (opus, high). Points for the auditor: a link code can
+target an admin (the creator is told when it is used); a refused code is not answered; replies go to the phone on file
+even when the person wrote by user id. Before merging, check whether `erp/quotations-a` (migration 0033) merged first;
+if so, set 0034's `down_revision` to 0033, else tell that lane to rechain.
