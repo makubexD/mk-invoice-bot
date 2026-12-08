@@ -17,6 +17,7 @@ from __future__ import annotations
 import re
 from decimal import Decimal
 from enum import StrEnum
+from typing import NamedTuple
 
 from lxml import etree  # parser hardened in parse_invoice_xml (R-2.12)
 
@@ -36,6 +37,9 @@ MAX_NUMERO_CHARS = 20
 # A UTF-16 LE BOM also starts a UTF-32 LE document; UTF-32 BE needs its own entry.
 REJECTED_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 INVOICE_ROOT = "Invoice"
+#: The most lines read from an invoice, and characters of each description (R-Q68).
+MAX_INVOICE_LINES = 500
+MAX_DESCRIPTION_CHARS = 200
 # The repair reads only this much of a document: enough for an XML declaration and the root
 # start tag, and small enough that a crafted prefix cannot stall the scan.
 ROOT_TAG_SCAN_BYTES = 16 * 1024
@@ -98,6 +102,46 @@ def invoice_currency(data: bytes) -> str | None:
         XmlRejected: as :func:`parse_invoice_xml` does.
     """
     return _text(_child(_invoice_root(data), "DocumentCurrencyCode"))
+
+
+class XmlLine(NamedTuple):
+    """One invoiced line; ``amount`` includes IGV and is None when the line states no tax."""
+
+    description: str
+    quantity: Decimal
+    amount: Decimal | None
+
+
+def invoice_lines(data: bytes) -> tuple[XmlLine, ...]:
+    """Return the invoice's lines, or none when one cannot be read or there are too many (R-Q68).
+
+    A partial list would look like goods that were never invoiced, so it is all of them or nothing.
+
+    Raises:
+        XmlRejected: as :func:`parse_invoice_xml` does.
+    """
+    elements = _invoice_root(data).xpath("./*[local-name() = 'InvoiceLine']")
+    if len(elements) > MAX_INVOICE_LINES:
+        return ()
+    lines = [line for line in map(_line, elements) if line is not None]
+    return tuple(lines) if len(lines) == len(elements) else ()
+
+
+def _line(element: etree._Element) -> XmlLine | None:
+    description = _text(_path(element, "Item", "Description"))
+    quantity = _bounded(_child(element, "InvoicedQuantity"))
+    if description is None or quantity is None or quantity <= 0:
+        return None
+    net = _bounded(_child(element, "LineExtensionAmount"))
+    tax = _bounded(_path(element, "TaxTotal", "TaxAmount"))
+    amount = None if net is None or tax is None else net + tax
+    return XmlLine(description[:MAX_DESCRIPTION_CHARS], quantity, amount)
+
+
+def _bounded(element: etree._Element | None) -> Decimal | None:
+    """The element's number when it is finite, not negative and below the amount limit."""
+    value = finite_decimal(_text(element) or "")
+    return value if value is not None and 0 <= value < AMOUNT_LIMIT else None
 
 
 def _invoice_root(data: bytes) -> etree._Element:

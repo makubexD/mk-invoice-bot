@@ -11,8 +11,10 @@ from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers, store
+from invoicebot.kernel.files import InvoiceLine
 from invoicebot.modules.purchases import money
 from invoicebot.modules.purchases.audit import By, audit_change
 
@@ -76,6 +78,8 @@ class OrderedLine:
     currency: str
     confirmed_at: datetime
     supplier_id: int
+    product_id: int
+    created_by: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +102,80 @@ class Offer:
     includes_igv: bool
     reference: str | None = None
     valid_until: date | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Payment:
+    """One payment to the supplier: ``amount`` in the request's currency, the account's in its own."""
+
+    amount: Decimal
+    paid_on: date
+    account_code: str
+    account_amount: Decimal
+    expense_payment_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Invoice:
+    """The supplier's invoice as the purchase records it; lines come only from an XML."""
+
+    doc: str
+    total: Decimal
+    currency: str
+    lines: tuple[InvoiceLine, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Merma:
+    """A difference someone registered: of a product's quantity, or with none, of the totals."""
+
+    product_id: int | None
+    bought: Decimal
+    invoiced: Decimal
+    assembled: Decimal | None = None
+    note: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Order:
+    """A confirmed request with its money so far, in its currency."""
+
+    id: int
+    number: str
+    supplier_id: int
+    currency: str
+    expense_id: int | None
+    invoiced: bool
+    gross: Decimal
+    paid: Decimal
+    refunded: Decimal
+    noted: Decimal
+    paid_on: date | None
+
+
+_ORDERS_SQL = """
+    SELECT r.id, r.number, r.supplier_id, r.currency, r.expense_id,
+           r.invoice_doc IS NOT NULL AS invoiced, v.total_gross AS gross,
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'out'), 0) AS paid,
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'in'), 0) AS refunded,
+           r.money_back AS noted, max(p.paid_on) FILTER (WHERE p.direction = 'out') AS paid_on
+    FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    LEFT JOIN purchases_payments p ON p.request_id = r.id
+    WHERE r.state = 'accepted'
+      AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[]))
+    GROUP BY r.id, v.id
+    ORDER BY r.confirmed_at, r.id
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class Draft:
+    """A request still a draft."""
+
+    id: int
+    number: str
+    created_by: str
 
 
 _INSERT_REQUEST_SQL = """
@@ -154,7 +232,7 @@ _ACCEPT_SQL = """
 # Oldest confirmation first, so a later one replaces it.
 _ORDERED_SQL = """
     SELECT l.asked_product_id, l.quantity, l.price, l.replacement, v.includes_igv, r.currency,
-           r.confirmed_at, r.supplier_id
+           r.confirmed_at, r.supplier_id, l.product_id, r.created_by
     FROM purchases_requests r
     JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
     JOIN purchases_lines l ON l.version_id = v.id
@@ -202,11 +280,55 @@ _SHOWN_VERSION_SQL = """
     WHERE request_id = %s AND version > 0 AND (%s::integer IS NULL OR version = %s)
     ORDER BY version DESC LIMIT 1
 """
-_PAID_SQL = """
-    SELECT coalesce(sum(amount), 0) FROM purchases_payments WHERE request_id = %s AND direction = 'out'
+_MOVED_SQL = """
+    SELECT coalesce(sum(p.amount) FILTER (WHERE p.direction = 'out'), 0),
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'in'), 0), r.money_back
+    FROM purchases_requests r LEFT JOIN purchases_payments p ON p.request_id = r.id
+    WHERE r.id = %s GROUP BY r.id
+"""
+_EXPENSE_SQL = "UPDATE purchases_requests SET expense_id = %s WHERE id = %s AND expense_id IS NULL"
+_INSERT_PAYMENT_SQL = """
+    INSERT INTO purchases_payments
+        (request_id, direction, amount, currency, paid_on, account_code, account_amount,
+         expense_payment_id, created_by)
+    VALUES (%(request_id)s, 'out', %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
+            %(account_amount)s, %(expense_payment_id)s, %(created_by)s)
+"""
+_INVOICE_SQL = (
+    "SELECT invoice_doc, invoice_total, invoice_lines FROM purchases_requests"
+    " WHERE id = %s AND invoice_doc IS NOT NULL"
+)
+_SET_INVOICE_SQL = """
+    UPDATE purchases_requests SET invoice_doc = %s, invoice_total = %s, invoice_lines = %s WHERE id = %s
+"""
+_HAS_MERMA_SQL = "SELECT EXISTS (SELECT 1 FROM purchases_merma WHERE request_id = %s)"
+_INSERT_MERMA_SQL = """
+    INSERT INTO purchases_merma (request_id, product_id, bought, assembled, invoiced, note, created_by)
+    VALUES (%(request_id)s, %(product_id)s,
+            LEAST(%(bought)s::numeric, 9999999999),
+            CASE WHEN %(assembled)s::numeric IS NOT NULL
+                 THEN LEAST(%(assembled)s::numeric, 9999999999) END,
+            LEAST(%(invoiced)s::numeric, 9999999999),
+            %(note)s, %(created_by)s)
+"""
+_DRAFTS_SQL = """
+    SELECT id, number, created_by FROM purchases_requests
+    WHERE state = 'draft' AND (%(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[]))
+    ORDER BY id
+"""
+# "Yesterday" is the day before today where the company is, by the database clock.
+_YESTERDAY_SQL = """
+    WITH day AS (SELECT (now() AT TIME ZONE %(zone)s)::date - 1 AS d)
+    SELECT
+        (SELECT count(*) FROM purchases_requests r, day
+         WHERE (r.sent_at AT TIME ZONE %(zone)s)::date = day.d
+           AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[]))),
+        (SELECT count(*) FROM purchases_payments p JOIN purchases_requests r ON r.id = p.request_id, day
+         WHERE p.direction = 'out' AND (p.created_at AT TIME ZONE %(zone)s)::date = day.d
+           AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[])))
 """
 _COUNT_SQL = """
-    SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
+    SELECT count(*) FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
 """
 
@@ -312,10 +434,12 @@ async def shown_version(conn: AsyncConnection[Any], request: Request) -> Version
         return await cursor.fetchone()
 
 
-async def paid(conn: AsyncConnection[Any], request_id: int) -> Decimal:
-    """What has been paid to the supplier for this request, in its currency."""
-    row = await (await conn.execute(_PAID_SQL, (request_id,))).fetchone()
-    return Decimal(0) if row is None else row[0]
+async def moved(conn: AsyncConnection[Any], request_id: int) -> tuple[Decimal, Decimal, Decimal]:
+    """What was paid, refunded and credited on the request, in its currency."""
+    async with conn.cursor() as cur:
+        await cur.execute(_MOVED_SQL, (request_id,))
+        row = await cur.fetchone()
+    return (Decimal(0), Decimal(0), Decimal(0)) if row is None else (row[0], row[1], row[2])
 
 
 async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Line]:
@@ -408,11 +532,19 @@ async def set_final(conn: AsyncConnection[Any], by: By, request: Request, versio
     await audit_change(conn, by, "confirm", request.number, detail)
 
 
-async def counts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> tuple[int, int]:
-    """How many requests of ``creators`` (None: everyone) there are, and how many are to pay."""
+async def count(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> int:
+    """How many requests of ``creators`` (None: everyone) there are."""
     params = {"creators": None if creators is None else sorted(creators)}
     row = await (await conn.execute(_COUNT_SQL, params)).fetchone()
-    return (0, 0) if row is None else (int(row[0]), int(row[1]))
+    return 0 if row is None else int(row[0])
+
+
+async def orders(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> list[Order]:
+    """The confirmed requests of ``creators`` (None: everyone), oldest order first."""
+    params = {"creators": None if creators is None else sorted(creators)}
+    async with conn.cursor(row_factory=class_row(Order)) as cursor:
+        await cursor.execute(_ORDERS_SQL, params)
+        return await cursor.fetchall()
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
@@ -442,3 +574,85 @@ def _plain(lines: Sequence[Line]) -> list[dict[str, Any]]:
         {key: str(value) if isinstance(value, Decimal) else value for key, value in asdict(line).items()}
         for line in lines
     ]
+
+
+async def set_expense(conn: AsyncConnection[Any], by: By, request: Request, expense_id: int) -> None:
+    """Record the request's expense; the caller holds the request's lock."""
+    await conn.execute(_EXPENSE_SQL, (expense_id, request.id))
+    await audit_change(conn, by, "expense", request.number, {"request": request.id, "expense": expense_id})
+
+
+async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, payment: Payment) -> None:
+    """Record a payment to the supplier (R-Q65); the caller holds the request's lock."""
+    params = {**asdict(payment), "request_id": request.id, "currency": request.currency}
+    await conn.execute(_INSERT_PAYMENT_SQL, {**params, "created_by": by.actor})
+    detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
+    await audit_change(conn, by, "payment", request.number, detail)
+
+
+async def invoice_of(conn: AsyncConnection[Any], request_id: int) -> Invoice | None:
+    """The invoice recorded on the request, or None."""
+    async with conn.cursor() as cur:
+        await cur.execute(_INVOICE_SQL, (request_id,))
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    doc, total, kept = row
+    lines = tuple(
+        InvoiceLine(
+            line["description"],
+            Decimal(line["quantity"]),
+            None if line["amount"] is None else Decimal(line["amount"]),
+        )
+        for line in kept["lines"]
+    )
+    return Invoice(doc, total, kept["currency"], lines)
+
+
+async def set_invoice(conn: AsyncConnection[Any], by: By, request: Request, invoice: Invoice) -> None:
+    """Record the supplier's invoice on the request; the caller holds its lock."""
+    lines = [
+        {
+            "description": line.description,
+            "quantity": str(line.quantity),
+            "amount": None if line.amount is None else str(line.amount),
+        }
+        for line in invoice.lines
+    ]
+    kept = Jsonb({"currency": invoice.currency, "lines": lines})
+    await conn.execute(_SET_INVOICE_SQL, (invoice.doc, invoice.total, kept, request.id))
+    detail = {"request": request.id, "doc": invoice.doc, "total": str(invoice.total)}
+    await audit_change(conn, by, "invoice", request.number, detail)
+
+
+async def has_merma(conn: AsyncConnection[Any], request_id: int) -> bool:
+    """Whether a difference of the request is registered already."""
+    async with conn.cursor() as cur:
+        await cur.execute(_HAS_MERMA_SQL, (request_id,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+async def add_merma(conn: AsyncConnection[Any], by: By, request: Request, merma: Merma) -> None:
+    """Register one difference with who and when (R-Q68)."""
+    params = {**asdict(merma), "request_id": request.id, "created_by": by.actor}
+    await conn.execute(_INSERT_MERMA_SQL, params)
+    detail = {"request": request.id, "product": merma.product_id, "invoiced": str(merma.invoiced)}
+    await audit_change(conn, by, "merma", request.number, detail)
+
+
+async def drafts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> list[Draft]:
+    """The requests of ``creators`` (None: everyone) still in "Borrador", oldest first."""
+    params = {"creators": None if creators is None else sorted(creators)}
+    async with conn.cursor(row_factory=class_row(Draft)) as cursor:
+        await cursor.execute(_DRAFTS_SQL, params)
+        return await cursor.fetchall()
+
+
+async def yesterday(
+    conn: AsyncConnection[Any], creators: AbstractSet[str] | None, timezone: str
+) -> tuple[int, int]:
+    """How many requests were sent and supplier payments made yesterday, in ``timezone``."""
+    params = {"creators": None if creators is None else sorted(creators), "zone": timezone}
+    row = await (await conn.execute(_YESTERDAY_SQL, params)).fetchone()
+    return (0, 0) if row is None else (int(row[0]), int(row[1]))

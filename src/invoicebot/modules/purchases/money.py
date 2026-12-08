@@ -57,5 +57,22 @@ def totals(lines: Iterable[Priced], includes_igv: bool, igv_pct: Decimal) -> Tot
     )
     with_igv = _HUNDRED + igv_pct
     if includes_igv:
-        return Totals(net=_cents(typed * _HUNDRED / with_igv), gross=typed)
+        return totals_of(typed, igv_pct)
     return Totals(net=typed, gross=_cents(typed * with_igv / _HUNDRED))
+
+
+def totals_of(gross: Decimal, igv_pct: Decimal) -> Totals:
+    """A total that includes IGV, with the amount without it."""
+    return Totals(net=_cents(gross * _HUNDRED / (_HUNDRED + igv_pct)), gross=gross)
+
+
+def owed(gross: Decimal, paid: Decimal, refunded: Decimal, noted: Decimal) -> Decimal:
+    """What is still to pay on a request, in its currency; below zero the supplier owes it back (R-Q64).
+
+    ``noted`` is the credit notes' total. A note counts only toward a return, and moves the balance up to
+    zero at most, so one for an already lowered quotation is never counted twice (E-D295).
+    """
+    balance = gross - paid + refunded
+    if balance >= 0:
+        return balance
+    return min(balance + noted, Decimal(0))

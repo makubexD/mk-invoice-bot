@@ -31,6 +31,20 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
+from invoicebot.modules.expenses.door import (
+    PaymentShown,
+    Standing,
+    changeable,
+    env_from,
+    file_extension,
+    may_change,
+    proof_extension,
+    settle,
+    short_name,
+    shown,
+    standings,
+    sync,
+)
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -45,14 +59,23 @@ from invoicebot.modules.expenses.records import (
     Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
-from invoicebot.modules.expenses.settings import ExpenseSettings, account_of
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings, account_of
 
 __all__ = [
+    "CASH_CODE",
+    "Account",
     "BookLoad",
     "Correction",
     "Difference",
+    "Expense",
     "ExpensesDenied",
+    "ExpensesEnv",
     "NewIncome",
+    "NewPayment",
+    "Payment",
+    "PaymentShown",
+    "StagedFile",
+    "Standing",
     "StorageUnavailable",
     "account_of",
     "account_of_erp",
@@ -61,11 +84,20 @@ __all__ = [
     "add_refund",
     "correct_income",
     "create_expense",
+    "env_from",
     "file_document",
+    "file_extension",
     "get_expense",
     "load_book",
+    "may_change",
     "open_expense",
     "open_expenses",
+    "proof_extension",
+    "settle",
+    "short_name",
+    "shown",
+    "standings",
+    "sync",
 ]
 
 
@@ -88,21 +120,10 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     _check_ext(payment.proof_ext if payment is not None else None)
 
 
-async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:
-    return (await queries.scope(conn, person, areas)).creators
-
-
 async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
-    expense = await expenses.get(conn, expense_id)
+    expense = await changeable(conn, areas, person, expense_id)
     if expense is None:
-        raise ExpensesDenied("change")  # a missing id answers like an unseen one
-    rights.require(
-        areas,
-        "change",
-        person=person,
-        created_by=expense.created_by,
-        covered=await _covered(conn, person, areas),
-    )
+        raise ExpensesDenied("change")
     return expense
 
 

@@ -225,6 +225,18 @@ PURCHASES = Catalog(
         "CP-167": "No pude leer Drive y no guardé la solicitud. Escribe la fecha otra vez en un rato.",
         "CP-168": "{supplier} · {state}{sale}\n{lines}\nSin precios todavía.",
         "CP-169": "{supplier} · {state}{sale}\nÚltima versión: {reference} · {net} sin IGV",
+        "CP-170": "Pago de {amount} desde {account}. Faltan {owed}.",
+        "CP-171": "Pago de {amount} desde {account}. Pagado completo.",
+        "CP-172": "El gasto de esta compra está anulado: no guardé nada.",
+        "CP-173": "No puedes cambiar el gasto de esta compra: no guardé nada.",
+        "CP-174": "No pude leer Drive y no guardé nada. Envíame el archivo otra vez en un rato.",
+        "CP-175": "¿Cuál es el total de la factura, con IGV ({currency})?",
+        "CP-176": "el total",
+        "CP-178": "Ese XML no es una factura de {supplier} que pueda leer. Envíame otro archivo.",
+        "CP-179": "Esta compra ya tiene su factura.",
+        "CP-180": "No pude leer Drive y no guardé nada. Escribe el total otra vez en un rato.",
+        "CP-181": "No pude leer Drive y no guardé nada. Busca la factura en SUNAT otra vez en un rato.",
+        "CP-182": "No hay una cuenta activa para pagar.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
@@ -290,6 +302,9 @@ PURCHASES = Catalog(
         "CP-530": "Cuenta habitual",
         "CP-531": "Horas sin respuesta",
         "CP-532": "Las horas van de 1 a 168.",
+        "CP-533": "Armado (servicio y producto)",
+        "CP-534": "Servicio de armado",
+        "CP-535": "Producto armado",
     },
     title="Compras",
     kinds={

@@ -204,6 +204,37 @@ sequenceDiagram
     O->>W: free text with their buttons
 ```
 
+## ERP purchases (mvp2b R-Q51 to R-Q78)
+
+A request's states today; sending by mail, later versions and cancelling are not built.
+
+```mermaid
+flowchart LR
+    asked[asked] --> draft[draft]
+    draft -- "typed prices (a version)" --> draft
+    draft -- "Solo pagar" --> accepted[accepted]
+    draft -- "another offer chosen" --> rejected[rejected]
+```
+
+A payment or an invoice writes the expense through `expenses.api`, with `expenses`' own settings and locks.
+
+```mermaid
+sequenceDiagram
+    participant B as Buyer
+    participant P as purchases
+    participant E as expenses
+    B->>P: amount, account, proof
+    P->>E: create_expense (first) or add_payment
+    P->>P: purchases_payments row, expense_id
+    P->>E: settle: stage the proof
+    Note over P,E: commit
+    E->>E: file the proof, write the book row
+    B->>P: invoice (file or SUNAT)
+    P->>E: file_document (invoice)
+    P->>P: compare with the final version, assembly check
+    E->>E: the book row and folder drop FACTURA PENDIENTE
+```
+
 ## Deploy topology (local MVP host)
 
 The MVP runs on the owner's Ubuntu machine (D141) as the rootless Podman

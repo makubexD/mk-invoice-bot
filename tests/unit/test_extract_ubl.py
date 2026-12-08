@@ -3,14 +3,19 @@
 from __future__ import annotations
 
 import time
+from decimal import Decimal
 
 import pytest
 
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.extract.ubl import (
+    MAX_DESCRIPTION_CHARS,
+    MAX_INVOICE_LINES,
     MAX_XML_BYTES,
+    XmlLine,
     XmlReason,
     XmlRejected,
+    invoice_lines,
     matches_invoice,
     parse_invoice_xml,
     parse_root,
@@ -429,3 +434,54 @@ def test_parse_root_applies_the_same_hardening(data: bytes, reason: XmlReason) -
 def test_parse_root_returns_any_safe_root_without_judging_it() -> None:
     """R-2.12: a credit note is a safe document; telling it from an invoice is the caller's job."""
     assert parse_root(CREDIT_NOTE_XML).xpath("local-name(.)") == "CreditNote"
+
+
+def _line_xml(description: str = "Gaseosa A", quantity: str = "10", tax: str | None = "3.60") -> str:
+    stated = "" if tax is None else f"<TaxTotal><TaxAmount>{tax}</TaxAmount></TaxTotal>"
+    return (
+        f"<InvoiceLine><InvoicedQuantity>{quantity}</InvoicedQuantity>"
+        f"<LineExtensionAmount>20.00</LineExtensionAmount>{stated}"
+        f"<Item><Description>{description}</Description></Item></InvoiceLine>"
+    )
+
+
+def _with_lines(*lines: str) -> bytes:
+    namespace = "urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"
+    return f'<Invoice xmlns="{namespace}">{"".join(lines)}</Invoice>'.encode()
+
+
+def test_invoice_lines_reads_each_line_with_its_amount_with_igv() -> None:
+    """R-Q68: description, quantity and amount with IGV; no stated tax means no amount."""
+    lines = invoice_lines(_with_lines(_line_xml(), _line_xml("Agua", "2", tax=None)))
+
+    assert lines == (
+        XmlLine("Gaseosa A", Decimal(10), Decimal("23.60")),
+        XmlLine("Agua", Decimal(2), None),
+    )
+
+
+@pytest.mark.parametrize(
+    "xml",
+    [
+        _with_lines(_line_xml(), _line_xml(quantity="NaN")),
+        _with_lines(_line_xml(), _line_xml(quantity="0")),
+        _with_lines(*[_line_xml()] * (MAX_INVOICE_LINES + 1)),
+    ],
+    ids=["a quantity that is no number", "a zero quantity", "too many lines"],
+)
+def test_invoice_lines_with_an_unreadable_line_or_too_many_gives_none(xml: bytes) -> None:
+    """R-Q68: a partial list is never returned."""
+    assert invoice_lines(xml) == ()
+
+
+def test_invoice_lines_cuts_a_long_description() -> None:
+    """R-Q68: untrusted text is capped."""
+    (line,) = invoice_lines(_with_lines(_line_xml("x" * 500)))
+
+    assert len(line.description) == MAX_DESCRIPTION_CHARS
+
+
+def test_invoice_lines_refuses_a_doctype() -> None:
+    """R-2.12: the lines go through the same hardened parser."""
+    with pytest.raises(XmlRejected):
+        invoice_lines(b'<!DOCTYPE x [<!ENTITY a "b">]>' + _with_lines(_line_xml()))
