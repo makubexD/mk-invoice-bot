@@ -168,6 +168,8 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
             rows.append(button("change", ctx.texts["EM-110"], operation.id))
     rows.append(button("reload", ctx.texts["EM-111"], operation.id))
     rows.append(button("boss", ctx.texts["EM-112"], operation.id))
+    if any(f.kind == "invoice" for f in await records.files_of(ctx.conn, operation.id)):
+        rows.append(button("correct", ctx.texts["EM-113"], operation.id))
     rows += _cancel_button(ctx, operation)
     rows.append(button("open", ctx.texts["EM-117"], operation.id))
     await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
