@@ -540,3 +540,22 @@ async def test_a_cover_that_names_gastos_gives_the_holder_gastos_until_it_ends(w
     assert "gastos" in during
     after = await world.covers_of(LUIS.profile_id, COVER_ENDED)
     assert all("gastos" not in cover.areas for cover in after)
+
+
+async def test_an_old_confirmar_starts_nothing_and_the_newer_one_still_works(world: _World) -> None:
+    """R-K20: "Confirmar" acts only on the card it was shown with; an unmarked one is old too."""
+    first = await world.to_confirmation(ANA_NAME, LUIS_NAME, COVER_DATE_TEXT)
+    [old] = [b for b in first.buttons if b.title == "Confirmar"]
+    second = await world.to_confirmation(LUIS_NAME, ANA_NAME, COVER_DATE_TEXT)
+
+    for stale in (old.id, "ad_cok"):
+        menu = await world.send(button_id=stale)
+        assert menu.rule_id == "AD-001"
+    assert await world.audit_count("cover_started") == 0
+    assert await world.outbox("AD-026") == []
+
+    [new] = [b for b in second.buttons if b.title == "Confirmar"]
+    await world.deliver(ADMIN, button_id=new.id)
+
+    assert await world.outbox("AD-026") == [ANA.profile_id]
+    assert await world.outbox("AD-027") == [LUIS.profile_id]

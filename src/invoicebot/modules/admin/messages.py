@@ -27,6 +27,7 @@ from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.admin import texts_es
 from invoicebot.modules.admin.message_search import search
 from invoicebot.modules.admin.origin import origin
+from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 
 PREFIX = "ad_m_"
 HOME = f"{PREFIX}home"
@@ -90,7 +91,10 @@ def _of_kind(texts: LiveTexts, name: str) -> list[str]:
 async def press(ctx: ModuleContext, button: str) -> None:
     """Answer a Mensajes button; one for something that no longer exists shows the home."""
     verb, _, subject = button.removeprefix(PREFIX).partition("_")
-    if (action := _ACTIONS.get(verb)) is not None and subject in ctx.texts:
+    subject, _, mark = subject.partition(MARK)
+    if verb == "save" and subject in ctx.texts:
+        await _save(ctx, subject, mark)
+    elif (action := _ACTIONS.get(verb)) is not None and subject in ctx.texts:
         await action(ctx, subject)
     elif button == _CHANGED:
         await _show_list(ctx, {"list": "changed"})
@@ -256,9 +260,10 @@ async def _take_text(ctx: ModuleContext, text_id: str, new: str) -> None:
     if problem is not None:
         await _refuse(ctx, text_id, problem, new)
         return
-    await ctx.set_focus(_CONFIRM_STEP, {"id": text_id, "new": new})
+    state = {"id": text_id, "new": new}
+    await ctx.set_focus(_CONFIRM_STEP, state)
     buttons = (
-        _button(ctx, f"{PREFIX}save_{text_id}", "AD-112"),
+        _button(ctx, marked(f"{PREFIX}save_{text_id}", state), "AD-112"),
         _button(ctx, f"{PREFIX}edit_{text_id}", "AD-110"),
         _button(ctx, f"{PREFIX}cancel_{text_id}", "AD-113"),
     )
@@ -295,13 +300,16 @@ async def _refuse(ctx: ModuleContext, text_id: str, problem: Problem, new: str) 
     await ctx.reply(refusal, buttons=cancel, **values)
 
 
-async def _save(ctx: ModuleContext, text_id: str) -> None:
+async def _save(ctx: ModuleContext, text_id: str, mark: str) -> None:
     """Store the previewed wording (AD-051); an old "Guardar" only shows the card."""
     focus = ctx.focus
-    if focus is None or focus.step != _CONFIRM_STEP or focus.state.get("id") != text_id:
+    preview = focus if focus is not None and focus.step == _CONFIRM_STEP else None
+    if preview is None or preview.state.get("id") != text_id or not is_open(ctx, mark):
         await _show_card(ctx, text_id)
+        if preview is not None:
+            await ctx.set_focus(preview.step, preview.state)  # a newer preview keeps waiting
         return
-    new = str(focus.state["new"])
+    new = str(preview.state["new"])
     if (problem := _check(await _locked_texts(ctx), text_id, new)) is not None:
         await _refuse(ctx, text_id, problem, new)
         return
@@ -361,7 +369,6 @@ _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
     "card": _show_card,
     "cancel": _show_card,
     "edit": _ask_text,
-    "save": _save,
     "orig": _ask_restore,
     "yes": _restore,
 }

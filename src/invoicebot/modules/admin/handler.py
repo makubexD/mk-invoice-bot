@@ -45,6 +45,7 @@ from invoicebot.modules.admin import (
     settings_screens,
 )
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 
@@ -127,7 +128,6 @@ _PERMISSIONS_BUTTONS = (
     (COVER_BUTTON, texts.LEAVE_IN_CHARGE),
     (EXIT_BUTTON, texts.EXIT),
 )
-_CONFIRM_BUTTONS = ((CONFIRM_BUTTON, texts.CONFIRM), (CHANGE_BUTTON, texts.CHANGE))
 
 
 def _named(ctx: ModuleContext, pairs: tuple[tuple[str, str], ...]) -> tuple[Button, ...]:
@@ -193,7 +193,6 @@ class AdminHandler:
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
             HOLDER_MORE_BUTTON: self._next_holder_page,
-            CONFIRM_BUTTON: partial(_start_cover, menu=self._menu),
             join.LIST_BUTTON: join.show_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
@@ -204,6 +203,7 @@ class AdminHandler:
             (COVERED_PREFIX, self._pick_covered),
             (HOLDER_PREFIX, self._pick_holder),
             (END_PREFIX, self._end),
+            (CONFIRM_BUTTON, partial(_start_cover, menu=self._menu)),
             (END_PAIR_PREFIX, self._end_pair),
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
@@ -636,10 +636,12 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     if chosen is None:
         await ctx.reply("AD-022")
         return
-    await ctx.set_focus(CONFIRM_STEP, {**state, "date": chosen.isoformat()})
+    shown = {**state, "date": chosen.isoformat()}
+    await ctx.set_focus(CONFIRM_STEP, shown)
+    confirm = (marked(CONFIRM_BUTTON, shown), texts.CONFIRM)
     await ctx.reply(
         "AD-023",
-        buttons=_named(ctx, _CONFIRM_BUTTONS),
+        buttons=_named(ctx, (confirm, (CHANGE_BUTTON, texts.CHANGE))),
         holder=state["holder_name"],
         areas=area_list(state["areas"], ctx.texts),
         name=state["name"],
@@ -647,11 +649,16 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     )
 
 
-async def _start_cover(ctx: ModuleContext, *, menu: _Screen) -> None:
-    """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013)."""
+async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
+    """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013).
+
+    An old "Confirmar" only shows the menu.
+    """
     state = _step_state(ctx, CONFIRM_STEP)
-    if state is None:
+    if state is None or not is_open(ctx, rest.removeprefix(MARK)):
         await menu(ctx)
+        if state is not None:
+            await ctx.set_focus(CONFIRM_STEP, state)  # the newer confirm card keeps waiting
         return
     chosen = date.fromisoformat(state["date"])
     ends_at = cover_end(chosen, ctx.timezone)
