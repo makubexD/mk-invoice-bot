@@ -116,10 +116,21 @@ async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]
     await ctx.reply(text_id, buttons=buttons, max=_TEXT_MAX_CHARS)
 
 
+async def _owner_refused(ctx: ModuleContext, key: str, value: object) -> bool:
+    """Say AD-154 and return True when only the owner may switch to ``value`` (E-D226)."""
+    _section, setting = step.of(ctx, key)
+    if setting.owner_value is None or value != setting.owner_value or ctx.role == "owner":
+        return False
+    await ctx.reply("AD-154", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    return True
+
+
 async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | None = None) -> None:
     """Preview a value the model accepts (AD-076); a refused one keeps the step."""
     if (tried := await _tried(ctx, key, value)) is _REFUSED:
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
+        return
+    if await _owner_refused(ctx, key, tried):
         return
     _section, setting = step.of(ctx, key)
     if shown is None:
@@ -368,6 +379,8 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     if (after := await _tried(ctx, key, value)) is _REFUSED:
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
         return
+    if await _owner_refused(ctx, key, after):
+        return
     section, setting = step.of(ctx, key)
     original = await _tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
@@ -395,6 +408,8 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
     await lock_settings(ctx.conn)
     if (after := await _tried(ctx, key, None)) is _REFUSED:
         await _say_refused(ctx, key, (screens.back(ctx),))
+        return
+    if await _owner_refused(ctx, key, after):  # the host file's original may be the paid one
         return
     section, setting = step.of(ctx, key)
     await step.store(ctx, key, None, "setting_restored", {"before": section.value(key), "after": after})

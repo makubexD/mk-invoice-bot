@@ -118,7 +118,8 @@ class Setting:
     """One setting the admin can change.
 
     ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
-    that says what the module's model expects (R-A17).
+    that says what the module's model expects (R-A17). ``owner_value`` is the value only the owner
+    may switch to (E-D226).
     """
 
     key: str
@@ -126,6 +127,7 @@ class Setting:
     label: str
     kind: SettingKind
     refusal: str | None = None
+    owner_value: str | None = None
 
 
 def _applied(data: Mapping[str, Any], path: Sequence[str], value: Any) -> dict[str, Any]:  # JSON
