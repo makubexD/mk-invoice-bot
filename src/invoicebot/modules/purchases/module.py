@@ -21,6 +21,7 @@ from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import assembly, handler, ids, screens, screens_invoice, screens_pay
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
+from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
 NAME = ids.NAME
@@ -85,4 +86,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
+        summary=PurchasesSummary(),
     )

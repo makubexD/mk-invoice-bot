@@ -166,6 +166,17 @@ _ORDERS_SQL = """
     GROUP BY r.id, v.id
     ORDER BY r.confirmed_at, r.id
 """
+
+
+@dataclass(frozen=True, slots=True)
+class Draft:
+    """A request still a draft."""
+
+    id: int
+    number: str
+    created_by: str
+
+
 _INSERT_REQUEST_SQL = """
     INSERT INTO purchases_requests
         (number, from_sale, supplier_id, currency, place_branch_id, deliver_on, folder_id, created_by)
@@ -294,6 +305,22 @@ _INSERT_MERMA_SQL = """
     INSERT INTO purchases_merma (request_id, product_id, bought, assembled, invoiced, note, created_by)
     VALUES (%(request_id)s, %(product_id)s, %(bought)s, %(assembled)s, %(invoiced)s, %(note)s,
             %(created_by)s)
+"""
+_DRAFTS_SQL = """
+    SELECT id, number, created_by FROM purchases_requests
+    WHERE state = 'draft' AND (%(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[]))
+    ORDER BY id
+"""
+# "Yesterday" is the day before today where the company is, by the database clock.
+_YESTERDAY_SQL = """
+    WITH day AS (SELECT (now() AT TIME ZONE %(zone)s)::date - 1 AS d)
+    SELECT
+        (SELECT count(*) FROM purchases_requests r, day
+         WHERE (r.sent_at AT TIME ZONE %(zone)s)::date = day.d
+           AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[]))),
+        (SELECT count(*) FROM purchases_payments p JOIN purchases_requests r ON r.id = p.request_id, day
+         WHERE p.direction = 'out' AND (p.created_at AT TIME ZONE %(zone)s)::date = day.d
+           AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[])))
 """
 _COUNT_SQL = """
     SELECT count(*) FROM purchases_requests
@@ -607,3 +634,20 @@ async def add_merma(conn: AsyncConnection[Any], by: By, request: Request, merma:
     await conn.execute(_INSERT_MERMA_SQL, params)
     detail = {"request": request.id, "product": merma.product_id, "invoiced": str(merma.invoiced)}
     await audit_change(conn, by, "merma", request.number, detail)
+
+
+async def drafts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> list[Draft]:
+    """The requests of ``creators`` (None: everyone) still in "Borrador", oldest first."""
+    params = {"creators": None if creators is None else sorted(creators)}
+    async with conn.cursor(row_factory=class_row(Draft)) as cursor:
+        await cursor.execute(_DRAFTS_SQL, params)
+        return await cursor.fetchall()
+
+
+async def yesterday(
+    conn: AsyncConnection[Any], creators: AbstractSet[str] | None, timezone: str
+) -> tuple[int, int]:
+    """How many requests were sent and supplier payments made yesterday, in ``timezone``."""
+    params = {"creators": None if creators is None else sorted(creators), "zone": timezone}
+    row = await (await conn.execute(_YESTERDAY_SQL, params)).fetchone()
+    return (0, 0) if row is None else (int(row[0]), int(row[1]))
