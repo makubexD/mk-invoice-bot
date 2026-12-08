@@ -116,6 +116,11 @@ _LOCKED_SQL = "SELECT * FROM exports_operations WHERE id = %s FOR UPDATE"
 _LIVE_SQL = "SELECT * FROM exports_operations WHERE quote_id = %s AND state <> 'cancelled'"
 _OPEN_SQL = "SELECT * FROM exports_operations WHERE state = 'open' ORDER BY confirmed_at, id"
 _CLAIM_ASK_SQL = "INSERT INTO exports_asked (quote_id) VALUES (%s) ON CONFLICT DO NOTHING"
+_REPRESENTATIVE_SQL = "SELECT profile_id FROM exports_representatives WHERE customer_id = %s"
+_SET_REPRESENTATIVE_SQL = """
+INSERT INTO exports_representatives (customer_id, profile_id) VALUES (%s, %s)
+ON CONFLICT (customer_id) DO UPDATE SET profile_id = excluded.profile_id
+"""
 _CANCEL_SQL = "UPDATE exports_operations SET state = 'cancelled' WHERE id = %s AND state = 'open'"
 _UNIT_SQL = "SELECT * FROM exports_units WHERE operation_id = %s"
 _ADD_FILE_SQL = """
@@ -171,6 +176,21 @@ async def claim_ask(conn: AsyncConnection[Any], quote_id: int) -> bool:
     """Take the one question about this quotation's container; False when it was asked (R-E4)."""
     cur = await conn.execute(_CLAIM_ASK_SQL, (quote_id,))
     return cur.rowcount == 1
+
+
+async def representative(conn: AsyncConnection[Any], customer_id: int) -> str | None:
+    """The person linked to confirm for the customer, or None (R-E5)."""
+    row = await (await conn.execute(_REPRESENTATIVE_SQL, (customer_id,))).fetchone()
+    return None if row is None else str(row[0])
+
+
+async def set_representative(
+    conn: AsyncConnection[Any], by: By, number: str, customer_id: int, profile_id: str
+) -> None:
+    """Link ``profile_id`` to the customer of the quotation ``number``, replacing any other (R-E5)."""
+    await conn.execute(_SET_REPRESENTATIVE_SQL, (customer_id, profile_id))
+    detail = {"customer": customer_id, "profile": profile_id}
+    await audit_change(conn, by, "representative", number, detail)
 
 
 async def update_operation(

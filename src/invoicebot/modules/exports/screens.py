@@ -1,14 +1,24 @@
-"""What the exports screens share: how a button finds its screen."""
+"""What the exports screens share: their seams, and how a button finds its screen."""
 
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
+from dataclasses import dataclass
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import ids
 
-type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
+
+@dataclass(frozen=True, slots=True)
+class Seams:
+    """What the screens need from outside a message."""
+
+    roles: Roles
+
+
+type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
 
 #: Button screens by the word after ``emb_``.
 SCREENS: dict[str, Screen] = {}

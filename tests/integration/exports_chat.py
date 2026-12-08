@@ -14,6 +14,7 @@ from integration.sales_chat import SALES_SECTION, sales_deps, with_data_dir
 from integration.sales_pay_chat import add_quote
 from integration.task_context import task_context
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import store
 from invoicebot.modules.exports import module
 from invoicebot.store.db import Pool
 
@@ -48,6 +49,18 @@ async def accepted_quote(pool: Pool, number: str, days_ago: int = 0) -> int:
             (days_ago, quote_id),
         )
     return quote_id
+
+
+async def add_person(
+    pool: Pool, name: str, *, area: str | None = "contenedor", whatsapp: str | None = None
+) -> str:
+    """A person added in the bot, given ``area``; add them before the chat's first message."""
+    async with pool.connection() as conn:
+        now = await store.db_now(conn)
+        person = await store.add_db_person(conn, name, telegram_user_id=None, whatsapp=whatsapp, now=now)
+        if area is not None:
+            await store.grant(conn, person.profile_id, area, OWNER, now)
+    return person.profile_id
 
 
 async def run_gate(chat: CatalogChat, pool: Pool) -> None:

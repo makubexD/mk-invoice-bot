@@ -7,7 +7,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff, PeriodicTask
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.exports import gate, handler, ids
+from invoicebot.modules.exports import gate, handler, ids, screens
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
@@ -31,7 +31,7 @@ def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
     return LiveSection(erp.modules.get(NAME, {}), ExportsSettings.model_validate, items)
 
 
-def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the exports module.
 
     Raises:
@@ -48,8 +48,9 @@ def build(erp: ErpConfig, _roles: Roles, deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
-        handle=handler.handle,
+        handle=handler.ExportsHandler(screens.Seams(roles)),
         catalog=CATALOG,
         settings=_live(erp),
+        guest=gate.GUEST,
         periodic=(PeriodicTask("gate", gate.EVERY, gate.ask),),
     )
