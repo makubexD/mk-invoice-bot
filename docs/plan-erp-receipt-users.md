@@ -76,3 +76,10 @@ For step 6:
   receipts deliverer from the view. Check also `on_dead=notify_dead` and the start-up `reevaluate`.
 - A job has `invoice_id`; the invoice head gives `profile_id`; `erp.services.db_senders.get()` gives the person.
 - Prove the path end to end with real handlers: filed under the person's folder and row, another buyer refused.
+
+## Finish notes (2026-12-07)
+
+Reviewed (code and security); fixed in one round. Not deployed, receipts off. Open limits are in the spec's "Known
+limits". Not fixed, all low: the `recibos` grant is checked at the message's time, not the clock; config load does not
+reserve the flow name `recibos`; no test sends forged buttons from a receipt user (the ownership checks were traced by
+the audit).
