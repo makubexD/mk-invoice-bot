@@ -119,8 +119,10 @@ async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | Non
     _section, setting = step.of(ctx, key)
     if shown is None:
         shown = screens.shown(ctx, setting, tried)
-    await ctx.set_focus(_CONFIRM_STEP, {"key": key, "value": value})
-    buttons = (Button(id=f"{PREFIX}save_{key}", title=ctx.texts["AD-112"]), step.cancel(ctx, key))
+    state = {"key": key, "value": value}
+    await ctx.set_focus(_CONFIRM_STEP, state)
+    save = Button(id=step.marked(f"{PREFIX}save_{key}", state), title=ctx.texts["AD-112"])
+    buttons = (save, step.cancel(ctx, key))
     await ctx.reply("AD-076", buttons=buttons, setting=ctx.texts[setting.label], value=shown)
 
 
@@ -250,7 +252,7 @@ async def _show_options(ctx: ModuleContext, state: dict[str, Any]) -> None:
     await ctx.set_focus(_PICK_STEP, {**state, "page": page})
     start = page * _PICK_PAGE_ROWS
     rows = [
-        Button(id=f"{PREFIX}pick_{index}", title=titles[index])
+        Button(id=step.marked(f"{PREFIX}pick_{index}", state), title=titles[index])
         for index in range(start, min(start + _PICK_PAGE_ROWS, len(titles)))
     ]
     if len(titles) > _PICK_PAGE_ROWS:
@@ -348,9 +350,27 @@ _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
 }
 
 
+#: The buttons that act on the one preview or list they were sent with.
+_MARKED = frozenset({"save", "keep", "drop", "pick", "hit", "row"})
+
+
+async def _show_current(ctx: ModuleContext, subject: str) -> None:
+    """Show the card of the button's setting, else of the open one, else the groups."""
+    opened = "" if ctx.focus is None else str(ctx.focus.state.get("key"))
+    for key in (subject, opened):
+        if screens.found(ctx, key) is not None:
+            await screens.card(ctx, key)
+            return
+    await screens.home(ctx)
+
+
 async def press(ctx: ModuleContext, button: str) -> None:
-    """Answer any Ajustes button."""
+    """Answer any Ajustes button; one of an older preview or list only shows the card."""
+    button, _, mark = button.partition(step.MARK)
     verb, _, subject = button.removeprefix(PREFIX).partition("_")
+    if verb in _MARKED and not step.is_open(ctx, mark):
+        await _show_current(ctx, subject)
+        return
     if (action := _ACTIONS.get(verb)) is not None and screens.found(ctx, subject) is not None:
         await action(ctx, subject)
         return

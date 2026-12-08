@@ -60,12 +60,17 @@ async def typed(ctx: ModuleContext, text: str) -> None:
         return
     words, state = text[:_QUERY_MAX_CHARS], focus.state
     hits = list(await kind.search(ctx.conn, 0 if state["first"] is None else 1, words))[:_HITS_MAX]
-    await ctx.set_focus(_SIDE_STEP, {**state, "ids": [found for found, _ in hits]})
+    state = {**state, "ids": [found for found, _ in hits]}
+    await ctx.set_focus(_SIDE_STEP, state)
     if not hits:
         await ctx.reply("AD-042", buttons=(step.cancel(ctx, key),), query=words)
         return
     rows = [
-        Button(id=f"{screens.PREFIX}hit_{index}", title=title, description=title[:BUTTON_DESCRIPTION_MAX])
+        Button(
+            id=step.marked(f"{screens.PREFIX}hit_{index}", state),
+            title=title,
+            description=title[:BUTTON_DESCRIPTION_MAX],
+        )
         for index, (_, title) in enumerate(hits)
     ]
     await ctx.reply("AD-087", buttons=(*rows, step.cancel(ctx, key)), side=_side(ctx, kind, state))
@@ -113,8 +118,9 @@ async def _hit(ctx: ModuleContext, kind: PairsKind, state: dict[str, Any], picke
         return
     _section, setting = step.of(ctx, key)
     [line] = await screens.pair_lines(ctx, kind, [pair])
-    await ctx.set_focus(_ADD_STEP, {"key": key, "pair": pair})
-    save = Button(id=f"{screens.PREFIX}keep_{key}", title=ctx.texts["AD-112"])
+    preview = {"key": key, "pair": pair}
+    await ctx.set_focus(_ADD_STEP, preview)
+    save = Button(id=step.marked(f"{screens.PREFIX}keep_{key}", preview), title=ctx.texts["AD-112"])
     buttons = (save, step.cancel(ctx, key))
     await ctx.reply("AD-076", buttons=buttons, setting=ctx.texts[setting.label], value=line)
 
@@ -160,7 +166,7 @@ async def _show_rows(ctx: ModuleContext, kind: PairsKind, state: dict[str, Any])
     lines = await screens.pair_lines(ctx, kind, pairs[start : start + _PAGE_ROWS])
     rows = [
         Button(
-            id=f"{screens.PREFIX}row_{start + index}",
+            id=step.marked(f"{screens.PREFIX}row_{start + index}", state),
             title=line,
             description=line[:BUTTON_DESCRIPTION_MAX],
         )
@@ -183,8 +189,9 @@ async def _remove(ctx: ModuleContext, key: str) -> None:
 
 async def _picked_row(ctx: ModuleContext, kind: PairsKind, key: str, pair: list[str]) -> None:
     """Ask before removing ``pair`` (AD-090)."""
-    await ctx.set_focus(_DROP_STEP, {"key": key, "pair": pair})
-    yes = Button(id=f"{screens.PREFIX}drop_{key}", title=ctx.texts[texts.YES_REMOVE])
+    preview = {"key": key, "pair": pair}
+    await ctx.set_focus(_DROP_STEP, preview)
+    yes = Button(id=step.marked(f"{screens.PREFIX}drop_{key}", preview), title=ctx.texts[texts.YES_REMOVE])
     [line] = await screens.pair_lines(ctx, kind, [pair])
     await ctx.reply("AD-090", buttons=(yes, step.cancel(ctx, key)), row=line)
 

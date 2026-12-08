@@ -205,6 +205,22 @@ async def test_a_choice_is_picked_by_button_saved_and_audited(owner: Owner) -> N
     assert await owner.audits() == [("setting_changed", "shop.account", {"before": None, "after": "ACC10"})]
 
 
+async def test_an_older_guardar_does_not_save_a_newer_value(owner: Owner) -> None:
+    """R-A18: "Guardar" saves only the value its own message showed."""
+    await owner.change("shop.margin_pct")
+    [older] = await owner.say("12")
+    await owner.change("shop.margin_pct")
+    [newer] = await owner.say("15")
+
+    [card] = await owner.press(older, "Guardar")
+
+    assert card.rule_id == "AD-066"
+    assert await owner.rows() == {}
+    [stale] = await owner.press(newer, "Guardar")  # the card closed the newer preview too
+    assert stale.rule_id == "AD-066"
+    assert await owner.rows() == {}
+
+
 async def test_a_choice_is_picked_by_its_typed_name(owner: Owner) -> None:
     """R-A17: a typed title picks the option; an unknown one keeps the step."""
     await owner.change("shop.account")
