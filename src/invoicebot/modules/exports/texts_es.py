@@ -488,6 +488,7 @@ EXPORTS = Catalog(
         "sender": ("quién lo envió", "booking@agencia.example"),
         "branch": ("el local", "Almacén Lurín"),
         "cases": ("cuántas cajas", "1200"),
+        "count": ("cuántas preguntas", "3"),
         "changes": ("las líneas que cambian", "+ Agua Ejemplo 600 ml: 100"),
         "checks": ("lo comparado", "✓ Placa ABC-123"),
         "contact": ("el contacto", "Luis"),
