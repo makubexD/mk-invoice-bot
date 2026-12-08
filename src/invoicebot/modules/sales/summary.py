@@ -22,13 +22,13 @@ _MINE = "(%(creators)s::text[] IS NULL OR q.created_by = ANY(%(creators)s::text[
 _DRAFTS_SQL = f"""
     SELECT q.id, q.number, q.created_by FROM sales_quotes q
     WHERE q.state = 'draft' AND {_MINE} ORDER BY q.id
-"""  # noqa: S608  fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 _LAPSED_TODAY_SQL = f"""
     SELECT q.id, q.number FROM sales_quotes q
     WHERE q.state = 'lapsed' AND {_MINE}
       AND (q.lapsed_at AT TIME ZONE %(zone)s)::date = (now() AT TIME ZONE %(zone)s)::date
     ORDER BY q.id
-"""  # noqa: S608  fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 # What was sent, accepted and paid on the owner's yesterday.
 _YESTERDAY_SQL = f"""
     WITH day AS (SELECT (now() AT TIME ZONE %(zone)s)::date - 1 AS yesterday)
@@ -40,7 +40,7 @@ _YESTERDAY_SQL = f"""
       (SELECT count(DISTINCT r.id) FROM day, sales_receipts r
        JOIN sales_shares s ON s.receipt_id = r.id JOIN sales_quotes q ON q.id = s.quote_id
        WHERE (r.created_at AT TIME ZONE %(zone)s)::date = day.yesterday AND {_MINE})
-"""  # noqa: S608  fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 
 
 def _creators(scope: SummaryScope) -> frozenset[str] | None:

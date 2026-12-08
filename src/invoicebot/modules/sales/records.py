@@ -164,14 +164,14 @@ _OWED_WHERE = """
                AND EXISTS (SELECT 1 FROM sales_shares s WHERE s.quote_id = q.id)))
       AND (%(creators)s::text[] IS NULL OR q.created_by = ANY(%(creators)s::text[]))
 """
-_COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  fixed text
+_COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  # nosec B608  # fixed text
 _ALSO_OF_CUSTOMER = "q.customer_id = %(customer)s AND q.currency = %(currency)s AND q.id <> %(id)s AND "
-_ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  fixed text
+_ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  # nosec B608  # fixed text
 _LIST_OWED_SQL = f"""
     SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
     FROM sales_quotes q WHERE {_OWED_WHERE}
     ORDER BY q.id LIMIT %(limit)s OFFSET %(offset)s
-"""  # noqa: S608  fixed text
+"""  # noqa: S608  # nosec B608  # fixed text
 _FAVOR_SQL = "SELECT coalesce(favor_amount, 0) FROM sales_quotes WHERE id = %s"
 _CANCEL_SQL = """
     UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now(), cancel_note = %s WHERE id = %s
