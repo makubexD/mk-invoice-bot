@@ -217,6 +217,8 @@ class CatalogChat:
         self._cfg = _config()
         self._profile_id = sender
         self._intake: IntakeDeps | None = None
+        #: The wiring's periodic loops, once built.
+        self.periodic: Sequence[Any] = ()
         self._next_at: datetime | None = None
         self._last = Replies()
         self._message: InboundMessage | None = None
@@ -317,6 +319,7 @@ class CatalogChat:
             self._pool, self._tmp_path, self._cfg, factories, deps=self._deps, code_key=CODE_KEY
         )
         assert erp is not None
+        self.periodic = erp.periodic
         async with self._pool.connection() as conn:
             now = await db_now(conn)
             await grant(conn, SENDER, "compras", OWNER, now)

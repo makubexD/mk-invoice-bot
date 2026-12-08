@@ -341,6 +341,8 @@ class MailSend:
     send_id: str
     record: str
     sent_by: str
+    #: On a bounce, the addresses delivery failed for: a copy can fail while the mail arrives.
+    failed_to: tuple[str, ...] = ()
 
 
 class MailHandler(Protocol):

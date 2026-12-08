@@ -9,7 +9,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases import mail_records, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
@@ -56,11 +56,19 @@ async def _paid(ctx: ModuleContext, request: records.Request) -> Decimal:
 async def _cancellable(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, lock: bool = False
 ) -> records.Request | None:
-    """The request, while it can be cancelled; otherwise its card, or the home."""
+    """The request, while it can be cancelled; otherwise its card, or the home.
+
+    With ``lock``, to cancel it: not while its mail may still leave (CP-191).
+    """
     request = await visible_request(ctx, arg, lock=lock)
     if request is None or request.state in CLOSED_STATES:
         await ctx.close_focus()
         await SCREENS["card"](ctx, seams, msg, arg)
+        return None
+    if lock and await mail_records.on_its_way(ctx.conn, request.id):
+        await ctx.close_focus()
+        name = await supplier_name(ctx, request.supplier_id) or ctx.texts["CP-185"]
+        await ctx.reply("CP-191", record=f"{request.number} · {name}")
         return None
     return request
 

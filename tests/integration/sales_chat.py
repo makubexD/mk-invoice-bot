@@ -10,6 +10,7 @@ from typing import Any
 from integration.catalog_chat import OWNER, CatalogChat, Channel
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from integration.mail_rig import FakeMail
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -31,6 +32,7 @@ def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = Non
         folders=folders or FakeFolders(OPERATIONS),
         sheets=sheet or FakeSheet(),
         media=FakeMedia(),
+        company_mail=FakeMail(),
     )
 
 
