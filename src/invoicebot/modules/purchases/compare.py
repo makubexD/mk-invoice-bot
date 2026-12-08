@@ -54,7 +54,7 @@ async def show(ctx: ModuleContext, asked: list[records.Request]) -> None:
             total=shown_money(offer.net, offer.request.currency), mark=_mark(ctx, offer, lowest)
         )
         arg = f"{offer.request.id}_{offer.version.version}"
-        rows.append(button("order", name, arg, described.removesuffix(" · ")))
+        rows.append(button("choose", name, arg, described.removesuffix(" · ")))
     await ctx.reply(
         "CP-038",
         buttons=tuple(rows),

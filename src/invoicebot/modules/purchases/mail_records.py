@@ -15,7 +15,7 @@ from psycopg.types.json import Jsonb
 from invoicebot.kernel.mail_send import is_sending
 from invoicebot.modules.purchases import ids
 
-#: The kind of the one mail a request sends.
+#: The kind of the mail that asks for prices; every other kind goes into its thread (E-D375).
 REQUEST_MAIL = "request"
 #: A stamp this old with no send of the kernel's belongs to a job that died before handing over.
 STALE = timedelta(minutes=15)
@@ -51,9 +51,9 @@ _REPLY_SQL = """
 """
 
 
-def record_of(request_id: int) -> str:
+def record_of(request_id: int, kind: str = REQUEST_MAIL) -> str:
     """The kernel's record of a request's mail, ``<request id>:<kind>``."""
-    return f"{request_id}:{REQUEST_MAIL}"
+    return f"{request_id}:{kind}"
 
 
 async def on_its_way(conn: AsyncConnection[Any], request_id: int) -> bool:

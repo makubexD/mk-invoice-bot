@@ -16,7 +16,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, mail_records, records
+from invoicebot.modules.purchases import ids, mail_records, records, thread_mail
 from invoicebot.modules.purchases.audit import By, audit_change
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
@@ -76,9 +76,17 @@ _PUBLIC_DOMAINS = frozenset(
 )
 
 
+#: Follow-ups whose tap already says what happened: no CP-064 when they leave.
+_SAID_AT_TAP = frozenset({thread_mail.ORIGINAL})
+
+
 def _request_id(record: str) -> int:
     """The request of a ``<request id>:<kind>`` record."""
     return int(record.partition(":")[0])
+
+
+def _kind(record: str) -> str:
+    return record.partition(":")[2]
 
 
 @dataclass(frozen=True)
@@ -160,12 +168,21 @@ class PurchasesMail:
         return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """ "Enviada", CP-011 to who pressed, and ``quote_sent`` to the admins (R-Q56)."""
+        """ "Enviada", CP-011 to who pressed, and ``quote_sent`` to the admins (R-Q56).
+
+        A follow-up changes nothing: it is audited and confirmed with CP-064 (E-D375).
+        """
         if (about := await _about(task, conn, send.record)) is None:
             return
         request = about.request
-        await mail_records.set_sent(conn, request.id)
         by = By(send.sent_by, task.now())
+        if (kind := _kind(send.record)) != mail_records.REQUEST_MAIL:
+            detail = {"request": request.id, "mail": kind}
+            await audit_change(conn, by, "follow_up", request.number, detail)
+            if kind not in _SAID_AT_TAP:
+                await task.notify(conn, send.sent_by, "CP-064", record=about.heading)
+            return
+        await mail_records.set_sent(conn, request.id)
         await audit_change(conn, by, "send", request.number, {"request": request.id})
         if request.state != "draft":
             return
@@ -192,11 +209,10 @@ class PurchasesMail:
         """Nothing left: free the request and say so, with the way to try again."""
         if (about := await _about(task, conn, send.record)) is None:
             return
-        await mail_records.unstamp(conn, about.request.id)
-        buttons = (
-            button("send", task.texts["CP-115"], about.request.id),
-            button("card", task.texts["CP-156"], about.request.id),
-        )
+        buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], about.request.id),)
+        if _kind(send.record) == mail_records.REQUEST_MAIL:
+            await mail_records.unstamp(conn, about.request.id)
+            buttons = (button("send", task.texts["CP-115"], about.request.id), *buttons)
         await task.notify(
             conn,
             send.sent_by,
@@ -265,6 +281,8 @@ class PurchasesMail:
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
 
+        A follow-up that bounces only says so (CP-194): the request stays as it is.
+
         Only the first report of a send counts: a later one must not take back a request that was
         sent again.
         """
@@ -276,21 +294,25 @@ class PurchasesMail:
         copy_only = bool(send.failed_to) and not failed
         if copy_only or await mail_records.has_bounced(conn, send.send_id):
             return
-        if not await mail_records.set_bounced(conn, request.id):
-            return
+        buttons: tuple[Button, ...] = (button("card", task.texts["CP-156"], request.id),)
+        text_id = "CP-194"
+        if _kind(send.record) == mail_records.REQUEST_MAIL:
+            if not await mail_records.set_bounced(conn, request.id):
+                return
+            text_id = "CP-085"
+            buttons = (
+                button("addr", task.texts["CP-155"], request.id),
+                *buttons,
+                button("later", task.texts["CP-131"], request.id),
+            )
         await mail_records.add_event(conn, request.id, "bounce", send.send_id)
-        buttons = (
-            button("addr", task.texts["CP-155"], request.id),
-            button("card", task.texts["CP-156"], request.id),
-            button("later", task.texts["CP-131"], request.id),
-        )
         known = "" if about.supplier is None else about.supplier.quote_email or ""
         to = failed[0] if failed else known
         for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
             await task.notify(
                 conn,
                 profile_id,
-                "CP-085",
+                text_id,
                 record=about.heading,
                 to=to,
                 reason=task.texts["CP-520"],
