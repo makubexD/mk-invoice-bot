@@ -500,3 +500,24 @@ async def test_release_of_a_rejected_claim_cancels_captures_invoice(app: _App, t
         await release_receipt(conn, invoice_id)
         cur = await conn.execute("SELECT state FROM invoices WHERE id = %s", (invoice_id,))
         assert await cur.fetchall() == [("CANCELLED",)]
+
+
+async def test_claim_in_another_currency_is_not_taken_as_soles(app: _App, tmp_path: Path) -> None:
+    """R-U9: an XML in a currency no claim can hold fails the filing and records nothing."""
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    xml = tmp_path / "receipt.xml"
+    xml.write_bytes(
+        b'<Invoice xmlns="urn:oasis:names:specification:ubl:schema:xsd:Invoice-2"'
+        b' xmlns:cbc="urn:oasis:names:specification:ubl:schema:xsd:CommonBasicComponents-2">'
+        b"<cbc:DocumentCurrencyCode>EUR</cbc:DocumentCurrencyCode></Invoice>"
+    )
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_offline)) as http:
+        handlers = _handlers(app, tmp_path, http, [])
+        await _to_filing(app, handlers, invoice_id)
+        async with app.pool.connection() as conn:
+            await add_file(conn, invoice_id, FileRecord("xml", str(xml), "ref-xml", "digest-xml", 1))
+        with pytest.raises(ValueError, match="currency"):
+            await _run(app, handlers, invoice_id, DELIVER_STEP)
+
+    assert await _claims(app) == []

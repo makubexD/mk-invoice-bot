@@ -204,6 +204,9 @@ async def _read(conn: AsyncConnection[Any], invoice_id: int, folder: Path) -> Re
     # the document itself before approving.
     xml = paths["xml"]
     currency = None if xml is None else invoice_currency(await asyncio.to_thread(Path(xml).read_bytes))
+    if currency not in (None, "PEN", "USD"):
+        # Failing is seen; a claim in soles for another currency's amount would not be.
+        raise ValueError(f"invoice {invoice_id} is in a currency no claim can hold")
     ruc = reading.value("ruc_emisor") or ""
     answer = await sunat_answer(conn, invoice_id)
     seen = await held_by_another(conn, invoice_id)
@@ -218,7 +221,7 @@ async def _read(conn: AsyncConnection[Any], invoice_id: int, folder: Path) -> Re
         numero=reading.value("numero") or "",
         vendor=reading.value("razon_social") or reading.value(ISSUER_NAME) or ruc,
         total=total,
-        currency="USD" if currency == "USD" else "PEN",
+        currency=currency or "PEN",
         sha256=sha256,
         file_name=kept.name,
         mime=_MIMES[kept.suffix],

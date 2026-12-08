@@ -156,7 +156,9 @@ async def _category(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg:
     if claim is None or category_id is None:
         await ctx.reply(t.SETTLED)
         return
-    # Held to the commit, so two cards of one document cannot both be approved (R-U17).
+    # Held to the commit, so two cards of one document cannot both be approved (R-U17); one card
+    # pressed twice is held by the claim's own row lock.
+    # shortcut: two cards of the same file read with different numbers are not serialised.
     document = f"receipts:{claim.ruc}|{claim.tipo}|{claim.serie}|{claim.numero}"
     await ctx.conn.execute(store.LOCK_SQL, (document,))
     if await _approved_before(ctx, claim):
