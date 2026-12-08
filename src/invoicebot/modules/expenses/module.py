@@ -82,6 +82,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         asyncio.Lock(),
         deps.mail,
     )
+    deps.expenses_seams.held = seams  # the payer's door (R-Q65)
     every = timedelta(minutes=settings.current.copy_delay_minutes)
     return Module(
         name=NAME,

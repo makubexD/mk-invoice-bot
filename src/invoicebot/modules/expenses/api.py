@@ -31,6 +31,7 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
+from invoicebot.modules.expenses.door import PaymentShown, Standing, env_from, settle, shown, standings
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -45,14 +46,23 @@ from invoicebot.modules.expenses.records import (
     Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
-from invoicebot.modules.expenses.settings import ExpenseSettings, account_of
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings, account_of
 
 __all__ = [
+    "CASH_CODE",
+    "Account",
     "BookLoad",
     "Correction",
     "Difference",
+    "Expense",
     "ExpensesDenied",
+    "ExpensesEnv",
     "NewIncome",
+    "NewPayment",
+    "Payment",
+    "PaymentShown",
+    "StagedFile",
+    "Standing",
     "StorageUnavailable",
     "account_of",
     "account_of_erp",
@@ -61,11 +71,15 @@ __all__ = [
     "add_refund",
     "correct_income",
     "create_expense",
+    "env_from",
     "file_document",
     "get_expense",
     "load_book",
     "open_expense",
     "open_expenses",
+    "settle",
+    "shown",
+    "standings",
 ]
 
 
