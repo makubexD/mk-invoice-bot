@@ -118,6 +118,18 @@ class PairsKind:
 
 
 @dataclass(frozen=True)
+class PicksKind:
+    """A set of ids, each added or removed with one press (R-W5, E-D461).
+
+    Stored as a list; None means ``defaults``. ``options`` returns the ``(id, name)`` to pick from.
+    Both only read through the caller's connection.
+    """
+
+    options: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]]
+    defaults: Callable[[AsyncConnection[Any]], Awaitable[Sequence[int]]]
+
+
+@dataclass(frozen=True)
 class AccountKind:
     """One bank account's :data:`ACCOUNT_FIELDS`; its other keys are the host's (R-A27, E-D252)."""
 
@@ -143,6 +155,7 @@ type SettingKind = (
     | TimeKind
     | ChoiceKind
     | PairsKind
+    | PicksKind
     | AccountKind
     | AnexoKind
 )
