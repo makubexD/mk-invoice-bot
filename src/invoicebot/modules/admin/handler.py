@@ -64,6 +64,7 @@ EXIT_BUTTON = f"{PREFIX}exit"
 #: 64-byte callback_data cap whatever the profile id is.
 PICK_PREFIX = f"{PREFIX}pick_"
 LATER_AREAS_PREFIX = f"{PREFIX}areas_"
+BACK_PREFIX = f"{PREFIX}back_"
 GIVE_PREFIX = f"{PREFIX}give_"
 TAKE_PREFIX = f"{PREFIX}take_"
 INVITE_BUTTON = f"{PREFIX}invite"
@@ -196,6 +197,7 @@ class AdminHandler:
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
+            (BACK_PREFIX, _back_to_list),
             (LATER_AREAS_PREFIX, partial(self._pick, later=True)),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
@@ -418,7 +420,7 @@ class AdminHandler:
     async def _show_person(
         self, ctx: ModuleContext, text_id: str, person: store.Person, *, later: bool = False, **values: str
     ) -> None:
-        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo".
+        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and the person's actions.
 
         When the rows do not fit one list, "Más" turns between the first areas and the ``later`` ones;
         the person's other rows are on both.
@@ -438,6 +440,7 @@ class AdminHandler:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
         if await remove.offered(ctx, person.profile_id):
             rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
+        rows.append(Button(id=f"{BACK_PREFIX}{tag}", title=ctx.texts["AD-104"]))
         if len(areas) + len(rows) > LIST_ROWS:
             first = LIST_ROWS - len(rows) - 1
             turn = f"{PICK_PREFIX if later else LATER_AREAS_PREFIX}{tag}"
@@ -652,6 +655,13 @@ async def _list_page(
 async def _people_page(ctx: ModuleContext, page: int) -> None:
     """List one page of people whose permissions to see (AD-003)."""
     await _list_page(ctx, _PERMISSION_LIST, await store.list_people(ctx.conn), page, {})
+
+
+async def _back_to_list(ctx: ModuleContext, tag: str) -> None:
+    """Show the page of AD-003 holding the person of "Volver", or the first one if they left (R-A15)."""
+    people = await store.list_people(ctx.conn)
+    index = next((i for i, person in enumerate(people) if tag_of(person.profile_id) == tag), 0)
+    await _list_page(ctx, _PERMISSION_LIST, people, index // PAGE_ROWS, {})
 
 
 async def _covered_page(ctx: ModuleContext, page: int) -> None:
