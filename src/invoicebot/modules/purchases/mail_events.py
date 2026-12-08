@@ -33,6 +33,47 @@ _NAME_CHARS = 100
 _PDFS_SHOWN = 5
 #: Keeps CP-020, with its heading, under 1024 characters.
 _SNIPPET_CHARS = 800
+#: The longest address mail allows; a longer one is not shown.
+_ADDRESS_CHARS = 254
+#: Domains anyone can open a mailbox at: sharing one does not make two addresses one supplier.
+#: shortcut: a deny-list, so a provider missing here passes by its domain.
+_PUBLIC_DOMAINS = frozenset(
+    [
+        "gmail.com",
+        "googlemail.com",
+        "hotmail.com",
+        "hotmail.es",
+        "outlook.com",
+        "outlook.es",
+        "live.com",
+        "msn.com",
+        "yahoo.com",
+        "yahoo.es",
+        "yahoo.com.pe",
+        "icloud.com",
+        "me.com",
+        "aol.com",
+        "proton.me",
+        "protonmail.com",
+        "gmx.com",
+        "terra.com.pe",
+        "speedy.com.pe",
+        "pm.me",
+        "mail.com",
+        "mac.com",
+        "zoho.com",
+        "yandex.com",
+        "gmx.net",
+        "gmx.es",
+        "yahoo.com.ar",
+        "yahoo.com.co",
+        "yahoo.com.mx",
+        "hotmail.co.uk",
+        "live.com.mx",
+        "qq.com",
+        "163.com",
+    ]
+)
 
 
 def _request_id(record: str) -> int:
@@ -64,6 +105,21 @@ async def _about(task: TaskContext, conn: AsyncConnection[Any], record: str) -> 
         return None
     supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
     return _About(request, supplier, task.texts["CP-185"])
+
+
+def _is_suppliers(sender: str, supplier: catalog_api.Party | None) -> bool:
+    """Whether ``sender`` is the supplier's quote address, or of its own domain (E-D374).
+
+    ``sender`` is the mail's ``From``, which is not authenticated.
+    shortcut: the address is the catalog's of today, since a send does not keep where it went.
+    """
+    known = "" if supplier is None else (supplier.quote_email or "").lower()
+    if not known:
+        return False
+    if sender == known:
+        return True
+    name, _, domain = sender.rpartition("@")
+    return bool(name) and domain not in _PUBLIC_DOMAINS and domain == known.rpartition("@")[2]
 
 
 def _base_name(name: str) -> str:
@@ -153,10 +209,11 @@ class PurchasesMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A reply: kept, and told to the creator and the admins (R-Q57, E-D372).
+        """A message in the thread, told to the creator and the admins (R-Q57, E-D372, E-D374).
 
         What our own people write, from Gmail or from their address, is only recorded (R-Q11).
-        The attachments are not downloaded: a file's type is its name's.
+        Another address is named and nothing of it is kept. The supplier's reply is kept; its
+        attachments are not downloaded: a file's type is its name's.
         """
         if (about := await _about(task, conn, record)) is None:
             return
@@ -164,6 +221,11 @@ class PurchasesMail:
         # The creator is in copy, so a colleague's "reply all" lands here too: not the supplier.
         if mail.sent or mail.sender in await store.people_emails(conn):
             await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
+            return
+        if not _is_suppliers(mail.sender, about.supplier):
+            shown = 0 < len(mail.sender) <= _ADDRESS_CHARS
+            writer = mail.sender if shown else task.texts["CP-525"]
+            await self._tell_reply(task, conn, about, [("CP-193", {"writer": writer})])
             return
         names = [base for name in mail.attachment_names if (base := _base_name(name))]
         snippet = mail.snippet[:_SNIPPET_CHARS]
@@ -173,6 +235,17 @@ class PurchasesMail:
         pdfs = [name for name in names if name.lower().endswith(".pdf")][:_PDFS_SHOWN]
         buttons = _reply_buttons(task, request, event_id, bool(pdfs))
         said = [("CP-019", {"file": name}) for name in pdfs] or [("CP-020", {"snippet": snippet})]
+        await self._tell_reply(task, conn, about, said, buttons)
+
+    async def _tell_reply(
+        self,
+        task: TaskContext,
+        conn: AsyncConnection[Any],
+        about: _About,
+        said: list[tuple[str, dict[str, str]]],
+        buttons: tuple[Button, ...] = (),
+    ) -> None:
+        """The ``reply`` notice: each text of ``said`` to the creator and the admins."""
 
         async def tell(profile_id: str) -> None:
             for text_id, values in said:
@@ -186,7 +259,7 @@ class PurchasesMail:
                     **values,
                 )
 
-        recipients = (request.created_by, *self._admins())
+        recipients = (about.request.created_by, *self._admins())
         await notices.send_notice(task.settings, "reply", recipients, tell)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
