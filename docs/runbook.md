@@ -558,14 +558,15 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
 **Late WhatsApp notices cost nothing (E-D220).** Keep no payment card on the WhatsApp account. A notice outside the
 24-hour window goes to the person's Telegram, or waits until they write on WhatsApp. If you ever add a card and
-approve the templates, switch them on with `/admin` → **Ajustes** → **WhatsApp** → **Pago de WhatsApp**. 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
-(yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
-tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
-the day after the chosen date, in the owner's time zone (E-D013).
+approve the templates, switch them on with `/admin` → **Ajustes** → **WhatsApp** → **Pago de WhatsApp**.
 
-- **End it early:** **Permisos**, **Ver permisos**, the holder, then **Terminar encargo**.
-- **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
-  that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
+7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
+   (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
+   tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
+   the day after the chosen date, in the owner's time zone (E-D013).
+   - **End it early:** **Permisos**, **Ver permisos**, the holder, then **Terminar encargo**.
+   - **When it ends on its date** no Menú is republished: the holder keeps the area's entry, and tapping it answers
+     that they no longer have access (K-002). Run `invoicebot telegram commands` (step 2) to tidy the Menús.
 
 ### Mensajes (admin spec R-A1 to R-A15)
 
