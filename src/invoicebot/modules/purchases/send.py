@@ -29,8 +29,6 @@ from invoicebot.modules.purchases.screens import (
 )
 
 ADDRESS = "address"
-#: The kind of the one mail a request sends; the kernel's record of it is ``<request id>:<kind>``.
-REQUEST_MAIL = "request"
 #: The send job's deadline, well inside :data:`mail_records.STALE`.
 _JOB_SECONDS = 300
 #: CP-010 is cut here, under every channel's longest text.
@@ -134,7 +132,8 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     if not party.quote_email:
         await ready(ctx, request, party, ())
         return
-    if (stamped := await mail_records.stamp(ctx.conn, request.id)) is None:
+    busy = await mail_records.on_its_way(ctx.conn, request.id)
+    if busy or (stamped := await mail_records.stamp(ctx.conn, request.id)) is None:
         await ctx.reply("CP-191", record=f"{request.number} · {party.short_name}")
         return
     draft = await _compose(ctx, request, party)
@@ -167,8 +166,10 @@ async def _leave(
         async with task.transaction() as conn:
             if not await mail_records.stamp_is_current(conn, request.id, stamped):
                 return
-        record = f"{request.id}:{REQUEST_MAIL}"
+        record = mail_records.record_of(request.id)
         sent = await sender.send(task, ids.NAME, record, draft, person, request.created_by)
         if sent is None:
             async with task.transaction() as conn:
-                await task.notify(conn, person, "CP-191", record=request.number)
+                supplier = await catalog_api.get_supplier(conn, frozenset({ids.AREA}), request.supplier_id)
+                name = task.texts["CP-185"] if supplier is None else supplier.short_name
+                await task.notify(conn, person, "CP-191", record=f"{request.number} · {name}")

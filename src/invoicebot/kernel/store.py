@@ -286,6 +286,12 @@ async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
     return [Person(profile_id=row[0], display_name=row[1]) for row in await cur.fetchall()]
 
 
+async def people_emails(conn: AsyncConnection[Any]) -> frozenset[str]:
+    """Return the e-mail of everyone who has one, lower-cased. Does not commit."""
+    cur = await conn.execute("SELECT lower(email) FROM k_people WHERE email IS NOT NULL")
+    return frozenset(row[0] for row in await cur.fetchall())
+
+
 async def grant(conn: AsyncConnection[Any], profile_id: str, area: str, by: str, now: datetime) -> None:
     """Give ``profile_id`` an open grant on ``area``, replacing any existing one (R-K11).
 

@@ -18,13 +18,15 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 from integration.mail_rig import FakeMail
 from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
     clean_purchases,
+    mail_tick,
     purchases_chat,
 )
 from integration.sales_chat import sales_deps
 from integration.test_catalog_api import NOW
 from integration.test_purchases_supplier import _seed, _titles
-from invoicebot.kernel.storage import StorageRefused
-from invoicebot.modules.purchases import records
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.modules.catalog import parties
+from invoicebot.modules.purchases import mail_records, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
 
@@ -164,3 +166,61 @@ async def test_the_creator_goes_in_copy_and_the_admin_hears(db_pool: Pool, tmp_p
 
     assert mail.sent[0].cc == ("creador@example.com",)
     assert [s.rule_id for s in told] == ["CP-011", "CP-086"]
+
+
+@pytest.mark.parametrize("address", ["Av. Ejemplo 123", None])
+async def test_the_mail_names_the_contact_the_place_and_the_category(
+    db_pool: Pool, tmp_path: Path, address: str | None
+) -> None:
+    """R-Q55: the greeting, the place with its anexo, with or without an address, and the group."""
+    chat, mail, request, supplier = await asking(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        site = parties.NewBranch("Planta", address, (), "0002")
+        branch = await parties.add_branch(conn, supplier, site, actor="ana", now=NOW)
+        contact = parties.NewContact("Rosa", "Ventas")
+        await parties.add_contact(conn, supplier, contact, actor="ana", now=NOW)
+        await conn.execute(
+            "UPDATE purchases_requests SET place_branch_id = %s WHERE id = %s", (branch.id, request)
+        )
+
+    await chat.press(f"com_send_{request}")
+
+    (draft,) = mail.sent
+    assert draft.subject == "Pedido de precios: Bebidas · COT-2027-007"
+    assert draft.body.startswith("Hola Rosa,")
+    expected = "(Av. Ejemplo 123, anexo 0002)" if address else "(anexo 0002)"
+    assert f"Planta {expected}" in draft.body
+    assert f"Planta {expected}" in draft.html
+
+
+async def test_a_send_still_being_tried_blocks_cancel_order_and_a_second_press(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q56: nothing changes the request while its mail may still leave, even with an old stamp."""
+    chat, mail, request, _ = await asking(db_pool, tmp_path)
+    mail.fail["save_draft"] = [StorageUnavailable()]
+    await chat.press(f"com_send_{request}")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE purchases_requests SET send_started_at = now() - interval '1 hour' WHERE id = %s",
+            (request,),
+        )
+
+    assert [s.rule_id for s in await chat.press(f"com_send_{request}")] == ["CP-191"]
+    assert [s.rule_id for s in await chat.press(f"com_cdo_{request}")] == ["CP-191"]
+    assert await state_of(db_pool, request) == "draft"
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_mail_sends SET next_try_at = now()")
+    await mail_tick(chat)
+    assert len(mail.sent) == 1
+
+
+async def test_a_claim_that_lost_its_request_is_not_current(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q56: the job sends only while its own claim holds on a draft."""
+    _, _, request, _ = await asking(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        stamped = await mail_records.stamp(conn, request)
+        assert stamped is not None
+        assert await mail_records.stamp_is_current(conn, request, stamped)
+        await conn.execute("UPDATE purchases_requests SET state = 'cancelled' WHERE id = %s", (request,))
+        assert not await mail_records.stamp_is_current(conn, request, stamped)

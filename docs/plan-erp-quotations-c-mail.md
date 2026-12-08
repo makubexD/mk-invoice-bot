@@ -62,6 +62,4 @@ Test: `uv run pytest -q tests/integration/test_purchases_replies.py tests/unit/t
 - Full gates and `uv run pytest -q --cov` once; `py-code-reviewer` and `py-security-auditor` on Opus.
 - PR, merge on `pr-ready` 0. No `Plan-Done` for E5c. In the PR body: `purchases` off and not deployed; steps 5 and
   7 skipped and why; still unbuilt mail parts of steps 10 to 19 ("Ver hilo", "Recordar proveedor", the PDF as the
-  quotation, "Confirmar pedido" by mail, "Pedir cambios", later versions, `sale_changed`); R-Q56 allows one request
-  mail per request, and a late second report of an already bounced mail would put a resent request back to
-  "Borrador".
+  quotation, "Confirmar pedido" by mail, "Pedir cambios", later versions, `sale_changed`).

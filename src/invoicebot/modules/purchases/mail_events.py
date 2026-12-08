@@ -11,7 +11,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.kernel import notices
+from invoicebot.kernel import notices, store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.registry import MailSend, TaskContext
@@ -46,23 +46,24 @@ class _About:
 
     request: records.Request
     supplier: catalog_api.Party | None
+    unnamed: str
 
     @property
     def name(self) -> str:
-        return "" if self.supplier is None else self.supplier.short_name
+        return self.unnamed if self.supplier is None else self.supplier.short_name
 
     @property
     def heading(self) -> str:
         return f"{self.request.number} · {self.name}"
 
 
-async def _about(conn: AsyncConnection[Any], record: str) -> _About | None:
+async def _about(task: TaskContext, conn: AsyncConnection[Any], record: str) -> _About | None:
     """The locked request of ``record``, or None."""
     request = await records.get_request(conn, _request_id(record), lock=True)
     if request is None:
         return None
     supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
-    return _About(request, supplier)
+    return _About(request, supplier, task.texts["CP-185"])
 
 
 def _base_name(name: str) -> str:
@@ -104,12 +105,14 @@ class PurchasesMail:
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """ "Enviada", CP-011 to who pressed, and ``quote_sent`` to the admins (R-Q56)."""
-        if (about := await _about(conn, send.record)) is None:
+        if (about := await _about(task, conn, send.record)) is None:
             return
         request = about.request
         await mail_records.set_sent(conn, request.id)
         by = By(send.sent_by, task.now())
         await audit_change(conn, by, "send", request.number, {"request": request.id})
+        if request.state != "draft":
+            return
         await task.notify(conn, send.sent_by, "CP-011", record=about.heading, supplier=about.name)
         asked = await records.get_version(conn, request.id, 0)
         lines = [] if asked is None else await records.version_lines(conn, asked.id)
@@ -131,7 +134,7 @@ class PurchasesMail:
 
     async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Nothing left: free the request and say so, with the way to try again."""
-        if (about := await _about(conn, send.record)) is None:
+        if (about := await _about(task, conn, send.record)) is None:
             return
         await mail_records.unstamp(conn, about.request.id)
         buttons = (
@@ -152,13 +155,14 @@ class PurchasesMail:
     ) -> None:
         """A reply: kept, and told to the creator and the admins (R-Q57, E-D372).
 
-        A message someone sent from Gmail is only recorded (R-Q11). The attachments are not
-        downloaded: a file's type is its name's.
+        What our own people write, from Gmail or from their address, is only recorded (R-Q11).
+        The attachments are not downloaded: a file's type is its name's.
         """
-        if (about := await _about(conn, record)) is None:
+        if (about := await _about(task, conn, record)) is None:
             return
         request = about.request
-        if mail.sent:
+        # The creator is in copy, so a colleague's "reply all" lands here too: not the supplier.
+        if mail.sent or mail.sender in await store.people_emails(conn):
             await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
             return
         names = [base for name in mail.attachment_names if (base := _base_name(name))]
@@ -191,10 +195,12 @@ class PurchasesMail:
         Only the first report of a send counts: a later one must not take back a request that was
         sent again.
         """
-        if (about := await _about(conn, send.record)) is None:
+        if (about := await _about(task, conn, send.record)) is None:
             return
         request = about.request
-        if await mail_records.has_bounced(conn, send.send_id):
+        failed = [a for a in send.failed_to if a not in await store.people_emails(conn)]
+        copy_only = bool(send.failed_to) and not failed
+        if copy_only or await mail_records.has_bounced(conn, send.send_id):
             return
         if not await mail_records.set_bounced(conn, request.id):
             return
@@ -204,7 +210,8 @@ class PurchasesMail:
             button("card", task.texts["CP-156"], request.id),
             button("later", task.texts["CP-131"], request.id),
         )
-        to = "" if about.supplier is None else about.supplier.quote_email or ""
+        known = "" if about.supplier is None else about.supplier.quote_email or ""
+        to = failed[0] if failed else known
         for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
             await task.notify(
                 conn,

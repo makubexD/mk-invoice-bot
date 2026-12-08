@@ -72,7 +72,9 @@ async def _place(
     branch = None if branch_id is None else await catalog_api.get_branch(conn, _AREAS, branch_id)
     if branch is None:
         return texts["CP-190"], "", ""
-    anexo = f", anexo {branch.anexo_code}" if branch.anexo_code else ""
+    anexo = f"anexo {branch.anexo_code}" if branch.anexo_code else ""
+    if anexo and branch.address:
+        anexo = f", {anexo}"
     return branch.name, branch.address or "", anexo
 
 

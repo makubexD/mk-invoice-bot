@@ -8,6 +8,7 @@ from typing import Any
 import pytest
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    OWNER,
     SENDER,
     CatalogChat,
     clean_catalog_chat,
@@ -176,3 +177,33 @@ async def test_a_mail_sent_from_gmail_is_only_recorded(db_pool: Pool, tmp_path: 
 
     assert not await _answered(db_pool, chat, mail, sent=True)
     assert await _events(db_pool) == [("gmail_sent", [])]
+
+
+async def test_a_colleagues_reply_all_is_not_the_suppliers(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: a message from one of our own addresses is recorded and not announced."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE k_people SET email = 'creador@example.com' WHERE profile_id = %s", (SENDER,)
+        )
+    thread = next(m.thread_id for m in mail.messages.values() if m.sent)
+
+    mail.add(thread, sender="creador@example.com", attachment_names=("a.pdf",))
+    await mail_tick(chat)
+
+    assert await _events(db_pool) == [("gmail_sent", [])]
+
+
+async def test_a_reply_is_read_only_by_who_may_see_its_request(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q77: another buyer gets the home, and an event of no such request shows the card."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    told = await _answered(db_pool, chat, mail)
+    read = _ids(told[0])[2]
+    assert "CP-168" in [s.rule_id for s in await chat.press(f"com_inbox_{request}_999999")]
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = %s WHERE id = %s", (OWNER, request))
+    other = purchases_chat(db_pool, tmp_path, "telegram", SENDER)
+    await other.ready()
+
+    for button_id in (read, f"com_wait_{request}", f"com_ignore_{request}"):
+        assert [s.rule_id for s in await other.press(button_id)][-1] == "CP-001"

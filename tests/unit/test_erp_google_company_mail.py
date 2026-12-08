@@ -424,3 +424,17 @@ async def test_read_gives_the_snippet_as_one_line(gmail: FakeGmail, mail: GmailC
     assert read is not None
     assert read.snippet.split() == ["Precio", "&", "plazo", "manana"]
     assert "\n" not in read.snippet
+
+
+async def test_a_report_names_only_the_addresses_that_failed(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q10: a delivered address is not a failed one."""
+    delivered = "\nFinal-Recipient: rfc822; ok@example.com\nAction: delivered\n\n--b--\n"
+    text = report("mailer-daemon@googlemail.com", "failed").replace("\n--b--\n", delivered)
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.failed_to == ("nobody@example.invalid",)

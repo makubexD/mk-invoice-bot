@@ -96,6 +96,8 @@ class ReadMail:
     send_id: str = ""
     report: bool = False
     bounced_id: str = ""
+    #: The addresses the report with a ``bounced_id`` says delivery failed for, lower-cased.
+    failed_to: tuple[str, ...] = ()
     #: The start of the text, as one line.
     snippet: str = ""
 

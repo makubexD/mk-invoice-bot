@@ -77,6 +77,8 @@ _LATER_SQL = """
 """
 _DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sending'"
 
+_SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
+
 
 @dataclass(frozen=True)
 class _Row:
@@ -101,14 +103,19 @@ def _draft(stored: Mapping[str, Any]) -> MailDraft:
         MediaFile(base64.b64decode(f["data"]), f["mime"], f["name"]) for f in stored.get("files", ())
     )
     return MailDraft(
-        tuple(stored["to"]),
-        stored["body"],
-        stored["subject"],
-        tuple(stored["cc"]),
-        files,
-        stored["thread_id"],
-        stored.get("html", ""),
+        to=tuple(stored["to"]),
+        body=stored["body"],
+        subject=stored["subject"],
+        cc=tuple(stored["cc"]),
+        files=files,
+        thread_id=stored["thread_id"],
+        html=stored.get("html", ""),
     )
+
+
+async def is_sending(conn: AsyncConnection[Any], module: str, record: str) -> bool:
+    """Whether a mail of the module's record is still on its way."""
+    return await (await conn.execute(_SENDING_SQL, (module, record))).fetchone() is not None
 
 
 class MailSender:

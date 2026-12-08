@@ -150,17 +150,25 @@ def _bounded_parse(raw: bytes) -> Message:
     return message_from_bytes(raw, policy=default.clone(message_factory=new_part))
 
 
-def _failed(message: Message) -> bool:
-    """Whether a delivery report says that delivery failed, not only that it is delayed."""
+def _failures(message: Message) -> list[Message]:
+    """The recipients' blocks of a delivery report that say delivery failed, not only that it waits."""
+    found: list[Message] = []
     for part in message.walk():
         if part.get_content_type() != "message/delivery-status":
             continue
         blocks = part.get_payload()
-        if isinstance(blocks, list) and any(
-            isinstance(block, Message) and _line(block.get("Action")).lower() == "failed" for block in blocks
-        ):
-            return True
-    return False
+        if isinstance(blocks, list):
+            found += [
+                block
+                for block in blocks
+                if isinstance(block, Message) and _line(block.get("Action")).lower() == "failed"
+            ]
+    return found
+
+
+def _recipient(block: Message) -> str:
+    """The address of a ``Final-Recipient: rfc822; a@b`` line, lower-cased."""
+    return _line(block.get("Final-Recipient")).rpartition(";")[2].strip().lower()
 
 
 def _from_gmail(message: Message) -> bool:
@@ -187,7 +195,10 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
     )
     bounced = ""
     ours = sender == _MAIL_SYSTEM and not meta.sent and _from_gmail(message)
-    if report and ours and _failed(message):
+    failures = _failures(message) if report and ours else []
+    failed_to: tuple[str, ...] = ()
+    if failures:
+        failed_to = tuple(filter(None, map(_recipient, failures)))[:_MAX_NAMES]
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
     names = (_line(part.get_filename()) for part in message.walk() if part.get_filename())
@@ -202,6 +213,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         send_id=_line(message.get(SEND_HEADER)),
         report=report,
         bounced_id=bounced,
+        failed_to=failed_to,
     )
 
 

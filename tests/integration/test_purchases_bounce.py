@@ -33,11 +33,11 @@ async def _sent_request(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, FakeMa
     return chat, mail, request
 
 
-def _report(mail: FakeMail) -> None:
+def _report(mail: FakeMail, *failed_to: str) -> None:
     """A delivery report about the first mail that left."""
     header = next(iter(mail.message_ids))
     thread = next(m.thread_id for m in mail.messages.values() if m.sent)
-    mail.add(thread, report=True, bounced_id=header)
+    mail.add(thread, report=True, bounced_id=header, failed_to=failed_to)
 
 
 async def _bounces(pool: Pool) -> list[OutboundMessage]:
@@ -99,3 +99,29 @@ async def test_a_bounce_of_a_cancelled_request_says_nothing(db_pool: Pool, tmp_p
 
     assert await state_of(db_pool, request) == "cancelled"
     assert not await _bounces(db_pool)
+
+
+@pytest.mark.parametrize(
+    ("failed", "state", "notices"),
+    [
+        (("creador@example.com",), "sent", 0),
+        (("creador@example.com", "otra@example.com"), "draft", 2),
+    ],
+)
+async def test_a_copy_that_fails_is_not_the_suppliers_bounce(
+    db_pool: Pool, tmp_path: Path, failed: tuple[str, ...], state: str, notices: int
+) -> None:
+    """R-Q76: only a failed address that is not one of our people's takes the request back."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE k_people SET email = 'Creador@example.com' WHERE profile_id = %s", (SENDER,)
+        )
+
+    _report(mail, *failed)
+    await mail_tick(chat)
+
+    assert await state_of(db_pool, request) == state
+    told = await _bounces(db_pool)
+    assert len(told) == notices
+    assert all("otra@example.com" in message.text for message in told)
