@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
+from invoicebot.kernel.notices import notice_section
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos")
 #: The areas of the business, without ``admin``: what a cover passes on (R-K23) and K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
+#: The areas whose modules send notices and have lines in the daily summary (R-Q5), in its order.
+NOTICE_AREAS = ("ventas", "compras", "gastos")
 #: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
 INVITE_AREAS = tuple(area for area in BUSINESS_AREAS if area != "catalogo")
 AREA_TITLES = {
@@ -364,8 +367,11 @@ class Registry:
 
     @cached_property
     def settings(self) -> LiveSettings:
-        """The settings the modules declare, as one view (admin spec R-A16)."""
-        return LiveSettings(module.settings for module in self.modules if module.settings is not None)
+        """The settings the modules declare, plus the notices' when one of them has notices (R-A16, R-Q6)."""
+        own = [module.settings for module in self.modules if module.settings is not None]
+        if any(module.area in NOTICE_AREAS for module in self.modules):
+            own.append(notice_section())
+        return LiveSettings(own)
 
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""

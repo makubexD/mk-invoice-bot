@@ -269,6 +269,7 @@ COT-2027-007 v2`, `Compras · COT-2027-007 · Bebidas Alfa`, `Admin · Avisos`, 
 | K-508  | al momento                          |
 | K-509  | en el resumen                       |
 | K-510  | silencio                            |
+| K-516  | Hora del resumen                    |
 | AD-030 | ¿Qué aviso cambio?                  |
 | AD-031 | {type}: {route}. ¿Cómo lo quieres?  |
 | AD-032 | Listo: {type}, {route}.             |
