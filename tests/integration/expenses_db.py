@@ -13,6 +13,7 @@ from invoicebot.modules.expenses.texts_es import EXPENSES
 
 # Children first: each table's foreign keys point at the ones after it.
 _EXPENSES_TABLES = (
+    "expenses_containers",
     "expenses_book_rows",
     "expenses_payments",
     "expenses_documents",

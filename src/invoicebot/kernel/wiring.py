@@ -8,13 +8,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
 from pathlib import Path
-from typing import Any
+from typing import Any, Protocol
 
 import yaml
 from psycopg import AsyncConnection
 from pydantic import ValidationError
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import ChannelName, InboundMessage
 from invoicebot.channels.whatsapp.transport import Notice
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
@@ -67,6 +67,29 @@ class MailSenderSlot:
     held: MailSender | None = None
 
 
+class InvoiceRefused(ValueError):
+    """The file is not one capture takes: over its PDF cap, or not a PDF."""
+
+
+class InvoiceRegistrar(Protocol):
+    """Capture's door for a module that holds an invoice's PDF (R-W19); ``api`` implements it."""
+
+    @property
+    def max_pdf_bytes(self) -> int:
+        """The largest PDF capture takes."""
+
+    def can_register(self, profile_id: str) -> bool:
+        """Whether this person's invoices can enter capture."""
+
+    async def lock(self, conn: AsyncConnection[Any], profile_id: str) -> None:
+        """Serialise with capture's intake for this person; take it before reading what to register."""
+
+    async def register(
+        self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
+    ) -> int:
+        """Return the new invoice's id; ``InvoiceRefused`` for a file capture refuses."""
+
+
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
     """What a module needs from outside the ERP config: SUNAT, the RUC and the file and mail seams."""
@@ -86,6 +109,7 @@ class ModuleDeps:
     company_mail: CompanyMail | None = None
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     pdf_unlocker: PdfUnlocker | None = None
+    invoices: InvoiceRegistrar | None = None
     #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
     receipt_folders: Folders | None = None
     receipt_sheets: SheetValues | None = None

@@ -37,6 +37,7 @@ from invoicebot.kernel.setting_store import (
 from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_pairs as pairs
+from invoicebot.modules.admin import settings_picks as picks
 from invoicebot.modules.admin import settings_records as records
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import settings_step as step
@@ -124,6 +125,8 @@ async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]
 async def _owner_refused(ctx: ModuleContext, key: str, value: object) -> bool:
     """Say AD-154 and return True when only the owner may switch to ``value`` (E-D226)."""
     _section, setting = step.of(ctx, key)
+    if await screens.owner_only_refused(ctx, setting):
+        return True
     if setting.owner_value is None or value != setting.owner_value or ctx.role == "owner":
         return False
     await ctx.reply("AD-154", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
@@ -491,7 +494,11 @@ async def press(ctx: ModuleContext, button: str, msg: InboundMessage) -> None:
     if (action := _ACTIONS.get(verb)) is not None and screens.found(ctx, subject) is not None:
         await action(ctx, subject)
         return
-    if await pairs.press(ctx, verb, subject) or await records.press(ctx, verb, subject):
+    if (
+        await pairs.press(ctx, verb, subject)
+        or await records.press(ctx, verb, subject)
+        or await picks.press(ctx, verb, subject)
+    ):
         return
     focus = ctx.focus
     if focus is not None and focus.step == _PICK_STEP and screens.found(ctx, str(focus.state["key"])):

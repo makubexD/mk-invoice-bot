@@ -29,6 +29,7 @@ from invoicebot.kernel.live_settings import (
     NumberKind,
     PairsKind,
     PercentKind,
+    PicksKind,
     Setting,
     SettingKind,
     SheetKind,
@@ -36,6 +37,7 @@ from invoicebot.kernel.live_settings import (
     TimeKind,
 )
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.origin import origin
 
@@ -44,6 +46,8 @@ HOME = f"{PREFIX}home"
 _GROUP = f"{PREFIX}group_"
 _PAGE = f"{PREFIX}page_"
 _PAIRS_PAGE_ROWS = 8
+#: One less than the pairs: with "Más", the original and "Volver" a WhatsApp list holds 10 rows.
+PICKS_PAGE_ROWS = 7
 #: Eight pairs of this length still fit a message with buttons.
 _PAIR_SIDE_CHARS = 45
 #: Eight anexos with addresses of this length still fit a message with buttons.
@@ -103,6 +107,33 @@ def _count(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noq
     return count, count
 
 
+def _picks(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:
+    words = ctx.texts["AD-512"] if value is None else _count(ctx, kind, value)[0]
+    return words, words
+
+
+async def _picks_page(
+    ctx: ModuleContext, setting: Setting, kind: PicksKind, value: Any, page: int
+) -> tuple[str, list[Button]]:
+    """The marked names as the card's value, and one button per option that adds or removes it."""
+    options = list(await kind.options(ctx.conn))
+    marked = set(await kind.defaults(ctx.conn) if value is None else value)
+    if page * PICKS_PAGE_ROWS >= len(options):
+        page = 0
+    start = page * PICKS_PAGE_ROWS
+    buttons = [
+        Button(
+            id=f"{PREFIX}{'pout' if found in marked else 'pin'}{found}_{setting.key}",
+            title=f"✓ {name}" if found in marked else name,
+        )
+        for found, name in options[start : start + PICKS_PAGE_ROWS]
+    ]
+    if len(options) > PICKS_PAGE_ROWS:
+        buttons.append(Button(id=f"{_PAGE}{page + 1}_{setting.key}", title=ctx.texts[texts.MORE]))
+    names = [name for found, name in options if found in marked]
+    return "\n".join(names) or ctx.texts["AD-509"], buttons
+
+
 def _account(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
     state = ctx.texts["AD-510" if value["active"] else "AD-511"]
     full = ctx.texts["AD-605"].format(name=value["name"], sheet_code=value["sheet_code"], state=state)
@@ -150,6 +181,7 @@ _SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any, Any], tuple[str, s
     TimeKind: _time,
     ChoiceKind: _choice,
     PairsKind: _count,
+    PicksKind: _picks,
     AccountKind: _account,
     AnexoKind: _anexos,
 }
@@ -236,20 +268,34 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
     await ctx.reply("AD-065", buttons=(*rows, back(ctx)), group=ctx.texts[_GROUP_LABELS[group]])
 
 
-async def card(ctx: ModuleContext, key: str, page: int = 0) -> None:
-    """Show one setting: its value and whether it is the original (AD-066)."""
+async def owner_only_refused(ctx: ModuleContext, setting: Setting) -> bool:
+    """Say AD-156 and return True when only the owner may change ``setting`` (R-W5)."""
+    if not setting.owner_only or ctx.role == "owner":
+        return False
+    await ctx.reply("AD-156", buttons=(back(ctx),), setting=ctx.texts[setting.label])
+    return True
+
+
+async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting | None = None) -> None:
+    """Show one setting: its value and whether it is the original (AD-066).
+
+    ``saved`` is a change stored by this message, which is in use only once it commits.
+    """
     if (pair := found(ctx, key)) is None:
         await home(ctx)
         return
     section, setting = pair
     await ctx.set_focus(VIEW_STEP, {})
-    change = section.change(key)
+    change = saved or section.change(key)
     state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
     if isinstance(setting.kind, ImageKind):
         value, state = await _picture(ctx, setting.kind)
         buttons = _change_buttons(ctx, setting, None)
     elif isinstance(setting.kind, PairsKind):
         value, buttons = await _pairs_page(ctx, setting, setting.kind, section.value(key), page)
+    elif isinstance(setting.kind, PicksKind):
+        picked = section.value(key) if saved is None else saved.value
+        value, buttons = await _picks_page(ctx, setting, setting.kind, picked, page)
     else:
         value = shown(ctx, setting, section.value(key))
         buttons = _change_buttons(ctx, setting, section.value(key))

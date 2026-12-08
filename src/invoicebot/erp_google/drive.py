@@ -5,6 +5,7 @@ Nothing here deletes or moves; the one rename is for a folder the bot created (R
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +18,8 @@ from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, e
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
+#: The whole of one download; the client's own timeout only bounds the gap between two chunks.
+_DOWNLOAD_DEADLINE_S = 120.0
 _SPREADSHEET_MIME = "application/vnd.google-apps.spreadsheet"
 _FACT_FIELDS = (
     "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
@@ -91,6 +94,30 @@ class GoogleFolders:
         """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""
         async with storage_errors():
             return (await self._drive.put_file(folder_id, name, data, mime)).id
+
+    async def read_file(self, file_id: str, max_bytes: int) -> bytes:
+        """Return the file's bytes, at most one past ``max_bytes`` (R-W19)."""
+        body = bytearray()
+        async with (
+            storage_errors(),
+            asyncio.timeout(_DOWNLOAD_DEADLINE_S),
+            self._http.stream(
+                "GET",
+                f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+                params={"alt": "media", "supportsAllDrives": "true"},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            ) as response,
+        ):
+            if not response.is_success:
+                await response.aread()
+                raise_google_error(response, self._account)
+                raise GoogleError(response.status_code)
+            async for chunk in response.aiter_bytes():
+                body += chunk
+                if len(body) > max_bytes:
+                    break
+        return bytes(body[: max_bytes + 1])
 
     async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
         """Copy the file into ``folder_id`` as ``name``; one already there is kept (R-Q13)."""

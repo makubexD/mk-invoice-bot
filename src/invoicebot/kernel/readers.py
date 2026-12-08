@@ -26,6 +26,7 @@ _AREAS_BY_PREFIX: Final = {
     "CP-": "compras",
     "EM-": "embarques",
     "GA-": "gastos",
+    "RS-": "admin",
     "VE-": "ventas",
 }
 #: What a module's buttons need, for the pending list (K-015), whose rows are records of several areas.
@@ -35,6 +36,7 @@ _AREAS_BY_BUTTON: Final = {
     "com_": "compras",
     "emb_": "embarques",
     "gas_": "gastos",
+    "res_": "admin",
     "ven_": "ventas",
 }
 #: Cover and address notices go to people without ``admin``; AD-006 answers taking away one's own.

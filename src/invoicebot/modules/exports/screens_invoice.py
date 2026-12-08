@@ -9,6 +9,7 @@ from dataclasses import dataclass
 from decimal import Decimal
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import export_amounts
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
@@ -203,26 +204,10 @@ async def _unaccept(ctx: ModuleContext, operation: records.Operation) -> None:
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
 
 
-def _counted(filed: list[records.File]) -> list[records.File]:
-    """The files that are documents: those with a number, and a note or a correction still to number.
-
-    An invoice that was never numbered, and was followed by another file, was a try.
-    """
-    first_note = next((f.id for f in filed if f.kind == _NOTE), None)
-    newest = filed[-1].id if filed else None
-    return [
-        f
-        for f in filed
-        if f.doc is not None
-        or f.kind == _NOTE
-        or (f.id == newest and first_note is not None and f.id > first_note)
-    ]
-
-
 async def _settle(ctx: ModuleContext, operation: records.Operation, *, answered: bool = False) -> None:
     """Ask what is still unread, then "¿Hay factura nueva?" after a note, else say the sum (R-E25)."""
     filed = await _issued(ctx, operation)
-    counted = _counted(filed)
+    counted = export_amounts.counted(filed)
     for file in counted:
         if file.doc is None or file.total is None:
             field = "doc" if file.doc is None else "total"
@@ -247,10 +232,10 @@ async def recheck_invoice(ctx: ModuleContext, operation: records.Operation) -> N
 
     shortcut: only the totals are compared; the filed document is not read again for its lines.
     """
-    counted = _counted(await _issued(ctx, operation))
+    counted = export_amounts.counted(await _issued(ctx, operation))
     if not counted or any(f.total is None for f in counted):
         return
-    net = invoice.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
+    net = export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
     if net != (await agreed_proforma(ctx, operation)).total:
         await _sum(ctx, operation, counted)
 
@@ -258,7 +243,7 @@ async def recheck_invoice(ctx: ModuleContext, operation: records.Operation) -> N
 async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[records.File]) -> None:
     """EM-052; the invoice step is done exactly while the sum is the proforma's."""
     proforma = await agreed_proforma(ctx, operation)
-    net = invoice.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
+    net = export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
     right = net == proforma.total
     if right:
         changes = {"invoice_ok_at": ctx.now, "invoice_ok_by": ctx.person}

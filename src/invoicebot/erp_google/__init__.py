@@ -25,7 +25,7 @@ async def storage_errors() -> AsyncIterator[None]:
     """
     try:
         yield
-    except (GoogleTransient, httpx.TransportError) as err:
+    except (GoogleTransient, httpx.TransportError, TimeoutError) as err:
         raise StorageUnavailable(type(err).__name__) from err
     except (GoogleError, AuthRequired) as err:
         raise StorageRefused(type(err).__name__) from err

@@ -195,6 +195,7 @@ Texts of A4, the value kinds (R-A19, R-A21):
 | AD-152 | No pagar                                                                                                     |
 | AD-153 | Pagar plantillas                                                                                             |
 | AD-154 | Solo el dueño puede activar «{setting}».                                                                     |
+| AD-156 | Solo el dueño puede cambiar «{setting}».                                                                     |
 | AD-155 | Embarques                                                                                                    |
 | AD-509 | ninguno                                                                                                      |
 
@@ -225,6 +226,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-167 | Desactivar                                                                                                              |
 | AD-510 | activa                                                                                                                  |
 | AD-511 | inactiva                                                                                                                |
+| AD-512 | las de inicio                                                                                                           |
 | AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                            |
 | AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                |
 | AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                                           |

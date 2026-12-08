@@ -122,6 +122,18 @@ class PairsKind:
 
 
 @dataclass(frozen=True)
+class PicksKind:
+    """A set of ids, each added or removed with one press (R-W5, E-D461).
+
+    Stored as a list; None means ``defaults``. ``options`` returns the ``(id, name)`` to pick from.
+    Both only read through the caller's connection.
+    """
+
+    options: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]]
+    defaults: Callable[[AsyncConnection[Any]], Awaitable[Sequence[int]]]
+
+
+@dataclass(frozen=True)
 class AccountKind:
     """One bank account's :data:`ACCOUNT_FIELDS`; its other keys are the host's (R-A27, E-D252)."""
 
@@ -162,6 +174,7 @@ type SettingKind = (
     | TimeKind
     | ChoiceKind
     | PairsKind
+    | PicksKind
     | AccountKind
     | AnexoKind
     | ImageKind
@@ -175,7 +188,7 @@ class Setting:
     ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
     that says what the module's model expects (R-A17). ``code`` fills ``{code}`` of the label when
     a module declares one setting per item. ``owner_value`` is the value only the owner may switch
-    to (E-D226).
+    to (E-D226). Only the owner changes an ``owner_only`` setting at all.
     """
 
     key: str
@@ -185,6 +198,7 @@ class Setting:
     refusal: str | None = None
     code: str = ""
     owner_value: str | None = None
+    owner_only: bool = False
 
 
 def _at(data: Any, part: str) -> Any:  # JSON

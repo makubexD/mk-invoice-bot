@@ -11,7 +11,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.sales import ids, mail_records, payments, records, rights
+from invoicebot.modules.sales import figures, ids, mail_records, payments, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
@@ -40,7 +40,9 @@ __all__ = [
     "adopt",
     "card_button",
     "close_versions",
+    "containers",
     "discard",
+    "figures",
     "hold",
     "is_cancelled",
     "line_amount",
@@ -69,6 +71,11 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     quote = await records.get_quote(conn, quote_id)
     if quote is not None and quote.state == "sent":
         await payments.apply_favor(conn, by, quote_id)
+
+
+async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
+    """The accepted quotations as (id, number), newest first: what a gasto may belong to (R-W6)."""
+    return [(found.id, found.number) for found in reversed(await records.accepted_sales(conn))]
 
 
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:

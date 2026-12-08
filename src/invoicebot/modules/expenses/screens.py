@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import screens as kernel_screens
@@ -13,6 +17,7 @@ from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.kernel.wiring import InvoiceRegistrar
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.sunat.port import SunatPort
@@ -35,6 +40,10 @@ class Seams:
     lock: asyncio.Lock
     search_lock: asyncio.Lock
     mail: MailSearch | None = None
+    #: The containers a gasto may belong to, as (id, number), newest first (R-W6).
+    containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None
+    #: Capture's door for an invoice found in the mail (R-W19).
+    registrar: InvoiceRegistrar | None = None
 
     @property
     def settings(self) -> ExpenseSettings:

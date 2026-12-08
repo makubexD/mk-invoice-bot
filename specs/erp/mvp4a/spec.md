@@ -227,6 +227,17 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-548 | Escribe los días, de 0 a 90.                                                                                                                                                       |
 | GA-549 | coinciden en todos los bancos y monedas                                                                                                                                            |
 | GA-550 | difieren en {pairs}                                                                                                                                                                |
+| GA-551 | Categorías embarque                                                                                                                                                                |
+| GA-041 | ¿De qué embarque es?                                                                                                                                                               |
+| GA-042 | Listo: es del embarque {number}.                                                                                                                                                   |
+| GA-043 | Listo: queda sin embarque.                                                                                                                                                         |
+| GA-044 | ¿Registro también la factura {doc} en Mi empresa?                                                                                                                                  |
+| GA-045 | Listo: no la registro.                                                                                                                                                             |
+| GA-046 | No pude leer el PDF en Drive. Toca "Registrar" de nuevo en un momento.                                                                                                             |
+| GA-047 | No puedo registrarla con este archivo. Envíame tú el PDF o una foto.                                                                                                               |
+| GA-123 | De ninguno                                                                                                                                                                         |
+| GA-124 | Registrar                                                                                                                                                                          |
+| GA-125 | No                                                                                                                                                                                 |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |

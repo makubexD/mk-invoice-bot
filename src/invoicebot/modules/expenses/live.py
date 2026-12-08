@@ -13,6 +13,7 @@ from invoicebot.kernel.live_settings import (
     FolderKind,
     LiveSection,
     NumberKind,
+    PicksKind,
     Setting,
     SheetKind,
     TextKind,
@@ -20,7 +21,7 @@ from invoicebot.kernel.live_settings import (
 )
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import copy
+from invoicebot.modules.expenses import containers, copy
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
 
@@ -47,6 +48,10 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
         ValueError: the section is missing or bad.
     """
     items = _items(folders, sheets)
+    if "results" in erp.enabled:
+        picks = PicksKind(containers.category_options, containers.default_categories)
+        key = "expenses.container_categories"
+        items += (Setting(key, live_settings.EXPENSES, "GA-551", picks, owner_only=True),)
     return LiveSection(
         ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
     )

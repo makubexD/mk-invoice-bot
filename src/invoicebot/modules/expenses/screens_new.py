@@ -11,7 +11,7 @@ from typing import Final
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
 from invoicebot.modules.catalog import api as catalog
-from invoicebot.modules.expenses import after, api, drive, names, queries, reading, rights
+from invoicebot.modules.expenses import after, api, drive, names, queries, reading, rights, screens_container
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import Seams, button, choice, screen, step
@@ -275,6 +275,7 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
         await drive.stage(env.data_dir, staged)
     ctx.after_commit(after.after_message(env, expense.id, person=ctx.person, rewrite=False))
     await _confirm(ctx, expense, paid=payment is not None)
+    await screens_container.ask(ctx, seams, expense)
     await ctx.close_focus()
 
 

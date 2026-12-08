@@ -19,6 +19,7 @@ from invoicebot.modules.expenses import (
     screens_attach,  # noqa: F401  importing it registers its screens
     screens_card,  # noqa: F401  importing it registers its screens
     screens_new,  # noqa: F401  importing it registers its screens
+    screens_register,
 )
 from invoicebot.modules.expenses.records import Expense
 from invoicebot.modules.expenses.screens import TABLE, Seams, button, screen, step
@@ -110,7 +111,8 @@ async def _picked(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
     found = _DOC_ARG.fullmatch(arg)
     expense = await _waiting_expense(ctx, found)
     if expense is not None and found is not None:
-        ctx.after_commit(invoices.pick(seams.env(ctx.timezone), expense.id, found[2], person=ctx.person))
+        env, offer = seams.env(ctx.timezone), screens_register.offer_for(ctx, seams)
+        ctx.after_commit(invoices.pick(env, expense.id, found[2], person=ctx.person, offer=offer))
 
 
 @screen("invt")
@@ -134,8 +136,9 @@ async def _picked_total(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
         return
     typed = (money[0], money[1] or await typed_currency(ctx, expense.id))
     await ctx.set_focus(HOME, {})
-    env = seams.env(ctx.timezone)
-    ctx.after_commit(invoices.pick(env, expense.id, state["doc"], person=ctx.person, typed=typed))
+    env, offer = seams.env(ctx.timezone), screens_register.offer_for(ctx, seams)
+    job = invoices.pick(env, expense.id, state["doc"], person=ctx.person, typed=typed, offer=offer)
+    ctx.after_commit(job)
 
 
 @screen("invmore")

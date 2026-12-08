@@ -1,0 +1,208 @@
+"""R-W1, R-W6: Gastos asks which container a gasto belongs to, on both channels."""
+
+from collections.abc import AsyncIterator, Sequence
+from functools import partial
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    OWNER,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import add_party, category_id, clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
+from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import FileText
+from invoicebot.kernel.registry import Module
+from invoicebot.kernel.texts import Catalog
+from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.expenses import expenses, module
+from invoicebot.modules.expenses.records import NewExpense
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+Pool = AsyncConnectionPool[AsyncConnection[Any]]
+PROOF = b"proof"
+PROOF_TEXT = "Monto: S/ 1,200.00\nFecha: 14/11/2026\nPara: TRANSPORTES EJEMPLO"
+BOXES = [(14, "COT-2026-014"), (13, "COT-2026-013")]
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+def _stub(name: str, prefix: str) -> ModuleFactory:
+    """A module that is only switched on, standing in for ``sales`` or ``results``."""
+
+    async def ignore(*_args: object) -> None:
+        return None
+
+    def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+        return Module(
+            name=name,
+            area="admin",
+            title=name,
+            commands=(),
+            button_prefix=prefix,
+            handle=ignore,
+            catalog=Catalog(f"{prefix.upper()[:2]}-", {}),
+        )
+
+    return build
+
+
+def _chat(
+    pool: Pool,
+    tmp_path: Path,
+    channel: Channel,
+    *,
+    boxes: Sequence[tuple[int, str]] = BOXES,
+    results_on: bool = True,
+) -> CatalogChat:
+    async def listed(conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
+        return boxes
+
+    factories: dict[str, ModuleFactory] = {
+        "admin": AVAILABLE["admin"],
+        "catalog": AVAILABLE["catalog"],
+        "expenses": partial(module.build, containers=listed),
+        "sales": _stub("sales", "vx_"),
+    }
+    if results_on:
+        factories["results"] = _stub("results", "rx_")
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=FakeFolders("root"),
+        sheets=FakeSheet(),
+        reader=FakeReader({PROOF: FileText(PROOF_TEXT)}),
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    chat = CatalogChat(pool, tmp_path, channel, factories=factories, deps=deps, sender=OWNER)
+    account = {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "BA S/"}
+    chat.erp_modules = {"expenses": SETTINGS, "bank": {"accounts": [account]}, "sales": {}}
+    return chat
+
+
+async def _register(pool: Pool, chat: CatalogChat, category: str) -> Replies:
+    """Register one gasto of a payee whose last category was ``category``."""
+    async with pool.connection() as conn:
+        party = await add_party(conn, "Transportes Ejemplo")
+        found = await category_id(conn, category)
+        new = NewExpense(2026, 1, frozenset(), party, "Transportes Ejemplo", found, True, None)
+        await expenses.open_expense(conn, new, actor="yo", now=await store.db_now(conn))
+    await chat.send("/gastos")
+    await chat.press("gas_new")
+    asked = await chat.send_file("proof.jpg", "image/jpeg", PROOF)
+    return await chat.press(next(b.id for b in asked[-1].buttons if b.title == category))
+
+
+async def _linked(pool: Pool) -> list[str]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT container_number FROM expenses_containers")
+        return [row[0] for row in await cur.fetchall()]
+
+
+def _press_of(replies: Replies, title: str) -> str:
+    question = next(r for r in replies if r.rule_id == "GA-041")
+    return next(b.id for b in question.buttons if b.title == title)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_container_category_asks_and_the_pick_links(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-W6: numbers and "De ninguno", no amount; one press links."""
+    chat = _chat(db_pool, tmp_path, channel)
+    done = await _register(db_pool, chat, "Transporte")
+
+    [question] = [r for r in done if r.rule_id == "GA-041"]
+    assert [b.title for b in question.buttons] == ["COT-2026-014", "COT-2026-013", "De ninguno"]
+    assert "1,200" not in question.text
+
+    pick = _press_of(done, "COT-2026-013")
+    answered = await chat.press(pick)
+    assert "COT-2026-013" in answered.texts_with("GA-042")[0]
+    assert await _linked(db_pool) == ["COT-2026-013"]
+
+    again = await chat.press(_press_of(done, "COT-2026-014"))
+    assert not again.texts_with("GA-042")
+    assert await _linked(db_pool) == ["COT-2026-013"]
+
+
+async def test_de_ninguno_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W4: a gasto may belong to no container."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+
+    answered = await chat.press(_press_of(done, "De ninguno"))
+
+    assert answered.texts_with("GA-043")
+    assert await _linked(db_pool) == []
+
+    late = await chat.press(_press_of(done, "COT-2026-013"))
+    assert not late.texts_with("GA-042")
+    assert await _linked(db_pool) == []
+
+
+async def test_de_ninguno_after_a_pick_does_not_say_there_is_none(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W6: a gasto already in a container is never confirmed as being in none."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+    await chat.press(_press_of(done, "COT-2026-013"))
+
+    answered = await chat.press(_press_of(done, "De ninguno"))
+
+    assert not answered.texts_with("GA-043")
+    assert await _linked(db_pool) == ["COT-2026-013"]
+
+
+@pytest.mark.parametrize(
+    ("category", "boxes", "results_on"),
+    [("Combustible", BOXES, True), ("Transporte", [], True), ("Transporte", BOXES, False)],
+    ids=["unmarked category", "no container", "results off"],
+)
+async def test_nothing_is_asked(
+    db_pool: Pool,
+    tmp_path: Path,
+    category: str,
+    boxes: list[tuple[int, str]],
+    results_on: bool,
+) -> None:
+    """R-W1, R-W6: no question outside those three conditions."""
+    chat = _chat(db_pool, tmp_path, "telegram", boxes=boxes, results_on=results_on)
+
+    done = await _register(db_pool, chat, category)
+
+    assert done.texts_with("GA-008")
+    assert not done.texts_with("GA-041")
+
+
+async def test_a_press_for_a_gasto_that_is_not_there_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W6: a forged or old button changes nothing."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    await chat.send("/gastos")
+
+    for button_id in ("gas_box_999999-14", "gas_box_x-14", "gas_box_1"):
+        await chat.press(button_id)
+
+    assert await _linked(db_pool) == []
