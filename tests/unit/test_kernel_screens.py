@@ -47,7 +47,7 @@ async def test_dispatch(
     files_are_answers: bool,
     expected: tuple[str, str],
 ) -> None:
-    """R-K10: a button opens its screen, an answer goes to the asking step, else the home."""
+    """R-K8: a button opens its screen, an answer goes to the asking step, else the home."""
     opened: list[tuple[str, str]] = []
     ctx = cast(ModuleContext, SimpleNamespace(focus=SimpleNamespace(step="name")))
     msg = InboundMessage.model_construct(button_id=button_id, text=text, attachments=attachments)
@@ -57,8 +57,20 @@ async def test_dispatch(
     assert opened == [expected]
 
 
+@pytest.mark.parametrize("focus", [None, SimpleNamespace(step="gone")])
+async def test_an_answer_nothing_asks_for_opens_the_home(focus: SimpleNamespace | None) -> None:
+    """R-K8: with no focus, or a step no screen takes, the home opens."""
+    opened: list[tuple[str, str]] = []
+    ctx = cast(ModuleContext, SimpleNamespace(focus=focus))
+    msg = InboundMessage.model_construct(button_id=None, text="Ana", attachments=[])
+
+    await _table(opened).dispatch(ctx, None, msg, "cosas")
+
+    assert opened == [(HOME, "")]
+
+
 async def test_a_second_screen_of_one_name_is_refused() -> None:
-    """R-K10: a duplicate would silently take the first screen's buttons."""
+    """R-K2: a duplicate would silently take the first screen's buttons."""
     table = _table([])
 
     with pytest.raises(ValueError, match="card"):
@@ -66,7 +78,7 @@ async def test_a_second_screen_of_one_name_is_refused() -> None:
 
 
 def test_button_carries_the_prefix_and_cuts_the_description() -> None:
-    """R-K10: the id routes back to the screen and a long description is cut."""
+    """R-K2: the id routes back to the screen and a long description is cut."""
     table: ScreenTable[None] = ScreenTable("x_")
 
     plain = table.button("card", "Ver")
