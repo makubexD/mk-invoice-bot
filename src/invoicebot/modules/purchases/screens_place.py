@@ -151,7 +151,12 @@ async def _save(
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         by = By(ctx.person, ctx.now)
-        made = await _create(ctx, by, state, day, series)
+        # Asked in the transaction that creates, so a cancellation cannot slip in between (E-D354).
+        if state["number"] and await seams.sale_cancelled(conn, state["number"]):
+            await ctx.reply("CP-187", record=state["number"], number=state["number"])
+            made = []
+        else:
+            made = await _create(ctx, by, state, day, series)
         if state_at(ctx, SAVING) is not None:
             await ctx.close_focus()
     await drive.make_folders(task.transaction, seams, by, made)

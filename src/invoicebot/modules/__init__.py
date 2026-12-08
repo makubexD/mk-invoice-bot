@@ -1,6 +1,7 @@
 """ERP areas; each is a package with one public `api.py` (R-K2)."""
 
 from collections.abc import Mapping
+from functools import partial
 
 from invoicebot.kernel.wiring import ModuleFactory
 from invoicebot.modules.admin import api as admin
@@ -9,6 +10,7 @@ from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import module as expenses
 from invoicebot.modules.purchases import module as purchases
 from invoicebot.modules.receipts import api as receipts
+from invoicebot.modules.sales import api as sales_api
 from invoicebot.modules.sales import module as sales
 
 #: Every module the bot can enable, by name; ``erp.yaml`` picks from these (R-K17).
@@ -17,7 +19,7 @@ AVAILABLE: Mapping[str, ModuleFactory] = {
     bank.NAME: bank.build,
     catalog.NAME: catalog.build,
     expenses.NAME: expenses.build,
-    purchases.NAME: purchases.build,
+    purchases.NAME: partial(purchases.build, sale_cancelled=sales_api.is_cancelled),
     receipts.NAME: receipts.build,
     sales.NAME: sales.build,
 }

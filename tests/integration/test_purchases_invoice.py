@@ -288,7 +288,7 @@ class _SlowSunat(FakeSunat):
 async def test_a_search_files_only_if_the_rights_still_hold_when_sunat_answers(
     db_pool: Pool, tmp_path: Path, change: str
 ) -> None:
-    """R-Q77: rights and state are checked again when SUNAT has answered."""
+    """R-Q77: rights and state are checked again when SUNAT has answered; a cancelled one says so."""
     key = f"{_ruc(1)}-01-F001-123"
     sunat = _SlowSunat(db_pool, {key: {"pdf": b"%PDF", "xml": _XML}})
     world = _world(db_pool, tmp_path, sunat=sunat)
@@ -307,7 +307,8 @@ async def test_a_search_files_only_if_the_rights_still_hold_when_sunat_answers(
     replies = await chat.send("F001-123")
 
     kept = change == "SELECT 1"
-    assert [sent.rule_id for sent in replies] == (["CP-060"] if kept else [])
+    said = {"SELECT 1": ["CP-060"], "UPDATE purchases_requests SET state = 'cancelled'": ["CP-188"]}
+    assert [sent.rule_id for sent in replies] == said.get(change, [])
     assert len(await _rows(db_pool, "SELECT 1 FROM expenses_documents")) == (1 if kept else 0)
 
 

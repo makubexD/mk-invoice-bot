@@ -48,8 +48,10 @@ def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
     return live
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
-    """Return the purchases module.
+def build(
+    erp: ErpConfig, roles: Roles, deps: ModuleDeps | None, *, sale_cancelled: screens.SaleCancelled
+) -> Module:
+    """Return the purchases module; ``sale_cancelled`` is sales' answer (E-D354).
 
     Raises:
         ModuleOff: a key of ``erp.yaml`` or a seam it needs is missing; the others still start.
@@ -73,6 +75,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.expenses_seams,
         deps.sunat,
         deps.reader,
+        sale_cancelled=sale_cancelled,
     )
     return Module(
         name=NAME,

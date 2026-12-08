@@ -2,12 +2,15 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from decimal import Decimal
+from functools import partial
 from pathlib import Path
 from typing import Any
 
 import pytest
+from psycopg import AsyncConnection
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
@@ -18,15 +21,18 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.expenses_fakes import FakeFolders
 from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    FACTORIES,
     clean_purchases,
     purchases_chat,
 )
 from integration.sales_chat import OPERATIONS, sales_deps
+from integration.sales_pay_chat import add_quote
 from integration.test_catalog_api import NOW
 from integration.test_purchases_supplier import SALE, _ask, _press, _price, _seed, _titles
 from invoicebot.modules.catalog import parties
-from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases import module, records
 from invoicebot.modules.purchases.audit import By
+from invoicebot.modules.sales import api as sales_api
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -267,6 +273,85 @@ async def test_a_supplier_that_can_no_longer_be_read_is_still_said(db_pool: Pool
 
     assert "Un proveedor ya no está disponible" in answered[-1].text
     assert await _requests(db_pool) == []
+
+
+async def _waits_on_a_lock(pool: Pool, statement: str) -> None:
+    """Return once a statement like ``statement`` is blocked on a row of this database."""
+    query = (
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+        "AND datname = current_database() AND query LIKE %s"
+    )
+    async with asyncio.timeout(10):
+        while True:
+            async with pool.connection() as conn:
+                if await (await conn.execute(query, (statement,))).fetchone():
+                    return
+            await asyncio.sleep(0.02)
+
+
+@pytest.mark.parametrize("meanwhile", [False, True], ids=["before the date", "while saving"])
+async def test_a_sale_cancelled_meanwhile_gets_no_request(
+    db_pool: Pool, tmp_path: Path, meanwhile: bool
+) -> None:
+    """R-Q52, E-D354: nothing is created and the person is told, also while the cancel commits."""
+    _, soda = await _one_supplier(db_pool)
+    await add_quote(db_pool, SALE)
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, offered = await _ask(db_pool, chat, [(soda, Decimal(10))])
+    await chat.press(offered[-1].buttons[0].id)
+
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE number = %s", (SALE,))
+        if not meanwhile:
+            await conn.commit()
+        saving = asyncio.create_task(chat.send("14/01"))
+        if meanwhile:
+            await _waits_on_a_lock(db_pool, "SELECT state FROM sales_quotes%")
+            await conn.commit()
+    answered = await saving
+
+    assert answered[-1].rule_id == "CP-187"
+    assert SALE in answered[-1].text
+    assert await _requests(db_pool) == []
+
+
+async def test_a_cancel_begun_while_saving_waits_and_offers_the_new_request(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q47, E-D354: the sale is held until the requests exist, so VE-085 lists them."""
+    asked, go_on = asyncio.Event(), asyncio.Event()
+
+    async def held(conn: AsyncConnection[Any], number: str) -> bool:
+        cancelled = await sales_api.is_cancelled(conn, number)
+        asked.set()
+        await go_on.wait()
+        return cancelled
+
+    monkeypatch.setitem(FACTORIES, "purchases", partial(module.build, sale_cancelled=held))
+    _, soda = await _one_supplier(db_pool)
+    quote = await add_quote(db_pool, SALE)
+    buyer = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    seller = purchases_chat(db_pool, tmp_path, "telegram")
+    await seller.ready()
+    _, offered = await _ask(db_pool, buyer, [(soda, Decimal(10))])
+    await buyer.press(offered[-1].buttons[0].id)
+    question = await seller.press(f"ven_cancel_{quote}")
+
+    saving = asyncio.create_task(buyer.send("14/01"))
+    try:
+        async with asyncio.timeout(10):
+            await asked.wait()
+        cancelling = asyncio.create_task(seller.press(_press(question, "Solo anular")))
+        await _waits_on_a_lock(db_pool, "%FROM sales_quotes WHERE id%FOR UPDATE%")
+    finally:
+        go_on.set()  # a failure above must not leave the save holding the sale
+    await saving
+    done = await cancelling
+
+    async with db_pool.connection() as conn:
+        [(request,)] = await (await conn.execute("SELECT id FROM purchases_requests")).fetchall()
+    [offer] = [sent for sent in done if sent.rule_id == "VE-085"]
+    assert f"com_cancel_{request}" in [row.id for row in offer.buttons]
 
 
 async def test_goods_asked_meanwhile_are_not_asked_twice(db_pool: Pool, tmp_path: Path) -> None:
