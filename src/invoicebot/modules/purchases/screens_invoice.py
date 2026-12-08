@@ -18,7 +18,16 @@ from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.purchases import assembly, check, invoice, mail_records, payments, records
+from invoicebot.modules.purchases import (
+    assembly,
+    check,
+    confirm_send,
+    invoice,
+    mail_records,
+    payments,
+    records,
+    thread_mail,
+)
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
@@ -326,8 +335,13 @@ async def _difference(ctx: ModuleContext, request: records.Request, gaps: tuple[
     return f"{amount} · {of}" + (f" y {rest} más" if rest else "")
 
 
-def _buttons(ctx: ModuleContext, request: records.Request) -> tuple[Button, ...]:
+async def _buttons(ctx: ModuleContext, request: records.Request, product_id: int = 0) -> tuple[Button, ...]:
+    """ "Avisar en su hilo" when there is one, about ``product_id`` or, for 0, the invoice itself."""
+    tell: tuple[Button, ...] = ()
+    if await thread_mail.of(ctx, request) is not None:
+        tell = (button("tellgap", ctx.texts["CP-143"], f"{request.id}_{product_id}"),)
     return (
+        *tell,
         button("merma", ctx.texts["CP-144"], request.id),
         button("docs", ctx.texts["CP-145"], request.id),
     )
@@ -366,7 +380,7 @@ async def _compare(
     await ctx.reply(
         "CP-061",
         record=record,
-        buttons=_buttons(ctx, request),
+        buttons=await _buttons(ctx, request),
         supplier=supplier,
         doc=found.doc,
         gross=gross,
@@ -404,7 +418,7 @@ async def _tell_assembly(
         await ctx.reply(
             "CP-062",
             record=await _record(ctx, request),
-            buttons=_buttons(ctx, request),
+            buttons=await _buttons(ctx, request, gap.product_id),
             warehouse=warehouse,
             doc=doc,
             bought=plain(gap.bought),
@@ -427,6 +441,57 @@ async def _notice(ctx: ModuleContext, seams: Seams, request: records.Request, di
 
     admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
     await notices.send_notice(ctx.settings, "merma", admins, tell, actor=ctx.person)
+
+
+@screen("tellgap")
+async def _tell_gap(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Avisar en su hilo": CP-063, then CP-212 or CP-211 on "Enviar" (R-Q68, R-Q69)."""
+    request_arg, _, product = arg.partition("_")
+    request = await visible_request(ctx, request_arg)
+    thread = None if request is None else await thread_mail.of(ctx, request)
+    mail = None if request is None else await _gap_mail(ctx, seams, request, number_in(product))
+    if thread is None or mail is None:
+        await SCREENS["card"](ctx, seams, msg, request_arg)
+        return
+    held = await confirm_send.hold(ctx, thread, mail)
+    buttons = (
+        button("postmail", ctx.texts["CP-115"], held),
+        button("seemail", ctx.texts["CP-114"], held),
+    )
+    await ctx.reply("CP-063", record=thread.heading, supplier=thread.supplier.short_name, buttons=buttons)
+
+
+async def _gap_mail(
+    ctx: ModuleContext, seams: Seams, request: records.Request, product_id: int
+) -> confirm_send.Proposed | None:
+    """The mail about a difference that still holds; None when there is none to tell."""
+    if (recorded := await records.invoice_of(ctx.conn, request.id)) is None:
+        return None
+    gaps, short = await _differences(ctx, seams, request)
+    if product_id:
+        found = next((gap for gap in short if gap.product_id == product_id), None)
+        if found is None:
+            return None
+        values = {
+            "doc": recorded.doc,
+            "bought": plain(found.bought),
+            "product": await product_name(ctx, product_id),
+            # The warehouse is not told whom the goods were bought from.
+            "source": f"pedido {request.number}",
+            "assembled": plain(found.assembled),
+            "gap": plain(found.bought - found.assembled),
+        }
+        return confirm_send.Proposed(thread_mail.DIFFERENCE, "CP-211", values)
+    version = await records.shown_version(ctx.conn, request)
+    if not gaps or version is None or version.total_gross is None:
+        return None
+    values = {
+        "doc": recorded.doc,
+        "reference": version.reference or ctx.texts["CP-523"],
+        "quoted": money(version.total_gross, request.currency),
+        "invoiced": money(recorded.total, recorded.currency),
+    }
+    return confirm_send.Proposed(thread_mail.DIFFERENCE, "CP-212", values)
 
 
 @screen("invsunat")

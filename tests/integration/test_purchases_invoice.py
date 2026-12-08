@@ -415,3 +415,43 @@ async def test_an_xml_of_another_issuer_in_the_thread_is_refused(db_pool: Pool, 
 
     assert await _said(db_pool, "CP-178") == 1
     assert await _rows(db_pool, _STORED) == [(None, None)]
+
+
+async def _invoiced_short(world: Paying, chat: CatalogChat) -> dict[str, str]:
+    """A mailed order of ten whose XML invoice charges eight: the buttons of CP-061, by title."""
+    await chat.press(await _mailed(world, chat, "F001-123.xml", _SHORT))
+    rows = await _rows(
+        world.pool,
+        "SELECT b->>'title', b->>'id' FROM outbox, jsonb_array_elements(payload_json->'buttons') b"
+        " WHERE payload_json->>'rule_id' = 'CP-061'",
+    )
+    return {str(title): str(button) for title, button in rows}
+
+
+async def test_a_difference_is_told_in_the_thread_once(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q68: CP-063, then CP-212 on "Enviar"; a second "Enviar" sends nothing."""
+    world = _world(db_pool, tmp_path)
+    chat = world.chat()
+    buttons = await _invoiced_short(world, chat)
+    before = len(world.mail.sent)
+
+    asked = await chat.press(buttons["Avisar en su hilo"])
+    send = _press(asked, "Enviar")
+    await chat.press(send)
+    await chat.press(send)
+
+    (mail,) = world.mail.sent[before:]
+    assert "F001-123" in mail.body
+    assert "¿Nos confirman la diferencia?" in mail.body
+
+
+async def test_with_no_thread_there_is_nothing_to_tell(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q68: a request never mailed offers merma and documents only."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+
+    await chat.press(f"com_invhave_{request}")
+    replies = await chat.send_file("F001-123.xml", "application/xml", _SHORT)
+
+    assert "Avisar en su hilo" not in _titles(replies)
+    assert "Registrar merma" in _titles(replies)
