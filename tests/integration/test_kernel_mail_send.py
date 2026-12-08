@@ -14,7 +14,7 @@ from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
 from invoicebot.kernel.daily import KernelTaskContext
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import DraftGone, MailDraft
-from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender
+from invoicebot.kernel.mail_send import MAX_ATTEMPTS, MailSender, is_sending
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
@@ -164,6 +164,47 @@ async def test_the_retries_end_in_failed(rig: Rig) -> None:
 
     assert await rig.states() == ["failed"]
     assert rig.handler.calls == [("failed", "C-1", SELLER)]
+
+
+async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.LogCaptureFixture) -> None:
+    """R-Q9: an error nobody foresaw is logged with its traceback and waits like a known one."""
+    rig.mail.fail["save_draft"] = [RuntimeError("boom")]
+
+    await rig.send()
+    await rig.sweep(due=False)
+
+    assert (await rig.states(), rig.mail.sent) == (["sending"], [])
+    assert [record.exc_info is not None for record in caplog.records] == [True]
+    await rig.sweep()
+    assert (await rig.states(), len(rig.mail.sent)) == (["sent"], 1)
+
+
+@pytest.mark.parametrize("lookup_fails", [False, True])
+async def test_unexpected_errors_end_in_failed(rig: Rig, lookup_fails: bool) -> None:
+    """R-Q9: at the cap the send is given up, even when the last look-up fails too."""
+    rig.mail.fail["save_draft"] = [RuntimeError("boom")] * MAX_ATTEMPTS
+    if lookup_fails:
+        rig.mail.fail["find_sent"] = [RuntimeError("boom")]
+    await rig.send()
+
+    for _ in range(MAX_ATTEMPTS - 1):
+        await rig.sweep()
+
+    assert await rig.states() == ["failed"]
+    assert rig.handler.calls == [("failed", "C-1", SELLER)]
+    async with rig.pool.connection() as conn:
+        assert not await is_sending(conn, "sales", "C-1")
+
+
+async def test_an_unexpected_error_after_the_mail_left_does_not_send_it_again(rig: Rig) -> None:
+    """R-Q9: the retry finds it in Sent."""
+    rig.mail.lose_answer = [RuntimeError("boom")]
+    await rig.send()
+
+    await rig.sweep()
+
+    assert (await rig.states(), len(rig.mail.sent)) == (["sent"], 1)
+    assert rig.handler.calls == [("sent", "C-1", SELLER)]
 
 
 async def test_a_deleted_draft_is_never_written_again(rig: Rig) -> None:

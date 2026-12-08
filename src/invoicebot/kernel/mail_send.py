@@ -230,6 +230,10 @@ class MailSender:
         except (StorageUnavailable, DraftGone, TimeoutError) as err:
             logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
             await self._later(task, row)
+        # An error nobody foresaw counts as an attempt too, so a record is never held for good.
+        except Exception:
+            logger.exception("mail send %s did not go", row.send_id)
+            await self._later(task, row)
 
     async def _deliver(self, task: TaskContext, row: _Row) -> None:
         if await self._already_left(task, row):
@@ -284,8 +288,10 @@ class MailSender:
             return
         try:
             sent = await self._find(row)
-        except StorageUnavailable:
-            sent = None  # E-D180: the next "Enviar" looks again before it sends
+        # Any failure to look: E-D180, the next "Enviar" looks again before it sends.
+        except Exception:
+            logger.warning("mail send %s could not be looked up", row.send_id, exc_info=True)
+            sent = None
         if sent is None:
             await self._give_up(task, row)
         else:
