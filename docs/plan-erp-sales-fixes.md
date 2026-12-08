@@ -39,8 +39,8 @@ Test: `uv run pytest -q tests/integration/test_sales_correct.py tests/integratio
 Files: `modules/sales/screens_pay.py`, `texts_es.py`, `tests/integration/test_sales_payments.py`,
 `specs/erp/mvp2b/spec.md`.
 
-- New VE-096: "Pago registrado: {total} completo; quedan {extra} a favor del cliente en {number}. Aún no pude guardar
-  {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}". It replaces VE-095 when there is a favour.
+- New VE-096: "Pagado {total} completo; {extra} a favor en {number}. Aún no pude guardar {file} en Drive; lo vuelvo a
+  intentar.\nFila en Gastos › {tab}:\n{row}". It replaces VE-095 when there is a favour.
 - Spec: the copy table and E-D342.
 
 Cases: with Drive down, a payment above the total answers VE-096 naming the extra; one below keeps VE-095.

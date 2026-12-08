@@ -183,7 +183,7 @@ async def test_drive_down_with_money_in_favour_names_it(db_pool: Pool, tmp_path:
     replies = await chat.press(next(b.id for b in over[-1].buttons if b.title == "Queda a favor"))
 
     assert replies[-1].rule_id == "VE-096"
-    assert "200.00 a favor del cliente en COT-2027-007" in replies[-1].text
+    assert "200.00 a favor en COT-2027-007" in replies[-1].text
     assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
 
 
