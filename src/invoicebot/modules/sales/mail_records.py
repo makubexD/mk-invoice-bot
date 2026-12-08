@@ -67,6 +67,10 @@ _GMAIL_SENT_SQL = """
     WHERE quote_id = %s AND version = %s AND pdf_name = ANY(%s)
     RETURNING id
 """
+# A report of some addresses keeps them in ``snippet``; one that sends the version back keeps none.
+_REPORTS_SQL = """
+    SELECT snippet FROM sales_events WHERE quote_id = %s AND kind = 'bounce' AND message_id = %s
+"""
 _EVENT_SQL = "INSERT INTO sales_events (quote_id, kind, message_id, snippet) VALUES (%s, %s, %s, %s)"
 
 
@@ -110,9 +114,9 @@ async def set_ready(
     await conn.execute(_READY_SQL, (valid_until, reply_subject, quote.id, quote.current_version))
 
 
-async def release(conn: AsyncConnection[Any], quote_id: int, version: int) -> None:
-    """The mail will not leave: free the version for another try."""
-    await conn.execute(_RELEASE_SQL, (quote_id, version))
+async def release(conn: AsyncConnection[Any], quote_id: int, version: int) -> bool:
+    """The mail will not leave: free the version for another try. False when it left anyway."""
+    return (await conn.execute(_RELEASE_SQL, (quote_id, version))).rowcount > 0
 
 
 async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent_by: str) -> SentVersion:
@@ -147,6 +151,12 @@ async def set_sent_from_gmail(
         return False
     await conn.execute(_SENT_QUOTE_SQL, (quote.id, version.version))
     return True
+
+
+async def bounce_reports(conn: AsyncConnection[Any], quote_id: int, send_id: str) -> list[str | None]:
+    """What each report of one send said: its failed addresses, or None for the bounce itself."""
+    cursor = await conn.execute(_REPORTS_SQL, (quote_id, send_id))
+    return [row[0] for row in await cursor.fetchall()]
 
 
 async def add_event(

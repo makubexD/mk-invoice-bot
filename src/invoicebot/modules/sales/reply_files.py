@@ -83,6 +83,8 @@ async def _file(
     event_id, quote_id, message_id = event
     async with files.turns.of(quote_id):
         found = await mail.attachments(message_id)
+        if not found:
+            raise StorageRefused("the mail's files could not be read")
         async with files.transaction() as conn:
             quote = await records.get_quote(conn, quote_id)
             if quote is None:
@@ -100,8 +102,10 @@ async def _file(
             if file["file_id"] is None:
                 if (ext := kind_of(data)) is None:
                     continue
-                file_id, _ = await expenses_api.save_once(files.folders, inside, file["name"], data, ext)
-                file = {**file, "file_id": file_id}
+                # The saved name ends as its content says: "IMG.JPG" is a "jpg".
+                name = f"{PurePosixPath(file['name']).stem}.{ext}"
+                file_id, _ = await expenses_api.save_once(files.folders, inside, name, data, ext)
+                file = {**file, "name": name, "file_id": file_id}
             kept.append(file)
         async with files.transaction() as conn:
             await records.set_folder(conn, quote_id, folder_id)

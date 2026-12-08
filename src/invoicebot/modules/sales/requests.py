@@ -21,7 +21,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, ids, records, replies, screens_lines, screens_new
+from invoicebot.modules.sales import drafts, ids, records, replies, rights, screens_lines, screens_new
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
 
@@ -36,7 +36,7 @@ _INSERT_SQL = """
     VALUES (%s, %s, %s, %s, %s, %s)
 """
 _REQUEST_SQL = """
-    SELECT message_id, thread_id, customer_id, lines, quote_id, dismissed_by
+    SELECT message_id, thread_id, customer_id, lines, quote_id, dismissed_by, asked_to
     FROM sales_mail_requests WHERE message_id = %s FOR UPDATE
 """
 _DISMISS_SQL = "UPDATE sales_mail_requests SET dismissed_by = %s WHERE message_id = %s"
@@ -52,6 +52,7 @@ class _Request:
     lines: list[list[str]]
     quote_id: int | None
     dismissed_by: str | None
+    asked_to: str
 
 
 def read_lines(body: str) -> list[typed_lines.TypedLine]:
@@ -100,11 +101,19 @@ def _listed(lines: Sequence[typed_lines.TypedLine]) -> str:
     return "\n".join(f"{drafts.number(line.quantity)} {line.product}" for line in lines)
 
 
-async def _request(conn: AsyncConnection[Any], message_id: str) -> _Request | None:
+async def _locked(conn: AsyncConnection[Any], message_id: str) -> _Request | None:
     """The request, locked to the commit."""
     async with conn.cursor(row_factory=class_row(_Request)) as cursor:
         await cursor.execute(_REQUEST_SQL, (message_id,))
         return await cursor.fetchone()
+
+
+async def _request(ctx: ModuleContext, message_id: str) -> _Request | None:
+    """The request, when this person may answer it (R-Q49)."""
+    if (found := await _locked(ctx.conn, message_id)) is None:
+        return None
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    return found if rights.allowed(visible, found.asked_to) else None
 
 
 async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, request: _Request) -> bool:
@@ -120,7 +129,7 @@ async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, reque
 
 @screen("reqmail")
 async def _see(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    if (request := await _request(ctx.conn, arg)) is None:
+    if (request := await _request(ctx, arg)) is None:
         return
     await ctx.reply("VE-016", link=replies.thread_link(seams.account, request.thread_id))
 
@@ -128,7 +137,7 @@ async def _see(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
 @screen("reqno")
 async def _dismiss(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "No es una solicitud": nothing is created and no number is used (E-D137)."""
-    request = await _request(ctx.conn, arg)
+    request = await _request(ctx, arg)
     if request is None or (request.quote_id is not None and await _answered(ctx, seams, msg, request)):
         return
     if request.dismissed_by is None:
@@ -139,7 +148,7 @@ async def _dismiss(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
 @screen("req")
 async def _review(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """ "Revisar borrador": the draft in the customer's thread, then its lines' products."""
-    request = await _request(ctx.conn, arg)
+    request = await _request(ctx, arg)
     if request is None or await _answered(ctx, seams, msg, request):
         return
 
@@ -150,7 +159,7 @@ async def _review(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
             after = await task.message_context(conn, msg)
             if quote is None:
                 # Someone else answered meanwhile, or nothing could be made and VE-092 said so.
-                if (now := await _request(conn, request.message_id)) is not None:
+                if (now := await _locked(conn, request.message_id)) is not None:
                     await _answered(after, seams, msg, now)
                 return
             await after.set_focus(screens_new.LINES, {"quote": quote.id})
@@ -167,7 +176,7 @@ class _FromMail:
     request: _Request
 
     async def still_open(self, conn: AsyncConnection[Any]) -> bool:
-        request = await _request(conn, self.request.message_id)
+        request = await _locked(conn, self.request.message_id)
         return request is not None and request.quote_id is None and request.dismissed_by is None
 
     async def started(self, ctx: ModuleContext, quote: records.Quote) -> None:

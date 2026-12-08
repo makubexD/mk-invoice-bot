@@ -17,6 +17,7 @@ from integration.test_sales_send import Desk, clean  # noqa: F401  clean is auto
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import wiring
 from invoicebot.kernel.mail_watch import MailWatch
+from invoicebot.modules.sales import mail_records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -197,6 +198,38 @@ async def test_a_second_report_of_one_send_changes_nothing(watched: tuple[Desk, 
     await watch.tick()
 
     assert (await desk.state())[0] == "sent"
+
+
+async def test_a_report_of_one_of_two_addresses_stays_sent(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46: the other address may have it: "Enviada", VE-108; the other's report sends it back."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk, "compras@example.com")
+    await watch.tick()
+    await desk.press("readdr")
+    await desk.chat.send("nuevo@example.com")
+    await desk.press()
+    await _bounce(desk, "compras@example.com")
+
+    told = await _told(desk, watch)
+
+    assert "VE-108" in [m.rule_id for m in told]
+    assert (await desk.state())[0] == "sent"
+
+    await _bounce(desk, "nuevo@example.com")
+    await watch.tick()
+
+    assert (await desk.state())[0] == "draft"
+
+
+async def test_a_send_that_left_anyway_is_not_told_as_failed(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q33: "Sigue en Borrador" is only said of a version that did not leave."""
+    desk, _watch = watched
+    await desk.press()
+    ((quote_id,),) = await desk.sql("SELECT id FROM sales_quotes")
+
+    async with desk.pool.connection() as conn:
+        assert await mail_records.release(conn, quote_id, 1) is False
 
 
 @pytest.mark.parametrize(

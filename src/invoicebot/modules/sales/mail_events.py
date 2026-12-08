@@ -57,7 +57,9 @@ class SalesMail:
         done = await mail_records.set_sent(conn, quote_id, version, send.sent_by)
         by = By(send.sent_by, task.now())
         await audit_change(conn, by, "send", quote.number, {"version": version})
-        await payments.apply_favor(conn, by, quote_id)
+        # Not for a late "it left after all" of a version that is no longer the draft.
+        if quote.state == "draft" and quote.current_version == version:
+            await payments.apply_favor(conn, by, quote_id)
         customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
         name = "" if customer is None else customer.short_name
         names = await records.people_names(conn)
@@ -90,8 +92,8 @@ class SalesMail:
         """Nothing left: the quotation stays "Borrador" (VE-041)."""
         quote_id, version = _version_of(send.record)
         await records.get_quote(conn, quote_id, lock=True)
-        await mail_records.release(conn, quote_id, version)
-        await task.notify(conn, send.sent_by, "VE-041")
+        if await mail_records.release(conn, quote_id, version):
+            await task.notify(conn, send.sent_by, "VE-041")
 
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
@@ -106,8 +108,9 @@ class SalesMail:
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46).
 
-        A report of only our own copy is not the customer's bounce, and only the first report of a send
-        counts: a later one must not take back a version that was sent again.
+        A report of only our own copy is not the customer's bounce. While another of the customer's
+        addresses may have it, the version stays "Enviada" and the same people are told. Once a send
+        has bounced, a later report must not take back a version that was sent again.
         """
         quote_id, version = _version_of(send.record)
         quote = await records.get_quote(conn, quote_id, lock=True)
@@ -116,14 +119,22 @@ class SalesMail:
         ours = await store.people_emails(conn)
         failed = [a for a in send.failed_to if a not in ours]
         copy_only = bool(send.failed_to) and not failed
-        if copy_only or send.send_id in await records.mail_events(conn, quote_id):
+        reports = await mail_records.bounce_reports(conn, quote_id, send.send_id)
+        if copy_only or None in reports:
+            return
+        customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
+        before = {address for report in reports if report for address in report.split(",")}
+        emails = () if customer is None else customer.emails
+        if failed and any(e.lower() not in before.union(failed) for e in emails):
+            if not before.issuperset(failed):
+                await mail_records.add_event(conn, quote_id, "bounce", send.send_id, ",".join(failed))
+                await _partly(task, conn, quote, send, ", ".join(failed))
             return
         # A report has no message of ours to name: the send it is about stands for it.
         await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
         if not await mail_records.set_bounced(conn, quote_id, version):
             return
         await audit_change(conn, By(_GMAIL, task.now()), "bounce", quote.number, {"version": version})
-        customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
         buttons = (
             button("readdr", task.texts["VE-173"], quote_id),
             button("open", task.texts["VE-174"], quote_id),
@@ -141,6 +152,14 @@ class SalesMail:
                 to=to,
                 reason=task.texts["VE-513"],
             )
+
+
+async def _partly(
+    task: TaskContext, conn: AsyncConnection[Any], quote: records.Quote, send: MailSend, to: str
+) -> None:
+    """VE-108: some addresses did not get it."""
+    for person in dict.fromkeys((send.sent_by, quote.created_by)):
+        await task.notify(conn, person, "VE-108", record=quote.number, number=quote.number, to=to)
 
 
 async def sent_from_gmail(

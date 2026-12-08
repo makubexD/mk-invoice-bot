@@ -33,6 +33,7 @@ _ANSWERS: Final = {"accepted_paid": "VE-144", "accepted": "VE-145", "other": "VE
 _INSERT_SQL = """
     INSERT INTO sales_events (quote_id, kind, message_id, snippet, attachments)
     VALUES (%s, 'reply', %s, %s, %s)
+    RETURNING id
 """
 _EVENT_SQL = """
     SELECT id, quote_id, message_id, attachments, answer, answered_by, answered_at
@@ -102,8 +103,7 @@ async def arrived(
     if quote is None:
         return
     files = reply_files.listed(mail.attachment_names)
-    await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files)))
-    cursor = await conn.execute("SELECT max(id) FROM sales_events WHERE quote_id = %s", (quote_id,))
+    cursor = await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files)))
     row = await cursor.fetchone()
     event_id = 0 if row is None else row[0]
     customer = await catalog_api.get_customer(conn, frozenset({"admin"}), quote.customer_id)

@@ -441,3 +441,17 @@ async def test_a_report_names_only_the_addresses_that_failed(
 
     assert read is not None
     assert read.failed_to == ("nobody@example.invalid",)
+
+
+@pytest.mark.parametrize("charset", ["punycode", "idna", "no-such"])
+async def test_a_text_in_an_unusual_charset_is_read_as_utf8(
+    gmail: FakeGmail, mail: GmailCompanyMail, charset: str
+) -> None:
+    """R-Q24: the sender's charset never picks a slow or failing codec."""
+    text = f'From: a@example.com\nContent-Type: text/plain; charset="{charset}"\n\n-aaaa\n'
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.body == "-aaaa"

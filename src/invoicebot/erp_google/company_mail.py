@@ -6,7 +6,9 @@ recognised by :data:`SEND_HEADER` (E-D352). Everything read here is untrusted.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import codecs
 import json
 import logging
 import re
@@ -149,6 +151,18 @@ def _file(part: Message) -> MediaFile:
     return MediaFile(data, part.get_content_type(), _line(part.get_filename()))
 
 
+_CHARSETS = ("utf-8", "utf-16", "ascii", "iso8859", "cp125")
+
+
+def _codec(charset: str | None) -> str:
+    """The codec to read a text with: the sender names it, and some codecs are slow or fail."""
+    try:
+        name = codecs.lookup(charset or "utf-8").name
+    except LookupError:
+        return "utf-8"
+    return name if name.startswith(_CHARSETS) else "utf-8"
+
+
 def _body(message: Message) -> str:
     """Return the first plain-text part that is not a file, its lines cleaned as headers are.
 
@@ -160,10 +174,8 @@ def _body(message: Message) -> str:
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             continue
-        try:
-            text = payload.decode(part.get_content_charset() or "utf-8", "replace")
-        except LookupError:
-            text = payload.decode("utf-8", "replace")
+        # Only as much as can be kept is decoded.
+        text = payload[: _MAX_BODY_CHARS * 4].decode(_codec(part.get_content_charset()), "replace")
         return "\n".join(_line(line) for line in text[:_MAX_BODY_CHARS].splitlines())
     return ""
 
@@ -217,6 +229,10 @@ def _from_gmail(message: Message) -> bool:
     if authserv.strip().lower() != _AUTHSERV or len(dmarc) != 1:
         return False
     return dmarc[0][0] == "dmarc=pass" and f"header.from={_MAIL_DOMAIN}" in dmarc[0]
+
+
+def _attached(raw: bytes) -> tuple[MediaFile, ...]:
+    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
 
 
 def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
@@ -365,7 +381,8 @@ class GmailCompanyMail:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
                 snippet = _line(unescape(str(body.get("snippet", ""))))
-                return replace(_parsed(_meta(body), raw), snippet=snippet)
+                parsed = await asyncio.to_thread(_parsed, _meta(body), raw)
+                return replace(parsed, snippet=snippet)
             except _TooLarge:
                 return await self._headers_only(message_id)
             except ValueError as err:
@@ -380,8 +397,8 @@ class GmailCompanyMail:
         async with storage_errors():
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
-                message = _bounded_parse(base64.urlsafe_b64decode(_text(body.get("raw"))))
-                return tuple(_file(part) for part in _files(message))
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return await asyncio.to_thread(_attached, raw)
             except _TooLarge:
                 return ()
             except ValueError as err:

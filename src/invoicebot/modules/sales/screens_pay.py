@@ -491,7 +491,7 @@ async def register(
             return
     # The reply is locked before any quotation, as answering it does (R-Q39).
     reply = await replies.get_reply(ctx.conn, draft["event"]) if "event" in draft else None
-    if reply is not None and not await _still_to_answer(ctx, quote, reply):
+    if reply is not None and not await _still_to_answer(ctx, quote, reply, draft, old):
         return
     amount = Decimal(draft["amount"])
     shares = await _locked_shares(ctx, quote, draft, amount, old)
@@ -531,12 +531,22 @@ async def register(
     await _answer_after_commit(ctx, seams, receipt_id, new)
 
 
-async def _still_to_answer(ctx: ModuleContext, quote: records.Quote, reply: replies.Reply) -> bool:
+async def _still_to_answer(
+    ctx: ModuleContext,
+    quote: records.Quote,
+    reply: replies.Reply,
+    draft: Draft,
+    old: payments.Receipt | None,
+) -> bool:
     """Whether the reply may still be answered with this payment; else say why and drop it."""
     if reply.answered_by is not None:
         await ctx.close_focus()
         await replies.already(ctx, quote, reply)
         return False
+    # Every quotation in id order, as a split payment without a reply locks them.
+    shared = {quote.id, *map(int, draft.get("split", [])), *(() if old is None else old.shares)}
+    for quote_id in sorted(shared):
+        await records.get_quote(ctx.conn, quote_id, lock=True)
     found = await records.get_quote(ctx.conn, quote.id, lock=True)
     if found is None or not await replies.still_open(ctx, found, reply):
         await ctx.close_focus()

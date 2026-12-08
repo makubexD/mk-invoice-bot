@@ -134,6 +134,10 @@ SALES = Catalog(
         ),
         "VE-086": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.",
         "VE-087": "Escribe el correo correcto de {customer}.",
+        "VE-108": (
+            "⚠️ {number}: no se pudo entregar a {to}. Las otras direcciones del cliente no fallaron, "
+            "así que sigue Enviada. Revisa el correo en su ficha."
+        ),
         "VE-088": "{who} envió {number} a {customer}: {total}.",
         "VE-089": "{who} registró un pago de {customer}: {amount} en {account}.",
         "VE-090": (

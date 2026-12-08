@@ -296,3 +296,14 @@ async def test_remind_leaves_a_draft_and_sends_nothing(sent: Sent) -> None:
     draft = list(desk.mail.drafts.values())[-1][0]
     assert draft.to == (_BUYER,)
     assert "saldo de" in draft.body
+
+
+async def test_a_reply_file_named_in_capitals_is_filed(sent: Sent) -> None:
+    """R-Q38: "voucher.JPEG" is saved under the type its content has, and nothing waits behind it."""
+    desk, watch = sent
+    photo = MediaFile(b"\xff\xd8\xff photo", "image/jpeg", "voucher.JPEG")
+    await _replied(desk, watch, photo)
+
+    await _file_replies(desk)
+
+    assert _in_drive(desk) == ["voucher.jpg"]

@@ -3,6 +3,7 @@
 # ruff: noqa: F811  # the argument watched is the imported fixture
 from __future__ import annotations
 
+from pathlib import Path
 from typing import Any
 
 import pytest
@@ -12,11 +13,13 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     SENDER,
     clean_catalog_chat,
 )
+from integration.sales_chat import sales_chat
 from integration.test_sales_mail_events import _told, watched  # noqa: F401  watched is a fixture
 from integration.test_sales_send import Desk, clean  # noqa: F401  clean is autouse once imported
 from invoicebot.channels.base import INTERACTIVE_BODY_MAX_CHARS, OutboundMessage
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.modules.sales import requests
+from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -157,3 +160,20 @@ async def test_a_reviewed_request_is_sent_as_a_reply(watched: Watched) -> None:
 
     assert "VE-037" in [r.rule_id for r in sent]
     assert desk.mail.sent[-1].thread_id == "t-asks"
+
+
+async def test_a_request_of_another_person_is_not_answered(
+    watched: Watched, db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q49: a seller cannot dismiss or take a request asked to someone else."""
+    desk, watch = watched
+    notice = await _asked(desk, watch)
+    other = sales_chat(db_pool, tmp_path, "telegram", sender=SENDER)
+    person = await other.ready()
+    await desk.sql(
+        "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'ventas', 'example')", person
+    )
+
+    assert await other.press(_press(notice, "No es una solicitud")) == []
+
+    assert await desk.sql("SELECT dismissed_by FROM sales_mail_requests") == [(None,)]
