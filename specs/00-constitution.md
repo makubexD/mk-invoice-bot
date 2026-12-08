@@ -6,6 +6,8 @@ These principles govern every spec, design decision and pull request. A change t
 
 *Amended 2026-11-10: P1, P2 and P3 were revised (D24, D31, D40), P10 was added (D39). P6 and P9 were extended. Later the same day: P1 (D42), P3 (D43), P6 (secrets, untrusted text), P9 (D44, D46) and P10 (write confirmation).* *2026-11-12: P6 (store directory, D47) and P9 (gap PR from a template as the last v1 step, D52).* *Later on 2026-11-12: P3 reworded (D57, D58).* *2026-11-30: the scope and P9 cover the ERP areas (E-D004).* *2026-12 (E1b): P6 accepts database people, config profiles stay the floor (E-D004).*
 
+*Amended 2026-12-07: P6, an unknown sender may ask to join; the owner or an admin decides (owner).*
+
 ## P1 · Near-zero cost
 - Free tiers and open-source software. A paid service is allowed only when it is the official path (Meta Cloud API) or as an **optional, disabled-by-default** adapter (LLM fallback, paid CPE APIs, captcha solvers).
 - Target: **2 GB RAM host, about US$10–12/month** (D42), with room to share the host with other apps later. Development runs locally in Docker (D31).
@@ -33,7 +35,7 @@ These principles govern every spec, design decision and pull request. A change t
 - Flows are **declarative config** (YAML), not code. Adding a third flow needs no core change.
 
 ## P6 · Security and privacy
-- Accept messages only from allowlisted senders: config profiles (WhatsApp numbers, Telegram user ids) and people the admin added in the bot (`specs/erp/mvp0`, R-K19). Unknown senders are ignored and logged, except a Telegram `/start inv-<code>`, which is checked against open invites and nothing else of it is stored (E-D011).
+- Accept messages only from allowlisted senders: config profiles (WhatsApp numbers, Telegram user ids) and people the admin added in the bot (`specs/erp/mvp0`, R-K19). Unknown senders are ignored and logged, with two exceptions that never store the message: an invite code (Telegram `/start inv-<code>`, WhatsApp `inv-<code>`; E-D011, E-D215), and a request to join, which keeps only what the owner needs to decide it and gives the sender one short answer (`specs/erp/mvp0`, R-K30 to R-K33). Nobody is let in without the owner or an admin.
 - Verify every webhook (Meta `X-Hub-Signature-256`, Telegram secret token). A webhook is acknowledged only after the inbound message is durably stored.
 - API and MCP clients authenticate with **scoped tokens**: read-only by default, with explicit write scopes (P10).
 - Secrets (OAuth refresh tokens, SUNAT client secret, SOL credentials, API tokens) never enter git. They are **encrypted at rest** (`age` or `systemd-creds`) and decrypted into memory at start; `.env` holds only non-secret settings. They are never logged, and each adapter receives only the secrets it declares (R-9.9, R-9.10). A missing secret **fails closed**: no default ever turns a check off.

@@ -12,7 +12,7 @@ from typing import TYPE_CHECKING, Any, Protocol
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, InboundMessage, SenderRole
+from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.notices import notice_section
 from invoicebot.kernel.setting_store import StoredSetting
@@ -111,6 +111,12 @@ class ModuleContext(Protocol):
     @property
     def texts(self) -> LiveTexts:
         """Every ERP text as it is sent now (admin spec R-A3)."""
+
+    async def welcome(self, to: ChannelName, person: DbPerson, areas: frozenset[str]) -> None:
+        """Greet a person this message let in, on their channel (R-K33)."""
+
+    def hash_code(self, code: str) -> str:
+        """The digest to store for an invite or link code, never the code (E-D222)."""
 
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""

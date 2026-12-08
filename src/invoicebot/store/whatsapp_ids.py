@@ -17,6 +17,8 @@ _BIND_SQL = """
     ON CONFLICT (user_id) DO UPDATE
     SET profile_id = excluded.profile_id, number = excluded.number, linked_at = now()
 """
+_ONE_SQL = "SELECT user_id, profile_id, number FROM whatsapp_user_ids WHERE user_id = %s"
+_UNLINK_SQL = "DELETE FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
 _UNNUMBERED_SQL = "SELECT user_id FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
 
 
@@ -33,6 +35,13 @@ async def all_bindings(conn: AsyncConnection[Any]) -> dict[str, Binding]:
     """Return every binding by user id: one row per person of a small team. Does not commit."""
     cur = await conn.execute(_ALL_SQL)
     return {row[0]: Binding(*row) for row in await cur.fetchall()}
+
+
+async def binding_of(conn: AsyncConnection[Any], user_id: str) -> Binding | None:
+    """Return the binding of this user id, or None. Does not commit."""
+    cur = await conn.execute(_ONE_SQL, (user_id,))
+    row = await cur.fetchone()
+    return None if row is None else Binding(*row)
 
 
 async def bind(conn: AsyncConnection[Any], binding: Binding) -> None:
@@ -53,3 +62,12 @@ async def unnumbered_user_id(conn: AsyncConnection[Any], profile_id: str) -> str
     cur = await conn.execute(_UNNUMBERED_SQL, (profile_id,))
     row = await cur.fetchone()
     return None if row is None else str(row[0])
+
+
+async def unlink(conn: AsyncConnection[Any], profile_id: str) -> None:
+    """Forget the code-linked user id of ``profile_id`` (R-K29). Does not commit.
+
+    A learned binding stays: its phone is how the person is known, and the next message
+    would learn it again.
+    """
+    await conn.execute(_UNLINK_SQL, (profile_id,))

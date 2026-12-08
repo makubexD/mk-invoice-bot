@@ -26,6 +26,16 @@ LATEST_TIME = time(23, 50)
 TimeOfDay = Annotated[time, Field(le=LATEST_TIME)]
 
 
+class JoinLimits(BaseModel):
+    """How many requests to join may wait or arrive, and for how long one waits (R-K32)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    max_pending: int = Field(default=10, ge=0, le=50)
+    max_per_day: int = Field(default=20, ge=0, le=200)
+    expire_days: int = Field(default=7, ge=1, le=30)
+
+
 class MailConfig(BaseModel):
     """The company mailbox (R-Q2): the Google account the bot holds a token for, and how often it looks.
 
@@ -59,7 +69,8 @@ class ErpConfig(BaseModel):
     """Enabled modules, the focus timeout, the bot's Telegram username and per-module sections.
 
     ``telegram_bot_username`` builds invite links (E-D012); without it the admin cannot invite
-    by Telegram. Without ``mail`` the bot asks no mail scope and watches no mailbox.
+    by Telegram. ``whatsapp_bot_number`` (digits with country code) turns WhatsApp codes into
+    ``wa.me`` links (R-K27). Without ``mail`` the bot asks no mail scope and watches no mailbox.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -67,6 +78,8 @@ class ErpConfig(BaseModel):
     enabled: tuple[str, ...] = ()
     focus_timeout_minutes: int = Field(default=120, ge=1, le=1440)
     telegram_bot_username: str | None = Field(default=None, pattern=r"^[A-Za-z0-9_]{5,32}$")
+    whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
+    join_requests: JoinLimits = Field(default_factory=JoinLimits)
     modules: dict[str, dict[str, Any]] = Field(default_factory=dict)
     mail: MailConfig | None = None
     #: The Drive folder that holds one folder per quotation and purchase (R-Q2, R-Q22).

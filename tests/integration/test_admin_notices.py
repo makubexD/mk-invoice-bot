@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 
 from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.settings_shop import ERP_YAML, EXAMPLE_CONFIG, Shop
@@ -37,7 +38,7 @@ async def chat(db_pool: Pool, tmp_path: Path, request: pytest.FixtureRequest) ->
     (tmp_path / "erp.yaml").write_text(ERP_YAML, encoding="utf-8")
     shop = Shop()
     available = {**AVAILABLE, "shop": lambda *args: replace(shop.build(*args), area="ventas")}
-    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), available)
+    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), available, code_key=CODE_KEY)
     assert erp is not None
     yield Chat(db_pool, erp.front_door, channel)
     async with db_pool.connection() as conn:

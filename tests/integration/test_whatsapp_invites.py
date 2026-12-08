@@ -1,10 +1,12 @@
 """Integration tests: redeeming invite and link codes from WhatsApp (R-K26, E-D215)."""
 
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
 from uuid import uuid4
 
 import pytest
+from code_key import CODE_KEY
 
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
@@ -38,13 +40,18 @@ def _registry() -> Registry:
 
 def _services() -> KernelServices:
     return KernelServices(
-        DbSenders(), lambda _profile_id: "telegram", lambda _channel, _sender: False, "UTC", MenuSlot()
+        DbSenders(),
+        lambda _profile_id: "telegram",
+        lambda _channel, _sender: False,
+        "UTC",
+        MenuSlot(),
+        code_key=CODE_KEY,
     )
 
 
 def _start(code: str, *, number: str | None = None) -> CodeStart:
     suffix = uuid4().hex
-    return CodeStart(code, f"PE.{suffix}", number, f"wamid.{suffix}", NOW, "digest")
+    return CodeStart(code, f"PE.{suffix}", number, f"wamid.{suffix}", NOW, suffix)
 
 
 def _number() -> str:
@@ -55,7 +62,7 @@ async def _invite(pool: Pool, *, ttl: timedelta = timedelta(hours=24)) -> str:
     code = new_invite_code()
     invite = store.Invite("Ana", frozenset({"ventas"}), CREATOR)
     async with pool.connection() as conn:
-        await store.create_invite(conn, hash_code(code), invite, NOW - timedelta(days=1), NOW + ttl)
+        await store.create_invite(conn, hash_code(CODE_KEY, code), invite, NOW - timedelta(days=1), NOW + ttl)
     return code
 
 
@@ -63,7 +70,7 @@ async def _link_code(pool: Pool, profile_id: str) -> str:
     code = new_invite_code()
     link = store.LinkCode(profile_id, CREATOR)
     async with pool.connection() as conn:
-        await store.create_link_code(conn, hash_code(code), link, NOW, NOW + timedelta(hours=24))
+        await store.create_link_code(conn, hash_code(CODE_KEY, code), link, NOW, NOW + timedelta(hours=24))
     return code
 
 
@@ -160,3 +167,53 @@ async def test_a_dead_code_does_nothing(db_pool: Pool, kind: str) -> None:
 
     assert await _redeem(db_pool, start, _services()) is None
     assert await _binding(db_pool, start.user_id) is None
+
+
+async def test_five_wrong_codes_block_that_sender_only(db_pool: Pool) -> None:
+    """R-K28: after five wrong codes this sender's right code does nothing; another sender's works."""
+    services = _services()
+    code = await _invite(db_pool)
+    start = _start(code)
+    for _ in range(5):
+        await _redeem(db_pool, replace(start, code=new_invite_code()), services)
+
+    blocked = await _redeem(db_pool, start, services)
+    other = await _redeem(db_pool, _start(code), services)
+
+    assert blocked is None
+    assert isinstance(other, Redeemed)
+
+
+async def test_an_invite_needs_only_the_number_but_a_link_code_needs_the_user_id(db_pool: Pool) -> None:
+    """E-D221: a numbered sender joins with an invite; a link code without a user id does nothing."""
+    services = _services()
+    numbered = replace(_start(await _invite(db_pool), number=_number()), user_id=None)
+
+    joined = await _redeem(db_pool, numbered, services)
+
+    assert isinstance(joined, Redeemed)
+    assert joined.person.whatsapp == numbered.number
+    link = await _link_code(db_pool, joined.person.profile_id)
+    unbound = replace(_start(link, number=_number()), user_id=None)
+    assert await _redeem(db_pool, unbound, services) is None
+    [(used,)] = await _rows(
+        db_pool, "SELECT used_at FROM k_link_codes WHERE code_hash = %s", hash_code(CODE_KEY, link)
+    )
+    assert used is None
+
+
+async def test_a_taken_number_without_a_user_id_leaves_the_invite_unused(db_pool: Pool) -> None:
+    """E-D221: nothing could name the new person, so the invite stays open for another try."""
+    services = _services()
+    number = _number()
+    first = await _redeem(db_pool, _start(await _invite(db_pool), number=number), services)
+    assert isinstance(first, Redeemed)
+    code = await _invite(db_pool)
+
+    outcome = await _redeem(db_pool, replace(_start(code, number=number), user_id=None), services)
+
+    assert outcome is None
+    [(used,)] = await _rows(
+        db_pool, "SELECT used_at FROM k_invites WHERE code_hash = %s", hash_code(CODE_KEY, code)
+    )
+    assert used is None

@@ -7,6 +7,7 @@ from pathlib import Path
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 
 from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
@@ -36,7 +37,9 @@ async def _start(pool: Pool, tmp_path: Path, channel: Channel, enabled: str = "a
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     (tmp_path / "erp.yaml").write_text(f"enabled: [{enabled}]\n", encoding="utf-8")
     deps = ModuleDeps(sunat=catalog_fake_sunat(), company_ruc=COMPANY_RUC)
-    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE, deps=deps)
+    erp = await erp_wiring(
+        pool, tmp_path, load_config(EXAMPLE_CONFIG), AVAILABLE, deps=deps, code_key=CODE_KEY
+    )
     assert erp is not None
     return Chat(pool, erp.front_door, channel)
 

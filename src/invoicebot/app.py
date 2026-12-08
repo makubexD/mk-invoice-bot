@@ -187,7 +187,7 @@ from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
-from invoicebot.wiring.channels import ChannelBuilder, ChannelWiring
+from invoicebot.wiring.channels import SENDER_HASH_KEY, ChannelBuilder, ChannelWiring, channel_secrets
 from invoicebot.wiring.console import ConsoleBuilder
 from invoicebot.wiring.telegram import TelegramBuilder
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
@@ -407,12 +407,12 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.data_dir,
         )
         late = LateSeams()
-        erp = await erp_wiring(
+        erp = await _erp_for(
             pool,
             settings.config_path.parent,
             cfg,
-            AVAILABLE_MODULES,
-            deps=_module_deps(
+            store,
+            _module_deps(
                 ModuleDeps(sunat_port, cfg.owner.ruc, media=late.media, data_dir=settings.data_dir),
                 SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
                 store,
@@ -664,6 +664,21 @@ def _log_reload_failure(task: asyncio.Task[bool]) -> None:
     """Log a reload that raised instead of rejecting, so it never fails silently (R-9.6)."""
     if not task.cancelled() and (err := task.exception()) is not None:
         logger.error("config reload failed", exc_info=err)
+
+
+async def _erp_for(
+    pool: Pool, config_dir: Path, cfg: Config, store: SecretStore, deps: ModuleDeps
+) -> ErpWiring | None:
+    """Return the ERP wiring, or None without the shared channel secret that keys its codes (E-D222).
+
+    Without it no chat channel is built either, so there is nobody to serve.
+    """
+    shared = channel_secrets(store)
+    if not shared.enabled:
+        return None
+    return await erp_wiring(
+        pool, config_dir, cfg, AVAILABLE_MODULES, code_key=shared.get(SENDER_HASH_KEY), deps=deps
+    )
 
 
 def _load_secrets(settings: Settings) -> SecretStore:

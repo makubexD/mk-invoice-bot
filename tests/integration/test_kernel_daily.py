@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -63,6 +64,7 @@ def _tasks(pool: Db, run: TaskRun = _greet_owner) -> tuple[DailyTask, ...]:
         address_taken_for(CFG, senders),
         CFG.owner.timezone,
         MenuSlot(),
+        code_key=CODE_KEY,
     )
     texts = merge(registry.catalogs())
     return module_daily_tasks(
@@ -185,7 +187,7 @@ async def test_erp_wiring_carries_the_daily_tasks(
     def demo(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         return _module(ModuleTask("check", time(7, 0), _greet_owner))
 
-    erp = await erp_wiring(db_pool, tmp_path, CFG, {"demo": demo})
+    erp = await erp_wiring(db_pool, tmp_path, CFG, {"demo": demo}, code_key=CODE_KEY)
 
     assert (None if erp is None else [task.key for task in erp.daily_tasks]) == expected
 

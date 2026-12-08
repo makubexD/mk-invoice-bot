@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import ChannelName, InboundMessage, SenderRole
@@ -86,6 +87,7 @@ def _services(registry: Registry) -> KernelServices:
         "UTC",
         MenuSlot(),
         settings=registry.settings,
+        code_key=CODE_KEY,
     )
 
 
