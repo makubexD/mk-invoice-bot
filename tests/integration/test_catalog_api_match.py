@@ -2,17 +2,21 @@
 
 from __future__ import annotations
 
+from datetime import UTC, date, datetime
+from decimal import Decimal
+
 import pytest
 
 from integration.catalog_chat import clean_catalog_chat  # noqa: F401  autouse once imported
 from integration.sales_chat import add_category, add_product
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.catalog import api
+from invoicebot.modules.catalog import api, parties, prices
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 SELLER = frozenset({"ventas"})
+NOW = datetime(2027, 3, 1, tzinfo=UTC)
 
 
 def _matching() -> api.Matching:
@@ -63,3 +67,28 @@ async def test_an_area_without_view_products_is_denied(db_pool: Pool) -> None:
             await api.match_names(conn, frozenset({"gastos"}), ["gaseosa"], _matching())
         with pytest.raises(api.CatalogDenied):
             await api.product_categories(conn, frozenset({"gastos"}))
+
+
+async def test_a_seller_gets_the_newest_prices_of_a_product(db_pool: Pool) -> None:
+    """R-Q26: ``ventas`` reads a cost without the right to view prices."""
+    product = await _add(db_pool, "Gaseosa Ejemplo 500 ml")
+    async with db_pool.connection() as conn:
+        for ruc, name, day, amount in (
+            ("20000000001", "Proveedor Uno", date(2027, 1, 5), "30"),
+            ("20000000010", "Proveedor Dos", date(2027, 2, 1), "31.20"),
+        ):
+            new = parties.NewSupplier(
+                ruc, name, None, None, None, None, "unverified", None, (product.category_id,)
+            )
+            supplier = await parties.add_supplier(conn, new, actor="example", now=NOW)
+            price = prices.NewPrice(
+                product.id, supplier.id, Decimal(amount), "PEN", "caja", day, "typed", "example"
+            )
+            await prices.add_price(conn, price, actor="example", now=NOW)
+
+        found = await api.cost_prices(conn, SELLER, product.id)
+        with pytest.raises(api.CatalogDenied):
+            await api.latest_prices(conn, SELLER, product.id)
+
+    assert found.factor == 1
+    assert [(price.supplier, price.amount) for price in found.prices] == [("Proveedor Dos", Decimal("31.20"))]

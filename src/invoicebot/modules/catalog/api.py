@@ -110,6 +110,8 @@ __all__ = [
     "OPEN_BUTTON_ID",
     "CatalogDenied",
     "CatalogSettings",
+    "CostPrice",
+    "CostPrices",
     "Hit",
     "LoadContext",
     "LoadError",
@@ -131,6 +133,7 @@ __all__ = [
     "add_price",
     "build",
     "categories",
+    "cost_prices",
     "create_product",
     "create_vendor",
     "first_load",
@@ -302,6 +305,25 @@ class PriceLine:
 
 
 @dataclass(frozen=True)
+class CostPrice:
+    """A supplier's price as a quotation's cost needs it."""
+
+    supplier: str
+    amount: Decimal
+    currency: str
+    priced_on: date
+    includes_igv: bool
+
+
+@dataclass(frozen=True)
+class CostPrices:
+    """A product's newest prices, all of one date, and its factor."""
+
+    factor: int
+    prices: tuple[CostPrice, ...]
+
+
+@dataclass(frozen=True)
 class PriceRequest:
     """A price to add; its unit is the product's purchase unit (R-C17)."""
 
@@ -460,6 +482,31 @@ async def latest_prices(
             )
         )
     return lines
+
+
+async def cost_prices(conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int) -> CostPrices:
+    """Return the newest prices of the product, for the cost of a quotation (R-Q26, R-Q18).
+
+    Ventas may, without ``view_prices``, which would open the price history in Catálogo.
+
+    Raises:
+        CatalogDenied: the areas are neither Ventas nor may view prices.
+        LookupError: there is no such product.
+    """
+    if "ventas" not in areas:
+        require(areas, "view_prices")
+    product = await _live_product(conn, product_id)
+    latest = await prices.latest_prices(conn, product.id)
+    newest = max((price.priced_on for price in latest), default=None)
+    found = []
+    for price in latest:
+        if price.priced_on != newest:
+            continue
+        supplier = await _priced_supplier(conn, price.party_id)
+        found.append(
+            CostPrice(supplier.short_name, price.amount, price.currency, price.priced_on, price.includes_igv)
+        )
+    return CostPrices(product.factor, tuple(found))
 
 
 async def create_product(
