@@ -3,16 +3,15 @@
 from __future__ import annotations
 
 import asyncio
-from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from pathlib import Path
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Button
+from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import MailSearch
-from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.settings import ExpenseSettings
@@ -57,36 +56,12 @@ class Seams:
         )
 
 
-type ScreenFn = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
+type ScreenFn = kernel_screens.Screen[Seams]
 
+TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(PREFIX)
 #: What answers a press of ``gas_<name>``, and what is sent at the focus step ``<name>``.
-SCREENS: dict[str, ScreenFn] = {}
-STEPS: dict[str, ScreenFn] = {}
-
-
-def screen(name: str) -> Callable[[ScreenFn], ScreenFn]:
-    """Register the function that answers a press of ``gas_<name>``."""
-
-    def register(function: ScreenFn) -> ScreenFn:
-        SCREENS[name] = function
-        return function
-
-    return register
-
-
-def step(name: str) -> Callable[[ScreenFn], ScreenFn]:
-    """Register the function that answers a text or a file sent at the focus step ``name``."""
-
-    def register(function: ScreenFn) -> ScreenFn:
-        STEPS[name] = function
-        return function
-
-    return register
-
-
-def button(name: str, title: str) -> Button:
-    """Return the button that opens the screen ``name``."""
-    return Button(id=f"{PREFIX}{name}", title=title)
+SCREENS, STEPS = TABLE.screens, TABLE.steps
+screen, step, button = TABLE.screen, TABLE.step, TABLE.button
 
 
 def choice(name: str, value: object, token: int, title: str, description: str | None = None) -> Button:

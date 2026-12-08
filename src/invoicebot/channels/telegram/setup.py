@@ -14,6 +14,7 @@ from invoicebot.channels.telegram.client import (
     OK_STATUS,
     TelegramClient,
     TelegramError,
+    int_value,
 )
 from invoicebot.config.models import Profile
 
@@ -36,13 +37,6 @@ class WebhookInfo:
     last_error_message: str | None
 
 
-def _int_field(value: object) -> int | None:
-    """Return ``value`` when it is an int that is not a bool."""
-    if isinstance(value, int) and not isinstance(value, bool):
-        return value
-    return None
-
-
 def _private_sender(update: object) -> tuple[int, str | None] | None:
     """Return the sender of a private update, or None when it is not one (D175)."""
     if not isinstance(update, dict):
@@ -56,8 +50,8 @@ def _private_sender(update: object) -> tuple[int, str | None] | None:
         return None
     if chat.get("type") != "private":
         return None
-    chat_id = _int_field(chat.get("id"))
-    sender_id = _int_field(sender.get("id"))
+    chat_id = int_value(chat.get("id"))
+    sender_id = int_value(sender.get("id"))
     if chat_id is None or sender_id is None or chat_id != sender_id:
         return None
     username = sender.get("username")
@@ -125,8 +119,8 @@ async def webhook_info(client: TelegramClient) -> WebhookInfo:
     last_error_message = result.get("last_error_message")
     return WebhookInfo(
         url=url if isinstance(url, str) else "",
-        pending=_int_field(result.get("pending_update_count")) or 0,
-        last_error_date=_int_field(result.get("last_error_date")),
+        pending=int_value(result.get("pending_update_count")) or 0,
+        last_error_date=int_value(result.get("last_error_date")),
         last_error_message=last_error_message if isinstance(last_error_message, str) else None,
     )
 

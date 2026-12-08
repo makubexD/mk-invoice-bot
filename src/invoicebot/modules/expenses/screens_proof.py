@@ -13,11 +13,11 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from typing import Any, Final
-from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.kernel.files import MediaFile, MediaRefused
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import today
 from invoicebot.modules.expenses import drive, reading
 from invoicebot.modules.expenses.format import account_title
 from invoicebot.modules.expenses.records import NewPayment
@@ -69,11 +69,6 @@ def new_draft(flow: str) -> Draft:
         "paid_on": None,
         "payee": None,
     }
-
-
-def today(ctx: ModuleContext) -> date:
-    """Return the message's date in the owner's time zone."""
-    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
 
 
 def draft_of(ctx: ModuleContext) -> Draft:

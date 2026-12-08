@@ -7,6 +7,7 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
+from invoicebot.kernel.screens import HOME
 from invoicebot.modules.expenses import (
     after,
     invoices,
@@ -20,13 +21,12 @@ from invoicebot.modules.expenses import (
     screens_new,  # noqa: F401  importing it registers its screens
 )
 from invoicebot.modules.expenses.records import Expense
-from invoicebot.modules.expenses.screens import PREFIX, SCREENS, STEPS, Seams, button, screen, step
+from invoicebot.modules.expenses.screens import TABLE, Seams, button, screen, step
 from invoicebot.modules.expenses.screens_actions import allowed_expense
 from invoicebot.modules.expenses.screens_attach import typed_currency
 from invoicebot.modules.expenses.texts_es import PIECES
 
 COMMAND = "gastos"
-HOME = "home"
 #: ``<book row id>_<sheet row>``, bounded: the id of a button comes from the channel.
 _ROW_ARG = re.compile(r"([0-9]{1,18})_([0-9]{1,7})")
 #: ``<expense id>_<document number>`` of a GA-020 row, as strict.
@@ -44,17 +44,7 @@ class ExpensesHandler:
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, or give what was sent to the focus step; else open the home."""
-        if msg.button_id is not None:
-            name, _, arg = msg.button_id.removeprefix(PREFIX).partition("_")
-            function = SCREENS.get(name)
-        else:
-            arg = (msg.text or "").strip()
-            # The Menú command, with or without its slash, opens the home whatever is being asked.
-            asked = not msg.attachments and (arg.startswith("/") or arg.lower() == COMMAND)
-            function = None if asked or ctx.focus is None else STEPS.get(ctx.focus.step)
-        if function is None:
-            function, arg = SCREENS[HOME], ""
-        await function(ctx, self.seams, msg, arg)
+        await TABLE.dispatch(ctx, self.seams, msg, COMMAND, files_are_answers=True)
 
 
 @screen(HOME)

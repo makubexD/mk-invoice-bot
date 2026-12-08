@@ -10,11 +10,11 @@ from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.files import (
@@ -26,6 +26,7 @@ from invoicebot.kernel.files import (
 )
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import today as today
 from invoicebot.kernel.storage import Folders
 from invoicebot.kernel.wiring import MailSenderSlot, SeamSlot
 from invoicebot.modules.catalog import api as catalog_api
@@ -111,42 +112,12 @@ async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
         return None
 
 
-type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
+type Screen = kernel_screens.Screen[Seams]
 
-#: Button screens by the word after ``com_``.
-SCREENS: dict[str, Screen] = {}
-#: Typed-answer screens by focus step.
-STEPS: dict[str, Screen] = {}
-
-
-def screen(name: str) -> Callable[[Screen], Screen]:
-    """Register the screen the button ``com_<name>[_<arg>]`` opens."""
-
-    def register(function: Screen) -> Screen:
-        SCREENS[name] = function
-        return function
-
-    return register
-
-
-def step(name: str) -> Callable[[Screen], Screen]:
-    """Register the screen that takes what a person types at the focus step ``name``."""
-
-    def register(function: Screen) -> Screen:
-        STEPS[name] = function
-        return function
-
-    return register
-
-
-def button(name: str, title: str, arg: object = "", description: str | None = None) -> Button:
-    """A ``com_`` button; ``arg`` reaches the screen as text, and a long description is cut."""
-    suffix = f"_{arg}" if arg != "" else ""
-    return Button(
-        id=f"{ids.PREFIX}{name}{suffix}",
-        title=title,
-        description=description and description[:BUTTON_DESCRIPTION_MAX],
-    )
+TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(ids.PREFIX)
+#: Button screens by the word after the prefix, and typed-answer screens by focus step.
+SCREENS, STEPS = TABLE.screens, TABLE.steps
+screen, step, button = TABLE.screen, TABLE.step, TABLE.button
 
 
 def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
@@ -200,11 +171,6 @@ def state_at(ctx: ModuleContext, name: str) -> dict[str, Any] | None:
     if ctx.focus is None or ctx.focus.module != ids.NAME or ctx.focus.step != name:
         return None
     return ctx.focus.state
-
-
-def today(ctx: ModuleContext) -> date:
-    """The date where the company is."""
-    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
 
 
 def next_day(text: str, start: date) -> date | None:

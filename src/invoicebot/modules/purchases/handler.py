@@ -6,6 +6,7 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import AREA_TITLES, ModuleContext
+from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import (
     ids,
@@ -26,9 +27,7 @@ from invoicebot.modules.purchases import (
     screens_supplier,  # noqa: F401  registers its screens
     send,  # noqa: F401  registers its screens
 )
-from invoicebot.modules.purchases.screens import SCREENS, STEPS, Seams, button, screen
-
-HOME = "home"
+from invoicebot.modules.purchases.screens import TABLE, Seams, button, screen
 
 
 @dataclass(frozen=True)
@@ -39,17 +38,7 @@ class PurchasesHandler:
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, or give what was typed to the focus step; else open the home."""
-        if msg.button_id is not None:
-            name, _, arg = msg.button_id.removeprefix(ids.PREFIX).partition("_")
-            function = SCREENS.get(name)
-        else:
-            arg = (msg.text or "").strip()
-            # The Menú command, with or without its slash, opens the home whatever is being asked.
-            asked = arg.startswith("/") or arg.lower() == ids.COMMAND
-            function = None if asked or ctx.focus is None else STEPS.get(ctx.focus.step)
-        if function is None:
-            function, arg = SCREENS[HOME], ""
-        await function(ctx, self.seams, msg, arg)
+        await TABLE.dispatch(ctx, self.seams, msg, ids.COMMAND)
 
 
 @screen(HOME)

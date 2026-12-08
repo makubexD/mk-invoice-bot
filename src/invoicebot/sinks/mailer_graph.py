@@ -19,6 +19,7 @@ from collections.abc import Sequence
 
 import httpx
 
+from invoicebot.net.http import json_or_none
 from invoicebot.sinks.base import Attachment, OutgoingMail, TokenSource
 from invoicebot.sinks.mail_body import html_body
 from invoicebot.sinks.onedrive import (
@@ -75,18 +76,9 @@ def _session_attachment(attachment: Attachment) -> dict[str, object]:
     }
 
 
-def _json_body(response: httpx.Response) -> object:
-    """Return the decoded JSON body, or None when the body is not JSON."""
-    try:
-        body: object = response.json()
-    except ValueError:
-        return None
-    return body
-
-
 def _message_id(response: httpx.Response) -> str | None:
     """Return the draft's id when the answer holds a non-empty string id."""
-    body = _json_body(response)
+    body = json_or_none(response)
     if not isinstance(body, dict):
         return None
     message_id = body.get("id")
@@ -95,7 +87,7 @@ def _message_id(response: httpx.Response) -> str | None:
 
 def _upload_url(response: httpx.Response) -> str | None:
     """Return the session URL from a createUploadSession answer."""
-    body = _json_body(response)
+    body = json_or_none(response)
     if not isinstance(body, dict):
         return None
     url = body.get("uploadUrl")

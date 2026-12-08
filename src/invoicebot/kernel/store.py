@@ -247,6 +247,14 @@ class Cover:
     ends_at: datetime
 
 
+@dataclass(frozen=True, slots=True)
+class By:
+    """Who makes a change, and when."""
+
+    actor: str
+    at: datetime
+
+
 @dataclass(frozen=True)
 class AuditEntry:
     """One change to audit: who made it, through which module, what and on whom (R-K13)."""
