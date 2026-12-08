@@ -26,6 +26,11 @@ ORDERED = "RS-516"
 NOT_ORDERED = "RS-517"
 GASTO_NO_INVOICE = "RS-518"
 NOTHING = "RS-519"
+CONTAINERS = "RS-520"
+COLLECTED_SHARE = "RS-521"
+CLOSED = "RS-522"
+NO_RATE = "RS-523"
+OTHER_CURRENCY = "RS-524"
 
 RESULTS = Catalog(
     "RS-",
@@ -39,6 +44,7 @@ RESULTS = Catalog(
         "RS-005": "Gastos recientes sin embarque:\n{lines}",
         "RS-008": "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda.",
         "RS-009": "Solo el dueño ve los resultados.",
+        "RS-010": "{lines}",
         "RS-011": "Todavía no hay cotizaciones aceptadas.",
         "RS-012": (
             "Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales (soles por 1 {currency})."
@@ -53,6 +59,7 @@ RESULTS = Catalog(
         "RS-104": "Quitar gasto",
         "RS-105": "Volver",
         "RS-106": "Más",
+        "RS-107": "Otros embarques",
         "RS-501": "Resultados",
         "RS-502": "(proforma)",
         "RS-503": "(pedido)",
@@ -72,6 +79,11 @@ RESULTS = Catalog(
         "RS-517": "{supplier} · sin pedido confirmado",
         "RS-518": "sin factura",
         "RS-519": "(nada)",
+        "RS-520": "embarques",
+        "RS-521": "cobrado {percent} %",
+        "RS-522": "cerrado con nota",
+        "RS-523": "falta el tipo de cambio",
+        "RS-524": "montos en otra moneda",
     },
     title="Resultados",
     kinds={
@@ -81,6 +93,7 @@ RESULTS = Catalog(
         "RS-104": LABEL,
         "RS-105": LABEL,
         "RS-106": LABEL,
+        "RS-107": LABEL,
         "RS-501": VALUE_WORD,
         "RS-502": VALUE_WORD,
         "RS-503": VALUE_WORD,
@@ -100,6 +113,11 @@ RESULTS = Catalog(
         "RS-517": SUMMARY_LINE,
         "RS-518": VALUE_WORD,
         "RS-519": VALUE_WORD,
+        "RS-520": VALUE_WORD,
+        "RS-521": VALUE_WORD,
+        "RS-522": VALUE_WORD,
+        "RS-523": VALUE_WORD,
+        "RS-524": VALUE_WORD,
     },
     samples={
         "RS-004.goods": ("la mercadería", "Bebidas Ejemplo · factura F001-120"),

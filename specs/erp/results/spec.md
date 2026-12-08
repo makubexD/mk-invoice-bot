@@ -44,6 +44,7 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | RS-005 | Gastos recientes sin embarque:\n{lines}                                                                                                               |
 | RS-008 | No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda.                                                                  |
 | RS-009 | Solo el dueño ve los resultados.                                                                                                                      |
+| RS-010 | {lines}                                                                                                                                               |
 | RS-011 | Todavía no hay cotizaciones aceptadas.                                                                                                                |
 | RS-012 | Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales (soles por 1 {currency}).                                                        |
 | RS-013 | ¿Qué gasto quito de este embarque?\n{lines}                                                                                                           |
@@ -56,6 +57,7 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | RS-104 | Quitar gasto                                                                                                                                          |
 | RS-105 | Volver                                                                                                                                                |
 | RS-106 | Más                                                                                                                                                   |
+| RS-107 | Otros embarques                                                                                                                                       |
 | RS-501 | Resultados                                                                                                                                            |
 | RS-502 | (proforma)                                                                                                                                            |
 | RS-503 | (pedido)                                                                                                                                              |
@@ -75,6 +77,11 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 | RS-517 | {supplier} · sin pedido confirmado                                                                                                                    |
 | RS-518 | sin factura                                                                                                                                           |
 | RS-519 | (nada)                                                                                                                                                |
+| RS-520 | embarques                                                                                                                                             |
+| RS-521 | cobrado {percent} %                                                                                                                                   |
+| RS-522 | cerrado con nota                                                                                                                                      |
+| RS-523 | falta el tipo de cambio                                                                                                                               |
+| RS-524 | montos en otra moneda                                                                                                                                 |
 
 ## 4. Decisions
 
