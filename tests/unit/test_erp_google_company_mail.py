@@ -400,3 +400,27 @@ async def test_without_a_start_time_only_the_thread_is_searched(
 
     assert await mail.find_sent("send-1", None, "t1") is None
     assert [request.url.path.rsplit("/", 2)[1] for request in gmail.requests] == ["threads"]
+
+
+async def test_a_draft_with_html_carries_both_parts(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q56: the mail leaves as plain text and as HTML."""
+    gmail.answers["POST drafts"] = {"id": "r1", "message": {"id": "m9", "threadId": "t1"}}
+
+    await mail.save_draft(MailDraft(("a@example.com",), "Hola", "S", html="<p>Hola</p>"), "send-1")
+
+    sent = gmail.raw_of()
+    assert sent.get_content_type() == "multipart/alternative"
+    parts = [(part.get_content_type(), part.get_content().strip()) for part in sent.iter_parts()]
+    assert parts == [("text/plain", "Hola"), ("text/html", "<p>Hola</p>")]
+
+
+async def test_read_gives_the_snippet_as_one_line(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q57: Gmail's snippet, unescaped and without line breaks."""
+    body = raw("From: a@example.com\nSubject: S\n\nHola\n", ["INBOX"])
+    gmail.answers["GET messages/m1"] = {**body, "snippet": "Precio &amp; plazo\r\nmanana"}
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.snippet.split() == ["Precio", "&", "plazo", "manana"]
+    assert "\n" not in read.snippet
