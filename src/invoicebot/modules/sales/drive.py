@@ -112,8 +112,17 @@ async def _bring_up_to_date(
     return None
 
 
-async def save_pdf(files: Files, quote_id: int) -> str:
-    """Export the customer tab beside the file, replacing the version's one PDF; returns its id.
+@dataclass(frozen=True, slots=True)
+class Pdf:
+    """The version's exported PDF: where it is in Drive and what it holds."""
+
+    file_id: str
+    name: str
+    data: bytes
+
+
+async def save_pdf(files: Files, quote_id: int) -> Pdf:
+    """Export the customer tab beside the file, replacing the version's one PDF.
 
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
@@ -136,7 +145,7 @@ async def save_pdf(files: Files, quote_id: int) -> str:
             pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
         async with files.transaction() as conn:
             await records.set_pdf(conn, quote, pdf_id, name)
-    return pdf_id
+    return Pdf(pdf_id, name, data)
 
 
 class _RecordMoved(Exception):

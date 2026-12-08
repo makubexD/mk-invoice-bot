@@ -527,6 +527,34 @@ async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], part
     return await _party_of_kind(conn, party_id, "customer")
 
 
+@dataclass(frozen=True)
+class CustomerAddress:
+    """A customer that lists an address; ``contact_name`` is its contact with that address, if any."""
+
+    customer: Party
+    contact_name: str | None
+
+
+async def customers_by_email(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], email: str
+) -> list[CustomerAddress]:
+    """Return the visible customers whose card lists ``email``, compared without case (E-D361).
+
+    Raises:
+        CatalogDenied: the areas may not view customers.
+    """
+    require(areas, "view_customers")
+    found = []
+    for customer in await parties.customers_with_email(conn, email):
+        names = (
+            contact.name
+            for contact in await parties.contacts(conn, customer.id)
+            if (contact.email or "").lower() == email.lower()
+        )
+        found.append(CustomerAddress(customer, next(names, None)))
+    return found
+
+
 async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int) -> Product | None:
     """Return the product ``product_id`` stands for after its merges; it may be hidden (R-C16).
 

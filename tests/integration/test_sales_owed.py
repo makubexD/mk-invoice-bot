@@ -75,7 +75,7 @@ async def test_nothing_owed(db_pool: Pool, tmp_path: Path) -> None:
 
 @pytest.mark.parametrize("channel", CHANNELS)
 async def test_a_row(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-Q45: what was paid and what is missing, with "Registrar pago" and no reminder yet."""
+    """R-Q45: what was paid and what is missing, with "Registrar pago" and "Recordar cliente"."""
     quote_id = await add_quote(db_pool, "COT-2027-001", state="accepted")
     await _pay(db_pool, quote_id, 400)
     chat = pay_chat(db_pool, tmp_path, channel)
@@ -83,7 +83,18 @@ async def test_a_row(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     assert shown[-1].rule_id == "VE-073"
     assert "400" in shown[-1].text
     assert "600" in shown[-1].text
-    assert _titles(shown) == ["Registrar pago", "Volver"]
+    assert _titles(shown) == ["Registrar pago", "Recordar cliente", "Volver"]
+
+
+async def test_remind_without_an_address_asks_for_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q45: VE-039 and no draft."""
+    await add_quote(db_pool, "COT-2027-001", state="accepted")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET emails = '{}'")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    shown = await chat.press((await _list(chat))[-1].buttons[0].id)
+    done = await chat.press(next(b.id for b in shown[-1].buttons if b.title == "Recordar cliente"))
+    assert [reply.rule_id for reply in done] == ["VE-039"]
 
 
 async def test_pages(db_pool: Pool, tmp_path: Path) -> None:

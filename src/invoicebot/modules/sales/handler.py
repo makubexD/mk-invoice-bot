@@ -10,6 +10,8 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import (
     ids,
     records,
+    replies,  # noqa: F401  registers its screens
+    requests,  # noqa: F401  registers its screens
     rights,
     screens_cancel,  # noqa: F401  registers its screens
     screens_card,  # noqa: F401  registers its screens
@@ -19,6 +21,7 @@ from invoicebot.modules.sales import (
     screens_pay,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
     screens_send,  # noqa: F401  registers its screens
+    send,  # noqa: F401  registers its screens
     split,  # noqa: F401  registers its screens
     versions,  # noqa: F401  registers its screens
 )

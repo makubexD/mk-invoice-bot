@@ -274,10 +274,10 @@ async def _export(
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         current = await drafts.draft(ctx, quote.id)
-        if current is None or await _blocked(ctx, current):
+        if current is None or await blocked(ctx, current):
             return
     try:
-        pdf_id = await drive.save_pdf(files_of(task, seams), quote.id)
+        pdf = await drive.save_pdf(files_of(task, seams), quote.id)
     except (StorageUnavailable, LookupError) as err:
         logger.warning("the proforma PDF was not made", extra={"error_type": type(err).__name__})
         await _say_failed(task, msg)
@@ -286,10 +286,10 @@ async def _export(
         ctx = await task.message_context(conn, msg)
         if (current := await drafts.draft(ctx, quote.id)) is not None:
             today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
-            await show(ctx, current, _Preview(drive.pdf_link(pdf_id), today))
+            await show(ctx, current, _Preview(drive.pdf_link(pdf.file_id), today))
 
 
-async def _blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
+async def blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
     """No card without lines (VE-036) or with a line without a price (VE-027, R-Q29)."""
     kept: Sequence[records.Line] = await drafts.lines_of(ctx, quote)
     if not kept:
@@ -320,6 +320,7 @@ async def _card(ctx: ModuleContext, quote: records.Quote, preview: _Preview) -> 
     version = await records.current_version(ctx.conn, quote)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     buttons = (
+        button("send", ctx.texts["VE-131"], quote.id),
         button("edit", ctx.texts["VE-132"], quote.id),
         button("pdf", ctx.texts["VE-133"], quote.id),
     )

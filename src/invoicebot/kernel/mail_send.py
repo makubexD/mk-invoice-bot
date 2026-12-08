@@ -10,7 +10,7 @@ from __future__ import annotations
 import asyncio
 import base64
 import logging
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, replace
 from datetime import datetime
 from typing import Any
@@ -76,6 +76,8 @@ _LATER_SQL = """
     WHERE rfc_message_id = %s AND state = 'sending'
 """
 _DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sending'"
+_SENT_IDS_SQL = "SELECT message_id FROM k_mail_sends WHERE message_id = ANY(%s)"
+_SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
 
 _SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
 
@@ -110,7 +112,19 @@ def _draft(stored: Mapping[str, Any]) -> MailDraft:
         files=files,
         thread_id=stored["thread_id"],
         html=stored.get("html", ""),
+        replaces=stored.get("replaces"),
     )
+
+
+async def register_thread(conn: AsyncConnection[Any], thread_id: str, module: str, record: str) -> None:
+    """Have the thread's messages reach the module's ``record``; a registered thread keeps its owner."""
+    await conn.execute(_THREAD_SQL, (thread_id, module, record))
+
+
+async def sent_by_bot(conn: AsyncConnection[Any], message_ids: Sequence[str]) -> set[str]:
+    """Return which of these sent messages are recorded as a send of the bot's."""
+    cur = await conn.execute(_SENT_IDS_SQL, (list(message_ids),))
+    return {row[0] for row in await cur.fetchall()}
 
 
 async def is_sending(conn: AsyncConnection[Any], module: str, record: str) -> bool:
@@ -136,6 +150,9 @@ class MailSender:
     ) -> str | None:
         """Send ``draft`` for the module's record, with its creator in copy (R-Q14).
 
+        ``draft.replaces`` is a draft the record already has: it is written over and sent. When it is
+        gone the send fails, since it may have left from Gmail.
+
         Run it from ``after_commit``: it commits on its own. The outcome reaches the module's handler,
         now or from the sweep. Returns the send's id, or None when one is already on its way. When an
         earlier send turns out to have left, this one is dropped and nothing more is sent (E-D180).
@@ -148,19 +165,20 @@ class MailSender:
         send_id = uuid4().hex
         async with task.transaction() as conn:
             draft = await self._with_copy(conn, draft, creator)
+            stored = _stored(draft)
             values = (
                 send_id,
                 module,
                 record,
                 sent_by,
                 draft.thread_id,
-                Jsonb(_stored(draft)),
+                Jsonb(stored),
                 _LEASE_MINUTES,
             )
             inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
         if inserted is None:
             return None
-        row = _Row(send_id, module, record, sent_by, None, draft.thread_id, 1, inserted[0], _stored(draft))
+        row = _Row(send_id, module, record, sent_by, None, draft.thread_id, 1, inserted[0], stored)
         await self._attempt(task, row)
         return send_id
 
@@ -191,7 +209,7 @@ class MailSender:
         if row is None:
             return
         module, record, sent_by = row
-        await conn.execute(_THREAD_SQL, (sent.thread_id, module, record))
+        await register_thread(conn, sent.thread_id, module, record)
         await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
 
     async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, creator: str) -> MailDraft:
@@ -220,7 +238,10 @@ class MailSender:
         if draft_id is None:
             if row.mail is None:
                 raise ValueError("a send without its mail")
-            saved = await self._mail.save_draft(_draft(row.mail), row.send_id)
+            try:
+                saved = await self._mail.save_draft(_draft(row.mail), row.send_id, row.mail.get("replaces"))
+            except DraftGone as err:
+                raise StorageRefused("the draft to replace is gone") from err
             async with task.transaction() as conn:
                 cur = await conn.execute(_DRAFTED_SQL, (saved.id, saved.thread_id, row.send_id))
             if cur.rowcount == 0:

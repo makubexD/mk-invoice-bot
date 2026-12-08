@@ -49,6 +49,7 @@ def _deps() -> ModuleDeps:
         sheets=seam,
         media=seam,
         data_dir=Path("data"),
+        company_mail=seam,
     )
 
 

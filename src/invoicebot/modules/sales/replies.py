@@ -1,0 +1,268 @@
+"""A customer's answer in a quotation's thread (R-Q37 to R-Q39): told, and answered once by a person.
+
+The bot never guesses what the mail means and writes nothing back to the customer.
+"""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime
+from typing import Any, Final
+from urllib.parse import quote as url_quote
+from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
+from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import notices
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import drive, records, reply_files
+from invoicebot.modules.sales.audit import By, audit_change
+from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen
+from invoicebot.modules.sales.screens_card import visible_quote
+
+_SNIPPET_MAX: Final = 300
+_THREAD_URL: Final = "https://mail.google.com/mail/?authuser={account}#all/{thread}"
+#: The title of each answer, for VE-048.
+_ANSWERS: Final = {"accepted_paid": "VE-144", "accepted": "VE-145", "other": "VE-146"}
+
+_INSERT_SQL = """
+    INSERT INTO sales_events (quote_id, kind, message_id, snippet, attachments)
+    VALUES (%s, 'reply', %s, %s, %s)
+    RETURNING id
+"""
+_EVENT_SQL = """
+    SELECT id, quote_id, message_id, attachments, answer, answered_by, answered_at
+    FROM sales_events WHERE id = %s AND kind = 'reply' FOR UPDATE
+"""
+_ANSWER_SQL = "UPDATE sales_events SET answer = %s, answered_by = %s, answered_at = %s WHERE id = %s"
+_ACCEPT_SQL = """
+    UPDATE sales_quotes SET state = 'accepted', accepted_at = %s
+    WHERE id = %s AND state = 'sent'
+"""
+_RECEIPT_SQL = "SELECT max(receipt_id) FROM sales_shares WHERE quote_id = %s"
+_EVIDENCE_SQL = "SELECT file_id FROM sales_shares WHERE quote_id = %s AND receipt_id = %s"
+_THREAD_SQL = "SELECT thread_id FROM sales_quotes WHERE id = %s"
+
+
+@dataclass(frozen=True)
+class Reply:
+    """One reply of a customer, and who answered it."""
+
+    id: int
+    quote_id: int
+    message_id: str
+    attachments: list[reply_files.File]
+    answer: str | None
+    answered_by: str | None
+    answered_at: datetime | None
+
+
+def thread_link(account: str, thread_id: str) -> str:
+    """The thread in the company's Gmail."""
+    return _THREAD_URL.format(account=url_quote(account), thread=url_quote(thread_id))
+
+
+async def get_reply(conn: AsyncConnection[Any], event_id: int) -> Reply | None:
+    """The reply, locked to the commit, so one answer wins (R-Q39)."""
+    async with conn.cursor(row_factory=class_row(Reply)) as cursor:
+        await cursor.execute(_EVENT_SQL, (event_id,))
+        return await cursor.fetchone()
+
+
+async def accept(conn: AsyncConnection[Any], by: By, quote: records.Quote, reply: Reply, answer: str) -> None:
+    """Note the answer; a sent quotation becomes "Aceptada"."""
+    await conn.execute(_ANSWER_SQL, (answer, by.actor, by.at, reply.id))
+    await conn.execute(_ACCEPT_SQL, (by.at, quote.id))
+    await audit_change(conn, by, "accept", quote.number, {"answer": answer})
+
+
+async def lapsed(conn: AsyncConnection[Any], quote: records.Quote, today: date) -> date | None:
+    """The date it lapsed on, when it is "Vencida" or a sent one past its validity (R-Q37)."""
+    if quote.state not in ("sent", "lapsed"):
+        return None
+    until = (await records.current_version(conn, quote)).valid_until
+    if until is None or (quote.state == "sent" and until >= today):
+        return None
+    return until
+
+
+async def arrived(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    admins: tuple[str, ...],
+    quote_id: int,
+    mail: ReadMail,
+) -> None:
+    """Keep the reply and send VE-044, or VE-045 for a lapsed one, to the creator and the admin."""
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        return
+    files = reply_files.listed(mail.attachment_names)
+    cursor = await conn.execute(_INSERT_SQL, (quote_id, mail.id, mail.snippet, Jsonb(files)))
+    row = await cursor.fetchone()
+    event_id = 0 if row is None else row[0]
+    customer = await catalog_api.get_customer(conn, frozenset({"admin"}), quote.customer_id)
+    name = "" if customer is None else customer.short_name
+    until = await lapsed(conn, quote, task.now().astimezone(ZoneInfo(task.timezone)).date())
+    shown = "".join("\n" + task.texts["VE-523"].format(name=file["name"]) for file in files)
+    values: dict[str, object] = {"customer": name, "snippet": mail.snippet[:_SNIPPET_MAX]}
+    if until is None:
+        values["files"] = shown
+    else:
+        values["valid_until"] = f"{until:%d/%m/%Y}"
+    buttons = _choices(task, quote, event_id, until is not None)
+
+    async def tell(profile_id: str) -> None:
+        text_id = "VE-044" if until is None else "VE-045"
+        await task.notify(conn, profile_id, text_id, record=quote.number, buttons=buttons, **values)
+
+    await notices.send_notice(task.settings, "reply", (quote.created_by, *admins), tell)
+
+
+def _choices(task: TaskContext, quote: records.Quote, event_id: int, late: bool) -> tuple[Button, ...]:
+    """A cancelled quotation gets no buttons; a draft, nothing to accept."""
+    if quote.state == "cancelled":
+        return ()
+    other = button("rother", task.texts["VE-146"], event_id)
+    if late:
+        return (button("rver", task.texts["VE-147"], event_id), other)
+    if quote.state == "draft":
+        return (other,)
+    return (
+        button("rpay", task.texts["VE-144"], event_id),
+        button("racc", task.texts["VE-145"], event_id),
+        other,
+    )
+
+
+async def open_reply(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
+) -> tuple[Reply, records.Quote] | None:
+    """The reply still to be answered and its quotation; else say what became of it.
+
+    State and date are read again under the lock: a cancelled one is only shown.
+    """
+    reply = await get_reply(ctx.conn, int(arg)) if arg.isdecimal() else None
+    if reply is None or (seen := await visible_quote(ctx, str(reply.quote_id))) is None:
+        return None
+    quote = await records.get_quote(ctx.conn, seen.id, lock=True)
+    if quote is None:
+        return None
+    if reply.answered_by is not None:
+        await already(ctx, quote, reply)
+        return None
+    if quote.state == "cancelled":
+        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+        return None
+    return reply, quote
+
+
+async def already(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> None:
+    """VE-048: who answered first, when and what, with the way to the evidence and to correct it."""
+    names = await records.people_names(ctx.conn)
+    buttons: tuple[Button, ...] = ()
+    if reply.answer == "accepted_paid":
+        row = await (await ctx.conn.execute(_RECEIPT_SQL, (quote.id,))).fetchone()
+        if row is not None and row[0] is not None:
+            buttons = (
+                button("rproof", ctx.texts["VE-151"], f"{quote.id}_{row[0]}"),
+                button("fix", ctx.texts["VE-152"], f"{row[0]}_{quote.id}"),
+            )
+    at = reply.answered_at or ctx.now
+    await ctx.reply(
+        "VE-048",
+        record=quote.number,
+        buttons=buttons,
+        who=names.get(reply.answered_by or "", reply.answered_by or ""),
+        time=f"{at.astimezone(ZoneInfo(ctx.timezone)):%H:%M}",
+        what=ctx.texts[_ANSWERS.get(reply.answer or "", "VE-146")],
+    )
+
+
+async def _send_lapsed(ctx: ModuleContext, quote: records.Quote, reply: Reply, until: date) -> None:
+    """A reply that lapsed since its notice takes the VE-045 path."""
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+    cursor = await ctx.conn.execute("SELECT snippet FROM sales_events WHERE id = %s", (reply.id,))
+    row = await cursor.fetchone()
+    await ctx.reply(
+        "VE-045",
+        record=quote.number,
+        buttons=(
+            button("rver", ctx.texts["VE-147"], reply.id),
+            button("rother", ctx.texts["VE-146"], reply.id),
+        ),
+        customer="" if customer is None else customer.short_name,
+        snippet=("" if row is None else row[0] or "")[:_SNIPPET_MAX],
+        valid_until=f"{until:%d/%m/%Y}",
+    )
+
+
+async def still_open(ctx: ModuleContext, quote: records.Quote, reply: Reply) -> bool:
+    """Whether it may still be accepted; a lapsed one is answered with VE-045 instead (R-Q37)."""
+    until = await lapsed(ctx.conn, quote, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
+    if until is not None:
+        await _send_lapsed(ctx, quote, reply, until)
+    return until is None
+
+
+@screen("racc")
+async def _accepted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Aceptó, sin pago" (R-Q38)."""
+    if (found := await open_reply(ctx, seams, msg, arg)) is None:
+        return
+    reply, quote = found
+    if quote.state == "draft" or not await still_open(ctx, quote, reply):
+        return
+    await accept(ctx.conn, By(ctx.person, ctx.now), quote, reply, "accepted")
+    buttons = (button("rthread", ctx.texts["VE-150"], quote.id), button("exit", ctx.texts["VE-149"]))
+    await ctx.reply("VE-047", record=quote.number, buttons=buttons)
+
+
+@screen("rother")
+async def _something_else(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Otra cosa": noted, and nothing changes."""
+    if (found := await open_reply(ctx, seams, msg, arg)) is None:
+        return
+    reply, quote = found
+    await ctx.conn.execute(_ANSWER_SQL, ("other", ctx.person, ctx.now, reply.id))
+    buttons = [button("rthread", ctx.texts["VE-148"], quote.id), button("exit", ctx.texts["VE-149"])]
+    if quote.state in records.REOPENS:
+        buttons.insert(0, button("newver", ctx.texts["VE-147"], quote.id))
+    await ctx.reply("VE-046", record=quote.number, buttons=tuple(buttons))
+
+
+@screen("rver")
+async def _new_version(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Nueva versión" of a lapsed quotation, answering the reply."""
+    if (found := await open_reply(ctx, seams, msg, arg)) is None:
+        return
+    reply, quote = found
+    await ctx.conn.execute(_ANSWER_SQL, ("other", ctx.person, ctx.now, reply.id))
+    await SCREENS["newver"](ctx, seams, msg, str(quote.id))
+
+
+@screen("rthread")
+async def _thread(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Ver hilo" and "Responder": the thread in Gmail (VE-016)."""
+    if (quote := await visible_quote(ctx, arg)) is None:
+        return
+    row = await (await ctx.conn.execute(_THREAD_SQL, (quote.id,))).fetchone()
+    if row is not None and row[0] is not None:
+        await ctx.reply("VE-016", record=quote.number, link=thread_link(seams.account, row[0]))
+
+
+@screen("rproof")
+async def _proof(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Ver comprobante" (VE-079)."""
+    quote_id, _, receipt_id = arg.partition("_")
+    if (quote := await visible_quote(ctx, quote_id)) is None or not receipt_id.isdecimal():
+        return
+    cursor = await ctx.conn.execute(_EVIDENCE_SQL, (quote.id, int(receipt_id)))
+    row = await cursor.fetchone()
+    if row is not None and row[0] is not None:
+        await ctx.reply("VE-079", record=quote.number, link=drive.pdf_link(row[0]))
