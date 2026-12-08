@@ -12,9 +12,18 @@ from typing import Any
 import httpx
 import pytest
 
+from invoicebot.erp_google import company_mail
 from invoicebot.erp_google.company_mail import GmailCompanyMail
 from invoicebot.kernel.files import MediaFile
-from invoicebot.kernel.mail import DraftGone, HistoryGone, MailDraft, NewMail, SavedDraft, SentMail
+from invoicebot.kernel.mail import (
+    DraftGone,
+    HistoryGone,
+    MailDraft,
+    NewMail,
+    ReadMail,
+    SavedDraft,
+    SentMail,
+)
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
 SINCE = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
@@ -303,6 +312,7 @@ async def test_a_message_over_the_cap_comes_with_its_headers_only(
 
     assert read is not None
     assert (read.sender, read.subject, read.attachment_names) == ("a@example.com", "Fotos", ())
+    assert read.oversized
 
 
 async def test_a_deleted_message_reads_as_none(mail: GmailCompanyMail) -> None:
@@ -479,3 +489,216 @@ async def test_a_text_in_an_unusual_charset_is_read_as_utf8(
 
     assert read is not None
     assert read.body == "-aaaa"
+
+
+async def _read(gmail: FakeGmail, mail: GmailCompanyMail, text: str, labels: str = "INBOX") -> ReadMail:
+    gmail.answers["GET messages/m1"] = raw(text, [labels])
+    read = await mail.read("m1")
+    assert read is not None
+    return read
+
+
+async def test_an_html_table_gives_label_value_lines(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E34: unit data written as the rows of a table is read as lines, a quoted block marked."""
+    html = (
+        "<html><head><style>p {color: red}</style></head><body><div>Datos de\n la unidad:</div>"
+        "<table><tbody><tr><td><p>Placa:</p></td><td><p>ABC-123</p></td></tr>\n"
+        "<tr><th>Chofer</th>\n<td>Ana&nbsp;Perez</td></tr></tbody></table>"
+        "<table><tr><td><p>Hola</p><p>Saludos</p></td></tr></table>"
+        "<script>alert(1)</script><blockquote><p>Fecha anterior</p></blockquote></body></html>"
+    )
+
+    read = await _read(gmail, mail, f"From: a@example.com\nContent-Type: text/html\n\n{html}\n")
+
+    assert read.body == ""
+    assert read.html_text.split("\n") == [
+        "Datos de la unidad:",
+        "Placa: ABC-123",
+        "Chofer: Ana Perez",
+        "Hola",
+        "Saludos",
+        "> Fecha anterior",
+    ]
+
+
+@pytest.mark.parametrize("html", ["<![x", "<!-- sin fin", "<p " * 3000], ids=["decl", "comment", "tags"])
+async def test_broken_html_is_read_without_failing(
+    gmail: FakeGmail, mail: GmailCompanyMail, html: str
+) -> None:
+    """R-E34: the sender's markup never stops the read."""
+    read = await _read(gmail, mail, f"From: a@example.com\nContent-Type: text/html\n\nHola\n{html}\n")
+
+    assert read.html_text.startswith("Hola")
+
+
+@pytest.mark.parametrize("content_type", ["text/plain", "text/html"])
+async def test_an_oversized_text_is_cut(
+    gmail: FakeGmail, mail: GmailCompanyMail, monkeypatch: pytest.MonkeyPatch, content_type: str
+) -> None:
+    """R-E34: the text kept has a limit."""
+    monkeypatch.setattr(company_mail, "_MAX_BODY_CHARS", 10)
+
+    read = await _read(gmail, mail, f"From: a@example.com\nContent-Type: {content_type}\n\n{'abc ' * 100}\n")
+
+    assert len(read.body or read.html_text) == 10
+
+
+async def test_the_recipients_are_every_address_of_to_and_cc(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E32: display names, commas inside them and repeats do not change who received it."""
+    text = (
+        "From: a@example.com\n"
+        'To: "Perez, Ana" <Ana@example.com>, =?utf-8?q?Jos=C3=A9?= <jose@example.org>,\n'
+        " not-an-address\n"
+        "Cc: ana@example.com, carga@example.net;\n\nHola\n"
+    )
+
+    read = await _read(gmail, mail, text)
+
+    assert read.recipients == ("ana@example.com", "jose@example.org", "carga@example.net")
+
+
+async def test_hostile_address_headers_give_none(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E31: nesting past the parser's depth is no address, not a failed read."""
+    deep = "(" * 3000
+
+    read = await _read(gmail, mail, f"From: {deep}\nTo: {':' * 3000}\n\nHola\n")
+
+    assert (read.sender, read.recipients, read.verified) == ("", (), False)
+
+
+async def test_a_message_over_the_cap_still_names_its_recipients(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E32: the headers alone give who received it; nobody vouches for the sender."""
+    gmail.answers["GET messages/m1"] = raw("x" * CAP, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta(
+        "m1", ["INBOX"], From="a@example.com", To="b@example.com", Cc="c@example.com"
+    )
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.recipients, read.verified) == (("b@example.com", "c@example.com"), False)
+
+
+_VOUCHED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=pass header.from=example.com"
+_REFUSED = "mx.google.com; dkim=pass header.i=@example.com; dmarc=fail header.from=example.com"
+
+
+@pytest.mark.parametrize(
+    ("verdicts", "verified"),
+    [
+        ((_VOUCHED,), True),
+        (("mx.google.com; dkim=pass header.i=@Example.com header.s=a",), True),
+        (("mx.google.com; dkim=pass header.d=example.com; dmarc=none header.from=example.com",), True),
+        ((_REFUSED,), False),
+        ((_REFUSED, _VOUCHED), False),
+        (("mail.example.com; dmarc=pass header.from=example.com",), False),
+        (("mx.google.com; dkim=pass header.i=@other.example",), False),
+        (("mx.google.com; dkim=pass header.i=@mail.example.com",), False),
+        (("mx.google.com; dkim=fail header.i=@example.com",), False),
+        (("mx.google.com; spf=pass (x; dkim=pass header.i=@example.com )",), False),
+        ((), False),
+    ],
+    ids=[
+        "dmarc",
+        "dkim of the domain",
+        "dkim, no dmarc policy",
+        "dmarc fail",
+        "the sender's own header below",
+        "only the sender's own header",
+        "dkim of another domain",
+        "dkim of a subdomain",
+        "dkim fail",
+        "inside a comment",
+        "no verdict",
+    ],
+)
+async def test_a_sender_is_verified_only_by_gmails_verdict(
+    gmail: FakeGmail, mail: GmailCompanyMail, verdicts: tuple[str, ...], verified: bool
+) -> None:
+    """R-E31: DMARC pass, or DKIM pass for the sender's domain, as the mailbox itself found."""
+    stamped = "".join(f"Authentication-Results: {v}\n" for v in verdicts)
+
+    read = await _read(gmail, mail, f"{stamped}From: Ana <ana@example.com>\n\nHola\n")
+
+    assert read.verified is verified
+
+
+async def test_two_from_headers_are_not_verified(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E31: which sender the verdict was for cannot be told."""
+    text = f"Authentication-Results: {_VOUCHED}\nFrom: a@example.com\nFrom: b@other.example\n\nHola\n"
+
+    assert (await _read(gmail, mail, text)).verified is False
+
+
+async def test_an_oversized_attachment_is_refused(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E34: the download stops at the cap, so no byte of the file is handed over."""
+    text = (
+        f'Content-Type: application/pdf\nContent-Disposition: attachment; filename="a.pdf"\n\n{"x" * CAP}\n'
+    )
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    assert await mail.attachments("m1") == ()
+
+
+async def test_a_threads_headers_come_in_one_request(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E32: a reply's addresses need no message downloaded."""
+    from_agency = meta(
+        "m1",
+        ["INBOX"],
+        Authentication_Results=_VOUCHED,
+        From="a@example.com",
+        To="us@example.com, b@example.com",
+    )
+    draft = meta("m2", ["DRAFT"], From="us@example.com")
+    report = meta(
+        "m3", ["INBOX"], Content_Type='multipart/report; report-type="delivery-status"; boundary="x"'
+    )
+    gmail.answers["GET threads/t1"] = {"messages": [from_agency, draft, report]}
+
+    first, second = await mail.thread_headers("t1")
+
+    assert (first.sender, first.recipients) == ("a@example.com", ("us@example.com", "b@example.com"))
+    assert (first.verified, first.report) == (True, False)
+    assert (second.id, second.report, second.verified) == ("m3", True, False)
+    assert len(gmail.requests) == 1
+    assert "Authentication-Results" in gmail.requests[0].url.params.get_list("metadataHeaders")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # The verdict under Gmail's own is the sender's to write.
+        [("Authentication-Results", "mx.google.com; dmarc=fail"), ("Authentication-Results", _VOUCHED)],
+        [("Authentication-Results", _VOUCHED), ("From", "b@other.example")],
+    ],
+)
+async def test_a_threads_forged_headers_verify_nothing(
+    gmail: FakeGmail, mail: GmailCompanyMail, headers: list[tuple[str, str]]
+) -> None:
+    """R-E31, R-E32: only the topmost verdict counts, and one From."""
+    message = meta("m1", ["INBOX"], From="a@example.com")
+    message["payload"]["headers"][:0] = [{"name": n, "value": v} for n, v in headers]
+    gmail.answers["GET threads/t1"] = {"messages": [message]}
+
+    [read] = await mail.thread_headers("t1")
+
+    assert read.verified is False
+
+
+async def test_a_message_over_the_cap_keeps_its_verified_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E31: a big mail of a vouched sender links by itself like any other."""
+    gmail.answers["GET messages/m1"] = raw("From: a@example.com\n\n" + "x" * CAP, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta(
+        "m1", ["INBOX"], Authentication_Results=_VOUCHED, From="a@example.com"
+    )
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.verified, read.oversized) == (True, True)

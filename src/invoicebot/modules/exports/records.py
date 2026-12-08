@@ -203,6 +203,130 @@ ON CONFLICT (kind, key) DO UPDATE SET value = excluded.value
 _REMEMBERED_SQL = "SELECT value FROM exports_remembered WHERE kind = %s AND key = %s"
 
 
+_ADD_MAIL_SQL = """
+INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking, unverified_from)
+VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+"""
+_WAITING_MAIL_SQL = """
+SELECT message_id, thread_id, kind, operation_id FROM exports_mail
+WHERE kind IN ('files', 'receipt', 'unread') AND (retry_at IS NULL OR retry_at <= now())
+ORDER BY message_id
+"""
+_SET_MAIL_KIND_SQL = "UPDATE exports_mail SET kind = %s WHERE message_id = %s"
+# Each retry waits a minute longer than the one before.
+_COUNT_ATTEMPT_SQL = """
+UPDATE exports_mail SET attempts = attempts + 1, retry_at = now() + (attempts + 1) * interval '1 minute'
+WHERE message_id = %s RETURNING attempts
+"""
+# Mail ids grow with time, so the lowest is the operation's first: its booking thread.
+_BOOKING_THREAD_SQL = """
+SELECT thread_id FROM exports_mail WHERE operation_id = %s AND kind <> 'receipt'
+ORDER BY length(message_id), message_id LIMIT 1
+"""
+_THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
+_UNVERIFIED_ASKS_SQL = """
+SELECT count(*) FROM exports_mail
+WHERE unverified_from = %s AND kind = 'ask' AND answered_at IS NULL
+"""
+_ASKED_MAIL_SQL = """
+SELECT thread_id, booking FROM exports_mail
+WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
+"""
+_THREAD_WAITS_SQL = """
+SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask' AND answered_at IS NULL
+"""
+_ANSWER_MAIL_SQL = """
+UPDATE exports_mail SET operation_id = %s, answered_by = %s, answered_at = now(),
+    kind = CASE WHEN %s THEN 'unread' ELSE kind END
+WHERE thread_id = %s AND kind = 'ask' AND answered_at IS NULL
+"""
+
+
+@dataclass(frozen=True, slots=True)
+class MailRow:
+    """One mail the module took: linked, or asked about (R-E31).
+
+    ``files`` (the forwarder's), ``receipt`` (the customer's) and ``unread`` (linked by an answer, so
+    neither its text nor its files were read) wait to be read after the commit; then ``linked``.
+    """
+
+    message_id: str
+    thread_id: str
+    kind: Literal["linked", "ask", "files", "receipt", "unread"]
+    operation_id: int | None = None
+    booking: str | None = None
+    #: The sender of a question the mailbox does not vouch for (E-D485).
+    unverified_from: str | None = None
+
+
+async def add_mail(conn: AsyncConnection[Any], mail: MailRow) -> None:
+    """Record a mail; one already recorded stays as it is."""
+    values = (
+        mail.message_id,
+        mail.thread_id,
+        mail.kind,
+        mail.operation_id,
+        mail.booking,
+        mail.unverified_from,
+    )
+    await conn.execute(_ADD_MAIL_SQL, values)
+
+
+async def waiting_mail(conn: AsyncConnection[Any]) -> list[MailRow]:
+    """The mails whose files, or all of them, are due to be read."""
+    return [MailRow(*row) for row in await (await conn.execute(_WAITING_MAIL_SQL)).fetchall()]
+
+
+async def set_mail_kind(
+    conn: AsyncConnection[Any], message_id: str, kind: Literal["linked", "unread", "files"]
+) -> None:
+    """Mark what is left to do with a recorded mail."""
+    await conn.execute(_SET_MAIL_KIND_SQL, (kind, message_id))
+
+
+async def count_attempt(conn: AsyncConnection[Any], message_id: str) -> int:
+    """Note one more failed reading of a recorded mail, and return how many there are."""
+    row = await (await conn.execute(_COUNT_ATTEMPT_SQL, (message_id,))).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def booking_thread(conn: AsyncConnection[Any], operation_id: int) -> str | None:
+    """The mail thread of the operation's booking, or None while it has none."""
+    row = await (await conn.execute(_BOOKING_THREAD_SQL, (operation_id,))).fetchone()
+    return None if row is None else row[0]
+
+
+async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:
+    """Whether this thread was already asked about, answered or not."""
+    return await (await conn.execute(_THREAD_ASKED_SQL, (thread_id,))).fetchone() is not None
+
+
+async def unverified_asks(conn: AsyncConnection[Any], sender: str) -> int:
+    """How many questions about this unverified sender wait for an answer."""
+    row = await (await conn.execute(_UNVERIFIED_ASKS_SQL, (sender,))).fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | None:
+    """The question about this mail still unanswered, held until the transaction ends; else None."""
+    row = await (await conn.execute(_ASKED_MAIL_SQL, (message_id,))).fetchone()
+    return None if row is None else MailRow(message_id, row[0], "ask", booking=row[1])
+
+
+async def thread_waits(conn: AsyncConnection[Any], thread_id: str) -> bool:
+    """Whether the question about this thread is still unanswered."""
+    return await (await conn.execute(_THREAD_WAITS_SQL, (thread_id,))).fetchone() is not None
+
+
+async def answer_mail(conn: AsyncConnection[Any], by: By, thread_id: str, operation_id: int | None) -> None:
+    """Answer the thread's question for every mail held under it; no operation means "Ninguna".
+
+    With an operation, those mails are then read as its own.
+    """
+    values = (operation_id, by.actor, operation_id is not None, thread_id)
+    await conn.execute(_ANSWER_MAIL_SQL, values)
+
+
 async def create_operation(
     conn: AsyncConnection[Any], by: By, quote_id: int, number: str, customer_id: int
 ) -> Operation | None:
@@ -307,6 +431,12 @@ async def answer_notice(conn: AsyncConnection[Any], by: By, operation: Operation
     """Stop offering the load notice; ``told`` says whether the contact was (R-E12)."""
     await conn.execute(_NOTICE_SQL, (True, operation.id))
     await audit_change(conn, by, "notice", operation.number, {"told": told})
+
+
+async def reopen_notice(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """Offer the load notice again: the mail that told the contact came back (R-E33)."""
+    await conn.execute(_NOTICE_SQL, (False, operation.id))
+    await audit_change(conn, by, "notice", operation.number, {"bounced": True})
 
 
 async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operation) -> bool:

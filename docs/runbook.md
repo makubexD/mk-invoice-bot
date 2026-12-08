@@ -1215,8 +1215,14 @@ When it is done, turn it on after P1 to P8 of
 
 ### Embarques (`exports`)
 
-E6 covers the container from the confirmation to the DAM that closes it. The documents are sent to the forwarder by
-hand: the bot gives the text to copy and "Ya los envié" records it.
+E6 covers the container from the confirmation to the DAM that closes it. For a booking with a mail thread the bot
+offers "Enviar"; without one it gives the text to copy and "Ya los envié" records it.
+
+**The forwarder's mail** needs the company mailbox (the same one Ventas sends from) and, in /admin, "Ajustes",
+"Embarques", "Correos de agencia". A mail from one of those addresses is linked by its thread or its booking number;
+otherwise the bot asks which operation it is. What a mail says (date, unit, files) changes nothing until someone taps.
+Before the first "Enviar", read the recipients on the screen: ⚠ marks an address the thread did not have before.
+The load notice has "Enviar" only when the supplier's contact has an email on its card.
 
 - **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
   either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1

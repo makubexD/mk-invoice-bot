@@ -193,9 +193,27 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if any(f.kind == "invoice" for f in await records.files_of(ctx.conn, operation.id)):
         rows.append(button("correct", ctx.texts["EM-113"], operation.id))
     rows += await _late_rows(ctx, operation)
+    if await records.booking_thread(ctx.conn, operation.id) is not None:
+        rows.append(button("mails", ctx.texts["EM-180"], operation.id))
     rows += _cancel_button(ctx, operation)
     rows.append(button("open", ctx.texts["EM-117"], operation.id))
     await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
+
+
+@screen("mails")
+async def _mails(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Correos": the booking thread in the company's Gmail (R-E7)."""
+    found = await _found(ctx, int(arg)) if arg.isdecimal() else None
+    if found is None:
+        await home(ctx)
+        return
+    operation = found[0]
+    if (thread_id := await records.booking_thread(ctx.conn, operation.id)) is None:
+        await card(ctx, seams, operation.id)
+        return
+    back = (button("open", ctx.texts["EM-117"], operation.id),)
+    link = sales_api.thread_link(seams.company_address, thread_id)
+    await ctx.reply("EM-542", record=operation.number, buttons=back, link=link)
 
 
 async def _late_rows(ctx: ModuleContext, operation: records.Operation) -> list[Button]:

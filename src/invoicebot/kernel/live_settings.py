@@ -89,7 +89,9 @@ class PercentKind:
 
 @dataclass(frozen=True)
 class TextKind:
-    """A short line of text."""
+    """A line of text; ``max_chars`` is for one longer than /admin's usual short line."""
+
+    max_chars: int | None = None
 
 
 @dataclass(frozen=True)

@@ -19,6 +19,7 @@ from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, scr
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import FILE_STEP, ask_file
 from invoicebot.modules.exports.screens_place import workable
+from invoicebot.modules.exports.screens_send import send_button
 from invoicebot.modules.sales import api as sales_api
 
 #: The lines EM-047 holds; the rest follow in a message without buttons.
@@ -255,6 +256,7 @@ async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[r
     else:
         await _unaccept(ctx, operation)
     buttons = (
+        *await send_button(ctx, operation, "correction"),
         button("correct", ctx.texts["EM-113"], operation.id),
         button("open", ctx.texts["EM-117"], operation.id),
     )

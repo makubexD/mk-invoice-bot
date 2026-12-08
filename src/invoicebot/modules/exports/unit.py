@@ -65,6 +65,13 @@ def label(name: str) -> str:
     return _FIELDS[name][0]
 
 
+def line(name: str, value: object) -> str:
+    """The fact as shown: its label and value, "—" when there is none."""
+    if isinstance(value, Decimal):
+        value = f"{value.normalize():f} kg"
+    return f"{label(name)}: {value or '—'}"
+
+
 def names() -> tuple[str, ...]:
     """Every fact, in the order it is shown."""
     return tuple(_FIELDS)

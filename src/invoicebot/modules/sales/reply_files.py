@@ -13,6 +13,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers
+from invoicebot.kernel.files import kind_of
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
@@ -27,7 +28,6 @@ logger = logging.getLogger(__name__)
 MAX_FILES: Final = 5
 _NAME_MAX: Final = 80
 _SUFFIXES: Final = frozenset({".pdf", ".jpg", ".jpeg", ".png"})
-_SIGNATURES: Final = ((b"%PDF-", "pdf"), (b"\xff\xd8\xff", "jpg"), (b"\x89PNG\r\n\x1a\n", "png"))
 
 _WAITING_SQL = """
     SELECT id, quote_id, message_id, attachments FROM sales_events
@@ -40,11 +40,6 @@ _SET_SQL = "UPDATE sales_events SET attachments = %s WHERE id = %s"
 
 #: ``part`` is the file's place among the message's files; ``file_id`` is None until it is in Drive.
 type File = dict[str, Any]
-
-
-def kind_of(data: bytes) -> str | None:
-    """The extension of a PDF or a photo, told by its first bytes; None for anything else."""
-    return next((ext for start, ext in _SIGNATURES if data.startswith(start)), None)
 
 
 def clean_name(name: str) -> str:

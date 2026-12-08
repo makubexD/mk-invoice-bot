@@ -37,12 +37,12 @@ async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: 
         return
     operation = await gate.confirm(ctx.conn, By(ctx.person, ctx.now), sale.id)
     if operation is None:
-        await _refused(ctx, sale.id)
+        await refused(ctx, sale.id)
         return
-    await _tell_confirmed(ctx, seams, operation)
+    await tell_confirmed(ctx, seams, operation)
 
 
-async def _tell_confirmed(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
+async def tell_confirmed(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
     """EM-007 to the representative and EM-008 to the admin, whoever of them confirmed (R-E6)."""
     thanked = await gate.active_representative(ctx.conn, operation.customer_id)
     if thanked == ctx.person:
@@ -59,7 +59,7 @@ async def _tell_confirmed(ctx: ModuleContext, seams: Seams, operation: records.O
         await ctx.notify(admin, "EM-008", record=operation.number, buttons=buttons, **values)
 
 
-async def _refused(ctx: ModuleContext, quote_id: int) -> None:
+async def refused(ctx: ModuleContext, quote_id: int) -> None:
     """Say why: already confirmed, naming no one, or cancelled; else the home.
 
     A representative may be told only the first (R-E5), so any other refusal says nothing to them.

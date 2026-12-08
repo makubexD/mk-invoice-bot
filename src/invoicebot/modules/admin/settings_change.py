@@ -104,7 +104,12 @@ async def _ask(ctx: ModuleContext, key: str) -> None:
         return
     at = IMAGE_STEP if isinstance(setting.kind, ImageKind) else _ASK_STEP
     await ctx.set_focus(at, {"key": key})
-    await ctx.reply(_ASK[type(setting.kind)], buttons=(step.cancel(ctx, key),), max=step.TEXT_MAX_CHARS)
+    await ctx.reply(_ASK[type(setting.kind)], buttons=(step.cancel(ctx, key),), max=_max_chars(setting.kind))
+
+
+def _max_chars(kind: SettingKind) -> int:
+    """The longest text typed for a setting."""
+    return (kind.max_chars if isinstance(kind, TextKind) else None) or step.TEXT_MAX_CHARS
 
 
 def _kind_of[K: SettingKind](task: TaskContext, key: str, wanted: type[K]) -> K:
@@ -173,7 +178,8 @@ async def _take_percent(ctx: ModuleContext, key: str, text: str, msg: InboundMes
 
 
 async def _take_text(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
-    if not (0 < len(text) <= step.TEXT_MAX_CHARS and text.isprintable()):
+    _section, setting = step.of(ctx, key)
+    if not (0 < len(text) <= _max_chars(setting.kind) and text.isprintable()):
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
         return
     await _confirm(ctx, key, text)

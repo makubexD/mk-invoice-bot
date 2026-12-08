@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 from functools import partial
 
 from invoicebot.kernel.access import Roles
@@ -27,11 +28,24 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, handler, ids, images, reminders, screens, screens_files
-from invoicebot.modules.exports.settings import ExportsSettings, exports_section
+from invoicebot.modules.exports import (
+    gate,
+    handler,
+    ids,
+    images,
+    mail_files,
+    mail_in,
+    reminders,
+    screens,
+    screens_files,
+)
+from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
+
+
+_MAIL_FILES_EVERY = timedelta(minutes=1)
 
 
 def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -55,6 +69,7 @@ def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[Exports
         Setting("exports.logo", EXPORTS, "EM-530", images.kind("logo", media, slots)),
         Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
         Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
+        Setting("exports.forwarder_emails", EXPORTS, "EM-540", TextKind(FORWARDERS_MAX_CHARS), "EM-541"),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
@@ -85,6 +100,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.media,
         deps.slots,
         deps.reader,
+        deps.company_mail,
+        deps.mail_sender,
+        deps.company_address,
     )
     return Module(
         name=NAME,
@@ -98,8 +116,10 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         guest=gate.GUEST,
+        mail=mail_in.ExportsMail(settings),
         periodic=(
             PeriodicTask("gate", gate.EVERY, gate.ask),
+            PeriodicTask("mail_files", _MAIL_FILES_EVERY, partial(mail_files.run, seams=seams)),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
         ),
     )

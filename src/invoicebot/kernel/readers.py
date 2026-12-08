@@ -43,7 +43,7 @@ _AREAS_BY_BUTTON: Final = {
 _ANYONE: Final = frozenset({"AD-006", "AD-026", "AD-027", "AD-029", "AD-033", "AD-034"})
 #: Module texts that Ajustes answers a refused value with, to someone who may hold only ``admin``.
 ADMIN_ANSWERS: Final = frozenset(
-    {"CA-370", "CP-532", "EM-036", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548"}
+    {"CA-370", "CP-532", "EM-036", "EM-541", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548"}
     | {"VE-534", "VE-535", "VE-536"}
 )
 

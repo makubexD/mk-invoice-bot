@@ -19,13 +19,14 @@ from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage, Message
 from email.policy import Policy, default
-from email.utils import parseaddr
+from email.utils import getaddresses
 from html import unescape
 from typing import Any
 
 import httpx
 
 from invoicebot.erp_google import storage_errors
+from invoicebot.erp_google.html_text import lines_of
 from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
@@ -55,7 +56,16 @@ _MAIL_DOMAIN = _MAIL_SYSTEM.rpartition("@")[2]
 _COMMENT_OR_QUOTE = re.compile(r'"(?:[^"\\]|\\.)*"|\([^()]*\)')
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
-_METADATA = ("From", "Subject", "Message-ID", SEND_HEADER)
+_METADATA = (
+    "From",
+    "To",
+    "Cc",
+    "Subject",
+    "Message-ID",
+    SEND_HEADER,
+    "Content-Type",
+    "Authentication-Results",
+)
 _ERROR_MAX_BYTES = 64 * 1024
 #: Pages of 100 read from one listing; a longer one is not read to its end.
 _MAX_PAGES = 5
@@ -69,6 +79,11 @@ _MAX_REFERENCES = 20
 _MAX_TEXT_CHARS = 500
 #: How much of a mail's text is kept: a request's lines are near its start.
 _MAX_BODY_CHARS = 20_000
+#: How much HTML is parsed for that text: markup is most of it.
+_MAX_HTML_BYTES = 200_000
+#: Header characters parsed for addresses, and addresses kept.
+_MAX_ADDRESS_CHARS = 10_000
+_MAX_RECIPIENTS = 50
 #: Search compares a send's time with Gmail's own, which may differ by a little.
 _CLOCK_SLACK = timedelta(minutes=1)
 
@@ -79,13 +94,17 @@ class _TooLarge(GoogleError):
 
 @dataclass(frozen=True)
 class _Meta:
-    """A message's id, labels and the headers asked for, with lower-case names."""
+    """A message's id, labels and the headers asked for.
+
+    ``headers`` is one value a lower-case name; ``lines`` keeps every one, in the message's order.
+    """
 
     id: str
     thread_id: str
     labels: frozenset[str]
     received: datetime
     headers: Mapping[str, str]
+    lines: tuple[tuple[str, str], ...]
 
     @property
     def sent(self) -> bool:
@@ -126,12 +145,14 @@ def _meta(body: Mapping[str, Any]) -> _Meta:
         received = datetime.fromtimestamp(int(body.get("internalDate", "0")) / 1000, UTC)
     except (TypeError, ValueError, OverflowError) as err:
         raise GoogleError() from err
+    lines = tuple((str(h.get("name", "")), str(h.get("value", ""))) for h in headers)
     return _Meta(
         _text(body.get("id")),
         _text(body.get("threadId")),
         frozenset(str(label) for label in labels),
         received,
-        {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in headers},
+        {name.lower(): value for name, value in lines},
+        lines,
     )
 
 
@@ -163,21 +184,54 @@ def _codec(charset: str | None) -> str:
     return name if name.startswith(_CHARSETS) else "utf-8"
 
 
-def _body(message: Message) -> str:
-    """Return the first plain-text part that is not a file, its lines cleaned as headers are.
-
-    shortcut: an HTML-only mail gives nothing; the mail programs customers use send both.
-    """
+def _part_text(message: Message, content_type: str, max_bytes: int) -> str:
+    """Return the first part of that type that is not a file, reading at most ``max_bytes``."""
     for part in message.walk():
-        if part.get_content_type() != "text/plain" or part.get_filename():
+        if part.get_content_type() != content_type or part.get_filename():
             continue
         payload = part.get_payload(decode=True)
-        if not isinstance(payload, bytes):
-            continue
-        # Only as much as can be kept is decoded.
-        text = payload[: _MAX_BODY_CHARS * 4].decode(_codec(part.get_content_charset()), "replace")
-        return "\n".join(_line(line) for line in text[:_MAX_BODY_CHARS].splitlines())
+        if isinstance(payload, bytes):
+            return payload[:max_bytes].decode(_codec(part.get_content_charset()), "replace")
     return ""
+
+
+def _cleaned(lines: list[str]) -> str:
+    """Return the lines cleaned as headers are, cut to the text kept."""
+    return "\n".join(_line(line) for line in lines)[:_MAX_BODY_CHARS]
+
+
+def _body(message: Message) -> str:
+    # Only as much as can be kept is decoded.
+    text = _part_text(message, "text/plain", _MAX_BODY_CHARS * 4)
+    return _cleaned(text[:_MAX_BODY_CHARS].splitlines())
+
+
+def _html_text(message: Message) -> str:
+    return _cleaned(lines_of(_part_text(message, "text/html", _MAX_HTML_BYTES)))
+
+
+def _addresses(values: list[str]) -> tuple[str, ...]:
+    """Return the mail addresses of header values, lower-cased, each once."""
+    try:
+        found = getaddresses([_line_of_addresses(v) for v in values], strict=False)
+    except RecursionError:
+        # Brackets or colons nested past the parser: no address can be told.
+        return ()
+    addresses = dict.fromkeys(a.lower() for _, a in found if is_mail_address(a))
+    return tuple(addresses)[:_MAX_RECIPIENTS]
+
+
+def _line_of_addresses(value: str) -> str:
+    return " ".join(value.split())[:_MAX_ADDRESS_CHARS]
+
+
+def _raw_headers(message: Message, name: str) -> list[str]:
+    """Return a header's values unparsed: the structured parser fails on some of them."""
+    return [str(value) for key, value in message.raw_items() if key.lower() == name]
+
+
+def _sender(values: list[str]) -> str:
+    return next(iter(_addresses(values[:1])), "")
 
 
 def _bounded_parse(raw: bytes) -> Message:
@@ -215,34 +269,91 @@ def _recipient(block: Message) -> str:
     return _line(block.get("Final-Recipient")).rpartition(";")[2].strip().lower()
 
 
-def _from_gmail(message: Message) -> bool:
-    """Whether Gmail says the message passes DMARC for its mail system (E-D357).
+def _verdict(message: Message) -> list[list[str]]:
+    """Return the results of Gmail's own authentication header, each as lower-case words (E-D357).
 
     ``From`` is whatever the sender wrote. Only the topmost verdict counts: Gmail adds its own above
     the headers a message arrives with.
     """
-    verdicts = message.get_all("Authentication-Results") or []
+    verdicts = _raw_headers(message, "authentication-results")
     if not verdicts:
+        return []
+    authserv, *results = _COMMENT_OR_QUOTE.sub(" ", verdicts[0]).split(";")
+    if authserv.strip().lower() != _AUTHSERV:
+        return []
+    return [words for result in results if (words := result.lower().split())]
+
+
+def _dmarc(results: list[list[str]]) -> list[str]:
+    """Return the one DMARC result, or nothing when there is none or more than one."""
+    found = [words for words in results if words[0].startswith("dmarc=")]
+    return found[0] if len(found) == 1 else []
+
+
+def _dmarc_pass(results: list[list[str]], domain: str) -> bool:
+    words = _dmarc(results)
+    return words[:1] == ["dmarc=pass"] and f"header.from={domain}" in words
+
+
+def _dkim_pass(results: list[list[str]], domain: str) -> bool:
+    """Whether a signature of exactly ``domain`` passed."""
+    return any(
+        word.startswith(("header.i=", "header.d=")) and word.partition("=")[2].rpartition("@")[2] == domain
+        for words in results
+        if words[0] == "dkim=pass"
+        for word in words[1:]
+    )
+
+
+def _verified(message: Message, sender: str) -> bool:
+    """Whether DMARC, or DKIM for the sender's domain, passed (R-E31)."""
+    domain = sender.rpartition("@")[2]
+    if not domain or len(_raw_headers(message, "from")) != 1:
         return False
-    authserv, *results = _COMMENT_OR_QUOTE.sub(" ", str(verdicts[0])).split(";")
-    dmarc = [w for r in results if (w := r.lower().split()) and w[0].startswith("dmarc=")]
-    if authserv.strip().lower() != _AUTHSERV or len(dmarc) != 1:
+    results = _verdict(message)
+    if _dmarc(results)[:1] == ["dmarc=fail"]:
         return False
-    return dmarc[0][0] == "dmarc=pass" and f"header.from={_MAIL_DOMAIN}" in dmarc[0]
+    return _dmarc_pass(results, domain) or _dkim_pass(results, domain)
 
 
 def _attached(raw: bytes) -> tuple[MediaFile, ...]:
     return tuple(_file(part) for part in _files(_bounded_parse(raw)))
 
 
-def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
-    message = _bounded_parse(raw)
-    sender = parseaddr(_line(message.get("From")))[1].lower()
-    report = message.get_content_type() == "multipart/report" and (
+def _is_report(message: Message) -> bool:
+    return message.get_content_type() == "multipart/report" and (
         str(message.get_param("report-type", "")).lower() == "delivery-status"
     )
+
+
+def _addressed_to(message: Message) -> tuple[str, ...]:
+    return _addresses(_raw_headers(message, "to") + _raw_headers(message, "cc"))
+
+
+def _of_headers(meta: _Meta) -> ReadMail:
+    """What a message's headers say about who is in it, read as :func:`_parsed` reads them."""
+    message = Message()
+    for name, value in meta.lines:
+        message.set_raw(name, value)  # appended: the topmost verdict stays first
+    sender = _sender(_raw_headers(message, "from"))
+    return ReadMail(
+        meta.id,
+        meta.thread_id,
+        meta.labels,
+        meta.received,
+        sender=sender,
+        report=_is_report(message),
+        recipients=_addressed_to(message),
+        verified=not meta.sent and _verified(message, sender),
+    )
+
+
+def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
+    message = _bounded_parse(raw)
+    sender = _sender(_raw_headers(message, "from"))
+    report = _is_report(message)
     bounced = ""
-    ours = sender == _MAIL_SYSTEM and not meta.sent and _from_gmail(message)
+    ours = sender == _MAIL_SYSTEM and not meta.sent and _dmarc_pass(_verdict(message), _MAIL_DOMAIN)
     failures = _failures(message) if report and ours else []
     failed_to: tuple[str, ...] = ()
     if failures:
@@ -263,6 +374,9 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         bounced_id=bounced,
         failed_to=failed_to,
         body=_body(message),
+        html_text=_html_text(message),
+        recipients=_addressed_to(message),
+        verified=not meta.sent and _verified(message, sender),
     )
 
 
@@ -376,6 +490,12 @@ class GmailCompanyMail:
         async with storage_errors():
             return tuple(m.id for m in await self._thread(thread_id) if "DRAFT" not in m.labels)
 
+    async def thread_headers(self, thread_id: str) -> tuple[ReadMail, ...]:
+        """Return the thread's messages, drafts left out, from one request of their headers."""
+        async with storage_errors():
+            found = await self._thread(thread_id)
+            return tuple(_of_headers(m) for m in found if "DRAFT" not in m.labels)
+
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message; one over the byte or part cap comes with its headers only."""
         async with storage_errors():
@@ -469,14 +589,11 @@ class GmailCompanyMail:
         meta = await self._metadata(message_id)
         if meta is None:
             return None
-        return ReadMail(
-            meta.id,
-            meta.thread_id,
-            meta.labels,
-            meta.received,
-            sender=parseaddr(_line(meta.headers.get("from")))[1].lower(),
+        return replace(
+            _of_headers(meta),
             subject=_line(meta.headers.get("subject")),
             send_id=_line(meta.headers.get(SEND_HEADER.lower())),
+            oversized=True,
         )
 
     async def _metadata(self, message_id: str) -> _Meta | None:

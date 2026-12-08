@@ -1,12 +1,31 @@
-"""The load notice to copy for the supplier's contact (R-E12)."""
+"""The load notice for the supplier's contact: to copy (R-E12), or sent by mail (R-E33)."""
 
 from __future__ import annotations
 
+from dataclasses import dataclass
+from hashlib import sha256
+
+from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records
 from invoicebot.modules.exports.screens import Seams, button
 from invoicebot.modules.exports.screens_card import card
+
+
+@dataclass(frozen=True, slots=True)
+class Notice:
+    """The notice that is due: who it is for, what it says and the address on the card, if any."""
+
+    contact: str
+    supplier: str
+    text: str
+    email: str | None
+
+    @property
+    def mark(self) -> str:
+        """Short stamp of the address and text, so "Enviar" sends only what was shown."""
+        return sha256(f"{self.email}\n{self.text}".encode()).hexdigest()[:8]
 
 
 async def offer_notice(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
@@ -16,18 +35,24 @@ async def offer_notice(ctx: ModuleContext, seams: Seams, operation_id: int) -> N
     for "Va al puerto", which has neither branch nor contact.
     """
     operation = await records.get_operation(ctx.conn, operation_id)
-    if operation is None or (values := await _values(ctx, operation)) is None:
+    if operation is None or (notice := await due_notice(ctx, operation)) is None:
         await card(ctx, seams, operation_id)
         return
-    buttons = (
+    contact = notice.contact
+    buttons: tuple[Button, ...] = (
         button("told", ctx.texts["EM-121"], operation.id),
         button("untold", ctx.texts["EM-122"], operation.id),
     )
+    can_send = seams.mail_sender is not None and seams.mail_sender.held is not None
+    if can_send and notice.email:
+        contact = f"{contact} <{notice.email}>"
+        buttons = (button("ntell", ctx.texts["EM-145"], f"{operation.id}_{notice.mark}"), *buttons)
+    values = {"contact": contact, "supplier": notice.supplier, "text": notice.text}
     await ctx.reply("EM-018", record=operation.number, buttons=buttons, **values)
 
 
-async def _values(ctx: ModuleContext, operation: records.Operation) -> dict[str, object] | None:
-    """What EM-018 says, or None while the notice is not due."""
+async def due_notice(ctx: ModuleContext, operation: records.Operation) -> Notice | None:
+    """The notice, or None while it is not due."""
     day, hour, branch_id = operation.load_date, operation.load_time, operation.branch_id
     if operation.noticed_at is not None or day is None or hour is None or branch_id is None:
         return None
@@ -48,4 +73,4 @@ async def _values(ctx: ModuleContext, operation: records.Operation) -> dict[str,
         booking=operation.booking or "—",
     )
     name = "" if supplier is None else supplier.short_name
-    return {"contact": contact.name, "supplier": name, "text": text}
+    return Notice(contact.name, name, text, contact.email)

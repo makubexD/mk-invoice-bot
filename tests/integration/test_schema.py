@@ -36,6 +36,7 @@ EXPECTED_TABLES = {
     "exports_documents",
     "exports_files",
     "exports_images",
+    "exports_mail",
     "exports_operations",
     "exports_remembered",
     "exports_reminders",
