@@ -13,6 +13,7 @@ from typing import Any
 
 from psycopg import AsyncConnection, sql
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 
 from invoicebot.modules.exports import records
 from invoicebot.modules.exports.audit import By, audit_change
@@ -31,6 +32,8 @@ class Documents:
     invoice_ok_by: str | None = None
     sent_at: datetime | None = None
     sent_by: str | None = None
+    #: The last BL draft's comparison: its ``file`` id and one row per fact.
+    bl_checks: dict[str, Any] | None = None
     bl_approved_at: datetime | None = None
     bl_approved_by: str | None = None
     bl_asked_at: datetime | None = None
@@ -73,8 +76,9 @@ async def save(
         sql.SQL(", ").join(sql.Placeholder(column) for column in changes),
         sql.SQL(", ").join(sql.SQL("{} = excluded.{}").format(c, c) for c in columns),
     )
-    await conn.execute(query, dict(changes))
-    fields = {name: None if value is None else str(value) for name, value in changes.items()}
+    values = {name: Jsonb(value) if isinstance(value, dict) else value for name, value in changes.items()}
+    await conn.execute(query, values)
+    fields = {name: _audited(value) for name, value in changes.items()}
     await audit_change(conn, by, "documents", operation.number, fields)
 
 
@@ -101,3 +105,10 @@ async def save_weight(
 async def drop_weights(conn: AsyncConnection[Any], operation_id: int) -> None:
     """Forget the kept weights: they belong to the lines of the version agreed until now (E-D455)."""
     await conn.execute("DELETE FROM exports_weights WHERE operation_id = %s", (operation_id,))
+
+
+def _audited(value: object) -> str | None:
+    """``value`` as the audit row holds it; of a comparison, only which file it is of."""
+    if isinstance(value, dict):
+        return f"archivo {value['file']}"
+    return None if value is None else str(value)

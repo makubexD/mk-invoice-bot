@@ -115,6 +115,8 @@ async def _buttons(
     found = _DOES.get(steps.next_step(operation, unit, noted))
     if found == _DOES["packing"] and noted.packing_list_at is not None:
         found = ("invoice", "EM-133")  # the list is done; the step still waits for the invoice
+    if found == _DOES["bl"] and noted.bl_checks is not None:
+        found = ("blsee", "EM-177")
     if noted.invoice_ok_at is not None and noted.packing_list_at is not None and noted.sent_at is None:
         found = ("send", "EM-145")
     if found is not None:

@@ -156,6 +156,17 @@ WHERE o.state = 'open' AND o.load_mode = 'branch' AND o.load_date IS NOT NULL
   AND o.load_time IS NOT NULL AND u.guide_done_at IS NULL
 ON CONFLICT DO NOTHING
 """
+_PLAN_BL_SQL = """
+INSERT INTO exports_reminders (operation_id, kind, due_at)
+SELECT o.id, 'bl', max(f.added_at) + %s
+FROM exports_operations o
+JOIN exports_files f ON f.operation_id = o.id AND f.kind = 'bl_draft'
+LEFT JOIN exports_documents d ON d.operation_id = o.id
+WHERE o.state = 'open' AND d.bl_approved_at IS NULL AND d.sailed_on IS NULL
+  AND NOT EXISTS (SELECT 1 FROM exports_files x WHERE x.operation_id = o.id AND x.kind = 'bl_final')
+GROUP BY o.id
+ON CONFLICT DO NOTHING
+"""
 _PLAN_DOCUMENTS_SQL = """
 INSERT INTO exports_reminders (operation_id, kind, due_at)
 SELECT o.id, 'documents', CASE
@@ -366,6 +377,11 @@ async def plan_document_reminders(
     """
     params = {"zone": timezone, "documents_at": documents_at, "summary_at": summary_at}
     await conn.execute(_PLAN_DOCUMENTS_SQL, params)
+
+
+async def plan_bl_reminders(conn: AsyncConnection[Any], every: timedelta) -> None:
+    """Give each BL draft that waits for approval its first reminder, ``every`` after it (R-E28)."""
+    await conn.execute(_PLAN_BL_SQL, (every,))
 
 
 async def due_reminder(conn: AsyncConnection[Any], kind: ReminderKind) -> int | None:

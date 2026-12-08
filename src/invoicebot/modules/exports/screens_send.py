@@ -27,6 +27,11 @@ async def _ready(ctx: ModuleContext, seams: Seams, arg: str) -> records.Operatio
     return operation
 
 
+def invoice_number(filed: list[records.File]) -> str:
+    """The newest invoice's number among ``filed``; empty when none was noted."""
+    return next((f.doc for f in reversed(filed) if f.kind == "invoice" and f.doc is not None), "")
+
+
 @screen("send")
 async def _send(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-053: what to send by hand."""
@@ -35,8 +40,7 @@ async def _send(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     filed = await records.files_of(ctx.conn, operation.id)
     packing = [f for f in filed if f.kind == packing_file.KIND][-1:]
     issued = [f for f in filed if f.kind in ("invoice", "credit_note") and f.doc is not None]
-    docs = [f.doc for f in issued if f.kind == "invoice"]
-    text = ctx.texts["EM-203"].format(doc=docs[-1] if docs else "")
+    text = ctx.texts["EM-203"].format(doc=invoice_number(filed))
     links = "\n".join(f"{f.name}\n{file_url(f.file_id)}" for f in (*packing, *issued[-_LINKED:]))
     buttons = (
         button("sent", ctx.texts["EM-137"], operation.id),
