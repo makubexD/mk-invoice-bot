@@ -9,7 +9,7 @@ from dataclasses import replace
 from decimal import Decimal
 from typing import Any
 
-from invoicebot.channels.base import Attachment, Button, InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import notices
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.drive_links import folder_url
@@ -35,6 +35,8 @@ from invoicebot.modules.purchases.screens import (
     Seams,
     button,
     expense_closed,
+    keep_file,
+    kept_message,
     may_pay,
     number_in,
     product_name,
@@ -142,8 +144,7 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         await ctx.reply("CP-075", record=await _record(ctx, request))
         return
     if ext != "xml":
-        kept = {"channel": msg.channel, "attachment": msg.attachments[0].model_dump(mode="json")}
-        await ctx.set_focus(_DOC, {**state, **kept})
+        await ctx.set_focus(_DOC, {**state, **keep_file(msg)})
         await ctx.reply("CP-076", record=await _record(ctx, request))
         return
     read = await _read_xml(ctx, seams, request, file)
@@ -154,7 +155,7 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     await _file(ctx, seams, request, read, "CP-174")
 
 
-def _doc_number(text: str) -> tuple[str, int] | None:
+def doc_number(text: str) -> tuple[str, int] | None:
     found = _DOC_NUMBER.fullmatch(text.strip().upper())
     return None if found is None else (found[1], int(found[2]))
 
@@ -168,7 +169,7 @@ async def _typed_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
     if (found := await _at(ctx, seams, msg, _DOC)) is None:
         return
     state, request = found
-    if (number := _doc_number(text)) is None:
+    if (number := doc_number(text)) is None:
         await ctx.reply("CP-076", record=await _record(ctx, request))
         return
     await ctx.set_focus(_TOTAL, {**state, "doc": f"{number[0]}-{number[1]}"})
@@ -188,10 +189,8 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         typed_in = (state["doc"], total)
         ctx.after_commit(lambda task: _from_mail(seams, task, msg, request.id, mail, typed_in))
         return
-    attachment = Attachment.model_validate(state["attachment"])
-    kept = msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
     try:
-        file = await sent_file(seams, kept)
+        file = await sent_file(seams, kept_message(msg, state))
     except MediaUnavailable:
         await ctx.reply("CP-180", record=await _record(ctx, request))
         return
@@ -512,7 +511,7 @@ async def _asked_sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     if (found := await _at(ctx, seams, msg, _SUNAT)) is None:
         return
     _, request = found
-    number, ruc = _doc_number(text), await _supplier_ruc(ctx, request)
+    number, ruc = doc_number(text), await _supplier_ruc(ctx, request)
     if number is None or ruc is None:
         await ctx.reply("CP-076", record=await _record(ctx, request))
         return

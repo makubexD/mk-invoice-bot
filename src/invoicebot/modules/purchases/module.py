@@ -34,6 +34,7 @@ from invoicebot.modules.purchases import (
     ids,
     quote_files,
     screens,
+    screens_credit,
     screens_invoice,
     screens_pay,
 )
@@ -108,7 +109,11 @@ def build(
         button_prefix=ids.PREFIX,
         handle=handler.PurchasesHandler(seams),
         text_steps=frozenset(screens.STEPS),
-        files=FileSteps(screens_pay.FILE_STEPS | screens_invoice.FILE_STEPS, lambda _focus: None, "invfile"),
+        files=FileSteps(
+            screens_pay.FILE_STEPS | screens_invoice.FILE_STEPS | screens_credit.FILE_STEPS,
+            lambda _focus: None,
+            "invfile",
+        ),
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,

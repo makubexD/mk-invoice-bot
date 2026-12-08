@@ -49,9 +49,15 @@ _TOO_BIG = Decimal("1e10")
 def typed_amount(text: str) -> Decimal | None:
     """A typed amount of money above zero that the columns hold, or None."""
     value = typed_lines.number(text)
-    if not value or value >= _TOO_BIG:
+    return None if value is None else held_amount(value)
+
+
+def held_amount(value: Decimal) -> Decimal | None:
+    """``value`` in cents when it is above zero and the money columns hold it, else None."""
+    if not 0 < value < _TOO_BIG:
         return None
-    return value.quantize(_CENT, rounding=ROUND_HALF_UP) or None
+    cents = value.quantize(_CENT, rounding=ROUND_HALF_UP)
+    return cents if 0 < cents < _TOO_BIG else None
 
 
 async def owed_on(ctx: ModuleContext, request: records.Request) -> Decimal:

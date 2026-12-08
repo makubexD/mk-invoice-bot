@@ -95,7 +95,8 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
         else:
             text = "CP-169"
     back = purchase_money.returnable(paid, refunded)
-    buttons = _rows(ctx, request, owed, back, await _mail_rows(ctx, request))
+    invoiced = await records.invoice_of(ctx.conn, request.id) is not None
+    buttons = _rows(ctx, request, owed, back, await _mail_rows(ctx, request), invoiced=invoiced)
     await ctx.reply(text, buttons=buttons, record=f"{number} · {supplier}", **values)
 
 
@@ -110,7 +111,13 @@ async def _mail_rows(ctx: ModuleContext, request: records.Request) -> list[Butto
 
 
 def _rows(
-    ctx: ModuleContext, request: records.Request, owed: Decimal, back: Decimal, mail_rows: list[Button]
+    ctx: ModuleContext,
+    request: records.Request,
+    owed: Decimal,
+    back: Decimal,
+    mail_rows: list[Button],
+    *,
+    invoiced: bool,
 ) -> tuple[Button, ...]:
     """What fits the state and the person's rights (R-Q74, R-Q77)."""
     rows = []
@@ -123,6 +130,8 @@ def _rows(
         rows.append(button("pay", ctx.texts["CP-130"], request.id))
     if back and visible_pay:
         rows.append(button("refund", ctx.texts["CP-135"], request.id))
+    if invoiced and visible_pay:
+        rows.append(button("creditnote", ctx.texts["CP-136"], request.id))
     rows += mail_rows
     if request.expense_id is not None and visible_pay:
         rows.append(expenses_api.open_expense(request.expense_id, ctx.texts["CP-141"]))

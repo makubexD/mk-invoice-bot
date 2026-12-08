@@ -323,6 +323,12 @@ _MOVED_SQL = """
     WHERE r.id = %s GROUP BY r.id
 """
 _EXPENSE_SQL = "UPDATE purchases_requests SET expense_id = %s WHERE id = %s AND expense_id IS NULL"
+_HAS_NOTE_SQL = "SELECT 1 FROM purchases_credit_notes WHERE request_id = %s AND doc = %s"
+_INSERT_NOTE_SQL = """
+    INSERT INTO purchases_credit_notes (request_id, doc, amount, file_id, created_by)
+    VALUES (%s, %s, %s, %s, %s)
+"""
+_MONEY_BACK_SQL = "UPDATE purchases_requests SET money_back = money_back + %s WHERE id = %s"
 _INSERT_PAYMENT_SQL = """
     INSERT INTO purchases_payments
         (request_id, direction, amount, currency, paid_on, account_code, account_amount,
@@ -674,6 +680,23 @@ async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, paym
     detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
     action = "refund" if payment.direction == "in" else "payment"
     await audit_change(conn, by, action, request.number, detail)
+
+
+async def has_credit_note(conn: AsyncConnection[Any], request_id: int, doc: str) -> bool:
+    """Whether the request already holds a credit note with this number."""
+    async with conn.cursor() as cur:
+        await cur.execute(_HAS_NOTE_SQL, (request_id, doc))
+        return await cur.fetchone() is not None
+
+
+async def add_credit_note(  # one row of the table, and who wrote it
+    conn: AsyncConnection[Any], by: By, request: Request, doc: str, amount: Decimal, file_id: str | None
+) -> None:
+    """Record a credit note and count it as money back (R-Q71); the caller holds the request's lock."""
+    await conn.execute(_INSERT_NOTE_SQL, (request.id, doc, amount, file_id, by.actor))
+    await conn.execute(_MONEY_BACK_SQL, (amount, request.id))
+    detail = {"request": request.id, "doc": doc, "amount": str(amount)}
+    await audit_change(conn, by, "credit_note", request.number, detail)
 
 
 async def invoice_of(conn: AsyncConnection[Any], request_id: int) -> Invoice | None:

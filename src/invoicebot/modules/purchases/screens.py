@@ -13,7 +13,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import Attachment, Button, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
@@ -100,6 +100,17 @@ async def expense_closed(ctx: ModuleContext, request: records.Request) -> bool:
     record = f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
     await ctx.reply("CP-173", record=record)
     return True
+
+
+def keep_file(msg: InboundMessage) -> dict[str, Any]:
+    """What a draft keeps of the message's file, to read it again with :func:`kept_message`."""
+    return {"channel": msg.channel, "attachment": msg.attachments[0].model_dump(mode="json")}
+
+
+def kept_message(msg: InboundMessage, state: dict[str, Any]) -> InboundMessage:
+    """``msg`` carrying the file the draft kept."""
+    attachment = Attachment.model_validate(state["attachment"])
+    return msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
 
 
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
