@@ -197,6 +197,26 @@ async def test_unexpected_errors_end_in_failed(rig: Rig, lookup_fails: bool) -> 
         assert not await is_sending(conn, "sales", "C-1")
 
 
+async def test_nothing_is_sent_past_the_cap(rig: Rig, monkeypatch: pytest.MonkeyPatch) -> None:
+    """R-Q9: when the module cannot be told of the failure, later sweeps only look and give up."""
+    rig.mail.fail["save_draft"] = [StorageUnavailable()] * MAX_ATTEMPTS
+
+    async def broken(*_: object) -> None:
+        raise RuntimeError("boom")
+
+    with monkeypatch.context() as patched:
+        patched.setattr(rig.handler, "failed", broken)
+        await rig.send()
+        for _ in range(MAX_ATTEMPTS - 1):
+            await rig.sweep()
+    assert await rig.states() == ["sending"]
+
+    await rig.sweep()
+
+    assert (await rig.states(), rig.mail.sent, rig.mail.drafts) == (["failed"], [], {})
+    assert rig.handler.calls == [("failed", "C-1", SELLER)]
+
+
 async def test_an_unexpected_error_after_the_mail_left_does_not_send_it_again(rig: Rig) -> None:
     """R-Q9: the retry finds it in Sent."""
     rig.mail.lose_answer = [RuntimeError("boom")]

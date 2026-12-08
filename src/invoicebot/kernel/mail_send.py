@@ -221,6 +221,10 @@ class MailSender:
         return replace(draft, cc=(*draft.cc, email))
 
     async def _attempt(self, task: TaskContext, row: _Row) -> None:
+        if row.attempts > MAX_ATTEMPTS:
+            # The give-up itself failed and the row is still live: nothing is sent past the cap.
+            await self._later(task, row)
+            return
         try:
             async with asyncio.timeout(_DEADLINE_S):
                 await self._deliver(task, row)
