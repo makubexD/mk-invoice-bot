@@ -210,6 +210,7 @@ ADMIN_CATALOG = Catalog(
         PAID_TEMPLATES: "Pago de WhatsApp",
         PAID_NO: "No pagar",
         PAID_YES: "Pagar plantillas",
+        "AD-154": "Solo el dueño puede activar «{setting}».",
         NOTICES: "Avisos",
         ADD: "Agregar",
         REMOVE: "Quitar",

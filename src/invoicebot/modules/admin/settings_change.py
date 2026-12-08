@@ -109,7 +109,19 @@ async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]
     await step.say_refused(ctx, key, _NOT_THAT[type(setting.kind)], buttons)
 
 
+async def _owner_refused(ctx: ModuleContext, key: str, value: object) -> bool:
+    """Say AD-154 and return True when only the owner may switch to ``value`` (E-D226)."""
+    _section, setting = step.of(ctx, key)
+    if setting.owner_value is None or value != setting.owner_value or ctx.role == "owner":
+        return False
+    await ctx.reply("AD-154", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    return True
+
+
 async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | None = None) -> None:
+    """Preview a value (AD-076), unless only the owner may switch to it (E-D226)."""
+    if await _owner_refused(ctx, key, value):
+        return
     _section, setting = step.of(ctx, key)
     # A kind with its own screens has no such words: its module's refusal says them.
     await step.confirm(ctx, key, value, _NOT_THAT.get(type(setting.kind), "AD-088"), shown)
@@ -358,6 +370,8 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     if (after := await step.tried(ctx, key, value)) is step.REFUSED:
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
         return
+    if await _owner_refused(ctx, key, after):
+        return
     section, setting = step.of(ctx, key)
     original = await step.tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
@@ -385,6 +399,8 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
     await lock_settings(ctx.conn)
     if (after := await step.tried(ctx, key, None)) is step.REFUSED:
         await _say_refused(ctx, key, (screens.back(ctx),))
+        return
+    if await _owner_refused(ctx, key, after):  # the host file's original may be the paid one
         return
     section, setting = step.of(ctx, key)
     await step.store(ctx, key, None, "setting_restored", {"before": section.value(key), "after": after})
