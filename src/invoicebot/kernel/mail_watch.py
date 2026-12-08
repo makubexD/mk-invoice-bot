@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping
+from dataclasses import replace
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -167,7 +168,8 @@ class MailWatch:
         module, send, message_id = found
         # It left, whatever the row still says.
         await self._sender.mark_sent(self._tasks, conn, send_id, SentMail(message_id, mail.thread_id))
-        await self._handlers[module].bounced(self._tasks[module], conn, send)
+        bounce = replace(send, failed_to=mail.failed_to)
+        await self._handlers[module].bounced(self._tasks[module], conn, bounce)
         return module
 
     async def _deliver(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:

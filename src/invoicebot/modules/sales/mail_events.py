@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel import notices
+from invoicebot.kernel import notices, store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
@@ -104,10 +104,18 @@ class SalesMail:
             await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46)."""
+        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46).
+
+        A report of only our own copy is not the customer's bounce, and only the first report of a send
+        counts: a later one must not take back a version that was sent again.
+        """
         quote_id, version = _version_of(send.record)
         quote = await records.get_quote(conn, quote_id, lock=True)
         if quote is None:
+            return
+        failed = [a for a in send.failed_to if a not in await store.people_emails(conn)]
+        copy_only = bool(send.failed_to) and not failed
+        if copy_only or send.send_id in await records.mail_events(conn, quote_id):
             return
         # A report has no message of ours to name: the send it is about stands for it.
         await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
@@ -120,7 +128,8 @@ class SalesMail:
             button("open", task.texts["VE-174"], quote_id),
             button("exit", task.texts["VE-175"]),
         )
-        to = "" if customer is None else ", ".join(customer.emails)
+        known = "" if customer is None else ", ".join(customer.emails)
+        to = ", ".join(failed) or known
         for person in dict.fromkeys((send.sent_by, quote.created_by)):
             await task.notify(
                 conn,

@@ -60,14 +60,14 @@ async def _pdf_name(desk: Desk) -> str:
     return str(name)
 
 
-async def _bounce(desk: Desk) -> None:
+async def _bounce(desk: Desk, *failed_to: str) -> None:
     """The report of the mail last sent."""
     ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
     ((send_id,),) = await desk.sql(
         "SELECT rfc_message_id FROM k_mail_sends WHERE state = 'sent' ORDER BY created_at DESC LIMIT 1"
     )
     desk.mail.message_ids[_REPORT] = send_id
-    desk.mail.add(thread, "INBOX", report=True, bounced_id=_REPORT)
+    desk.mail.add(thread, "INBOX", report=True, bounced_id=_REPORT, failed_to=failed_to)
 
 
 async def _events(desk: Desk) -> list[tuple[Any, ...]]:
@@ -168,6 +168,35 @@ async def test_bounce_then_correct_then_send_leaves_one_more_mail(
     assert len(desk.mail.sent) == 2
     assert "nuevo@example.com" in desk.mail.sent[1].to
     assert (await desk.state())[:3] == ("sent", True, OWNER)
+
+
+async def test_a_failed_copy_to_one_of_us_is_not_a_bounce(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46: the customer got it, so the quotation stays "Enviada"."""
+    desk, watch = watched
+    await desk.sql("UPDATE k_people SET email = 'Yo@example.com' WHERE profile_id = %s", OWNER)
+    await desk.press()
+    await _bounce(desk, "yo@example.com")
+
+    told = await _told(desk, watch)
+
+    assert [m for m in told if m.rule_id == "VE-086"] == []
+    assert (await desk.state())[0] == "sent"
+    assert await _events(desk) == []
+
+
+async def test_a_second_report_of_one_send_changes_nothing(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46: a late report does not take back a version marked sent again."""
+    desk, watch = watched
+    await desk.press()
+    await _bounce(desk, "compras@example.com")
+    await watch.tick()
+    await _gmail_send(desk, await _pdf_name(desk))
+    await watch.tick()
+    await _bounce(desk, "compras@example.com")
+
+    await watch.tick()
+
+    assert (await desk.state())[0] == "sent"
 
 
 @pytest.mark.parametrize(
