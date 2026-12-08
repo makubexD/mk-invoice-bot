@@ -9,7 +9,7 @@ second rechains. `erp/admin-modules` (R-A29, E-D480) changes what "needs a modul
 ## Step 1: claims table and store `[inline: no DeepSeek worker]`
 
 Files: `migrations/versions/0047_receipt_claims.py`, `src/invoicebot/modules/receipts/claims.py`,
-`tests/integration/test_receipt_claims.py`.
+`kernel/registry.py` (`ReadReceipt`), `tests/integration/test_receipt_claims.py`, `expenses_db.py`, `test_schema.py`.
 
 Table `receipts_claims`: id, invoice_id (unique), sender, ruc, tipo, serie, numero, vendor, total, currency,
 issued_on, sha256, file_name, mime, seen_in_capture, state (`asking`, `pending`, `approved`, `rejected`, `closed`),

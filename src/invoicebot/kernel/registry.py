@@ -7,6 +7,7 @@ from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
+from decimal import Decimal
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
@@ -277,6 +278,27 @@ class ModuleTask:
     key: str
     at: DailyTime
     run: Callable[[TaskContext], Awaitable[None]]
+
+
+@dataclass(frozen=True)
+class ReadReceipt:
+    """What capture read from a receipt user's document, for the module that claims it (R-U9)."""
+
+    invoice_id: int
+    sender: str
+    ruc: str
+    tipo: str
+    serie: str
+    numero: str
+    vendor: str
+    total: Decimal
+    currency: str
+    sha256: str
+    #: The kept copy, a name under the module's folder in the data directory.
+    file_name: str
+    mime: str
+    #: Another person's capture invoice holds this document (R-U17).
+    seen_in_capture: bool
 
 
 @dataclass(frozen=True)
