@@ -29,6 +29,8 @@ SCHEDULES_GROUP = "AD-129"
 SALES_GROUP = "AD-130"
 PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
+#: The "Avisos" row (R-Q6).
+NOTICES = "AD-101"
 ADD = "AD-133"
 REMOVE = "AD-134"
 YES_REMOVE = "AD-135"
@@ -118,6 +120,9 @@ ADMIN_CATALOG = Catalog(
         "AD-036": '¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo.',
         "AD-037": '"{text}" no parece un correo. Escríbelo de nuevo.',
         "AD-038": "Listo: guardé el correo de {name}.",
+        "AD-030": "¿Qué aviso cambio?",
+        "AD-031": "{type}: {route}. ¿Cómo lo quieres?",
+        "AD-032": "Listo: {type}, {route}.",
         "AD-060": "Listo: quité el correo de {name}.",
         "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
         "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
@@ -173,6 +178,7 @@ ADMIN_CATALOG = Catalog(
         SALES_GROUP: "Ventas",
         PURCHASES_GROUP: "Compras",
         EXPENSES_GROUP: "Gastos",
+        NOTICES: "Avisos",
         ADD: "Agregar",
         REMOVE: "Quitar",
         YES_REMOVE: "Sí, quitar",
@@ -215,6 +221,7 @@ ADMIN_CATALOG = Catalog(
                 SALES_GROUP,
                 PURCHASES_GROUP,
                 EXPENSES_GROUP,
+                NOTICES,
                 ADD,
                 REMOVE,
                 YES_REMOVE,
@@ -254,6 +261,8 @@ ADMIN_CATALOG = Catalog(
         "setting": ("el ajuste", "Carpeta Facturas"),
         "tab": ("la pestaña", "2027"),
         "value": ("lo que vale ahora", "Pestaña «2027»"),
+        "type": ("el aviso", "Pago registrado"),
+        "route": ("cómo llega el aviso", "en el resumen"),
         "side": ("lo que se busca", "el servicio"),
         "row": ("el par de la lista", "Armado de caja → Caja armada"),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),

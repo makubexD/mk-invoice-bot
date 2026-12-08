@@ -213,7 +213,8 @@ async def show(ctx: ModuleContext, button: str) -> None:
         await card(ctx, key, int(page))
         return
     group = button.removeprefix(_GROUP)
-    if button.startswith(_GROUP) and any(item.group == group for item in ctx.settings.items()):
+    listed = group in _GROUP_LABELS  # the notices' routes are edited in Avisos (R-Q6)
+    if button.startswith(_GROUP) and listed and any(item.group == group for item in ctx.settings.items()):
         await group_screen(ctx, group)
         return
     await home(ctx)

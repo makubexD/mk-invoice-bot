@@ -61,7 +61,7 @@ def test_admin_catalog_matches_the_spec_tables() -> None:
         rows |= found
     assert dict(ADMIN_CATALOG.entries) == {text_id: rows[text_id] for text_id in ADMIN_CATALOG.entries}
     #: Rows E5a builds; every other row of these specs is in the code today.
-    later = {"AD-030", "AD-031", "AD-032", "AD-101"}
+    later: set[str] = set()
     assert rows.keys() - ADMIN_CATALOG.entries.keys() == later
 
 
