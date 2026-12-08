@@ -100,6 +100,20 @@ def _clean(rows: Sequence[Row]) -> bool:
     return "✓" in marks and "✗" not in marks
 
 
+def resealed(held: dict[str, Any], column: str, old: str, new: str) -> dict[str, Any]:
+    """The comparison after a seal changed: the draft that matched the old one now differs."""
+    rows = []
+    for row in held["rows"]:
+        if row["label"] == unit.label(column):
+            if row["mark"] == "✓":
+                row = row | {"mark": "✗", "found": old}
+            elif row["found"] is not None and unit.code(row["found"]) == unit.code(new):
+                row = row | {"mark": "✓", "found": None}
+            row = row | {"expected": new}
+        rows.append(row)
+    return held | {"rows": rows}
+
+
 async def _show(ctx: ModuleContext, operation: records.Operation, noted: documents.Documents) -> None:
     """EM-055 or EM-056; only who may approve is offered it, and only while not approved."""
     held = noted.bl_checks or {}
@@ -180,7 +194,7 @@ async def _answer(ctx: ModuleContext, operation: records.Operation, noted: docum
     done = noted.packing_list_at is not None and noted.invoice_ok_at is not None
     buttons = [button("open", ctx.texts["EM-117"], operation.id)]
     text = ctx.texts["EM-204"]
-    if done and noted.sent_at is None:
+    if done and noted.unsent:
         doc = invoice_number(await records.files_of(ctx.conn, operation.id))
         text = ctx.texts["EM-205"].format(doc=doc)
         buttons.insert(0, button("sent", ctx.texts["EM-137"], operation.id))

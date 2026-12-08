@@ -21,7 +21,7 @@ async def _ready(ctx: ModuleContext, seams: Seams, arg: str) -> records.Operatio
     if (operation := await workable(ctx, arg)) is None:
         return None
     noted = await documents.get(ctx.conn, operation.id)
-    if noted.packing_list_at is None or noted.invoice_ok_at is None or noted.sent_at is not None:
+    if noted.packing_list_at is None or noted.invoice_ok_at is None or not noted.unsent:
         await card(ctx, seams, operation.id)
         return None
     return operation

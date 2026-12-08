@@ -80,7 +80,7 @@ async def _waiting(ctx: ModuleContext, operation: records.Operation) -> str:
     waits = steps.next_step(operation, unit, noted)
     if waits == "packing" and noted.packing_list_at is not None:
         return "EM-507"  # the list is done; the step still waits for the invoice
-    if waits == "bl" and noted.sent_at is None:
+    if waits == "bl" and noted.unsent:
         return "EM-524"
     return _WAITING[waits]
 

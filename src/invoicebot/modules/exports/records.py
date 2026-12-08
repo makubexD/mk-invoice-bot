@@ -141,6 +141,7 @@ _SET_REPRESENTATIVE_SQL = """
 INSERT INTO exports_representatives (customer_id, profile_id) VALUES (%s, %s)
 ON CONFLICT (customer_id) DO UPDATE SET profile_id = excluded.profile_id
 """
+_CLOSE_SQL = "UPDATE exports_operations SET state = 'closed' WHERE id = %s AND state = 'open'"
 _CANCEL_SQL = "UPDATE exports_operations SET state = 'cancelled' WHERE id = %s AND state = 'open'"
 _UNIT_SQL = "SELECT * FROM exports_units WHERE operation_id = %s"
 _CONFIRM_UNIT_SQL = "UPDATE exports_units SET confirmed_at = now() WHERE operation_id = %s"
@@ -314,6 +315,12 @@ async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operat
     await conn.execute(_UNANSWERABLE_SQL, (operation.quote_id,))
     await audit_change(conn, by, "cancel", operation.number, {"operation": operation.id})
     return True
+
+
+async def close_operation(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """Close an open operation (R-E30)."""
+    await conn.execute(_CLOSE_SQL, (operation.id,))
+    await audit_change(conn, by, "close", operation.number, {"operation": operation.id})
 
 
 async def get_unit(conn: AsyncConnection[Any], operation_id: int) -> Unit | None:

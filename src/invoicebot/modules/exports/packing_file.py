@@ -105,6 +105,18 @@ async def rewrite(
     await _write_lines(seams, (sheet_id, tab), rows, lines, ticket_kg)
 
 
+async def reseal(seams: Seams, sheet_id: str, seal_customs: str, seal_line: str) -> None:
+    """Write these seals in the Sheet and draw nothing: the person asks for the PDF (R-E29).
+
+    Raises:
+        PackingListError: a seal's row is gone, or the rows hold one nobody can name.
+        StorageUnavailable: Drive or Sheets cannot be used now.
+    """
+    tab = (await seams.sheets.tabs(sheet_id))[0]
+    rows = await _rows(seams, sheet_id, tab)
+    await _write_changed(seams, (sheet_id, tab), rows, packing_data.with_seals(rows, seal_customs, seal_line))
+
+
 async def _rows(seams: Seams, sheet_id: str, tab: str) -> list[list[Cell]]:
     return await seams.sheets.read(sheet_id, tab, 1, None, "A", "E")
 
@@ -120,10 +132,16 @@ async def _write_lines(
     if total is None:
         raise RuntimeError("lines weighed without a ticket")
     changed = packing_data.with_lines(rows, lines, total)
+    await _write_changed(seams, place, rows, changed)
+    return changed
+
+
+async def _write_changed(
+    seams: Seams, place: tuple[str, str], rows: list[list[Cell]], changed: list[list[Cell]]
+) -> None:
     for number, row in enumerate(changed, start=1):
         if number > len(rows) or row != rows[number - 1]:
             await seams.sheets.write(*place, number, "A", row)
-    return changed
 
 
 def _block(parts: Sequence[str | None]) -> str:

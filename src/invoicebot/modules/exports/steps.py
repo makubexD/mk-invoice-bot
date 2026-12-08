@@ -46,10 +46,10 @@ def steps(
     done += [
         ("ticket", noted.ticket_kg is not None),
         ("packing", noted.packing_list_at is not None and noted.invoice_ok_at is not None),
-        ("bl", noted.bl_approved_at is not None),
-        ("sailing", noted.sailed_on is not None),
+        ("bl", noted.bl_approved_at is not None or noted.sailed_on is not None),
+        ("sailing", noted.closed_at is not None),
     ]
-    following = next(name for name, is_done in done if not is_done)
+    following = next((name for name, is_done in done if not is_done), None)  # None once closed
     return tuple(Step(name, "✓" if is_done else "→" if name == following else "·") for name, is_done in done)
 
 

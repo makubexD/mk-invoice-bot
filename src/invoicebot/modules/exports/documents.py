@@ -42,6 +42,13 @@ class Documents:
     arrives_on: date | None = None
     closed_at: datetime | None = None
 
+    @property
+    def unsent(self) -> bool:
+        """Whether the forwarder lacks the documents: never sent, or the list was redone since."""
+        if self.sent_at is None:
+            return True
+        return self.packing_list_at is not None and self.sent_at < self.packing_list_at
+
 
 _COLUMNS = tuple(name for name in Documents.__slots__)
 _SELECT = sql.SQL("SELECT {} FROM exports_documents WHERE operation_id = %s").format(

@@ -1,0 +1,130 @@
+"""A seal changed at the port, the sailing and the DAM that closes (R-E29, R-E30)."""
+
+from __future__ import annotations
+
+from pathlib import Path
+
+import pytest
+
+from integration.catalog_chat import (
+    CatalogChat,
+    Replies,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.exports_chat import clean_exports, exports_chat, run_gate  # noqa: F401  autouse
+from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.test_exports_guide import _one
+from integration.test_exports_packing_file import _List, seller  # noqa: F401  autouse once imported
+from integration.test_exports_version import _operation, _sale
+from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports.audit import By
+from invoicebot.modules.sales import api as sales_api
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+async def _noted(pool: Pool, operation_id: int) -> documents.Documents:
+    async with pool.connection() as conn:
+        return await documents.get(conn, operation_id)
+
+
+async def _state(pool: Pool, operation_id: int) -> tuple[str, int]:
+    """The operation's state and how many reminders it has."""
+    async with pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        cur = await conn.execute(
+            "SELECT count(*) FROM exports_reminders WHERE operation_id = %s", (operation_id,)
+        )
+        return operation.state, (await cur.fetchone() or (0,))[0]
+
+
+async def _documents_done(pool: Pool, operation_id: int, quote_id: int) -> None:
+    """Weighed, listed, invoiced, sent and the BL approved; the versions are closed."""
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_documents (operation_id, ticket_at, ticket_kg, packing_list_at,"
+            " invoice_ok_at, sent_at, bl_approved_at) VALUES (%s, now(), 22100, now(), now(), now(), now())"
+            " ON CONFLICT (operation_id) DO UPDATE SET ticket_at = now(), ticket_kg = 22100,"
+            " packing_list_at = now(), invoice_ok_at = now(), sent_at = now(), bl_approved_at = now()",
+            (operation_id,),
+        )
+        now = (await documents.get(conn, operation_id)).sent_at
+        assert now is not None
+        await sales_api.close_versions(conn, sales_api.By("o", now), quote_id)
+
+
+async def _upload(chat: CatalogChat, operation_id: int, kind: str) -> Replies:
+    _one(await chat.press(f"emb_kind_{operation_id}_{kind}"), "EM-017")
+    return await chat.send_file("f.pdf", "application/pdf", b"%PDF-1.4 " + kind.encode())
+
+
+async def test_a_new_seal_goes_to_the_sheet_and_the_list_is_sent_again(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: the Sheet, "Nuevo PDF", no BL approval, to be sent again, versions still closed."""
+    made = _List(db_pool, tmp_path)
+    await made.start()
+    await made.press("packok")
+    operation_id = made.id
+    async with db_pool.connection() as conn:
+        operation = await records.get_operation(conn, operation_id)
+        assert operation is not None
+        by = By("o", operation.confirmed_at)
+        await records.save_unit(conn, by, operation, {"seal_line": "OLD111"})
+    await _documents_done(db_pool, operation_id, operation.quote_id)
+
+    which = _one(await made.chat.press(f"emb_seal_{operation_id}"), "EM-062")
+    [line] = [b for b in which.buttons if b.title == "Precinto línea"]
+    await made.chat.press(line.id)
+    done = _one(await made.chat.send("NEW222"), "EM-063")
+
+    assert [b.title for b in done.buttons] == ["Nuevo PDF"]
+    assert made.row("Precinto línea")[1] == "NEW222"
+    noted = await _noted(db_pool, operation_id)
+    assert (noted.packing_list_at, noted.bl_approved_at) == (None, None)
+    assert (await _sale(db_pool, operation.quote_id)).versions_closed
+    await made.press("repdf")
+    await made.press("packok")
+    assert (await _noted(db_pool, operation_id)).unsent
+
+
+async def test_zarpo_takes_three_lines_and_then_asks_for_the_dam(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E30: EM-060 until date, vessel and arrival are right."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+    _one(await chat.press(f"emb_sail_{operation_id}"), "EM-060")
+    _one(await chat.send("14/01\nNave Ejemplo"), "EM-060")
+
+    card = _one(await chat.send("14/01\nNave Ejemplo\n02/02"), "EM-011")
+
+    noted = await _noted(db_pool, operation_id)
+    assert (noted.vessel, noted.sailed_on is not None, noted.arrives_on is not None) == (
+        "Nave Ejemplo",
+        True,
+        True,
+    )
+    assert card.buttons[0].title == "Subir DAM"
+
+
+async def test_the_dam_closes_and_a_closed_operation_only_takes_files(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E30: EM-061 with the amount collected, no reminder left, no step, files still taken."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO exports_reminders (operation_id, kind, due_at) VALUES (%s, 'documents', now())",
+            (operation_id,),
+        )
+
+    closed = _one(await _upload(chat, operation_id, "dam"), "EM-061")
+
+    assert "Cobrado" in closed.text
+    assert await _state(db_pool, operation_id) == ("closed", 0)
+    await run_gate(chat, db_pool, "reminders")
+    assert await _state(db_pool, operation_id) == ("closed", 0)
+    [card] = await chat.press(f"emb_open_{operation_id}")
+    assert [b.title for b in card.buttons] == ["Archivos"]
+    _one(await _upload(chat, operation_id, "bl_draft"), "EM-037")
+    assert (await _noted(db_pool, operation_id)).bl_checks is None
