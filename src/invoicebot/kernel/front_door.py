@@ -229,6 +229,8 @@ class FrontDoor:
         if ctx is not None:
             _use_changes(ctx)
             await self._refresh_menus(ctx)
+            # After the refresh, which still needs their Telegram id.
+            _forget_removed(ctx)
             self._start_after_commit(ctx)
         return True
 
@@ -476,11 +478,18 @@ def _use_changes(ctx: KernelContext) -> None:
             ctx.texts.put(row)
 
 
+def _forget_removed(ctx: KernelContext) -> None:
+    """Drop the people the committed message removed from the sender check (R-K34)."""
+    for profile_id in ctx.removed_ids:
+        ctx.services.db_senders.remove(profile_id)
+
+
 def _undo_after_commit_work(ctx: KernelContext) -> None:
     """Forget the people the failed handler added; drop its Menú refreshes and jobs (R-K14, R-K24, D5)."""
     for person in ctx.added_people:
         ctx.services.db_senders.remove(person.profile_id)
     ctx.added_people.clear()
+    ctx.removed_ids.clear()
     ctx.text_changes.clear()
     ctx.setting_changes.clear()
     ctx.refresh_ids.clear()

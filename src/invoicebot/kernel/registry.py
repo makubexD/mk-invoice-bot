@@ -158,8 +158,14 @@ class ModuleContext(Protocol):
     def refresh_menu(self, profile_id: str) -> None:
         """Ask for ``profile_id``'s Telegram Menú to be republished after the commit."""
 
+    def sender_key(self, address: str) -> str:
+        """The digest of ``<channel>:<address>`` that a request to join is kept under."""
+
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
+
+    def person_removed(self, profile_id: str) -> None:
+        """Have the sender check forget a removed person after the commit (R-K34)."""
 
     @property
     def settings(self) -> LiveSettings:

@@ -55,6 +55,9 @@ UNLINK_WHATSAPP = "AD-138"
 APPROVE = "AD-143"
 REJECT = "AD-144"
 NO_CONTACT = "AD-145"
+#: Removing a person (R-K34).
+REMOVE_PERSON = "AD-170"
+YES_REMOVE_PERSON = "AD-172"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
@@ -171,6 +174,9 @@ ADMIN_CATALOG = Catalog(
         "AD-142": "Esa solicitud ya fue respondida o venció.",
         "AD-168": "Solicitudes ({n})",
         "AD-169": "Solicitudes para entrar. Toca una para decidir:{more}",
+        "AD-171": "¿Dar de baja a {name}? Pierde sus permisos y ya no podrá usar el bot. Lo que "
+        "registró se conserva.",
+        "AD-173": "Listo: {name} ya no tiene acceso.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -225,6 +231,8 @@ ADMIN_CATALOG = Catalog(
         APPROVE: "Aprobar",
         REJECT: "Rechazar",
         NO_CONTACT: "sin número ni usuario",
+        REMOVE_PERSON: "Dar de baja",
+        YES_REMOVE_PERSON: "Sí, dar de baja",
         COMPANY_GROUP: "Empresa",
         ACCOUNTS_GROUP: "Cuentas",
         MAIL_TEXTS: "Correos",
@@ -307,6 +315,8 @@ ADMIN_CATALOG = Catalog(
                 TURN_ON,
                 TURN_OFF,
                 "AD-168",
+                REMOVE_PERSON,
+                YES_REMOVE_PERSON,
             ),
             LABEL,
         ),

@@ -211,7 +211,7 @@ class MailSender:
         await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
 
     async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, creator: str) -> MailDraft:
-        cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s", (creator,))
+        cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s AND active", (creator,))
         row = await cur.fetchone()
         email = None if row is None else row[0]
         if not email or email in (*draft.to, *draft.cc):

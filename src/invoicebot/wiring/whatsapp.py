@@ -122,6 +122,7 @@ class WhatsAppBuilder:
                 deps,
                 on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles),
                 on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
+                on_stale_press=partial(_answer_stale_press, self._erp, client),
             )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
@@ -189,13 +190,24 @@ async def _ask_to_join(pool: Pool, erp: ErpWiring, owner: str, client: WhatsAppC
     async with pool.connection() as conn, conn.transaction():
         answer = await join_requests.request(conn, ask, services=erp.services, owner=owner)
     to = ask.whatsapp or ask.user_id
-    if answer is None or to is None:
-        return
+    if answer is not None and to is not None:
+        await _send_direct(client, to, answer)
+
+
+async def _answer_stale_press(erp: ErpWiring, client: WhatsAppClient, to: str) -> None:
+    """Tell an unknown presser they have no access, with the admin module on (R-K35)."""
+    answer = join_requests.no_access_answer(erp.services)
+    if answer is not None:
+        await _send_direct(client, to, answer)
+
+
+async def _send_direct(client: WhatsAppClient, to: str, text: str) -> None:
+    """Send to a sender with no profile, so with no outbox row; a failure is only logged (E-D224)."""
     try:
         async with asyncio.timeout(_JOIN_ANSWER_SECONDS):
-            await client.send(text_payload(to, answer))
+            await client.send(text_payload(to, text))
     except (WhatsAppError, httpx.HTTPError, TimeoutError) as exc:
-        logger.warning("join answer not sent", extra={"error_type": type(exc).__name__})
+        logger.warning("direct answer not sent", extra={"error_type": type(exc).__name__})
 
 
 def _numbers(cfg: Config, extra_addresses: Mapping[str, str] | None) -> Mapping[str, str]:
