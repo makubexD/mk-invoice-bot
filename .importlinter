@@ -458,9 +458,45 @@ source_modules =
     invoicebot.modules.expenses
     invoicebot.modules.receipts
     invoicebot.modules.purchases
+    invoicebot.modules.results
     invoicebot.modules.sales
 forbidden_modules =
     invoicebot.modules.exports
+
+[importlinter:contract:results-uses-module-apis]
+name = Results imports only the sales', purchases' and expenses' apis (R-K2)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.results
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.sales
+ignore_imports =
+    invoicebot.modules.results.** -> invoicebot.modules.expenses.api
+    invoicebot.modules.results.** -> invoicebot.modules.purchases.api
+    invoicebot.modules.results.** -> invoicebot.modules.sales.api
+
+[importlinter:contract:results-private]
+name = No other ERP module imports results (R-K2)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.exports
+    invoicebot.modules.receipts
+    invoicebot.modules.purchases
+    invoicebot.modules.sales
+forbidden_modules =
+    invoicebot.modules.results
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)

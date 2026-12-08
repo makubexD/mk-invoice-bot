@@ -74,7 +74,7 @@ def _production_registry() -> Registry:
         (
             build(erp, roles, deps)
             for name, build in AVAILABLE.items()
-            if name not in ("bank", "expenses", "exports", "purchases", "receipts", "sales")
+            if name not in ("bank", "expenses", "exports", "purchases", "receipts", "results", "sales")
         ),
         frozenset(COMMANDS),
     )

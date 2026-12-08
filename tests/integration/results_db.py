@@ -169,8 +169,8 @@ async def gasto(
     expense = await _id(
         conn,
         "INSERT INTO expenses_expenses (number, year, month, nn, party_id, category_id, folder_name, "
-        "invoice_state, invoice_doc, created_by, created_at) "
-        "VALUES (%s, 2026, 12, %s, %s, %s, %s, %s, %s, 'yo', %s) RETURNING id",
+        "invoice_state, invoice_doc, invoice_file_id, created_by, created_at) "
+        "VALUES (%s, 2026, 12, %s, %s, %s, %s, %s, %s, %s, 'yo', %s) RETURNING id",
         (
             f"G-2026-12-{nn:02d}",
             nn,
@@ -179,6 +179,7 @@ async def gasto(
             f"{nn:02d} x",
             paid.invoice_state,
             "F001-1" if paid.invoice_state == "filed" else None,
+            "file" if paid.invoice_state == "filed" else None,
             NOW,
         ),
     )

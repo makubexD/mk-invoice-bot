@@ -7,6 +7,7 @@ enabled:
   # - catalog
   # - bank
   # - receipts
+  # - results  # needs sales; only the owner sees /resultados
 
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
