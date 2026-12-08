@@ -120,13 +120,18 @@ _READERS: Mapping[str, Callable[[str], Value]] = {
 }
 
 
+def read(name: str, value: str) -> Value:
+    """``value`` as the fact ``name`` is kept, or None when it fails that fact's check."""
+    return _READERS.get(name, _plain)(value)
+
+
 def parse(text: str) -> dict[str, Value]:
     """The facts the lines of ``text`` name; None for a value that fails its check.
 
     Unknown lines and empty values are ignored, and a repeated label keeps the last. A bare "RUC" belongs to
     the terminal once a terminal line was read, else to the carrier.
     """
-    read: dict[str, Value] = {}
+    found: dict[str, Value] = {}
     for line in text.splitlines()[:_LINES_MAX]:
         before, colon, after = line.partition(":")
         value = " ".join(after.strip(" \t*_").split())
@@ -134,8 +139,8 @@ def parse(text: str) -> dict[str, Value]:
             continue
         words = _words(before)
         if words == "ruc":
-            name = "terminal_ruc" if "terminal_name" in read else "carrier_ruc"
+            name = "terminal_ruc" if "terminal_name" in found else "carrier_ruc"
         elif (name := _BY_LABEL.get(words, "")) == "":
             continue
-        read[name] = _READERS.get(name, _plain)(value)
-    return read
+        found[name] = read(name, value)
+    return found

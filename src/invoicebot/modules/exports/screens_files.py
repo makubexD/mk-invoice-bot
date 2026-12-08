@@ -9,7 +9,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
@@ -102,13 +102,27 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         async with seams.slots.hold():
             media = await seams.media.read(msg.channel, sent)
             file_id, name = await _save(ctx, seams, operation, kind, media)
+            text = await _read_text(seams, media) if kind in FILED else ""
     except (MediaUnavailable, MediaRefused, StorageUnavailable):
         await ctx.reply("EM-064", record=operation.number)  # nothing is recorded; the step stays
         return
     new = records.NewFile(kind, file_id, name, source_message_id=msg.external_id)
     await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
     await ctx.close_focus()
-    await show_files(ctx, operation)
+    if (follow := FILED.get(kind)) is None:
+        await show_files(ctx, operation)
+        return
+    await follow(ctx, seams, operation, text)
+
+
+async def _read_text(seams: Seams, media: MediaFile) -> str:
+    """The file's text; empty when it cannot be read, since the file is filed all the same (R-E16)."""
+    if seams.reader is None:
+        return ""
+    try:
+        return (await seams.reader.read(media)).text
+    except (MediaUnavailable, MediaRefused):
+        return ""
 
 
 async def _save(

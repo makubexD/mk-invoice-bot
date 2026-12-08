@@ -53,16 +53,39 @@ async def _keep(ctx: ModuleContext, noted: records.Unit, read: Mapping[str, unit
             await records.remember(ctx.conn, kind, key, value)
 
 
-async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
-    """One line per fact, "—" for what is missing."""
-    lines = []
+async def facts(ctx: ModuleContext, noted: records.Unit | None) -> dict[str, object]:
+    """Every fact of :func:`unit.names`: the unit's own and what is remembered for its keys."""
+    known: dict[str, object] = {}
     for name in unit.names():
         if name in _KEPT:
             kind, column = _KEPT[name]
-            key = getattr(noted, column)
-            value = None if key is None else await records.remembered(ctx.conn, kind, key)
+            key = getattr(noted, column, None)
+            known[name] = None if key is None else await records.remembered(ctx.conn, kind, key)
         else:
-            value = getattr(noted, name)
+            known[name] = getattr(noted, name, None)
+    return known
+
+
+async def note(
+    ctx: ModuleContext, operation: records.Operation, read: Mapping[str, unit.Value]
+) -> records.Unit | None:
+    """Save the facts in ``read`` over what was noted and remember what is typed once (R-E14).
+
+    Returns the unit as it now is, or None while no column of it is known.
+    """
+    changes = {name: value for name, value in read.items() if name not in unit.EXTRAS}
+    changes |= await _driver_dni(ctx, operation, read)
+    if changes:
+        await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    if (noted := await records.get_unit(ctx.conn, operation.id)) is not None:
+        await _keep(ctx, noted, read)
+    return noted
+
+
+async def _shown(ctx: ModuleContext, noted: records.Unit) -> str:
+    """One line per fact, "—" for what is missing."""
+    lines = []
+    for name, value in (await facts(ctx, noted)).items():
         if isinstance(value, Decimal):
             value = f"{value.normalize():f} kg"
         lines.append(f"{unit.label(name)}: {value or '—'}")
@@ -87,14 +110,9 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
     if not (read := unit.parse("\n".join(msg.text_lines) or text)):
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
         return
-    changes = {name: value for name, value in read.items() if name not in unit.EXTRAS}
-    changes |= await _driver_dni(ctx, operation, read)
-    if changes:
-        await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    if (noted := await records.get_unit(ctx.conn, operation.id)) is None:
+    if (noted := await note(ctx, operation, read)) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-020"])
         return
-    await _keep(ctx, noted, read)
     await ctx.close_focus()
     buttons = (
         button("unitok", ctx.texts["EM-123"], operation.id),

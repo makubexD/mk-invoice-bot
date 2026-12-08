@@ -54,7 +54,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
     settings = _live(erp)
-    seams = screens.Seams(roles, settings, deps.folders, erp.operations_folder_id, deps.media, deps.slots)
+    seams = screens.Seams(
+        roles, settings, deps.folders, erp.operations_folder_id, deps.media, deps.slots, deps.reader
+    )
     return Module(
         name=NAME,
         area=ids.AREA,
