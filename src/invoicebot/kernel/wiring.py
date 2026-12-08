@@ -35,6 +35,7 @@ from invoicebot.kernel.mail import CompanyMail, MailSearch
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.menu import MenuSlot
+from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
@@ -119,6 +120,8 @@ class ModuleDeps:
     receipt_intake: ReceiptIntakeFactory | None = None
     #: The stored settings read at startup; the admin's module choices are among them (E-D520).
     choices: tuple[StoredSetting, ...] = ()
+    #: How the admin turns a module on or off; None where nothing can restart (R-A32).
+    control: ModuleControl | None = None
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).

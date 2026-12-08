@@ -12,7 +12,7 @@ from invoicebot.modules.admin.settings import live_section, paid_templates_on
 __all__ = ["NAME", "build", "paid_templates_on"]
 
 
-def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the admin module; from ``erp.yaml`` it reads the bot name, ``enabled`` and its own section."""
     return Module(
         name=NAME,
@@ -26,6 +26,7 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
             whatsapp_number=erp.whatsapp_bot_number,
             catalog_enabled="catalog" in erp.enabled,
             bank_enabled="bank" in erp.enabled,
+            control=None if deps is None else deps.control,
         ),
         catalog=texts.ADMIN_CATALOG,
         text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS,

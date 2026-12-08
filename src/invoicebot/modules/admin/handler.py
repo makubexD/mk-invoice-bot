@@ -26,6 +26,7 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
+from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -155,12 +156,12 @@ _COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE
 _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
-def _section(ctx: ModuleContext, button: str) -> _Picked | None:
+def _section(ctx: ModuleContext, button: str, control: ModuleControl | None) -> _Picked | None:
     """The screen set with its own buttons that ``button`` belongs to, if any."""
     if button.startswith(messages.PREFIX):
         return messages.press
     if button.startswith(module_screens.PREFIX):
-        return module_screens.press
+        return partial(module_screens.press, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):
         return notices.press
     return None
@@ -173,7 +174,8 @@ class AdminHandler:
     by WhatsApp only (E-D012). With ``whatsapp_number``, WhatsApp codes are answered as links
     (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
-    module sends notices (R-Q6). "Módulos" is always there (R-A30).
+    module sends notices (R-Q6). "Módulos" is always there (R-A30);
+    with ``control`` its cards switch a module on or off (R-A32).
     """
 
     def __init__(
@@ -184,12 +186,14 @@ class AdminHandler:
         whatsapp_number: str | None = None,
         catalog_enabled: bool = False,
         bank_enabled: bool = False,
+        control: ModuleControl | None = None,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
         self._whatsapp_number = whatsapp_number
         self._catalog_enabled = catalog_enabled
         self._bank_enabled = bank_enabled
+        self._control = control
         self._screens: dict[str, _Screen] = {
             PEOPLE_BUTTON: self._people,
             PERMISSIONS_BUTTON: _permissions,
@@ -238,7 +242,7 @@ class AdminHandler:
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
             return
-        if (section := _section(ctx, button)) is not None:
+        if (section := _section(ctx, button, self._control)) is not None:
             await section(ctx, button)
             return
         if (screen := self._screens.get(button)) is not None:

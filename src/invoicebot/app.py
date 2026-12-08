@@ -66,6 +66,7 @@ from invoicebot.erp_seams import (
     SeamInputs,
     company_mail_account,
     drive_account,
+    dry_deps,
     expenses_settings,
     receipts_settings,
     with_bank,
@@ -88,12 +89,14 @@ from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.files import ChannelMedia
+from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
+from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
+from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
@@ -462,6 +465,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     data_dir=settings.data_dir,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
+                    control=_AppModuleControl(app, cfg, settings, sunat_port, http),
                 ),
                 SeamInputs(
                     cfg,
@@ -646,6 +650,33 @@ def _background_tasks(
             disk_used_pct,
         ),
     }
+
+
+@dataclass(frozen=True)
+class _AppModuleControl:
+    """The running app as the admin's :class:`ModuleControl` (R-A32)."""
+
+    app: FastAPI
+    cfg: Config
+    settings: Settings
+    sunat: SunatPort
+    http: httpx.AsyncClient
+
+    def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
+        """Build the modules ``stored`` enables, with seams of their own that are never used."""
+        config_dir = self.settings.config_path.parent
+        erp = _erp_in_use(config_dir, stored)
+        if erp is None:
+            return {}  # the file cannot be read, so no module is running either
+        # Fresh deps: a factory fills their slots, which the running modules must not see.
+        bare = ModuleDeps(self.sunat, self.cfg.owner.ruc, media=MediaSlot(), data_dir=self.settings.data_dir)
+        deps = dry_deps(bare, self.cfg, config_dir, self.http, erp)
+        roles = Roles(self.cfg.owner.profile, admin_profiles(self.cfg))
+        return build_modules(erp, roles, AVAILABLE_MODULES, deps)[1]
+
+    def restart(self) -> None:
+        """Reload as SIGHUP does: check the config on disk, then stop so compose starts the bot again."""
+        _on_sighup(self.app)
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:

@@ -5,15 +5,21 @@ from __future__ import annotations
 import logging
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
-from typing import Any
+from typing import Any, cast
 
 import pytest
+from fastapi import FastAPI
 
+from invoicebot import app as app_module
+from invoicebot.config.loader import load_config
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.module_setup import apply, effective_erp_config
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.modules import AVAILABLE
+from invoicebot.settings import Settings
 
+_EXAMPLE_CONFIG = Path(__file__).parents[2] / "config" / "example.yaml"
 _START = datetime(2026, 12, 8, tzinfo=UTC)
 
 
@@ -85,3 +91,25 @@ def test_choices_are_not_reported_as_unused_settings() -> None:
     """E-D520: Ajustes knows these rows are read elsewhere."""
     rows = _rows(("switch/bank", True), ("setup/mail.account", "box"), ("gone.key", 1))
     assert LiveSettings(()).load(rows) == ["gone.key"]
+
+
+def _control(config_dir: Path) -> app_module._AppModuleControl:
+    settings = Settings(config_path=config_dir / "config.yaml", data_dir=config_dir)
+    return app_module._AppModuleControl(
+        FastAPI(), load_config(_EXAMPLE_CONFIG), settings, cast(Any, object()), cast(Any, object())
+    )
+
+
+@pytest.mark.parametrize("section", ["{}", "{nonsense: 1}", "text"], ids=["empty", "broken", "not-a-map"])
+@pytest.mark.parametrize("module", sorted(set(AVAILABLE) - {"admin"}))
+def test_a_switched_on_module_never_stops_the_others(tmp_path: Path, module: str, section: str) -> None:
+    """R-A32, R-K17: whatever its section holds, the module starts or says why, and admin stays."""
+    (tmp_path / "erp.yaml").write_text(
+        f"enabled: [admin]\nmodules: {{{module}: {section}}}\n", encoding="utf-8"
+    )
+    rows = _rows((f"switch/{module}", True))
+
+    off = _control(tmp_path).would_be_off(rows)
+
+    assert "admin" not in off
+    assert set(off) <= {module}

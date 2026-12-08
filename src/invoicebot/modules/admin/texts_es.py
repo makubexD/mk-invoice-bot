@@ -65,6 +65,9 @@ MODULES = "AD-174"
 MODULE_ON = "AD-175"
 MODULE_OFF = "AD-176"
 MODULE_ERROR = "AD-177"
+#: The switch on a module's card (R-A32).
+SWITCH_ON = "AD-182"
+SWITCH_OFF = "AD-183"
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -283,6 +286,8 @@ ADMIN_CATALOG = Catalog(
         "AD-179": "Catálogo",
         "AD-180": "Estados de cuenta",
         "AD-181": "Resultados",
+        SWITCH_ON: "Encender",
+        SWITCH_OFF: "Apagar",
         "AD-610": "¿Qué módulo quieres ver?",
         "AD-611": "{module}: encendido.",
         "AD-612": "{module}: apagado.",
@@ -292,6 +297,11 @@ ADMIN_CATALOG = Catalog(
         "AD-616": "{module}: con error. Antes tiene que funcionar: {needed}.",
         "AD-617": "{module}: con error. Falta algo en el servidor, como una clave o el permiso de "
         "Google. El detalle está en el registro del bot.",
+        "AD-618": "Todavía no se puede encender {module}.",
+        "AD-619": "No se puede apagar {module}: lo necesita {needed}. Apaga eso primero.",
+        "AD-620": "¿Encender {module}? El bot se reinicia y no contesta por un momento.",
+        "AD-621": "¿Apagar {module}? El bot se reinicia y no contesta por un momento.",
+        "AD-622": "{module}: guardado. El bot se está reiniciando.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -359,7 +369,7 @@ ADMIN_CATALOG = Catalog(
             ),
             LABEL,
         ),
-        **dict.fromkeys((MODULES, "AD-178", "AD-179", "AD-180", "AD-181"), LABEL),
+        **dict.fromkeys((MODULES, SWITCH_ON, SWITCH_OFF, "AD-178", "AD-179", "AD-180", "AD-181"), LABEL),
         **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         "AD-510": VALUE_WORD,
