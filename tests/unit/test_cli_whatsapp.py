@@ -40,8 +40,8 @@ class Graph:
         echo = " ".join(SECRETS.values())
         if self.status != 200:
             return httpx.Response(self.status, json={"error": {"code": 190, "message": echo}})
-        if request.url.path.endswith("/debug_token"):
-            return httpx.Response(200, json={"data": {"app_id": APP_ID}})
+        if request.url.path.endswith("/app"):
+            return httpx.Response(200, json={"id": APP_ID})
         if request.method == "GET":
             subscription = {"object": "whatsapp_business_account", "callback_url": URL, "fields": []}
             return httpx.Response(200, json={"data": [subscription]})
@@ -92,15 +92,16 @@ def test_info_prints_the_registered_url(tmp_path: Path) -> None:
 def test_url_registers_and_retries(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch, caplog: pytest.LogCaptureFixture
 ) -> None:
-    """D237, R-9.16: the URL is posted again after a refusal, and nothing secret is shown or logged."""
+    """D237, R-9.16: the URL is posted again after a server error, and nothing secret is shown or logged."""
     monkeypatch.setattr(setup, "REGISTER_RETRY_SECONDS", 0)
-    caplog.set_level(logging.DEBUG, logger="invoicebot")
-    graph = Graph(post_status=400)
+    caplog.set_level(logging.DEBUG, logger="httpx")  # httpx logs each URL
+    graph = Graph(post_status=500)
 
     code, shown = _run(tmp_path, ["--url", URL], graph)
 
     assert (code, shown) == (0, ["webhook set"])
     assert [r.method for r in graph.requests].count("POST") == 2
+    assert "/subscriptions" in caplog.text
     for secret in SECRETS.values():
         assert secret not in caplog.text
 
