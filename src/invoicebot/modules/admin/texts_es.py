@@ -35,6 +35,7 @@ YES_REMOVE = "AD-135"
 #: The WhatsApp code buttons (R-K26).
 NO_NUMBER = "AD-136"
 LINK_WHATSAPP = "AD-137"
+UNLINK_WHATSAPP = "AD-138"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
@@ -141,6 +142,7 @@ ADMIN_CATALOG = Catalog(
         "AD-095": "Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence "
         "en 24 h:\n{invite}",
         "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",
+        "AD-139": "Listo: {name} ya no puede escribir desde ese WhatsApp.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -184,6 +186,7 @@ ADMIN_CATALOG = Catalog(
         YES_REMOVE: "Sí, quitar",
         NO_NUMBER: "No tengo el número",
         LINK_WHATSAPP: "Vincular WhatsApp",
+        UNLINK_WHATSAPP: "Desvincular WhatsApp",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -228,6 +231,7 @@ ADMIN_CATALOG = Catalog(
                 YES_REMOVE,
                 NO_NUMBER,
                 LINK_WHATSAPP,
+                UNLINK_WHATSAPP,
             ),
             LABEL,
         ),

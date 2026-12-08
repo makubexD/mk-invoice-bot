@@ -74,6 +74,7 @@ END_PREFIX = f"{PREFIX}end_"
 END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
 LINK_PREFIX = f"{PREFIX}wlink_"
+UNLINK_PREFIX = f"{PREFIX}wunlink_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -197,6 +198,7 @@ class AdminHandler:
             (END_PAIR_PREFIX, self._end_pair),
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
+            (UNLINK_PREFIX, self._unlink_whatsapp),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -313,12 +315,26 @@ class AdminHandler:
         if person is None or not self._may_link(ctx.person, person.profile_id):
             await self._pick(ctx, tag)
             return
+        if await store.whatsapp_linked(ctx.conn, person.profile_id):
+            await self._pick(ctx, tag)  # an old button: unlink first (R-K29)
+            return
         code = new_invite_code()
         link = store.LinkCode(person.profile_id, ctx.person)
         await store.create_link_code(ctx.conn, ctx.hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
         await ctx.audit("link_code_created", person.profile_id, {})
         await ctx.close_focus()
         await _give_code(ctx, person.display_name, code, self._whatsapp_number)
+
+    async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
+        """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
+        person = await _person_by_tag(ctx, tag)
+        if person is None or not self._may_link(ctx.person, person.profile_id):
+            await self._pick(ctx, tag)
+            return
+        await store.unlink_whatsapp(ctx.conn, person.profile_id)
+        await ctx.audit("whatsapp_unlinked", person.profile_id, {})
+        await ctx.close_focus()
+        await ctx.reply("AD-139", name=person.display_name)
 
     def _may_link(self, actor: str, target: str) -> bool:
         """Whether ``actor`` may give ``target`` a link code (E-D215).
@@ -366,7 +382,11 @@ class AdminHandler:
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
         if self._may_link(ctx.person, person.profile_id):
-            rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
+            linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
+            prefix, title = (
+                (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
+            )
+            rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))

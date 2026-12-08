@@ -14,7 +14,8 @@ from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN, hash_code
-from invoicebot.modules.admin.handler import tag_of
+from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
+from invoicebot.store.whatsapp_ids import Binding, bind
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
@@ -132,3 +133,30 @@ async def test_with_the_bot_number_both_codes_are_links(db_pool: Pool, tmp_path:
     await _forget_codes(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+
+
+async def test_a_linked_person_is_unlinked_before_a_new_code(owner: Owner) -> None:
+    """R-K29: a code-linked person shows "Desvincular"; unlinking removes the link and its codes."""
+    [people] = await owner.say(button_id="ad_view")
+    [person] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
+    [first] = await owner.press(person, "Vincular WhatsApp")
+    [people] = await owner.say(button_id="ad_view")
+    [person] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
+    await owner.press(person, "Vincular WhatsApp")
+    [(open_codes,)] = await _rows(
+        owner, "SELECT count(*) FROM k_link_codes WHERE expires_at > created_at + interval '1 hour'"
+    )
+    assert (first.rule_id, open_codes) == ("AD-095", 1)
+    async with owner.chat.pool.connection() as conn:
+        await bind(conn, Binding("PE.linked-owner", OWNER))
+    [people] = await owner.say(button_id="ad_view")
+    [linked] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
+    assert "Vincular WhatsApp" not in titles(linked)
+
+    [stale] = await owner.say(button_id=f"ad_wlink_{tag_of(OWNER)}")
+    [done] = await owner.press(linked, "Desvincular WhatsApp")
+
+    assert stale.rule_id == "AD-004"
+    assert done.rule_id == "AD-139"
+    assert await _rows(owner, "SELECT 1 FROM whatsapp_user_ids WHERE profile_id = 'yo'") == []
+    assert await _rows(owner, "SELECT 1 FROM k_link_codes WHERE used_at IS NULL AND expires_at > now()") == []

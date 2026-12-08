@@ -13,6 +13,7 @@ from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.kernel.registry import Focus
+from invoicebot.store import whatsapp_ids
 
 #: The ``covers_profile_id`` of a person's own grant (not one held on behalf of another).
 OWN_GRANT = ""
@@ -139,6 +140,11 @@ REFUSE_INVITE_SQL = """
 CREATE_LINK_CODE_SQL = """
     INSERT INTO k_link_codes (code_hash, profile_id, created_by, created_at, expires_at)
     VALUES (%s, %s, %s, %s, %s)
+"""
+
+END_LINK_CODES_SQL = """
+    UPDATE k_link_codes SET expires_at = %(now)s
+    WHERE profile_id = %(profile_id)s AND used_at IS NULL AND expires_at > %(now)s
 """
 
 TAKE_LINK_CODE_SQL = """
@@ -395,9 +401,15 @@ async def refuse_invite_once(conn: AsyncConnection[Any], code_hash: str, now: da
 async def create_link_code(
     conn: AsyncConnection[Any], code_hash: str, link: LinkCode, now: datetime, expires_at: datetime
 ) -> None:
-    """Store an open link code under its hash (R-K26). Does not commit."""
+    """Store the person's one open link code under its hash (R-K26, R-K29). Does not commit."""
+    await end_link_codes(conn, link.profile_id, now)
     row = (code_hash, link.profile_id, link.created_by, now, expires_at)
     await conn.execute(CREATE_LINK_CODE_SQL, row)
+
+
+async def end_link_codes(conn: AsyncConnection[Any], profile_id: str, now: datetime) -> None:
+    """Expire the person's unused link codes (R-K29). Does not commit."""
+    await conn.execute(END_LINK_CODES_SQL, {"profile_id": profile_id, "now": now})
 
 
 async def take_link_code(conn: AsyncConnection[Any], code_hash: str, now: datetime) -> LinkCode | None:
@@ -492,3 +504,14 @@ async def add_code_failure(conn: AsyncConnection[Any], sender_key: str) -> None:
     """Record one wrong code and drop the ones too old to count (R-K28). Does not commit."""
     await conn.execute(PURGE_CODE_FAILURES_SQL)
     await conn.execute(ADD_CODE_FAILURE_SQL, (sender_key,))
+
+
+async def whatsapp_linked(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether a code linked a WhatsApp to the person (R-K29). Does not commit."""
+    return await whatsapp_ids.unnumbered_user_id(conn, profile_id) is not None
+
+
+async def unlink_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> None:
+    """Forget the person's code-linked WhatsApp and end their open link codes (R-K29). Does not commit."""
+    await whatsapp_ids.unlink(conn, profile_id)
+    await end_link_codes(conn, profile_id, await db_now(conn))

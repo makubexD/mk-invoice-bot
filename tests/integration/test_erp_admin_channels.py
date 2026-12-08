@@ -229,7 +229,7 @@ async def chats(
     """Build the front door over clean kernel tables, with admin and, if asked, catalog and bank."""
     async with db_pool.connection() as conn:
         await clear_expenses(conn)  # the bank reads its filed statements
-        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people", "k_invites"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
     modules = {"admin": True, "catalog": catalog_enabled, "bank": bank_enabled}
