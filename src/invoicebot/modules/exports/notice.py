@@ -5,11 +5,11 @@ from __future__ import annotations
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records
-from invoicebot.modules.exports.screens import button
+from invoicebot.modules.exports.screens import Seams, button
 from invoicebot.modules.exports.screens_card import card
 
 
-async def offer_notice(ctx: ModuleContext, operation_id: int) -> None:
+async def offer_notice(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
     """EM-018 while the notice is due; else the card.
 
     Due once the date, the hour, a branch and its contact are known and nobody answered it; never
@@ -17,7 +17,7 @@ async def offer_notice(ctx: ModuleContext, operation_id: int) -> None:
     """
     operation = await records.get_operation(ctx.conn, operation_id)
     if operation is None or (values := await _values(ctx, operation)) is None:
-        await card(ctx, operation_id)
+        await card(ctx, seams, operation_id)
         return
     buttons = (
         button("told", ctx.texts["EM-121"], operation.id),

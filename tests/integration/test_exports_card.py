@@ -121,7 +121,7 @@ async def test_closed_operations_are_listed_apart(db_pool: Pool, tmp_path: Path)
 
 
 async def test_the_card_lists_the_steps_and_the_money_for_the_admin(db_pool: Pool, tmp_path: Path) -> None:
-    """R-E7, E-D416: the marks, the next step's button; collected only for the admin."""
+    """R-E7, E-D419: the marks, the next step's button; by default collected only for the admin."""
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id, _ = await _operation(db_pool, chat)
     worker = await _worker(db_pool, tmp_path)
@@ -133,6 +133,25 @@ async def test_the_card_lists_the_steps_and_the_money_for_the_admin(db_pool: Poo
     assert "Cobrado: USD 0.00 de USD 1,000.00" in admins.text
     assert "Cobrado" not in workers.text
     assert _titles(admins) == _titles(workers) == ["Datos de carga", "Archivos", "Más"]
+
+
+async def test_ajustes_may_show_the_money_to_everyone_in_embarques(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D419: the choice made in Ajustes applies to the next card, without a restart."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, _ = await _operation(db_pool, chat)
+    worker = await _worker(db_pool, tmp_path)
+    before = _one(await worker.press(f"emb_open_{operation_id}"), "EM-011")
+
+    chat._intake = worker._intake  # one bot, as in production, so the save reaches both
+    replies = await chat.press("ad_s_card_exports.collected_visible_to")
+    for title in ("Cambiar", "Todo Embarques", "Guardar"):
+        replies = await chat.press(next(b.id for r in replies for b in r.buttons if b.title == title))
+    after = _one(await worker.press(f"emb_open_{operation_id}"), "EM-011")
+    admins = _one(await chat.press(f"emb_open_{operation_id}"), "EM-011")
+
+    assert "Cobrado" not in before.text
+    assert "Cobrado: USD 0.00 de USD 1,000.00" in after.text
+    assert "Cobrado" in admins.text
 
 
 async def test_only_who_may_change_the_quotation_is_offered_the_new_version(

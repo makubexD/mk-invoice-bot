@@ -110,7 +110,7 @@ async def _carry_on(ctx: ModuleContext, seams: Seams, operation_id: int) -> None
         if getattr(operation, column) is None:
             await _ask(ctx, seams, operation, fact)
             return
-    await offer_notice(ctx, operation.id)
+    await offer_notice(ctx, seams, operation.id)
 
 
 async def _save(
@@ -213,23 +213,23 @@ async def _edit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if fact == "contact" and operation.branch_id is not None:
         branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
         if branch is not None:
-            await load_at(ctx, operation, branch)  # the same branch: only its contact is asked
+            await load_at(ctx, seams, operation, branch)  # the same branch: only its contact is asked
             return
     await show_places(ctx, operation)
 
 
 @screen("told")
-async def _told(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    await _answer(ctx, arg, told=True)
+async def _told(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer(ctx, seams, arg, told=True)
 
 
 @screen("untold")
-async def _untold(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    await _answer(ctx, arg, told=False)
+async def _untold(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer(ctx, seams, arg, told=False)
 
 
-async def _answer(ctx: ModuleContext, arg: str, *, told: bool) -> None:
+async def _answer(ctx: ModuleContext, seams: Seams, arg: str, *, told: bool) -> None:
     if (operation := await workable(ctx, arg)) is None:
         return
     await records.answer_notice(ctx.conn, By(ctx.person, ctx.now), operation, told=told)
-    await offer_notice(ctx, operation.id)  # answered, so this shows the card
+    await offer_notice(ctx, seams, operation.id)  # answered, so this shows the card

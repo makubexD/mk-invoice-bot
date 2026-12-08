@@ -24,14 +24,16 @@ from invoicebot.modules.sales import api as sales_api
 _CHANGES_MAX = 15
 
 
-async def _changeable(ctx: ModuleContext, arg: str) -> tuple[records.Operation, sales_api.Sale] | None:
+async def _changeable(
+    ctx: ModuleContext, seams: Seams, arg: str
+) -> tuple[records.Operation, sales_api.Sale] | None:
     """The open operation and its sale for who may change its versions; else answers and None."""
     if (operation := await open_one(ctx, arg)) is None:
         await home(ctx)
         return None
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None or sale.state == "cancelled" or sale.versions_closed:
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return None
     if not await may_change_versions(ctx, sale):
         await ctx.reply("EM-034", record=operation.number)
@@ -40,9 +42,9 @@ async def _changeable(ctx: ModuleContext, arg: str) -> tuple[records.Operation, 
 
 
 @screen("change")
-async def _change(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _change(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-030: "Crear v{n}" is Ventas' own "Nueva versión"."""
-    if (found := await _changeable(ctx, arg)) is None:
+    if (found := await _changeable(ctx, seams, arg)) is None:
         return
     operation, sale = found
     following = await sales_api.next_version(ctx.conn, sale.id)
@@ -56,14 +58,14 @@ async def _change(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
 
 
 @screen("use")
-async def _use(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _use(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-031: the lines that changed and both totals, before the version is used."""
-    if (found := await _changeable(ctx, arg)) is None:
+    if (found := await _changeable(ctx, seams, arg)) is None:
         return
     operation, sale = found
     newer = await waiting_version(ctx, sale)
     if newer is None or sale.agreed_version is None:
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return
     totals = {v.version: v.total for v in await sales_api.sale_versions(ctx.conn, sale.id)}
     before = await sales_api.sale_lines(ctx.conn, sale.id, sale.agreed_version)
@@ -113,15 +115,15 @@ def _amount(line: sales_api.SaleLine, currency: str) -> str:
 
 
 @screen("adopt")
-async def _adopt(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-032 with the forwarder's text; a second press only opens the card."""
     operation_id, _, version = arg.partition("_")
-    if (found := await _changeable(ctx, operation_id)) is None:
+    if (found := await _changeable(ctx, seams, operation_id)) is None:
         return
     operation, sale = found
     by = sales_api.By(ctx.person, ctx.now)
     if not version.isdecimal() or not await sales_api.adopt(ctx.conn, by, sale.id, int(version)):
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return
     versions = await sales_api.sale_versions(ctx.conn, sale.id)
     pdf = next(v.pdf_file_id for v in versions if v.version == int(version))
@@ -134,10 +136,10 @@ async def _adopt(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
 
 
 @screen("discard")
-async def _discard(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _discard(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Drop the draft never adopted: the agreed version is the current one again."""
-    if (found := await _changeable(ctx, arg)) is None:
+    if (found := await _changeable(ctx, seams, arg)) is None:
         return
     operation, sale = found
     await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id)
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)

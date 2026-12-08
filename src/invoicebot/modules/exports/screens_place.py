@@ -108,17 +108,19 @@ async def _at(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) 
         )
         await ctx.reply("EM-009", record=operation.number, buttons=buttons, branch=branch.name)
         return
-    await load_at(ctx, operation, branch)
+    await load_at(ctx, seams, operation, branch)
 
 
 @screen("keep")
-async def _keep(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _keep(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "La registraré": the branch stays; the guide waits for its code."""
     if (found := await _chosen(ctx, arg)) is not None:
-        await load_at(ctx, *found)
+        await load_at(ctx, seams, *found)
 
 
-async def load_at(ctx: ModuleContext, operation: records.Operation, branch: catalog_api.Branch) -> None:
+async def load_at(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, branch: catalog_api.Branch
+) -> None:
     """Save the branch and ask who the supplier's load contact is (EM-010)."""
     if operation.branch_id != branch.id:  # another place has another contact
         changes = {"load_mode": "branch", "branch_id": branch.id, "contact_id": None}
@@ -128,7 +130,7 @@ async def load_at(ctx: ModuleContext, operation: records.Operation, branch: cata
     if contacts:  # only a supplier has any here
         supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, branch.party_id)
     if supplier is None:
-        await offer_notice(ctx, operation.id)
+        await offer_notice(ctx, seams, operation.id)
         return
     buttons = tuple(
         button("contact", contact.name, f"{operation.id}_{contact.id}")
@@ -140,17 +142,17 @@ async def load_at(ctx: ModuleContext, operation: records.Operation, branch: cata
 
 
 @screen("port")
-async def _port(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _port(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Va al puerto": the supplier takes the goods there, so there is no contact to ask."""
     if (operation := await workable(ctx, arg)) is None:
         return
     changes = {"load_mode": "port", "branch_id": None, "contact_id": None}
     await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)
 
 
 @screen("contact")
-async def _contact(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _contact(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Keep the load contact, one of the supplier of the chosen branch."""
     operation_id, _, contact_id = arg.partition("_")
     if (operation := await workable(ctx, operation_id)) is None:
@@ -165,4 +167,4 @@ async def _contact(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
         if str(contact.id) == contact_id:
             changes = {"contact_id": contact.id}
             await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await offer_notice(ctx, operation.id)
+    await offer_notice(ctx, seams, operation.id)

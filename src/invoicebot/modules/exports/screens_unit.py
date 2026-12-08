@@ -122,9 +122,9 @@ async def _block(ctx: ModuleContext, _seams: Seams, msg: InboundMessage, text: s
 
 
 @screen("unitok")
-async def _confirm(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Correcto": the unit step is done."""
     if (operation := await workable(ctx, arg)) is None:
         return
     await records.confirm_unit(ctx.conn, By(ctx.person, ctx.now), operation)
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)

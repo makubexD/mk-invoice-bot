@@ -37,7 +37,7 @@ _SNOOZE = timedelta(hours=2)
 _PEOPLE_MAX = 9
 
 
-async def card(ctx: ModuleContext, operation_id: int) -> None:
+async def card(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
     """EM-011: the steps, what was collected (the admin's) and what can be done now."""
     if (found := await _found(ctx, operation_id)) is None:
         await home(ctx)
@@ -56,7 +56,7 @@ async def card(ctx: ModuleContext, operation_id: int) -> None:
         "customer": "" if customer is None else customer.short_name,
         "booking": operation.booking or "—",
         "steps": "\n".join(lines),
-        "paid": await _collected(ctx, sale),
+        "paid": await _collected(ctx, seams, sale),
     }
     buttons = await _buttons(ctx, operation, unit, sale)
     await ctx.reply("EM-011", record=operation.number, buttons=buttons, **values)
@@ -75,9 +75,9 @@ async def _found(
     return None if sale is None else (operation, sale)
 
 
-async def _collected(ctx: ModuleContext, sale: sales_api.Sale) -> str:
-    """EM-520 for the admin, nothing for anyone else (E-D416)."""
-    if not rights.allowed(ctx.areas, "see_collected"):
+async def _collected(ctx: ModuleContext, seams: Seams, sale: sales_api.Sale) -> str:
+    """EM-520 for who may see it, else nothing (E-D419)."""
+    if not rights.sees_collected(ctx.areas, seams.settings.current.collected_visible_to):
         return ""
     versions = await sales_api.sale_versions(ctx.conn, sale.id)
     total = next(v.total for v in versions if v.version == sale.agreed_version)
@@ -129,15 +129,15 @@ def _cancel_button(ctx: ModuleContext, operation: records.Operation) -> tuple[Bu
 
 
 @screen("open")
-async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _open(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if not arg.isdecimal():
         await home(ctx)
         return
-    await card(ctx, int(arg))
+    await card(ctx, seams, int(arg))
 
 
 @screen("more")
-async def _more(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Más": only what applies."""
     found = await _found(ctx, int(arg)) if arg.isdecimal() else None
     if found is None:
@@ -145,7 +145,7 @@ async def _more(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         return
     operation, sale = found
     if operation.state != "open" or sale.state == "cancelled":
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return
     rows: list[Button] = []
     if await may_change_versions(ctx, sale):
@@ -224,14 +224,14 @@ async def _take(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if person in await holders_of(ctx.conn, seams.roles, ids.AREA):
         changes = {"load_owner": person}
         await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)
 
 
 @screen("snooze")
-async def _snooze(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _snooze(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Posponer 2 h" on a loading reminder (R-E18)."""
     if (operation := await open_one(ctx, arg)) is None:
         await home(ctx)
         return
     await records.snooze_reminder(ctx.conn, operation.id, "guide", _SNOOZE)
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)

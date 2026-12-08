@@ -9,9 +9,15 @@ from __future__ import annotations
 from typing import Literal
 
 from invoicebot.modules.exports import ids
+from invoicebot.modules.exports.settings import CollectedVisibleTo
 
 #: ``work`` is seeing every operation and doing any step that is not named here.
-Action = Literal["work", "confirm", "cancel", "see_collected"]
+Action = Literal["work", "confirm", "cancel"]
+
+
+def sees_collected(areas: frozenset[str], visible_to: CollectedVisibleTo) -> bool:
+    """Whether ``areas`` see the amount collected, as Ajustes says (E-D419)."""
+    return "admin" in areas or (visible_to == ids.AREA and ids.AREA in areas)
 
 
 def allowed(areas: frozenset[str], action: Action) -> bool:

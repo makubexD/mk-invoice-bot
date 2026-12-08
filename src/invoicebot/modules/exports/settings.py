@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Annotated, Any
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field
 
@@ -11,6 +11,10 @@ from invoicebot.modules.catalog import api as catalog_api
 
 _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 _Word = Annotated[str, Field(min_length=1, max_length=60)]
+
+
+#: Who besides the admin sees the amount collected: nobody, or whoever holds ``embarques``.
+CollectedVisibleTo = Literal["admin", "embarques"]
 
 
 class ExportsSettings(BaseModel):
@@ -28,6 +32,7 @@ class ExportsSettings(BaseModel):
     documents_at: _TimeOfDay = "18:00"
     bl_from: _TimeOfDay = "08:00"
     bl_until: _TimeOfDay = "20:00"
+    collected_visible_to: CollectedVisibleTo = "admin"
     company_anexos: tuple[catalog_api.CompanyAnexo, ...] = ()
 
 

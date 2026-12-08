@@ -41,6 +41,7 @@ async def _empty(pool: Pool) -> None:
             "TRUNCATE exports_reminders, exports_asked, exports_representatives, "
             "exports_remembered, exports_files, exports_units, exports_operations CASCADE"
         )
+        await conn.execute("DELETE FROM k_settings WHERE key LIKE 'exports.%'")
 
 
 def exports_chat(

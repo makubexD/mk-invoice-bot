@@ -81,7 +81,7 @@ async def _data(
 ) -> None:
     """EM-024: everything SOL asks, in one message that can be copied."""
     if operation.branch_id is None:
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return
     branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
     if branch is None:
@@ -117,7 +117,7 @@ async def _guide(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     if (operation := await workable(ctx, arg)) is None:
         return
     if operation.load_mode != "branch":  # "Va al puerto" has no guide
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
         return
     await _carry_on(ctx, seams, operation)
 
@@ -253,31 +253,31 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
 
 
 @screen("stands")
-async def _stands(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _stands(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Vale la guía": the operation takes what the guide says."""
     if (operation := await workable(ctx, arg)) is None:
         return
     focus = ctx.focus
     if focus is None or focus.step != "checked" or focus.state.get("operation") != operation.id:
-        await card(ctx, operation.id)  # answered before, or the question is gone
+        await card(ctx, seams, operation.id)  # answered before, or the question is gone
         return
     await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, dict(focus.state["found"]))
     await _done(ctx, operation, focus.state.get("doc"), str(focus.state["checks"]))
 
 
 @screen("redo")
-async def _redo(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _redo(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Haré otra": the step stays open."""
     if (operation := await workable(ctx, arg)) is not None:
         await ctx.close_focus()
-        await card(ctx, operation.id)
+        await card(ctx, seams, operation.id)
 
 
 @screen("sol")
-async def _sol(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+async def _sol(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Ya la hice en SOL": done, with no file."""
     if (operation := await workable(ctx, arg)) is None:
         return
     await records.finish_guide(ctx.conn, By(ctx.person, ctx.now), operation)
     await ctx.close_focus()
-    await card(ctx, operation.id)
+    await card(ctx, seams, operation.id)

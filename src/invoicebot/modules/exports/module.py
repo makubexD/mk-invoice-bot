@@ -2,11 +2,20 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from functools import partial
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
+from invoicebot.kernel.live_settings import (
+    EXPORTS,
+    ChoiceKind,
+    LiveSection,
+    NumberKind,
+    Setting,
+    TextKind,
+    TimeKind,
+)
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     FileSteps,
@@ -24,6 +33,10 @@ from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 NAME = ids.NAME
 
 
+def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
+    return (("admin", words["EM-526"]), (ids.AREA, words["EM-527"]))
+
+
 def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
     time, word = TimeKind(), TextKind()
     items = (
@@ -37,6 +50,7 @@ def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
         Setting("exports.documents_at", EXPORTS, "EM-191", time),
         Setting("exports.bl_from", EXPORTS, "EM-192", time),
         Setting("exports.bl_until", EXPORTS, "EM-193", time),
+        Setting("exports.collected_visible_to", EXPORTS, "EM-525", ChoiceKind(_collected_choices)),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
