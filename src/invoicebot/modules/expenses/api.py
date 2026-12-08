@@ -32,6 +32,7 @@ from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
 from invoicebot.modules.expenses.queries import PendingRow
+from invoicebot.modules.expenses.reading import typed_amount, typed_date
 from invoicebot.modules.expenses.records import (
     Document,
     Expense,
@@ -45,10 +46,14 @@ from invoicebot.modules.expenses.records import (
     Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
-from invoicebot.modules.expenses.settings import ExpenseSettings, account_of
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, BookSettings, ExpenseSettings, account_of
 
 __all__ = [
+    "CASH_CODE",
+    "INCOME_KEYS",
+    "Account",
     "BookLoad",
+    "BookSettings",
     "Correction",
     "Difference",
     "ExpensesDenied",
@@ -63,13 +68,19 @@ __all__ = [
     "create_expense",
     "file_document",
     "get_expense",
+    "income_facts",
     "load_book",
     "open_expense",
     "open_expenses",
+    "proof_extension",
+    "typed_amount",
+    "typed_date",
 ]
 
 
 Conn = AsyncConnection[Any]
+#: The settings a module that records money in follows, so a change in /admin reaches it too.
+INCOME_KEYS = ("expenses.book", "expenses.cash_sheet_code")
 _PROOF_KIND = "payment_proof"
 _DOCUMENT_KINDS = frozenset({"invoice", "guia", "quote", _PROOF_KIND, "other"})
 _EXTENSION = re.compile(r"[a-z0-9]{1,5}")
@@ -340,3 +351,14 @@ def account_of_erp(erp: ErpConfig) -> str:
         ValueError: ``modules.expenses`` is missing or bad.
     """
     return ExpenseSettings.from_erp(erp).account
+
+
+def income_facts(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
+    """The book and the name of cash as ``erp.yaml`` gives them; follow :data:`INCOME_KEYS`."""
+    section = erp.modules.get("expenses", {})
+    return {key: section[key] for key in ("book", "cash_sheet_code") if key in section}
+
+
+def proof_extension(mime: str) -> str | None:
+    """The extension a payment's evidence of this type is saved with: a photo or a PDF, else None."""
+    return next((ext for ext, known in drive.EXTENSIONS.items() if known == mime and ext != "xml"), None)

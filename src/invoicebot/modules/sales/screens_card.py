@@ -9,7 +9,7 @@ from __future__ import annotations
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, records, rights, screens_lines
+from invoicebot.modules.sales import drafts, drive, payments, records, rights, screens_lines
 from invoicebot.modules.sales.screens import Seams, button, screen
 from invoicebot.modules.sales.screens_new import LINES
 
@@ -78,6 +78,21 @@ async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
     return quote if rights.allowed(visible, quote.created_by) else None
 
 
+async def payable(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """Whether "Registrar pago" is offered: never a gate on the state but "Anulada" (R-Q35).
+
+    It needs the expenses module, whose book takes the row, and a price on every line.
+    """
+    if not ctx.module_on("expenses") or quote.state == "cancelled":
+        return False
+    if quote.pay_state not in ("pending", "partial"):
+        return False
+    lines = await drafts.lines_of(ctx, quote)
+    if not lines or any(line.price is None for line in lines):
+        return False
+    return await payments.owed(ctx.conn, quote) > 0
+
+
 @screen("open")
 async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """VE-051 with what fits the quotation's state (R-Q48)."""
@@ -111,6 +126,8 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
         rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
     if quote.state in records.REOPENS:
         rows.append(button("newver", ctx.texts["VE-147"], quote.id))
+    if await payable(ctx, quote):
+        rows.append(button("pay", ctx.texts["VE-154"], quote.id))
     rows.append(button("copy", ctx.texts["VE-153"], quote.id))
     rows.append(button("list", ctx.texts["VE-139"]))
     return tuple(rows)

@@ -16,15 +16,21 @@ from invoicebot.kernel.live_settings import (
     TextKind,
 )
 from invoicebot.kernel.numbers import PREFIX_KEY
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import handler, ids, screens
+from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.sales import handler, ids, screens, screens_pay
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
 
 NAME = ids.NAME
+
+
+def _no_record(_focus: Focus) -> str | None:
+    """A file sent at another step joins no quotation: it is asked about as any file (R-G26)."""
+    return None
 
 
 def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:
@@ -39,7 +45,12 @@ def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:
         Setting("sales.margin_pct", SALES, "VE-532", PercentKind(), "VE-536"),
         Setting("sales.default_account", SALES, "VE-533", ChoiceKind(accounts)),
     )
-    live = LiveSection(sales_section(erp), SalesSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS)
+    live = LiveSection(
+        sales_section(erp),
+        SalesSettings.model_validate,
+        items,
+        follows=(bank_api.ACCOUNT_KEYS, *expenses_api.INCOME_KEYS),
+    )
     return live
 
 
@@ -54,6 +65,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         raise ModuleOff(f"missing {', '.join(missing)}")
     if deps is None or deps.folders is None or deps.sheets is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive and Sheets are not wired")
+    if deps.media is None or deps.data_dir is None:
+        raise ModuleOff("the media seam and a data folder are not wired")
     settings = _live(erp)
     seams = screens.Seams(
         settings,
@@ -62,6 +75,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         deps.sunat,
         erp.operations_folder_id,
         catalog_api.load_matching(erp),
+        deps.media,
+        deps.data_dir,
+        deps.slots,
     )
     return Module(
         name=NAME,
@@ -73,4 +89,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
+        files=FileSteps(frozenset({screens_pay.PROOF}), _no_record, screens_pay.PROOF),
     )
