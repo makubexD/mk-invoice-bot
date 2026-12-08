@@ -31,6 +31,7 @@ SCHEDULES = "schedules"
 SALES = "sales"
 PURCHASES = "purchases"
 EXPENSES = "expenses"
+EXPORTS = "exports"
 MESSAGING = "messaging"
 
 

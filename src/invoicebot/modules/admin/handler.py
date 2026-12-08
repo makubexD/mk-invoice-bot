@@ -45,7 +45,7 @@ from invoicebot.modules.admin import (
     settings_screens,
 )
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -62,6 +62,7 @@ EXIT_BUTTON = f"{PREFIX}exit"
 #: message's button still acts on the person it showed, and the id stays under Telegram's
 #: 64-byte callback_data cap whatever the profile id is.
 PICK_PREFIX = f"{PREFIX}pick_"
+LATER_AREAS_PREFIX = f"{PREFIX}areas_"
 GIVE_PREFIX = f"{PREFIX}give_"
 TAKE_PREFIX = f"{PREFIX}take_"
 INVITE_BUTTON = f"{PREFIX}invite"
@@ -194,6 +195,7 @@ class AdminHandler:
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
+            (LATER_AREAS_PREFIX, partial(self._pick, later=True)),
             (GIVE_PREFIX, partial(self._change, giving=True)),
             (TAKE_PREFIX, partial(self._change, giving=False)),
             (CHOOSE_PREFIX, partial(_choose_area, menu=self._menu)),
@@ -312,14 +314,14 @@ class AdminHandler:
         buttons = (invite, leave) if asked is None else (invite, asked, leave)
         await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
-    async def _pick(self, ctx: ModuleContext, tag: str) -> None:
+    async def _pick(self, ctx: ModuleContext, tag: str, *, later: bool = False) -> None:
         """Select the person the row was for and show their areas (AD-004)."""
         person = await _person_by_tag(ctx, tag)
         if person is None:
             await _people_page(ctx, 0)
             return
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
-        await self._show_person(ctx, "AD-004", person)
+        await self._show_person(ctx, "AD-004", person, later=later)
 
     async def _ask_email(self, ctx: ModuleContext, tag: str) -> None:
         """Ask for the e-mail of the button's person (R-A22)."""
@@ -385,13 +387,17 @@ class AdminHandler:
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
     async def _show_person(
-        self, ctx: ModuleContext, text_id: str, person: store.Person, **values: str
+        self, ctx: ModuleContext, text_id: str, person: store.Person, *, later: bool = False, **values: str
     ) -> None:
-        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo"."""
+        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo".
+
+        When the rows do not fit one list, "Más" turns between the first areas and the ``later`` ones;
+        the person's other rows are on both.
+        """
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
-        rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
-        rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
+        areas = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
+        rows = [Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL])]
         if self._roles.may_link(ctx.person, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
             prefix, title = (
@@ -401,6 +407,11 @@ class AdminHandler:
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
+        if len(areas) + len(rows) > LIST_ROWS:
+            first = LIST_ROWS - len(rows) - 1
+            turn = f"{PICK_PREFIX if later else LATER_AREAS_PREFIX}{tag}"
+            areas = areas[first:] if later else areas[:first]
+            areas.append(Button(id=turn, title=ctx.texts[texts.MORE]))
         names = await _names(ctx) if covers else {}
         lines = "".join(
             "\n"
@@ -411,7 +422,7 @@ class AdminHandler:
         )
         await ctx.reply(
             text_id,
-            buttons=tuple(rows),
+            buttons=(*areas, *rows),
             name=person.display_name,
             areas=area_list(held, ctx.texts),
             covers=lines,

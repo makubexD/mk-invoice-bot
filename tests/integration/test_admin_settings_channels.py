@@ -27,6 +27,7 @@ from invoicebot.channels.base import (
 )
 from invoicebot.config.loader import load_config
 from invoicebot.kernel import store
+from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -190,7 +191,7 @@ async def test_every_single_value_kind_fits_the_channel(
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
 async def test_a_persons_screen_fits_with_a_cover(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
-    """R-A15, R-A22: every area, "Correo" and "Terminar encargo" are within a list."""
+    """R-A15, R-A22, R-E5: every area is reached, "Más" turning the list when they do not fit."""
     chat = await _chat(db_pool, tmp_path, channel)
     ends = datetime.now(UTC) + timedelta(days=7)
     profiles = list(load_config(_EXAMPLE_CONFIG).profiles)
@@ -204,7 +205,15 @@ async def test_a_persons_screen_fits_with_a_cover(db_pool: Pool, tmp_path: Path,
     person = await _step(chat, people, 0)
 
     assert person.rule_id == "AD-004"
-    assert {"Correo", "Terminar encargo"} <= set(titles(person))
+    assert {"Correo", "Terminar encargo", "Más"} <= set(titles(person))
+
+    later = await _step(chat, person, "Más")
+
+    assert {"Correo", "Terminar encargo"} <= set(titles(later))
+    shown = (*titles(person), *titles(later))
+    offered = {title.split(" ", 1)[1] for title in shown if title.startswith(("Dar ", "Quitar "))}
+    assert offered == set(AREA_TITLES.values())
+    assert titles(await _step(chat, later, "Más")) == titles(person)
 
 
 @pytest.mark.usefixtures("empty_settings")

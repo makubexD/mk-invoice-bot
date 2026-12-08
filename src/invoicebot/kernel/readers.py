@@ -24,6 +24,7 @@ _AREAS_BY_PREFIX: Final = {
     "BA-": "admin",
     "CA-": "catalogo",
     "CP-": "compras",
+    "EM-": "embarques",
     "GA-": "gastos",
     "VE-": "ventas",
 }
@@ -32,6 +33,7 @@ _AREAS_BY_BUTTON: Final = {
     "ban_": "admin",
     "cat_": "catalogo",
     "com_": "compras",
+    "emb_": "embarques",
     "gas_": "gastos",
     "ven_": "ventas",
 }
@@ -51,12 +53,14 @@ class Reader:
     areas: frozenset[str]
     areas_by_prefix: Mapping[str, str]
     areas_by_button: Mapping[str, str]
+    #: The texts a module names for a guest area, by text id (R-E5).
+    guest_texts: Mapping[str, str]
 
     def may_read(self, rule_id: str, button_ids: Sequence[str]) -> bool:
         """Whether a message under ``rule_id`` may still reach them; an area-less one always may."""
         if rule_id == texts_es.SUMMARY_TEXT:
             return may_still_read(button_ids, self.role, self.areas)
-        if rule_id in _ANYONE:
+        if rule_id in _ANYONE or self.guest_texts.get(rule_id) in self.areas:
             return True
         if rule_id in ADMIN_ANSWERS:
             return "admin" in self.areas
@@ -80,12 +84,14 @@ async def reader(
     else:
         granted = await store.granted_areas(conn, profile_id, await store.db_now(conn))
         areas = areas_for(role, granted)
+    modules = tuple(modules)
     business = [m for m in modules if m.area in BUSINESS_AREAS]
     return Reader(
         role,
         areas,
         {**_AREAS_BY_PREFIX, **{m.catalog.prefix: m.area for m in business}},
         {**_AREAS_BY_BUTTON, **{m.button_prefix: m.area for m in business}},
+        {text_id: m.guest.area for m in modules if m.guest for text_id in m.guest.text_ids},
     )
 
 

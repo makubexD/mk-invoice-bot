@@ -25,13 +25,19 @@ from invoicebot.ops.daily import DailyTime as DailyTime  # modules name it from 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
 
-AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos", "recibos")
+AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos", "recibos", "contenedor")
 #: The areas of the business, without ``admin``: what K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
 #: A person who holds this sends receipts to capture (R-U1).
 RECEIPTS_AREA = "recibos"
-#: What a cover passes on (R-K23). Never receipts: they are filed under the sender's name (R-U1).
-COVER_AREAS = tuple(area for area in BUSINESS_AREAS if area != RECEIPTS_AREA)
+#: The customer's representative: an outsider who only answers about their containers (R-E5).
+CONTAINER_AREA = "contenedor"
+#: Areas that open no module of their own, only what a module names in its ``GuestAccess``. K-009
+#: never names them, and alone they are answered as a person with no area (R-E5).
+GUEST_AREAS = frozenset({CONTAINER_AREA})
+#: What a cover passes on (R-K23). Never receipts, filed under the sender's name (R-U1), nor a
+#: guest area, which is a person's own link to a customer (R-E5).
+COVER_AREAS = tuple(area for area in BUSINESS_AREAS if area not in GUEST_AREAS | {RECEIPTS_AREA})
 #: The areas whose modules send notices and have lines in the daily summary (R-Q5), in its order.
 NOTICE_AREAS = ("ventas", "compras", "gastos")
 #: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
@@ -44,6 +50,7 @@ AREA_TITLES = {
     "catalogo": "Catálogo",
     "gastos": "Gastos",
     "recibos": "Recibos",
+    "contenedor": "Contenedor",
 }
 
 
@@ -334,6 +341,21 @@ class SummarySource(Protocol):
 
 
 @dataclass(frozen=True)
+class GuestAccess:
+    """What a holder of ``area``, a guest area, may use of another area's module (R-E5).
+
+    Everything not named here is refused. ``button_prefixes`` are the presses they may make and
+    ``text_ids`` the messages they may receive. ``may_press(conn, profile_id, button_id)`` decides
+    each press for that person and record, in the message's transaction: False when unsure.
+    """
+
+    area: str
+    button_prefixes: tuple[str, ...]
+    text_ids: frozenset[str]
+    may_press: Callable[[AsyncConnection[Any], str, str], Awaitable[bool]]
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -358,6 +380,8 @@ class Module:
     before_filing: Callable[[], Awaitable[None]] | None = None
     #: It works with the IGV rate, so the kernel offers that setting (E-D268).
     reads_igv: bool = False
+    #: What holders of a guest area may use of it; None refuses them everything (R-E5).
+    guest: GuestAccess | None = None
 
 
 class ModuleOff(ValueError):
@@ -416,6 +440,19 @@ def _check_tasks(modules: Iterable[Module]) -> None:
             keys.add(task.key)
 
 
+def _check_guests(modules: Iterable[Module]) -> None:
+    for module in modules:
+        guest = module.guest
+        if guest is None:
+            continue
+        if guest.area not in GUEST_AREAS:
+            raise ValueError(f"module {module.name} opens itself to {guest.area!r}, not a guest area")
+        foreign = [p for p in guest.button_prefixes if not p.startswith(module.button_prefix)]
+        foreign += [t for t in guest.text_ids if not t.startswith(module.catalog.prefix)]
+        if foreign:
+            raise ValueError(f"module {module.name} opens ids that are not its own: {sorted(foreign)}")
+
+
 def command_word(text: str) -> str | None:
     """Return the first word of ``text``, lower-cased, minus a leading ``/`` and ``@bot``; None if empty."""
     words = text.split(maxsplit=1)
@@ -442,6 +479,7 @@ class Registry:
         _check_commands(built, bot_commands)
         _check_tasks(built)
         _check_file_steps(built)
+        _check_guests(built)
         return cls(built, bot_commands)
 
     @cached_property
