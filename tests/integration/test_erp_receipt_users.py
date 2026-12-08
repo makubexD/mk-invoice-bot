@@ -174,6 +174,7 @@ async def _build(pool: Pool, tmp_path: Path, erp_yaml: str, area: str | None) ->
     deps = ModuleDeps(
         sunat=None,  # type: ignore[arg-type]  # no module here asks SUNAT
         company_ruc=cfg.owner.ruc,
+        data_dir=tmp_path,
         receipt_intake=partial(receipts.intake, cfg),
     )
     available = {**AVAILABLE, "expenses": _no_expenses}

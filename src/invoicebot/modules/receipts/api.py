@@ -6,37 +6,55 @@ claim is this module's. An approved claim is an ordinary expense, so the module 
 
 from __future__ import annotations
 
+from datetime import timedelta
+from functools import partial
+
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.registry import AREA_TITLES, RECEIPTS_AREA, Module, ModuleContext, ModuleOff
+from invoicebot.kernel.notices import admins
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    RECEIPTS_AREA,
+    Module,
+    ModuleContext,
+    ModuleOff,
+    PeriodicTask,
+)
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.receipts import claims
+from invoicebot.modules.receipts import claims, screens
 from invoicebot.modules.receipts.texts_es import RECEIPTS
 
 NAME = "receipts"
-PREFIX = "rc_"
+#: The Menú command, which the screens take as "open the list".
+_COMMAND = "reembolsos"
 
 
-async def _handle(ctx: ModuleContext, msg: InboundMessage) -> None:
-    """Nothing is sent yet that a press could answer."""
-
-
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the receipts module.
 
     Raises:
-        ModuleOff: ``expenses`` is not enabled (R-U2).
+        ModuleOff: ``expenses`` is not enabled (R-U2), or there is no data folder for the files.
     """
     if "expenses" not in erp.enabled:
         raise ModuleOff("expenses is not enabled")
+    if deps is None or deps.data_dir is None:
+        raise ModuleOff("there is no data folder")
+    seams = screens.Seams(deps.data_dir, admins(roles.owner_profile, roles.admin_profiles))
+
+    async def handle(ctx: ModuleContext, msg: InboundMessage) -> None:
+        await screens.TABLE.dispatch(ctx, seams, msg, _COMMAND)
+
+    wait = timedelta(minutes=erp.focus_timeout_minutes)
     return Module(
         name=NAME,
         area=RECEIPTS_AREA,
         title=AREA_TITLES[RECEIPTS_AREA],
         commands=(),
-        button_prefix=PREFIX,
-        handle=_handle,
+        button_prefix=screens.PREFIX,
+        handle=handle,
         catalog=RECEIPTS,
+        text_steps=frozenset({screens.REASON_STEP}),
+        periodic=(PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),),
         take_claim=claims.add,
     )
