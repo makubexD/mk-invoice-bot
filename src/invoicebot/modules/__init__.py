@@ -7,6 +7,7 @@ from invoicebot.modules.admin import api as admin
 from invoicebot.modules.bank import api as bank
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import module as expenses
+from invoicebot.modules.purchases import module as purchases
 from invoicebot.modules.receipts import api as receipts
 from invoicebot.modules.sales import module as sales
 
@@ -16,6 +17,7 @@ AVAILABLE: Mapping[str, ModuleFactory] = {
     bank.NAME: bank.build,
     catalog.NAME: catalog.build,
     expenses.NAME: expenses.build,
+    purchases.NAME: purchases.build,
     receipts.NAME: receipts.build,
     sales.NAME: sales.build,
 }

@@ -275,6 +275,9 @@ PURCHASES = Catalog(
         "CP-520": "el servidor del proveedor lo rechazó",
         "CP-521": "devolución del proveedor",
         "CP-522": "queda a favor nuestro",
+        "CP-530": "Cuenta habitual",
+        "CP-531": "Horas sin respuesta",
+        "CP-532": "Las horas van de 1 a 168.",
     },
     title="Compras",
     kinds={
@@ -405,6 +408,7 @@ PURCHASES = Catalog(
             ),
             VALUE_WORD,
         ),
+        **dict.fromkeys(("CP-530", "CP-531"), LABEL),
     },
     samples={
         "name": ("nombre de la persona", "Daniel"),

@@ -158,6 +158,10 @@ modules: {}
   #   invoice_days_before: 15
   #   # Minutes between two writes of the accountants' copy (1-1440).
   #   copy_delay_minutes: 5
+  # purchases:
+  #   # Purchases also needs operations_folder_id, mail and modules.expenses.account (its Drive).
+  #   # /admin changes these two (defaults shown); without default_account, the first active PEN account.
+  #   unanswered_hours: 24
   # sales:
   #   # R-Q30: the proforma template of each language ("es" is required) and the tab the PDF is made of.
   #   # Sales also needs operations_folder_id, mail and modules.expenses.account (its Drive and Sheets).
