@@ -17,11 +17,20 @@ _NULL_MESSAGE_PAYLOADS = """
     WHERE received_at < now() - make_interval(days => %s)
       AND payload_json IS NOT NULL
 """
-#: Pending rows are still waiting to be sent, so they outlive their window.
+#: Pending and held rows are still waiting to be sent, so they outlive their window.
 _DELETE_OUTBOX = """
     DELETE FROM outbox
     WHERE created_at < now() - make_interval(days => %s)
       AND state <> 'pending'
+      AND NOT EXISTS (
+          SELECT 1 FROM k_held_messages h WHERE h.outbox_id = outbox.id AND h.released_at IS NULL
+      )
+"""
+#: A held entry is over once released, or once its message was forgotten or reset away.
+_DELETE_HELD = """
+    DELETE FROM k_held_messages AS h
+    WHERE h.released_at < now() - make_interval(days => %s)
+       OR NOT EXISTS (SELECT 1 FROM outbox WHERE outbox.id = h.outbox_id)
 """
 _DELETE_EVENTS = "DELETE FROM events WHERE created_at < now() - make_interval(days => %s)"
 _DELETE_JOBS = "DELETE FROM jobs WHERE created_at < now() - make_interval(days => %s)"
@@ -47,12 +56,14 @@ async def prune(conn: AsyncConnection[Any], days: RetentionDays) -> dict[str, in
     payload nulled; pending outbox rows are kept whatever their age. Does not
     commit.
     """
-    return {
+    counts = {
         "messages": await _execute(conn, _NULL_MESSAGE_PAYLOADS, days.messages_payload),
         "outbox": await _execute(conn, _DELETE_OUTBOX, days.outbox),
         "events": await _execute(conn, _DELETE_EVENTS, days.events),
         "jobs": await _execute(conn, _DELETE_JOBS, days.jobs),
     }
+    await _execute(conn, _DELETE_HELD, days.outbox)
+    return counts
 
 
 async def delete_stale_jobs(conn: AsyncConnection[Any]) -> int:

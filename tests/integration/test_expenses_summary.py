@@ -21,12 +21,12 @@ from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import _expense, _run
 from integration.test_kernel_held import PERSON, TEMPLATE, Meta, _transport
 from invoicebot.channels.base import Channel, OutboundMessage
-from invoicebot.kernel.held import HeldMessages
+from invoicebot.kernel.held import HeldNotice
 from invoicebot.kernel.registry import SummaryLine, SummaryScope
 from invoicebot.kernel.summary import PENDING_PRESS
 from invoicebot.modules.expenses import daily
 from invoicebot.modules.expenses.texts_es import EXPENSES
-from invoicebot.queue.outbox import OutboxRow
+from invoicebot.queue.outbox import OutboxSender, add
 from invoicebot.store.invoices import touch_window
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -141,18 +141,14 @@ async def test_a_closed_whatsapp_window_holds_the_reminder(db_pool: Pool, tmp_pa
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (PERSON,))
         await touch_window(conn, "whatsapp", PERSON, datetime.now(UTC) - timedelta(hours=25))
     meta = Meta()
-    transport = _transport(db_pool, meta, HeldMessages(db_pool, EXPENSES.entries, TEMPLATE))
-    row = OutboxRow(
-        id=1,
-        channel="whatsapp",
-        to=PERSON,
-        payload=sent.model_dump(mode="json"),
-        template=None,
-        attempts=0,
-        state="pending",
-    )
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM outbox")
+        await conn.execute("DELETE FROM k_held_messages")
+        await conn.execute("DELETE FROM k_held_template")
+        await add(conn, "whatsapp", PERSON, sent.model_dump(mode="json"))
+    transport = _transport(db_pool, meta, HeldNotice(db_pool, EXPENSES.entries, TEMPLATE))
 
-    await transport(row)
+    await OutboxSender(db_pool, {"whatsapp": transport}).send_pending()
 
     async with db_pool.connection() as conn:
         held = await (await conn.execute("SELECT body FROM k_held_messages")).fetchall()

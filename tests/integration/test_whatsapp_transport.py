@@ -19,6 +19,7 @@ from invoicebot.channels.whatsapp.transport import (
     DOCUMENT_MAX_BYTES,
     TEMPLATE_PARAM_MAX_CHARS,
     TEMPLATE_SLOT_BY_RULE,
+    PaidTemplates,
     address_book,
     make_transport,
 )
@@ -26,6 +27,7 @@ from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.queue.outbox import (
     OutboxRow,
     OutboxSender,
+    OutsideWindow,
     PermanentSendError,
     SendLater,
     Transport,
@@ -120,6 +122,10 @@ async def _prepare(pool: Pool, *, window_hours_ago: int | None) -> None:
         )
 
 
+PAYING = PaidTemplates(CHANNEL, lambda: True)
+FREE = PaidTemplates(CHANNEL, lambda: False)
+
+
 async def _noop_token_rejected() -> None:
     """Record nothing: the tests that do not inspect a rejected token pass this callback."""
 
@@ -129,7 +135,7 @@ async def _transport(
     pool: Pool,
     handler: Handler = _accept,
     *,
-    channel: WhatsAppChannel = CHANNEL,
+    paid: PaidTemplates = PAYING,
     data_dir: Path = NO_DATA_DIR,
     on_token_rejected: Callable[[], Awaitable[None]] = _noop_token_rejected,
     requests: list[httpx.Request] | None = None,
@@ -156,7 +162,7 @@ async def _transport(
             pool,
             address_of=address_book(pool, {PROFILE: NUMBER}, lambda _: False),
             data_dir=data_dir,
-            channel=channel,
+            paid=paid,
             on_token_rejected=on_token_rejected,
         )
         yield transport, sent
@@ -320,12 +326,12 @@ async def test_a_document_is_uploaded_then_sent_with_its_media_id(db_pool: Pool,
     assert sent[0]["document"]["caption"] == "Listo\n📂 Abrir carpeta: https://x.example/f"
 
 
-async def test_a_document_outside_the_window_is_permanent(db_pool: Pool, tmp_path: Path) -> None:
-    """D194: outside the window a document posts nothing and fails permanently."""
+async def test_a_document_outside_the_window_waits_even_when_paying(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D220: a template carries no document, so nothing is posted and the row is not killed."""
     await _prepare(db_pool, window_hours_ago=None)
     requests: list[httpx.Request] = []
     async with _transport(db_pool, data_dir=tmp_path, requests=requests) as (transport, sent):
-        with pytest.raises(PermanentSendError, match="outside the 24-hour window"):
+        with pytest.raises(OutsideWindow):
             await transport(_row(_message(document=_document(tmp_path))))
 
     assert requests == []
@@ -389,8 +395,8 @@ async def test_a_rejected_token_on_the_upload_reschedules_and_alerts(db_pool: Po
     assert sent == []
 
 
-async def test_window_expired_on_the_document_send_is_permanent(db_pool: Pool, tmp_path: Path) -> None:
-    """D194: Meta's closed-window answer on the document send is permanent, not a template fallback."""
+async def test_window_expired_on_the_document_send_waits(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D220: Meta's closed-window answer on a document keeps the row for later."""
     await _prepare(db_pool, window_hours_ago=1)
 
     def handler(request: httpx.Request) -> httpx.Response:
@@ -399,7 +405,7 @@ async def test_window_expired_on_the_document_send_is_permanent(db_pool: Pool, t
         return httpx.Response(400, json={"error": {"code": 131047, "message": "Re-engagement"}})
 
     async with _transport(db_pool, handler, data_dir=tmp_path) as (transport, _sent):
-        with pytest.raises(PermanentSendError, match="outside the 24-hour window"):
+        with pytest.raises(OutsideWindow):
             await transport(_row(_message(document=_document(tmp_path))))
 
 
@@ -424,28 +430,99 @@ async def test_window_expired_on_send_falls_back_to_template(db_pool: Pool) -> N
     assert sent[1]["template"]["name"] == "manual_required"
 
 
-async def test_closed_window_without_a_slot_is_permanent(db_pool: Pool) -> None:
-    """R-1.10, R-11.5: a closed window for a rule with no template fails permanently, no request."""
+async def test_closed_window_without_a_slot_waits(db_pool: Pool) -> None:
+    """E-D220: a rule with no template posts nothing and keeps the row."""
     await _prepare(db_pool, window_hours_ago=None)
     async with _transport(db_pool) as (transport, sent):
-        with pytest.raises(PermanentSendError):
+        with pytest.raises(OutsideWindow):
             await transport(_row(_message(rule_id="BR-S01")))
 
     assert sent == []
 
 
-async def test_empty_template_name_is_permanent(db_pool: Pool) -> None:
-    """R-1.10, R-11.5: a configured slot whose name is empty counts as missing, so it is permanent."""
+async def test_an_empty_template_name_waits(db_pool: Pool) -> None:
+    """E-D220: a configured slot whose name is empty counts as missing."""
     await _prepare(db_pool, window_hours_ago=None)
     templates = TEMPLATES.model_copy(update={"manual_required": ""})
-    async with _transport(db_pool, channel=CHANNEL.model_copy(update={"templates": templates})) as (
+    async with _transport(
+        db_pool, paid=PaidTemplates(CHANNEL.model_copy(update={"templates": templates}), lambda: True)
+    ) as (
         transport,
         sent,
     ):
-        with pytest.raises(PermanentSendError, match="manual_required"):
+        with pytest.raises(OutsideWindow):
             await transport(_row(_message(rule_id="BR-F07")))
 
     assert sent == []
+
+
+@pytest.mark.parametrize("window_hours_ago", [None, 25, 24])
+async def test_with_paying_off_nothing_is_sent_outside_the_window(
+    db_pool: Pool, window_hours_ago: int | None
+) -> None:
+    """R-1.10, E-D220: by default a covered rule posts no template."""
+    await _prepare(db_pool, window_hours_ago=window_hours_ago)
+    async with _transport(db_pool, paid=FREE) as (transport, sent):
+        with pytest.raises(OutsideWindow):
+            await transport(_row(_message(rule_id="BR-F07")))
+
+    assert sent == []
+
+
+async def test_with_paying_off_a_131047_answer_posts_no_template(db_pool: Pool) -> None:
+    """PT-4, E-D220: Meta's closed-window answer keeps the row instead of paying."""
+    await _prepare(db_pool, window_hours_ago=1)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(400, json={"error": {"code": 131047, "message": "Re-engagement"}})
+
+    async with _transport(db_pool, handler, paid=FREE) as (transport, sent):
+        with pytest.raises(OutsideWindow):
+            await transport(_row(_message(rule_id="BR-F07")))
+
+    assert [payload["type"] for payload in sent] == ["text"]
+
+
+async def test_the_window_closes_a_few_minutes_early(db_pool: Pool) -> None:
+    """E-D220: two minutes before Meta's limit nothing is sent free."""
+    await _prepare(db_pool, window_hours_ago=None)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO channel_windows (channel, recipient, last_inbound_at) "
+            "VALUES ('whatsapp', %s, now() - interval '23 hours 58 minutes')",
+            (PROFILE,),
+        )
+    async with _transport(db_pool, paid=FREE) as (transport, sent):
+        with pytest.raises(OutsideWindow):
+            await transport(_row(_message()))
+
+    assert sent == []
+
+
+@pytest.mark.parametrize(("status", "code"), [(400, 131042), (400, 100), (403, 200)])
+async def test_a_refused_template_waits(db_pool: Pool, status: int, code: int) -> None:
+    """E-D220: when Meta will not take the template (no card, say), the row is kept."""
+    await _prepare(db_pool, window_hours_ago=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"code": code, "message": "refused"}})
+
+    async with _transport(db_pool, handler) as (transport, _sent):
+        with pytest.raises(OutsideWindow):
+            await transport(_row(_message(rule_id="BR-F07")))
+
+
+@pytest.mark.parametrize("status", [429, 500])
+async def test_a_temporary_template_failure_is_retried(db_pool: Pool, status: int) -> None:
+    """R-11.5: a rate limit or a server error on a template keeps its normal retry."""
+    await _prepare(db_pool, window_hours_ago=None)
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"code": 2, "message": "later"}})
+
+    async with _transport(db_pool, handler) as (transport, _sent):
+        with pytest.raises(WhatsAppError):
+            await transport(_row(_message(rule_id="BR-F07")))
 
 
 async def test_recipient_missing_from_numbers_is_permanent(db_pool: Pool) -> None:
@@ -460,7 +537,7 @@ async def test_recipient_missing_from_numbers_is_permanent(db_pool: Pool) -> Non
 
 async def test_a_permanent_meta_code_is_a_permanent_failure(db_pool: Pool) -> None:
     """R-11.5: Meta's code 131026 (undeliverable) raises PermanentSendError."""
-    await _prepare(db_pool, window_hours_ago=None)
+    await _prepare(db_pool, window_hours_ago=1)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": {"code": 131026, "message": "Undeliverable"}})
@@ -472,7 +549,7 @@ async def test_a_permanent_meta_code_is_a_permanent_failure(db_pool: Pool) -> No
 
 async def test_a_permanent_meta_code_reports_only_its_status_and_code(db_pool: Pool) -> None:
     """R-9.16: a permanent Meta error keeps its status and code, never Meta's free text."""
-    await _prepare(db_pool, window_hours_ago=None)
+    await _prepare(db_pool, window_hours_ago=1)
 
     def handler(request: httpx.Request) -> httpx.Response:
         return httpx.Response(400, json={"error": {"code": 131026, "message": "Param text['body'] = 0000"}})
@@ -558,7 +635,9 @@ async def test_a_non_token_400_keeps_the_whatsapp_error(db_pool: Pool) -> None:
 async def test_template_language_comes_from_the_transport(db_pool: Pool) -> None:
     """R-1.10: a template send uses the configured language, not a hard-coded one."""
     await _prepare(db_pool, window_hours_ago=None)
-    async with _transport(db_pool, channel=CHANNEL.model_copy(update={"template_language": "en_US"})) as (
+    async with _transport(
+        db_pool, paid=PaidTemplates(CHANNEL.model_copy(update={"template_language": "en_US"}), lambda: True)
+    ) as (
         transport,
         sent,
     ):
@@ -650,16 +729,11 @@ async def test_an_unusable_message_id_is_treated_as_missing(db_pool: Pool, messa
         assert await transport(_row(_message())) is None
 
 
-async def test_outbox_sender_marks_the_row_dead_after_template_missing(db_pool: Pool) -> None:
-    """R-11.5: a missing template is permanent, so the outbox marks the row dead at once."""
+async def test_outbox_sender_holds_a_row_no_template_covers(db_pool: Pool) -> None:
+    """E-D220: through the outbox the row stays pending and held, with no attempt counted."""
     await _prepare(db_pool, window_hours_ago=None)
     async with db_pool.connection() as conn:
-        outbox_id = await add(
-            conn,
-            "whatsapp",
-            PROFILE,
-            _message(rule_id="BR-S01").model_dump(mode="json"),
-        )
+        outbox_id = await add(conn, "whatsapp", PROFILE, _message(rule_id="BR-S01").model_dump(mode="json"))
 
     async with _transport(db_pool) as (transport, sent):
         sender = OutboxSender(db_pool, {"whatsapp": transport})
@@ -667,15 +741,12 @@ async def test_outbox_sender_marks_the_row_dead_after_template_missing(db_pool: 
 
     assert sent == []
     async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT state, attempts, last_error FROM outbox WHERE id = %s", (outbox_id,))
+        assert await cur.fetchone() == ("sent", 0, None)
         cur = await conn.execute(
-            "SELECT state, attempts, last_error FROM outbox WHERE id = %s",
-            (outbox_id,),
+            "SELECT 1 FROM k_held_messages WHERE outbox_id = %s AND released_at IS NULL", (outbox_id,)
         )
-        row = await cur.fetchone()
-    assert row is not None
-    assert row[0] == "dead"
-    assert row[1] == 1
-    assert row[2].startswith("PermanentSendError")
+        assert await cur.fetchone() is not None
 
 
 async def _send_to_user_id(
@@ -700,7 +771,7 @@ async def _send_to_user_id(
             pool,
             address_of=address_book(pool, numbers or {}, lambda _: exists),
             data_dir=NO_DATA_DIR,
-            channel=CHANNEL,
+            paid=PaidTemplates(CHANNEL, lambda: True),
             on_token_rejected=_noop_token_rejected,
         )
         await transport(_row(msg))

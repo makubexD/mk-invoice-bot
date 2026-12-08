@@ -14,6 +14,7 @@ from invoicebot.kernel.live_settings import (
     COMPANY,
     EXPENSES,
     FILES,
+    MESSAGING,
     PURCHASES,
     SALES,
     SCHEDULES,
@@ -61,6 +62,7 @@ _GROUP_LABELS = {
     SALES: texts.SALES_GROUP,
     PURCHASES: texts.PURCHASES_GROUP,
     EXPENSES: texts.EXPENSES_GROUP,
+    MESSAGING: texts.MESSAGING_GROUP,
 }
 #: How many characters of a folder id tell two folders apart on a row.
 _FOLDER_END_CHARS = 6

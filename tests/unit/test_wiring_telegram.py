@@ -147,6 +147,22 @@ async def test_builder_without_sender_hash_key_returns_none(
     assert telegram_wiring.secret_problem(cfg, store) == "secrets:channels"
 
 
+async def test_telegram_wiring_names_everyone_it_can_reach_any_time(http: httpx.AsyncClient) -> None:
+    """E-D220: config and database people count, and one added later is seen."""
+    cfg = _enabled_config()
+    added: dict[str, int] = {}
+    builder = TelegramBuilder(Path("/data"), extra_addresses=added)
+
+    wiring = builder(cfg, SecretStore(_secrets()), http, _intake_deps(cfg))
+    added["p-1"] = 7
+
+    assert wiring is not None
+    assert wiring.anytime is not None
+    configured = [name for name, profile in cfg.profiles.items() if profile.sender_id("telegram")]
+    assert all(name in wiring.anytime for name in [*configured, "p-1"])
+    assert "p-2" not in wiring.anytime
+
+
 def test_configured_is_true_for_an_enabled_telegram_channel() -> None:
     """D183: an enabled Telegram channel makes its builder report it configured."""
     assert telegram_wiring.configured(_enabled_config()) is True

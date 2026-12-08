@@ -109,12 +109,20 @@ class TelegramBuilder:
                 on_invite_start=_erp_invites(cfg, self._erp, intake_deps.pool, client),
                 on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
             )
+        user_ids = self._user_ids(cfg)
         return ChannelWiring(
             name=TELEGRAM_ADAPTER,
-            transport=_transport(cfg, client, intake_deps.pool, self._data_dir, self._extra_addresses),
+            transport=_transport(cfg, client, intake_deps.pool, self._data_dir, user_ids),
+            anytime=user_ids,
             media_source=TelegramMediaSource(client),
             router=make_router(deps),
         )
+
+    def _user_ids(self, cfg: Config) -> Mapping[str, int]:
+        configured = _config_telegram_ids(cfg)
+        if self._extra_addresses is None:
+            return configured
+        return ConfigFirst(configured, self._extra_addresses)
 
     def _index(self, cfg: Config) -> ProfileIndex:
         return ProfileIndex.from_config(
@@ -140,12 +148,9 @@ def _transport(
     client: TelegramClient,
     pool: Pool,
     data_dir: Path,
-    extra_addresses: Mapping[str, int] | None,
+    user_ids: Mapping[str, int],
 ) -> Transport:
     """Return the outbox transport that delivers one Telegram message per row (D180, R-1.10)."""
-    user_ids: Mapping[str, int] = _config_telegram_ids(cfg)
-    if extra_addresses is not None:
-        user_ids = ConfigFirst(user_ids, extra_addresses)
     return make_transport(
         client,
         user_ids=user_ids,

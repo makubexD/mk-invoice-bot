@@ -205,7 +205,7 @@ async def test_ajustes_lists_the_groups_that_hold_a_setting_in_order(owner: Owne
     """R-A19: only groups with a setting, in the spec's order, each row with its value."""
     [home] = await owner.say(button_id="ad_s_home")
 
-    assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "Volver"]
+    assert titles(home) == ["Horarios", "Ventas", "Compras", "Gastos", "WhatsApp", "Volver"]
     [sales] = await owner.press(home, "Ventas")
     assert [b.description for b in sales.buttons][:1] == ["10%"]
 
