@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
 from dataclasses import asdict, dataclass, replace
-from datetime import date
+from datetime import date, datetime
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
 
@@ -68,6 +68,48 @@ class Line:
     unit: str | None = None
     price: Decimal | None = None
     cost_pen: Decimal | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Sale:
+    """A quotation as another module is told of it: no cost, margin or rate (R-E1).
+
+    ``agreed_version`` is the version an operation ships, None while none holds the quotation.
+    ``collected`` is what the customer paid towards it.
+    """
+
+    id: int
+    number: str
+    customer_id: int
+    currency: str
+    state: str
+    folder_id: str | None
+    current_version: int
+    agreed_version: int | None
+    versions_closed: bool
+    accepted_at: datetime | None
+    collected: Decimal
+
+
+@dataclass(frozen=True, slots=True)
+class SaleVersion:
+    """One version of a sale that was not discarded."""
+
+    version: int
+    total: Decimal
+    pdf_file_id: str | None
+    frozen: bool
+
+
+@dataclass(frozen=True, slots=True)
+class SaleLine:
+    """One line of a sale's version, as the customer sees it."""
+
+    text: str
+    quantity: Decimal
+    unit: str | None
+    product_id: int | None
+    price: Decimal | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -180,6 +222,161 @@ _CANCEL_SQL = """
 _ADD_FAVOR_SQL = (
     "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
 )
+
+_SALE_SQL = """
+    SELECT id, number, customer_id, currency, state, folder_id, current_version, agreed_version,
+           versions_closed_at IS NOT NULL AS versions_closed, accepted_at,
+           (SELECT coalesce(sum(s.amount), 0) FROM sales_shares s WHERE s.quote_id = q.id) AS collected
+    FROM sales_quotes q
+"""
+_ONE_SALE_SQL = _SALE_SQL + " WHERE id = %s"
+# A cancelled quotation has its own state, so an accepted one is not cancelled.
+_ACCEPTED_SQL = _SALE_SQL + " WHERE state = 'accepted' ORDER BY id"
+_SALE_VERSIONS_SQL = """
+    SELECT version, total, pdf_file_id, frozen_at IS NOT NULL AS frozen
+    FROM sales_versions WHERE quote_id = %s AND discarded_at IS NULL ORDER BY version
+"""
+_SALE_LINES_SQL = """
+    SELECT l.text, l.quantity, l.unit, l.product_id, l.price
+    FROM sales_lines l JOIN sales_versions v ON v.id = l.version_id
+    WHERE v.quote_id = %s AND v.version = %s AND v.discarded_at IS NULL ORDER BY l.position
+"""
+_HOLD_SQL = """
+    UPDATE sales_quotes SET held_at = now(), agreed_version = current_version, versions_closed_at = NULL
+    WHERE id = %s AND state = 'accepted' AND held_at IS NULL
+    RETURNING number, agreed_version
+"""
+_FREEZE_SQL = (
+    "UPDATE sales_versions SET frozen_at = coalesce(frozen_at, now()) WHERE quote_id = %s AND version = %s"
+)
+# Only a newer version with its PDF, while the versions are open (R-E20).
+_ADOPT_SQL = """
+    UPDATE sales_quotes q SET agreed_version = v.version
+    FROM sales_versions v
+    WHERE q.id = %s AND q.held_at IS NOT NULL AND q.versions_closed_at IS NULL AND q.state = 'accepted'
+      AND v.quote_id = q.id AND v.version = %s AND v.version = q.current_version
+      AND v.version > q.agreed_version AND v.pdf_file_id IS NOT NULL AND v.discarded_at IS NULL
+    RETURNING q.number, v.total
+"""
+_DISCARD_VERSIONS_SQL = """
+    UPDATE sales_versions v SET discarded_at = now()
+    FROM sales_quotes q
+    WHERE q.id = %s AND v.quote_id = q.id AND v.version > q.agreed_version AND v.discarded_at IS NULL
+    RETURNING v.version
+"""
+_BACK_TO_AGREED_SQL = "UPDATE sales_quotes SET current_version = agreed_version WHERE id = %s"
+_TO_DRAFT_SQL = "UPDATE sales_quotes SET state = 'draft' WHERE id = %s"
+_UNHOLD_SQL = """
+    UPDATE sales_quotes SET held_at = NULL, agreed_version = NULL, versions_closed_at = NULL
+    WHERE id = %s
+"""
+_CLOSE_VERSIONS_SQL = """
+    UPDATE sales_quotes SET versions_closed_at = now()
+    WHERE id = %s AND held_at IS NOT NULL AND versions_closed_at IS NULL
+    RETURNING number
+"""
+_AGREED_TOTAL_SQL = """
+    SELECT v.total FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
+    WHERE q.id = %s AND v.version = q.agreed_version
+"""
+
+
+async def sale(conn: AsyncConnection[Any], quote_id: int) -> Sale | None:
+    """The quotation as another module sees it, or None."""
+    async with conn.cursor(row_factory=class_row(Sale)) as cur:
+        await cur.execute(_ONE_SALE_SQL, (quote_id,))
+        return await cur.fetchone()
+
+
+async def accepted_sales(conn: AsyncConnection[Any]) -> list[Sale]:
+    """The accepted quotations, oldest first."""
+    async with conn.cursor(row_factory=class_row(Sale)) as cur:
+        await cur.execute(_ACCEPTED_SQL)
+        return await cur.fetchall()
+
+
+async def sale_versions(conn: AsyncConnection[Any], quote_id: int) -> list[SaleVersion]:
+    """The quotation's versions, oldest first; a discarded one is never listed (R-E20)."""
+    async with conn.cursor(row_factory=class_row(SaleVersion)) as cur:
+        await cur.execute(_SALE_VERSIONS_SQL, (quote_id,))
+        return await cur.fetchall()
+
+
+async def sale_lines(conn: AsyncConnection[Any], quote_id: int, version: int) -> list[SaleLine]:
+    """The lines of one version, in order, without their cost."""
+    async with conn.cursor(row_factory=class_row(SaleLine)) as cur:
+        await cur.execute(_SALE_LINES_SQL, (quote_id, version))
+        return await cur.fetchall()
+
+
+async def hold(conn: AsyncConnection[Any], by: By, quote_id: int) -> int | None:
+    """Make the accepted version the agreed one and freeze it (R-E20).
+
+    Returns its number, or None unless the quotation is accepted and not held. The update locks the
+    row, so a cancellation under way is waited for and then refuses the hold.
+    """
+    row = await (await conn.execute(_HOLD_SQL, (quote_id,))).fetchone()
+    if row is None:
+        return None
+    number, version = row
+    await conn.execute(_FREEZE_SQL, (quote_id, version))
+    await audit_change(conn, by, "hold", number, {"version": version})
+    return int(version)
+
+
+async def adopt(conn: AsyncConnection[Any], by: By, quote_id: int, version: int) -> bool:
+    """Make a newer version with its PDF the agreed one and freeze it; False when it may not be."""
+    row = await (await conn.execute(_ADOPT_SQL, (quote_id, version))).fetchone()
+    if row is None:
+        return False
+    number, total = row
+    await conn.execute(_FREEZE_SQL, (quote_id, version))
+    await set_pay_state(conn, quote_id, total)
+    await audit_change(conn, by, "adopt", number, {"version": version})
+    return True
+
+
+async def discard(conn: AsyncConnection[Any], by: By, quote_id: int) -> bool:
+    """Drop the versions after the agreed one, which is the current one again; False when none."""
+    quote = await get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        return False
+    dropped = [row[0] for row in await (await conn.execute(_DISCARD_VERSIONS_SQL, (quote_id,))).fetchall()]
+    if not dropped:
+        return False
+    await conn.execute(_BACK_TO_AGREED_SQL, (quote_id,))
+    row = await (await conn.execute(_AGREED_TOTAL_SQL, (quote_id,))).fetchone()
+    if row is not None:
+        await set_pay_state(conn, quote_id, row[0])
+    await audit_change(conn, by, "discard", quote.number, {"versions": sorted(dropped)})
+    return True
+
+
+async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
+    """Let the quotation go when its operation is cancelled (R-E20).
+
+    A pending draft of an accepted one is kept and takes it to "Borrador"; of a cancelled sale it
+    is discarded. Does nothing to a quotation that is not held.
+    """
+    quote = await get_quote(conn, quote_id, lock=True)
+    held = await sale(conn, quote_id)
+    if quote is None or held is None or held.agreed_version is None:
+        return
+    if quote.state == "cancelled":
+        await discard(conn, by, quote_id)
+    elif quote.current_version > held.agreed_version:
+        await conn.execute(_TO_DRAFT_SQL, (quote_id,))
+    await conn.execute(_UNHOLD_SQL, (quote_id,))
+    await audit_change(conn, by, "release", quote.number, {})
+
+
+async def close_versions(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
+    """No more versions of a held quotation: a draft never adopted is discarded (R-E20)."""
+    row = await (await conn.execute(_CLOSE_VERSIONS_SQL, (quote_id,))).fetchone()
+    if row is None:
+        return
+    await discard(conn, by, quote_id)
+    await audit_change(conn, by, "close_versions", row[0], {})
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
