@@ -237,7 +237,7 @@ async def _send_notice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, a
     body = await mail_out.signed(ctx.conn, ctx.texts, ctx.person, notice.text)
     values = {"number": operation.number, "booking": operation.booking or "—"}
     draft = MailDraft((notice.email,), body, subject=ctx.texts["EM-209"].format(**values))
-    record = mail_out.record_of(operation.id, mail_out.NOTICE, False)
+    record = mail_out.record_of(operation.id, mail_out.NOTICE, 0)
     ctx.after_commit(partial(_post, sender=sender, record=record, draft=draft, person=ctx.person))
 
 

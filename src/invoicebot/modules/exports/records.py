@@ -221,8 +221,13 @@ _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
 WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
 """
+_THREAD_WAITS_SQL = """
+SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask' AND answered_at IS NULL
+"""
 _ANSWER_MAIL_SQL = """
-UPDATE exports_mail SET operation_id = %s, answered_by = %s, answered_at = now() WHERE message_id = %s
+UPDATE exports_mail SET operation_id = %s, answered_by = %s, answered_at = now(),
+    kind = CASE WHEN %s THEN 'unread' ELSE kind END
+WHERE thread_id = %s AND kind = 'ask' AND answered_at IS NULL
 """
 
 
@@ -276,9 +281,18 @@ async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | N
     return None if row is None else MailRow(message_id, row[0], "ask", booking=row[1])
 
 
-async def answer_mail(conn: AsyncConnection[Any], by: By, message_id: str, operation_id: int | None) -> None:
-    """Record the answer to :func:`asked_mail`; no operation means "Ninguna"."""
-    await conn.execute(_ANSWER_MAIL_SQL, (operation_id, by.actor, message_id))
+async def thread_waits(conn: AsyncConnection[Any], thread_id: str) -> bool:
+    """Whether the question about this thread is still unanswered."""
+    return await (await conn.execute(_THREAD_WAITS_SQL, (thread_id,))).fetchone() is not None
+
+
+async def answer_mail(conn: AsyncConnection[Any], by: By, thread_id: str, operation_id: int | None) -> None:
+    """Answer the thread's question for every mail held under it; no operation means "Ninguna".
+
+    With an operation, those mails are then read as its own.
+    """
+    values = (operation_id, by.actor, operation_id is not None, thread_id)
+    await conn.execute(_ANSWER_MAIL_SQL, values)
 
 
 async def create_operation(
@@ -385,6 +399,12 @@ async def answer_notice(conn: AsyncConnection[Any], by: By, operation: Operation
     """Stop offering the load notice; ``told`` says whether the contact was (R-E12)."""
     await conn.execute(_NOTICE_SQL, (True, operation.id))
     await audit_change(conn, by, "notice", operation.number, {"told": told})
+
+
+async def reopen_notice(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """Offer the load notice again: the mail that told the contact came back (R-E33)."""
+    await conn.execute(_NOTICE_SQL, (False, operation.id))
+    await audit_change(conn, by, "notice", operation.number, {"bounced": True})
 
 
 async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operation) -> bool:

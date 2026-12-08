@@ -19,11 +19,13 @@ from integration.exports_chat import (
     sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.task_context import task_context
 from integration.test_exports_mail_send import Reply
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel.mail import MailDraft
+from invoicebot.kernel.registry import MailSend
 from invoicebot.modules.catalog import parties
-from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports import documents, letters, mail_out, records
 from invoicebot.modules.exports.audit import By
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -244,3 +246,71 @@ async def test_a_contact_without_an_address_keeps_the_text_to_copy(reply: Reply)
 
     operation = reply.operation.id
     assert _ids(await _last(reply, "EM-018")) == [f"emb_told_{operation}", f"emb_untold_{operation}"]
+
+
+async def _hook(reply: Reply, hook: Any, record: str) -> None:
+    """Run a send's hook as the kernel does once Gmail answers."""
+    door = reply.rig.chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    exports = door.registry.by_name("exports")
+    assert exports is not None
+    task = task_context(reply.rig.pool, exports, datetime.now(UTC))
+    async with task.transaction() as conn:
+        await hook(task, conn, MailSend("s1", record, OWNER))
+
+
+async def test_a_list_redone_while_the_mail_waited_stays_to_be_sent(reply: Reply) -> None:
+    """R-E32, R-E20: what left carried the old list."""
+    record = mail_out.record_of(reply.operation.id, "documents", letters.stamp(await _noted(reply)))
+    await _note(reply, packing_list_at=datetime.now(UTC))
+
+    await _hook(reply, mail_out.sent, record)
+
+    assert (await _noted(reply)).sent_at is None
+
+
+async def test_a_bounced_load_notice_is_offered_again(reply: Reply) -> None:
+    """R-E33: the contact was not told."""
+    record = mail_out.record_of(reply.operation.id, mail_out.NOTICE, 0)
+    await _hook(reply, mail_out.sent, record)
+    assert (await _operation(reply)).noticed_at is not None
+
+    await _hook(reply, mail_out.bounced, record)
+
+    assert (await _operation(reply)).noticed_at is None
+
+
+async def test_a_forged_message_leaves_the_address_marked_and_warns(reply: Reply) -> None:
+    """R-E32, R-E31: an unverified mail makes no address known, and spam none a recipient."""
+    added = "otro@agencia.example"
+    await reply.rig.arrives("t1", "Re", recipients=(added,), verified=False)
+    await reply.rig.arrives("t1", "Re", recipients=(added,), verified=False)
+    reply.rig.mail.add("t1", "SPAM", sender=sending.FORWARDER, recipients=("spam@mal.example",))
+
+    await reply.rig.chat.press(reply.open_button)
+
+    text, _ = await reply.screen()
+    assert f"⚠ {added}" in text
+    assert "spam@mal.example" not in text
+    assert await sent(reply.rig.pool, "EM-081")
+
+
+async def test_mail_after_a_question_is_held_for_its_answer(reply: Reply) -> None:
+    """R-E31, R-E34: nothing the forwarder sends while the question waits is lost."""
+    other = await reply.rig.operation("COT-2027-002")
+    first = await reply.rig.arrives("t9", "Booking nuevo", verified=False)
+    later = await reply.rig.arrives("t9", "Re: Booking nuevo")
+
+    await reply.rig.chat.press(f"emb_mlink_{first.id}_{other.id}")
+
+    rows = await reply.rig.rows("SELECT message_id, operation_id FROM exports_mail WHERE thread_id = 't9'")
+    assert sorted(rows) == sorted([(first.id, other.id), (later.id, other.id)])
+
+
+async def test_a_booking_number_only_in_the_quoted_text_does_not_link(reply: Reply) -> None:
+    """R-E31: nothing is linked by guess."""
+    body = "Va el nuevo booking.\n\n> Confirmamos booking ABC123456"
+
+    await reply.rig.arrives("t8", "Nuevo", body=body)
+
+    assert "t8" not in await reply.rig.threads()

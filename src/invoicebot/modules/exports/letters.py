@@ -30,11 +30,11 @@ class Attached:
 
 @dataclass(frozen=True, slots=True)
 class Letter:
-    """A mail that is due: its text, its files, and whether sending it sends the documents."""
+    """A mail that is due: its text, its files, and the :func:`stamp` of the documents it sends."""
 
     text: str
     files: tuple[Attached, ...] = ()
-    documents: bool = False
+    documents: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -69,6 +69,12 @@ def bl_changes(texts: LiveTexts, noted: documents.Documents) -> str:
     return texts["EM-206"].format(changes=changes or "…")
 
 
+def stamp(noted: documents.Documents) -> int:
+    """Which packing list this is: when it was done, in microseconds; 0 while it is not."""
+    done = noted.packing_list_at
+    return 0 if done is None else int(done.timestamp() * 1_000_000)
+
+
 def _ready(noted: documents.Documents) -> bool:
     """Whether the list and the invoice are done and the forwarder lacks them."""
     return noted.packing_list_at is not None and noted.invoice_ok_at is not None and noted.unsent
@@ -77,7 +83,7 @@ def _ready(noted: documents.Documents) -> bool:
 async def _with_documents(asked: _Asked, text_id: str) -> Letter:
     filed = await records.files_of(asked.conn, asked.operation.id)
     text = asked.texts[text_id].format(doc=invoice_number(filed))
-    return Letter(text, outgoing(filed), documents=True)
+    return Letter(text, outgoing(filed), documents=stamp(asked.noted))
 
 
 async def _documents(asked: _Asked) -> Letter | None:

@@ -53,7 +53,8 @@ def news(mail: ReadMail) -> str:
 
 
 def _written(mail: ReadMail) -> str:
-    return "\n".join((mail.subject, mail.body, mail.html_text, *mail.attachment_names))
+    # Without the older messages quoted below: they name earlier bookings.
+    return "\n".join((mail.subject, news(mail), *mail.attachment_names))
 
 
 def _mentions(text: str, booking: str) -> bool:
@@ -76,8 +77,7 @@ async def link(
     await register_thread(conn, mail.thread_id, ids.NAME, str(operation.id))
     if mail.booking is not None and operation.booking is None:
         await records.update_operation(conn, by, operation, {"booking": mail.booking})
-    await records.answer_mail(conn, by, mail.message_id, operation.id)
-    await records.set_mail_kind(conn, mail.message_id, "unread")
+    await records.answer_mail(conn, by, mail.thread_id, operation.id)
 
 
 def _at(hour: time | None) -> str:
@@ -173,7 +173,10 @@ class ExportsMail:
         text = _written(mail)
         operations = await records.open_operations(conn)
         named = [o for o in operations if o.booking and _mentions(text, o.booking)]
-        if len(named) == 1 and mail.verified:
+        if await records.thread_waits(conn, mail.thread_id):
+            # Held for the answer, so what it says and carries is not lost.
+            await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, "ask"))
+        elif len(named) == 1 and mail.verified:
             await register_thread(conn, mail.thread_id, ids.NAME, str(named[0].id))
             await self._take(task, conn, named[0], mail)
         elif not await records.thread_asked(conn, mail.thread_id):
@@ -214,7 +217,7 @@ class ExportsMail:
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """A reply came back (R-E32)."""
-        await mail_out.not_delivered(task, conn, send)
+        await mail_out.bounced(task, conn, send)
 
 
 async def _is_customers(conn: AsyncConnection[Any], operation: records.Operation, sender: str) -> bool:

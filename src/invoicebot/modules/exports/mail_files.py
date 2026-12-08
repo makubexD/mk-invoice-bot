@@ -15,7 +15,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
-from invoicebot.kernel.mail import CompanyMail
+from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -65,7 +65,7 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
             await records.set_mail_kind(conn, row.message_id, "files")
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
     for part, file in enumerate(found[:_MAX_FILES]):
-        await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail.sender), file, theirs)
+        await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail), file, theirs)
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, row.message_id, "linked")
 
@@ -74,12 +74,12 @@ async def _keep(
     task: TaskContext,
     seams: Seams,
     operation: records.Operation,
-    source: tuple[str, str],
+    source: tuple[str, ReadMail],
     file: MediaFile,
     theirs: bool,
 ) -> None:
     """Save one file and tell of it, once; one too big or of another type is not saved."""
-    message_part, sender = source
+    message_part, mail = source
     if len(file.data) > MAX_BYTES or (ext := kind_of(file.data)) is None:
         return
     async with task.transaction() as conn:
@@ -96,8 +96,11 @@ async def _keep(
     new = records.NewFile(drive.MAIL_KIND, file_id, name, source_message_id=message_part)
     async with task.transaction() as conn:
         added = await records.add_file(conn, By(task.owner, task.now()), operation, new)
+        if not mail.verified:
+            for person in sorted(await task.holders(conn, ids.AREA)):
+                await task.notify(conn, person, "EM-081")
         if theirs:
-            await _ask_payment(task, conn, operation, sender, file_url(file_id))
+            await _ask_payment(task, conn, operation, mail.sender, file_url(file_id))
         else:
             kind = None if words is None else mail_text.document_kind(words)
             await _announce(task, conn, operation, added, file.name[:_NAME_SHOWN], kind)

@@ -65,8 +65,8 @@ async def _new(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str)
 @screen("mnone")
 async def _none(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Ninguna": the mail stays in the mailbox and takes no operation."""
-    if rights.allowed(ctx.areas, "work") and await records.asked_mail(ctx.conn, arg) is not None:
-        await records.answer_mail(ctx.conn, By(ctx.person, ctx.now), arg, None)
+    if rights.allowed(ctx.areas, "work") and (asked := await records.asked_mail(ctx.conn, arg)):
+        await records.answer_mail(ctx.conn, By(ctx.person, ctx.now), asked.thread_id, None)
     await home(ctx)
 
 

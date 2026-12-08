@@ -15,22 +15,25 @@ from invoicebot.kernel import store
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports import documents, letters, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 
 #: The newest messages of a thread that are read for its addresses.
 _THREAD_READ = 30
+#: Mail Gmail set aside, or a person threw away, says nothing about who is in the thread.
+_SET_ASIDE = frozenset({"SPAM", "TRASH"})
 #: The kind of the load notice's send, which starts its own thread (R-E33).
 NOTICE = "notice"
 
 
 @dataclass(frozen=True, slots=True)
 class Addressed:
-    """Who a reply goes to, and which of them no earlier message of the thread held."""
+    """Who a reply goes to, which of them are new, and whether their source is verified."""
 
     to: tuple[str, ...]
     new: frozenset[str]
+    verified: bool
 
 
 async def signed(conn: AsyncConnection[Any], texts: LiveTexts, person: str, text: str) -> str:
@@ -48,7 +51,8 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
         StorageUnavailable: the mailbox cannot be read now.
     """
     held = (await mailbox.thread_messages(thread_id))[-_THREAD_READ:]
-    mails = [mail for message_id in held if (mail := await mailbox.read(message_id)) is not None]
+    read = [mail for message_id in held if (mail := await mailbox.read(message_id)) is not None]
+    mails = [mail for mail in read if not _SET_ASIDE.intersection(mail.labels)]
     outside = [i for i, mail in enumerate(mails) if not (mail.sent or mail.report)]
     outside = [i for i in outside if mails[i].sender != company]
     if not outside:
@@ -56,13 +60,18 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
     last = mails[outside[-1]]
     to = tuple(a for a in dict.fromkeys((last.sender, *last.recipients)) if a and a != company)
     earlier = mails[: outside[-1]]
-    seen = {a for mail in earlier for a in (mail.sender, *mail.recipients)}
-    return Addressed(to, frozenset(to) - seen if earlier else frozenset())
+    # A forged message must not make an address look known.
+    known = (mail for mail in earlier if mail.sent or mail.verified)
+    seen = {a for mail in known for a in (mail.sender, *mail.recipients)}
+    return Addressed(to, frozenset(to) - seen if earlier else frozenset(), last.verified)
 
 
-def record_of(operation_id: int, kind: str, with_documents: bool) -> str:
-    """What the kernel keeps of a send: the operation first, as for a thread."""
-    return f"{operation_id}:{kind}:{int(with_documents)}"
+def record_of(operation_id: int, kind: str, carried: int) -> str:
+    """What the kernel keeps of a send: the operation first, as for a thread.
+
+    ``carried`` is :func:`letters.stamp` of the list that goes with it, 0 without documents.
+    """
+    return f"{operation_id}:{kind}:{carried}"
 
 
 def operation_of(record: str) -> int:
@@ -85,18 +94,30 @@ async def sent(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) ->
 async def _noted(
     task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, send: MailSend
 ) -> None:
-    _, kind, with_documents = send.record.split(":")
+    _, kind, carried = send.record.split(":")
     at = task.now()
     by = By(send.sent_by, at)
     if kind == NOTICE:
         await records.answer_notice(conn, by, operation, told=True)
         return
     noted = await documents.get(conn, operation.id)
-    if with_documents == "1" and noted.unsent:
+    # A list redone while the mail waited is still to be sent.
+    if carried != "0" and noted.unsent and carried == str(letters.stamp(noted)):
         await documents.save(conn, by, operation, {"sent_at": at, "sent_by": send.sent_by})
-        await sales_api.close_versions(conn, sales_api.By(send.sent_by, at), operation.quote_id)
+        # shortcut: versions stay open while a version's mail is on its way (R-E20); the next
+        # documents sent close them.
+        if not await sales_api.sending(conn, operation.quote_id):
+            await sales_api.close_versions(conn, sales_api.By(send.sent_by, at), operation.quote_id)
     if kind == "bl_fix" and noted.bl_approved_at is None:
         await documents.save(conn, by, operation, {"bl_asked_at": at})
+
+
+async def bounced(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+    """The mail came back: a bounced load notice is offered again, and EM-079."""
+    operation = await records.get_operation(conn, operation_of(send.record), lock=True)
+    if operation is not None and send.record.split(":")[1] == NOTICE:
+        await records.reopen_notice(conn, By(send.sent_by, task.now()), operation)
+    await not_delivered(task, conn, send)
 
 
 async def not_delivered(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:

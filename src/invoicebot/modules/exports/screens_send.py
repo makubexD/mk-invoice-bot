@@ -165,6 +165,11 @@ async def _show(ctx: ModuleContext, ready: _Ready, arg: str, text: str) -> None:
     if len(whole) > _SCREEN_MAX:
         await ctx.reply("EM-086", record=number, text=text)
         text = "↑"
+        if len(ctx.texts["EM-077"].format(recipients=recipients, text=text, files=files)) > _SCREEN_MAX:
+            await ctx.reply("EM-086", record=number, text=recipients)
+            recipients = "↑"
+    if not ready.addressed.verified:
+        await ctx.reply("EM-081")
     await ctx.reply("EM-077", record=number, buttons=buttons, recipients=recipients, text=text, files=files)
 
 
