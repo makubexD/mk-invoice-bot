@@ -35,6 +35,20 @@ class DriveItem:
     md5: str | None = None
 
 
+@dataclass(frozen=True)
+class FileFacts:
+    """What the signed-in account may do with one folder or file (R-A20).
+
+    ``owned`` is false for a file of a shared drive, which has no owner. ``writable`` means a file can be
+    added to a folder, or any other file edited.
+    """
+
+    name: str
+    is_folder: bool
+    owned: bool
+    writable: bool
+
+
 class Folders(Protocol):
     """Drive folders and files. Every failure a retry may fix raises ``StorageUnavailable``."""
 
@@ -54,8 +68,8 @@ class Folders(Protocol):
         """Create the file ``name`` in ``folder_id`` and return its id."""
         ...
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the name of the folder, or None when the id is no folder or it is in the bin (R-A20)."""
+    async def look(self, file_id: str) -> FileFacts | None:
+        """Return the facts of the folder or file, or None when it is in the bin; never write (R-A20)."""
         ...
 
 
@@ -64,6 +78,10 @@ class SheetValues(Protocol):
 
     async def tabs(self, spreadsheet_id: str) -> list[str]:
         """Return the title of every tab, in the spreadsheet's order (R-A20)."""
+        ...
+
+    async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+        """Return whether no cell of the whole tab holds a value or a formula; never write (R-A20)."""
         ...
 
     async def read(

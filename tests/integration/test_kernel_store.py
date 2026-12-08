@@ -369,10 +369,10 @@ async def test_an_email_is_set_kept_by_the_config_sync_and_removed(
     """R-A22: one optional address per person, kept when the config people sync again."""
     async with db_pool.connection() as conn:
         await sync_config_people(conn, TWO_PEOPLE, NOW)
-        await set_email(conn, "a", "ana@example.com")
+        assert await set_email(conn, "a", "ana@example.com") is None
         await sync_config_people(conn, TWO_PEOPLE, NOW)
         cur = await conn.execute("SELECT profile_id, email FROM k_people ORDER BY profile_id")
         assert await cur.fetchall() == [("a", "ana@example.com"), ("b", None)]
 
-        await set_email(conn, "a", None)
+        assert await set_email(conn, "a", None) == "ana@example.com"
         assert await _count(conn, "SELECT count(*) FROM k_people WHERE email IS NOT NULL") == 0

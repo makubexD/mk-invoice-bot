@@ -17,7 +17,7 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import FILES, FolderKind, LiveSection, NumberKind, Setting, SheetKind
 from invoicebot.kernel.registry import Module, ModuleContext
 from invoicebot.kernel.setting_store import StoredSetting
-from invoicebot.kernel.storage import StorageRefused
+from invoicebot.kernel.storage import FileFacts, StorageRefused
 from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
@@ -85,21 +85,33 @@ class FakeDrive:
         default_factory=lambda: {SHEET_A: ["2026", "2027", "Copia"], SHEET_B: ["2027"]}
     )
     failure: Exception | None = None
+    facts: dict[str, FileFacts | None] = field(default_factory=dict)
+    #: The tabs the copy may not overwrite.
+    used: set[str] = field(default_factory=set)
     #: Clear it to hold a check until the test sets it again.
     answering: asyncio.Event = field(default_factory=asyncio.Event)
 
     def __post_init__(self) -> None:
         self.answering.set()
 
-    async def name_of(self, folder_id: str) -> str | None:
+    async def look(self, file_id: str) -> FileFacts | None:
+        """The account's own, writable file, unless ``facts`` says otherwise."""
         await self.answering.wait()
         if self.failure is not None:
             raise self.failure
-        if folder_id in self.sheets:
-            return None
-        if folder_id not in self.folders:
+        if file_id in self.facts:
+            return self.facts[file_id]
+        if file_id in self.sheets:
+            return FileFacts("Hoja ejemplo", is_folder=False, owned=True, writable=True)
+        if file_id not in self.folders:
             raise StorageRefused("not found")
-        return self.folders[folder_id]
+        return FileFacts(self.folders[file_id], is_folder=True, owned=True, writable=True)
+
+    async def refusal(self, tx: object, spreadsheet_id: str, tab: str) -> str | None:
+        await self.answering.wait()
+        if self.failure is not None:
+            raise self.failure
+        return "AD-075" if tab in self.used else None
 
     async def tabs_of(self, spreadsheet_id: str) -> list[str]:
         if self.failure is not None:
@@ -117,12 +129,13 @@ class Shop:
     section: LiveSection[ShopSettings] | None = None
 
     def build(self, erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
-        folder, sheet = FolderKind(self.drive.name_of), SheetKind(self.drive.tabs_of)
+        folder, sheet = FolderKind(self.drive.look), SheetKind(self.drive.tabs_of, self.drive.look)
+        overwritten = SheetKind(self.drive.tabs_of, self.drive.look, self.drive.refusal)
         items = (
             Setting("shop.folder_id", FILES, "SH-1", folder),
             Setting("shop.book", FILES, "SH-2", sheet, "SH-5"),
             Setting("shop.book.first_row", FILES, "SH-3", NumberKind(), "SH-6"),
-            Setting("shop.copy_book", FILES, "SH-4", sheet, "SH-5"),
+            Setting("shop.copy_book", FILES, "SH-4", overwritten, "SH-5"),
         )
         self.section = LiveSection(erp.modules["shop"], ShopSettings.model_validate, items)
         return Module(

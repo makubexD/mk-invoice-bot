@@ -29,6 +29,11 @@ from invoicebot.sinks.google_sheets import RAW, SHEETS_URL, a1_range, sheet_id_o
 _READ_PARAMS = {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"}
 
 
+def _whole_tab(tab: str) -> str:
+    """The A1 range that means every cell of ``tab``."""
+    return a1_range(tab, "A1").removesuffix("!A1")
+
+
 def _values_url(spreadsheet_id: str, cells: str) -> str:
     return f"{SHEETS_URL}/{spreadsheet_id}/values/{quote(cells, safe='')}"
 
@@ -98,6 +103,19 @@ class GoogleSheetRows:
             )
             return tab_titles(json_object(found))
 
+    async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+        """Return whether no cell of the whole tab holds a value or a formula."""
+        async with storage_errors():
+            response = await self._send(
+                "GET",
+                _values_url(spreadsheet_id, _whole_tab(tab)),
+                params={"valueRenderOption": "FORMULA"},
+            )
+            rows = json_object(response).get("values", [])
+            if not isinstance(rows, list) or not all(isinstance(row, list) for row in rows):
+                raise GoogleError()
+        return all(cell in (None, "") for row in rows for cell in row)
+
     async def read(
         self,
         spreadsheet_id: str,
@@ -128,9 +146,9 @@ class GoogleSheetRows:
 
     async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
         """Write ``rows`` from A1 and blank whatever the tab held beyond them, in one write."""
-        quoted = a1_range(tab, "A1").removesuffix("!A1")
         async with storage_errors():
-            response = await self._send("GET", _values_url(spreadsheet_id, quoted), params=_READ_PARAMS)
+            url = _values_url(spreadsheet_id, _whole_tab(tab))
+            response = await self._send("GET", url, params=_READ_PARAMS)
             old = _rows(response)
             width = max((len(row) for row in (*old, *rows)), default=0)
             padded = [[*row, *[None] * (width - len(row))] for row in rows]

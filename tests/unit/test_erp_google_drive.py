@@ -147,21 +147,70 @@ async def test_a_listed_file_carries_its_checksum() -> None:
     assert found.md5 == "abc"
 
 
+_ALL = {"canEdit": True, "canModifyContent": True, "canAddChildren": True}
+_FILE_RIGHTS = {"canEdit": True, "canModifyContent": True}
+
+
 @pytest.mark.parametrize(
-    ("body", "expected"),
+    ("body", "owned", "writable"),
     [
-        ({"name": "Facturas", "mimeType": FOLDER_MIME, "trashed": False}, "Facturas"),
-        ({"name": "foto", "mimeType": "image/jpeg", "trashed": False}, None),
-        ({"name": "Facturas", "mimeType": FOLDER_MIME, "trashed": True}, None),
+        ({"mimeType": FOLDER_MIME, "ownedByMe": True, "capabilities": _ALL}, True, True),
+        ({"mimeType": FOLDER_MIME, "ownedByMe": True, "capabilities": {"canEdit": True}}, True, False),
+        ({"mimeType": "application/x", "ownedByMe": False, "capabilities": _FILE_RIGHTS}, False, True),
+        ({"mimeType": "application/x", "ownedByMe": True, "capabilities": {"canEdit": True}}, True, False),
+        (
+            {
+                "mimeType": "application/x",
+                "ownedByMe": True,
+                "capabilities": _ALL,
+                "contentRestrictions": [{"readOnly": True}],
+            },
+            True,
+            False,
+        ),
+        ({"mimeType": "application/x", "capabilities": {"canAddChildren": True}}, False, False),
+        ({"mimeType": "application/x", "ownedByMe": "true", "capabilities": ["canEdit"]}, False, False),
+        ({"mimeType": "application/x", "ownedByMe": True}, True, False),
     ],
-    ids=["folder", "not a folder", "in the bin"],
+    ids=[
+        "own folder",
+        "folder closed to adds",
+        "shared file",
+        "content not modifiable",
+        "locked file",
+        "no owner",
+        "odd shapes",
+        "no capabilities",
+    ],
 )
-async def test_folder_name_names_only_a_live_folder(body: dict[str, object], expected: str | None) -> None:
-    """R-A20: a setting takes only a folder the bot can open."""
-    assert await _folders(lambda _: httpx.Response(200, json=body)).folder_name("synthetic-a1") == expected
+async def test_look_trusts_only_what_drive_states_as_true(
+    body: dict[str, object], owned: bool, writable: bool
+) -> None:
+    """R-A20: ownership and write access are read, and anything unclear counts as no."""
+    methods: list[str] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        methods.append(request.method)
+        assert "ownedByMe" in request.url.params["fields"]
+        assert request.url.params["supportsAllDrives"] == "true"
+        return httpx.Response(200, json={"name": "Facturas", **body})
+
+    facts = await _folders(respond).look("synthetic-a1")
+
+    assert facts is not None
+    assert (facts.name, facts.owned, facts.writable) == ("Facturas", owned, writable)
+    assert facts.is_folder is (body["mimeType"] == FOLDER_MIME)
+    assert methods == ["GET"]
 
 
-async def test_folder_name_of_an_unknown_id_is_refused() -> None:
-    """R-A20: a folder the account cannot open is not saved."""
+async def test_look_finds_nothing_in_the_bin() -> None:
+    """R-A20: a binned folder or sheet is not a target."""
+    body = {"name": "Facturas", "mimeType": FOLDER_MIME, "trashed": True}
+
+    assert await _folders(lambda _: httpx.Response(200, json=body)).look("synthetic-a1") is None
+
+
+async def test_look_at_an_unknown_id_is_refused() -> None:
+    """R-A20: a file the account cannot open is not saved."""
     with pytest.raises(StorageRefused):
-        await _folders(lambda _: httpx.Response(404, json={})).folder_name("synthetic-a1")
+        await _folders(lambda _: httpx.Response(404, json={})).look("synthetic-a1")

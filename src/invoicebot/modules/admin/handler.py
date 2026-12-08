@@ -200,7 +200,7 @@ class AdminHandler:
             await messages.press(ctx, button)
             return
         if button.startswith(settings_change.PREFIX):
-            await settings_change.press(ctx, button)
+            await settings_change.press(ctx, button, msg)
             return
         if (screen := self._screens.get(button)) is not None:
             await screen(ctx)

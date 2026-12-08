@@ -2,7 +2,8 @@
 
 It is written when the book's digest differs from the one last copied there, so owner edits count too, and it
 is never read back. The write replaces the whole tab. The settings refuse the book's own file; a tab with
-recorded book rows, such as an earlier book's, is refused here too.
+recorded book rows, such as an earlier book's, is refused here too. A new target set from the chat must be
+empty or the tab this module wrote last (:func:`tab_refusal`).
 """
 
 from __future__ import annotations
@@ -34,6 +35,33 @@ _LAST_DIGEST_SQL = """
 """
 
 
+_LAST_TARGET_SQL = """
+    SELECT lower(subject) = lower(%s) FROM k_audit
+    WHERE module = 'expenses' AND action = %s
+    ORDER BY id DESC LIMIT 1
+"""
+
+
+def _subject(spreadsheet_id: str, tab: str) -> str:
+    return f"copy:{spreadsheet_id}/{tab}"
+
+
+async def tab_refusal(sheets: SheetValues, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
+    """Return GA-542 when the tab holds data and is not the one written last (R-A20, E-D211).
+
+    An older target does not count: people may have reused it since.
+
+    Raises:
+        StorageUnavailable: the tab could not be read.
+    """
+    if await sheets.is_empty(spreadsheet_id, tab):
+        return None
+    async with tx() as conn:
+        subject = _subject(spreadsheet_id, tab)
+        last = await (await conn.execute(_LAST_TARGET_SQL, (subject, _ACTION))).fetchone()
+    return None if last is not None and last[0] else "GA-542"
+
+
 async def refresh(
     tx: Tx, sheets: SheetValues, book: BookSettings, target: CopySettings, now: datetime
 ) -> None:
@@ -47,7 +75,7 @@ async def refresh(
         rows = await sheets.read(book.spreadsheet_id, book.tab, 1, None, "A", "M")
     digest = _digest(rows)
     # The target is part of the subject, so a newly configured copy is written even if the book is unchanged.
-    subject = f"copy:{target.spreadsheet_id}/{target.tab}"
+    subject = _subject(target.spreadsheet_id, target.tab)
     async with tx() as conn:
         book_tab = await (await conn.execute(_IS_A_BOOK_SQL, (target.spreadsheet_id, target.tab))).fetchone()
         last = await (await conn.execute(_LAST_DIGEST_SQL, (_ACTION, subject))).fetchone()

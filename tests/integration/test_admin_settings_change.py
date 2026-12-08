@@ -13,7 +13,7 @@ from integration.settings_shop import FOLDER_A, FOLDER_B, SHEET_A, SHEET_B, Shop
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.setting_store import stored_settings
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import FileFacts, StorageUnavailable
 from invoicebot.queue.outbox import OutboxSender
 
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -120,6 +120,49 @@ async def test_an_unreachable_drive_says_try_again(owner: Owner) -> None:
     assert answer.rule_id == "AD-073"
 
 
+def _facts(*, folder: bool, owned: bool = True, writable: bool = True) -> FileFacts:
+    return FileFacts("Ajena", is_folder=folder, owned=owned, writable=writable)
+
+
+@pytest.mark.parametrize(
+    ("key", "target", "link", "facts", "rule_id"),
+    [
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, _facts(folder=True, owned=False), "AD-093"),
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, _facts(folder=True, writable=False), "AD-094"),
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, None, "AD-070"),
+        ("shop.book", SHEET_B, SHEET_LINK, _facts(folder=False, owned=False), "AD-093"),
+        ("shop.book", SHEET_B, SHEET_LINK, _facts(folder=False, writable=False), "AD-094"),
+        ("shop.book", SHEET_B, SHEET_LINK, None, "AD-071"),
+        ("shop.book", SHEET_A, "-", _facts(folder=False, owned=False), "AD-093"),
+    ],
+    ids=[
+        "folder of another",
+        "folder read only",
+        "folder in the bin",
+        "sheet of another",
+        "sheet read only",
+        "sheet in the bin",
+        "the same sheet",
+    ],
+)
+async def test_a_file_the_bot_may_not_use_is_not_saved(
+    owner: Owner, key: str, target: str, link: str, facts: FileFacts | None, rule_id: str
+) -> None:
+    """R-A20, E-D211: only the account's own file that it can write in; the step stays."""
+    owner.shop.drive.facts[target] = facts
+    await owner.change(key)
+
+    [answer] = await owner.say(link)
+
+    assert answer.rule_id == rule_id
+    assert facts is None or "Ajena" in answer.text
+    assert titles(answer) == ["Cancelar"]
+    assert await owner.rows() == {}
+    owner.shop.drive.facts.clear()
+    [next_step] = await owner.say(link)
+    assert next_step.rule_id in {"AD-074", "AD-076"}
+
+
 async def test_a_new_sheet_asks_which_of_its_tabs(owner: Owner) -> None:
     """R-A20, E-D203: file and tab change together, the tab picked from the file's own."""
     await owner.change("shop.book")
@@ -129,6 +172,7 @@ async def test_a_new_sheet_asks_which_of_its_tabs(owner: Owner) -> None:
     assert titles(tabs) == ["2027", "Cancelar"]
     [preview] = await owner.press(tabs, "2027")
     assert "Pestaña «2027»" in preview.text
+    assert "Hoja ejemplo" in preview.text
     await owner.press(preview, "Guardar")
 
     assert (owner.shop.current.book.spreadsheet_id, owner.shop.current.book.tab) == (SHEET_B, "2027")
@@ -284,3 +328,116 @@ async def test_a_check_that_ends_after_admin_was_taken_away_says_nothing(owner: 
     await OutboxSender(helper.chat.pool, {"telegram": helper.chat.fake.transport()}).send_pending()
 
     assert helper.chat.fake.sent[sent:] == []
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["tapped", "typed"])
+async def test_a_tab_in_use_is_not_taken_for_an_overwritten_setting(owner: Owner, typed: bool) -> None:
+    """R-A20, E-D211: the refusal names the tab, saves nothing and waits for a new address."""
+    owner.shop.drive.used.add("2027")
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+
+    [answer] = await (owner.say("2027") if typed else owner.press(tabs, "2027"))
+
+    assert answer.rule_id == "AD-075"
+    assert "2027" in answer.text
+    assert titles(answer) == ["Cancelar"]
+    assert await owner.rows() == {}
+    owner.shop.drive.used.clear()
+    [tabs] = await owner.say(SHEET_LINK)
+    [preview] = await owner.press(tabs, "2027")
+    await owner.press(preview, "Guardar")
+    assert owner.shop.current.copy_book.spreadsheet_id == SHEET_B
+
+
+async def test_a_tab_that_cannot_be_read_is_not_saved(owner: Owner) -> None:
+    """R-A20: an unchecked tab is never offered to be saved."""
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+    owner.shop.drive.failure = StorageUnavailable("down")
+
+    [answer] = await owner.press(tabs, "2027")
+
+    assert answer.rule_id == "AD-073"
+    assert await owner.rows() == {}
+
+
+async def test_the_models_refusal_comes_before_the_tabs_content(owner: Owner) -> None:
+    """R-A17, R-A20: the book's own tab is refused as the book, not as a tab in use."""
+    book = owner.shop.current.book.tab
+    owner.shop.drive.used.add(book)
+    await owner.change("shop.copy_book")
+    await owner.say("-")
+
+    [answer] = await owner.say(book)
+
+    assert answer.rule_id == "SH-5"
+
+
+async def test_a_very_long_file_name_is_cut_in_the_answer(owner: Owner) -> None:
+    """R-A20: the answer still fits one message."""
+    long_name = "n" * 5000
+    owner.shop.drive.facts[FOLDER_B] = FileFacts(long_name, is_folder=True, owned=False, writable=True)
+    await owner.change("shop.folder_id")
+
+    [answer] = await owner.say(FOLDER_LINK)
+
+    assert answer.rule_id == "AD-093"
+    assert len(answer.text) < 300
+
+
+async def test_a_page_turn_drops_the_tab_check_still_running(owner: Owner) -> None:
+    """R-A20: no preview arrives over a list the person has moved on to."""
+    owner.shop.drive.sheets[SHEET_B] = [f"T{n}" for n in range(1, 11)]
+    await owner.change("shop.copy_book")
+    [first] = await owner.say(SHEET_LINK)
+    [tab] = [button for button in first.buttons if button.title == "T1"]
+    [more] = [button for button in first.buttons if button.title == "Más"]
+    owner.shop.drive.answering.clear()
+    await owner.chat.send(button_id=tab.id)
+    [second] = await owner.chat.send(button_id=more.id)
+    sent = len(owner.chat.fake.sent)
+
+    owner.shop.drive.answering.set()
+    await owner.chat.settle()
+    await OutboxSender(owner.chat.pool, {"telegram": owner.chat.fake.transport()}).send_pending()
+
+    assert titles(second) == ["T9", "T10", "Más", "Cancelar"]
+    assert owner.chat.fake.sent[sent:] == []
+    assert await owner.rows() == {}
+    [preview] = await owner.press(second, "T9")
+    assert preview.rule_id == "AD-076"
+
+
+async def test_a_second_tab_pressed_during_a_check_wins(owner: Owner) -> None:
+    """R-A20: the list stays usable while a tab is checked, and the last pick is previewed."""
+    owner.shop.drive.sheets[SHEET_B] = ["T1", "T2"]
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+    first, second = tabs.buttons[:2]
+    owner.shop.drive.answering.clear()
+    await owner.chat.send(button_id=first.id)
+    await owner.chat.send(button_id=second.id)
+    sent = len(owner.chat.fake.sent)
+
+    owner.shop.drive.answering.set()
+    await owner.chat.settle()
+    await OutboxSender(owner.chat.pool, {"telegram": owner.chat.fake.transport()}).send_pending()
+
+    [preview] = owner.chat.fake.sent[sent:]
+    assert preview.rule_id == "AD-076"
+    assert "«T2»" in preview.text
+
+
+async def test_a_tab_list_opened_before_the_file_name_still_previews(owner: Owner) -> None:
+    """R-A20: a list left open across the release shows the tab, with no title line."""
+    await owner.change("shop.book")
+    [tabs] = await owner.say(SHEET_LINK)
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("UPDATE k_focus SET state = state - 'name'")
+
+    [preview] = await owner.press(tabs, "2027")
+
+    assert preview.rule_id == "AD-076"
+    assert "Hoja ejemplo" not in preview.text
+    assert "Pestaña «2027»" in preview.text
