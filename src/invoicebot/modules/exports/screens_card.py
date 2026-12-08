@@ -1,0 +1,178 @@
+"""An operation's card, its "Más" list and "Anular embarque" (R-E7, R-E8)."""
+
+from __future__ import annotations
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.amounts import money
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.exports import records, rights, steps
+from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.sales import api as sales_api
+
+#: Each step's line on the card.
+_LINES = {
+    "proforma": "EM-512",
+    "load": "EM-513",
+    "unit": "EM-514",
+    "guide": "EM-515",
+    "ticket": "EM-516",
+    "packing": "EM-517",
+    "bl": "EM-518",
+    "sailing": "EM-519",
+}
+#: The button that does the next step: its screen and label. The later steps have none yet (E6b).
+_DOES = {"load": ("load", "EM-119"), "unit": ("unit", "EM-120"), "guide": ("guide", "EM-125")}
+
+
+async def card(ctx: ModuleContext, operation_id: int) -> None:
+    """EM-011: the steps, what was collected (the admin's) and what can be done now."""
+    if (found := await _found(ctx, operation_id)) is None:
+        await home(ctx)
+        return
+    operation, sale = found
+    if sale.state == "cancelled":  # R-E8: no step is offered
+        await ctx.reply("EM-033", record=operation.number, buttons=_cancel_button(ctx, operation))
+        return
+    unit = await records.get_unit(ctx.conn, operation.id)
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, operation.customer_id)
+    lines = [
+        f"{step.mark} {ctx.texts[_LINES[step.name]].format(version=sale.agreed_version)}"
+        for step in steps.steps(operation, unit)
+    ]
+    values = {
+        "customer": "" if customer is None else customer.short_name,
+        "booking": operation.booking or "—",
+        "steps": "\n".join(lines),
+        "paid": await _collected(ctx, sale),
+    }
+    buttons = await _buttons(ctx, operation, unit, sale)
+    await ctx.reply("EM-011", record=operation.number, buttons=buttons, **values)
+
+
+async def _found(
+    ctx: ModuleContext, operation_id: int, *, lock: bool = False
+) -> tuple[records.Operation, sales_api.Sale] | None:
+    """The operation that is not cancelled and its sale, for who may work on it; else None."""
+    if not rights.allowed(ctx.areas, "work"):
+        return None
+    operation = await records.get_operation(ctx.conn, operation_id, lock=lock)
+    if operation is None or operation.state == "cancelled":
+        return None
+    sale = await sales_api.sale(ctx.conn, operation.quote_id)
+    return None if sale is None else (operation, sale)
+
+
+async def _collected(ctx: ModuleContext, sale: sales_api.Sale) -> str:
+    """EM-520 for the admin, nothing for anyone else (E-D416)."""
+    if not rights.allowed(ctx.areas, "see_collected"):
+        return ""
+    versions = await sales_api.sale_versions(ctx.conn, sale.id)
+    total = next(v.total for v in versions if v.version == sale.agreed_version)
+    paid = money(sale.collected, sale.currency)
+    return ctx.texts["EM-520"].format(paid=paid, total=money(total, sale.currency))
+
+
+async def _may_change(ctx: ModuleContext, sale: sales_api.Sale) -> bool:
+    """Whether this person may change the quotation's versions from here (R-E2, R-E20)."""
+    if sale.versions_closed:
+        return False
+    return await sales_api.may_change(ctx.conn, ctx.person, ctx.areas, ctx.now, sale.id)
+
+
+async def _buttons(
+    ctx: ModuleContext,
+    operation: records.Operation,
+    unit: records.Unit | None,
+    sale: sales_api.Sale,
+) -> tuple[Button, ...]:
+    """The next step ("Usar v{n}" in its place while a newer version waits), "Archivos", "Más"."""
+    files = button("files", ctx.texts["EM-108"], operation.id)
+    if operation.state != "open":
+        return (files,)
+    does: tuple[Button, ...] = ()
+    if (found := _DOES.get(steps.next_step(operation, unit))) is not None:
+        does = (button(found[0], ctx.texts[found[1]], operation.id),)
+    if (newer := await _waiting_version(ctx, sale)) is not None and await _may_change(ctx, sale):
+        does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)
+    return (*does, files, button("more", ctx.texts["EM-109"], operation.id))
+
+
+async def _waiting_version(ctx: ModuleContext, sale: sales_api.Sale) -> int | None:
+    """The newest version after the agreed one that has its PDF, or None."""
+    agreed = sale.agreed_version or sale.current_version
+    newer = [
+        v.version
+        for v in await sales_api.sale_versions(ctx.conn, sale.id)
+        if v.version > agreed and v.pdf_file_id is not None
+    ]
+    return max(newer, default=None)
+
+
+def _cancel_button(ctx: ModuleContext, operation: records.Operation) -> tuple[Button, ...]:
+    """ "Anular embarque", for who may cancel an open operation."""
+    if operation.state != "open" or not rights.allowed(ctx.areas, "cancel"):
+        return ()
+    return (button("cancel", ctx.texts["EM-116"], operation.id),)
+
+
+@screen("open")
+async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if not arg.isdecimal():
+        await home(ctx)
+        return
+    await card(ctx, int(arg))
+
+
+@screen("more")
+async def _more(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Más": only what applies."""
+    found = await _found(ctx, int(arg)) if arg.isdecimal() else None
+    if found is None:
+        await home(ctx)
+        return
+    operation, sale = found
+    if operation.state != "open" or sale.state == "cancelled":
+        await card(ctx, operation.id)
+        return
+    rows: list[Button] = []
+    if await _may_change(ctx, sale):
+        rows.append(button("change", ctx.texts["EM-110"], operation.id))
+        if sale.agreed_version is not None and sale.current_version > sale.agreed_version:
+            rows.append(button("discard", ctx.texts["EM-179"], operation.id))
+    rows.append(button("reload", ctx.texts["EM-111"], operation.id))
+    rows += _cancel_button(ctx, operation)
+    rows.append(button("open", ctx.texts["EM-117"], operation.id))
+    await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
+
+
+async def _cancellable(ctx: ModuleContext, arg: str) -> records.Operation | None:
+    """The open operation, locked, for who may cancel it; else None."""
+    if not arg.isdecimal() or not rights.allowed(ctx.areas, "cancel"):
+        return None
+    found = await _found(ctx, int(arg), lock=True)
+    return None if found is None or found[0].state != "open" else found[0]
+
+
+@screen("cancel")
+async def _cancel(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """EM-012: asked once."""
+    if (operation := await _cancellable(ctx, arg)) is None:
+        await home(ctx)
+        return
+    buttons = (
+        button("drop", ctx.texts["EM-116"], operation.id),
+        button("open", ctx.texts["EM-117"], operation.id),
+    )
+    await ctx.reply("EM-012", record=operation.number, buttons=buttons)
+
+
+@screen("drop")
+async def _drop(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Cancel the operation, keep its files and let the quotation go (R-E8, R-E20)."""
+    if (operation := await _cancellable(ctx, arg)) is not None:
+        await records.cancel_operation(ctx.conn, By(ctx.person, ctx.now), operation)
+        await sales_api.release(ctx.conn, sales_api.By(ctx.person, ctx.now), operation.quote_id)
+    await home(ctx)

@@ -14,6 +14,8 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens_card import card
+from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.sales import api as sales_api
 
 #: The rows a WhatsApp list holds (P1).
@@ -51,11 +53,11 @@ async def question(conn: AsyncConnection[Any], operation: records.Operation) -> 
 async def _workable(ctx: ModuleContext, arg: str) -> records.Operation | None:
     """The open operation a button names, for who may work on it; else say why and None."""
     if not arg.isdecimal() or not rights.allowed(ctx.areas, "work"):
-        await ctx.reply("EM-001")
+        await home(ctx)
         return None
     operation = await records.get_operation(ctx.conn, int(arg), lock=True)
     if operation is None or operation.state != "open":
-        await ctx.reply("EM-001")
+        await home(ctx)
         return None
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is not None and sale.state == "cancelled":  # R-E8: no step is offered
@@ -72,7 +74,7 @@ async def _chosen(ctx: ModuleContext, arg: str) -> tuple[records.Operation, cata
     for branch in await catalog_api.loading_branches(ctx.conn, ctx.areas):
         if str(branch.id) == branch_id:
             return operation, branch
-    await ctx.reply("EM-001")
+    await home(ctx)
     return None
 
 
@@ -121,7 +123,7 @@ async def _load_at(ctx: ModuleContext, operation: records.Operation, branch: cat
     if contacts:  # only a supplier has any here
         supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, branch.party_id)
     if supplier is None:
-        await ctx.reply("EM-001")
+        await card(ctx, operation.id)
         return
     buttons = tuple(
         button("contact", contact.name, f"{operation.id}_{contact.id}")
@@ -139,7 +141,7 @@ async def _port(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         return
     changes = {"load_mode": "port", "branch_id": None, "contact_id": None}
     await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await ctx.reply("EM-001")
+    await card(ctx, operation.id)
 
 
 @screen("contact")
@@ -158,4 +160,4 @@ async def _contact(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
         if str(contact.id) == contact_id:
             changes = {"contact_id": contact.id}
             await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await ctx.reply("EM-001")
+    await card(ctx, operation.id)

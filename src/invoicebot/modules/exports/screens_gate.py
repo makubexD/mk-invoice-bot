@@ -12,6 +12,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import gate, records, rights, screens_place
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
+from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.sales import api as sales_api
 
 #: The rows a WhatsApp list holds.
@@ -32,7 +33,7 @@ async def _asked_sale(ctx: ModuleContext, arg: str) -> sales_api.Sale | None:
 async def _confirm(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     sale = await _asked_sale(ctx, arg)
     if sale is None:
-        await ctx.reply("EM-001")
+        await home(ctx)
         return
     operation = await gate.confirm(ctx.conn, By(ctx.person, ctx.now), sale.id)
     if operation is None:
@@ -73,7 +74,7 @@ async def _refused(ctx: ModuleContext, quote_id: int) -> None:
     if sale is not None and sale.state == "cancelled":
         await ctx.reply("EM-033", record=sale.number)
         return
-    await ctx.reply("EM-001")
+    await home(ctx)
 
 
 @screen("later")
@@ -81,7 +82,7 @@ async def _later(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     """EM-005: nothing changes, and the quotation stays listed as unconfirmed."""
     sale = await _asked_sale(ctx, arg)
     if sale is None:
-        await ctx.reply("EM-001")
+        await home(ctx)
         return
     await ctx.reply("EM-005", record=sale.number)
 
@@ -99,7 +100,7 @@ async def _linkable(ctx: ModuleContext, arg: str) -> tuple[sales_api.Sale, list[
 async def _who(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-006: the people who may confirm for this quotation's customer."""
     if (found := await _linkable(ctx, arg)) is None:
-        await ctx.reply("EM-001")
+        await home(ctx)
         return
     sale, people = found
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, sale.customer_id)
@@ -118,13 +119,13 @@ async def _pick(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     quote_id, _, profile_id = arg.partition("_")
     found = await _linkable(ctx, quote_id)
     if found is None or all(person.profile_id != profile_id for person in found[1]):
-        await ctx.reply("EM-001")
+        await home(ctx)
         return
     sale = found[0]
     by = By(ctx.person, ctx.now)
     await records.set_representative(ctx.conn, by, sale.number, sale.customer_id, profile_id)
     if sale.state != "accepted" or sale.agreed_version is not None:
-        await ctx.reply("EM-001")
+        await home(ctx)
         return
     values = await gate.proforma(ctx.conn, sale)
     answers = gate.answers(ctx.texts, sale.id)
