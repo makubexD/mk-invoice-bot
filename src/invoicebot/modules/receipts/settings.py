@@ -7,6 +7,7 @@ from typing import Self
 from pydantic import BaseModel, ConfigDict, Field
 
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.storage import SheetTab
 
 NAME = "receipts"
 #: A Drive or Sheets id, as capture's sinks accept it.
@@ -20,7 +21,8 @@ class ReceiptSheet(BaseModel):
 
     spreadsheet_id: str = Field(pattern=_GOOGLE_ID)
     #: A tab picked from the file itself, so Sheets has already accepted the name.
-    tab: str = Field(min_length=1)
+    #: Checked here too: a value typed in ``erp.yaml`` must fail at startup, not on each receipt.
+    tab: SheetTab
 
 
 class ReceiptSettings(BaseModel):

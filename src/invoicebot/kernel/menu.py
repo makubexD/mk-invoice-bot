@@ -1,7 +1,7 @@
 """The Menú's module entries: which ERP commands each person may see (R-K11)."""
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
+from collections.abc import Awaitable, Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -15,6 +15,7 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
 from invoicebot.kernel.store import db_now, granted_areas
 from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
+from invoicebot.pipeline.commands import menu_entries
 
 logger = logging.getLogger(__name__)
 
@@ -52,6 +53,24 @@ def module_entries(registry: Registry, areas: frozenset[str]) -> list[tuple[str,
     ]
 
 
+#: The capture commands a receipt user may run: their own receipts only (R-U3, R-U6).
+RECEIPT_COMMANDS = ("estado", "pendientes", "cancelar", "reprocesar")
+
+
+def receipts_on(registry: Registry) -> bool:
+    """Return whether the receipts module is enabled (R-U2)."""
+    return any(m.area == RECEIPTS_AREA for m in registry.modules)
+
+
+def with_receipt_entries(
+    registry: Registry, areas: frozenset[str], entries: list[tuple[str, str]]
+) -> list[tuple[str, str]]:
+    """Return ``entries``, then capture's receipt commands for a holder of ``recibos`` (R-U8)."""
+    if RECEIPTS_AREA in areas and receipts_on(registry):
+        return [*entries, *(e for e in menu_entries(False) if e[0] in RECEIPT_COMMANDS)]
+    return entries
+
+
 def db_person_menu(entries: list[tuple[str, str]], texts: Mapping[str, str]) -> list[tuple[str, str]]:
     """Return a database person's Menú: ``entries``, or one ``ayuda`` entry when there are none.
 
@@ -75,12 +94,10 @@ async def menu_extras(
 
 @dataclass(frozen=True)
 class MenuPorts:
-    """What the refresher is given: capture's entries and the Telegram publish."""
+    """The two calls the refresher is given: capture's entries and the Telegram publish."""
 
     base_entries: BaseEntries
     publish: PublishCommands
-    #: Capture's commands a receipt user may run (R-U8).
-    receipt_entries: Sequence[tuple[str, str]]
 
 
 class TelegramMenuRefresher:
@@ -139,7 +156,6 @@ class TelegramMenuRefresher:
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
         entries = module_entries(self._registry, areas)
         if self._db_senders.is_db(profile_id):
-            if RECEIPTS_AREA in areas and any(m.area == RECEIPTS_AREA for m in self._registry.modules):
-                entries = [*entries, *self._ports.receipt_entries]
+            entries = with_receipt_entries(self._registry, areas, entries)
             return db_person_menu(entries, self._registry.texts)
         return [*self._ports.base_entries(profile_id), *entries]

@@ -72,7 +72,7 @@ class _File:
 
 
 _PHOTO_MIMES = frozenset({"image/jpeg", "image/png"})
-_NEED_SETTINGS = frozenset({"bank", "expenses"})
+_NEED_SETTINGS = frozenset({"bank", "expenses", "receipts"})
 
 
 @dataclass(frozen=True)

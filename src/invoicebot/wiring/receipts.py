@@ -24,6 +24,7 @@ from invoicebot.config.models import (
     RoutingRule,
 )
 from invoicebot.kernel.context import ReceiptIntake
+from invoicebot.kernel.menu import RECEIPT_COMMANDS
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
 from invoicebot.kernel.store import DbPerson
@@ -47,8 +48,6 @@ _NAME_MAX = 40
 _COMPANY_RULE = "BR-R01"
 #: What a folder name may hold besides letters and digits: no ``/`` and no template braces (R-U5).
 _NAME_PUNCTUATION = frozenset(" ._-")
-#: The capture commands a receipt user may run: their own receipts only (R-U3, R-U6).
-COMMANDS = ("estado", "pendientes", "cancelar", "reprocesar")
 #: The job steps that read the config, so they run with the person's view of it (R-U4).
 VIEW_STEPS = (
     EXTRACT_STEP,
@@ -115,6 +114,7 @@ def _flow(person: DbPerson, target: ReceiptTarget) -> Flow:
                     "Base": "{base}",
                     "IGV": "{igv}",
                     "Total": "{total}",
+                    "Estado SUNAT": "{estado_sunat}",
                     "Foto": "{link_photo}",
                     "PDF": "{link_pdf}",
                 },
@@ -157,7 +157,7 @@ def takes(msg: InboundMessage) -> bool:
         return True
     command = parse_command(msg.button_id if msg.button_id is not None else msg.text)
     if command is not None:
-        return command[0] in COMMANDS
+        return command[0] in RECEIPT_COMMANDS
     if msg.button_id is not None:
         return True
     # A document key starts a fetch that can cost money (R-S8).

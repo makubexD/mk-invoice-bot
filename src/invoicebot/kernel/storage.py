@@ -8,7 +8,14 @@ from __future__ import annotations
 from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
-from typing import Protocol
+from typing import Annotated, Protocol
+
+from pydantic import Field
+
+from invoicebot.config.models import SHEETS_TAB_MAX_CHARS, SHEETS_TAB_PATTERN
+
+#: A tab title Sheets accepts, as capture's sheet sink checks it (R-6.2).
+SheetTab = Annotated[str, Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, pattern=SHEETS_TAB_PATTERN)]
 
 #: One spreadsheet cell: a number, text, or empty.
 type Cell = str | Decimal | None

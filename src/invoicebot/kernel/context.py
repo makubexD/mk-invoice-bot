@@ -23,7 +23,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.config import JoinLimits
 from invoicebot.kernel.live_settings import LiveSettings
-from invoicebot.kernel.menu import EVERYONE, MenuSlot, module_entries
+from invoicebot.kernel.menu import EVERYONE, MenuSlot, module_entries, receipts_on
 from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import (
     AREA_TITLES,
@@ -39,7 +39,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP
+from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP, RECEIPTS_OFF
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -287,6 +287,8 @@ async def queue_welcome(
 ) -> None:
     """Greet a new person: ``K-007`` with their commands, else ``K-018`` for a receipt user (R-U8).
 
+    ``K-019`` replaces ``K-018`` while receipts are off (R-U2).
+
     ``K-008`` is for areas that have neither.
     """
     entries = module_entries(registry, areas_for("sender", areas))
@@ -296,7 +298,7 @@ async def queue_welcome(
             name=name, commands=", ".join("/" + command for command, _ in entries)
         )
     elif RECEIPTS_AREA in areas:
-        rule_id = RECEIPTS_HELP
+        rule_id = RECEIPTS_HELP if receipts_on(registry) else RECEIPTS_OFF
         text = registry.texts[rule_id]
     else:
         rule_id = "K-008"

@@ -983,13 +983,16 @@ row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused
 - **Turn it on.**
   1. Make the Drive folder and the spreadsheet tab. Type this header in row 1 of the tab, one cell each; nothing
      writes it: `Clave`, `Persona`, `Fecha`, `RUC`, `Razón social`, `Tipo`, `Serie-Número`, `Base`, `IGV`, `Total`,
-     `Foto`, `PDF`.
+     `Estado SUNAT`, `Foto`, `PDF`.
   2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
      `config/erp.example.yaml`.
   3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.
   4. Check the file with `scripts/check_erp_config.py` and restart.
 - **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join. Removing it
   stops new receipts at once; receipts already accepted are still filed.
+- **Do not share the sheet or the folder with senders.** Each sender's confirmation carries the row and folder
+  links, and the tab holds everyone's receipts: never set it to "anyone with the link".
+- **Read "Estado SUNAT" before you pay one back:** a sender can file a receipt SUNAT does not confirm.
 - **Later changes.** "Ajustes" changes the folder and the sheet. A new tab needs the header too.
 - **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
 

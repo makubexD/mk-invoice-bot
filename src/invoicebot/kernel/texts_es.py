@@ -3,9 +3,10 @@
 from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
-#: R-G26: what the file question calls the file, and its answer buttons.
+#: R-U2, R-U8: a receipt user's help, and the answer while receipts are off.
 RECEIPTS_HELP = "K-018"
 RECEIPTS_OFF = "K-019"
+#: R-G26: what the file question calls the file, and its answer buttons.
 BUTTON_ATTACH_HERE = "K-112"
 BUTTON_IS_INVOICE = "K-113"
 BUTTON_ATTACH = "K-114"

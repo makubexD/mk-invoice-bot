@@ -421,3 +421,16 @@ async def test_welcome_of_a_receipt_user_asks_for_the_receipt(app: _App) -> None
         )
         cur = await conn.execute("SELECT payload_json->>'rule_id' FROM outbox")
         assert await cur.fetchall() == [("K-018",)]
+
+
+async def test_job_of_a_person_no_longer_known_reaches_the_owners_handler(app: _App, tmp_path: Path) -> None:
+    """R-U4: without the person there is no view; the owner's handler, which refuses them, gets the job."""
+    ran: list[int] = []
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+    app.erp.services.db_senders.remove(PERSON_ID)
+
+    async with httpx.AsyncClient() as http:
+        handlers = _handlers(app, tmp_path, http, ran)
+        await handlers[ROUTE_STEP](Job(1, invoice_id, ROUTE_STEP, 0, 0, datetime.now(UTC)))
+
+    assert ran == [invoice_id]

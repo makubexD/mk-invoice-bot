@@ -110,9 +110,9 @@ from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals,
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig, load_erp_config
 from invoicebot.kernel.files import MediaSlot
-from invoicebot.kernel.menu import db_person_menu, menu_extras
+from invoicebot.kernel.menu import db_person_menu, menu_extras, with_receipt_entries
 from invoicebot.kernel.registry import Registry
-from invoicebot.kernel.store import db_now, db_people
+from invoicebot.kernel.store import db_now, db_people, granted_areas
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -863,7 +863,9 @@ async def _module_menu_extras(
             by_role.update({person.profile_id: "sender" for person in people})
             extras = await menu_extras(conn, registry, by_role, now)
             for person in people:
-                extras[person.profile_id] = db_person_menu(extras.get(person.profile_id, []), registry.texts)
+                areas = await granted_areas(conn, person.profile_id, now)
+                entries = with_receipt_entries(registry, areas, extras.get(person.profile_id, []))
+                extras[person.profile_id] = db_person_menu(entries, registry.texts)
             telegram_ids = {
                 p.profile_id: p.telegram_user_id for p in people if p.telegram_user_id is not None
             }

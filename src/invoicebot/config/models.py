@@ -509,6 +509,8 @@ class GoogleDriveSink(BaseModel):
 SHEETS_KEY_COLUMN = "Clave"
 #: The longest tab title Google Sheets accepts (R-6.2).
 SHEETS_TAB_MAX_CHARS = 100
+#: R-6.2: no ``[]*?:/\`` in a tab title.
+SHEETS_TAB_PATTERN = r"^[^\[\]*?:/\\]+$"
 
 
 class GoogleSheetsSink(BaseModel):
@@ -524,7 +526,7 @@ class GoogleSheetsSink(BaseModel):
     account: str = Field(pattern=r"^[a-z0-9_]+$")
     spreadsheet_id: str
     #: R-6.2: Sheets refuses an empty title, one over 100 characters, or one with ``[]*?:/\``.
-    tab: str = Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, pattern=r"^[^\[\]*?:/\\]+$")
+    tab: str = Field(min_length=1, max_length=SHEETS_TAB_MAX_CHARS, pattern=SHEETS_TAB_PATTERN)
     columns: dict[str, str] = Field(min_length=1)
     #: D145: true when the sheet is the owner's, not one ``google-setup`` creates.
     existing: bool = False

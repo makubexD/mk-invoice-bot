@@ -1,9 +1,11 @@
 """The config capture sees for a receipt user."""
 
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, GoogleDriveSink, GoogleSheetsSink
 from invoicebot.kernel.store import DbPerson
@@ -81,3 +83,21 @@ def test_the_owner_config_is_untouched(cfg: Config) -> None:
     receipts.view(cfg, _PERSON, _TARGET)
 
     assert (set(cfg.flows), set(cfg.profiles)) == (flows, profiles)
+
+
+@pytest.mark.parametrize(
+    ("button_id", "taken"),
+    [("/pendientes", True), ("/reprocesar 7", True), ("/pagado 7", False), ("7:status", True)],
+)
+def test_takes_button_passes_only_the_listed_commands(button_id: str, taken: bool) -> None:
+    """R-U3: a command button obeys the same list as a typed command; other presses are capture's."""
+    msg = InboundMessage(
+        channel="telegram",
+        external_id="e",
+        profile_id="p-1",
+        sender_role="sender",
+        button_id=button_id,
+        received_at=datetime(2026, 12, 1, tzinfo=UTC),
+    )
+
+    assert receipts.takes(msg) is taken

@@ -31,7 +31,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 ADMIN_ENTRY = ("admin", "Personas y permisos")
 VENTAS_ENTRY = ("ventas", "Ventas")
-RECEIPT_ENTRY = ("pendientes", "lo que está en curso")
+RECEIPT_NAMES = ["estado", "pendientes", "cancelar", "reprocesar"]
 
 
 async def _ignore(ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -114,7 +114,7 @@ def _refresher(
         Roles("o", frozenset()),
         senders,
         telegram_ids,
-        MenuPorts(lambda p: [] if senders.is_db(p) else [USER_ENTRY], publish, [RECEIPT_ENTRY]),
+        MenuPorts(lambda p: [] if senders.is_db(p) else [USER_ENTRY], publish),
     )
 
 
@@ -161,7 +161,10 @@ async def test_refresher_receipt_user_gets_receipt_commands_after_module_entries
     published: Published = []
     await _refresher(db_pool, {}, senders, published)([person.profile_id])
 
-    assert published == [(55, [VENTAS_ENTRY, RECEIPT_ENTRY])]
+    [(chat_id, entries)] = published
+    assert chat_id == 55
+    assert entries[0] == VENTAS_ENTRY
+    assert sorted(name for name, _ in entries[1:]) == sorted(RECEIPT_NAMES)
 
 
 async def test_refresher_database_person_without_commands_gets_only_ayuda(
