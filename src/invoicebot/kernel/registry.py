@@ -296,6 +296,9 @@ class SummaryScope:
     person: str
     everyone: bool
     settings: LiveSettings
+    #: The texts as they are sent now and the owner's time zone, for a line built from both.
+    texts: Mapping[str, str] = field(default_factory=dict)
+    timezone: str = "UTC"
 
 
 @dataclass(frozen=True)

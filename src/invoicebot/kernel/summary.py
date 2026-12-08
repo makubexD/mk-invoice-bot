@@ -135,7 +135,7 @@ class Summary:
     async def _decide(self, person: str, areas: frozenset[str], day: date) -> None:
         """Decide the person's day once: mark it, and queue the message when there is a line (R-Q7)."""
         admin = Roles(self.settings.owner, self.settings.admins).of(person) in _ADMIN_ROLES
-        scope = SummaryScope(person, admin, self.services.settings)
+        scope = SummaryScope(person, admin, self.services.settings, self.texts, self.services.timezone)
         async with self.pool.connection() as conn, conn.transaction():
             cur = await conn.execute(
                 "INSERT INTO k_notice_sent (profile_id, day) VALUES (%s, %s) ON CONFLICT DO NOTHING",
@@ -173,7 +173,8 @@ async def answer_pending(
     """Queue the open items as they are now, each row opening its record, or K-016 (R-Q5)."""
     granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
     areas = areas_for(msg.sender_role, granted)
-    scope = SummaryScope(msg.profile_id, msg.sender_role in _ADMIN_ROLES, services.settings)
+    admin = msg.sender_role in _ADMIN_ROLES
+    scope = SummaryScope(msg.profile_id, admin, services.settings, texts, services.timezone)
     rows: list[Button] = []
     for _, source in _sources(registry, areas):
         items = await source.pending(conn, scope)

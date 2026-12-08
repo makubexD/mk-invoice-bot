@@ -32,7 +32,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import evidence, handler, ids, lapse, screens, screens_pay
+from invoicebot.modules.sales import evidence, handler, ids, lapse, screens, screens_pay, summary
 from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
 from invoicebot.modules.sales.texts_es import SALES as CATALOG
 
@@ -107,6 +107,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,
+        summary=summary.SalesSummary(),
         before_summary=lapse.lapse,
         periodic=(PeriodicTask("evidence", _EVIDENCE_EVERY, partial(_file_evidence, seams)),),
         files=FileSteps(frozenset({screens_pay.PROOF}), _no_record, screens_pay.PROOF),
