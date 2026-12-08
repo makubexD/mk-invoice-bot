@@ -1,0 +1,51 @@
+"""The buttons under a supplier's reply (R-Q57): wait, set it aside, or read what it said.
+
+None of them changes the request.
+"""
+
+from __future__ import annotations
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.purchases import mail_records
+from invoicebot.modules.purchases.screens import (
+    SCREENS,
+    Seams,
+    number_in,
+    screen,
+    supplier_name,
+    visible_request,
+)
+
+
+async def _answer(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, text_id: str, mail: str = ""
+) -> None:
+    """Reply about the request ``arg`` names; one this person may not see opens the home."""
+    if (request := await visible_request(ctx, arg)) is None:
+        await SCREENS["home"](ctx, seams, msg, "")
+        return
+    record = f"{request.number} · {await supplier_name(ctx, request.supplier_id) or ''}"
+    await ctx.reply(text_id, record=record, mail=mail)
+
+
+@screen("wait")
+async def _wait(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    await _answer(ctx, seams, msg, arg, "CP-032")
+
+
+@screen("ignore")
+async def _ignore(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "No es cotización" and "Otra cosa": the mail stays in its thread."""
+    await _answer(ctx, seams, msg, arg, "CP-031")
+
+
+@screen("inbox")
+async def _read(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Ver correo": the start of the reply, as it was kept."""
+    request_arg, _, event = arg.partition("_")
+    found = await mail_records.reply(ctx.conn, number_in(request_arg), number_in(event))
+    if found is None:
+        await SCREENS["card"](ctx, seams, msg, request_arg)
+        return
+    await _answer(ctx, seams, msg, request_arg, "CP-010", mail=found[0])

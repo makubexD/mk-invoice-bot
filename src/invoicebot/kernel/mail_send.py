@@ -79,6 +79,8 @@ _DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sen
 _SENT_IDS_SQL = "SELECT message_id FROM k_mail_sends WHERE message_id = ANY(%s)"
 _SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
 
+_SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
+
 
 @dataclass(frozen=True)
 class _Row:
@@ -109,6 +111,7 @@ def _draft(stored: Mapping[str, Any]) -> MailDraft:
         cc=tuple(stored["cc"]),
         files=files,
         thread_id=stored["thread_id"],
+        html=stored.get("html", ""),
         replaces=stored.get("replaces"),
     )
 

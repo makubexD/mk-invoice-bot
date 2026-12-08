@@ -100,6 +100,17 @@ async def test_gmail_down_before_the_draft_is_retried_with_the_same_mail(rig: Ri
     assert rig.handler.calls == [("sent", "C-1", SELLER)]
 
 
+async def test_a_retried_send_keeps_its_html(rig: Rig) -> None:
+    """R-Q56: the HTML part is stored with the send."""
+    draft = MailDraft(("buyer@example.com",), "Hola", "Cotizacion", html="<p>Hola</p>")
+    rig.mail.fail["save_draft"] = [StorageUnavailable()]
+    await rig.send(draft=draft)
+
+    await rig.sweep()
+
+    assert rig.mail.sent == [draft]
+
+
 async def test_a_crash_after_the_draft_sends_that_draft(rig: Rig) -> None:
     """R-Q9: a saved, unsent draft is sent by the sweep, and no second one is made."""
     rig.mail.fail["send_draft"] = [StorageUnavailable()]

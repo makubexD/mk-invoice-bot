@@ -290,6 +290,8 @@ def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
     message["Subject"] = subject
     message[SEND_HEADER] = send_id
     message.set_content(draft.body)
+    if draft.html:
+        message.add_alternative(draft.html, subtype="html")
     for file in draft.files:
         maintype, _, subtype = file.mime.partition("/")
         message.add_attachment(file.data, maintype=maintype, subtype=subtype, filename=file.name)

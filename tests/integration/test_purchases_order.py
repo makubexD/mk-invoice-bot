@@ -20,7 +20,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 )
 from integration.test_purchases_prices import _draft, _rows
 from integration.test_purchases_supplier import _press, _seed, _titles
-from invoicebot.modules.purchases import api
+from invoicebot.modules.purchases import api, mail_records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -116,3 +116,32 @@ async def test_a_pending_replacement_is_asked_first(db_pool: Pool, tmp_path: Pat
 
     offered = await chat.press(_press(saved, "Aceptar reemplazo"))
     assert [reply.rule_id for reply in offered[-2:]] == ["CP-029", "CP-033"]
+
+
+@pytest.mark.parametrize("blocked", [0, 1])
+@pytest.mark.parametrize("held_by", ["stamp", "send"])
+async def test_no_order_while_a_request_mail_may_still_leave(
+    db_pool: Pool, tmp_path: Path, blocked: int, held_by: str
+) -> None:
+    """R-Q56, R-Q61: neither the chosen request nor a rival changes while its mail is on its way."""
+    suppliers, (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    me = await chat.ready()
+    requests = [await _draft(db_pool, me, supplier, [soda]) for supplier in suppliers]
+    await _priced(chat, requests[0])
+    async with db_pool.connection() as conn:
+        if held_by == "stamp":
+            await mail_records.stamp(conn, requests[blocked])
+        else:
+            await conn.execute(
+                "INSERT INTO k_mail_sends "
+                "(rfc_message_id, module, record, sent_by, mail, attempts, next_try_at) "
+                "VALUES ('held', 'purchases', %s, %s, '{}', 1, now() + interval '1 hour')",
+                (mail_records.record_of(requests[blocked]), me),
+            )
+
+    (told,) = await chat.press(f"com_order_{requests[0]}_1")
+
+    assert told.rule_id == "CP-191"
+    assert ["Bebidas Alfa", "Bebidas Beta"][blocked] in told.text
+    assert await _states(db_pool) == [("draft", None), ("draft", None)]

@@ -48,7 +48,9 @@ class HistoryGone(Exception):
 class MailDraft:
     """A mail to write: a new thread under ``subject``, or a reply in ``thread_id``.
 
-    A reply takes its subject from the thread. ``replaces`` is the saved draft a send writes over.
+    A reply takes its subject from the thread. ``html`` is the same mail as HTML, shown instead of
+    ``body`` where it can be; whoever builds it escapes it. ``replaces`` is the
+    saved draft a send writes over.
     """
 
     to: tuple[str, ...]
@@ -57,6 +59,7 @@ class MailDraft:
     cc: tuple[str, ...] = ()
     files: tuple[MediaFile, ...] = ()
     thread_id: str | None = None
+    html: str = ""
     replaces: str | None = None
 
 

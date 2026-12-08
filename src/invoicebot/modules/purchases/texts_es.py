@@ -244,6 +244,9 @@ PURCHASES = Catalog(
         "CP-187": "La venta {number} fue anulada: no pedí nada.",
         "CP-188": "La solicitud fue anulada: no guardé la factura de SUNAT.",
         "CP-189": "{supplier} · {state}{sale}\nPagado {paid} · nota: {note}",
+        "CP-190": "el lugar que coordinemos",
+        "CP-191": "Ya se está enviando.",
+        "CP-192": "No pude enviar el correo a {supplier}. La solicitud sigue igual.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

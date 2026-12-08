@@ -20,6 +20,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import assembly, handler, ids, screens, screens_invoice, screens_pay
+from invoicebot.modules.purchases.mail_events import PurchasesMail
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.summary import PurchasesSummary
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
@@ -63,6 +64,8 @@ def build(
         raise ModuleOff("Drive is not wired")
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
+    if deps.company_mail is None:
+        raise ModuleOff("the company mailbox is not wired")
     settings = _live(erp)
     seams = screens.Seams(
         settings,
@@ -76,6 +79,7 @@ def build(
         deps.sunat,
         deps.reader,
         sale_cancelled=sale_cancelled,
+        mail=deps.mail_sender,
     )
     return Module(
         name=NAME,
@@ -90,4 +94,5 @@ def build(
         settings=settings,
         reads_igv=True,
         summary=PurchasesSummary(),
+        mail=PurchasesMail(roles),
     )
