@@ -134,7 +134,9 @@ async def _keep_draft(
     async with seams.mail_turns.of(quote_id):
         async with task.transaction() as conn:
             quote = await records.get_quote(conn, quote_id)
-            if quote is None or quote.state != "draft" or await mail_records.pending(conn, quote):
+            if quote is None or not await records.editable(conn, quote_id):
+                return
+            if await mail_records.pending(conn, quote):
                 return
             if (await records.mail_state(conn, quote_id)).draft_id is not None:
                 return

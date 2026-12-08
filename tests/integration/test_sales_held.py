@@ -2,19 +2,23 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
 
 import pytest
+import pytest_asyncio
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    CatalogChat,
     Channel,
     Replies,
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.mail_rig import FakeMail, clear_mail_tables
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.sales_chat import sales_deps
 from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autouse once imported
@@ -25,7 +29,7 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     pay_chat,
     rows,
 )
-from invoicebot.modules.sales import lapse, payments, records
+from invoicebot.modules.sales import lapse, mail_records, payments, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
 
@@ -292,3 +296,89 @@ async def test_a_new_version_copies_the_file_of_the_one_before(db_pool: Pool) ->
         assert quote is not None
         version = await records.current_version(conn, quote)
         assert (version.version, await records.earlier_file(conn, quote, version)) == (3, "file-2")
+
+
+_BUYER = "compras@example.com"
+_VERSION_2_SQL = "SELECT sent_at IS NOT NULL, sent_by FROM sales_versions WHERE quote_id = %s AND version = 2"
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def mail(db_pool: Pool) -> AsyncIterator[FakeMail]:
+    """An empty mailbox, and no send left for another test."""
+    await clear_mail_tables(db_pool)
+    yield FakeMail()
+    await clear_mail_tables(db_pool)
+
+
+async def _sendable(db_pool: Pool, tmp_path: Path, mail: FakeMail) -> tuple[CatalogChat, int]:
+    """A held quotation whose v2 has its file, for a customer with an address."""
+    chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(_drive(), FakeSheet(), mail))
+    quote_id = await _held(db_pool)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET emails = %s", ([_BUYER],))
+    await chat.press(f"ven_newver_{quote_id}")
+    return chat, quote_id
+
+
+async def test_sending_a_held_version_keeps_it_accepted(
+    db_pool: Pool, tmp_path: Path, mail: FakeMail
+) -> None:
+    """R-E20, R-Q36: one mail leaves, it stays "Aceptada" and the sent version is locked."""
+    chat, quote_id = await _sendable(db_pool, tmp_path, mail)
+    await _pay(db_pool, quote_id, "1000")
+
+    await chat.press(f"ven_send_{quote_id}")
+    again = await chat.press(f"ven_send_{quote_id}")
+    card = await chat.press(f"ven_open_{quote_id}")
+
+    assert len(mail.sent) == 1
+    assert again == []
+    assert "newver" in _buttons(card)
+    assert await rows(db_pool, _VERSION_2_SQL, (quote_id,)) == [(True, OWNER)]
+    assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("accepted", "paid", 2)]
+    agreed = "SELECT agreed_version FROM sales_quotes WHERE id = %s"
+    assert await rows(db_pool, agreed, (quote_id,)) == [(1,)]
+
+
+async def test_releasing_a_sent_version_leaves_it_enviada(
+    db_pool: Pool, tmp_path: Path, mail: FakeMail
+) -> None:
+    """R-E20, R-Q36: cancelling the operation does not make a sent version a "Borrador" again."""
+    chat, quote_id = await _sendable(db_pool, tmp_path, mail)
+    await chat.press(f"ven_send_{quote_id}")
+
+    async with db_pool.connection() as conn:
+        await records.release(conn, _BY, quote_id)
+
+    assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("sent", "pending", 2)]
+
+
+async def test_a_held_version_sent_from_gmail_is_marked_sent(db_pool: Pool) -> None:
+    """R-Q11, R-E20: its own PDF sent by hand marks v2, and the quotation stays "Aceptada"."""
+    quote_id = await _held(db_pool)
+    await _new_version(db_pool, quote_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET pdf_name = 'v2.pdf' WHERE quote_id = %s AND version = 2",
+            (quote_id,),
+        )
+        quote = await records.get_quote(conn, quote_id, lock=True)
+        assert quote is not None
+        at = _BY.at
+        assert await mail_records.set_sent_from_gmail(conn, quote, at, at.date(), ("v2.pdf",))
+
+    assert await rows(db_pool, _VERSION_2_SQL, (quote_id,)) == [(True, None)]
+    assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("accepted", "pending", 2)]
+
+
+async def test_sending_with_closed_versions_answers_ve178(
+    db_pool: Pool, tmp_path: Path, mail: FakeMail
+) -> None:
+    """R-E20: after the packing list nothing is sent."""
+    chat, quote_id = await _sendable(db_pool, tmp_path, mail)
+    await _close(db_pool, quote_id)
+
+    said = await chat.press(f"ven_send_{quote_id}")
+
+    assert [reply.rule_id for reply in said] == ["VE-178"]
+    assert mail.sent == []

@@ -179,7 +179,9 @@ async def sent_from_gmail(
         return False
     by = By(_GMAIL, task.now())
     await audit_change(conn, by, "send", quote.number, {"from": _GMAIL})
-    await payments.apply_favor(conn, by, quote_id)
+    # A held quotation's money stays that of the agreed version (R-E20).
+    if quote.state == "draft":
+        await payments.apply_favor(conn, by, quote_id)
     return True
 
 

@@ -192,17 +192,19 @@ _COPY_LINES_SQL = """
     SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
     FROM sales_lines WHERE version_id = %s
 """
-# A held quotation stays "Aceptada" while its new version is a draft (R-E20).
-# The one rule for what Ventas may edit: a "Borrador", or a held quotation's version after the agreed
-# one while the versions are open (``agreed_version`` is NULL unless held). Never a frozen one (R-E20).
-_EDITABLE_SQL = """
+#: The one rule for what Ventas may edit and send, on quotation ``q`` and its current version ``v``:
+#: a "Borrador", or a held quotation's unsent version after the agreed one while the versions are
+#: open (``agreed_version`` is NULL unless held). Never a frozen or a sent one (R-Q36, R-E20).
+EDITABLE = """v.frozen_at IS NULL
+      AND (q.state = 'draft'
+           OR (q.state = 'accepted' AND v.sent_at IS NULL AND q.current_version > q.agreed_version
+               AND q.versions_closed_at IS NULL))"""
+_EDITABLE_SQL = f"""
     SELECT 1 FROM sales_quotes q
     JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
-    WHERE q.id = %s AND v.frozen_at IS NULL
-      AND (q.state = 'draft'
-           OR (q.state = 'accepted' AND q.current_version > q.agreed_version
-               AND q.versions_closed_at IS NULL))
-"""
+    WHERE q.id = %s AND {EDITABLE}
+"""  # noqa: S608  a constant condition, no input
+# A held quotation stays "Aceptada" while its new version is a draft (R-E20).
 _REOPEN_SQL = """
     UPDATE sales_quotes
     SET current_version = %s, state = CASE WHEN held_at IS NULL THEN 'draft' ELSE state END
@@ -305,7 +307,12 @@ _DISCARD_VERSIONS_SQL = """
     RETURNING v.version
 """
 _BACK_TO_AGREED_SQL = "UPDATE sales_quotes SET current_version = agreed_version WHERE id = %s"
-_TO_DRAFT_SQL = "UPDATE sales_quotes SET state = 'draft' WHERE id = %s"
+# A kept version that already left is "Enviada", not "Borrador" (R-Q36).
+_KEPT_STATE_SQL = """
+    UPDATE sales_quotes q SET state = CASE WHEN v.sent_at IS NULL THEN 'draft' ELSE 'sent' END
+    FROM sales_versions v
+    WHERE q.id = %s AND v.quote_id = q.id AND v.version = q.current_version
+"""
 _UNHOLD_SQL = """
     UPDATE sales_quotes SET held_at = NULL, agreed_version = NULL, versions_closed_at = NULL
     WHERE id = %s
@@ -403,8 +410,8 @@ async def discard(conn: AsyncConnection[Any], by: By, quote_id: int) -> bool:
 async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     """Let the quotation go when its operation is cancelled (R-E20).
 
-    A pending draft of an accepted one is kept and takes it to "Borrador"; of a cancelled sale it
-    is discarded. Does nothing to a quotation that is not held.
+    A pending version of an accepted one is kept and takes it to "Borrador", or to "Enviada" when
+    it was sent; of a cancelled sale it is discarded. Does nothing to a quotation that is not held.
     """
     quote = await get_quote(conn, quote_id, lock=True)
     held = await sale(conn, quote_id)
@@ -413,7 +420,7 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     if quote.state == "cancelled":
         await discard(conn, by, quote_id)
     elif quote.current_version > held.agreed_version:
-        await conn.execute(_TO_DRAFT_SQL, (quote_id,))
+        await conn.execute(_KEPT_STATE_SQL, (quote_id,))
     await conn.execute(_UNHOLD_SQL, (quote_id,))
     await set_pay_state(conn, quote_id)  # a kept draft's total counts from here
     await audit_change(conn, by, "release", quote.number, {})

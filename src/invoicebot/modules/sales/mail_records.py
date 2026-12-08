@@ -22,17 +22,17 @@ _FRESH_SQL = """
     SELECT 1 FROM sales_versions WHERE quote_id = %s AND version = %s AND send_started_at >= now() - %s
 """
 # ``valid_until`` of an earlier try is dropped, so this one counts from its own day (R-Q34).
-_STAMP_SQL = """
+_STAMP_SQL = f"""
     UPDATE sales_versions v SET send_started_at = clock_timestamp(), valid_until = NULL
     FROM sales_quotes q
-    WHERE q.id = %s AND q.state = 'draft' AND v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s AND v.quote_id = q.id AND v.version = q.current_version AND {records.EDITABLE}
         AND (v.send_started_at IS NULL OR v.send_started_at < now() - %s)
     RETURNING v.send_started_at
-"""
-_CURRENT_SQL = """
+"""  # noqa: S608  a constant condition, no input
+_CURRENT_SQL = f"""
     SELECT 1 FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
-    WHERE q.id = %s AND q.state = 'draft' AND v.version = q.current_version AND v.send_started_at = %s
-"""
+    WHERE q.id = %s AND v.version = q.current_version AND v.send_started_at = %s AND {records.EDITABLE}
+"""  # noqa: S608  a constant condition, no input
 _READY_SQL = """
     UPDATE sales_versions SET valid_until = %s, reply_subject = %s
     WHERE quote_id = %s AND version = %s
@@ -97,7 +97,7 @@ async def pending(conn: AsyncConnection[Any], quote: records.Quote) -> bool:
 
 
 async def stamp(conn: AsyncConnection[Any], quote_id: int) -> datetime | None:
-    """Claim the send of a draft; None when it is no draft or a send of it was just claimed."""
+    """Claim the send; None when the version may not be sent or a send of it was just claimed."""
     row = await (await conn.execute(_STAMP_SQL, (quote_id, STALE))).fetchone()
     return None if row is None else row[0]
 
@@ -120,7 +120,10 @@ async def release(conn: AsyncConnection[Any], quote_id: int, version: int) -> bo
 
 
 async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent_by: str) -> SentVersion:
-    """The mail left: stamp the version, and a draft of that version becomes "Enviada"."""
+    """The mail left: stamp the version, and a draft of that version becomes "Enviada".
+
+    A held quotation stays "Aceptada" (R-E20).
+    """
     async with conn.cursor(row_factory=class_row(SentVersion)) as cursor:
         await cursor.execute(_SENT_VERSION_SQL, (sent_by, quote_id, version))
         sent = await cursor.fetchone()
@@ -141,8 +144,11 @@ async def set_bounced(conn: AsyncConnection[Any], quote_id: int, version: int) -
 async def set_sent_from_gmail(
     conn: AsyncConnection[Any], quote: records.Quote, at: datetime, today: date, files: tuple[str, ...]
 ) -> bool:
-    """A draft whose PDF is among ``files`` is "Enviada" at ``at``; ``today`` is that day here (R-Q34)."""
-    if quote.state != "draft":
+    """Mark the version sent at ``at`` when its PDF is among ``files``; False when it may not be.
+
+    A draft becomes "Enviada", a held quotation stays "Aceptada". ``today`` is that day here (R-Q34).
+    """
+    if not await records.editable(conn, quote.id):
         return False
     version = await records.current_version(conn, quote)
     valid_until = today + timedelta(days=version.validity_days)

@@ -9,8 +9,9 @@ The rule for "may be sent" is the one for "may be edited": `records._EDITABLE_SQ
 ## Step 1: send a held version `[inline: state rules across the mail paths]`
 
 Files: `src/invoicebot/modules/sales/mail_records.py`, `drafts.py`, `mail_events.py`,
-`tests/integration/test_sales_held.py`.
+`records.py`, `specs/erp/mvp3/spec.md`, `tests/integration/test_sales_held.py`.
 
+- A sent held version is not editable or sendable again (R-Q36); releasing it leaves the quotation `sent`.
 - `_STAMP_SQL`, `_CURRENT_SQL`, `drafts._keep_draft` and `set_sent_from_gmail` follow the editable rule instead of
   `state = 'draft'`.
 - A held version that was sent keeps the quotation `accepted`, its money and `agreed_version` unchanged.
