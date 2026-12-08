@@ -20,6 +20,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.catalog_db import COMPANY_RUC, SEEDED_GROUPS
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.catalog import api, parties
@@ -596,3 +597,20 @@ async def test_a_new_branch_or_one_without_address_shows_no_current_line(
 
     assert _rules(adding) == ["CA-139"]
     assert _rules(editing) == ["CA-139"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_branch_offers_the_anexos_as_admin_has_them(chat: CatalogChat, db_pool: Pool) -> None:
+    """R-A26, R-C9: the stored list replaces the host file's."""
+    stored = [{"code": "0007", "address": "AV. EJEMPLO 700, LIMA"}]
+    async with db_pool.connection() as conn:
+        await save_setting(conn, StoredSetting("catalog.company_anexos", stored, "ana", datetime.now(UTC)))
+    party_id = await _supplier(db_pool)
+    await _to_services(chat, party_id)
+
+    [asked] = await chat.choose("cat_brsvc_done")
+
+    offered = [b.id for b in asked.buttons if b.id.startswith("cat_branexo_0")]
+    assert [button_id.rsplit("_", 1)[0] for button_id in offered] == ["cat_branexo_0007"]
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_settings")

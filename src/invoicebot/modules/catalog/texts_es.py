@@ -188,6 +188,9 @@ LATER = "CA-362"
 LOAD_REVIEW = "CA-363"
 #: The name of ``catalog.recheck_at`` in Ajustes (admin R-A25).
 RECHECK_AT_LABEL = "CA-551"
+#: The company's anexos in Ajustes, and what its model expects of them (admin R-A26).
+ANEXOS_LABEL = "CA-369"
+ANEXOS_REFUSAL = "CA-370"
 LOAD_SUMMARY = "CA-364"
 #: Where a product's first name came from (CA-020), by alias source.
 ALIAS_SOURCES = {
@@ -494,6 +497,10 @@ CATALOG = Catalog(
         "CA-365": "Agregar precio",
         "CA-366": "Corregir",
         "CA-367": "Otro proveedor",
+        ANEXOS_LABEL: "Anexos",
+        ANEXOS_REFUSAL: (
+            "Un anexo lleva 4 números sin repetir y una dirección de hasta 120 letras; son hasta 8."
+        ),
         "CA-368": "Revisar dudas ({n})",
         "CA-502": "Está oculta: la puedes mostrar desde Ocultas.",
         "CA-503": "— (opcional)",
@@ -549,6 +556,7 @@ CATALOG = Catalog(
     title=AREA_TITLES["catalogo"],
     kinds={
         RECHECK_AT_LABEL: LABEL,
+        ANEXOS_LABEL: LABEL,
         "CA-301": LABEL,
         "CA-302": LABEL,
         "CA-303": LABEL,
