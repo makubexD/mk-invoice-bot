@@ -1,6 +1,6 @@
 # Plan: ERP exports, part 1: from the confirmed container to the guide (E6a `erp-exports-a`)
 
-Spec: `specs/erp/mvp3/spec.md`, R-E1 to R-E20, §3 to §5 and E-D400 to E-D415. Lane `exports`.
+Spec: `specs/erp/mvp3/spec.md`, R-E1 to R-E20, §3 to §5 and E-D400 to E-D418. Lane `exports`.
 
 ## Preconditions
 
@@ -19,8 +19,8 @@ Before `exports` is turned on: P1 to P3 and P5 of the spec.
 
 Files: `migrations/versions/<next>_exports.py`, `tests/integration/test_schema.py`.
 
-- Plain SQL, after the head when this step runs (`uv run alembic heads`): the E6a tables of §4, `sales_quotes.held_at`
-  and `versions_closed_at`, and the area `contenedor` added to every database CHECK that lists the areas (see how
+- Plain SQL, after the head when this step runs (`uv run alembic heads`): the E6a tables of §4, `sales_quotes.held_at`,
+  `agreed_version` and `versions_closed_at`, `sales_versions.frozen_at`, and the area `contenedor` added to every database CHECK that lists the areas (see how
   `recibos` was added).
 - Cases: upgrade from the previous head; a second not-cancelled operation of one quotation is refused; a cancelled one
   allows another; `contenedor` is accepted as an area.
@@ -28,7 +28,8 @@ Files: `migrations/versions/<next>_exports.py`, `tests/integration/test_schema.p
 
 ## Step 2: the area `contenedor` `[inline: access rules, judgment]`
 
-Files: `src/invoicebot/kernel/registry.py`, `kernel/readers.py`, `kernel/texts_es.py`, `kernel/live_settings.py`,
+Files: `src/invoicebot/kernel/registry.py`, `kernel/readers.py`, `kernel/texts_es.py`, `kernel/live_settings.py`, `kernel/front_door.py`, `kernel/access.py`,
+`tests/integration/test_kernel_front_door.py`,
 `tests/integration/test_kernel_readers.py`, `tests/unit/test_kernel_registry.py`.
 
 - `contenedor` ("Contenedor") is a business area: given at invite, approval and "Permisos", never in a cover, not in
@@ -36,9 +37,11 @@ Files: `src/invoicebot/kernel/registry.py`, `kernel/readers.py`, `kernel/texts_e
 - Find how a message or a button press is refused to a person without a module's area, and add the one seam R-E5
   needs: a module may name button ids and text ids that a holder of another area may use. Its answer is decided by the
   module for that person and record; the default is refusal.
-- Cases: a `contenedor` holder gets no command and no list; an unlisted `emb_` press is refused; a cover does not pass
+- The refusal is in the front door; the outbox's reader rule must also let the representative receive the named `EM-`
+  texts. A `contenedor`-only person is answered K-006, and K-009 never names the area.
+- Cases: a named text reaches the representative and an unnamed `EM-` one does not; a `contenedor` holder gets no command and no list; an unlisted `emb_` press is refused; a cover does not pass
   the area.
-- Test: `uv run pytest -q tests/integration/test_kernel_readers.py tests/unit/test_kernel_registry.py`.
+- Test: `uv run pytest -q tests/integration/test_kernel_readers.py tests/unit/test_kernel_registry.py tests/integration/test_kernel_front_door.py`.
 
 ## Step 3: `sales.api` `[inline: cross-module port]`
 
@@ -46,23 +49,29 @@ Files: `src/invoicebot/modules/sales/api.py`, `modules/sales/records.py`, `tests
 
 - The functions of the "sales" row of the spec's changes table, as frozen dataclasses: no cost, margin or rate in any
   of them. The three buttons are built here, so `exports` never writes a `ven_` id.
-- `hold`, `release`, `close_versions` set or clear the two columns and audit.
+- `hold`, `adopt`, `discard`, `release`, `close_versions` as in R-E20, each audited. `hold` locks the quotation and
+  refuses unless it is accepted and not cancelled. `may_change` is the one answer to R-E2's Ventas actions.
 - Cases: lines of a version carry no `cost_pen`; the collected amount equals the shares; `release` also clears
-  `versions_closed_at`; only accepted, not cancelled quotations are listed.
+  `versions_closed_at`; only accepted, not cancelled quotations are listed; `hold` after "Anular" is refused; a non-creator without
+  admin may not change.
 - Test: `uv run pytest -q tests/integration/test_sales_api.py`.
 
-## Step 4: a held quotation in `sales` `[inline: state rules, judgment]`
+## Step 4: editing a held quotation in `sales` `[inline: state rules, judgment]`
 
 Files: `modules/sales/records.py`, `versions.py`, `lapse.py`, `screens_card.py`, `screens_lines.py`,
+`modules/sales/drafts.py`, `drive.py`, `payments.py`, `summary.py`, `screens_cancel.py`, `screens_send.py`,
 `modules/sales/texts_es.py`, `specs/erp/mvp2b/spec.md`, `tests/integration/test_sales_held.py`.
 
 - While `held_at` is set: "Nueva versión" makes the draft version and the quotation stays `accepted`; the line, price
   and PDF screens work on that draft version; no lapse. With `versions_closed_at`: VE-098 (R-E20).
+- Totals, amount owed and payment state use `agreed_version` while held, never `current_version`. A frozen version is
+  never edited and its PDF never replaced. Any send path to the customer built by then keeps the state `accepted`.
 - Read every place that tests `state == 'draft'` before changing one: the edit screens must follow the draft version,
   not the quotation's state, only when held.
 - Add one sentence to R-Q36 pointing to R-E20.
 - Cases: held quotation, new version, still listed in Por cobrar; its lines edit and its PDF is made; closed versions
-  answer VE-098 from the card and from a stale press; an unheld quotation behaves as before.
+  answer VE-098 from the card and from a stale press; an unheld quotation behaves as before; a draft with a higher total leaves the payment state unchanged; a frozen
+  version refuses edits.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_card.py`.
 
 ## Step 5: the empty module `[inline: wiring]`
@@ -101,10 +110,10 @@ Files: `modules/exports/records.py`, `rights.py`, `audit.py`, `tests/integration
 Files: `modules/exports/gate.py`, `screens_gate.py`, `handler.py`, `module.py`,
 `tests/integration/exports_chat.py`, `tests/integration/test_exports_gate.py`.
 
-- The periodic task of R-E4 (`exports.ask_minutes`), EM-002, the admin's confirmation, "Aún no", `hold`, first wins
-  (lock the quotation's `exports_asked` row).
+- The periodic task of R-E4 (every 5 minutes, quotations of the last 7 days), EM-002, the admin's confirmation, "Aún no", `hold`, first wins
+  (`sales.api.hold` locks the quotation).
 - Cases: asked once across two runs; two confirmations make one operation and the second gets EM-004; a cancelled
-  quotation is never asked.
+  quotation is never asked, nor one accepted 8 days ago; "Anular" in Ventas racing a confirmation leaves no operation.
 - Test: `uv run pytest -q tests/integration/test_exports_gate.py`.
 
 ## Step 9: the customer's representative `[inline: access rules, outside user]`
@@ -112,7 +121,7 @@ Files: `modules/exports/gate.py`, `screens_gate.py`, `handler.py`, `module.py`,
 Files: `modules/exports/gate.py`, `screens_gate.py`, `module.py`, `tests/integration/test_exports_representative.py`.
 
 - "Quién confirma" (EM-006) and EM-003 to EM-005, EM-007 through Step 2's seam.
-- Cases: the representative of Cliente Uno cannot confirm another customer's quotation with a forged button id;
+- Cases: EM-006 never offers the owner or a config admin; the representative of Cliente Uno cannot confirm another customer's quotation with a forged button id;
   EM-003 holds no cost or margin; removing the area stops the press; a WhatsApp representative outside the window is
   held as any message (R-Q8).
 - Test: `uv run pytest -q tests/integration/test_exports_representative.py`.
@@ -133,9 +142,11 @@ Files: `modules/exports/screens_home.py`, `screens_card.py`, `steps.py`, `handle
 
 - `steps.py` is the one pure function that, from an operation, says each step's mark and the next step; the list, the
   card and the reminders use it.
+  With "Va al puerto" there is no guide step.
 - R-E7 and R-E8, with "Anular embarque" (`release`).
 - Cases: unit tests for each next step in order; the collected line only for the admin; a cancelled sale shows EM-033
-  and offers only "Anular embarque"; rows fit P1.
+  and offers only "Anular embarque"; rows fit P1; 20 operations page with "Ver más"; "Cambiar
+  proforma" is absent for a person who may not change the quotation.
 - Test: `uv run pytest -q tests/unit/test_exports_steps.py tests/integration/test_exports_card.py`.
 
 ## Step 12: booking, loading data and the notice `[inline: screens, dates]`
@@ -144,7 +155,7 @@ Files: `modules/exports/screens_load.py`, `handler.py`, `tests/integration/test_
 
 - R-E11 and R-E12; "Cambiar carga".
 - Cases: `31/02` is refused (EM-066); a date earlier in the year than today by over 6 months means next year; a changed
-  hour offers the notice again; no notice for "Va al puerto".
+  hour offers the notice again; the contact and container type can be changed; no notice for "Va al puerto".
 - Test: `uv run pytest -q tests/integration/test_exports_load.py`.
 
 ## Step 13: files by hand `[inline: untrusted files]`
@@ -155,7 +166,7 @@ Files: `modules/exports/drive.py`, `screens_files.py`, `handler.py`, `module.py`
 - R-E9 and R-E10 with `FileSteps` and `Media.read`; type and size are checked before reading; names are built by the
   bot, never taken from the sender.
 - Cases: the three folders are created once; a second booking is `_2`; a Drive failure answers EM-064 and records
-  nothing; a file with no step open goes to capture.
+  nothing; a file with no step open is handled as before for the owner and for a team member.
 - Test: `uv run pytest -q tests/integration/test_exports_files.py`.
 
 ## Step 14: unit data `[inline: untrusted text, parser]`
@@ -186,7 +197,7 @@ Files: `modules/exports/reminders.py`, `screens_card.py`, `module.py`, `tests/un
 
 - R-E18 and R-E19, §4's sweep. The next time is a pure function of now, the window and the interval; the sweep is
   shared by the reminder kinds of E6b.
-- Cases: 19:00 then 20:00; 22:30 then 07:00; "Posponer 2 h"; five hours down sends one; two sweeps at once send one;
+- Cases: 19:00 then 20:00; 22:30 then 07:00; the days after loading only 07:00; "Posponer 2 h"; five hours down sends one; two sweeps at once send one;
   the guide filed, "Ya la hice en SOL" or a cancelled sale stops them; the new load owner gets the next one.
 - Test: `uv run pytest -q tests/unit/test_exports_reminder_times.py tests/integration/test_exports_reminders.py`.
 
@@ -195,9 +206,9 @@ Files: `modules/exports/reminders.py`, `screens_card.py`, `module.py`, `tests/un
 Files: `modules/exports/screens_version.py`, `screens_card.py`, `handler.py`,
 `tests/integration/test_exports_version.py`.
 
-- R-E20's operation side: EM-030 to EM-032; the packing list and invoice effects come with E6b.
+- R-E20's operation side: EM-030 to EM-032, "Usar" in place of the next step, "Descartar versión"; the packing list and invoice effects come with E6b.
 - Cases: a newer version without a PDF is not offered; EM-031 lists added, removed and changed lines; adopting twice is
-  harmless; on and after loading day it is still allowed.
+  harmless; discarding leaves the agreed version; an adopted version cannot be edited in Ventas; on and after loading day it is still allowed.
 - Test: `uv run pytest -q tests/integration/test_exports_version.py`.
 
 ## Step 18: both channels, docs and finish `[inline: finish]`

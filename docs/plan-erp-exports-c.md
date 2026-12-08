@@ -15,10 +15,11 @@ written against their requirements, not their code. Where a name below differs, 
 
 Files: `src/invoicebot/kernel/mail.py`, `erp_google/company_mail.py`, `tests/unit/test_erp_google_company_mail.py`.
 
-- Recipients (to and cc), the text body (plain, or stripped from HTML with table rows kept as lines), capped, and
+- Recipients (to and cc), the text body (plain, or stripped from HTML with table rows kept as lines), capped, whether the sender is verified (R-E31), and
   `attachment(message_id, index)` with the size limit checked before the bytes are fetched.
 - Cases: an HTML table gives `Label: value` lines; an oversized body is cut; an oversized attachment is refused; a
-  header with several addresses and display names parses.
+  header with several addresses and display names parses; DMARC fail, and an authentication header the sender wrote
+  itself, are not verified.
 - Test: `uv run pytest -q tests/unit/test_erp_google_company_mail.py`.
 
 ## Step 2: a module claims senders `[inline: routing, kernel]`
@@ -39,7 +40,7 @@ Files: `kernel/storage.py`, `erp_google/drive.py`, `tests/unit/test_erp_google_d
 ## Step 4: the table and the setting `[inline: schema]`
 
 Files: `migrations/versions/<next>_exports_mail.py`, `modules/exports/records.py`, `settings.py`, `module.py`,
-`tests/integration/test_schema.py`.
+`tests/integration/test_schema.py`, `tests/unit/test_admin_setting_ids.py`.
 
 - `exports_mail` and `exports.forwarder_emails` (a list of addresses, validated).
 - Cases: a bad address refused in /admin; the schema test.
@@ -52,7 +53,7 @@ Files: `modules/exports/mail_in.py`, `screens_mail.py`, `module.py`, `handler.py
 
 - R-E31: by thread, by booking number as a whole token, else EM-070 or EM-071. The thread is registered on linking.
 - Cases: the same mail twice acts once; a booking number inside a longer number does not match; two waiting operations
-  ask; "Ninguna" leaves it; the first answer wins; a later thread with the booking number links itself.
+  ask; "Ninguna" leaves it; the first answer wins; a later thread with the booking number links itself; an unverified sender is asked, with EM-081.
 - Test: `uv run pytest -q tests/integration/test_exports_mail_link.py`.
 
 ## Step 6: reading the body `[inline: untrusted input, parser]`
@@ -70,8 +71,10 @@ Files: `modules/exports/mail_text.py`, `mail_in.py`, `screens_mail.py`,
 
 Files: `modules/exports/mail_in.py`, `screens_mail.py`, `drive.py`, `tests/integration/test_exports_mail_files.py`.
 
-- R-E34's attachments and R-E35 (EM-075, EM-076; "Registrar pago" is sales' button).
-- Cases: a ticket runs the ticket flow; "No es eso" moves it to `5_Correos` as a plain file and undoes the step; an
+- R-E34's attachments and R-E35 (EM-075, EM-076, EM-082; "Registrar pago" is sales' button, only for who may change
+  the quotation). The watch calls the handler inside its transaction: only record there, and fetch, save and read after
+  commit, retried if it fails.
+- Cases: a ticket changes nothing until "Usar"; "No es eso" leaves it in `5_Correos`; an
   executable or oversized file is not saved; the attachment's name never becomes a path.
 - Test: `uv run pytest -q tests/integration/test_exports_mail_files.py`.
 
@@ -92,7 +95,7 @@ Files: `modules/exports/mail_out.py`, `screens_send.py`, `module.py`, `handler.p
 Files: `modules/exports/screens_load.py`, `screens_version.py`, `screens_send.py`, `screens_bl.py`,
 `screens_invoice.py`, `tests/integration/test_exports_mail_screens.py`.
 
-- "Enviar" beside each by-hand button for EM-202 to EM-208, and R-E33's load notice as a new thread. A sent packing
+- "Enviar" beside each by-hand button for EM-202 to EM-208, R-E33's load notice as a new thread registered to the operation, and "Correos" in "Más". A sent packing
   list and invoice close the versions as "Ya los envié" does.
 - Cases: each mail with its attachments; no booking thread means no "Enviar"; a contact with no address keeps the copy
   text.

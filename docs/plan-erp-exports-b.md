@@ -34,9 +34,10 @@ Files: `modules/exports/packing.py`, `screens_packing.py`, `handler.py`, `tests/
 `tests/integration/test_exports_weights.py`.
 
 - The pure spread of R-E23 with `Decimal`, and the questions of R-E22 (EM-043, EM-044).
-- Cases: nets 7200, 1872, 2240, 2000 with 22100 give 11953.13, 3107.81, 3718.75 and the last takes the rest so the sum
+- Cases: half up: nets 7200, 1872, 2240, 2000 with 22100 give 11953.13, 3107.81, 3718.75 and the last takes the rest so the sum
   is 22100.00; one line; a line without product is asked and kept on the operation; a catalog line is asked once ever;
-  net above the ticket gets EM-044.
+  net above the ticket gets EM-044; a line in a unit other than the product's export unit is asked and not saved in the
+  catalog; "Corregir" asks every weight again.
 - Test: `uv run pytest -q tests/unit/test_exports_packing.py tests/integration/test_exports_weights.py`.
 
 ## Step 4: the packing list file `[inline: Drive template]`
@@ -98,7 +99,8 @@ Files: `modules/exports/screens_bl.py`, `reminders.py`, `steps.py`, `handler.py`
 `tests/integration/test_exports_bl_chat.py`.
 
 - R-E27 and R-E28: EM-055 to EM-059.
-- Cases: a non-admin sees the comparison and no "Conforme"; "Aprobar igual" asks twice and audits; a new draft clears
+- "Ya lo aprobé", "Zarpó" and the final BL stop the reminder.
+- Cases: a draft with nothing read gets EM-056; a non-admin sees the comparison and no "Conforme"; "Aprobar igual" asks twice and audits; a new draft clears
   the approval; an old "Conforme" press on a replaced draft does nothing; the reminder every 4 hours inside the window.
 - Test: `uv run pytest -q tests/integration/test_exports_bl_chat.py`.
 
