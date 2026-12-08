@@ -1,0 +1,253 @@
+"""The price screens on both channels, against real Postgres (R-Q26, R-Q27, R-Q49)."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    DB_PERSON,
+    SENDER,
+    CatalogChat,
+    Channel,
+    clean_catalog_chat,
+)
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
+from invoicebot.kernel import store
+from invoicebot.modules.catalog import parties, prices
+from invoicebot.modules.sales import proforma
+from invoicebot.store.db import Pool
+from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.port import SunatUnavailable
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+NOW = datetime(2027, 3, 1, tzinfo=UTC)
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean_sales(db_pool: Pool) -> AsyncIterator[None]:
+    """No quotation or number left from another test."""
+    tables = ("sales_lines", "sales_versions", "sales_quotes", "k_numbers")
+    for turn in range(2):
+        async with db_pool.connection() as conn:
+            for table in tables:
+                await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
+        if turn == 0:
+            yield
+
+
+def _button(replies: Any, title: str) -> str:
+    return next(b.id for b in replies[-1].buttons if b.title == title)
+
+
+async def _catalog(pool: Pool, currency: str) -> None:
+    """A customer, a priced product at S/ 10.00 and one never bought."""
+    category = await add_category(pool)
+    priced = await add_product(pool, "Gaseosa Ejemplo 500 ml", category)
+    await add_product(pool, "Agua Ejemplo 1 L", category)
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO catalog_parties (kind, short_name, currency, country) "
+            "VALUES ('customer', 'Cliente Uno SL', %s, 'España')",
+            (currency,),
+        )
+        new = parties.NewSupplier(
+            "20000000001", "Proveedor Uno", None, None, None, None, "unverified", None, (category,)
+        )
+        supplier = await parties.add_supplier(conn, new, actor="example", now=NOW)
+        price = prices.NewPrice(
+            priced, supplier.id, Decimal("10"), "PEN", "caja", date(2027, 2, 1), "typed", "example"
+        )
+        await prices.add_price(conn, price, actor="example", now=NOW)
+
+
+async def _quoted(
+    pool: Pool, tmp_path: Path, channel: Channel, currency: str, text: str, sheet: FakeSheet
+) -> tuple[CatalogChat, Any]:
+    """A draft with its lines, at the "Poner precios ya" press; returns that press's replies."""
+    await _catalog(pool, currency)
+    folders = FakeFolders(OPERATIONS)
+    folders.add_top_folder("example-operations-folder-id")
+    chat = sales_chat(pool, tmp_path, channel, deps=sales_deps(folders, sheet))
+    await chat.send("/ventas")
+    await chat.press("ven_new")
+    replies = await chat.send("uno")
+    await chat.press(_button(replies, "Es este"))
+    replies = await chat.send(text)
+    return chat, await chat.press(_button(replies, "Poner precios ya"))
+
+
+async def _version(pool: Pool) -> tuple[Any, ...]:
+    async with pool.connection() as conn:
+        cursor = await conn.execute("SELECT margin_pct, rate, total FROM sales_versions")
+        row = await cursor.fetchone()
+    assert row is not None
+    return row
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_soles_are_suggested_from_cost_and_margin(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: VE-019, "Usar sugerido", VE-025; the file holds no cost or margin."""
+    sheet = FakeSheet()
+    chat, replies = await _quoted(db_pool, tmp_path, channel, "PEN", "10 gaseosa ejemplo 500 ml", sheet)
+    assert replies[-1].rule_id == "VE-019"
+    assert "S/ 100.00" in replies[-1].text
+
+    replies = await chat.press(_button(replies, "Usar sugerido"))
+
+    assert replies[-1].rule_id == "VE-025"
+    margin, rate, total = await _version(db_pool)
+    assert rate is None
+    assert total == (Decimal(100) * (100 + margin) / 100).quantize(Decimal("0.01"))
+    written = repr(sheet.named)
+    assert "Proveedor Uno" not in written
+    assert proforma.TERMS in {name for _, name in sheet.named}
+    assert {name for _, name in sheet.named} == {
+        proforma.NUMBER,
+        proforma.DATE,
+        proforma.CUSTOMER,
+        proforma.LINES,
+        proforma.TOTAL,
+        proforma.TERMS,
+        proforma.VALID_UNTIL,
+    }
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_dollars_use_the_sunat_rate_and_a_line_without_cost_is_typed(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q27: VE-018 with the rate; the unbought product is asked with VE-028; then VE-024."""
+    chat, replies = await _quoted(
+        db_pool,
+        tmp_path,
+        channel,
+        "USD",
+        "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l",
+        FakeSheet(),
+    )
+    assert replies[-1].rule_id == "VE-018"
+    assert "Proveedor Uno" in replies[-1].text
+    assert "—" in replies[-1].text
+
+    replies = await chat.press(_button(replies, "Usar sugerido"))
+    assert replies[-1].rule_id == "VE-028"
+    assert "Agua Ejemplo 1 L" in replies[-1].text
+    replies = await chat.send("2.50")
+
+    assert replies[-1].rule_id == "VE-024"
+    _, rate, _ = await _version(db_pool)
+    assert rate is not None
+
+
+async def test_the_margin_and_rate_can_be_changed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q27: "Cambiar % o T.C." asks VE-021 and suggests again."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], "USD", "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+    replies = await chat.press(_button(replies, "Cambiar % o T.C."))
+    assert replies[-1].rule_id == "VE-021"
+    assert (await chat.send("mucho"))[-1].rule_id == "VE-021"
+
+    replies = await chat.send("20 4")
+
+    assert replies[-1].rule_id == "VE-018"
+    assert "USD 3.00" in replies[-1].text
+    assert (await _version(db_pool))[:2] == (Decimal(20), Decimal(4))
+
+
+async def test_another_currency_asks_for_the_rate(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q27: SUNAT has no euro rate, so VE-020 at once."""
+    _, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], "EUR", "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+
+    assert replies[-1].rule_id == "VE-020"
+    assert [b.title for b in replies[-1].buttons] == ["Escribir T.C.", "Escribir precios"]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_typed_prices_are_matched_by_name(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q27: VE-023 takes one price per line; an unmatched one is asked again."""
+    chat, replies = await _quoted(
+        db_pool,
+        tmp_path,
+        channel,
+        "PEN",
+        "10 gaseosa ejemplo 500 ml\n5 agua ejemplo 1 l",
+        FakeSheet(),
+    )
+    replies = await chat.press(_button(replies, "Escribir precios"))
+    assert replies[-1].rule_id == "VE-023"
+
+    replies = await chat.send("gaseosa a 12\nvino a 3")
+    assert replies[-1].rule_id == "VE-028"
+    replies = await chat.send("2")
+
+    assert replies[-1].rule_id == "VE-025"
+    assert (await _version(db_pool))[2] == Decimal("130.00")
+
+
+async def test_a_product_never_bought_is_priced_directly(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q27: no cost at all, so VE-028 and then VE-026."""
+    chat, replies = await _quoted(db_pool, tmp_path, CHANNELS[0], "PEN", "5 agua ejemplo 1 l", FakeSheet())
+    assert replies[-1].rule_id == "VE-028"
+
+    assert (await chat.send("2"))[-1].rule_id == "VE-026"
+
+
+@pytest.mark.parametrize("covering", [False, True])
+async def test_another_seller_reaches_no_cost_unless_covering(
+    db_pool: Pool, tmp_path: Path, covering: bool
+) -> None:
+    """R-Q49: someone else's draft answers nothing; the person covering its creator sees it."""
+    _chat, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], "PEN", "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+    press = _button(replies, "Usar sugerido")
+    other = sales_chat(db_pool, tmp_path, CHANNELS[0], sender=SENDER)
+    await other.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET created_by = %s", (DB_PERSON,))
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES (%s, 'ventas', 'example') "
+            "ON CONFLICT DO NOTHING",
+            (SENDER,),
+        )
+        if covering:
+            now = datetime.now(UTC)
+            cover = store.Cover(SENDER, DB_PERSON, frozenset({"ventas"}), now + timedelta(days=1))
+            await store.add_cover(conn, cover, "example", now)
+
+    replies = await other.press(press.replace("suggested", "price"))
+
+    seen = [r.rule_id for r in replies if (r.rule_id or "").startswith("VE-0")]
+    assert seen == (["VE-019"] if covering else [])
+
+
+async def test_dollars_without_a_rate_ask_for_it(
+    db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-Q27: SUNAT does not answer, so VE-020."""
+
+    async def down(_self: FakeSunat, _day: date) -> Decimal:
+        raise SunatUnavailable("down")
+
+    monkeypatch.setattr(FakeSunat, "exchange_rate", down)
+
+    _, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], "USD", "10 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+
+    assert replies[-1].rule_id == "VE-020"

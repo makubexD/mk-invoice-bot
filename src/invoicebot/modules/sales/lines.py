@@ -56,13 +56,18 @@ def parse(text: str) -> TypedLines:
 
 def _read(line: str) -> TypedLine | None:
     if first := _QUANTITY_FIRST.fullmatch(line):
-        number, product = first.groups()
+        written, product = first.groups()
     elif last := _QUANTITY_LAST.fullmatch(line):
-        product, number = last.groups()
+        product, written = last.groups()
     else:
         return None
-    if _GROUPED.fullmatch(number):
-        number = number.replace(",", "")
-    if not _NUMBER.fullmatch(number) or not (quantity := Decimal(number)):
+    if not (quantity := number(written)):
         return None
     return TypedLine(quantity, product)
+
+
+def number(text: str) -> Decimal | None:
+    """The number typed, or None when it is not one: below 10^8, at most 4 decimals."""
+    if _GROUPED.fullmatch(text):
+        text = text.replace(",", "")
+    return Decimal(text) if _NUMBER.fullmatch(text) else None

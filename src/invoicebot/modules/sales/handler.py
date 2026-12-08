@@ -13,6 +13,7 @@ from invoicebot.modules.sales import (
     rights,
     screens_lines,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
+    screens_prices,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, screen
 

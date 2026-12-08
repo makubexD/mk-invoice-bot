@@ -6,39 +6,31 @@ timed out. Each question's buttons name the draft and the line, so a late press 
 
 from __future__ import annotations
 
-import logging
 import zlib
 from collections.abc import Sequence
 from dataclasses import replace
-from decimal import Decimal
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
-from invoicebot.kernel.registry import ModuleContext, TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drive, lines, proforma, records, rights
+from invoicebot.modules.sales import drafts, lines, proforma, records
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, files_of, screen, step
+from invoicebot.modules.sales.screens import Seams, button, screen, step
 from invoicebot.modules.sales.screens_new import LINES
-
-logger = logging.getLogger(__name__)
 
 #: The focus steps while a product is being created.
 NAME, CATEGORY = "product_name", "product_category"
 #: A list shows this many categories, then "Más" (R-Q19).
 _PAGE = 9
-#: A listing is cut here, so it fits a message with buttons together with its text (R-Q19).
-_LISTING_MAX = 900
 
 
 @step(LINES)
 async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    quote = await _draft(ctx, int(str(ctx.focus.state["quote"]))) if ctx.focus else None
+    quote = await drafts.draft(ctx, int(str(ctx.focus.state["quote"]))) if ctx.focus else None
     if quote is None:
         return
     typed = lines.parse("\n".join(msg.text_lines) or text)
-    version = await records.current_version(ctx.conn, quote)
-    kept = await records.version_lines(ctx.conn, version.id)
+    kept = await drafts.lines_of(ctx, quote)
     if typed.over or len(kept) + len(typed.lines) > proforma.LINE_ROWS:
         await ctx.reply("VE-091", n=proforma.LINE_ROWS)
         return
@@ -154,15 +146,6 @@ async def _categories(ctx: ModuleContext, offset: int) -> None:
     await ctx.reply("VE-011", buttons=tuple(rows))
 
 
-async def _draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
-    """The quotation, locked, when it is a draft this person may change."""
-    quote = await records.get_quote(ctx.conn, quote_id, lock=True)
-    if quote is None or quote.state != "draft":
-        return None
-    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    return quote if visible is None or quote.created_by in visible else None
-
-
 async def _target(
     ctx: ModuleContext, seams: Seams, arg: str
 ) -> tuple[records.Quote, list[records.Line], int] | None:
@@ -174,11 +157,10 @@ async def _target(
     quote_id, _, token = arg.partition("_")
     if not (quote_id.isdecimal() and token.isdecimal()):
         return None
-    quote = await _draft(ctx, int(quote_id))
+    quote = await drafts.draft(ctx, int(quote_id))
     if quote is None:
         return None
-    version = await records.current_version(ctx.conn, quote)
-    kept = await records.version_lines(ctx.conn, version.id)
+    kept = await drafts.lines_of(ctx, quote)
     for index, line in enumerate(kept):
         if line.product_id is None and _token(line) == int(token):
             return quote, kept, index
@@ -211,45 +193,18 @@ async def _save(
     quote: records.Quote,
     changed: Sequence[records.Line],
 ) -> None:
-    """Keep the lines; after the commit write the file and ask what is still open (R-Q31)."""
+    """Keep the lines; after the commit write the file and ask what is still open."""
     await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, changed)
 
-    async def write(task: TaskContext) -> None:
-        await _write(task, seams, msg, quote)
+    async def ask(after: ModuleContext, written: records.Quote) -> None:
+        await _ask_next(after, seams, written)
 
-    ctx.after_commit(write)
-
-
-async def _write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote) -> None:
-    async with task.transaction() as conn:
-        ctx = await task.message_context(conn, msg)
-        customer = await catalog_api.get_customer(conn, ctx.areas, quote.customer_id)
-        by = By(ctx.person, ctx.now)
-    if customer is None:
-        return
-    names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
-    edit = None
-    try:
-        edit = await drive.write_file(files_of(task, seams), quote.id, by, names)
-    except proforma.ProformaUnreadable:
-        async with task.transaction() as conn:
-            ctx = await task.message_context(conn, msg)
-            await ctx.reply("VE-093")
-        return
-    except StorageUnavailable as err:
-        logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
-    async with task.transaction() as conn:
-        ctx = await task.message_context(conn, msg)
-        if edit is not None:
-            total = f"{quote.currency} {edit.total:,.2f}"
-            await ctx.reply("VE-090", lines=_listing(edit.lines), total=total)
-        await _ask_next(ctx, seams, quote)
+    drafts.write_then(ctx, seams, msg, quote, ask)
 
 
 async def _ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> None:
     """Ask about the first line without a product; with none, show the lines (VE-007)."""
-    version = await records.current_version(ctx.conn, quote)
-    kept = await records.version_lines(ctx.conn, version.id)
+    kept = await drafts.lines_of(ctx, quote)
     open_line = next((line for line in kept if line.product_id is None), None)
     if open_line is not None:
         [found] = await catalog_api.match_names(ctx.conn, ctx.areas, [open_line.text], seams.matching)
@@ -272,7 +227,7 @@ async def _ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> N
         button("price", ctx.texts["VE-113"], quote.id),
         button("exit", ctx.texts["VE-114"]),
     )
-    await ctx.reply("VE-007", buttons=ready, lines=_listing(kept))
+    await ctx.reply("VE-007", buttons=ready, lines=drafts.listing(kept))
 
 
 async def _offer(
@@ -290,21 +245,3 @@ async def _offer(
     rows.append(button("make", ctx.texts["VE-115"], arg))
     rows.append(button("drop", ctx.texts["VE-117"], arg))
     await ctx.reply("VE-013", buttons=tuple(rows), text=line.text)
-
-
-def _listing(shown: Sequence[records.Line]) -> str:
-    text = "\n".join(
-        " ".join(part for part in (_number(line.quantity), line.unit, line.text, _priced(line.price)) if part)
-        for line in shown
-    )
-    if len(text) <= _LISTING_MAX:
-        return text
-    return text[:_LISTING_MAX].rpartition("\n")[0] + "\n…"
-
-
-def _number(value: Decimal) -> str:
-    return f"{value.normalize():,f}"
-
-
-def _priced(price: Decimal | None) -> str:
-    return "" if price is None else f"× {_number(price)}"
