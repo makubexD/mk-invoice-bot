@@ -7,9 +7,10 @@ import pytest
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
-from invoicebot.config.models import HeldNotices
-from invoicebot.queue.held import HELD, OVERFLOWED, HoldPolicy
-from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow, add
+from invoicebot.config.models import HeldNotices, RetentionDays
+from invoicebot.queue.held import OVERFLOWED, HoldPolicy
+from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow, add, has_pending_document
+from invoicebot.store.retention import prune
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -32,6 +33,7 @@ class _WindowedChannel:
 
 async def _reset(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
     async with pool.connection() as conn:
+        await conn.execute("DELETE FROM k_held_messages")
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM channel_windows")
 
@@ -71,7 +73,7 @@ async def test_a_row_outside_the_window_is_held_not_killed(
     channel.open = True
 
     assert await sender.send_pending() == 0
-    assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "pending", HELD)]
+    assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "sent", None)]
 
 
 async def test_a_person_reachable_elsewhere_gets_the_row_there(
@@ -105,7 +107,7 @@ async def test_a_person_the_other_channel_does_not_know_is_held(
 
     await OutboxSender(db_pool, {"whatsapp": _WindowedChannel()}, policy=policy).send_pending()
 
-    assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "pending", HELD)]
+    assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "sent", None)]
 
 
 async def test_writing_releases_the_held_rows_in_order(
@@ -181,8 +183,43 @@ async def test_the_oldest_held_row_is_given_up_past_the_limit_and_reported(
 
     assert [(row[1], row[2]) for row in await _rows(db_pool)] == [
         ("dead", OVERFLOWED),
-        ("pending", HELD),
-        ("pending", HELD),
-        ("pending", HELD),
+        ("sent", None),
+        ("sent", None),
+        ("sent", None),
     ]
     assert reports == ["overflow"]
+
+
+async def test_a_held_document_is_kept_and_released_with_its_invoice(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """E-D220: retention keeps a held row, its files stay wanted, and the copy has all of it."""
+    await _reset(db_pool)
+    payload = {"channel": "whatsapp", "text": "revisa", "rule_id": "BR-X", "document": {"path": "a.pdf"}}
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO invoices (profile_id, origin_channel, state) "
+            "VALUES (%s, 'whatsapp', 'RECEIVED') RETURNING id",
+            (PERSON,),
+        )
+        row = await cur.fetchone()
+        assert row is not None
+        invoice_id = int(row[0])
+        await add(conn, "whatsapp", PERSON, payload, invoice_id=invoice_id)
+    sender = OutboxSender(db_pool, {"whatsapp": _WindowedChannel()})
+    await sender.send_pending()
+
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE outbox SET created_at = now() - interval '999 days'")
+        await prune(conn, RetentionDays(messages_payload=1, outbox=1, events=1, jobs=1))
+        assert await has_pending_document(conn, invoice_id, "BR-X")
+    await _writes(db_pool)
+    channel = _WindowedChannel()
+    channel.open = True
+    await OutboxSender(db_pool, {"whatsapp": channel}).send_pending()
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT invoice_id, payload_json FROM outbox ORDER BY id DESC LIMIT 1")
+        assert await cur.fetchone() == (invoice_id, payload)
+        await conn.execute("DELETE FROM outbox")
+        await conn.execute("DELETE FROM invoices WHERE id = %s", (invoice_id,))

@@ -231,7 +231,7 @@ async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_o
     erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
 
     assert erp is not None
-    assert (erp.holder, erp.periodic) == (None, ())
+    assert (erp.notice, erp.periodic) == (None, ())
     assert erp.front_door.registry.settings.section(SUMMARY_AT) is None
 
 

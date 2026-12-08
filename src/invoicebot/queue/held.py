@@ -1,8 +1,8 @@
-"""Move or hold the rows a channel cannot send free now, and release held ones (E-D220).
+"""Move or hold the rows a channel cannot send free now, and release held ones (R-Q8, E-D220).
 
-A held row stays ``pending``, so everything that keeps a waiting row's files keeps a held one. It is
-marked in ``last_error`` and its ``run_after`` is ``_HOLD_FOR`` ahead, which also dates the hold.
-No function here commits: the caller owns the transaction.
+A held row is closed as ``sent`` with no ``sent_at`` and listed in ``k_held_messages``. Releasing
+queues a copy of it, so its document, links and invoice go along. No function here commits: the
+caller owns the transaction.
 """
 
 from collections.abc import Awaitable, Callable, Container, Mapping
@@ -14,10 +14,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.config.models import HeldNotices
 
-HELD = "held"
 OVERFLOWED = "held limit reached"
-#: So far ahead that only :func:`release` makes the row due again.
-_HOLD_FOR = timedelta(days=36500)
 
 _MOVE_SQL = """
     UPDATE outbox
@@ -26,30 +23,48 @@ _MOVE_SQL = """
         run_after = now(), attempts = 0, last_error = NULL
     WHERE id = %(id)s
 """
-_HOLD_SQL = "UPDATE outbox SET last_error = %(held)s, run_after = now() + %(hold_for)s WHERE id = %(id)s"
-_OVERFLOW_SQL = """
-    UPDATE outbox SET state = 'dead', last_error = %(overflowed)s
-    WHERE id IN (
-        SELECT id FROM outbox
-        WHERE state = 'pending' AND last_error = %(held)s AND channel = %(channel)s AND "to" = %(to)s
-        ORDER BY id DESC
-        OFFSET %(keep)s
+#: ``created_at`` is the start of the send's transaction, so a message the person wrote while the
+#: send was running still counts as written after the hold.
+_HOLD_SQL = """
+    WITH closed AS (
+        UPDATE outbox SET state = 'sent', last_error = NULL WHERE id = %(id)s
+        RETURNING id, "to", payload_json
     )
+    INSERT INTO k_held_messages (outbox_id, profile_id, body, buttons, rule_id)
+    SELECT id, "to", coalesce(payload_json->>'text', ''), coalesce(payload_json->'buttons', '[]'),
+           coalesce(payload_json->>'rule_id', '')
+    FROM closed
+    ON CONFLICT (outbox_id) DO NOTHING
 """
-#: ``created_at`` restarts, so a long hold does not read as a stuck outbox (BR-O01).
+_OVERFLOW_SQL = """
+    WITH given_up AS (
+        UPDATE k_held_messages SET released_at = now()
+        WHERE id IN (
+            SELECT id FROM k_held_messages
+            WHERE profile_id = %(to)s AND released_at IS NULL
+            ORDER BY id DESC
+            OFFSET %(keep)s
+        )
+        RETURNING outbox_id
+    )
+    UPDATE outbox SET state = 'dead', last_error = %(overflowed)s
+    WHERE id IN (SELECT outbox_id FROM given_up)
+"""
 _RELEASE_SQL = """
-    WITH due AS (
-        SELECT o.id,
-               (row_number() OVER (PARTITION BY o.channel, o."to" ORDER BY o.id) - 1) / %(batch)s AS wave
+    WITH freed AS (
+        UPDATE k_held_messages AS h SET released_at = now()
         FROM outbox AS o
         JOIN channel_windows AS w ON w.channel = o.channel AND w.recipient = o."to"
-        WHERE o.state = 'pending' AND o.last_error = %(held)s
-          AND w.last_inbound_at > o.run_after - %(hold_for)s
+        WHERE o.id = h.outbox_id AND h.released_at IS NULL
+          AND CASE WHEN %(recipient)s::text IS NULL THEN w.last_inbound_at > h.created_at
+                   ELSE h.profile_id = %(recipient)s::text END
+        RETURNING h.id, o.channel, o."to", o.payload_json, o.template, o.invoice_id
     )
-    UPDATE outbox
-    SET last_error = NULL, created_at = now(), run_after = now() + due.wave * %(spacing)s
-    FROM due
-    WHERE outbox.id = due.id
+    INSERT INTO outbox (channel, "to", payload_json, template, state, invoice_id, run_after)
+    SELECT channel, "to", payload_json, template, 'pending', invoice_id,
+           now() + ((row_number() OVER (PARTITION BY "to" ORDER BY id) - 1) / %(batch)s) * %(spacing)s
+    FROM freed
+    ORDER BY id
 """
 
 
@@ -67,38 +82,43 @@ class HoldPolicy:
 
 
 async def park(
-    conn: AsyncConnection[Any], row_id: int, channel: str, recipient: str, policy: HoldPolicy
+    conn: AsyncConnection[Any],
+    row_id: int,
+    channel: str,
+    recipient: str,
+    policy: HoldPolicy,
+    *,
+    announced: bool,
 ) -> bool:
     """Move the row to a channel that reaches ``recipient``, else hold it (E-D220).
 
-    Returns True when holding it pushed the person's oldest held row past the limit.
+    An ``announced`` row is always held: the person was told to write for it. Returns True when
+    holding it pushed the person's oldest held row past the limit.
     """
-    for other, people in policy.reachable.items():
-        if other != channel and recipient in people:
-            await conn.execute(_MOVE_SQL, {"channel": other, "id": row_id})
-            return False
-    await conn.execute(_HOLD_SQL, {"held": HELD, "hold_for": _HOLD_FOR, "id": row_id})
+    if not announced:
+        for other, people in policy.reachable.items():
+            if other != channel and recipient in people:
+                await conn.execute(_MOVE_SQL, {"channel": other, "id": row_id})
+                return False
+    await conn.execute(_HOLD_SQL, {"id": row_id})
     cur = await conn.execute(
         _OVERFLOW_SQL,
-        {
-            "overflowed": OVERFLOWED,
-            "held": HELD,
-            "channel": channel,
-            "to": recipient,
-            "keep": policy.limits.max_per_person,
-        },
+        {"overflowed": OVERFLOWED, "to": recipient, "keep": policy.limits.max_per_person},
     )
     return cur.rowcount > 0
 
 
-async def release(conn: AsyncConnection[Any], limits: HeldNotices) -> None:
-    """Make due the held rows of whoever wrote since they were held, a batch at a time (E-D220)."""
+async def release(conn: AsyncConnection[Any], limits: HeldNotices, recipient: str | None = None) -> None:
+    """Queue again what is held for whoever wrote since, a batch at a time (R-Q8, E-D220).
+
+    With ``recipient``, everything held for that person: the caller has just seen them write inside
+    an open window, so their message's time (the channel's clock) is not compared with the hold's.
+    """
     await conn.execute(
         _RELEASE_SQL,
         {
+            "recipient": recipient,
             "batch": limits.release_batch,
-            "held": HELD,
-            "hold_for": _HOLD_FOR,
             "spacing": timedelta(minutes=limits.release_spacing_min),
         },
     )

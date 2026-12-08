@@ -24,7 +24,6 @@ from invoicebot.channels.whatsapp.transport import (
     make_transport,
 )
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
-from invoicebot.queue.held import HELD
 from invoicebot.queue.outbox import (
     OutboxRow,
     OutboxSender,
@@ -743,7 +742,7 @@ async def test_outbox_sender_holds_a_row_no_template_covers(db_pool: Pool) -> No
     assert sent == []
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT state, attempts, last_error FROM outbox WHERE id = %s", (outbox_id,))
-        assert await cur.fetchone() == ("pending", 0, HELD)
+        assert await cur.fetchone() == ("sent", 0, None)
 
 
 async def _send_to_user_id(

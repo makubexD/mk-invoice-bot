@@ -27,10 +27,8 @@ from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.channels.whatsapp.transport import (
     AddressOf,
-    Holder,
     PaidTemplates,
     address_book,
-    holding_transport,
     make_transport,
 )
 from invoicebot.config.models import Config, whatsapp_channel
@@ -60,9 +58,8 @@ class WhatsAppBuilder:
     ``sender_fallback`` and ``person_exists`` extend the sender index, and
     ``extra_addresses`` is the live ``{profile id: WhatsApp number}`` map added to the
     config's (R-K19). With ``erp``, an unknown sender may redeem a WhatsApp code
-    (E-D215), and the wiring's holder keeps the module messages that find the window
-    closed (R-Q8). ``paid_templates`` says at each send whether a template may be paid
-    for (E-D220).
+    (E-D215), and the wiring's notice announces held module messages (R-Q8).
+    ``paid_templates`` says at each send whether a template may be paid for (E-D220).
     """
 
     def __init__(
@@ -119,7 +116,7 @@ class WhatsAppBuilder:
             name=WHATSAPP_ADAPTER,
             transport=self._transport(
                 cfg,
-                PaidTemplates(channel, self._paid_templates),
+                PaidTemplates(channel, self._paid_templates, None if self._erp is None else self._erp.notice),
                 client,
                 intake_deps.pool,
                 address_book(intake_deps.pool, _numbers(cfg, self._extra_addresses), index.exists),
@@ -137,20 +134,13 @@ class WhatsAppBuilder:
         address_of: AddressOf,
     ) -> Transport:
         """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-        on_token_rejected = partial(alert_channel_token, pool, cfg, "WhatsApp")
-        transport = make_transport(
+        return make_transport(
             client,
             pool,
             address_of=address_of,
             data_dir=self._data_dir,
             paid=paid,
-            on_token_rejected=on_token_rejected,
-        )
-        holder: Holder | None = None if self._erp is None else self._erp.holder
-        if holder is None:
-            return transport
-        return holding_transport(
-            transport, client, holder, address_of=address_of, on_token_rejected=on_token_rejected
+            on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),
         )
 
     def secret_problem(self, cfg: Config, store: SecretStore) -> str | None:

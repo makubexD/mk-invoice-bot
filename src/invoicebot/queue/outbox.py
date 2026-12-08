@@ -23,7 +23,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Json
 
-from invoicebot.queue.held import HELD, HoldPolicy, park, release
+from invoicebot.queue.held import HoldPolicy, park, release
 from invoicebot.queue.retry import backoff_minutes, describe_error
 from invoicebot.store.db import Pool
 
@@ -57,7 +57,14 @@ class PermanentSendError(Exception):
 
 
 class OutsideWindow(Exception):
-    """The channel cannot send this row free now, though it could later or elsewhere (E-D220)."""
+    """The channel cannot send this row free now, though it could later or elsewhere (E-D220).
+
+    ``announced`` means the person was already told to write for it, so it waits for them.
+    """
+
+    def __init__(self, *, announced: bool = False) -> None:
+        super().__init__()
+        self.announced = announced
 
 
 class SendLater(Exception):
@@ -80,7 +87,7 @@ class _Failure:
     error: str
     permanent: bool = False
     delay: timedelta | None = None
-    outside_window: bool = False
+    outside_window: OutsideWindow | None = None
 
 
 async def add(
@@ -160,14 +167,17 @@ async def hold(conn: AsyncConnection[Any], outbox_id: int, delay: timedelta) -> 
 async def has_pending_document(conn: AsyncConnection[Any], invoice_id: int, rule_id: str) -> bool:
     """Return whether a row of the invoice still waits to send a document of ``rule_id`` (D195).
 
-    A held or backed-off row stays ``pending`` (only ``run_after`` moves), so ``pending``
-    alone means "will be sent". The review files must stay until it goes. Does not commit.
+    A backed-off row stays ``pending`` and a held one is listed in ``k_held_messages``: both
+    will still be sent, so the review files must stay until then. Does not commit.
     """
     cur = await conn.execute(
         """
         SELECT EXISTS (
             SELECT 1 FROM outbox
-            WHERE invoice_id = %(invoice_id)s AND state = 'pending'
+            WHERE invoice_id = %(invoice_id)s
+              AND (state = 'pending' OR EXISTS (
+                  SELECT 1 FROM k_held_messages h WHERE h.outbox_id = outbox.id AND h.released_at IS NULL
+              ))
               AND payload_json->>'document' IS NOT NULL
               AND payload_json->>'rule_id' = %(rule_id)s
         )
@@ -472,8 +482,11 @@ class OutboxSender:
                             {"id": row.id, "message_id": message_id},
                         )
                         sent += 1
-                    elif failure.outside_window:
-                        overflowed = await park(conn, row.id, row.channel, row.to, self._policy)
+                    elif failure.outside_window is not None:
+                        announced = failure.outside_window.announced
+                        overflowed = await park(
+                            conn, row.id, row.channel, row.to, self._policy, announced=announced
+                        )
                     else:
                         await self._record_failure(conn, row, failure)
                 if overflowed and self._policy.on_overflow is not None:
@@ -490,8 +503,8 @@ class OutboxSender:
             return None, _Failure(f"no transport for channel {row.channel}")
         try:
             message_id = await transport(row)
-        except OutsideWindow:
-            return None, _Failure(HELD, outside_window=True)
+        except OutsideWindow as exc:
+            return None, _Failure(describe_error(exc), outside_window=exc)
         except SendLater as exc:
             return None, _Failure(exc.reason, delay=exc.delay)
         except Exception as exc:  # CancelledError is a BaseException and propagates

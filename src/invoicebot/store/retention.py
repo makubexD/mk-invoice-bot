@@ -17,11 +17,14 @@ _NULL_MESSAGE_PAYLOADS = """
     WHERE received_at < now() - make_interval(days => %s)
       AND payload_json IS NOT NULL
 """
-#: Pending rows are still waiting to be sent, so they outlive their window.
+#: Pending and held rows are still waiting to be sent, so they outlive their window.
 _DELETE_OUTBOX = """
     DELETE FROM outbox
     WHERE created_at < now() - make_interval(days => %s)
       AND state <> 'pending'
+      AND NOT EXISTS (
+          SELECT 1 FROM k_held_messages h WHERE h.outbox_id = outbox.id AND h.released_at IS NULL
+      )
 """
 _DELETE_EVENTS = "DELETE FROM events WHERE created_at < now() - make_interval(days => %s)"
 _DELETE_JOBS = "DELETE FROM jobs WHERE created_at < now() - make_interval(days => %s)"

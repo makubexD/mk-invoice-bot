@@ -446,7 +446,7 @@ async def test_a_whatsapp_holder_who_never_wrote_keeps_the_notice_waiting(
 
     assert {r.rule_id for r in replies if r.channel == "whatsapp"} <= {"AD-025", "AD-027"}
     assert await world.outbox("AD-026") == [MARTA.profile_id]
-    assert await world.outbox_state("AD-026") == ["pending"]
+    assert await world.outbox_state("AD-026") == ["sent"]  # closed as held (E-D220)
     assert requests == []
     assert [c.covered for c in await world.covers_of(MARTA.profile_id, AFTER_FLOW)] == [ANA.profile_id]
 

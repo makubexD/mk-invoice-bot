@@ -549,7 +549,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 
 **Late WhatsApp notices cost nothing (E-D220).** Keep no payment card on the WhatsApp account. A notice outside the
 24-hour window goes to the person's Telegram, or waits until they write on WhatsApp. If you ever add a card and
-approve the templates, switch them on with `/admin` → **Ajustes** → **Avisos** → **Pago de WhatsApp**.
+approve the templates, switch them on with `/admin` → **Ajustes** → **WhatsApp** → **Pago de WhatsApp**.
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
@@ -612,10 +612,10 @@ remove them before rolling back to such an image.
 
 To register that template in Meta (P7): category utility, a body with **no variables**, and exactly one quick-reply
 button, for example "Ver avisos". The bot sends the button's payload itself, so a template without the button is
-refused. `language` must be the code Meta approved. With the key set, an ERP message to someone who has not written
-for 24 hours is kept, the template is sent once, and everything kept goes out when they write or press the button.
-Without the key nothing is kept. A refused template shows as a failed outbox send; the kept message stays in
-`k_held_messages` and still goes out when the person next writes.
+refused. `language` must be the code Meta approved. The template is paid, so it is sent only while "Pago de
+WhatsApp" is on (E-D220): then an ERP message to someone who has not written for 24 hours is held, the template is
+sent once, and everything held goes out when they write or press the button. While it is off, or without the key,
+nothing is announced: the message goes to their Telegram, or waits until they write.
 
 Migration `0033` adds columns to the Gastos tables. An older image reads those rows whole and fails on the new
 columns, so before rolling back to one, take `expenses` out of `enabled`. Capture and the other modules are not

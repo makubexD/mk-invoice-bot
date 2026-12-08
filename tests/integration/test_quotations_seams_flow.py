@@ -26,11 +26,11 @@ from invoicebot.channels.base import ChannelName
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.parse import parse_webhook
-from invoicebot.channels.whatsapp.transport import address_book, holding_transport, make_transport
+from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.kernel.daily import DailySettings
-from invoicebot.kernel.held import NOTICES_PRESS, HeldMessages
+from invoicebot.kernel.held import NOTICES_PRESS, HeldNotice
 from invoicebot.kernel.summary import PENDING_PRESS, Summary
-from invoicebot.queue.outbox import OutboxRow, Transport
+from invoicebot.queue.outbox import OutboxRow, OutboxSender, Transport
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -74,7 +74,7 @@ async def _outbox(pool: Pool, *, after: int = 0) -> list[OutboxRow]:
 
 
 def _whatsapp(pool: Pool, chat: CatalogChat, meta: Meta) -> Transport:
-    """The app's holding transport over a mock Meta, reaching the owner's number."""
+    """The app's paying transport over a mock Meta, reaching the owner's number."""
     http = httpx.AsyncClient(transport=httpx.MockTransport(meta.respond))
     client = WhatsAppClient(http, phone_number_id="123456789", graph_api_version="v23.0", token=BEARER)
     number = chat._cfg.profiles[OWNER].whatsapp
@@ -86,16 +86,14 @@ def _whatsapp(pool: Pool, chat: CatalogChat, meta: Meta) -> Transport:
     async def no_alert() -> None:
         return None
 
-    inner = make_transport(
+    return make_transport(
         client,
         pool,
         address_of=address_of,
         data_dir=Path("/nonexistent"),
-        channel=CHANNEL,
+        paid=PaidTemplates(CHANNEL, lambda: True, HeldNotice(pool, door.registry.texts, TEMPLATE)),
         on_token_rejected=no_alert,
     )
-    holder = HeldMessages(pool, door.registry.texts, TEMPLATE)
-    return holding_transport(inner, client, holder, address_of=address_of, on_token_rejected=no_alert)
 
 
 async def _press_template_button(chat: CatalogChat, payload: str) -> None:
@@ -150,13 +148,14 @@ async def test_whatsapp_summary_waits_behind_the_template_then_opens_the_expense
     meta = Meta()
     transport = _whatsapp(db_pool, run.chat, meta)
 
-    await transport(queued)
+    sender = OutboxSender(db_pool, {"whatsapp": transport})
+    await sender.send_pending()
     assert meta.templates() == [TEMPLATE.name]
     assert len(meta.sent) == 1
 
     await _press_template_button(run.chat, NOTICES_PRESS)
-    [released] = await _outbox(db_pool, after=queued.id)
-    await transport(released)
+    assert len(await _outbox(db_pool, after=queued.id)) == 1
+    await sender.send_pending()
     [listed] = await run.chat.press(PENDING_PRESS)
     card = await run.press(listed.buttons[0].id)
 

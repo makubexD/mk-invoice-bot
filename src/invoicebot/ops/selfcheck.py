@@ -15,7 +15,6 @@ from typing import cast
 
 from invoicebot.config.models import Profile, SelfAlerts
 from invoicebot.pipeline.outgoing import queue_rate_limited_alert
-from invoicebot.queue.held import HELD
 from invoicebot.rules.messages_es import MESSAGES
 from invoicebot.store.db import Pool
 
@@ -62,9 +61,8 @@ async def check(
     """
     async with pool.connection() as conn:
         cur = await conn.execute(
-            "SELECT count(*), now() - min(created_at) FROM outbox "
-            "WHERE state = %s AND last_error IS DISTINCT FROM %s",
-            (PENDING, HELD),
+            "SELECT count(*), now() - min(created_at) FROM outbox WHERE state = %s",
+            (PENDING,),
         )
         row = await cur.fetchone()
     if row is None:

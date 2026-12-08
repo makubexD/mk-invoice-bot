@@ -14,7 +14,6 @@ from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, Profile
 from invoicebot.ops.selfcheck import check
 from invoicebot.queue import outbox
-from invoicebot.queue.held import HELD
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -104,20 +103,6 @@ async def test_one_fresh_outbox_row_does_not_alert(
     """BR-O01: one fresh pending row is below both thresholds and alerts nobody."""
     cfg = load_config(EXAMPLE)
     await _queue_pending(db_pool, rows=1)
-
-    await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
-
-    assert await _alert_texts(db_pool, RULE_OUTBOX_BACKLOG) == []
-
-
-async def test_held_rows_do_not_count_as_a_backlog(
-    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
-) -> None:
-    """E-D220, BR-O01: notices waiting for their person to write are not a stuck outbox."""
-    cfg = load_config(EXAMPLE)
-    await _queue_pending(db_pool, rows=21, age=timedelta(days=3))
-    async with db_pool.connection() as conn:
-        await conn.execute("UPDATE outbox SET last_error = %s", (HELD,))
 
     await check(db_pool, cfg.profiles, cfg.ops.self_alerts, DATA_DIR, lambda _: 0.0)
 
