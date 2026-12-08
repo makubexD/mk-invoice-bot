@@ -7,8 +7,10 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import ids
+from invoicebot.modules.exports.settings import ExportsSettings
 
 
 @dataclass(frozen=True, slots=True)
@@ -16,6 +18,7 @@ class Seams:
     """What the screens need from outside a message."""
 
     roles: Roles
+    settings: LiveSection[ExportsSettings]
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]

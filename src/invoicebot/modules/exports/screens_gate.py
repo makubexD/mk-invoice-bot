@@ -9,7 +9,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import CONTAINER_AREA, ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, records, rights
+from invoicebot.modules.exports import gate, records, rights, screens_place
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.sales import api as sales_api
@@ -48,15 +48,14 @@ async def _tell_confirmed(ctx: ModuleContext, seams: Seams, operation: records.O
         await ctx.reply("EM-007", record=operation.number)
     elif thanked is not None:
         await ctx.notify(thanked, "EM-007", record=operation.number)
-    names = {p.profile_id: p.display_name for p in await store.list_people(ctx.conn)}
-    person = names.get(ctx.person, ctx.person)
-    sale = await sales_api.sale(ctx.conn, operation.quote_id)
-    version = None if sale is None else sale.agreed_version
+    # The branches are read as the admin the question is for, whoever confirmed.
+    buttons = await screens_place.places(ctx.conn, ctx.texts, frozenset({"admin"}), operation.id)
+    values = await screens_place.question(ctx.conn, operation)
     if rights.allowed(ctx.areas, "confirm"):
-        await ctx.reply("EM-008", record=operation.number, person=person, version=version)
+        await ctx.reply("EM-008", record=operation.number, buttons=buttons, **values)
         return
     for admin in await holders_of(ctx.conn, seams.roles, "admin"):
-        await ctx.notify(admin, "EM-008", record=operation.number, person=person, version=version)
+        await ctx.notify(admin, "EM-008", record=operation.number, buttons=buttons, **values)
 
 
 async def _refused(ctx: ModuleContext, quote_id: int) -> None:

@@ -7,8 +7,9 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff, PeriodicTask
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import gate, handler, ids, screens
-from invoicebot.modules.exports.settings import ExportsSettings
+from invoicebot.modules.exports.settings import ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
@@ -28,7 +29,8 @@ def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
         Setting("exports.bl_from", EXPORTS, "EM-192", time),
         Setting("exports.bl_until", EXPORTS, "EM-193", time),
     )
-    return LiveSection(erp.modules.get(NAME, {}), ExportsSettings.model_validate, items)
+    follows = catalog_api.ANEXOS_KEY
+    return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -42,15 +44,16 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("sales is not enabled")
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
+    settings = _live(erp)
     return Module(
         name=NAME,
         area=ids.AREA,
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
-        handle=handler.ExportsHandler(screens.Seams(roles)),
+        handle=handler.ExportsHandler(screens.Seams(roles, settings)),
         catalog=CATALOG,
-        settings=_live(erp),
+        settings=settings,
         guest=gate.GUEST,
         periodic=(PeriodicTask("gate", gate.EVERY, gate.ask),),
     )

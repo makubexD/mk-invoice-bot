@@ -2,16 +2,19 @@
 
 from __future__ import annotations
 
-from typing import Annotated
+from typing import Annotated, Any
 
 from pydantic import BaseModel, ConfigDict, Field
+
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.modules.catalog import api as catalog_api
 
 _TimeOfDay = Annotated[str, Field(pattern=r"^([01]\d|2[0-3]):[0-5]\d$")]
 _Word = Annotated[str, Field(min_length=1, max_length=60)]
 
 
 class ExportsSettings(BaseModel):
-    """The /admin settings of §3."""
+    """The /admin settings of §3, and the company's anexos the catalog holds (R-E6)."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -25,3 +28,16 @@ class ExportsSettings(BaseModel):
     documents_at: _TimeOfDay = "18:00"
     bl_from: _TimeOfDay = "08:00"
     bl_until: _TimeOfDay = "20:00"
+    company_anexos: tuple[catalog_api.CompanyAnexo, ...] = ()
+
+
+def exports_section(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
+    """What the model checks: ``modules.exports`` with the catalog's anexos.
+
+    Raises:
+        ValueError: the section holds the anexos, which belong to the catalog.
+    """
+    section = erp.modules.get("exports", {})
+    if "company_anexos" in section:
+        raise ValueError("company_anexos belongs in modules.catalog, not modules.exports")
+    return {**section, "company_anexos": catalog_api.host_anexos(erp)}

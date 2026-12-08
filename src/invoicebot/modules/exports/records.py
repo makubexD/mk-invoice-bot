@@ -115,6 +115,10 @@ _ONE_SQL = "SELECT * FROM exports_operations WHERE id = %s"
 _LOCKED_SQL = "SELECT * FROM exports_operations WHERE id = %s FOR UPDATE"
 _LIVE_SQL = "SELECT * FROM exports_operations WHERE quote_id = %s AND state <> 'cancelled'"
 _OPEN_SQL = "SELECT * FROM exports_operations WHERE state = 'open' ORDER BY confirmed_at, id"
+_LAST_BRANCH_SQL = """
+SELECT branch_id FROM exports_operations WHERE branch_id IS NOT NULL
+ORDER BY confirmed_at DESC, id DESC LIMIT 1
+"""
 _CLAIM_ASK_SQL = "INSERT INTO exports_asked (quote_id) VALUES (%s) ON CONFLICT DO NOTHING"
 _REPRESENTATIVE_SQL = "SELECT profile_id FROM exports_representatives WHERE customer_id = %s"
 _SET_REPRESENTATIVE_SQL = """
@@ -170,6 +174,12 @@ async def open_operations(conn: AsyncConnection[Any]) -> list[Operation]:
     async with conn.cursor(row_factory=class_row(Operation)) as cur:
         await cur.execute(_OPEN_SQL)
         return await cur.fetchall()
+
+
+async def last_branch(conn: AsyncConnection[Any]) -> int | None:
+    """The branch of the latest operation that has one, or None (R-E6)."""
+    row = await (await conn.execute(_LAST_BRANCH_SQL)).fetchone()
+    return None if row is None else int(row[0])
 
 
 async def claim_ask(conn: AsyncConnection[Any], quote_id: int) -> bool:

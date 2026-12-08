@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import AsyncIterator
 from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
@@ -22,9 +23,15 @@ FACTORIES = SALES_FACTORIES | {module.NAME: module.build}
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
-async def clean_exports(db_pool: Pool) -> None:
-    """Empty the exports tables; no test sees another's operations."""
-    async with db_pool.connection() as conn:
+async def clean_exports(db_pool: Pool) -> AsyncIterator[None]:
+    """Empty the exports tables before and after; no test sees another's operations."""
+    await _empty(db_pool)
+    yield
+    await _empty(db_pool)
+
+
+async def _empty(pool: Pool) -> None:
+    async with pool.connection() as conn:
         await conn.execute(
             "TRUNCATE exports_reminders, exports_asked, exports_representatives, "
             "exports_remembered, exports_files, exports_units, exports_operations CASCADE"
