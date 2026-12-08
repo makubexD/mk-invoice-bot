@@ -236,3 +236,26 @@ def test_a_pasted_link_is_not_an_id(section: dict[str, Any]) -> None:
     """R-G27: the check refuses what Drive and Sheets would only refuse after the restart."""
     with pytest.raises(ValueError, match="should match pattern"):
         ExpenseSettings.from_erp(_erp({"expenses": section}))
+
+
+@pytest.mark.parametrize("file_id", ["book-sheet-id", "copy-sheet-id"])
+def test_the_generated_book_may_not_be_a_file_people_type_in(file_id: str) -> None:
+    """R-G37: the bot's tabs go to a file of their own."""
+    with pytest.raises(ValidationError, match="generated_book"):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "generated_book": file_id}}))
+
+
+def test_no_generated_book_and_no_totals_is_a_valid_section() -> None:
+    """R-G36, R-G37: both keys are optional."""
+    settings = ExpenseSettings.from_erp(_erp({"expenses": SECTION}))
+
+    assert (settings.generated_book, settings.book_totals) == (None, ())
+
+
+@pytest.mark.parametrize("cell", ["D7", "d3", "3D", "D3:E3", ""])
+def test_a_total_cell_outside_the_header_is_refused(cell: str) -> None:
+    """R-G36: a total is one cell above the first data row."""
+    totals = [{"sheet_code": "BA", "currency": "PEN", "money_in": cell, "money_out": "E2"}]
+
+    with pytest.raises(ValidationError):
+        ExpenseSettings.from_erp(_erp({"expenses": {**SECTION, "book_totals": totals}}))
