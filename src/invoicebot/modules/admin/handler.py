@@ -26,7 +26,7 @@ from psycopg.errors import UniqueViolation
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
-from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
+from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     AREAS,
@@ -312,7 +312,7 @@ class AdminHandler:
             return
         code = new_invite_code()
         link = store.LinkCode(person.profile_id, ctx.person)
-        await store.create_link_code(ctx.conn, hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
+        await store.create_link_code(ctx.conn, ctx.hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
         await ctx.audit("link_code_created", person.profile_id, {})
         await ctx.close_focus()
         await ctx.reply("AD-095", name=person.display_name, invite=f"inv-{code}")
@@ -709,7 +709,7 @@ async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str)
     """Store a one-use invite, close the focus and return its code; only the hash is kept (E-D012)."""
     code = new_invite_code()
     invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
-    await store.create_invite(ctx.conn, hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
+    await store.create_invite(ctx.conn, ctx.hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
     # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
     await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": channel})
     await ctx.close_focus()

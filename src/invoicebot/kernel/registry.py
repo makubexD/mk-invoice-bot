@@ -108,6 +108,9 @@ class ModuleContext(Protocol):
     def texts(self) -> LiveTexts:
         """Every ERP text as it is sent now (admin spec R-A3)."""
 
+    def hash_code(self, code: str) -> str:
+        """The digest to store for an invite or link code, never the code (E-D222)."""
+
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
 

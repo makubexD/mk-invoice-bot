@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import hmac
 import re
 import secrets
 from collections.abc import Iterable, Mapping
@@ -89,6 +90,6 @@ def new_invite_code() -> str:
     return "".join(secrets.choice(INVITE_ALPHABET) for _ in range(INVITE_CODE_LENGTH))
 
 
-def hash_code(code: str) -> str:
-    """Return the SHA-256 hex digest stored instead of the code (E-D012)."""
-    return hashlib.sha256(code.encode("utf-8")).hexdigest()
+def hash_code(key: str, code: str) -> str:
+    """Return the keyed digest stored instead of the code (E-D222)."""
+    return hmac.new(key.encode("utf-8"), f"code:{code}".encode(), hashlib.sha256).hexdigest()

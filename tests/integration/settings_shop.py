@@ -7,6 +7,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any, Self
 
+from code_key import CODE_KEY
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
 from integration.admin_chat import Channel, Chat, Pool
@@ -172,6 +173,6 @@ async def start(
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     (tmp_path / "erp.yaml").write_text(yaml_text, encoding="utf-8")
     available: Mapping[str, Any] = {**AVAILABLE, "shop": shop.build}
-    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), available)
+    erp = await erp_wiring(pool, tmp_path, load_config(EXAMPLE_CONFIG), available, code_key=CODE_KEY)
     assert erp is not None
     return Chat(pool, erp.front_door, channel)

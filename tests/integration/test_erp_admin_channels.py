@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -242,7 +243,7 @@ async def chats(
         media=FakeMedia(),
         pdf_unlocker=_Unlocker(),
     )
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps)
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps, code_key=CODE_KEY)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES

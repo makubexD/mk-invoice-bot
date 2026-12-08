@@ -86,6 +86,7 @@ def _ctx(cfg: Config, senders: DbSenders | None = None, texts: dict[str, str] = 
         address_taken=address_taken_for(cfg, senders),
         timezone=cfg.owner.timezone,
         menu_slot=MenuSlot(),
+        code_key="test-sender-hash-key",
     )
     return KernelContext(
         conn=None,  # type: ignore[arg-type]  # queue_message is faked; no database in unit tests

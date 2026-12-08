@@ -148,6 +148,14 @@ TAKE_LINK_CODE_SQL = """
     RETURNING profile_id, created_by
 """
 
+CODE_FAILURES_SQL = """
+    SELECT count(*) FROM k_code_failures WHERE sender_key = %s AND failed_at > now() - interval '24 hours'
+"""
+
+PURGE_CODE_FAILURES_SQL = "DELETE FROM k_code_failures WHERE failed_at <= now() - interval '24 hours'"
+
+ADD_CODE_FAILURE_SQL = "INSERT INTO k_code_failures (sender_key) VALUES (%s)"
+
 OWN_AREAS_SQL = """
     SELECT area
     FROM k_grants
@@ -471,3 +479,16 @@ async def set_focus(
 async def close_focus(conn: AsyncConnection[Any], profile_id: str) -> None:
     """Close the person's focus; no error when none is open (R-K8). Does not commit."""
     await conn.execute(CLOSE_FOCUS_SQL, (profile_id,))
+
+
+async def code_failures(conn: AsyncConnection[Any], sender_key: str) -> int:
+    """Return how many codes this sender got wrong in the last 24 hours (R-K28). Does not commit."""
+    cur = await conn.execute(CODE_FAILURES_SQL, (sender_key,))
+    row = await cur.fetchone()
+    return 0 if row is None else int(row[0])
+
+
+async def add_code_failure(conn: AsyncConnection[Any], sender_key: str) -> None:
+    """Record one wrong code and drop the ones too old to count (R-K28). Does not commit."""
+    await conn.execute(PURGE_CODE_FAILURES_SQL)
+    await conn.execute(ADD_CODE_FAILURE_SQL, (sender_key,))

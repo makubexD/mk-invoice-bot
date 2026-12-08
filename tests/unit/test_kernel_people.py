@@ -90,6 +90,9 @@ def test_invite_pattern_rejects(text: str) -> None:
     assert INVITE_PATTERN.fullmatch(text) is None
 
 
-def test_hash_code_is_sha256_hex() -> None:
-    """E-D012: the stored hash is the SHA-256 hex of the code."""
-    assert hash_code("ABCDEFGH") == hashlib.sha256(b"ABCDEFGH").hexdigest()
+def test_hash_code_is_keyed() -> None:
+    """E-D222: the stored digest needs the key and is not the plain SHA-256 of the code."""
+    stored = hash_code("key", "ABCDEFGH")
+    assert stored != hashlib.sha256(b"ABCDEFGH").hexdigest()
+    assert stored != hash_code("other key", "ABCDEFGH")
+    assert stored == hash_code("key", "ABCDEFGH")

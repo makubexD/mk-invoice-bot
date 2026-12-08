@@ -17,6 +17,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import ChannelName, InboundMessage
+from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
@@ -40,6 +41,8 @@ _WELCOME_NO_COMMANDS = "K-008"
 _CREATOR_NOTICE = "AD-017"
 _LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
+#: Wrong codes a sender may send in 24 hours before the rest are ignored (R-K28).
+_MAX_CODE_FAILURES = 5
 #: The only text the stored inbound row keeps of the ``/start``: never the code.
 _STORED_START_TEXT = "/start"
 
@@ -91,11 +94,15 @@ async def redeem(
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
         return None
-    code_hash = hash_code(start.code)
+    sender_key = sender_hash(services.code_key, str(sender_id))
+    if await store.code_failures(conn, sender_key) >= _MAX_CODE_FAILURES:
+        return None
+    code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
         arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at, telegram_user_id=sender_id)
         return await _admit(conn, arrival, invite, code_hash, services, registry)
+    await store.add_code_failure(conn, sender_key)
     return await _refuse_or_ignore(conn, start, code_hash, registry.texts[_REFUSAL])
 
 
@@ -112,7 +119,9 @@ async def redeem_whatsapp(
     None when the code is unknown, used or expired, or its person left. Does not commit; as
     in ``redeem``, a new person joins ``services.db_senders`` as the last step.
     """
-    code_hash = hash_code(start.code)
+    if await store.code_failures(conn, start.digest) >= _MAX_CODE_FAILURES:
+        return None
+    code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
         number = start.number
@@ -124,11 +133,10 @@ async def redeem_whatsapp(
         )
         return await _admit(conn, arrival, invite, code_hash, services, registry)
     link = await store.take_link_code(conn, code_hash, start.received_at)
-    return (
-        None
-        if link is None
-        else await _link(conn, start, link, services=services, registry=registry, roles=roles)
-    )
+    if link is None:
+        await store.add_code_failure(conn, start.digest)
+        return None
+    return await _link(conn, start, link, services=services, registry=registry, roles=roles)
 
 
 async def _link(

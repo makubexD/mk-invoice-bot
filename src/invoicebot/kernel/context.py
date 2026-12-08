@@ -23,7 +23,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.menu import EVERYONE, MenuSlot
-from invoicebot.kernel.people import DbSenders
+from invoicebot.kernel.people import DbSenders, hash_code
 from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
@@ -82,6 +82,8 @@ class KernelServices:
     capture: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]] | None = None
     #: The modules' settings in use (R-A16).
     settings: LiveSettings = field(default_factory=lambda: LiveSettings(()))
+    #: ``sender_hash_key``: keys the stored codes and sender digests (E-D222).
+    code_key: str = field(kw_only=True, repr=False)
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -186,6 +188,10 @@ class KernelContext:
         pending = {"channel": msg.channel, "external_id": msg.external_id}
         await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
         return Button(id=PRESS_CAPTURE, title=self.texts[BUTTON_IS_INVOICE])
+
+    def hash_code(self, code: str) -> str:
+        """The digest to store for an invite or link code, never the code (E-D222)."""
+        return hash_code(self.services.code_key, code)
 
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""

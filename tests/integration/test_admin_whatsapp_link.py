@@ -6,6 +6,7 @@ from pathlib import Path
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 
 from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
@@ -51,7 +52,7 @@ def _code(reply: OutboundMessage) -> str:
 async def _assert_never_audited(owner: Owner, code: str) -> None:
     audit = str(await _rows(owner, "SELECT subject, detail::text FROM k_audit"))
     assert code not in audit
-    assert hash_code(code) not in audit
+    assert hash_code(CODE_KEY, code) not in audit
 
 
 async def _number_question(owner: Owner) -> OutboundMessage:
@@ -73,7 +74,7 @@ async def test_inviting_without_a_number_shows_a_code_and_stores_its_hash(owner:
     assert reply.rule_id == "AD-095"
     code = _code(reply)
     stored = await _rows(owner, "SELECT code_hash, display_name FROM k_invites")
-    assert stored == [(hash_code(code), "Eva Ejemplo")]
+    assert stored == [(hash_code(CODE_KEY, code), "Eva Ejemplo")]
     await _assert_never_audited(owner, code)
     assert await _rows(owner, "SELECT 1 FROM k_people WHERE display_name = 'Eva Ejemplo'") == []
 
@@ -93,7 +94,7 @@ async def test_linking_a_person_shows_a_code_and_stores_its_hash(owner: Owner) -
     assert reply.rule_id == "AD-095"
     code = _code(reply)
     stored = await _rows(owner, "SELECT code_hash, created_by FROM k_link_codes")
-    assert stored == [(hash_code(code), OWNER)]
+    assert stored == [(hash_code(CODE_KEY, code), OWNER)]
     await _assert_never_audited(owner, code)
 
 
