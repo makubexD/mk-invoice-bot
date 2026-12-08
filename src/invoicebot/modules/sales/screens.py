@@ -77,3 +77,10 @@ def button(name: str, title: str, arg: object = "", description: str | None = No
         title=title,
         description=description and description[:BUTTON_DESCRIPTION_MAX],
     )
+
+
+def buy_buttons(ctx: ModuleContext, quote_id: int) -> tuple[Button, ...]:
+    """ "Pedir a proveedor", for a ``compras`` holder while purchases is on (R-Q25, R-Q29, R-Q52)."""
+    if "compras" not in ctx.areas or not ctx.module_on("purchases"):
+        return ()
+    return (button("buy", ctx.texts["VE-112"], quote_id),)

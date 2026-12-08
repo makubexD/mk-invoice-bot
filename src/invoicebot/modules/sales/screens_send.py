@@ -18,7 +18,7 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.sales import drafts, drive, records, screens_lines
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, files_of, screen, step
+from invoicebot.modules.sales.screens import Seams, button, buy_buttons, files_of, screen, step
 from invoicebot.modules.sales.screens_new import LINES
 from invoicebot.modules.sales.settings import VALIDITY_MAX
 
@@ -300,7 +300,11 @@ async def _blocked(ctx: ModuleContext, quote: records.Quote) -> bool:
     if missing is None:
         return False
     arg = f"{quote.id}_{drafts.token(missing)}"
-    buttons = (button("one", ctx.texts["VE-128"], arg), button("unline", ctx.texts["VE-117"], arg))
+    buttons = (
+        button("one", ctx.texts["VE-128"], arg),
+        *buy_buttons(ctx, quote.id),
+        button("unline", ctx.texts["VE-117"], arg),
+    )
     await ctx.reply("VE-027", buttons=buttons, product=missing.text)
     return True
 

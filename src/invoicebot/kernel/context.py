@@ -240,6 +240,10 @@ class KernelContext:
         """Remember ``job`` to run after the message commits (D5)."""
         self.after_jobs.append((self.module, job))
 
+    def module_on(self, name: str) -> bool:
+        """Whether the module ``name`` is enabled (E-D292)."""
+        return self.services.registry.has(name)
+
     def hand_over(self, name: str) -> KernelContext:
         """This person's context as the enabled module ``name``, in the same transaction (E-D283).
 

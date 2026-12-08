@@ -75,6 +75,7 @@ class OrderedLine:
     includes_igv: bool
     currency: str
     confirmed_at: datetime
+    supplier_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -153,7 +154,7 @@ _ACCEPT_SQL = """
 # Oldest confirmation first, so a later one replaces it.
 _ORDERED_SQL = """
     SELECT l.asked_product_id, l.quantity, l.price, l.replacement, v.includes_igv, r.currency,
-           r.confirmed_at
+           r.confirmed_at, r.supplier_id
     FROM purchases_requests r
     JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
     JOIN purchases_lines l ON l.version_id = v.id

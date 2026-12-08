@@ -137,6 +137,7 @@ __all__ = [
     "build",
     "categories",
     "cost_prices",
+    "cost_supplier",
     "create_product",
     "create_vendor",
     "first_load",
@@ -565,6 +566,17 @@ async def latest_prices(
             )
         )
     return lines
+
+
+async def cost_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> str:
+    """The supplier's short name beside a cost, for who may read :func:`cost_prices` (R-Q26).
+
+    Raises:
+        CatalogDenied: the areas are neither Ventas nor may view prices.
+    """
+    if "ventas" not in areas:
+        require(areas, "view_prices")
+    return (await _priced_supplier(conn, party_id)).short_name
 
 
 async def cost_prices(conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int) -> CostPrices:

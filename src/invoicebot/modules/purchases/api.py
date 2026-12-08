@@ -25,6 +25,7 @@ class Cost:
     price: Decimal
     currency: str
     confirmed_at: datetime
+    supplier_id: int
 
 
 @dataclass(frozen=True, slots=True)
@@ -48,7 +49,7 @@ async def costs(conn: AsyncConnection[Any], number: str, igv_pct: Decimal) -> di
         if line.price is None or not money.counted(line):
             continue
         net = money.net_price(line.price, line.includes_igv, igv_pct)
-        found[line.asked_product_id] = Cost(net, line.currency, line.confirmed_at)
+        found[line.asked_product_id] = Cost(net, line.currency, line.confirmed_at, line.supplier_id)
     return found
 
 

@@ -19,6 +19,7 @@ from invoicebot.kernel import typed_lines
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, pricing, records, screens_send
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, screen, step
@@ -224,6 +225,21 @@ def _suggest_after_commit(
     ctx.after_commit(suggest)
 
 
+async def _ordered(
+    ctx: ModuleContext, number: str, found: dict[int, catalog_api.CostPrices], igv: Decimal
+) -> dict[int, catalog_api.CostPrices]:
+    """A product the sale has ordered takes that price in place of the catalog's (R-Q26)."""
+    zone = ZoneInfo(ctx.timezone)
+    for product_id, cost in (await purchases_api.costs(ctx.conn, number, igv)).items():
+        if product_id not in found:
+            continue
+        supplier = await catalog_api.cost_supplier(ctx.conn, ctx.areas, cost.supplier_id)
+        day = cost.confirmed_at.astimezone(zone).date()
+        price = catalog_api.CostPrice(supplier, cost.price, cost.currency, day, False)
+        found[product_id] = catalog_api.CostPrices(found[product_id].factor, (price,))
+    return found
+
+
 async def _suggest(
     task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, terms: _Terms
 ) -> None:
@@ -234,6 +250,8 @@ async def _suggest(
         found = {one: await catalog_api.cost_prices(conn, ctx.areas, one) for one in products}
         igv = igv_pct(ctx.settings)
         today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
+        if ctx.module_on("purchases"):
+            found = await _ordered(ctx, quote.number, found, igv)
     days = {price.priced_on for one in found.values() for price in one.prices if price.currency == "USD"}
     usd_rates = {day: rate for day in days if (rate := await _rate(seams, day)) is not None}
     rate = terms.rate
