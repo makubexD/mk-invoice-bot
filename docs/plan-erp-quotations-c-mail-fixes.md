@@ -4,6 +4,9 @@ The two Medium findings left open on PR #181. Rules are those of `docs/plan-erp-
 stays off, no deploy, no real mail. `erp/quotations-b-mail` also edits `kernel/mail_send.py`: rebase on `origin/main`
 before the PR.
 
+Done 2026-12-08. The sender compared is the mail's `From`, not an authenticated one, against the catalog's address of
+today (E-D374).
+
 ## Step 1: a reply from another address is not shown as the supplier `[inline: security judgment]`
 
 Files: `src/invoicebot/modules/purchases/mail_events.py`, `texts_es.py`, `specs/erp/mvp2b/spec.md`,
