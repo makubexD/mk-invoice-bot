@@ -14,6 +14,7 @@ from invoicebot.modules.sales import (
     screens_card,  # noqa: F401  registers its screens
     screens_lines,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
+    screens_owed,  # noqa: F401  registers its screens
     screens_pay,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
     screens_send,  # noqa: F401  registers its screens
@@ -48,7 +49,7 @@ class SalesHandler:
 
 @screen(HOME)
 async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
-    """VE-001 with its list; a row whose screen is not built yet opens this again (R-Q21)."""
+    """VE-001 with its list; a button with no screen opens this again (R-Q21)."""
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     owed = await records.count_owed(ctx.conn, visible)
     name = (await records.people_names(ctx.conn)).get(ctx.person, "")

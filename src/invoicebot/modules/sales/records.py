@@ -167,6 +167,11 @@ _OWED_WHERE = """
 _COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  fixed text
 _ALSO_OF_CUSTOMER = "q.customer_id = %(customer)s AND q.currency = %(currency)s AND q.id <> %(id)s AND "
 _ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  fixed text
+_LIST_OWED_SQL = f"""
+    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
+    FROM sales_quotes q WHERE {_OWED_WHERE}
+    ORDER BY q.id LIMIT %(limit)s OFFSET %(offset)s
+"""  # noqa: S608  fixed text
 _ADD_FAVOR_SQL = (
     "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
 )
@@ -175,6 +180,16 @@ _ADD_FAVOR_SQL = (
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
     """The name of each active person, by profile id."""
     return {person.profile_id: person.display_name for person in await store.list_people(conn)}
+
+
+async def list_owed(
+    conn: AsyncConnection[Any], creators: frozenset[str] | None, offset: int, limit: int
+) -> list[Quote]:
+    """The owed quotations of ``creators`` (None: everyone), oldest first (R-Q45)."""
+    params = {"creators": None if creators is None else sorted(creators), "limit": limit, "offset": offset}
+    async with conn.cursor(row_factory=class_row(Quote)) as cur:
+        await cur.execute(_LIST_OWED_SQL, params)
+        return await cur.fetchall()
 
 
 async def count_owed(conn: AsyncConnection[Any], creators: frozenset[str] | None) -> int:

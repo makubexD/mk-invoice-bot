@@ -22,8 +22,8 @@ _STATES = {
 }
 _PAY_STATES = {"pending": "VE-507", "partial": "VE-508", "paid": "VE-509", "closed": "VE-510"}
 # A list takes 10 rows, "Volver" and "Más" counted first (R-Q19).
-_LAST_PAGE = 9
-_PAGE = 8
+LAST_PAGE = 9
+PAGE = 8
 _NAME_MAX = 40
 
 
@@ -32,12 +32,12 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     """VE-052: the person's quotations, the admin everyone's, newest first."""
     offset = int(arg) if arg.isdecimal() else 0
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.list_quotes(ctx.conn, visible, offset, _LAST_PAGE + 1)
-    shown = found if len(found) <= _LAST_PAGE else found[:_PAGE]
+    found = await records.list_quotes(ctx.conn, visible, offset, LAST_PAGE + 1)
+    shown = found if len(found) <= LAST_PAGE else found[:PAGE]
     names = await records.people_names(ctx.conn) if visible is None else {}
     rows = [await _row(ctx, quote, names.get(quote.created_by)) for quote in shown]
     if len(shown) < len(found):
-        rows.append(button("list", ctx.texts["VE-177"], offset + _PAGE))
+        rows.append(button("list", ctx.texts["VE-177"], offset + PAGE))
     rows.append(button("home", ctx.texts["VE-139"]))
     await ctx.close_focus()
     await ctx.reply("VE-052", buttons=tuple(rows))
@@ -46,7 +46,7 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 async def _row(ctx: ModuleContext, quote: records.Quote, creator: str | None) -> Button:
     """The number, with customer, state, validity while sent, and for the admin the creator."""
     state = ctx.texts[_STATES[quote.state]]
-    parts = [ctx.texts["VE-520"].format(customer=await _customer(ctx, quote), state=state)]
+    parts = [ctx.texts["VE-520"].format(customer=await customer_name(ctx, quote), state=state)]
     if until := await _until(ctx, quote):
         parts.append(until)
     if creator:
@@ -54,7 +54,7 @@ async def _row(ctx: ModuleContext, quote: records.Quote, creator: str | None) ->
     return button("open", quote.number[:BUTTONS_LABEL_MAX_CHARS], quote.id, " · ".join(parts))
 
 
-async def _customer(ctx: ModuleContext, quote: records.Quote) -> str:
+async def customer_name(ctx: ModuleContext, quote: records.Quote) -> str:
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     return "" if customer is None else customer.short_name[:_NAME_MAX]
 
@@ -105,7 +105,7 @@ async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     await ctx.reply(
         "VE-051",
         buttons=await _choices(ctx, quote, version),
-        customer=await _customer(ctx, quote),
+        customer=await customer_name(ctx, quote),
         state=ctx.texts[_STATES[quote.state]],
         valid=f" · {until}" if until else "",
         total=drafts.money(quote.currency, version.total),
