@@ -19,7 +19,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import mail_records, quote_files, records, versions
 from invoicebot.modules.purchases.order import after_prices
 from invoicebot.modules.purchases.screens import (
-    OPEN_STATES,
+    PRICEABLE_STATES,
     SCREENS,
     Seams,
     button,
@@ -48,7 +48,7 @@ async def _start(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     """CP-015, every time; a request that takes no prices shows its card."""
     arg, _, held = arg.partition("_")  # a reply's button also names its file (E-D379)
     request = await visible_request(ctx, arg)
-    if request is None or request.state not in OPEN_STATES:
+    if request is None or request.state not in PRICEABLE_STATES:
         await SCREENS["card"](ctx, seams, msg, arg)
         return
     await ctx.set_focus(_IGV, {"request": request.id, "file": await _pdf(ctx, request.id, held)})
@@ -249,7 +249,7 @@ async def _open(
 ) -> records.Request | None:
     """The request being priced; None, with its card shown, once it takes no more prices."""
     request = await visible_request(ctx, str(state["request"]), lock=lock)
-    if request is not None and request.state in OPEN_STATES:
+    if request is not None and request.state in PRICEABLE_STATES:
         return request
     await ctx.close_focus()
     await SCREENS["card"](ctx, seams, msg, str(state["request"]))

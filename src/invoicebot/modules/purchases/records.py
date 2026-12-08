@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
 from typing import Any
@@ -464,6 +464,36 @@ async def shown_version(conn: AsyncConnection[Any], request: Request) -> Version
     async with conn.cursor(row_factory=class_row(Version)) as cursor:
         await cursor.execute(_SHOWN_VERSION_SQL, (request.id, final, final))
         return await cursor.fetchone()
+
+
+async def newest_version(conn: AsyncConnection[Any], request: Request) -> Version | None:
+    """The newest priced version, final or not."""
+    return await shown_version(conn, replace(request, final_version=None))
+
+
+_LATER_FINAL_SQL = """
+    UPDATE purchases_versions SET state = CASE WHEN version = %(version)s THEN 'final' ELSE 'open' END
+    WHERE request_id = %(request)s AND (version = %(version)s OR state = 'final')
+"""
+_MOVE_FINAL_SQL = "UPDATE purchases_requests SET final_version = %s WHERE id = %s AND state = 'accepted'"
+_REJECT_VERSION_SQL = """
+    UPDATE purchases_versions SET state = 'rejected' WHERE request_id = %s AND version = %s
+"""
+
+
+async def set_later_final(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
+    """Move an order to ``version`` (R-Q63); the caller holds the request's lock."""
+    await conn.execute(_LATER_FINAL_SQL, {"version": version, "request": request.id})
+    await conn.execute(_MOVE_FINAL_SQL, (version, request.id))
+    detail = {"request": request.id, "version": version}
+    await audit_change(conn, by, "confirm", request.number, detail)
+
+
+async def reject_version(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
+    """Turn down a later version; the caller holds the request's lock."""
+    await conn.execute(_REJECT_VERSION_SQL, (request.id, version))
+    detail = {"request": request.id, "version": version}
+    await audit_change(conn, by, "reject_version", request.number, detail)
 
 
 async def moved(conn: AsyncConnection[Any], request_id: int) -> tuple[Decimal, Decimal, Decimal]:

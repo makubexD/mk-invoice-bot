@@ -8,7 +8,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.purchases import order, records, thread_mail
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
-    OPEN_STATES,
+    PRICEABLE_STATES,
     SCREENS,
     Seams,
     number_in,
@@ -35,9 +35,14 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     number, _, position = rest.partition("_")
     request = await visible_request(ctx, request_id, lock=True)
     version = None
-    if request is not None and request.state in OPEN_STATES:
-        version = await records.shown_version(ctx.conn, request)
-    current = version is not None and str(version.version) == number and position == str(number_in(position))
+    if request is not None and request.state in PRICEABLE_STATES:
+        version = await records.newest_version(ctx.conn, request)
+    current = (
+        version is not None
+        and version.state == "open"
+        and str(version.version) == number
+        and position == str(number_in(position))
+    )
     if (
         request is None
         or version is None
@@ -67,8 +72,8 @@ async def _ask_original(ctx: ModuleContext, seams: Seams, msg: InboundMessage, a
     number, _, position = rest.partition("_")
     request = await visible_request(ctx, request_id, lock=True)
     version = None
-    if request is not None and request.state in OPEN_STATES:
-        version = await records.shown_version(ctx.conn, request)
+    if request is not None and request.state in PRICEABLE_STATES:
+        version = await records.newest_version(ctx.conn, request)
     thread, line = None, None
     if request is not None and version is not None and str(version.version) == number:
         lines = await records.version_lines(ctx.conn, version.id)

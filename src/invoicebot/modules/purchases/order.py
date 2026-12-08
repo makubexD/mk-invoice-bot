@@ -8,7 +8,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import compare, mail_records, records, thread_mail
+from invoicebot.modules.purchases import compare, mail_records, records, screens_versions, thread_mail
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
@@ -25,7 +25,7 @@ from invoicebot.modules.purchases.send import SHOWN_CHARS
 
 async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
     """CP-027 for the first REEMPLAZO of the newest version not answered; False when there is none."""
-    if (version := await records.shown_version(ctx.conn, request)) is None:
+    if (version := await records.newest_version(ctx.conn, request)) is None:
         return False
     lines = await records.version_lines(ctx.conn, version.id)
     pending = ((index, line) for index, line in enumerate(lines) if line.replacement == "pending")
@@ -51,8 +51,14 @@ async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
 
 
 async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
-    """The next question of a priced request: an open REEMPLAZO, the comparison or the order."""
+    """The next question of a priced request: an open REEMPLAZO, the comparison or the order.
+
+    An ordered request's new version is compared with its final one instead (R-Q63).
+    """
     if await _ask_pending(ctx, request):
+        return
+    if request.state == "accepted":
+        await screens_versions.show(ctx, request)
         return
     if len(asked := await compare.rivals(ctx, request)) > 1:
         await compare.show(ctx, asked)

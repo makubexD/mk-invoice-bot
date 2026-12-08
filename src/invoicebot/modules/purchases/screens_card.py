@@ -12,7 +12,7 @@ from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases import records, reminders, rights, thread_mail
 from invoicebot.modules.purchases.screens import (
     CLOSED_STATES,
-    OPEN_STATES,
+    PRICEABLE_STATES,
     ROWS,
     SCREENS,
     Seams,
@@ -115,7 +115,7 @@ def _rows(
     rows = []
     if request.state == "draft":
         rows.append(button("send", ctx.texts["CP-115"], request.id))
-    if request.state in OPEN_STATES:
+    if request.state in PRICEABLE_STATES:
         rows.append(button("price", ctx.texts["CP-120"], request.id))
     visible_pay = may_pay(ctx)
     if owed and visible_pay:

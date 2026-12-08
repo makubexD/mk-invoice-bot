@@ -48,6 +48,8 @@ _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
 _YEARS_AHEAD = 8
 #: The states that take prices.
 OPEN_STATES = ("draft", "sent")
+#: An ordered request also takes prices: the supplier's later quotation (R-Q63).
+PRICEABLE_STATES = (*OPEN_STATES, "accepted")
 #: A request in one of these has nothing left to cancel.
 CLOSED_STATES = ("cancelled", "rejected")
 

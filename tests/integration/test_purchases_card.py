@@ -66,7 +66,7 @@ async def test_the_card_of_each_state(db_pool: Pool, tmp_path: Path, channel: Ch
     card = await chat.press(f"com_card_{ordered}")
     assert card[-1].rule_id == "CP-093"
     assert "Pagado S/ 0.00 · faltan S/ 23.60" in card[-1].text
-    assert _titles(card) == ["Pagar", "Anular", "Volver"]
+    assert _titles(card) == ["Escribir precios", "Pagar", "Anular", "Volver"]
     asked = await chat.press(_press(card, "Pagar"))
     assert asked[-1].rule_id == "CP-049"
 
@@ -79,7 +79,7 @@ async def test_paying_needs_gastos(db_pool: Pool, tmp_path: Path) -> None:
 
     card = await chat.press(f"com_card_{ordered}")
 
-    assert _titles(card) == ["Anular", "Volver"]
+    assert _titles(card) == ["Escribir precios", "Anular", "Volver"]
 
 
 async def test_another_persons_request_is_refused(db_pool: Pool, tmp_path: Path) -> None:
