@@ -74,6 +74,11 @@ async def _kind(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     operation_id, _, kind = arg.partition("_")
     if kind not in KINDS or (operation := await workable(ctx, operation_id)) is None:
         return
+    await ask_file(ctx, operation, kind)
+
+
+async def ask_file(ctx: ModuleContext, operation: records.Operation, kind: str) -> None:
+    """Open the file step for ``kind`` of this operation (R-E10)."""
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": kind})
     await _ask(ctx, operation, kind)
 

@@ -138,12 +138,9 @@ async def _guide(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
 def _answered(field: str, text: str) -> dict[str, unit.Value]:
     """The typed ``text`` as the facts ``field`` asked for; empty when it is not them."""
     if field == "seals":
-        parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() != "y"]
-        if len(parts) != len(_SEALS):
-            return {}
-        read = {name: unit.read(name, part) for name, part in zip(_SEALS, parts, strict=True)}
-    else:
-        read = {field: unit.read(field, " ".join(text.split()))}
+        seals = unit.read_seals(text)
+        return seals if len(seals) == len(_SEALS) else {}
+    read = {field: unit.read(field, " ".join(text.split()))}
     return {} if None in read.values() or not text else read
 
 

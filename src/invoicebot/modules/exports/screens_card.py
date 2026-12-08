@@ -10,7 +10,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import ids, records, rights, steps
+from invoicebot.modules.exports import documents, ids, records, rights, steps
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
@@ -28,7 +28,12 @@ _LINES = {
     "sailing": "EM-519",
 }
 #: The button that does the next step: its screen and label. The later steps have none yet (E6b).
-_DOES = {"load": ("load", "EM-119"), "unit": ("unit", "EM-120"), "guide": ("guide", "EM-125")}
+_DOES = {
+    "load": ("load", "EM-119"),
+    "unit": ("unit", "EM-120"),
+    "guide": ("guide", "EM-125"),
+    "ticket": ("ticket", "EM-159"),
+}
 
 
 #: "Posponer 2 h".
@@ -47,10 +52,11 @@ async def card(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
         await ctx.reply("EM-033", record=operation.number, buttons=_cancel_button(ctx, operation))
         return
     unit = await records.get_unit(ctx.conn, operation.id)
+    noted = await documents.get(ctx.conn, operation.id)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, operation.customer_id)
     lines = [
         f"{step.mark} {ctx.texts[_LINES[step.name]].format(version=sale.agreed_version)}"
-        for step in steps.steps(operation, unit)
+        for step in steps.steps(operation, unit, noted)
     ]
     values = {
         "customer": "" if customer is None else customer.short_name,
@@ -103,7 +109,9 @@ async def _buttons(
     if operation.state != "open":
         return (files,)
     does: tuple[Button, ...] = ()
-    if (found := _DOES.get(steps.next_step(operation, unit))) is not None:
+    if (
+        found := _DOES.get(steps.next_step(operation, unit, await documents.get(ctx.conn, operation.id)))
+    ) is not None:
         does = (button(found[0], ctx.texts[found[1]], operation.id),)
     if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)

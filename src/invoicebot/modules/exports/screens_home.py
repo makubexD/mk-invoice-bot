@@ -8,7 +8,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, records, rights, steps
+from invoicebot.modules.exports import documents, gate, records, rights, steps
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.sales import api as sales_api
 
@@ -75,7 +75,8 @@ async def _waiting(ctx: ModuleContext, operation: records.Operation) -> str:
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is not None and sale.state == "cancelled":
         return "EM-511"
-    return _WAITING[steps.next_step(operation, await records.get_unit(ctx.conn, operation.id))]
+    unit = await records.get_unit(ctx.conn, operation.id)
+    return _WAITING[steps.next_step(operation, unit, await documents.get(ctx.conn, operation.id))]
 
 
 @screen("list")
