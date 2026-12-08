@@ -8,6 +8,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import (
     ids,
+    screens_bl,  # noqa: F401  registers its screens
     screens_card,  # noqa: F401  registers its screens
     screens_files,  # noqa: F401  registers its screens
     screens_gate,  # noqa: F401  registers its screens

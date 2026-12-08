@@ -27,7 +27,7 @@ _NOTE = "credit_note"
 
 
 @dataclass(frozen=True, slots=True)
-class _Proforma:
+class Proforma:
     """The agreed version and its customer, as the invoice must repeat them."""
 
     version: int
@@ -49,14 +49,14 @@ class _Proforma:
         return invoice.Wanted(self.tax_id, self.currency, self.total, lines)
 
 
-async def _proforma(ctx: ModuleContext, operation: records.Operation) -> _Proforma:
+async def agreed_proforma(ctx: ModuleContext, operation: records.Operation) -> Proforma:
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, operation.customer_id)
     if sale is None or customer is None:
         raise RuntimeError("an operation without its quotation or customer")
     version = sale.agreed_version or sale.current_version
     versions = await sales_api.sale_versions(ctx.conn, sale.id)
-    return _Proforma(
+    return Proforma(
         version=version,
         currency=sale.currency,
         total=next(v.total for v in versions if v.version == version),
@@ -67,7 +67,7 @@ async def _proforma(ctx: ModuleContext, operation: records.Operation) -> _Profor
     )
 
 
-def _described(proforma: _Proforma, position: int) -> str:
+def _described(proforma: Proforma, position: int) -> str:
     """One line as SOL asks for it."""
     line = proforma.lines[position]
     parts = [f"{position + 1}. {plain(line.quantity)} {line.unit or ''}".rstrip(), line.text]
@@ -82,7 +82,7 @@ async def _data(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     """EM-047: everything SOL asks, in a message that can be copied."""
     if (operation := await workable(ctx, arg)) is None:
         return
-    proforma = await _proforma(ctx, operation)
+    proforma = await agreed_proforma(ctx, operation)
     settings = seams.settings.current
     lines = [_described(proforma, position) for position in range(len(proforma.lines))]
     cases = plain(sum((line.quantity for line in proforma.lines), Decimal(0)))
@@ -103,7 +103,7 @@ async def _data(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         await ctx.reply("EM-534", record=operation.number, lines=rest)
 
 
-def _report(ctx: ModuleContext, proforma: _Proforma, result: invoice.Result) -> str:
+def _report(ctx: ModuleContext, proforma: Proforma, result: invoice.Result) -> str:
     """Each fact with its mark and what it should say."""
 
     def line(mark: checks.Mark, label: str, expected: str) -> str:
@@ -143,14 +143,14 @@ async def _accept(ctx: ModuleContext, operation: records.Operation, file_id: int
 
 async def _accepted(ctx: ModuleContext, operation: records.Operation, doc: str) -> None:
     await ctx.close_focus()
-    version = (await _proforma(ctx, operation)).version
+    version = (await agreed_proforma(ctx, operation)).version
     back = (button("open", ctx.texts["EM-117"], operation.id),)
     await ctx.reply("EM-048", record=operation.number, buttons=back, doc=doc, version=version)
 
 
 async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation, upload: Upload) -> None:
     """A new invoice replaces what an earlier one was found to be."""
-    proforma = await _proforma(ctx, operation)
+    proforma = await agreed_proforma(ctx, operation)
     result = invoice.check(upload.read, proforma.wanted())
     doc = invoice.number_read(upload.read)
     await records.set_read(ctx.conn, upload.file.id, doc, invoice.total_read(upload.read))
@@ -244,7 +244,7 @@ async def _settle(ctx: ModuleContext, operation: records.Operation, *, answered:
 
 async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[records.File]) -> None:
     """EM-052; the invoice step is done exactly while the sum is the proforma's."""
-    proforma = await _proforma(ctx, operation)
+    proforma = await agreed_proforma(ctx, operation)
     net = invoice.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
     right = net == proforma.total
     if right:

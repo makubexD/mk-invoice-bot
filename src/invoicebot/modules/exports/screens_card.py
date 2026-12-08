@@ -34,6 +34,7 @@ _DOES = {
     "guide": ("guide", "EM-125"),
     "ticket": ("ticket", "EM-159"),
     "packing": ("packing", "EM-130"),
+    "bl": ("bl", "EM-138"),
 }
 
 
