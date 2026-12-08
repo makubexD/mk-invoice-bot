@@ -32,7 +32,7 @@ def test_an_external_dtd_is_not_loaded(tmp_path: Path) -> None:
 
 
 def test_a_too_deep_tree_is_refused() -> None:
-    """R-2.12: libxml2's size limits stay on."""
+    """R-2.12: libxml2's depth limit stays on."""
     data = b"<a>" * _TOO_DEEP + b"</a>" * _TOO_DEEP
 
     with pytest.raises(etree.XMLSyntaxError):
