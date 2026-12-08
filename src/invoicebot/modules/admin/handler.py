@@ -41,11 +41,12 @@ from invoicebot.modules.admin import (
     messages,
     notices,
     person_email,
+    remove,
     settings_change,
     settings_screens,
 )
 from invoicebot.modules.admin import texts_es as texts
-from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.limits import LIST_ROWS, PAGE_ROWS, TITLE_MAX_CHARS
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -84,6 +85,8 @@ END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
 LINK_PREFIX = f"{PREFIX}wlink_"
 UNLINK_PREFIX = f"{PREFIX}wunlink_"
+#: "Más" on a person's screen, when their rows do not fit in one list.
+REST_PREFIX = f"{PREFIX}rest_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -205,6 +208,9 @@ class AdminHandler:
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
+            (REST_PREFIX, self._pick_rest),
+            (remove.ASK_PREFIX, self._ask_removal),
+            (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
             (join.ROW_PREFIX, join.show_card),
@@ -312,14 +318,43 @@ class AdminHandler:
         buttons = (invite, leave) if asked is None else (invite, asked, leave)
         await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
-    async def _pick(self, ctx: ModuleContext, tag: str) -> None:
+    async def _pick(self, ctx: ModuleContext, tag: str, *, rest: bool = False) -> None:
         """Select the person the row was for and show their areas (AD-004)."""
         person = await _person_by_tag(ctx, tag)
         if person is None:
             await _people_page(ctx, 0)
             return
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
-        await self._show_person(ctx, "AD-004", person)
+        await self._show_person(ctx, "AD-004", person, rest=rest)
+
+    async def _pick_rest(self, ctx: ModuleContext, tag: str) -> None:
+        """Show the rows of the person's screen that did not fit."""
+        await self._pick(ctx, tag, rest=True)
+
+    async def _ask_removal(self, ctx: ModuleContext, tag: str) -> None:
+        """Ask to confirm the removal of the button's person (AD-171, R-K34)."""
+        person = await _person_by_tag(ctx, tag)
+        if person is None or not await remove.offered(ctx, person.profile_id):
+            await self._pick(ctx, tag)
+            return
+        back = Button(id=f"{PICK_PREFIX}{tag}", title=ctx.texts["AD-113"])
+        await remove.ask(ctx, person, tag, back)
+
+    async def _remove(self, ctx: ModuleContext, tag: str) -> None:
+        """Remove the person whose confirm step is open; an old "Sí" only shows the menu (R-K34)."""
+        state = _step_state(ctx, remove.STEP)
+        person = await _person_by_tag(ctx, tag)
+        if (
+            state is None
+            or person is None
+            or state["person"] != person.profile_id
+            or not await remove.offered(ctx, person.profile_id)
+        ):
+            await self._menu(ctx)
+            if state is not None:
+                await ctx.set_focus(remove.STEP, state)  # the newer confirm card keeps waiting
+            return
+        await remove.run(ctx, person)
 
     async def _ask_email(self, ctx: ModuleContext, tag: str) -> None:
         """Ask for the e-mail of the button's person (R-A22)."""
@@ -385,9 +420,12 @@ class AdminHandler:
         await self._show_person(ctx, "AD-005" if giving else "AD-006", person, area=AREA_TITLES[area])
 
     async def _show_person(
-        self, ctx: ModuleContext, text_id: str, person: store.Person, **values: str
+        self, ctx: ModuleContext, text_id: str, person: store.Person, *, rest: bool = False, **values: str
     ) -> None:
-        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and "Terminar encargo"."""
+        """Reply ``text_id`` with "Dar" or "Quitar" per own area, the covers held and the person's actions.
+
+        A list holds ten rows: past that the last row is "Más", and ``rest`` shows the others (R-K34).
+        """
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
@@ -401,6 +439,11 @@ class AdminHandler:
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
+        if await remove.offered(ctx, person.profile_id):
+            rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
+        if len(rows) > LIST_ROWS:
+            more = Button(id=f"{REST_PREFIX}{tag}", title=ctx.texts[texts.MORE])
+            rows = rows[PAGE_ROWS:] if rest else [*rows[:PAGE_ROWS], more]
         names = await _names(ctx) if covers else {}
         lines = "".join(
             "\n"

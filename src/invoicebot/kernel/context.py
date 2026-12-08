@@ -18,6 +18,7 @@ from invoicebot.channels.base import (
     InboundMessage,
     SenderRole,
 )
+from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
@@ -223,6 +224,10 @@ class KernelContext:
     def hash_code(self, code: str) -> str:
         """The digest to store for an invite or link code, never the code (E-D222)."""
         return hash_code(self.services.code_key, code)
+
+    def sender_key(self, address: str) -> str:
+        """The digest of ``<channel>:<address>`` that a request to join is kept under (R-K34)."""
+        return sender_hash(self.services.code_key, address)
 
     async def welcome(self, to: ChannelName, person: store.DbPerson, areas: frozenset[str]) -> None:
         """Queue the new person's welcome on the channel they came from (K-007, K-008)."""
