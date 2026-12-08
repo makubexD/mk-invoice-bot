@@ -10,11 +10,15 @@ from typing import Any
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button
 from invoicebot.kernel.drive_links import folder_url, spreadsheet_url
 from invoicebot.kernel.live_settings import (
+    ACCOUNTS,
+    COMPANY,
     EXPENSES,
     FILES,
     PURCHASES,
     SALES,
     SCHEDULES,
+    AccountKind,
+    AnexoKind,
     ChoiceKind,
     DayKind,
     FolderKind,
@@ -39,6 +43,8 @@ _PAGE = f"{PREFIX}page_"
 _PAIRS_PAGE_ROWS = 8
 #: Eight pairs of this length still fit a message with buttons.
 _PAIR_SIDE_CHARS = 45
+#: Eight anexos with addresses of this length still fit a message with buttons.
+_ADDRESS_CHARS = 90
 CARD = f"{PREFIX}card_"
 #: Any ``ad_`` id the handler does not know shows the admin menu.
 _TO_MENU = "ad_back"
@@ -50,6 +56,8 @@ VIEW_STEP = "set_view"
 _GROUP_LABELS = {
     FILES: texts.FILES_GROUP,
     SCHEDULES: texts.SCHEDULES_GROUP,
+    COMPANY: texts.COMPANY_GROUP,
+    ACCOUNTS: texts.ACCOUNTS_GROUP,
     SALES: texts.SALES_GROUP,
     PURCHASES: texts.PURCHASES_GROUP,
     EXPENSES: texts.EXPENSES_GROUP,
@@ -90,6 +98,17 @@ def _count(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noq
     return count, count
 
 
+def _account(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:  # noqa: ARG001  # one signature per kind
+    state = ctx.texts["AD-510" if value["active"] else "AD-511"]
+    full = ctx.texts["AD-605"].format(name=value["name"], sheet_code=value["sheet_code"], state=state)
+    return f"{value['name']} · {state}", full
+
+
+def _anexos(ctx: ModuleContext, kind: Any, value: Any) -> tuple[str, str]:
+    lines = [f"{anexo['code']} · {anexo['address'][:_ADDRESS_CHARS]}" for anexo in value]
+    return _count(ctx, kind, value)[0], "\n".join(lines) or ctx.texts["AD-509"]
+
+
 async def pair_lines(ctx: ModuleContext, kind: PairsKind, pairs: Sequence[Sequence[str]]) -> list[str]:
     """Each pair as "first → second", by name; an id no longer known shows as itself."""
     names = await kind.names(ctx.conn, [found for pair in pairs for found in pair])
@@ -126,12 +145,34 @@ _SHOWN: dict[type[SettingKind], Callable[[ModuleContext, Any, Any], tuple[str, s
     TimeKind: _time,
     ChoiceKind: _choice,
     PairsKind: _count,
+    AccountKind: _account,
+    AnexoKind: _anexos,
 }
 
 
 def shown(ctx: ModuleContext, setting: Setting, value: object) -> str:
     """``value`` of ``setting`` in full, as a card or a confirmation shows it."""
     return _SHOWN[type(setting.kind)](ctx, setting.kind, value)[1]
+
+
+def title(ctx: ModuleContext, setting: Setting) -> str:
+    """The setting's name, with the code of its item when it has one."""
+    return ctx.texts[setting.label].format(code=setting.code)
+
+
+def _change_buttons(ctx: ModuleContext, setting: Setting, value: Any) -> list[Button]:
+    """The buttons that change a setting which is not a list of pairs."""
+
+    def button(verb: str, label: str) -> Button:
+        return Button(id=f"{PREFIX}{verb}_{setting.key}", title=ctx.texts[label])
+
+    if isinstance(setting.kind, AccountKind):
+        switch = ("off", texts.TURN_OFF) if value["active"] else ("on", texts.TURN_ON)
+        return [button("name", texts.ACCOUNT_NAME), button("code", texts.ACCOUNT_CODE), button(*switch)]
+    if isinstance(setting.kind, AnexoKind):
+        remove = [button("adel", texts.REMOVE)] if value else []
+        return [button("anew", texts.ADD), *remove]
+    return [button("edit", texts.CHANGE)]
 
 
 def back(ctx: ModuleContext, to: str = HOME) -> Button:
@@ -173,7 +214,7 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
         rows.append(
             Button(
                 id=f"{CARD}{setting.key}",
-                title=ctx.texts[setting.label],
+                title=title(ctx, setting),
                 description=short[:BUTTON_DESCRIPTION_MAX],
             )
         )
@@ -192,14 +233,14 @@ async def card(ctx: ModuleContext, key: str, page: int = 0) -> None:
         value, buttons = await _pairs_page(ctx, setting, setting.kind, section.value(key), page)
     else:
         value = shown(ctx, setting, section.value(key))
-        buttons = [Button(id=f"{PREFIX}edit_{key}", title=ctx.texts[texts.CHANGE])]
+        buttons = _change_buttons(ctx, setting, section.value(key))
     if change is not None:
         buttons.append(Button(id=f"{PREFIX}orig_{key}", title=ctx.texts["AD-111"]))
     state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
     await ctx.reply(
         "AD-066",
         buttons=(*buttons, back(ctx, f"{_GROUP}{setting.group}")),
-        setting=ctx.texts[setting.label],
+        setting=title(ctx, setting),
         state=state,
         value=value,
     )

@@ -12,6 +12,8 @@ from typing import Any
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import folder_id, folder_url, spreadsheet_id
 from invoicebot.kernel.live_settings import (
+    AccountKind,
+    AnexoKind,
     ChoiceKind,
     DayKind,
     FolderKind,
@@ -28,11 +30,11 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.setting_store import (
     StoredSetting,
     lock_settings,
-    stored_settings,
 )
 from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_pairs as pairs
+from invoicebot.modules.admin import settings_records as records
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import settings_step as step
 from invoicebot.modules.admin import texts_es as texts
@@ -40,10 +42,9 @@ from invoicebot.modules.admin import texts_es as texts
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
 _PICK_STEP = "set_pick"
-_CONFIRM_STEP = "set_confirm"
 _RESTORE_STEP = "set_restore"
 #: The steps where typed text is the answer, even "gastos" (R-A23).
-TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP}) | pairs.TEXT_STEPS
+TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP}) | pairs.TEXT_STEPS | records.TEXT_STEPS
 
 _PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
@@ -52,7 +53,6 @@ _NUMBER_MAX_CHARS = 6
 #: Drive allows a name too long for one chat message.
 _FILE_NAME_MAX_CHARS = 80
 
-_TEXT_MAX_CHARS = 40
 _PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
 _TIME = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])")
 
@@ -68,8 +68,6 @@ _ASK: dict[type[SettingKind], str] = {
     ChoiceKind: "AD-083",
 }
 _NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
-#: What :func:`_tried` returns for a refused value; None is a value a choice may hold.
-_REFUSED = object()
 
 
 def _applies(kind: SettingKind) -> tuple[str, str]:
@@ -84,7 +82,7 @@ def _applies(kind: SettingKind) -> tuple[str, str]:
 async def _ask(ctx: ModuleContext, key: str) -> None:
     """Ask for the new value, as the setting's kind takes it (AD-067 to AD-069)."""
     _section, setting = step.of(ctx, key)
-    if isinstance(setting.kind, PairsKind):  # its card has "Agregar" and "Quitar" instead
+    if isinstance(setting.kind, PairsKind | AccountKind | AnexoKind):  # its card has its own buttons
         await screens.card(ctx, key)
         return
     if isinstance(setting.kind, ChoiceKind):
@@ -93,7 +91,7 @@ async def _ask(ctx: ModuleContext, key: str) -> None:
         await _show_options(ctx, {"key": key, "values": values, "titles": titles, "page": 0})
         return
     await ctx.set_focus(_ASK_STEP, {"key": key})
-    await ctx.reply(_ASK[type(setting.kind)], buttons=(step.cancel(ctx, key),), max=_TEXT_MAX_CHARS)
+    await ctx.reply(_ASK[type(setting.kind)], buttons=(step.cancel(ctx, key),), max=step.TEXT_MAX_CHARS)
 
 
 def _kind_of[K: SettingKind](task: TaskContext, key: str, wanted: type[K]) -> K:
@@ -105,36 +103,16 @@ def _kind_of[K: SettingKind](task: TaskContext, key: str, wanted: type[K]) -> K:
     return kind
 
 
-async def _tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
-    """The value of ``key`` with ``value`` saved (None: the original), or _REFUSED (R-A17)."""
-    section, _setting = step.of(ctx, key)
-    try:
-        settings = ctx.settings.candidate(await stored_settings(ctx.conn), key, value)
-    except ValueError:
-        return _REFUSED
-    return section.value(key, settings)
-
-
 async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]) -> None:
     """Say what the setting expects; nothing is saved."""
     _section, setting = step.of(ctx, key)
-    text_id = setting.refusal or _NOT_THAT[type(setting.kind)]
-    await ctx.reply(text_id, buttons=buttons, max=_TEXT_MAX_CHARS)
+    await step.say_refused(ctx, key, _NOT_THAT[type(setting.kind)], buttons)
 
 
 async def _confirm(ctx: ModuleContext, key: str, value: object, shown: str | None = None) -> None:
-    """Preview a value the model accepts (AD-076); a refused one keeps the step."""
-    if (tried := await _tried(ctx, key, value)) is _REFUSED:
-        await _say_refused(ctx, key, (step.cancel(ctx, key),))
-        return
     _section, setting = step.of(ctx, key)
-    if shown is None:
-        shown = screens.shown(ctx, setting, tried)
-    state = {"key": key, "value": value}
-    await ctx.set_focus(_CONFIRM_STEP, state)
-    save = Button(id=step.marked(f"{PREFIX}save_{key}", state), title=ctx.texts["AD-112"])
-    buttons = (save, step.cancel(ctx, key))
-    await ctx.reply("AD-076", buttons=buttons, setting=ctx.texts[setting.label], value=shown)
+    # A kind with its own screens has no such words: its module's refusal says them.
+    await step.confirm(ctx, key, value, _NOT_THAT.get(type(setting.kind), "AD-088"), shown)
 
 
 async def _take_number(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
@@ -168,7 +146,7 @@ async def _take_percent(ctx: ModuleContext, key: str, text: str, msg: InboundMes
 
 
 async def _take_text(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
-    if not (0 < len(text) <= _TEXT_MAX_CHARS and text.isprintable()):
+    if not (0 < len(text) <= step.TEXT_MAX_CHARS and text.isprintable()):
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
         return
     await _confirm(ctx, key, text)
@@ -332,7 +310,7 @@ async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int, ms
     shown = "\n".join(line for line in lines if line)
     refusal = setting.kind.tab_refusal if isinstance(setting.kind, SheetKind) else None
     # The model's own refusal first: a tab of the book's file is never called merely "in use".
-    if refusal is None or await _tried(ctx, key, value) is _REFUSED:
+    if refusal is None or await step.tried(ctx, key, value) is step.REFUSED:
         await _confirm(ctx, key, value, shown)
         return
     await _check_later(ctx, msg, _PICK_STEP, state, partial(_check_tab, refusal, key, value, shown))
@@ -358,6 +336,9 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
     if focus.step in pairs.TEXT_STEPS:
         await pairs.typed(ctx, text.strip())
         return
+    if focus.step in records.TEXT_STEPS:
+        await records.typed(ctx, text.strip())
+        return
     if focus.step == _PICK_STEP:
         await _take_title(ctx, focus.state, text.strip(), msg)
         return
@@ -366,20 +347,23 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
 
 async def _save(ctx: ModuleContext, key: str) -> None:
     """Store the previewed value (AD-077); an old "Guardar" only shows the card."""
-    if (state := step.waiting(ctx, _CONFIRM_STEP, key)) is None:
+    if (state := step.waiting(ctx, step.CONFIRM_STEP, key)) is None:
         await screens.card(ctx, key)
         return
     await lock_settings(ctx.conn)
+    if "before" in state and (await step.current(ctx, key))[1] != state["before"]:
+        await screens.card(ctx, key)  # someone else changed it: nothing of theirs is undone
+        return
     value = state["value"]
-    if (after := await _tried(ctx, key, value)) is _REFUSED:
+    if (after := await step.tried(ctx, key, value)) is step.REFUSED:
         await _say_refused(ctx, key, (step.cancel(ctx, key),))
         return
     section, setting = step.of(ctx, key)
-    original = await _tried(ctx, key, None)
+    original = await step.tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
     await step.store(ctx, key, row, "setting_changed", {"before": section.value(key), "after": after})
     saved = _applies(setting.kind)[0]
-    await ctx.reply(saved, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    await ctx.reply(saved, buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
 
 
 async def _ask_restore(ctx: ModuleContext, key: str) -> None:
@@ -390,7 +374,7 @@ async def _ask_restore(ctx: ModuleContext, key: str) -> None:
         return
     await ctx.set_focus(_RESTORE_STEP, {"key": key})
     buttons = (Button(id=f"{PREFIX}yes_{key}", title=ctx.texts["AD-114"]), step.cancel(ctx, key))
-    await ctx.reply("AD-078", buttons=buttons, setting=ctx.texts[setting.label])
+    await ctx.reply("AD-078", buttons=buttons, setting=screens.title(ctx, setting))
 
 
 async def _restore(ctx: ModuleContext, key: str) -> None:
@@ -399,13 +383,13 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
         await screens.card(ctx, key)
         return
     await lock_settings(ctx.conn)
-    if (after := await _tried(ctx, key, None)) is _REFUSED:
+    if (after := await step.tried(ctx, key, None)) is step.REFUSED:
         await _say_refused(ctx, key, (screens.back(ctx),))
         return
     section, setting = step.of(ctx, key)
     await step.store(ctx, key, None, "setting_restored", {"before": section.value(key), "after": after})
     restored = _applies(setting.kind)[1]
-    await ctx.reply(restored, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
+    await ctx.reply(restored, buttons=(screens.back(ctx),), setting=screens.title(ctx, setting))
 
 
 _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
@@ -415,11 +399,12 @@ _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
     "orig": _ask_restore,
     "yes": _restore,
     **pairs.ACTIONS,
+    **records.ACTIONS,
 }
 
 
 #: The buttons that act on the one preview or list they were sent with.
-_MARKED = frozenset({"save", "keep", "drop", "pick", "hit", "row"})
+_MARKED = frozenset({"save", "keep", "drop", "pick", "hit", "row", "agone"})
 
 
 async def _show_current(ctx: ModuleContext, subject: str) -> None:
@@ -442,7 +427,7 @@ async def press(ctx: ModuleContext, button: str, msg: InboundMessage) -> None:
     if (action := _ACTIONS.get(verb)) is not None and screens.found(ctx, subject) is not None:
         await action(ctx, subject)
         return
-    if await pairs.press(ctx, verb, subject):
+    if await pairs.press(ctx, verb, subject) or await records.press(ctx, verb, subject):
         return
     focus = ctx.focus
     if focus is not None and focus.step == _PICK_STEP and screens.found(ctx, str(focus.state["key"])):
