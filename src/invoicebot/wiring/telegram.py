@@ -43,6 +43,7 @@ from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
+from invoicebot.wiring import receipts
 from invoicebot.wiring.channels import (
     SENDER_HASH_KEY,
     ChannelWiring,
@@ -171,7 +172,11 @@ def _erp_invites(cfg: Config, erp: ErpWiring, pool: Pool, client: TelegramClient
         Roles(cfg.owner.profile, admin_profiles(cfg)),
         erp.services.db_senders,
         _config_telegram_ids(cfg),
-        MenuPorts(partial(_base_entries, cfg), partial(_publish_commands, client)),
+        MenuPorts(
+            partial(_base_entries, cfg),
+            partial(_publish_commands, client),
+            [entry for entry in menu_entries(False) if entry[0] in receipts.COMMANDS],
+        ),
     )
     erp.services.menu_slot.refresher = refresher
     return partial(_redeem_start, pool, erp, refresher)

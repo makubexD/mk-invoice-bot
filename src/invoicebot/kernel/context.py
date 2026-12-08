@@ -29,6 +29,7 @@ from invoicebot.kernel.registry import (
     AREA_TITLES,
     K_FILE,
     PRESS_CAPTURE,
+    RECEIPTS_AREA,
     Focus,
     Module,
     Registry,
@@ -38,7 +39,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE
+from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
@@ -284,13 +285,19 @@ class KernelContext:
 async def queue_welcome(
     conn: AsyncConnection[Any], to: Addressee, name: str, areas: frozenset[str], registry: Registry
 ) -> None:
-    """Greet a new person: ``K-007`` with their commands, or ``K-008`` when their areas have none."""
+    """Greet a new person: ``K-007`` with their commands, else ``K-018`` for a receipt user (R-U8).
+
+    ``K-008`` is for areas that have neither.
+    """
     entries = module_entries(registry, areas_for("sender", areas))
     if entries:
         rule_id = "K-007"
         text = registry.texts[rule_id].format(
             name=name, commands=", ".join("/" + command for command, _ in entries)
         )
+    elif RECEIPTS_AREA in areas:
+        rule_id = RECEIPTS_HELP
+        text = registry.texts[rule_id]
     else:
         rule_id = "K-008"
         text = registry.texts[rule_id].format(name=name, areas=area_list(areas, registry.texts))

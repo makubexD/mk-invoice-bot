@@ -33,11 +33,13 @@ from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, StoreDirectory
 from invoicebot.kernel import store
+from invoicebot.kernel.context import queue_welcome
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.extract import ROUTE_STEP
 from invoicebot.pipeline.handlers import EXTRACT_STEP, MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
+from invoicebot.pipeline.outgoing import Addressee
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job, enqueue
@@ -409,3 +411,13 @@ async def test_job_of_a_config_profile_reaches_the_owners_handler(app: _App, tmp
         await handlers[ROUTE_STEP](Job(1, int(row[0]), ROUTE_STEP, 0, 0, datetime.now(UTC)))
 
     assert ran == [int(row[0])]
+
+
+async def test_welcome_of_a_receipt_user_asks_for_the_receipt(app: _App) -> None:
+    """R-U8: K-018 greets someone whose only area is ``recibos``."""
+    async with app.pool.connection() as conn:
+        await queue_welcome(
+            conn, Addressee("telegram", PERSON_ID), "Ana", frozenset({"recibos"}), app.erp.front_door.registry
+        )
+        cur = await conn.execute("SELECT payload_json->>'rule_id' FROM outbox")
+        assert await cur.fetchall() == [("K-018",)]

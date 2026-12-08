@@ -1,7 +1,7 @@
 """The Menú's module entries: which ERP commands each person may see (R-K11)."""
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any, Protocol
@@ -12,7 +12,7 @@ from psycopg_pool import AsyncConnectionPool
 from invoicebot.channels.base import SenderRole
 from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Registry
+from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
 from invoicebot.kernel.store import db_now, granted_areas
 from invoicebot.kernel.texts_es import AYUDA_MENU_DESCRIPTION
 
@@ -75,10 +75,12 @@ async def menu_extras(
 
 @dataclass(frozen=True)
 class MenuPorts:
-    """The two calls the refresher is given: capture's entries and the Telegram publish."""
+    """What the refresher is given: capture's entries and the Telegram publish."""
 
     base_entries: BaseEntries
     publish: PublishCommands
+    #: Capture's commands a receipt user may run (R-U8).
+    receipt_entries: Sequence[tuple[str, str]]
 
 
 class TelegramMenuRefresher:
@@ -129,9 +131,15 @@ class TelegramMenuRefresher:
     async def _entries(
         self, conn: AsyncConnection[Any], profile_id: str, now: datetime
     ) -> list[tuple[str, str]]:
-        """Return capture's entries plus the module entries; a database person has only the latter."""
+        """Return capture's entries plus the module entries.
+
+        A database person has the module entries, then capture's receipt commands when they hold
+        ``recibos`` and the receipts module is on (R-U8).
+        """
         areas = areas_for(self._roles.of(profile_id), await granted_areas(conn, profile_id, now))
         entries = module_entries(self._registry, areas)
         if self._db_senders.is_db(profile_id):
+            if RECEIPTS_AREA in areas and any(m.area == RECEIPTS_AREA for m in self._registry.modules):
+                entries = [*entries, *self._ports.receipt_entries]
             return db_person_menu(entries, self._registry.texts)
         return [*self._ports.base_entries(profile_id), *entries]
