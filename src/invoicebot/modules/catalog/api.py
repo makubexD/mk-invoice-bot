@@ -18,6 +18,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
+from invoicebot.kernel.live_settings import SCHEDULES, LiveSection, Setting, TimeKind
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.text_store import StoredText
@@ -95,6 +96,7 @@ from invoicebot.modules.catalog.texts_es import (
     LOAD_REVIEW,
     LOAD_SUMMARY,
     PIECES,
+    RECHECK_AT_LABEL,
 )
 from invoicebot.sunat.port import SunatPort
 
@@ -170,6 +172,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     except yaml.YAMLError as err:
         # Without the parser's message, which quotes the file.
         raise ValueError("catalog dictionary: not valid YAML") from err
+    recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
+    live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck,))
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -178,7 +182,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=CatalogHandler(deps, settings, dictionary, roles),
         catalog=CATALOG,
-        daily=(recheck_task(deps.sunat, settings),),
+        daily=(recheck_task(deps.sunat, lambda: live.current.recheck_at),),
+        settings=live,
     )
 
 

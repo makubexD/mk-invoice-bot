@@ -233,7 +233,7 @@ async def _recheck(pool: Pool, port: FakeSunat) -> None:
     cfg = cfg.model_copy(
         update={"owner": cfg.owner.model_copy(update={"profile": OWNER}), "profiles": {OWNER: owner}}
     )
-    task = suppliers.recheck_task(port, CatalogSettings())
+    task = suppliers.recheck_task(port, CatalogSettings().recheck_at)
     module = Module("catalog", "admin", "Catálogo", (), "ca_", _ignore, Catalog("CA-", {}), (task,))
     senders = DbSenders()
     services = KernelServices(

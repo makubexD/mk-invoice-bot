@@ -186,6 +186,8 @@ SKIP = "CA-361"
 LATER = "CA-362"
 #: The buttons under the load report (CA-030, R-C24).
 LOAD_REVIEW = "CA-363"
+#: The name of ``catalog.recheck_at`` in Ajustes (admin R-A25).
+RECHECK_AT_LABEL = "CA-551"
 LOAD_SUMMARY = "CA-364"
 #: Where a product's first name came from (CA-020), by alias source.
 ALIAS_SOURCES = {
@@ -542,9 +544,11 @@ CATALOG = Catalog(
         "CA-548": "solo debe tener números",
         "CA-549": "tiene {length} dígitos; debe tener {needed}",
         "CA-550": "el dígito verificador no cuadra",
+        "CA-551": "Revisión SUNAT",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
+        RECHECK_AT_LABEL: LABEL,
         "CA-301": LABEL,
         "CA-302": LABEL,
         "CA-303": LABEL,

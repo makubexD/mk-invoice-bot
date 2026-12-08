@@ -218,7 +218,9 @@ async def test_enabled_catalog_gives_its_recheck_as_a_daily_task(
     erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
 
     assert erp is not None
-    assert [(task.key, task.at) for task in erp.daily_tasks] == [("erp_catalog_recheck", at)]
+    [task] = erp.daily_tasks
+    assert callable(task.at)
+    assert (task.key, task.at()) == ("erp_catalog_recheck", at)
 
 
 async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_on(

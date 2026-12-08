@@ -17,7 +17,7 @@ from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.ruc import RucProblem, ruc_problem
-from invoicebot.modules.catalog.settings import CatalogSettings
+from invoicebot.ops.daily import DailyTime
 from invoicebot.sunat.port import (
     SunatBlocked,
     SunatInvalid,
@@ -141,9 +141,9 @@ def verification_for(facts: SupplierFacts | None) -> Verification:
     return "verified" if facts is not None and facts.source == "port" else "unverified"
 
 
-def recheck_task(port: SunatPort, settings: CatalogSettings) -> ModuleTask:
+def recheck_task(port: SunatPort, at: DailyTime) -> ModuleTask:
     """Return the daily task that verifies the unverified suppliers through ``port`` (R-C21)."""
-    return ModuleTask("recheck", settings.recheck_at, partial(_recheck, port))
+    return ModuleTask("recheck", at, partial(_recheck, port))
 
 
 async def _recheck(port: SunatPort, ctx: TaskContext) -> None:
