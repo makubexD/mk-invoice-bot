@@ -109,9 +109,9 @@ class _World:
         assert categories, [sent.rule_id for sent in replies]
         return [sent.rule_id for sent in await self.chat.press(categories[0])]
 
-    async def rows(self, sql: str) -> list[tuple[Any, ...]]:
+    async def rows(self, sql: str, params: tuple[object, ...] | None = None) -> list[tuple[Any, ...]]:
         async with self.pool.connection() as conn:
-            cur = await conn.execute(sql)  # type: ignore[arg-type]  # fixed test queries
+            cur = await conn.execute(sql, params)  # type: ignore[arg-type]  # fixed test queries
             return await cur.fetchall()
 
 

@@ -16,18 +16,21 @@ from invoicebot.kernel.notices import admins
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     RECEIPTS_AREA,
+    MenuEntry,
     Module,
     ModuleContext,
     ModuleOff,
     PeriodicTask,
 )
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.receipts import approval, claims, screens
-from invoicebot.modules.receipts.texts_es import RECEIPTS
+from invoicebot.modules.receipts import approval, claims, listing, screens
+from invoicebot.modules.receipts.texts_es import COMMAND_LIST, RECEIPTS
 
 NAME = "receipts"
 #: The Menú command, which the screens take as "open the list".
 _COMMAND = "reembolsos"
+#: The summary's counts go out with this area's lines (E-D496).
+_SUMMARY_AREA = "gastos"
 
 
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
@@ -56,11 +59,17 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         name=NAME,
         area=RECEIPTS_AREA,
         title=AREA_TITLES[RECEIPTS_AREA],
-        commands=(),
+        commands=(MenuEntry(_COMMAND, COMMAND_LIST),),
         button_prefix=screens.PREFIX,
         handle=handle,
         catalog=RECEIPTS,
         text_steps=frozenset({screens.REASON_STEP, approval.REJECT_STEP}),
-        periodic=(PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),),
+        periodic=(
+            PeriodicTask("ask", screens.ASK_EVERY, partial(screens.ask, wait=wait)),
+            PeriodicTask("repaid", listing.WATCH_EVERY, partial(listing.watch, release=seams.release)),
+            PeriodicTask("purge", listing.PURGE_EVERY, partial(listing.purge, data_dir=seams.data_dir)),
+        ),
+        summary=listing.OpenClaims(seams.admins),
+        summary_area=_SUMMARY_AREA,
         take_claim=claims.add,
     )

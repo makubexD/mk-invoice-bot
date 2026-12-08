@@ -327,14 +327,16 @@ class KernelContext:
 async def queue_welcome(
     conn: AsyncConnection[Any], to: Addressee, name: str, areas: frozenset[str], registry: Registry
 ) -> None:
-    """Greet a new person: ``K-007`` with their commands, else ``K-018`` for a receipt user (R-U8).
+    """Greet a new person: ``K-018`` for a receipt user, else ``K-007`` with their commands (R-U8).
 
     ``K-019`` replaces ``K-018`` while receipts are off (R-U2).
 
-    ``K-008`` is for areas that have neither.
+    A receipt user with another module's commands too gets ``K-007``. ``K-008`` is for areas that
+    have neither.
     """
-    entries = module_entries(registry, areas_for("sender", areas))
-    if entries:
+    held = areas_for("sender", areas)
+    entries = module_entries(registry, held)
+    if entries and (RECEIPTS_AREA not in areas or module_entries(registry, held - {RECEIPTS_AREA})):
         rule_id = "K-007"
         text = registry.texts[rule_id].format(
             name=name, commands=", ".join("/" + command for command, _ in entries)

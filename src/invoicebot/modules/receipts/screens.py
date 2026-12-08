@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
@@ -62,7 +62,8 @@ def values_of(claim: claims.Claim) -> dict[str, Any]:
     }
 
 
-def _paid_buttons(texts: LiveTexts, claim_id: int) -> tuple[Button, ...]:
+def paid_buttons(texts: LiveTexts, claim_id: int) -> tuple[Button, ...]:
+    """The two answers to "¿La pagaste tú?"."""
     return (
         TABLE.button("paid", texts[t.BUTTON_PAID], claim_id),
         TABLE.button("notpaid", texts[t.BUTTON_NOT_PAID], claim_id),
@@ -77,7 +78,7 @@ async def ask(ctx: TaskContext, *, wait: timedelta) -> None:
                 conn,
                 claim.sender,
                 t.ASK_PAID,
-                buttons=_paid_buttons(ctx.texts, claim.id),
+                buttons=paid_buttons(ctx.texts, claim.id),
                 **values_of(claim),
             )
             await claims.mark_asked(conn, claim.id)
@@ -110,11 +111,6 @@ async def _not_paid(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
     await _answer(ctx, arg, paid=False)
 
 
-@TABLE.screen(kernel_screens.HOME)
-async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
-    await ctx.reply(t.SETTLED)
-
-
 @TABLE.step(REASON_STEP)
 async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     """Take the typed line and send the claim to the admins (R-U10)."""
@@ -132,7 +128,7 @@ async def _reason(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: 
         return
     await ctx.audit("receipt_submitted", f"claim:{claim.id}", {})
     await ctx.reply(t.SENT)
-    await _send_card(ctx, seams, claim, line)
+    await send_card(ctx, seams, replace(claim, reason=line), seams.admins)
 
 
 async def _warning(ctx: ModuleContext, claim: claims.Claim) -> str:
@@ -145,8 +141,8 @@ async def _warning(ctx: ModuleContext, claim: claims.Claim) -> str:
     return "\n" + ctx.texts[t.WARN_REGISTERED] if claim.seen_in_capture else ""
 
 
-async def _send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, reason: str) -> None:
-    """Send each admin the file, then the card with [Aprobar] [Rechazar] (R-U11, E-D497)."""
+async def send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, to: tuple[str, ...]) -> None:
+    """Send each of ``to`` the file, then the card with [Aprobar] [Rechazar] (R-U11, E-D497)."""
     path = (seams.data_dir / RECEIPTS_FOLDER / claim.file_name).resolve()
     size = (await asyncio.to_thread(path.stat)).st_size
     document = Document(path=str(path), filename=claim.file_name, mime=claim.mime, size=size)
@@ -156,14 +152,14 @@ async def _send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, reas
         TABLE.button("ok", ctx.texts[t.BUTTON_APPROVE], claim.id),
         TABLE.button("no", ctx.texts[t.BUTTON_REJECT], claim.id),
     )
-    for admin in seams.admins:
+    for admin in to:
         await ctx.send_file(admin, t.ROW_TO_APPROVE, document)
         await ctx.notify(
             admin,
             t.CARD if claim.paid_by_sender is not False else t.CARD_NOT_PAID,
             buttons=buttons,
             persona=names.get(claim.sender, claim.sender),
-            motivo=reason,
+            motivo=claim.reason,
             aviso=warning,
             **values_of(claim),
         )

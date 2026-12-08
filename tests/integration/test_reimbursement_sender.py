@@ -111,7 +111,7 @@ async def _ask(chat: CatalogChat, pool: Pool) -> None:
     assert door is not None
     module = door.registry.by_name(api.NAME)
     assert module is not None
-    [task] = module.periodic
+    [task] = [each for each in module.periodic if each.key == "ask"]
     await task.run(replace(task_context(pool, module, datetime.now(UTC)), owner=OWNER))
 
 
