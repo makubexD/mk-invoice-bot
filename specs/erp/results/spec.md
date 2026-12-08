@@ -43,7 +43,7 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 
 | ID     | Decision                                                                                                                                                            |
 | ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D460 | The link is Gastos' own (two columns on the expense), so the question stays in the Gastos area and needs no results rights.                                         |
+| E-D460 | The link is Gastos' own (a table beside the expense), so the question stays in the Gastos area and needs no results rights.                                         |
 | E-D461 | The marked categories are a Gastos setting of a new kind, a set picked from a list. Unset means the four starting names.                                            |
 | E-D462 | The rate asked for is kept by results, never written into the quotation.                                                                                            |
 | E-D463 | Embarques has no public API while E6b is being built, so one read-only lookup in the kernel reads the load date and the invoice totals, as the capture lookup does. |

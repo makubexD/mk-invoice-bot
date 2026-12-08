@@ -21,7 +21,7 @@ _CATALOG_TABLES = (
     "catalog_parties",
 )
 SEEDED_GROUPS = ("Alimentos y bebidas", "Embalaje y logística")
-# Migration 0028 seeds this group and its categories; expense tests need them to survive.
+# Migrations 0028 and 0044 seed this group and its categories; expense tests need them to survive.
 EXPENSES_GROUP = "Gastos operativos"
 SEEDED_EXPENSE_CATEGORIES = (
     "Combustible",
@@ -30,6 +30,10 @@ SEEDED_EXPENSE_CATEGORIES = (
     "Salud",
     "Impuestos y bancos",
     "Otros",
+    "Transporte",
+    "Pallets",
+    "Fumigación",
+    "Agencia de carga",
 )
 
 COMPANY_RUC = "20999999990"

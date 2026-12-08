@@ -17,9 +17,9 @@ Test: `git diff --stat main -- specs docs`
 
 Files: `migrations/versions/0044_results.py`, `tests/integration/test_schema.py`.
 
-`expenses_expenses` gets `container_id bigint` and `container_number text`, both null or both set. New table
-`results_rates(quote_id bigint primary key references sales_quotes, rate numeric(10,4) not null check (rate > 0),
-set_by text not null, set_at timestamptz not null default now())`. Categories Transporte, Pallets, Fumigación and
+New tables `expenses_containers` (expense, container id and number, who and when; one row per expense) and
+`results_rates` (quotation, rate, who and when). Not columns: gastos are read with `SELECT *`, which the previous image
+could not survive. Categories Transporte, Pallets, Fumigación and
 Agencia de carga are added to the expenses group, unless one of that name exists.
 
 Test: `uv run pytest -q tests/integration/test_schema.py`
