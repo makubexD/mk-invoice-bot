@@ -2,6 +2,7 @@
 
 A message is written to ``k_mail_seen`` in the transaction of what the module does about it, so it is
 handled once, and the cursor moves only when everything before it is settled. Drafts are never recorded.
+The bot's own sends are recognised by their send id (R-Q11), and a delivery report is never a reply.
 """
 
 from __future__ import annotations
@@ -12,9 +13,9 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail
+from invoicebot.kernel.mail import CompanyMail, HistoryGone, ReadMail, SentMail
 from invoicebot.kernel.mail_send import MailSender
-from invoicebot.kernel.registry import MailHandler, TaskContext
+from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 
 logger = logging.getLogger(__name__)
@@ -35,6 +36,7 @@ _SEE_SQL = """
 """
 _ROUTED_SQL = "UPDATE k_mail_seen SET routed_to = %s WHERE message_id = %s"
 _THREAD_SQL = "SELECT module, record FROM k_mail_threads WHERE thread_id = %s"
+_SEND_SQL = "SELECT module, record, sent_by, message_id FROM k_mail_sends WHERE rfc_message_id = %s"
 _FAILED_SQL = """
     INSERT INTO k_mail_failures (message_id, attempts) VALUES (%s, 1)
     ON CONFLICT (message_id) DO UPDATE SET attempts = k_mail_failures.attempts + 1
@@ -122,14 +124,52 @@ class MailWatch:
         mail = await self._mail.read(message_id)
         if mail is None or "DRAFT" in mail.labels:
             return
+        bounced = ""
+        if mail.bounced_id:
+            bounced = await self._mail.send_id_of(mail.thread_id, mail.bounced_id)
         async with self._transaction() as conn:
             if not await (await conn.execute(_SEE_SQL, (mail.id, mail.thread_id))).fetchone():
                 return
-            if module := await self._deliver(conn, mail):
+            if mail.report:
+                module = await self._bounce(conn, mail, bounced)
+            else:
+                module = await self._own(conn, mail) or await self._deliver(conn, mail)
+            if module:
                 await conn.execute(_ROUTED_SQL, (module, mail.id))
 
+    async def _send(self, conn: AsyncConnection[Any], send_id: str) -> tuple[str, MailSend, str] | None:
+        """Return the module, the send and its sent message's id for a send of an enabled module."""
+        if not send_id:
+            return None
+        row = await (await conn.execute(_SEND_SQL, (send_id,))).fetchone()
+        if row is None or row[0] not in self._handlers:
+            return None
+        module, record, sent_by, message_id = row
+        return module, MailSend(send_id, record, sent_by), message_id or ""
+
+    async def _own(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
+        """Settle the bot's own send: a row still waiting or failed becomes sent (E-D180).
+
+        Only a sent message counts: anyone can write the header on a mail to us.
+        """
+        if not mail.sent or (found := await self._send(conn, mail.send_id)) is None:
+            return None
+        await self._sender.mark_sent(self._tasks, conn, mail.send_id, SentMail(mail.id, mail.thread_id))
+        return found[0]
+
+    async def _bounce(self, conn: AsyncConnection[Any], mail: ReadMail, send_id: str) -> str | None:
+        """Tell the module its mail did not arrive; any other delivery report is left."""
+        found = await self._send(conn, send_id)
+        if found is None:
+            return None
+        module, send, message_id = found
+        # It left, whatever the row still says.
+        await self._sender.mark_sent(self._tasks, conn, send_id, SentMail(message_id, mail.thread_id))
+        await self._handlers[module].bounced(self._tasks[module], conn, send)
+        return module
+
     async def _deliver(self, conn: AsyncConnection[Any], mail: ReadMail) -> str | None:
-        """Hand the message to its module and name it, or None when nobody takes it."""
+        """Hand the message to its thread's module and name it, or None when nobody takes it."""
         row = await (await conn.execute(_THREAD_SQL, (mail.thread_id,))).fetchone()
         if row is None or row[0] not in self._handlers:
             return None
