@@ -5,7 +5,9 @@ A line sold in its product's export unit uses the catalog's weight; any other ke
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from decimal import Decimal
 
 from invoicebot.channels.base import InboundMessage
@@ -18,12 +20,15 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import documents, packing, packing_data, packing_file, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens_bl import resealed
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
 
 #: EM-045 shows this many lines, each cut short, so the message stays under P1's 1024 characters.
 _SHOWN_LINES, _SHOWN_CHARS = 6, 30
+#: The unit's seals the list's Sheet holds.
+SEALS = ("seal_customs", "seal_line")
 
 
 @dataclass(frozen=True, slots=True)
@@ -115,11 +120,16 @@ async def _print(
         await ctx.reply("EM-064", record=operation.number, buttons=(again,))
         return
     buttons = (
-        button("packok", ctx.texts["EM-123"], operation.id),
+        button("packok", ctx.texts["EM-123"], f"{operation.id}_{_stamp(ctx.now)}"),
         again,
         button("reweigh", ctx.texts["EM-124"], operation.id),
     )
     await ctx.reply("EM-045", record=operation.number, buttons=buttons, **_summary(ctx, made))
+
+
+def _stamp(printed_at: datetime) -> int:
+    """What "Correcto" carries, so it confirms only the PDF it came with."""
+    return int(printed_at.timestamp() * 1_000_000)
 
 
 def _summary(ctx: ModuleContext, made: packing_file.Made) -> dict[str, str]:
@@ -164,31 +174,66 @@ async def new_lines(ctx: ModuleContext, seams: Seams, operation: records.Operati
         async with seams.slots.hold():
             await packing_file.rewrite(seams, noted.packing_sheet_id, _weighed(lines, ticket_kg), ticket_kg)
     except (packing_data.PackingListError, MediaUnavailable, StorageUnavailable):
-        again = button("packing", ctx.texts["EM-130"], operation.id)  # writes the lines again
+        again = button("packing", ctx.texts["EM-130"], operation.id)  # stale: writes the lines again
         await ctx.reply("EM-064", record=operation.number, buttons=(again,))
         return
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, {"packing_stale": False})
     buttons = (button("repdf", ctx.texts["EM-533"], operation.id),)
     await ctx.reply("EM-085", record=operation.number, buttons=buttons)
 
 
-@screen("repdf")
-async def _again(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """ "Nuevo PDF": the Sheet as it is now. With no Sheet yet, the list is made from the weights."""
-    if (operation := await workable(ctx, arg)) is None:
+async def change_seals(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, seals: Mapping[str, object]
+) -> None:
+    """Before other seals are noted: the Sheet takes them, and the list and the BL are redone (R-E29).
+
+    Raises:
+        PackingListError: the Sheet's rows cannot be named; nothing changed.
+        StorageUnavailable: Drive or Sheets cannot be used now; nothing changed.
+    """
+    noted = await records.get_unit(ctx.conn, operation.id)
+    old = {name: getattr(noted, name, None) or "" for name in SEALS}
+    new = {name: str(seals[name]) for name in SEALS if name in seals and str(seals[name]) != old[name]}
+    if not new:
         return
-    if (await documents.get(ctx.conn, operation.id)).packing_sheet_id is None:
+    held = await documents.get(ctx.conn, operation.id)
+    changes = dict(documents.BL_UNAPPROVED)
+    if held.packing_sheet_id is not None:
+        await packing_file.reseal(seams, held.packing_sheet_id, **(old | new))
+        changes |= documents.LIST_UNDONE
+    if (checked := held.bl_checks) is not None:
+        for name, value in new.items():
+            checked = resealed(checked, name, old[name], value)
+        changes["bl_checks"] = checked
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+
+
+async def _show_list(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
+    """The Sheet as it is now; with none yet, or its lines out of date, made from the weights."""
+    held = await documents.get(ctx.conn, operation.id)
+    if held.packing_sheet_id is None or held.packing_stale:
         await _advance(ctx, seams, operation)
         return
     await _print(ctx, seams, operation, None)
 
 
+@screen("repdf")
+async def _again(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Nuevo PDF"."""
+    if (operation := await workable(ctx, arg)) is not None:
+        await _show_list(ctx, seams, operation)
+
+
 @screen("packok")
 async def _confirmed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """ "Correcto": the list is the one to send."""
-    if (operation := await workable(ctx, arg)) is None:
+    """ "Correcto": the list is the one to send; a button of an earlier PDF only shows the card."""
+    operation_id, _, stamp = arg.partition("_")
+    if (operation := await workable(ctx, operation_id)) is None:
         return
-    by = By(ctx.person, ctx.now)
-    await documents.save(ctx.conn, by, operation, {"packing_list_at": ctx.now})
+    drawn = (await documents.get(ctx.conn, operation.id)).packing_printed_at
+    if drawn is not None and stamp == str(_stamp(drawn)):
+        by = By(ctx.person, ctx.now)
+        await documents.save(ctx.conn, by, operation, {"packing_list_at": ctx.now})
     await card(ctx, seams, operation.id)
 
 
@@ -196,7 +241,7 @@ async def _confirmed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg
 async def _packing(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Ver packing list"."""
     if (operation := await workable(ctx, arg)) is not None:
-        await _advance(ctx, seams, operation)
+        await _show_list(ctx, seams, operation)
 
 
 @screen("reweigh")

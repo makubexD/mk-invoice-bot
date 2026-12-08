@@ -13,10 +13,12 @@ from typing import Any
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.exports import checks, documents, records, ticket, unit
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.exports import checks, documents, packing_data, records, ticket, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_files import ask_file
+from invoicebot.modules.exports.screens_packing import change_seals
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_unit import note
 
@@ -82,12 +84,33 @@ def _rows(found: Sequence[checks.Check]) -> list[dict[str, str]]:
     return rows
 
 
+async def _save_weight(ctx: ModuleContext, operation: records.Operation, weight: Decimal | None) -> None:
+    """Another weight than a made list was spread from: its lines and the BL approval no longer stand."""
+    held = await documents.get(ctx.conn, operation.id)
+    changes: dict[str, object] = {"ticket_kg": weight, "ticket_at": ctx.now}
+    if held.packing_sheet_id is not None and weight != held.ticket_kg:
+        changes |= {**documents.LIST_UNDONE, **documents.BL_UNAPPROVED, "packing_stale": True}
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+
+
+async def _note_seals(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, seals: Mapping[str, unit.Value]
+) -> bool:
+    """Note the seals, in a made list's Sheet too; False when it cannot be written (EM-064)."""
+    try:
+        await change_seals(ctx, seams, operation, seals)
+    except (packing_data.PackingListError, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number)
+        return False
+    await note(ctx, operation, seals)
+    return True
+
+
 async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation, upload: Upload) -> None:
     """A new ticket replaces what an earlier one said."""
     text = upload.read.text
     weight = ticket.net_weight(text)
-    changes = {"ticket_kg": weight, "ticket_at": ctx.now}
-    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await _save_weight(ctx, operation, weight)
     rows = _rows(await _check(ctx, operation, text))
     if weight is not None:
         await _show(ctx, operation, rows)
@@ -124,8 +147,7 @@ async def _weight(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text:
     if (weight := ticket.typed_weight(text)) is None:
         await ctx.reply("EM-040", record=operation.number)
         return
-    changes = {"ticket_kg": weight, "ticket_at": ctx.now}
-    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await _save_weight(ctx, operation, weight)
     if state.get("then") == "seals":
         await ctx.set_focus("ticket_seals", {"operation": operation.id})
         await ctx.reply("EM-022", record=operation.number)
@@ -134,19 +156,20 @@ async def _weight(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text:
 
 
 @step("ticket_seals")
-async def _seals(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
+async def _seals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
     if (found := await _focused(ctx)) is None:
         return
     operation, _state = found
     if not (seals := unit.read_seals(text)):
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-022"])
         return
-    await note(ctx, operation, seals)
+    if not await _note_seals(ctx, seams, operation, seals):
+        return
     rows = [{"field": name, "value": str(value), "mark": "✓"} for name, value in seals.items()]
     await _show(ctx, operation, rows)
 
 
-async def _answer_seal(ctx: ModuleContext, arg: str, *, from_ticket: bool) -> None:
+async def _answer_seal(ctx: ModuleContext, seams: Seams, arg: str, *, from_ticket: bool) -> None:
     if (operation := await workable(ctx, arg)) is None:
         return
     focus = ctx.focus
@@ -160,15 +183,16 @@ async def _answer_seal(ctx: ModuleContext, arg: str, *, from_ticket: bool) -> No
     differing["mark"] = "✓"
     if from_ticket:
         differing["value"] = found
-        await note(ctx, operation, {differing["field"]: found})
+        if not await _note_seals(ctx, seams, operation, {differing["field"]: found}):
+            return
     await _show(ctx, operation, rows)
 
 
 @screen("sealticket")
-async def _take_ticket(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    await _answer_seal(ctx, arg, from_ticket=True)
+async def _take_ticket(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer_seal(ctx, seams, arg, from_ticket=True)
 
 
 @screen("sealnoted")
-async def _keep_noted(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    await _answer_seal(ctx, arg, from_ticket=False)
+async def _keep_noted(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer_seal(ctx, seams, arg, from_ticket=False)

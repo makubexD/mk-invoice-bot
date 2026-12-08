@@ -76,8 +76,8 @@ async def _one_unsent(task: TaskContext, summary_at: time) -> bool:
         if (operation_id := await records.due_reminder(conn, "documents")) is None:
             return False
         operation = await records.get_operation(conn, operation_id)
-        sent_at = (await documents.get(conn, operation_id)).sent_at
-        if operation is None or operation.state != "open" or sent_at is not None:
+        noted = await documents.get(conn, operation_id)
+        if operation is None or operation.state != "open" or not noted.unsent:
             await records.drop_reminder(conn, operation_id, "documents")
             return True
         now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))

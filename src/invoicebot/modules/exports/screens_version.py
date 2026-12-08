@@ -19,6 +19,7 @@ from invoicebot.modules.exports.screens_card import (
     waiting_version,
 )
 from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.exports.screens_invoice import recheck_invoice
 from invoicebot.modules.exports.screens_packing import new_lines
 from invoicebot.modules.sales import api as sales_api
 
@@ -155,8 +156,9 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     values = {"version": version, "text": text}
     await ctx.reply("EM-032", record=operation.number, buttons=buttons, **values)
     # What was made for the old version is not done any more; nothing was sent, or versions were closed.
-    changes = {"packing_list_at": None, "invoice_ok_at": None, "invoice_ok_by": None}
+    changes = {**documents.LIST_UNDONE, "invoice_ok_at": None, "invoice_ok_by": None}
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await recheck_invoice(ctx, operation)
     await new_lines(ctx, seams, operation)
 
 

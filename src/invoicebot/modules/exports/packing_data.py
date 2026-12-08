@@ -78,6 +78,8 @@ _WORD_NAMES: Mapping[str, str] = {
 WORD_IDS: tuple[str, ...] = tuple(_WORD_NAMES)
 
 _LINE = "Línea"
+#: A row name typed by a person is cut to this in EM-083.
+_NAME_SHOWN = 40
 _LINE_HEADING = "Detalle"
 _LINE_TITLES = ("Cantidad", "Descripción", "Peso neto por unidad (kg)", "Peso bruto de la línea (kg)")
 
@@ -241,7 +243,7 @@ def _index(rows: Sequence[Sequence[Cell]]) -> tuple[dict[str, int], list[int]]:
             named[key] = number
         elif key != _key(_LINE_HEADING) and any(_key(cell) for cell in row):
             # A renamed or repeated row would be left out of the page without a word.
-            raise PackingListError(f"A{number}", str(row[0] or _LINE))
+            raise PackingListError(f"A{number}", str(row[0] or _LINE)[:_NAME_SHOWN])
     return named, lines
 
 

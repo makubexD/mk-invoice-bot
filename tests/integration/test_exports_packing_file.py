@@ -51,6 +51,8 @@ class _List:
         deps = with_data_dir(sales_deps(self.folders, self.sheets), tmp_path)
         self.chat: CatalogChat = exports_chat(pool, tmp_path, "telegram", deps=deps)
         self.id = 0
+        #: The "Correcto" of the last list shown.
+        self.correct = ""
 
     async def start(self) -> Replies:
         """Weigh the one line: the list is made."""
@@ -61,10 +63,20 @@ class _List:
             )
             await conn.execute("UPDATE sales_lines SET quantity = 1000")
         await self.chat.press(f"emb_packing_{self.id}")
-        return await self.chat.send("7.5")
+        return self._noting(await self.chat.send("7.5"))
 
     async def press(self, name: str) -> Replies:
-        return await self.chat.press(f"emb_{name}_{self.id}")
+        return self._noting(await self.chat.press(f"emb_{name}_{self.id}"))
+
+    def _noting(self, replies: Replies) -> Replies:
+        for reply in replies:
+            if reply.rule_id == "EM-045":
+                self.correct = reply.buttons[0].id
+        return replies
+
+    async def confirm(self) -> Replies:
+        """ "Correcto" on the last list shown."""
+        return await self.chat.press(self.correct)
 
     def made(self, method: str) -> list[tuple[object, ...]]:
         return [args for called, args in self.folders.calls if called == method]
@@ -73,7 +85,7 @@ class _List:
         [(folder_id, _)] = self.made("create_spreadsheet")
         return self.folders.files_in(str(folder_id))
 
-    def printed(self, name: str = "COT-2027-001_Packing_list.pdf") -> str:
+    def printed(self, name: str = "COT-2027-001_packing_list.pdf") -> str:
         return pdfium.PdfDocument(self.files()[name])[0].get_textpage().get_text_bounded()
 
     def row(self, name: str) -> list[Cell]:
@@ -91,7 +103,7 @@ async def test_the_first_list_makes_one_sheet_and_one_pdf(db_pool: Pool, tmp_pat
 
     shown = _one(await packing.start(), "EM-045")
 
-    assert sorted(packing.files()) == ["COT-2027-001_Packing_list", "COT-2027-001_Packing_list.pdf"]
+    assert sorted(packing.files()) == ["COT-2027-001_packing_list.pdf", "COT-2027-001_packing_list_datos"]
     assert "Packing list (20 pallets)" in shown.text
     assert "bruto 22,100" in shown.text
     assert "https://docs.google.com/spreadsheets/d/" in shown.text
@@ -111,7 +123,7 @@ async def test_nuevo_pdf_prints_an_edit_made_in_the_sheet(db_pool: Pool, tmp_pat
     _one(await packing.press("repdf"), "EM-045")
 
     assert "Carga revisada" in packing.printed()
-    assert await packing.names() == ["COT-2027-001_Packing_list.pdf"]
+    assert await packing.names() == ["COT-2027-001_packing_list.pdf"]
 
 
 async def test_a_bad_cell_keeps_the_old_pdf(db_pool: Pool, tmp_path: Path) -> None:
@@ -150,7 +162,7 @@ async def test_a_retry_after_drive_failed_makes_no_second_file(
     _one(await packing.start(), "EM-064")
     _one(await packing.press("repdf"), "EM-045")
 
-    assert await packing.names() == ["COT-2027-001_Packing_list.pdf"]
+    assert await packing.names() == ["COT-2027-001_packing_list.pdf"]
     assert len(set(packing.made("create_spreadsheet"))) == 1
 
 
@@ -158,7 +170,7 @@ async def test_a_sent_list_is_kept_and_the_next_is_numbered(db_pool: Pool, tmp_p
     """R-E23: what was sent stays as it was."""
     packing = _List(db_pool, tmp_path)
     await packing.start()
-    sent = packing.files()["COT-2027-001_Packing_list.pdf"]
+    sent = packing.files()["COT-2027-001_packing_list.pdf"]
     async with db_pool.connection() as conn:
         await conn.execute("UPDATE exports_documents SET sent_at = now()")
     packing.row("Observaciones")[1] = "Otra"
@@ -166,8 +178,8 @@ async def test_a_sent_list_is_kept_and_the_next_is_numbered(db_pool: Pool, tmp_p
     await packing.press("repdf")
     await packing.press("repdf")
 
-    assert await packing.names() == ["COT-2027-001_Packing_list.pdf", "COT-2027-001_Packing_list_2.pdf"]
-    assert packing.files()["COT-2027-001_Packing_list.pdf"] == sent
+    assert await packing.names() == ["COT-2027-001_packing_list.pdf", "COT-2027-001_packing_list_2.pdf"]
+    assert packing.files()["COT-2027-001_packing_list.pdf"] == sent
 
 
 async def test_corregir_keeps_an_edited_word(db_pool: Pool, tmp_path: Path) -> None:
@@ -189,7 +201,7 @@ async def test_correcto_records_the_list(db_pool: Pool, tmp_path: Path) -> None:
     packing = _List(db_pool, tmp_path)
     await packing.start()
 
-    _one(await packing.press("packok"), "EM-011")
+    _one(await packing.confirm(), "EM-011")
 
     async with db_pool.connection() as conn:
         assert (await documents.get(conn, packing.id)).packing_list_at is not None
@@ -206,3 +218,27 @@ async def test_without_the_seller_the_sheet_is_made_and_the_pdf_waits(db_pool: P
     assert "Vendedor" in refused.text
     packing.row("Vendedor")[1] = "Empresa Ejemplo SAC"
     _one(await packing.press("repdf"), "EM-045")
+
+
+async def test_a_new_ticket_weight_rewrites_the_lines_and_the_old_correcto_does_nothing(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-E23, R-E37: the same weight keeps what was typed; another one writes the lines again."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.row("Observaciones")[1] = "Carga revisada"
+    first = packing.correct
+    await packing.press("reticket")
+    await packing.chat.send("21000")
+
+    async with db_pool.connection() as conn:
+        noted = await documents.get(conn, packing.id)
+    assert (noted.packing_stale, noted.packing_printed_at) == (True, None)
+    await packing.chat.press(first)
+    async with db_pool.connection() as conn:
+        assert (await documents.get(conn, packing.id)).packing_list_at is None
+
+    shown = _one(await packing.press("packing"), "EM-045")
+
+    assert "bruto 21,000" in shown.text
+    assert "Carga revisada" in packing.printed()

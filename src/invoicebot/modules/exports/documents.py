@@ -28,6 +28,10 @@ class Documents:
     ticket_at: datetime | None = None
     packing_list_at: datetime | None = None
     packing_sheet_id: str | None = None
+    #: When the PDF "Correcto" may confirm was drawn; None once it no longer stands.
+    packing_printed_at: datetime | None = None
+    #: The Sheet's lines are of an older ticket weight or version.
+    packing_stale: bool = False
     invoice_ok_at: datetime | None = None
     invoice_ok_by: str | None = None
     sent_at: datetime | None = None
@@ -44,11 +48,15 @@ class Documents:
 
     @property
     def unsent(self) -> bool:
-        """Whether the forwarder lacks the documents: never sent, or the list was redone since."""
-        if self.sent_at is None:
+        """Whether the forwarder lacks the documents: never sent, or the list is being or was redone."""
+        if self.sent_at is None or self.packing_list_at is None:
             return True
-        return self.packing_list_at is not None and self.sent_at < self.packing_list_at
+        return self.sent_at < self.packing_list_at
 
+
+#: The facts a change to the list clears: it is drawn and confirmed again.
+LIST_UNDONE: Mapping[str, object] = {"packing_list_at": None, "packing_printed_at": None}
+BL_UNAPPROVED: Mapping[str, object] = {"bl_approved_at": None, "bl_approved_by": None}
 
 _COLUMNS = tuple(name for name in Documents.__slots__)
 _SELECT = sql.SQL("SELECT {} FROM exports_documents WHERE operation_id = %s").format(
@@ -110,8 +118,14 @@ async def save_weight(
 
 
 async def drop_weights(conn: AsyncConnection[Any], operation_id: int) -> None:
-    """Forget the kept weights: they belong to the lines of the version agreed until now (E-D455)."""
+    """Forget the kept weights: they belong to the lines of the version agreed until now (E-D455).
+
+    A made list's lines are of that version too, so they are marked out of date.
+    """
     await conn.execute("DELETE FROM exports_weights WHERE operation_id = %s", (operation_id,))
+    await conn.execute(
+        "UPDATE exports_documents SET packing_stale = true WHERE operation_id = %s", (operation_id,)
+    )
 
 
 def _audited(value: object) -> str | None:

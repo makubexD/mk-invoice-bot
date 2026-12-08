@@ -23,7 +23,7 @@ from invoicebot.modules.sales import api as sales_api
 
 #: How the PDF is recorded in ``exports_files``.
 KIND = "packing_list"
-_STEM = "Packing_list"
+_STEM = "packing_list"
 _PDF_MIME = "application/pdf"
 #: What the page holds (R-E38); a longer value of the records is cut, and the Sheet shows it.
 _BUYER_LINES, _LINE_CHARS, _DESCRIPTION_CHARS = 6, 90, 120
@@ -72,7 +72,7 @@ async def make(
     if sheet_id is None:
         if lines is None:
             raise packing_data.PackingListError("A", _STEM)
-        sheet_id = await seams.folders.create_spreadsheet(folder_id, f"{operation.number}_{_STEM}")
+        sheet_id = await seams.folders.create_spreadsheet(folder_id, f"{operation.number}_{_STEM}_datos")
         tab = (await seams.sheets.tabs(sheet_id))[0]
         rows = packing_data.to_rows(await _prefill(ctx, seams, operation, customer, lines))
         await seams.sheets.replace_tab(sheet_id, tab, rows)
@@ -84,10 +84,14 @@ async def make(
         rows = await _rows(seams, sheet_id, tab)
         if lines is not None:
             rows = await _write_lines(seams, (sheet_id, tab), rows, lines, held.ticket_kg)
+    if lines is not None:
+        await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, {"packing_stale": False})
     data = packing_data.from_rows(rows)
     pictures = await images.pictures(ctx.conn)
     pdf = await asyncio.to_thread(packing_pdf.draw, data, pictures)
     pdf_id = await _save_pdf(ctx, seams, operation, folder_id, pdf)
+    drawn = {"packing_printed_at": ctx.now}
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, drawn)
     return Made(data, sheet_id, pdf_id)
 
 

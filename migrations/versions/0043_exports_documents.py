@@ -21,6 +21,8 @@ _STATEMENTS = (
         ticket_at timestamptz,
         packing_list_at timestamptz,
         packing_sheet_id text,
+        packing_printed_at timestamptz,
+        packing_stale boolean NOT NULL DEFAULT false,
         invoice_ok_at timestamptz,
         invoice_ok_by text,
         sent_at timestamptz,

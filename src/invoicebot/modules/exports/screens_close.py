@@ -8,17 +8,16 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.exports import documents, packing_data, packing_file, records, unit
+from invoicebot.modules.exports import documents, packing_data, records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
-from invoicebot.modules.exports.screens_bl import resealed
 from invoicebot.modules.exports.screens_card import card, collected
 from invoicebot.modules.exports.screens_load import load_day
+from invoicebot.modules.exports.screens_packing import SEALS, change_seals
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
 
 #: The seals a port inspection replaces.
-_SEALS = ("seal_customs", "seal_line")
 _VESSEL_MAX = 60
 #: Date, vessel and arrival date.
 _SAILING_LINES = 3
@@ -32,7 +31,7 @@ async def _seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     noted = await records.get_unit(ctx.conn, operation.id)
     rows = tuple(
         button("sealof", unit.label(name), f"{operation.id}_{name}")
-        for name in _SEALS
+        for name in SEALS
         if getattr(noted, name, None)
     )
     if not rows:
@@ -45,7 +44,7 @@ async def _seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 @screen("sealof")
 async def _seal_of(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     operation_arg, _, column = arg.partition("_")
-    if column not in _SEALS or (operation := await workable(ctx, operation_arg)) is None:
+    if column not in SEALS or (operation := await workable(ctx, operation_arg)) is None:
         return
     await ctx.set_focus("new_seal", {"operation": operation.id, "column": column})
     await ctx.reply("EM-062", record=operation.number)
@@ -57,7 +56,7 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     state = ctx.focus.state if ctx.focus is not None else {}
     column = str(state.get("column"))
     operation = await workable(ctx, str(state.get("operation", "")))
-    if operation is None or column not in _SEALS:
+    if operation is None or column not in SEALS:
         await ctx.close_focus()
         return
     noted = await records.get_unit(ctx.conn, operation.id)
@@ -65,39 +64,18 @@ async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text
     if noted is None or not new:
         await ctx.reply("EM-062", record=operation.number)
         return
-    held = await documents.get(ctx.conn, operation.id)
-    seals = {name: getattr(noted, name) or "" for name in _SEALS} | {column: new}
-    if held.packing_sheet_id is not None:
-        try:
-            await packing_file.reseal(seams, held.packing_sheet_id, **seals)
-        except (packing_data.PackingListError, StorageUnavailable):
-            await ctx.reply("EM-064", record=operation.number)
-            return
-    await _resealed(ctx, operation, held, (column, getattr(noted, column) or "", new))
+    try:
+        await change_seals(ctx, seams, operation, {column: new})
+    except (packing_data.PackingListError, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number)
+        return
+    await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {column: new})
     await ctx.close_focus()
-    if held.packing_sheet_id is None:
+    if (await documents.get(ctx.conn, operation.id)).packing_sheet_id is None:
         await card(ctx, seams, operation.id)
         return
     again = (button("repdf", ctx.texts["EM-533"], operation.id),)
     await ctx.reply("EM-063", record=operation.number, buttons=again)
-
-
-async def _resealed(
-    ctx: ModuleContext,
-    operation: records.Operation,
-    held: documents.Documents,
-    change: tuple[str, str, str],
-) -> None:
-    """Note the seal ``(column, old, new)``; the list is to be redone and the BL approved again."""
-    column, old, new = change
-    by = By(ctx.person, ctx.now)
-    await records.save_unit(ctx.conn, by, operation, {column: new})
-    changes: dict[str, object] = {"bl_approved_at": None, "bl_approved_by": None}
-    if held.packing_sheet_id is not None:
-        changes["packing_list_at"] = None
-    if held.bl_checks is not None:
-        changes["bl_checks"] = resealed(held.bl_checks, column, old, new)
-    await documents.save(ctx.conn, by, operation, changes)
 
 
 @screen("sail")
@@ -140,7 +118,13 @@ async def _sailed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: s
 
 
 async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, _upload: Upload) -> None:
-    """The regularised DAM closes the operation (EM-061); it is not compared (E-D410)."""
+    """After "Zarpó" the regularised DAM closes the operation (EM-061); it is not compared (E-D410).
+
+    Before that the file is only kept: the numbered DAM exists from loading day.
+    """
+    if (await documents.get(ctx.conn, operation.id)).sailed_on is None:
+        await card(ctx, seams, operation.id)
+        return
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None:
         raise RuntimeError("an operation without its quotation")

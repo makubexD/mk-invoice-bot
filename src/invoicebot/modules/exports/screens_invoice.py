@@ -242,6 +242,19 @@ async def _settle(ctx: ModuleContext, operation: records.Operation, *, answered:
     await _sum(ctx, operation, counted)
 
 
+async def recheck_invoice(ctx: ModuleContext, operation: records.Operation) -> None:
+    """Another version is in use: say when what was invoiced no longer adds up to it (R-E20, EM-052).
+
+    shortcut: only the totals are compared; the filed document is not read again for its lines.
+    """
+    counted = _counted(await _issued(ctx, operation))
+    if not counted or any(f.total is None for f in counted):
+        return
+    net = invoice.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
+    if net != (await agreed_proforma(ctx, operation)).total:
+        await _sum(ctx, operation, counted)
+
+
 async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[records.File]) -> None:
     """EM-052; the invoice step is done exactly while the sum is the proforma's."""
     proforma = await agreed_proforma(ctx, operation)

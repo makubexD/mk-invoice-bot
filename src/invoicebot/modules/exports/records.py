@@ -177,7 +177,8 @@ SELECT o.id, 'documents', CASE
 FROM exports_operations o
 JOIN exports_documents d ON d.operation_id = o.id
 CROSS JOIN LATERAL (SELECT d.ticket_at AT TIME ZONE %(zone)s AS ticket) t
-WHERE o.state = 'open' AND d.ticket_at IS NOT NULL AND d.sent_at IS NULL
+WHERE o.state = 'open' AND d.ticket_at IS NOT NULL
+  AND (d.sent_at IS NULL OR d.packing_list_at IS NULL OR d.sent_at < d.packing_list_at)
 ON CONFLICT DO NOTHING
 """
 _DUE_SQL = """

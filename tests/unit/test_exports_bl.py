@@ -10,7 +10,7 @@ import pytest
 from invoicebot.modules.exports import bl
 
 _WANTED = bl.Wanted(
-    consignee="Andina Foods S.A.C.",
+    consignee="Empresa Ejemplo S.A.C.",
     loading_port="CALLAO",
     destination_port="Port Everglades",
     codes={"container": "MSKU1234565", "seal_customs": "AB12345", "seal_line": "ML-778899"},
@@ -20,7 +20,7 @@ _WANTED = bl.Wanted(
     tare_kg=Decimal(3900),
 )
 _DRAFT = """BILL OF LADING - DRAFT
-CONSIGNEE: ANDINA FOODS SAC
+CONSIGNEE: EMPRESA EJEMPLO SAC
 PORT OF LOADING: CALLAO    PORT OF DISCHARGE: PORT EVERGLADES
 CONTAINER MSKU 123456-5  SEALS AB12345 / ML778899
 20 PALLETS   TOTAL 1,200 CASES
@@ -107,7 +107,11 @@ def test_compare_longer_description_does_not_answer_for_the_shorter() -> None:
 
 @pytest.mark.parametrize(
     ("old", "field"),
-    [("GASEOSA COLA", "line_2"), ("ANDINA FOODS SAC", "consignee"), ("PORT EVERGLADES", "destination_port")],
+    [
+        ("GASEOSA COLA", "line_2"),
+        ("EMPRESA EJEMPLO SAC", "consignee"),
+        ("PORT EVERGLADES", "destination_port"),
+    ],
 )
 def test_compare_text_that_is_not_found_is_unread_not_wrong(old: str, field: str) -> None:
     """R-E27: a description or a name written otherwise is ``?``, never ``✗``."""

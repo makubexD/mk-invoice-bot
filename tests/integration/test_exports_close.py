@@ -64,7 +64,7 @@ async def test_a_new_seal_goes_to_the_sheet_and_the_list_is_sent_again(db_pool: 
     """R-E29: the Sheet, "Nuevo PDF", no BL approval, to be sent again, versions still closed."""
     made = _List(db_pool, tmp_path)
     await made.start()
-    await made.press("packok")
+    await made.confirm()
     operation_id = made.id
     async with db_pool.connection() as conn:
         operation = await records.get_operation(conn, operation_id)
@@ -83,8 +83,9 @@ async def test_a_new_seal_goes_to_the_sheet_and_the_list_is_sent_again(db_pool: 
     noted = await _noted(db_pool, operation_id)
     assert (noted.packing_list_at, noted.bl_approved_at) == (None, None)
     assert (await _sale(db_pool, operation.quote_id)).versions_closed
+    assert noted.unsent
     await made.press("repdf")
-    await made.press("packok")
+    await made.confirm()
     assert (await _noted(db_pool, operation_id)).unsent
 
 
@@ -112,7 +113,10 @@ async def test_the_dam_closes_and_a_closed_operation_only_takes_files(db_pool: P
     chat = exports_chat(db_pool, tmp_path, "telegram")
     operation_id, quote_id = await _operation(db_pool, chat)
     await _documents_done(db_pool, operation_id, quote_id)
+    _one(await _upload(chat, operation_id, "dam"), "EM-011")  # before "Zarpó" it is only kept
+    assert (await _state(db_pool, operation_id))[0] == "open"
     async with db_pool.connection() as conn:
+        await conn.execute("UPDATE exports_documents SET sailed_on = current_date")
         await conn.execute(
             "INSERT INTO exports_reminders (operation_id, kind, due_at) VALUES (%s, 'documents', now())",
             (operation_id,),

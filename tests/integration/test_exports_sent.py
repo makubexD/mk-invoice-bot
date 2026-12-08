@@ -141,7 +141,7 @@ async def _adopt(pool: Pool, tmp_path: Path, product_id: int | None) -> tuple[_L
     """A made list and an accepted invoice, then v2 with 500 cases is adopted."""
     packing = _List(pool, tmp_path)
     await packing.start()
-    await packing.press("packok")
+    await packing.confirm()
     async with pool.connection() as conn:
         await conn.execute("UPDATE exports_documents SET invoice_ok_at = now()")
         cur = await conn.execute("SELECT quote_id FROM exports_operations WHERE id = %s", (packing.id,))
