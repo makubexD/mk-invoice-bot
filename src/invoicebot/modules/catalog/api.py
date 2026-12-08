@@ -79,7 +79,7 @@ from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.search import Hit, HitKind
-from invoicebot.modules.catalog.settings import ANEXO_ADDRESS_MAX, CatalogSettings, LoadSource
+from invoicebot.modules.catalog.settings import ANEXO_ADDRESS_MAX, CatalogSettings, CompanyAnexo, LoadSource
 from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
@@ -105,6 +105,7 @@ from invoicebot.modules.catalog.texts_es import (
 from invoicebot.sunat.port import SunatPort
 
 __all__ = [
+    "ANEXOS_KEY",
     "CANDIDATES_MAX",
     "LOAD_ACTOR",
     "NAME_MAX",
@@ -113,6 +114,7 @@ __all__ = [
     "Branch",
     "CatalogDenied",
     "CatalogSettings",
+    "CompanyAnexo",
     "CostPrice",
     "CostPrices",
     "Hit",
@@ -145,9 +147,11 @@ __all__ = [
     "get_customer",
     "get_product",
     "get_supplier",
+    "host_anexos",
     "latest_prices",
     "load_dictionary",
     "load_matching",
+    "loading_branches",
     "match_names",
     "open_catalog",
     "product_categories",
@@ -159,6 +163,8 @@ __all__ = [
 
 NAME: Final = "catalog"
 OPEN_BUTTON_ID: Final = ids.OPEN
+#: The setting that holds the company's own anexos (R-C9).
+ANEXOS_KEY: Final = "catalog.company_anexos"
 
 #: The period of a load that read no dated row.
 _NO_PERIOD: Final = "\u2014"
@@ -183,9 +189,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     if deps is None:
         raise ValueError("catalog needs the SUNAT port")
     recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
-    anexos = Setting(
-        "catalog.company_anexos", COMPANY, ANEXOS_LABEL, AnexoKind(ANEXO_ADDRESS_MAX), ANEXOS_REFUSAL
-    )
+    anexos = Setting(ANEXOS_KEY, COMPANY, ANEXOS_LABEL, AnexoKind(ANEXO_ADDRESS_MAX), ANEXOS_REFUSAL)
     live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck, anexos))
     dictionary = _host_dictionary(live.current)  # the dictionary is the host's
     return Module(
@@ -464,6 +468,22 @@ async def delivery_branches(conn: AsyncConnection[Any], areas: AbstractSet[str])
     return await parties.branches_with_service(conn, DELIVERY_SERVICES)
 
 
+async def loading_branches(conn: AsyncConnection[Any], areas: AbstractSet[str]) -> list[parties.Branch]:
+    """Return the branches of any party that load containers (R-E6).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    return await parties.branches_with_service(conn, DELIVERY_SERVICES[:1])
+
+
+def host_anexos(erp: ErpConfig) -> Sequence[Any]:  # the host file's YAML
+    """The company's anexos as ``erp.yaml`` gives them; a reader follows :data:`ANEXOS_KEY` (R-E6)."""
+    anexos: Sequence[Any] = erp.modules.get("catalog", {}).get("company_anexos", [])
+    return anexos
+
+
 async def get_branch(
     conn: AsyncConnection[Any], areas: AbstractSet[str], branch_id: int
 ) -> parties.Branch | None:
@@ -501,6 +521,8 @@ async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], part
     Someone who may view only payees gets the reduced view (least privilege, E-D048, coordinator decision
     2026-12-01): names, RUC and status fields. Everything else is empty.
 
+    A supplier viewer without ``view_bank`` gets no bank account (R-E6).
+
     Raises:
         CatalogDenied: the areas may view neither suppliers nor payees, or ask for a vendor
             without ``view_payees``.
@@ -512,9 +534,9 @@ async def get_supplier(conn: AsyncConnection[Any], areas: AbstractSet[str], part
         return None
     if party.kind == "vendor":
         require(areas, "view_payees")
-    if allowed(areas, "view_suppliers"):
-        return party
-    return _reduced(party)
+    if not allowed(areas, "view_suppliers"):
+        return _reduced(party)
+    return party if allowed(areas, "view_bank") else replace(party, bank=None)
 
 
 async def get_customer(conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int) -> Party | None:
