@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
+from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
@@ -26,7 +27,7 @@ from invoicebot.kernel.files import (
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
-from invoicebot.kernel.wiring import SeamSlot
+from invoicebot.kernel.wiring import MailSenderSlot, SeamSlot
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records, rights
@@ -43,7 +44,7 @@ _NAME_CHARS = 20
 _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
 #: 29/02 comes back within this many years.
 _YEARS_AHEAD = 8
-#: The states that take prices; without mail a request only reaches "Borrador".
+#: The states that take prices.
 OPEN_STATES = ("draft", "sent")
 #: A request in one of these has nothing left to cancel.
 CLOSED_STATES = ("cancelled", "rejected")
@@ -67,6 +68,7 @@ class Seams:
     sunat: SunatPort
     reader: FileReader | None
     sale_cancelled: SaleCancelled
+    mail: MailSenderSlot
     #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
     #: none of ``slots``, so a queue of them never makes another person's file wait.
     filing: asyncio.Lock = field(default_factory=asyncio.Lock)
@@ -176,9 +178,16 @@ def paged(
 
 async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
     """The ``{lines}`` of §5: a quantity and a product name each."""
+    return await listing_of(ctx.conn, ctx.areas, lines)
+
+
+async def listing_of(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], lines: Sequence[records.Line]
+) -> str:
+    """:func:`listing` where there is no message to answer."""
     shown = []
     for line in lines[:_LINES_SHOWN]:
-        product = await catalog_api.get_product(ctx.conn, ctx.areas, line.product_id)
+        product = await catalog_api.get_product(conn, areas, line.product_id)
         name = "" if product is None else product.name[:_NAME_CHARS]
         shown.append(f"{plain(line.quantity)} × {name}")
     text = "\n".join(shown)

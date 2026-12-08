@@ -76,9 +76,18 @@ def raw(text: str, labels: list[str]) -> dict[str, Any]:
     return {"id": "m1", "threadId": "t1", "labelIds": labels, "internalDate": "1796724000000", "raw": data}
 
 
-def report(sender: str, action: str) -> str:
+#: What Gmail writes on its own delivery report, with invented signature values.
+VERDICT = (
+    'mx.google.com;\n dkim=pass header.i=@googlemail.com header.s=s1 header.b="abc;def";\n'
+    " spf=none (google.com: postmaster@mail.example.com is not permitted) smtp.helo=mail.example.com;\n"
+    " dmarc=pass (p=QUARANTINE sp=QUARANTINE dis=NONE) header.from=googlemail.com"
+)
+
+
+def report(sender: str, action: str, *verdicts: str) -> str:
+    stamped = "".join(f"Authentication-Results: {v}\n" for v in verdicts or (VERDICT,))
     return (
-        f"From: Mail Delivery Subsystem <{sender}>\n"
+        stamped + f"From: Mail Delivery Subsystem <{sender}>\n"
         "In-Reply-To: <abc@mail.example.com>\n"
         'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\n\n'
         "--b\nContent-Type: text/plain\n\nNo llego.\n"
@@ -257,6 +266,32 @@ async def test_only_gmails_failed_report_is_a_bounce(
     assert (read.report, read.bounced_id) == (True, bounced)
 
 
+@pytest.mark.parametrize(
+    "verdicts",
+    [
+        ("",),
+        ("mx.google.com; dmarc=fail (p=QUARANTINE) header.from=googlemail.com",),
+        ("mx.google.com; dmarc=pass header.from=example.com",),
+        ("mx.example.com; dmarc=pass header.from=googlemail.com",),
+        ('mx.google.com; spf=pass (domain of "a; dmarc=pass header.from=googlemail.com"@example.com)',),
+        ("mx.google.com; dkim=pass header.i=@googlemail.com",),
+        # The sender's own header sits under the one Gmail adds.
+        ("mx.google.com; dmarc=fail header.from=googlemail.com", VERDICT),
+    ],
+)
+async def test_a_report_gmail_does_not_vouch_for_is_no_bounce(
+    gmail: FakeGmail, mail: GmailCompanyMail, verdicts: tuple[str, ...]
+) -> None:
+    """R-Q10, E-D357: a report written in Gmail's name but not passing its checks changes nothing."""
+    text = report("mailer-daemon@googlemail.com", "failed", *verdicts)
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.report, read.bounced_id) == (True, "")
+
+
 async def test_a_message_over_the_cap_comes_with_its_headers_only(
     gmail: FakeGmail, mail: GmailCompanyMail
 ) -> None:
@@ -365,3 +400,41 @@ async def test_without_a_start_time_only_the_thread_is_searched(
 
     assert await mail.find_sent("send-1", None, "t1") is None
     assert [request.url.path.rsplit("/", 2)[1] for request in gmail.requests] == ["threads"]
+
+
+async def test_a_draft_with_html_carries_both_parts(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q56: the mail leaves as plain text and as HTML."""
+    gmail.answers["POST drafts"] = {"id": "r1", "message": {"id": "m9", "threadId": "t1"}}
+
+    await mail.save_draft(MailDraft(("a@example.com",), "Hola", "S", html="<p>Hola</p>"), "send-1")
+
+    sent = gmail.raw_of()
+    assert sent.get_content_type() == "multipart/alternative"
+    parts = [(part.get_content_type(), part.get_content().strip()) for part in sent.iter_parts()]
+    assert parts == [("text/plain", "Hola"), ("text/html", "<p>Hola</p>")]
+
+
+async def test_read_gives_the_snippet_as_one_line(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q57: Gmail's snippet, unescaped and without line breaks."""
+    body = raw("From: a@example.com\nSubject: S\n\nHola\n", ["INBOX"])
+    gmail.answers["GET messages/m1"] = {**body, "snippet": "Precio &amp; plazo\r\nmanana"}
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.snippet.split() == ["Precio", "&", "plazo", "manana"]
+    assert "\n" not in read.snippet
+
+
+async def test_a_report_names_only_the_addresses_that_failed(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q10: a delivered address is not a failed one."""
+    delivered = "\nFinal-Recipient: rfc822; ok@example.com\nAction: delivered\n\n--b--\n"
+    text = report("mailer-daemon@googlemail.com", "failed").replace("\n--b--\n", delivered)
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.failed_to == ("nobody@example.invalid",)

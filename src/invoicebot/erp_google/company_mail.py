@@ -12,12 +12,13 @@ import logging
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage, Message
 from email.policy import Policy, default
 from email.utils import parseaddr
+from html import unescape
 from typing import Any
 
 import httpx
@@ -43,6 +44,12 @@ API = "https://gmail.googleapis.com/gmail/v1/users/me"
 SEND_HEADER = "X-Invoicebot-Send"
 #: Who writes the delivery report of a mail Gmail could not deliver (E-D352).
 _MAIL_SYSTEM = "mailer-daemon@googlemail.com"
+#: Gmail's name in the verdict it writes on top of a received message, and the domain its own
+#: reports pass DMARC for (E-D357).
+_AUTHSERV = "mx.google.com"
+_MAIL_DOMAIN = _MAIL_SYSTEM.rpartition("@")[2]
+#: Where a verdict can repeat text the sender chose.
+_COMMENT_OR_QUOTE = re.compile(r'"(?:[^"\\]|\\.)*"|\([^()]*\)')
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
 _METADATA = ("From", "Subject", "Message-ID", SEND_HEADER)
@@ -143,17 +150,41 @@ def _bounded_parse(raw: bytes) -> Message:
     return message_from_bytes(raw, policy=default.clone(message_factory=new_part))
 
 
-def _failed(message: Message) -> bool:
-    """Whether a delivery report says that delivery failed, not only that it is delayed."""
+def _failures(message: Message) -> list[Message]:
+    """The recipients' blocks of a delivery report that say delivery failed, not only that it waits."""
+    found: list[Message] = []
     for part in message.walk():
         if part.get_content_type() != "message/delivery-status":
             continue
         blocks = part.get_payload()
-        if isinstance(blocks, list) and any(
-            isinstance(block, Message) and _line(block.get("Action")).lower() == "failed" for block in blocks
-        ):
-            return True
-    return False
+        if isinstance(blocks, list):
+            found += [
+                block
+                for block in blocks
+                if isinstance(block, Message) and _line(block.get("Action")).lower() == "failed"
+            ]
+    return found
+
+
+def _recipient(block: Message) -> str:
+    """The address of a ``Final-Recipient: rfc822; a@b`` line, lower-cased."""
+    return _line(block.get("Final-Recipient")).rpartition(";")[2].strip().lower()
+
+
+def _from_gmail(message: Message) -> bool:
+    """Whether Gmail says the message passes DMARC for its mail system (E-D357).
+
+    ``From`` is whatever the sender wrote. Only the topmost verdict counts: Gmail adds its own above
+    the headers a message arrives with.
+    """
+    verdicts = message.get_all("Authentication-Results") or []
+    if not verdicts:
+        return False
+    authserv, *results = _COMMENT_OR_QUOTE.sub(" ", str(verdicts[0])).split(";")
+    dmarc = [w for r in results if (w := r.lower().split()) and w[0].startswith("dmarc=")]
+    if authserv.strip().lower() != _AUTHSERV or len(dmarc) != 1:
+        return False
+    return dmarc[0][0] == "dmarc=pass" and f"header.from={_MAIL_DOMAIN}" in dmarc[0]
 
 
 def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
@@ -163,7 +194,11 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         str(message.get_param("report-type", "")).lower() == "delivery-status"
     )
     bounced = ""
-    if report and sender == _MAIL_SYSTEM and not meta.sent and _failed(message):
+    ours = sender == _MAIL_SYSTEM and not meta.sent and _from_gmail(message)
+    failures = _failures(message) if report and ours else []
+    failed_to: tuple[str, ...] = ()
+    if failures:
+        failed_to = tuple(filter(None, map(_recipient, failures)))[:_MAX_NAMES]
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
     names = (_line(part.get_filename()) for part in message.walk() if part.get_filename())
@@ -178,6 +213,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         send_id=_line(message.get(SEND_HEADER)),
         report=report,
         bounced_id=bounced,
+        failed_to=failed_to,
     )
 
 
@@ -204,6 +240,8 @@ def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
     message["Subject"] = subject
     message[SEND_HEADER] = send_id
     message.set_content(draft.body)
+    if draft.html:
+        message.add_alternative(draft.html, subtype="html")
     for file in draft.files:
         maintype, _, subtype = file.mime.partition("/")
         message.add_attachment(file.data, maintype=maintype, subtype=subtype, filename=file.name)
@@ -289,7 +327,8 @@ class GmailCompanyMail:
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-                return _parsed(_meta(body), raw)
+                snippet = _line(unescape(str(body.get("snippet", ""))))
+                return replace(_parsed(_meta(body), raw), snippet=snippet)
             except _TooLarge:
                 return await self._headers_only(message_id)
             except ValueError as err:

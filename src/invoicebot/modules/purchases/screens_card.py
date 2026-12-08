@@ -100,6 +100,8 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
 def _rows(ctx: ModuleContext, request: records.Request, owed: Decimal) -> tuple[Button, ...]:
     """What fits the state and the person's rights (R-Q74, R-Q77)."""
     rows = []
+    if request.state == "draft":
+        rows.append(button("send", ctx.texts["CP-115"], request.id))
     if request.state in OPEN_STATES:
         rows.append(button("price", ctx.texts["CP-120"], request.id))
     visible_pay = may_pay(ctx)

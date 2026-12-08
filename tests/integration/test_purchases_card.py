@@ -57,7 +57,7 @@ async def test_the_card_of_each_state(db_pool: Pool, tmp_path: Path, channel: Ch
     assert card[-1].rule_id == "CP-168"
     assert "10 × Gaseosa A" in card[-1].text
     assert "Borrador · venta COT-2027-001" in card[-1].text
-    assert _titles(card) == ["Escribir precios", "Anular", "Volver"]
+    assert _titles(card) == ["Enviar", "Escribir precios", "Anular", "Volver"]
 
     card = await chat.press(f"com_card_{priced}")
     assert card[-1].rule_id == "CP-169"
