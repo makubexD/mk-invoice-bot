@@ -23,6 +23,8 @@ from invoicebot.store.invoices import touch_window, window_open
 #: The payload of the template's "Ver avisos" quick reply: the press only has to release.
 NOTICES_PRESS = "k_avisos"
 CHANNEL: Final = "whatsapp"
+#: What only the person's own message releases, after ``release`` has checked it (E-D276).
+CHECKED_ON_RELEASE: Final = (texts_es.SUMMARY_TEXT,)
 
 
 class HeldNotice:

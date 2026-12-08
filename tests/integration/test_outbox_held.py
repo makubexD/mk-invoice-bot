@@ -337,10 +337,11 @@ async def test_the_sweep_leaves_an_unswept_row_for_the_person_s_own_message(
 ) -> None:
     """R-Q8, E-D276: a taken-back summary is not released by the sweep, so it cannot skip the check."""
     await _reset(db_pool)
-    await _queue(db_pool, "resumen")
+    await _queue(db_pool, "resumen", "aviso")
     async with db_pool.connection() as conn:
         await conn.execute(
-            "UPDATE outbox SET payload_json = jsonb_set(payload_json, '{rule_id}', '\"K-012\"')"
+            "UPDATE outbox SET payload_json = jsonb_set(payload_json, '{rule_id}', '\"K-012\"') "
+            "WHERE payload_json->>'text' = 'resumen'"
         )
     whatsapp = _WindowedChannel()
 
@@ -358,5 +359,5 @@ async def test_the_sweep_leaves_an_unswept_row_for_the_person_s_own_message(
     await sender.send_pending()
     await sender.send_pending()
 
-    assert whatsapp.sent == []
+    assert whatsapp.sent == ["aviso"]
     assert await _waiting(db_pool) == ["resumen"]
