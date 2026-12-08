@@ -61,3 +61,17 @@ Files: the ERP runbook and `docs/architecture.md`: how to turn receipts on (modu
 "Ajustes").
 
 Test: `uv run pytest -q tests/unit`
+
+## Handoff after step 5
+
+The owner's request for this run: build, PR, review (security auditor too), merge on `pr-ready` 0. Never use mk-exec.
+No deploy. `TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/join_test`.
+
+For step 6:
+
+- `wiring/receipts.py` has `view()`, `target_of()` and `intake()`; reuse them.
+- Capture steps that read the config and so need the person's view: extract (`flows_by_profile` in `app.py`), route,
+  validate, SUNAT recheck, fetch and deliver. `_deliver_registry` picks by flow name from `cfg.flows`, so build the
+  receipts deliverer from the view. Check also `on_dead=notify_dead` and the start-up `reevaluate`.
+- A job has `invoice_id`; the invoice head gives `profile_id`; `erp.services.db_senders.get()` gives the person.
+- Prove the path end to end with real handlers: filed under the person's folder and row, another buyer refused.
