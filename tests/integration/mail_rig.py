@@ -108,6 +108,11 @@ class FakeMail:
         found = self.messages.values()
         return tuple(m.id for m in found if m.thread_id == thread_id and "DRAFT" not in m.labels)
 
+    async def thread_headers(self, thread_id: str) -> tuple[ReadMail, ...]:
+        self._raise("thread_headers")
+        found = self.messages.values()
+        return tuple(m for m in found if m.thread_id == thread_id and "DRAFT" not in m.labels)
+
     async def read(self, message_id: str) -> ReadMail | None:
         self._raise("read")
         return self.messages.get(message_id)

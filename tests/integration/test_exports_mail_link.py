@@ -35,6 +35,7 @@ from invoicebot.store.db import Pool
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 FORWARDER = "booking@agencia.example"
+OTHER_FORWARDER = "otra@carga.example"
 
 
 @dataclass
@@ -78,7 +79,7 @@ class Rig:
 async def rig(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Rig]:
     await clear_mail_tables(db_pool)
     chat = exports_chat(db_pool, tmp_path, "telegram")
-    chat.erp_modules = {**chat.erp_modules, "exports": {"forwarder_emails": [FORWARDER]}}
+    chat.erp_modules = {**chat.erp_modules, "exports": {"forwarder_emails": [FORWARDER, OTHER_FORWARDER]}}
     await chat.send("/embarques")
     door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
@@ -198,3 +199,23 @@ async def test_other_senders_are_left(rig: Rig, sender: str, on_a_card: str | No
 
     assert await rig.rows("SELECT 1 FROM exports_mail") == []
     assert await rig.rows("SELECT routed_to FROM k_mail_seen") == [(None,)]
+
+
+async def test_unverified_senders_raise_a_bounded_number_of_questions(rig: Rig) -> None:
+    """R-E31: three wait at once and the third says so; a verified sender is still asked about."""
+    await rig.operation("COT-2027-001")
+    for number in range(1, 6):
+        await rig.arrives(f"t{number}", f"Booking 1000{number}", verified=False)
+
+    asked = await sent(rig.pool, "EM-070")
+    assert len(asked) == 3
+    assert len(await sent(rig.pool, "EM-089")) == 1
+
+    await rig.arrives("t9", "Booking 99999")
+    assert len(await sent(rig.pool, "EM-070")) == 4
+
+    await rig.chat.press(asked[0].buttons[-1].id)  # "Ninguna" frees one
+    await rig.arrives("t4", "Booking 10004", verified=False)
+    assert len(await sent(rig.pool, "EM-070")) == 5
+    await rig.arrives("t6", "Booking 10006", sender=OTHER_FORWARDER, verified=False)
+    assert len(await sent(rig.pool, "EM-070")) == 6  # another sender has its own three

@@ -6,6 +6,7 @@ what is sent is exactly what was shown, with nobody added.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -19,7 +20,7 @@ from invoicebot.modules.exports import documents, letters, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 
-#: The newest messages of a thread that are read for its addresses.
+#: The newest messages of a thread that count for its addresses.
 _THREAD_READ = 30
 #: Mail Gmail set aside, or a person threw away, says nothing about who is in the thread.
 _SET_ASIDE = frozenset({"SPAM", "TRASH"})
@@ -50,9 +51,8 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
     Raises:
         StorageUnavailable: the mailbox cannot be read now.
     """
-    held = (await mailbox.thread_messages(thread_id))[-_THREAD_READ:]
-    read = [mail for message_id in held if (mail := await mailbox.read(message_id)) is not None]
-    mails = [mail for mail in read if not _SET_ASIDE.intersection(mail.labels)]
+    held = (await mailbox.thread_headers(thread_id))[-_THREAD_READ:]
+    mails = [mail for mail in held if not _SET_ASIDE.intersection(mail.labels)]
     outside = [i for i, mail in enumerate(mails) if not (mail.sent or mail.report)]
     outside = [i for i in outside if mails[i].sender != company]
     if not outside:
@@ -112,12 +112,31 @@ async def _noted(
         await documents.save(conn, by, operation, {"bl_asked_at": at})
 
 
-async def bounced(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-    """The mail came back: a bounced load notice is offered again, and EM-079."""
+async def bounced(
+    task: TaskContext, conn: AsyncConnection[Any], send: MailSend, forwarders: Collection[str]
+) -> None:
+    """The mail came back: what it told is offered again, and EM-079."""
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
-    if operation is not None and send.record.split(":")[1] == NOTICE:
-        await records.reopen_notice(conn, By(send.sent_by, task.now()), operation)
+    if operation is not None:
+        by = By(send.sent_by, task.now())
+        _, kind, carried = send.record.split(":")
+        # A report that names only copied addresses says the forwarder has the documents.
+        missed = not send.failed_to or any(a in forwarders for a in send.failed_to)
+        if kind == NOTICE:
+            await records.reopen_notice(conn, by, operation)
+        elif carried != "0" and missed and operation.state == "open":
+            await _unsend(conn, by, operation, carried)
     await not_delivered(task, conn, send)
+
+
+async def _unsend(conn: AsyncConnection[Any], by: By, operation: records.Operation, carried: str) -> None:
+    """Mark the list and the invoice to be sent again (R-E32, E-D484).
+
+    A list made since is waiting already, and the quotation's versions stay closed.
+    """
+    noted = await documents.get(conn, operation.id)
+    if noted.sent_at is not None and carried == str(letters.stamp(noted)):
+        await documents.save(conn, by, operation, {"sent_at": None, "sent_by": None})
 
 
 async def not_delivered(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:

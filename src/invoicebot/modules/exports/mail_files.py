@@ -1,7 +1,7 @@
 """The files a mail brought, saved in ``5_Correos`` after the watch's commit (R-E34, R-E35).
 
 Names and bytes are a stranger's: the saved name is ours and the content decides what is kept. A mail
-whose files could not be saved stays waiting and is tried again.
+whose files could not be saved stays waiting and is tried again, a few times (E-D482).
 """
 
 from __future__ import annotations
@@ -17,7 +17,7 @@ from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records
 from invoicebot.modules.exports.audit import By
@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 #: The most files of one mail that are kept.
 _MAX_FILES: Final = 5
+#: The tries of a mail that cannot be reached, spread over about three quarters of an hour.
+_MAX_ATTEMPTS: Final = 10
 _NAME_SHOWN: Final = 60
 _WORD: Final = "correo"
 MIMES: Final[Mapping[str, str]] = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
@@ -37,7 +39,7 @@ OFFERED: Final = ("booking", "ticket", "bl_draft", "bl_final", "dam")
 
 
 async def run(task: TaskContext, seams: Seams) -> None:
-    """Read every waiting mail; one that fails is left for the next run."""
+    """Read every waiting mail; one that fails is tried again until it is given up."""
     if (mailbox := seams.mail) is None:
         return
     async with task.transaction() as conn:
@@ -45,8 +47,27 @@ async def run(task: TaskContext, seams: Seams) -> None:
     for row in waiting:
         try:
             await _read_mail(task, seams, mailbox, row)
+        except SignInNeeded:
+            logger.warning("exports mail: not read until the account is signed in again")
+            return
         except (StorageUnavailable, StorageRefused) as err:
             logger.warning("exports mail %s: not read: %s", row.message_id, type(err).__name__)
+            await _failed(task, row, refused=isinstance(err, StorageRefused))
+
+
+async def _failed(task: TaskContext, row: records.MailRow, *, refused: bool) -> None:
+    """Count the failure; a refusal, or one too many, is not tried again and is told (EM-088).
+
+    A mail of an operation that is no longer open is dropped without a word, as a read one is.
+    """
+    async with task.transaction() as conn:
+        tried = await records.count_attempt(conn, row.message_id)
+        operation = await records.get_operation(conn, row.operation_id or 0)
+    if operation is None or operation.state != "open":
+        async with task.transaction() as conn:
+            await records.set_mail_kind(conn, row.message_id, "linked")
+    elif refused or tried >= _MAX_ATTEMPTS:
+        await _give_up(task, operation, row.message_id, "EM-088")
 
 
 async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row: records.MailRow) -> None:
@@ -63,11 +84,24 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
         async with task.transaction() as conn:
             await mail_in.offer(task, conn, operation, mail)
             await records.set_mail_kind(conn, row.message_id, "files")
+    if mail.oversized and (theirs or forwarder):
+        await _give_up(task, operation, row.message_id, "EM-087", sender=mail.sender)
+        return
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
     for part, file in enumerate(found[:_MAX_FILES]):
         await _keep(task, seams, operation, (f"{row.message_id}:{part}", mail), file, theirs)
     async with task.transaction() as conn:
         await records.set_mail_kind(conn, row.message_id, "linked")
+
+
+async def _give_up(
+    task: TaskContext, operation: records.Operation, message_id: str, text_id: str, sender: str = ""
+) -> None:
+    """Tell that the mail has to be opened in Gmail, and read it no more, in one transaction."""
+    async with task.transaction() as conn:
+        await records.set_mail_kind(conn, message_id, "linked")
+        for person in sorted(await task.holders(conn, ids.AREA)):
+            await task.notify(conn, person, text_id, record=operation.number, sender=sender)
 
 
 async def _keep(
