@@ -66,7 +66,8 @@ Files: `src/invoicebot/modules/sales/records.py`, `payments.py`, `summary.py`, `
   `current_version`. Discarding and releasing as in R-E20.
 - Add one sentence to R-Q36 pointing to R-E20.
 - Cases: a held quotation with a new version is still listed in Por cobrar; a draft with a higher total leaves the
-  payment state unchanged; a discarded number is not reused; an unheld quotation behaves as before.
+  payment state unchanged; a discarded number is not reused; releasing a cancelled sale with a pending draft leaves it cancelled and the draft
+  discarded; an unheld quotation behaves as before.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_cancel.py`.
 
 ## Step 5: editing the draft of a held quotation `[inline: state rules, judgment]`
@@ -79,7 +80,7 @@ Files: `src/invoicebot/modules/sales/drafts.py`, `drive.py`, `versions.py`, `scr
 - A frozen version is never edited and its PDF never replaced. With `versions_closed_at`: VE-098. Any send path to the
   customer built by then keeps the state `accepted`.
 - Cases: the draft's lines edit and its PDF is made; closed versions answer VE-098 from the card and from a stale
-  press; a frozen version refuses edits.
+  press; a frozen version refuses edits; a discarded version is not listed, copied or offered.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_card.py`.
 
 ## Step 6: the empty module `[inline: wiring]`
