@@ -10,8 +10,8 @@ from invoicebot.modules.receipts.settings import ReceiptSettings
 
 _SECTION: dict[str, Any] = {
     "account": "owner",
-    "folder_id": "FOLDER_1",
-    "sheet": {"spreadsheet_id": "SHEET_1", "tab": "Recibos"},
+    "folder_id": "1ExampleReceiptsFolderId000",
+    "sheet": {"spreadsheet_id": "1ExampleReceiptsSheetId0000", "tab": "Recibos"},
 }
 
 
@@ -23,8 +23,8 @@ def test_the_section_is_read() -> None:
     """R-U2: the account, the folder and the sheet come from ``modules.receipts``."""
     settings = ReceiptSettings.from_erp(_erp(_SECTION))
 
-    assert (settings.account, settings.folder_id) == ("owner", "FOLDER_1")
-    assert (settings.sheet.spreadsheet_id, settings.sheet.tab) == ("SHEET_1", "Recibos")
+    assert (settings.account, settings.folder_id) == ("owner", "1ExampleReceiptsFolderId000")
+    assert (settings.sheet.spreadsheet_id, settings.sheet.tab) == ("1ExampleReceiptsSheetId0000", "Recibos")
 
 
 @pytest.mark.parametrize(

@@ -9,7 +9,8 @@ from pydantic import BaseModel, ConfigDict, Field
 from invoicebot.kernel.config import ErpConfig
 
 NAME = "receipts"
-_GOOGLE_ID = r"^[A-Za-z0-9_-]+$"
+#: A Drive or Sheets id, as capture's sinks accept it.
+_GOOGLE_ID = r"^[A-Za-z0-9_-]{10,200}$"
 
 
 class ReceiptSheet(BaseModel):
