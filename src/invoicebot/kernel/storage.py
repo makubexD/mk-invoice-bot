@@ -32,6 +32,10 @@ class StorageRefused(StorageUnavailable):
     """
 
 
+class SignInNeeded(StorageRefused):
+    """The account has to be signed in again: nothing is wrong with what was asked for."""
+
+
 @dataclass(frozen=True)
 class DriveItem:
     """One entry of a Drive folder; ``md5`` is an uploaded file's content checksum, None for the rest."""

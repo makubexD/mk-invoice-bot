@@ -312,6 +312,7 @@ async def test_a_message_over_the_cap_comes_with_its_headers_only(
 
     assert read is not None
     assert (read.sender, read.subject, read.attachment_names) == ("a@example.com", "Fotos", ())
+    assert read.oversized
 
 
 async def test_a_deleted_message_reads_as_none(mail: GmailCompanyMail) -> None:
@@ -641,3 +642,63 @@ async def test_an_oversized_attachment_is_refused(gmail: FakeGmail, mail: GmailC
     gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
 
     assert await mail.attachments("m1") == ()
+
+
+async def test_a_threads_headers_come_in_one_request(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-E32: a reply's addresses need no message downloaded."""
+    from_agency = meta(
+        "m1",
+        ["INBOX"],
+        Authentication_Results=_VOUCHED,
+        From="a@example.com",
+        To="us@example.com, b@example.com",
+    )
+    draft = meta("m2", ["DRAFT"], From="us@example.com")
+    report = meta(
+        "m3", ["INBOX"], Content_Type='multipart/report; report-type="delivery-status"; boundary="x"'
+    )
+    gmail.answers["GET threads/t1"] = {"messages": [from_agency, draft, report]}
+
+    first, second = await mail.thread_headers("t1")
+
+    assert (first.sender, first.recipients) == ("a@example.com", ("us@example.com", "b@example.com"))
+    assert (first.verified, first.report) == (True, False)
+    assert (second.id, second.report, second.verified) == ("m3", True, False)
+    assert len(gmail.requests) == 1
+    assert "Authentication-Results" in gmail.requests[0].url.params.get_list("metadataHeaders")
+
+
+@pytest.mark.parametrize(
+    "headers",
+    [
+        # The verdict under Gmail's own is the sender's to write.
+        [("Authentication-Results", "mx.google.com; dmarc=fail"), ("Authentication-Results", _VOUCHED)],
+        [("Authentication-Results", _VOUCHED), ("From", "b@other.example")],
+    ],
+)
+async def test_a_threads_forged_headers_verify_nothing(
+    gmail: FakeGmail, mail: GmailCompanyMail, headers: list[tuple[str, str]]
+) -> None:
+    """R-E31, R-E32: only the topmost verdict counts, and one From."""
+    message = meta("m1", ["INBOX"], From="a@example.com")
+    message["payload"]["headers"][:0] = [{"name": n, "value": v} for n, v in headers]
+    gmail.answers["GET threads/t1"] = {"messages": [message]}
+
+    [read] = await mail.thread_headers("t1")
+
+    assert read.verified is False
+
+
+async def test_a_message_over_the_cap_keeps_its_verified_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E31: a big mail of a vouched sender links by itself like any other."""
+    gmail.answers["GET messages/m1"] = raw("From: a@example.com\n\n" + "x" * CAP, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta(
+        "m1", ["INBOX"], Authentication_Results=_VOUCHED, From="a@example.com"
+    )
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.verified, read.oversized) == (True, True)
