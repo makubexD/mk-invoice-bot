@@ -166,7 +166,7 @@ from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import OutboxSender, Transport
 from invoicebot.queue.worker import HEAVY, Handler, Worker
 from invoicebot.reload import reload_config
-from invoicebot.routing.router import compile_rules
+from invoicebot.routing.router import CompiledRule, compile_rules
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.runtime_config import ConfigRejected, RuntimeConfig, load_runtime_config
 from invoicebot.sandbox import (
@@ -480,40 +480,24 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings))
         sources = _media_sources(wirings)
         late.fill(ChannelMedia(sources, settings.data_dir / "erp" / "media", cfg.limits.media), google_tokens)
-        handlers = {
-            **_media_handlers(cfg, sources, settings, pool),
-            **_portal_handlers(pool, probe_http, _probe_deps(pool, cfg, settings, prefixes)),
-            EXTRACT_STEP: _extract_handler(pool, cfg, settings, prefixes),
-            ROUTE_STEP: make_route_handler(pool, cfg, directory, rules),
-            FETCH_STEP: make_fetch_handler(
-                pool,
-                cfg,
-                directory,
-                _fetch_registries(
-                    settings,
-                    cfg,
-                    directory,
-                    guarded_http,
-                    _InboxDeps(http, graph_http, google_tokens),
-                    _FetcherDeps(
-                        _sol_fetcher(cfg, directory, store, prefixes),
-                        prefixes,
-                        PoolLearnedPortals(pool),
-                        sunat_port,
-                    ),
-                ),
-                settings.data_dir,
-                schedules=_fetch_schedules(directory),
-            ),
-            FETCH_PROGRESS_STEP: make_fetch_progress_handler(pool),
-            BOUNCE_CHECK_STEP: make_bounce_check_handler(
-                pool, cfg, _bounce_readers(settings, cfg, graph_http)
-            ),
-            SEND_DOCUMENTS_STEP: make_send_documents_handler(pool, settings.data_dir),
-            CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(pool, settings.data_dir),
-            FETCH_KEY_STEP: _key_fetch_handler(pool, cfg, sunat_port, settings.data_dir),
-        }
-        handlers |= _validation_handlers(cfg, pool, http, sunat_secrets)
+        started = _Started(
+            settings=settings,
+            cfg=cfg,
+            pool=pool,
+            store=store,
+            directory=directory,
+            rules=rules,
+            prefixes=prefixes,
+            sunat_port=sunat_port,
+            sources=sources,
+            google_tokens=google_tokens,
+            sunat_secrets=sunat_secrets,
+            http=http,
+            graph_http=graph_http,
+            guarded_http=guarded_http,
+            probe_http=probe_http,
+        )
+        handlers = _job_handlers(started)
         deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
         worker = Worker(
@@ -535,29 +519,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             pool, transports, policy=_hold_policy(cfg, wirings, pool), may_send=_send_check(cfg, erp)
         )
         _check_dump_url(settings.database_url)
-        daily_tasks = _daily_tasks(
-            cfg,
-            DailyRuns(
-                backup=partial(_run_backup, settings, cfg, pool, drive),
-                retention=partial(_run_retention, pool, cfg),
-                housekeeping=partial(
-                    housekeep, pool, settings.data_dir, cfg.ops.retention_days.chat_documents
-                ),
-                padron=partial(_run_padron_refresh, pool, guarded_http, cfg, settings.data_dir),
-                digest=partial(daily_digest, pool, cfg.profiles, cfg.gaps),
-                github_health=_github_health_run(github_app, pool, cfg),
-            ),
-        )
-        background: dict[str, TaskFactory] = {
-            "worker": worker.run,
-            "outbox": partial(_send_forever, sender),
-            "park": partial(_park_forever, pool, cfg.limits.question_timeout_h),
-            "reevaluate": partial(_reevaluate_at_start, pool, cfg, directory),
-            "daily": partial(daily_forever, pool, cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)),
-            "selfcheck": partial(
-                selfcheck_forever, pool, cfg.profiles, cfg.ops.self_alerts, settings.data_dir, disk_used_pct
-            ),
-        }
+        daily_tasks = _daily_tasks(cfg, _daily_runs(started, drive, github_app))
+        background = _background_tasks(started, worker, sender, daily_tasks, erp)
         background |= _optional_tasks(deliver, erp)
         async with (
             _settled(sunat_port),  # first in, last out: after the tasks that start records stopped
@@ -567,6 +530,91 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             _background(background),
         ):
             yield
+
+
+@dataclass(frozen=True)
+class _Started:
+    """What the process builds once at start and its jobs and background tasks share."""
+
+    settings: Settings
+    cfg: Config
+    pool: Pool
+    store: SecretStore
+    directory: StoreDirectory
+    rules: tuple[CompiledRule, ...]
+    prefixes: HelperPrefixes
+    sunat_port: RecordingPort
+    sources: dict[str, MediaSource]
+    google_tokens: dict[str, GoogleTokens]
+    sunat_secrets: Secrets | None
+    http: httpx.AsyncClient
+    graph_http: httpx.AsyncClient
+    guarded_http: httpx.AsyncClient
+    probe_http: httpx.AsyncClient
+
+
+def _job_handlers(d: _Started) -> dict[str, Handler]:
+    """The handler of every job step, except flow B's deliver steps."""
+    handlers: dict[str, Handler] = {
+        **_media_handlers(d.cfg, d.sources, d.settings, d.pool),
+        **_portal_handlers(d.pool, d.probe_http, _probe_deps(d.pool, d.cfg, d.settings, d.prefixes)),
+        EXTRACT_STEP: _extract_handler(d.pool, d.cfg, d.settings, d.prefixes),
+        ROUTE_STEP: make_route_handler(d.pool, d.cfg, d.directory, d.rules),
+        FETCH_STEP: make_fetch_handler(
+            d.pool,
+            d.cfg,
+            d.directory,
+            _fetch_registries(
+                d.settings,
+                d.cfg,
+                d.directory,
+                d.guarded_http,
+                _InboxDeps(d.http, d.graph_http, d.google_tokens),
+                _FetcherDeps(
+                    _sol_fetcher(d.cfg, d.directory, d.store, d.prefixes),
+                    d.prefixes,
+                    PoolLearnedPortals(d.pool),
+                    d.sunat_port,
+                ),
+            ),
+            d.settings.data_dir,
+            schedules=_fetch_schedules(d.directory),
+        ),
+        FETCH_PROGRESS_STEP: make_fetch_progress_handler(d.pool),
+        BOUNCE_CHECK_STEP: make_bounce_check_handler(
+            d.pool, d.cfg, _bounce_readers(d.settings, d.cfg, d.graph_http)
+        ),
+        SEND_DOCUMENTS_STEP: make_send_documents_handler(d.pool, d.settings.data_dir),
+        CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(d.pool, d.settings.data_dir),
+        FETCH_KEY_STEP: _key_fetch_handler(d.pool, d.cfg, d.sunat_port, d.settings.data_dir),
+    }
+    handlers |= _validation_handlers(d.cfg, d.pool, d.http, d.sunat_secrets)
+    return handlers
+
+
+def _background_tasks(
+    d: _Started,
+    worker: Worker,
+    sender: OutboxSender,
+    daily_tasks: list[DailyTask],
+    erp: ErpWiring | None,
+) -> dict[str, TaskFactory]:
+    """The tasks every running process keeps alive."""
+    return {
+        "worker": worker.run,
+        "outbox": partial(_send_forever, sender),
+        "park": partial(_park_forever, d.pool, d.cfg.limits.question_timeout_h),
+        "reevaluate": partial(_reevaluate_at_start, d.pool, d.cfg, d.directory),
+        "daily": partial(daily_forever, d.pool, d.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)),
+        "selfcheck": partial(
+            selfcheck_forever,
+            d.pool,
+            d.cfg.profiles,
+            d.cfg.ops.self_alerts,
+            d.settings.data_dir,
+            disk_used_pct,
+        ),
+    }
 
 
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
@@ -1308,6 +1356,18 @@ class DailyRuns:
     padron: Callable[[], Awaitable[None]]
     digest: Callable[[], Awaitable[None]]
     github_health: Callable[[], Awaitable[None]] | None
+
+
+def _daily_runs(d: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
+    """What the daily timetable runs."""
+    return DailyRuns(
+        backup=partial(_run_backup, d.settings, d.cfg, d.pool, drive),
+        retention=partial(_run_retention, d.pool, d.cfg),
+        housekeeping=partial(housekeep, d.pool, d.settings.data_dir, d.cfg.ops.retention_days.chat_documents),
+        padron=partial(_run_padron_refresh, d.pool, d.guarded_http, d.cfg, d.settings.data_dir),
+        digest=partial(daily_digest, d.pool, d.cfg.profiles, d.cfg.gaps),
+        github_health=_github_health_run(github_app, d.pool, d.cfg),
+    )
 
 
 def _check_dump_url(database_url: str | None) -> None:
