@@ -18,6 +18,8 @@ from invoicebot.modules.sales.audit import By, audit_change
 _CENT = Decimal("0.01")
 #: What the total column holds.
 TOTAL_MAX = Decimal("9999999999.99")
+#: What the price column holds.
+PRICE_MAX = Decimal("99999999.9999")
 
 
 #: The states "Nueva versión" applies to (R-Q36).

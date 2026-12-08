@@ -173,7 +173,9 @@ async def _save(
     priced: Sequence[records.Line],
 ) -> None:
     """Keep the prices, write the file, then ask the next missing price or show the result."""
-    if records.total_of(priced) > records.TOTAL_MAX:
+    # A tiny exchange rate gives a price no column holds, under a total that fits.
+    too_dear = any(line.price is not None and line.price > records.PRICE_MAX for line in priced)
+    if too_dear or records.total_of(priced) > records.TOTAL_MAX:
         await ctx.reply("VE-023")
         return
     await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, priced)

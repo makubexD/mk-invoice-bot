@@ -146,10 +146,25 @@ async def test_unreadable_folder_names_make_no_record(db_pool: Pool, tmp_path: P
     chat = sales_chat(db_pool, tmp_path, "telegram", deps=sales_deps(folders))
     await _party(db_pool, "Cliente Uno SL")
 
-    replies = await chat.press(_button(await _search(chat, "uno"), "Es este"))
+    confirm = _button(await _search(chat, "uno"), "Es este")
+    replies = await chat.press(confirm)
 
     assert replies[-1].rule_id == "VE-092"
     assert await _quotes(db_pool) == []
+    assert await chat.press(confirm), "a second press is answered, not ignored"
+
+
+async def test_long_legal_names_are_cut_in_the_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q19: a button description over the channel's limit does not stop the screen."""
+    chat = sales_chat(db_pool, tmp_path, "whatsapp", deps=sales_deps(FakeFolders(OPERATIONS)))
+    for word in ("Alfa", "Beta"):
+        await _party(db_pool, f"Comercializadora {word}")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET legal_name = repeat('Internacional ', 6)")
+
+    replies = await _search(chat, "comercializadora")
+
+    assert max(len(button.description or "") for button in replies[-1].buttons) == 72
 
 
 async def test_a_drive_failure_keeps_the_record(db_pool: Pool, tmp_path: Path) -> None:

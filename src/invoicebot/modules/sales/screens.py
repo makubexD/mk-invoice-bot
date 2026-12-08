@@ -3,9 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
-from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -25,6 +25,7 @@ class Seams:
     sunat: SunatPort
     operations_folder_id: str
     matching: catalog_api.Matching
+    turns: drive.Turns = field(default_factory=drive.Turns)
 
 
 def files_of(task: TaskContext, seams: Seams) -> drive.Files:
@@ -36,6 +37,7 @@ def files_of(task: TaskContext, seams: Seams) -> drive.Files:
         seams.settings.current,
         seams.operations_folder_id,
         task.timezone,
+        seams.turns,
     )
 
 
@@ -68,6 +70,10 @@ def step(name: str) -> Callable[[Screen], Screen]:
 
 
 def button(name: str, title: str, arg: object = "", description: str | None = None) -> Button:
-    """A ``ven_`` button; ``arg`` reaches the screen as text."""
+    """A ``ven_`` button; ``arg`` reaches the screen as text, and a long description is cut."""
     suffix = f"_{arg}" if arg != "" else ""
-    return Button(id=f"{ids.PREFIX}{name}{suffix}", title=title, description=description)
+    return Button(
+        id=f"{ids.PREFIX}{name}{suffix}",
+        title=title,
+        description=description and description[:BUTTON_DESCRIPTION_MAX],
+    )

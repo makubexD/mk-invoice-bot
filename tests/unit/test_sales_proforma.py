@@ -10,7 +10,7 @@ from decimal import Decimal
 import pytest
 
 from invoicebot.kernel.storage import Cell
-from invoicebot.modules.sales import proforma
+from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.records import Line
 
 RECORD = [
@@ -52,6 +52,10 @@ def _written(lines: Sequence[Line] = RECORD) -> tuple[_Sheets, proforma.Content]
     content = proforma.content_of(lines, Decimal("150.00"), TERMS)
     asyncio.run(proforma.write(sheets, "file", HEADING, content))
     return sheets, content
+
+
+def _edit(sheets: _Sheets, content: proforma.Content) -> proforma.HandEdit:
+    return proforma.hand_edit(_read(sheets), RECORD, proforma.digest(content), content)
 
 
 def _read(sheets: _Sheets) -> proforma.Content:
@@ -127,20 +131,17 @@ def test_an_edited_cell_is_a_hand_edit(name: str, row: int, column: int, value: 
     found = _read(sheets)
 
     assert proforma.is_hand_edit(found, proforma.digest(content), content)
-    edit = proforma.hand_edit(found, RECORD)
-    assert (len(edit.lines), edit.total, edit.terms) == (
-        2,
-        sheets.named["total"][0][0],
-        sheets.named["terms"][0][0],
-    )
+    edit = proforma.hand_edit(found, RECORD, proforma.digest(content), content)
+    total = sheets.named["total"][0][0] if name == "total" else records.total_of(edit.lines)
+    assert (len(edit.lines), edit.total, edit.terms) == (2, total, sheets.named["terms"][0][0])
 
 
 def test_an_added_row_has_no_product_and_the_others_keep_theirs() -> None:
     """R-Q31: a line whose product cannot be matched keeps its text with no product."""
-    sheets, _ = _written()
+    sheets, content = _written()
     sheets.named["lines"][3] = [Decimal(1), "caja", "Gaseosa nueva", Decimal(2), Decimal(2)]
 
-    edit = proforma.hand_edit(_read(sheets), RECORD)
+    edit = _edit(sheets, content)
 
     assert [(line.text, line.product_id) for line in edit.lines] == [
         ("Gaseosa A", 1),
@@ -164,26 +165,37 @@ def test_an_added_row_has_no_product_and_the_others_keep_theirs() -> None:
         ("total", 0, 0, "mucho"),
         ("total", 0, 0, None),
         ("terms", 0, 0, "x" * 501),
+        ("terms", 0, 0, "A 30 días\u202e"),
+        ("lines", 0, 2, "Gaseosa\nA"),
+        ("lines", 0, 1, "ca\u200bja"),
     ],
 )
 def test_an_unreadable_cell_is_an_error(name: str, row: int, column: int, value: Cell) -> None:
     """R-Q31: nothing is guessed."""
-    sheets, _ = _written()
+    sheets, content = _written()
     sheets.named[name][row][column] = value
 
     with pytest.raises(proforma.ProformaUnreadable):
-        proforma.hand_edit(_read(sheets), RECORD)
+        _edit(sheets, content)
 
 
 @pytest.mark.parametrize("grown", ["rows", "columns"])
 def test_a_range_made_bigger_by_hand_is_an_error(grown: str) -> None:
     """R-Q31: more rows or columns than the template's range are refused."""
-    sheets, _ = _written()
+    sheets, content = _written()
     row: list[Cell] = [Decimal(1), "u", "Gaseosa", Decimal(1), Decimal(1)]
     sheets.named["lines"] = [row] * 31 if grown == "rows" else [[*row, "extra"]]
 
     with pytest.raises(proforma.ProformaUnreadable):
-        proforma.hand_edit(_read(sheets), RECORD)
+        _edit(sheets, content)
+
+
+def test_terms_of_several_lines_are_kept() -> None:
+    """R-Q31: a line break in the terms is no unsafe character."""
+    sheets, content = _written()
+    sheets.named["terms"] = [["A 30 días\nContra documentos"]]
+
+    assert _edit(sheets, content).terms == "A 30 días\nContra documentos"
 
 
 def test_more_lines_than_the_range_holds_are_refused() -> None:

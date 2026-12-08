@@ -12,7 +12,8 @@ from datetime import date
 from decimal import Decimal
 
 from invoicebot.kernel.storage import Cell, SheetValues
-from invoicebot.modules.sales.records import Line, line_amount
+from invoicebot.modules.sales.records import Line, line_amount, total_of
+from invoicebot.text import has_unsafe_char
 
 #: The ranges the template must define (docs/runbook.md, P5).
 NUMBER, DATE, CUSTOMER, LINES = "quote_number", "quote_date", "customer", "lines"
@@ -127,18 +128,23 @@ def digest(content: Content) -> str:
 
 
 def is_hand_edit(found: Content, last_written: str, about_to_write: Content) -> bool:
-    """Whether some range holds neither what was last written nor what is about to be."""
-    parts = zip(
-        digest(found).split("."),
-        last_written.split("."),
-        digest(about_to_write).split("."),
-        strict=True,
-    )
-    return any(part not in (old, new) for part, old, new in parts)
+    """Whether some range holds nothing the bot wrote, tried to write or is about to write.
+
+    ``last_written`` is one digest, or several joined by ``|`` after writes that did not finish.
+    """
+    return any(_edited(found, last_written, about_to_write))
 
 
-def hand_edit(found: Content, record: Sequence[Line]) -> HandEdit:
+def _edited(found: Content, last_written: str, about_to_write: Content) -> list[bool]:
+    """Per range, lines, total and terms: whether a person changed it."""
+    known = [one.split(".") for one in (*last_written.split("|"), digest(about_to_write))]
+    return [part not in bots for part, *bots in zip(digest(found).split("."), *known, strict=True)]
+
+
+def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_to_write: Content) -> HandEdit:
     """The file's lines, total and terms; a line keeps its product when its text is unchanged.
+
+    The total cell holds no formula, so one left as the bot wrote it follows the file's lines.
 
     Raises:
         ProformaUnreadable: a number that cannot be read, too many rows or too long a cell.
@@ -148,8 +154,9 @@ def hand_edit(found: Content, record: Sequence[Line]) -> HandEdit:
         raise ProformaUnreadable("rows")
     known = {line.text.strip(): line for line in record}
     lines = tuple(_line(row, known) for row in rows if row)
-    total = _number(_single(found.total), _TOTAL)
-    return HandEdit(lines, total, _text(_single(found.terms), _TERMS_MAX))
+    total_edited = _edited(found, last_written, about_to_write)[1]
+    total = _number(_single(found.total) if total_edited else total_of(lines), _TOTAL)
+    return HandEdit(lines, total, _text(_single(found.terms), _TERMS_MAX, multiline=True))
 
 
 def _line(row: Sequence[Cell], known: dict[str, Line]) -> Line:
@@ -186,10 +193,13 @@ def _number(cell: Cell, size: tuple[int, int]) -> Decimal:
     return cell
 
 
-def _text(cell: Cell, limit: int) -> str:
+def _text(cell: Cell, limit: int, *, multiline: bool = False) -> str:
     if not isinstance(cell, str) or not cell.strip() or len(cell.strip()) > limit:
         raise ProformaUnreadable("text")
-    return cell.strip()
+    text = cell.strip()
+    if any(has_unsafe_char(part) for part in (text.split("\n") if multiline else [text])):
+        raise ProformaUnreadable("text")
+    return text
 
 
 def _single(grid: Grid) -> Cell:

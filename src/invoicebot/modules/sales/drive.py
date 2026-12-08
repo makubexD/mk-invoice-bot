@@ -1,14 +1,16 @@
 """The quotation's folder, proforma file and PDF in Drive (R-Q30, R-Q31).
 
 Runs after the handler's commit (E-D063). One job per quotation at a time, and each writes the record
-as it is once the job has its turn.
+as it is once the job has its turn. No transaction stays open while Drive or Sheets answers: a job
+reads, closes, calls Google, and stores the result in a second short transaction.
 """
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Callable
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -22,7 +24,20 @@ from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
 
 QUOTE_FOLDER = "1_Cotizacion"
 _PDF_MIME = "application/pdf"
-_LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext(%s))"
+
+
+class Turns:
+    """One file job per quotation at a time; a waiting job holds no database connection.
+
+    In-process, because the bot is one process.
+    """
+
+    def __init__(self) -> None:
+        self._locks: dict[int, asyncio.Lock] = {}
+
+    def of(self, quote_id: int) -> asyncio.Lock:
+        """The lock of one quotation."""
+        return self._locks.setdefault(quote_id, asyncio.Lock())
 
 
 @dataclass(frozen=True, slots=True)
@@ -36,6 +51,7 @@ class Files:
     settings: SalesSettings
     operations_folder_id: str
     timezone: str
+    turns: Turns = field(default_factory=Turns)
 
 
 @dataclass(frozen=True, slots=True)
@@ -57,30 +73,30 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
         proforma.ProformaUnreadable: the edited file cannot be read.
         proforma.TooManyLines: the record has more lines than the file holds.
     """
-    async with files.transaction() as conn:
-        quote = await _take_turn(conn, quote_id)
-        if quote.state != "draft":
-            return None
-        version = await records.current_version(conn, quote)
-        lines = await records.version_lines(conn, version.id)
-        content = proforma.content_of(lines, version.total, version.terms)
+    async with files.turns.of(quote_id):
+        async with files.transaction() as conn:
+            record = await _record(conn, quote_id)
+            if record.quote.state != "draft":
+                return None
+            earlier = await records.earlier_file(conn, record.quote, record.version)
+        quote, version = record.quote, record.version
+        content = proforma.content_of(record.lines, version.total, version.terms)
         folder_id = quote.folder_id or await files.folders.ensure_folder(
             files.operations_folder_id, proforma.folder_name(quote.number, customer.short_name)
         )
-        file_id = version.file_id or await _copy(
-            files, folder_id, quote, version, await records.earlier_file(conn, quote, version)
-        )
+        file_id = version.file_id or await _copy(files, folder_id, quote, version, earlier)
         if version.file_digest is not None:
             found = await proforma.read(files.sheets, file_id)
             if proforma.is_hand_edit(found, version.file_digest, content):
-                edit = proforma.hand_edit(found, lines)
-                await _take(conn, by, quote, edit)
-                await records.set_file(conn, quote, folder_id, file_id, proforma.digest(found))
-                return edit
+                edit = proforma.hand_edit(found, record.lines, version.file_digest, content)
+                return await _take(files, by, record, edit, (folder_id, file_id, proforma.digest(found)))
+            # Said before writing: a write that stops half way leaves ranges of both.
+            pending = f"{version.file_digest}|{proforma.digest(content)}"
+            await _remember(files, record, folder_id, file_id, pending)
         today = by.at.astimezone(ZoneInfo(files.timezone)).date()
         heading = proforma.Heading(quote.number, customer.name, today, valid_until(version, today))
         await proforma.write(files.sheets, file_id, heading, content)
-        await records.set_file(conn, quote, folder_id, file_id, proforma.digest(content))
+        await _remember(files, record, folder_id, file_id, proforma.digest(content))
     return None
 
 
@@ -91,30 +107,50 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
         LookupError: the version has no file yet (:func:`write_file` makes it).
     """
-    async with files.transaction() as conn:
-        quote = await _take_turn(conn, quote_id)
-        version = await records.current_version(conn, quote)
+    async with files.turns.of(quote_id):
+        async with files.transaction() as conn:
+            record = await _record(conn, quote_id)
+        quote, version = record.quote, record.version
         if quote.folder_id is None or version.file_id is None:
             raise LookupError(f"{quote.number} has no proforma file")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
         folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
         found = await files.folders.child(folder_id, name)
-        if found is None:
-            pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
-        else:
+        # Only the bot's own file is replaced: a person's upload of that name is kept (R-G10).
+        if found is not None and found.id == version.pdf_file_id:
             pdf_id = found.id
             await files.folders.replace_file(pdf_id, data, _PDF_MIME)
-        await records.set_pdf(conn, quote, pdf_id, name)
+        else:
+            pdf_id = await files.folders.put_file(folder_id, name, data, _PDF_MIME)
+        async with files.transaction() as conn:
+            await records.set_pdf(conn, quote, pdf_id, name)
     return pdf_id
 
 
-async def _take_turn(conn: AsyncConnection[Any], quote_id: int) -> records.Quote:
-    await conn.execute(_LOCK_SQL, (f"sales-file:{quote_id}",))
-    quote = await records.get_quote(conn, quote_id)
+@dataclass(frozen=True, slots=True)
+class _Record:
+    """The quotation as a job read it."""
+
+    quote: records.Quote
+    version: records.Version
+    lines: list[records.Line]
+
+
+async def _record(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = False) -> _Record:
+    quote = await records.get_quote(conn, quote_id, lock=lock)
     if quote is None:
         raise LookupError(f"no quotation {quote_id}")
-    return quote
+    version = await records.current_version(conn, quote)
+    return _Record(quote, version, await records.version_lines(conn, version.id))
+
+
+async def _remember(files: Files, read: _Record, folder_id: str, file_id: str, digest: str) -> None:
+    """Store what the file holds, unless the chat moved to another version or language meanwhile."""
+    async with files.transaction() as conn:
+        now = await _record(conn, read.quote.id, lock=True)
+        if (now.version.id, now.version.language) == (read.version.id, read.version.language):
+            await records.set_file(conn, now.quote, folder_id, file_id, digest)
 
 
 async def _copy(
@@ -140,6 +176,18 @@ def valid_until(version: records.Version, today: date) -> date:
     return version.valid_until or today + timedelta(days=version.validity_days)
 
 
-async def _take(conn: AsyncConnection[Any], by: By, quote: records.Quote, edit: proforma.HandEdit) -> None:
-    await records.replace_lines(conn, by, quote, edit.lines, edit.total)
-    await records.set_terms(conn, by, quote, edit.terms)
+async def _take(
+    files: Files, by: By, read: _Record, edit: proforma.HandEdit, written: tuple[str, str, str]
+) -> proforma.HandEdit | None:
+    """Give the record what the file says, under the quotation's lock.
+
+    None when the record changed since it was read: that change's own job looks at the file again.
+    """
+    async with files.transaction() as conn:
+        now = await _record(conn, read.quote.id, lock=True)
+        if now != read:
+            return None
+        await records.replace_lines(conn, by, now.quote, edit.lines, edit.total)
+        await records.set_terms(conn, by, now.quote, edit.terms)
+        await records.set_file(conn, now.quote, *written)
+    return edit

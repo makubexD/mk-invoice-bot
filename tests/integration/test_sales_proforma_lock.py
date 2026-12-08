@@ -4,11 +4,15 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator, Sequence
+from contextlib import asynccontextmanager
+from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
+from typing import Any
 
 import pytest
 import pytest_asyncio
+from psycopg import AsyncConnection
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from invoicebot.kernel.storage import Cell, StorageUnavailable
@@ -164,3 +168,69 @@ async def test_one_write_job_per_quotation_at_a_time(db_pool: Pool) -> None:
     sheet.release.set()
     assert await asyncio.gather(first, second) == [None, None]
     assert _products(sheet) == ["Gaseosa B"]
+
+
+async def test_a_failed_write_then_another_change_is_no_hand_edit(db_pool: Pool) -> None:
+    """R-Q31: ranges left from a write that stopped half way are the bot's own."""
+    folders, sheet = FakeFolders(), _StoppingSheet()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    await _lines(db_pool, quote, "Gaseosa A", "Gaseosa B")
+    sheet.stop_at = "total"
+    with pytest.raises(StorageUnavailable):
+        await drive.write_file(files, quote.id, BY, CUSTOMER)
+    sheet.stop_at = None
+    await _lines(db_pool, quote, "Gaseosa C")
+
+    assert await drive.write_file(files, quote.id, BY, CUSTOMER) is None
+    assert _products(sheet) == ["Gaseosa C"]
+
+
+async def test_a_waiting_job_and_google_hold_no_connection(db_pool: Pool) -> None:
+    """R-Q30, E-D063: no transaction is open while Sheets answers."""
+    folders, sheet = FakeFolders(), _HeldSheet()
+    open_now = 0
+
+    @asynccontextmanager
+    async def counted() -> AsyncIterator[AsyncConnection[Any]]:
+        nonlocal open_now
+        async with db_pool.connection() as conn:
+            open_now += 1
+            try:
+                yield conn
+            finally:
+                open_now -= 1
+
+    files = replace(_files(db_pool, folders, sheet), transaction=counted)
+    quote = await _draft(db_pool, "Gaseosa A")
+    jobs = [asyncio.create_task(drive.write_file(files, quote.id, BY, CUSTOMER)) for _ in range(3)]
+    await sheet.started.wait()
+    await asyncio.sleep(0.1)
+
+    assert open_now == 0
+    sheet.release.set()
+    await asyncio.gather(*jobs)
+
+
+async def test_a_persons_pdf_of_the_same_name_is_not_replaced(db_pool: Pool) -> None:
+    """R-G10: only the bot's own PDF gets new content."""
+    folders, sheet = FakeFolders(), FakeSheet()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    folder = folders.mkdir("root/COT-2027-001_Cliente Uno/1_Cotizacion")
+    theirs = await folders.put_file(folder, "COT-2027-001_proforma_v1.pdf", b"signed", "application/pdf")
+
+    assert await drive.save_pdf(files, quote.id) != theirs
+
+
+class _StoppingSheet(FakeSheet):
+    """Fails at one range's write."""
+
+    stop_at: str | None = None
+
+    async def write_named(self, spreadsheet_id: str, name: str, rows: Sequence[Sequence[Cell]]) -> None:
+        if name == self.stop_at:
+            raise StorageUnavailable
+        await super().write_named(spreadsheet_id, name, rows)
