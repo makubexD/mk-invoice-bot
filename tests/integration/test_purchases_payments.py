@@ -138,7 +138,26 @@ async def test_drive_down_saves_nothing_and_the_proof_can_come_again(db_pool: Po
     failed = await pay(chat, request, "10")
     saved = await chat.send_file(*_PROOF)
 
-    assert "No pude leer Drive" in failed[-1].text
+    assert failed[-1].rule_id == "CP-174"
+    assert "Pago_01.jpg" in saved[-1].text
+    assert len(await _rows(db_pool, _PAYMENTS)) == 1
+
+
+async def test_a_proof_sent_while_both_slots_are_busy_is_asked_again_not_refused(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q65: a busy moment is not a bad file; the same proof works afterwards."""
+    chat = Paying(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_pay_{request}")
+    replies = await chat.send("10")
+    await chat.press(_press(replies, "Banco A"))
+
+    async with chat.slots.hold(), chat.slots.hold():
+        busy = await chat.send_file(*_PROOF)
+    saved = await chat.send_file(*_PROOF)
+
+    assert [sent.rule_id for sent in busy] == ["CP-174"]
     assert "Pago_01.jpg" in saved[-1].text
     assert len(await _rows(db_pool, _PAYMENTS)) == 1
 

@@ -245,7 +245,11 @@ async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: s
     if (account := _drafted(ctx, seams, request, state)) is None:
         await _pick_again(ctx, seams, request, state)
         return
-    file = await sent_file(seams, msg)
+    try:
+        file = await sent_file(seams, msg)
+    except MediaUnavailable:
+        await ctx.reply("CP-174", record=await _record(ctx, request))
+        return
     if file is None or (ext := expenses_api.proof_extension(file.mime)) is None:
         await _refuse(ctx, request, msg, state)
         return

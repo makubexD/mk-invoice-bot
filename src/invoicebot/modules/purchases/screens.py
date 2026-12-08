@@ -18,7 +18,6 @@ from invoicebot.kernel.files import (
     Media,
     MediaFile,
     MediaRefused,
-    MediaUnavailable,
     SlowSlots,
 )
 from invoicebot.kernel.live_settings import LiveSection
@@ -84,13 +83,17 @@ async def expense_closed(ctx: ModuleContext, request: records.Request) -> bool:
 
 
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
-    """The file of the message, or None when it brings none that can be read."""
+    """The file of the message, or None when it brings none that can be read.
+
+    Raises:
+        MediaUnavailable: it cannot be read now, so the same file may work in a moment.
+    """
     if not msg.attachments:
         return None
     try:
         async with seams.slots.hold():
             return await seams.media.read(msg.channel, msg.attachments[0])
-    except (MediaRefused, MediaUnavailable):
+    except MediaRefused:
         return None
 
 

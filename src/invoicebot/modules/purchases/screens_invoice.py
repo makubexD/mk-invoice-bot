@@ -121,7 +121,11 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     if (found := await _at(ctx, seams, msg, _FILE, lock=True)) is None:
         return
     state, request = found
-    file = await sent_file(seams, msg)
+    try:
+        file = await sent_file(seams, msg)
+    except MediaUnavailable:
+        await ctx.reply("CP-174", record=await _record(ctx, request))
+        return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
         await ctx.reply("CP-075", record=await _record(ctx, request))
         return
@@ -169,7 +173,11 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         return
     attachment = Attachment.model_validate(state["attachment"])
     kept = msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
-    file = await sent_file(seams, kept)
+    try:
+        file = await sent_file(seams, kept)
+    except MediaUnavailable:
+        await ctx.reply("CP-180", record=await _record(ctx, request))
+        return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
         await ctx.set_focus(_FILE, {"request": request.id})
         await ctx.reply("CP-075", record=await _record(ctx, request))
