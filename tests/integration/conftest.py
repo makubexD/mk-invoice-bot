@@ -22,6 +22,7 @@ from alembic.config import Config
 from psycopg import AsyncConnection, conninfo, sql
 from psycopg_pool import AsyncConnectionPool
 
+from db_slots import DEFAULT_TEST_DATABASE_URL
 from invoicebot.channels.base import Attachment, InboundMessage
 from invoicebot.channels.fake import FakeChannel
 from invoicebot.config.loader import load_config
@@ -41,7 +42,6 @@ from invoicebot.store.db import create_pool
 from invoicebot.store.invoices import FileRecord, add_file
 
 REPO_ROOT = Path(__file__).resolve().parents[2]
-DEFAULT_TEST_DATABASE_URL = "postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_test"
 MAINTENANCE_DB = "postgres"
 
 
