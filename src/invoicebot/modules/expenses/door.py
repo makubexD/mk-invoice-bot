@@ -10,7 +10,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.wiring import SeamSlot
-from invoicebot.modules.expenses import after, drive, expenses, names, screens
+from invoicebot.modules.expenses import after, drive, expenses, names, queries, rights, screens
 from invoicebot.modules.expenses.records import ExpensesEnv, Payment, StagedFile
 
 Conn = AsyncConnection[Any]
@@ -74,6 +74,15 @@ def file_extension(mime: str) -> str | None:
 def sync(env: ExpensesEnv, expense_id: int, *, person: str) -> after.Job:
     """The job that brings an expense's folder and book rows up to date once its invoice is filed (R-G16)."""
     return after.after_message(env, expense_id, person=person, rewrite=True)
+
+
+async def may_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> bool:
+    """Whether this person may add to the expense, to say so before asking them anything."""
+    expense = await expenses.get(conn, expense_id)
+    if expense is None:
+        return False
+    covered = (await queries.scope(conn, person, areas)).creators
+    return rights.allowed(areas, "change", person=person, created_by=expense.created_by, covered=covered)
 
 
 async def settle(ctx: ModuleContext, env: ExpensesEnv, expense_id: int, staged: StagedFile | None) -> None:

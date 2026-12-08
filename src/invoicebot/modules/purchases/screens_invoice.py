@@ -12,7 +12,7 @@ from invoicebot.channels.base import Attachment, Button, InboundMessage
 from invoicebot.kernel import notices
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.drive_links import folder_url
-from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.files import MediaFile, MediaUnavailable
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
@@ -24,6 +24,7 @@ from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
     button,
+    expense_closed,
     may_pay,
     product_name,
     screen,
@@ -72,7 +73,7 @@ async def _fileable(
         await ctx.close_focus()
         await ctx.reply("CP-179", record=await _record(ctx, request))
         return None
-    return request
+    return None if await expense_closed(ctx, request) else request
 
 
 async def _at(
@@ -104,8 +105,7 @@ async def _read_xml(
     """What the XML says, when it is a factura the supplier issued; a total it lacks is zero."""
     if seams.reader is None:
         return None
-    async with seams.slots.hold():
-        read = await seams.reader.read(file)
+    read = await seams.reader.read(file)
     ruc = await _supplier_ruc(ctx, request)
     if read.kind != "factura" or read.doc is None or ruc is None or read.issuer != ruc:
         return None
@@ -133,7 +133,7 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         supplier = await supplier_name(ctx, request.supplier_id)
         await ctx.reply("CP-178", record=await _record(ctx, request), supplier=supplier)
         return
-    await _file(ctx, seams, request, read)
+    await _file(ctx, seams, request, read, "CP-174")
 
 
 def _doc_number(text: str) -> tuple[str, int] | None:
@@ -173,30 +173,44 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         await ctx.reply("CP-075", record=await _record(ctx, request))
         return
     typed = invoice.Found(state["doc"], total, request.currency, file.data, file.mime, ext)
-    await _file(ctx, seams, request, typed)
+    await _file(ctx, seams, request, typed, "CP-180")
 
 
-async def _file(ctx: ModuleContext, seams: Seams, request: records.Request, found: invoice.Found) -> None:
-    """File it from a message, and sync the expense after the commit."""
+async def _file(
+    ctx: ModuleContext, seams: Seams, request: records.Request, found: invoice.Found, retry: str
+) -> None:
+    """File it from a message, and sync the expense after the commit.
+
+    When nothing could be saved the question stays open and ``retry`` says what to send again.
+    """
     env = seams.expenses_env(ctx)
-    if (said := await _filed(ctx, seams, env, request, found)) is not None:
+    said, done = await _filed(ctx, seams, env, request, found, retry)
+    if done:
+        await ctx.close_focus()
+    if said is not None:
         ctx.after_commit(expenses_api.sync(env, said.expense_id, person=ctx.person))
 
 
-async def _filed(
+async def _filed(  # one filing, and the words for the way it came in
     ctx: ModuleContext,
     seams: Seams,
     env: expenses_api.ExpensesEnv,
     request: records.Request,
     found: invoice.Found,
-) -> expenses_api.PaymentShown | None:
-    """File it and say how it compares; None, with the reason said, when nothing was filed."""
+    retry: str,
+) -> tuple[expenses_api.PaymentShown | None, bool]:
+    """File it and say how it compares, or why not; the flag is False when a retry may work.
+
+    The focus is the caller's: a job must not close what the person has opened since.
+    """
     record = await _record(ctx, request)
     try:
-        said = await invoice.file(ctx, env, request, found)
-    except expenses_api.StorageUnavailable:
-        await ctx.reply("CP-174", record=record)
-        return None
+        # The slot bounds how many wait for expenses' lock with a connection in hand.
+        async with seams.slots.hold():
+            said = await invoice.file(ctx, env, request, found)
+    except (expenses_api.StorageUnavailable, MediaUnavailable):
+        await ctx.reply(retry, record=record)
+        return None, False
     except invoice.AlreadyFiled:
         refused = "CP-179"
     except payments.ExpenseCancelled:
@@ -204,16 +218,17 @@ async def _filed(
     except expenses_api.ExpensesDenied:
         refused = "CP-173"
     else:
-        await ctx.close_focus()
         await _compare(ctx, seams, request, found, said)
-        return said
-    await ctx.close_focus()
+        return said, True
     await ctx.reply(refused, record=record)
-    return None
+    return None, True
 
 
 async def _worded(ctx: ModuleContext, request: records.Request, gap: check.Gap) -> tuple[str, str]:
     """A difference as its amount and what it is of."""
+    if gap.currency is not None:
+        amounts = f"{money(gap.bought, request.currency)} → {money(gap.invoiced, gap.currency)}"
+        return amounts, ctx.texts["CP-176"]
     if gap.product_id is None:
         return money(gap.invoiced - gap.bought, request.currency), ctx.texts["CP-176"]
     return f"{plain(gap.bought)} → {plain(gap.invoiced)}", await product_name(ctx, gap.product_id)
@@ -243,8 +258,7 @@ async def _compare(
     supplier = await supplier_name(ctx, request.supplier_id)
     record = await _record(ctx, request)
     gross = money(found.total, found.currency)
-    gaps = await check.of_request(ctx, seams.matching, request)
-    short = await _shortfalls(ctx, seams, request)
+    gaps, short = await _differences(ctx, seams, request)
     if not gaps:
         with_igv = purchase_money.totals_of(found.total, igv_pct(ctx.settings))
         version = await records.shown_version(ctx.conn, request)
@@ -277,11 +291,14 @@ async def _compare(
     await _tell_assembly(ctx, seams, request, found.doc, short)
 
 
-async def _shortfalls(
+async def _differences(
     ctx: ModuleContext, seams: Seams, request: records.Request
-) -> tuple[assembly.Shortfall, ...]:
+) -> tuple[tuple[check.Gap, ...], tuple[assembly.Shortfall, ...]]:
+    """Both checks of the recorded invoice, its lines matched once."""
+    charged = await check.charged(ctx, seams.matching, request)
     pairs = seams.settings.current.assembly
-    return await assembly.shortfalls(ctx, seams.matching, request, pairs)
+    short = await assembly.shortfalls(ctx, request, pairs, charged)
+    return await check.of_request(ctx, request, charged), short
 
 
 async def _tell_assembly(
@@ -305,7 +322,7 @@ async def _tell_assembly(
             suppliers=", ".join(bought_from),
             assembled=plain(gap.assembled),
             gap=plain(gap.bought - gap.assembled),
-            value=money(gap.value, gap.currency),
+            value=" + ".join(money(amount, currency) for currency, amount in gap.values),
         )
         name = await product_name(ctx, gap.product_id)
         await _notice(ctx, seams, request, f"{plain(gap.bought)} → {plain(gap.assembled)} · {name}")
@@ -354,8 +371,7 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
     doc = f"{key.serie}-{key.numero}"
     failed = None
     try:
-        async with seams.slots.hold():
-            fetched = await seams.sunat.fetch_document(key, frozenset({"pdf", "xml"}))
+        fetched = await seams.sunat.fetch_document(key, frozenset({"pdf", "xml"}))
     except (SunatNotFound, SunatNotDownloadable, SunatInvalid):
         failed = "CP-077"
     except (SunatUnavailable, SunatBlocked) as err:
@@ -364,24 +380,25 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
     env, said, person = None, None, ""
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        request = await records.get_request(conn, request_id, lock=True)
-        if request is None or not may_pay(ctx):
+        # The person's rights and the request may have changed while SUNAT answered.
+        request = await visible_request(ctx, str(request_id), lock=True)
+        if request is None or request.state != "accepted" or not may_pay(ctx):
             return
         record = await _record(ctx, request)
+        supplier = await supplier_name(ctx, request.supplier_id)
         if failed is not None:
-            supplier = await supplier_name(ctx, request.supplier_id)
             await ctx.reply(failed, record=record, doc=doc, supplier=supplier)
             return
         files = {file.kind: file for file in fetched.files}
         xml = MediaFile(files["xml"].content, "application/xml", files["xml"].filename)
         if (read := await _read_xml(ctx, seams, request, xml)) is None or not read.total:
-            supplier = await supplier_name(ctx, request.supplier_id)
             await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier)
             return
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")
         env, person = seams.expenses_env(ctx), ctx.person
-        said = await _filed(ctx, seams, env, request, found)
+        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again.
+        said, _ = await _filed(ctx, seams, env, request, found, "CP-181")
     if said is not None and env is not None:
         await expenses_api.sync(env, said.expense_id, person=person)(task)
 
@@ -410,12 +427,15 @@ async def _noted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     note = None if text == _NO_NOTE else text[:_NOTE_CHARS]
     who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
     await ctx.close_focus()
-    for gap in await check.of_request(ctx, seams.matching, request):
-        merma = records.Merma(gap.product_id, gap.bought, gap.invoiced, note=note)
+    gaps, shortfalls = await _differences(ctx, seams, request)
+    for gap in gaps:
+        # The row has no currency column, so another currency is written into its note.
+        kept = " · ".join(word for word in (gap.currency, note) if word) or None
+        merma = records.Merma(gap.product_id, gap.bought, gap.invoiced, note=kept)
         await records.add_merma(ctx.conn, By(ctx.person, ctx.now), request, merma)
         amount, of = await _worded(ctx, request, gap)
         await ctx.reply("CP-066", record=await _record(ctx, request), gap=amount, product=of, who=who)
-    for short in await _shortfalls(ctx, seams, request):
+    for short in shortfalls:
         merma = records.Merma(
             short.product_id, short.bought, short.assembled, assembled=short.assembled, note=note
         )
@@ -434,7 +454,14 @@ async def _documents(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg:
     """CP-067: the expense's folder, for who may open expenses."""
     request = await visible_request(ctx, arg)
     folder = None
-    if request is not None and request.expense_id is not None and may_pay(ctx):
+    if (
+        request is not None
+        and request.expense_id is not None
+        and may_pay(ctx)
+        and await expenses_api.get_expense(
+            ctx.conn, ctx.areas, person=ctx.person, expense_id=request.expense_id
+        )
+    ):
         folder = (await expenses_api.shown(ctx.conn, request.expense_id)).folder_id
     if request is None or folder is None:
         await SCREENS["card"](ctx, seams, msg, arg)

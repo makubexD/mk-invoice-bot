@@ -71,6 +71,18 @@ def may_pay(ctx: ModuleContext) -> bool:
     return ctx.module_on("expenses") and rights.may_pay(None, ctx.areas, ctx.person)
 
 
+async def expense_closed(ctx: ModuleContext, request: records.Request) -> bool:
+    """Whether the request already has an expense this person may not add to; says so with CP-173."""
+    if request.expense_id is None or await expenses_api.may_change(
+        ctx.conn, ctx.areas, ctx.person, request.expense_id
+    ):
+        return False
+    await ctx.close_focus()
+    record = f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
+    await ctx.reply("CP-173", record=record)
+    return True
+
+
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
     """The file of the message, or None when it brings none that can be read."""
     if not msg.attachments:

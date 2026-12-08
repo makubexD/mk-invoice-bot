@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 from pathlib import Path
 
@@ -168,3 +169,43 @@ async def test_without_gastos_nothing_is_filed(db_pool: Pool, tmp_path: Path) ->
 
     assert replies[-1].rule_id == "CP-093"
     assert "Ver gasto" not in _titles(replies)
+
+
+@pytest.mark.parametrize("press", ["com_pay", "com_invhave"])
+async def test_an_expense_of_someone_else_is_said_before_any_question(
+    db_pool: Pool, tmp_path: Path, press: str
+) -> None:
+    """R-Q65: the buyer who may not change the expense is told at once, not after the proof."""
+    world = _world(db_pool, tmp_path)
+    owner = world.chat()
+    request = await ordered(owner, db_pool)
+    await pay(owner, request, "10")
+    chat = world.chat(sender="daniel")
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = 'daniel'")
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by, granted_at)"
+            " VALUES ('daniel', 'gastos', 'o', now()) ON CONFLICT DO NOTHING"
+        )
+
+    replies = await chat.press(f"{press}_{request}")
+
+    assert [sent.rule_id for sent in replies] == ["CP-173"]
+
+
+async def test_an_invoice_in_another_currency_is_said_with_both_amounts(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q68: soles quoted and dollars invoiced are never subtracted from each other."""
+    world = _world(db_pool, tmp_path)
+    world.reader = FakeReader({_XML: replace(_read(10, "6.40"), currency="USD")})
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+
+    replies = await _attach(chat, request, _XML)
+    await chat.press(_press(replies, "Registrar merma"))
+    await chat.send("-")
+
+    assert "S/ 23.60 → " in replies[-1].text
+    assert await _rows(db_pool, "SELECT note FROM purchases_merma") == [("USD",)]

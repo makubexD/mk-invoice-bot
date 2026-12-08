@@ -8,6 +8,7 @@ from typing import Any
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel import notices, typed_lines
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.files import MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
@@ -18,7 +19,9 @@ from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
     button,
+    expense_closed,
     may_pay,
+    number_in,
     screen,
     sent_file,
     state_at,
@@ -61,7 +64,7 @@ async def _payable(
         await ctx.close_focus()
         await SCREENS["card"](ctx, seams, msg, arg)
         return None
-    return request
+    return None if await expense_closed(ctx, request) else request
 
 
 async def _record(ctx: ModuleContext, request: records.Request) -> str:
@@ -109,7 +112,12 @@ def _account_button(ctx: ModuleContext, request: records.Request, account: expen
 
 
 async def _ask_account(ctx: ModuleContext, seams: Seams, request: records.Request) -> None:
-    first, *others = _accounts(ctx, seams, request.currency)
+    accounts = _accounts(ctx, seams, request.currency)
+    if not accounts:
+        await ctx.close_focus()
+        await ctx.reply("CP-182", record=await _record(ctx, request))
+        return
+    first, *others = accounts
     rows = [_account_button(ctx, request, first)]
     if others:
         rows.append(button("payother", ctx.texts["CP-138"], request.id))
@@ -149,13 +157,17 @@ async def _at_account(
 
 @screen("payother")
 async def _other_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (found := await _at_account(ctx, seams, msg, arg)) is None:
+    request_id, _, start = arg.partition("_")
+    if (found := await _at_account(ctx, seams, msg, request_id)) is None:
         return
     _, request = found
-    others = _accounts(ctx, seams, request.currency)[1:]
-    shown = [*others[: ROWS - 1], *others[ROWS - 1 :][-1:]]  # cash is last and is always offered
-    rows = tuple(_account_button(ctx, request, account) for account in shown)
-    await ctx.reply("CP-050", record=await _record(ctx, request), buttons=rows)
+    offset = number_in(start)
+    left = _accounts(ctx, seams, request.currency)[1:][offset:]
+    shown = left if len(left) <= ROWS else left[: ROWS - 1]
+    rows = [_account_button(ctx, request, account) for account in shown]
+    if len(shown) < len(left):
+        rows.append(button("payother", ctx.texts["CP-163"], f"{request.id}_{offset + len(shown)}"))
+    await ctx.reply("CP-050", record=await _record(ctx, request), buttons=tuple(rows))
 
 
 async def _ask_proof(ctx: ModuleContext, request: records.Request, code: str) -> None:
@@ -260,7 +272,7 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, paid
     try:
         async with seams.slots.hold():
             said = await payments.record(ctx, env, request, paid)
-    except expenses_api.StorageUnavailable:
+    except (expenses_api.StorageUnavailable, MediaUnavailable):
         await ctx.reply("CP-174", record=await _record(ctx, request))
         return
     except payments.ExpenseCancelled:

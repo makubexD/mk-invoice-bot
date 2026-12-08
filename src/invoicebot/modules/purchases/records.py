@@ -303,8 +303,12 @@ _SET_INVOICE_SQL = """
 _HAS_MERMA_SQL = "SELECT EXISTS (SELECT 1 FROM purchases_merma WHERE request_id = %s)"
 _INSERT_MERMA_SQL = """
     INSERT INTO purchases_merma (request_id, product_id, bought, assembled, invoiced, note, created_by)
-    VALUES (%(request_id)s, %(product_id)s, %(bought)s, %(assembled)s, %(invoiced)s, %(note)s,
-            %(created_by)s)
+    VALUES (%(request_id)s, %(product_id)s,
+            LEAST(%(bought)s::numeric, 9999999999),
+            CASE WHEN %(assembled)s::numeric IS NOT NULL
+                 THEN LEAST(%(assembled)s::numeric, 9999999999) END,
+            LEAST(%(invoiced)s::numeric, 9999999999),
+            %(note)s, %(created_by)s)
 """
 _DRAFTS_SQL = """
     SELECT id, number, created_by FROM purchases_requests

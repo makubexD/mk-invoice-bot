@@ -3,10 +3,9 @@
 from __future__ import annotations
 
 from collections.abc import Mapping, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from decimal import Decimal
 
-from invoicebot.kernel.files import InvoiceLine
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import money, records
@@ -19,6 +18,8 @@ class Gap:
     product_id: int | None
     bought: Decimal
     invoiced: Decimal
+    #: The invoice's currency when it is not the request's.
+    currency: str | None = None
 
 
 def differences(
@@ -48,20 +49,28 @@ def differences(
     return tuple(gaps)
 
 
-async def products_of(
-    ctx: ModuleContext, matching: catalog_api.Matching, lines: Sequence[InvoiceLine]
+async def charged(
+    ctx: ModuleContext, matching: catalog_api.Matching, request: records.Request
 ) -> list[tuple[int | None, Decimal]]:
-    """Each invoiced line's product, by exact name or alias only, with its quantity."""
-    names = [line.description for line in lines]
-    found = await catalog_api.match_names(ctx.conn, ctx.areas, names, matching)
+    """Each line of the recorded invoice as its product, by exact name or alias only, and quantity."""
+    invoice = await records.invoice_of(ctx.conn, request.id)
+    if invoice is None or not invoice.lines:
+        return []
+    names = [line.description for line in invoice.lines]
+    found = await catalog_api.exact_products(ctx.conn, ctx.areas, names, matching)
+    # A merged product counts as the one it became.
+    live: dict[int, int] = {}
+    for product_id in {item for item in found if item is not None}:
+        if product := await catalog_api.get_product(ctx.conn, ctx.areas, product_id):
+            live[product_id] = product.id
     return [
-        (None if match.product is None else match.product.id, line.quantity)
-        for match, line in zip(found, lines, strict=True)
+        (None if item is None else live.get(item), line.quantity)
+        for item, line in zip(found, invoice.lines, strict=True)
     ]
 
 
 async def of_request(
-    ctx: ModuleContext, matching: catalog_api.Matching, request: records.Request
+    ctx: ModuleContext, request: records.Request, invoiced: Sequence[tuple[int | None, Decimal]]
 ) -> tuple[Gap, ...]:
     """The differences of the request's recorded invoice; none when it has no invoice."""
     invoice = await records.invoice_of(ctx.conn, request.id)
@@ -72,9 +81,6 @@ async def of_request(
     for line in await records.version_lines(ctx.conn, version.id):
         if money.counted(line):
             ordered[line.product_id] = ordered.get(line.product_id, Decimal(0)) + line.quantity
-    return differences(
-        ordered,
-        await products_of(ctx, matching, invoice.lines),
-        (version.total_gross, invoice.total),
-        same_currency=invoice.currency == request.currency,
-    )
+    other = None if invoice.currency == request.currency else invoice.currency
+    gaps = differences(ordered, invoiced, (version.total_gross, invoice.total), same_currency=other is None)
+    return tuple(replace(gap, currency=other) for gap in gaps)
