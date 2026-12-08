@@ -28,6 +28,10 @@ DOCUMENT_CAPTION_MAX_CHARS = 1024
 _MIN_LENGTH = 1
 
 
+#: A business-scoped user id: country code, a period, up to 128 alphanumerics (E-D214).
+USER_ID_PATTERN = r"[A-Z]{2}\.[A-Za-z0-9]{1,128}"
+
+
 def _check_chars(value: str, *, maximum: int, field: str) -> None:
     """Raise ValueError when a text field is empty or above its character limit."""
     if not _MIN_LENGTH <= len(value) <= maximum:
