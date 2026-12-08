@@ -7,6 +7,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from datetime import date, datetime, timedelta
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -28,11 +29,11 @@ _STAMP_SQL = f"""
     WHERE q.id = %s AND v.quote_id = q.id AND v.version = q.current_version AND {records.EDITABLE}
         AND (v.send_started_at IS NULL OR v.send_started_at < now() - %s)
     RETURNING v.send_started_at
-"""  # noqa: S608  a constant condition, no input
+"""  # noqa: S608  # nosec B608  # fixed text
 _CURRENT_SQL = f"""
     SELECT 1 FROM sales_versions v JOIN sales_quotes q ON q.id = v.quote_id
     WHERE q.id = %s AND v.version = q.current_version AND v.send_started_at = %s AND {records.EDITABLE}
-"""  # noqa: S608  a constant condition, no input
+"""  # noqa: S608  # nosec B608  # fixed text
 _READY_SQL = """
     UPDATE sales_versions SET valid_until = %s, reply_subject = %s
     WHERE quote_id = %s AND version = %s
@@ -45,7 +46,7 @@ _SENT_VERSION_SQL = """
     UPDATE sales_versions
     SET sent_at = now(), sent_by = %s, send_started_at = NULL, draft_id = NULL, bounced_at = NULL
     WHERE quote_id = %s AND version = %s
-    RETURNING pdf_name, reply_subject, (
+    RETURNING pdf_name, reply_subject, total, (
         SELECT max(e.version) FROM sales_versions e
         WHERE e.quote_id = sales_versions.quote_id AND e.version < sales_versions.version
             AND e.discarded_at IS NULL
@@ -56,15 +57,13 @@ _SENT_QUOTE_SQL = """
 """
 # Only while the bounced version is the one waiting for an answer (R-Q46). A held quotation stays
 # "Aceptada", and a version it adopted no longer waits (R-E20).
-_UNSEND_SQL = """
+_UNSEND_SQL = f"""
     UPDATE sales_quotes q SET state = CASE q.state WHEN 'sent' THEN 'draft' ELSE q.state END
     FROM sales_versions v
     WHERE q.id = %s AND q.current_version = %s AND v.quote_id = q.id AND v.version = q.current_version
-        AND (q.state = 'sent'
-             OR (q.state = 'accepted' AND v.sent_at IS NOT NULL AND q.current_version > q.agreed_version
-                 AND q.versions_closed_at IS NULL))
+        AND (q.state = 'sent' OR (v.sent_at IS NOT NULL AND {records.HELD_PENDING}))
     RETURNING q.id
-"""
+"""  # noqa: S608  # nosec B608  # fixed text
 _BOUNCED_SQL = """
     UPDATE sales_versions
     SET bounced_at = now(), sent_at = NULL, sent_by = NULL, draft_id = NULL, valid_until = NULL
@@ -91,6 +90,7 @@ class SentVersion:
     pdf_name: str | None
     #: The subject of the customer's thread it was sent in; None for a thread of its own.
     reply_subject: str | None
+    total: Decimal
     #: The version it replaces, discarded ones skipped; None for the first.
     previous: int | None
 

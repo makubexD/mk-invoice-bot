@@ -344,3 +344,35 @@ async def test_a_frozen_versions_pdf_is_not_exported_again(watched: tuple[Desk, 
 
     with pytest.raises(LookupError, match="frozen"):
         await drive.save_pdf(files, desk.quote_id)
+
+
+async def test_a_held_version_bounced_can_be_sent_again(watched: tuple[Desk, MailWatch]) -> None:
+    """R-Q46, R-E20: after the bounce, "Enviar" sends it once more."""
+    desk, watch = watched
+    await _hold(desk)
+    await desk.press("newver")
+    await desk.press()
+    await _bounce(desk)
+    await _told(desk, watch)
+
+    await desk.press()
+
+    assert len(desk.mail.sent) == 3
+
+
+async def test_a_bounce_after_adoption_is_told_and_unsends_nothing(
+    watched: tuple[Desk, MailWatch],
+) -> None:
+    """R-Q46, R-E20: VE-179 without "Corregir correo"; the agreed version stays sent."""
+    desk, watch = watched
+    by = await _hold(desk)
+    await desk.press("newver")
+    await desk.press()
+    async with desk.pool.connection() as conn:
+        assert await records.adopt(conn, by, desk.quote_id, 2)
+    await _bounce(desk)
+
+    (told,) = [m for m in await _told(desk, watch) if m.rule_id == "VE-179"]
+
+    assert [b.id.split("_")[1] for b in told.buttons] == ["open", "exit"]
+    assert await desk.sql("SELECT sent_at IS NOT NULL FROM sales_versions WHERE version = 2") == [(True,)]

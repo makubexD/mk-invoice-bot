@@ -192,18 +192,19 @@ _COPY_LINES_SQL = """
     SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
     FROM sales_lines WHERE version_id = %s
 """
+#: A held quotation ``q`` working on a version after the agreed one, the versions open
+#: (``agreed_version`` is NULL unless held) (R-E20).
+HELD_PENDING = """q.state = 'accepted' AND q.current_version > q.agreed_version
+               AND q.versions_closed_at IS NULL"""
 #: The one rule for what Ventas may edit and send, on quotation ``q`` and its current version ``v``:
-#: a "Borrador", or a held quotation's unsent version after the agreed one while the versions are
-#: open (``agreed_version`` is NULL unless held). Never a frozen or a sent one (R-Q36, R-E20).
-EDITABLE = """v.frozen_at IS NULL
-      AND (q.state = 'draft'
-           OR (q.state = 'accepted' AND v.sent_at IS NULL AND q.current_version > q.agreed_version
-               AND q.versions_closed_at IS NULL))"""
+#: a "Borrador", or a held quotation's unsent version. Never a frozen or a sent one (R-Q36, R-E20).
+EDITABLE = f"""v.frozen_at IS NULL
+      AND (q.state = 'draft' OR (v.sent_at IS NULL AND {HELD_PENDING}))"""
 _EDITABLE_SQL = f"""
     SELECT 1 FROM sales_quotes q
     JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
     WHERE q.id = %s AND {EDITABLE}
-"""  # noqa: S608  a constant condition, no input
+"""  # noqa: S608  # nosec B608  # fixed text
 # A held quotation stays "Aceptada" while its new version is a draft (R-E20).
 _REOPEN_SQL = """
     UPDATE sales_quotes
@@ -422,7 +423,7 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     elif quote.current_version > held.agreed_version:
         await conn.execute(_KEPT_STATE_SQL, (quote_id,))
     await conn.execute(_UNHOLD_SQL, (quote_id,))
-    await set_pay_state(conn, quote_id)  # a kept draft's total counts from here
+    await set_pay_state(conn, quote_id)  # a kept version's total counts from here
     await audit_change(conn, by, "release", quote.number, {})
 
 

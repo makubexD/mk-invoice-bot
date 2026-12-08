@@ -11,7 +11,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.sales import ids, records, rights
+from invoicebot.modules.sales import ids, mail_records, payments, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
@@ -24,7 +24,6 @@ from invoicebot.modules.sales.records import (
     discard,
     hold,
     next_version,
-    release,
     sale,
     sale_lines,
     sale_versions,
@@ -52,7 +51,22 @@ __all__ = [
     "sale",
     "sale_lines",
     "sale_versions",
+    "sending",
 ]
+
+
+async def sending(conn: AsyncConnection[Any], quote_id: int) -> bool:
+    """Whether a mail of the current version is on its way; the quotation stays locked till commit."""
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    return quote is not None and await mail_records.pending(conn, quote)
+
+
+async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
+    """Let the quotation go; one left "Enviada" uses its money in favour (R-E20, E-D355)."""
+    await records.release(conn, by, quote_id)
+    quote = await records.get_quote(conn, quote_id)
+    if quote is not None and quote.state == "sent":
+        await payments.apply_favor(conn, by, quote_id)
 
 
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:

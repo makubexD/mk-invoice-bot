@@ -29,7 +29,7 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     pay_chat,
     rows,
 )
-from invoicebot.modules.sales import lapse, mail_records, payments, records
+from invoicebot.modules.sales import api, lapse, mail_records, payments, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
 
@@ -382,3 +382,18 @@ async def test_sending_with_closed_versions_answers_ve178(
 
     assert [reply.rule_id for reply in said] == ["VE-178"]
     assert mail.sent == []
+
+
+async def test_releasing_a_sent_version_uses_the_money_in_favour(db_pool: Pool) -> None:
+    """R-E20, E-D355: left "Enviada" at 1200, the 200 kept in favour pays it."""
+    quote_id = await _held(db_pool)
+    await _pay(db_pool, quote_id, "1000")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_receipts SET amount = 1200, account_amount = 1200")
+        await records.add_favor(conn, quote_id, Decimal("200"))
+    await _new_version(db_pool, quote_id, price="1200")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_versions SET sent_at = now() WHERE version = 2")
+        await api.release(conn, _BY, quote_id)
+
+    assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("sent", "paid", 2)]

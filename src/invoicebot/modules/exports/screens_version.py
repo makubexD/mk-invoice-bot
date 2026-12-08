@@ -41,6 +41,18 @@ async def _changeable(
     return operation, sale
 
 
+async def _settled(
+    ctx: ModuleContext, seams: Seams, arg: str
+) -> tuple[records.Operation, sales_api.Sale] | None:
+    """As :func:`_changeable`, and EM-039 while the version's mail is on its way."""
+    if (found := await _changeable(ctx, seams, arg)) is None:
+        return None
+    if await sales_api.sending(ctx.conn, found[1].id):
+        await ctx.reply("EM-039", record=found[0].number, version=found[1].current_version)
+        return None
+    return found
+
+
 @screen("change")
 async def _change(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-030: "Crear v{n}" is Ventas' own "Nueva versión"."""
@@ -124,7 +136,7 @@ def _amount(line: sales_api.SaleLine, currency: str) -> str:
 async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-032 with the forwarder's text; a second press only opens the card."""
     operation_id, _, version = arg.partition("_")
-    if (found := await _changeable(ctx, seams, operation_id)) is None:
+    if (found := await _settled(ctx, seams, operation_id)) is None:
         return
     operation, sale = found
     by = sales_api.By(ctx.person, ctx.now)
@@ -144,7 +156,7 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
 @screen("discard")
 async def _discard(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Drop the draft never adopted: the agreed version is the current one again."""
-    if (found := await _changeable(ctx, seams, arg)) is None:
+    if (found := await _settled(ctx, seams, arg)) is None:
         return
     operation, sale = found
     await sales_api.discard(ctx.conn, sales_api.By(ctx.person, ctx.now), sale.id)

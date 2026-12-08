@@ -47,6 +47,7 @@ EXPORTS = Catalog(
         "EM-036": "El peso de la guía va de 1 a 100000 kg.",
         "EM-037": "Archivos:\n{files}",
         "EM-038": "Aún no hay archivos.",
+        "EM-039": "La v{version} se está enviando. Prueba cuando salga.",
         "EM-064": "No pude leer o guardar el archivo. Envíalo otra vez.",
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",

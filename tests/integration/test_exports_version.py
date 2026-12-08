@@ -230,3 +230,25 @@ async def test_use_names_nine_changed_lines_then_how_many_more(db_pool: Pool, tm
 
     assert shown.text.count(" × ") == 9
     assert "y 3 más" in shown.text
+
+
+@pytest.mark.parametrize("press", ["adopt_{}_2", "discard_{}"])
+async def test_a_version_on_its_way_is_neither_adopted_nor_discarded(
+    db_pool: Pool, tmp_path: Path, press: str
+) -> None:
+    """R-E20: EM-039 while the mail leaves, and the versions stay."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _draft(db_pool, quote_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET send_started_at = clock_timestamp()"
+            " WHERE quote_id = %s AND version = 2",
+            (quote_id,),
+        )
+
+    replies = await chat.press("emb_" + press.format(operation_id))
+
+    _one(replies, "EM-039")
+    sale = await _sale(db_pool, quote_id)
+    assert (sale.agreed_version, sale.current_version) == (1, 2)
