@@ -330,6 +330,9 @@ ya se envió: la proforma no cambia."
 Added in E6a step 6: EM-036 (Ajustes' refusal of a weight): "El peso de la guía va de 1 a 100000 kg.". The setting names of §3,
 in its order, are EM-184 to EM-193: Hora de carga, Peso bruto en guía, Avisos guía desde, Avisos guía hasta, Forma de pago, Incoterm, Puerto de embarque, Hora de documentos, Avisos BL desde, Avisos BL hasta. EM-194 (menu): "Los embarques abiertos".
 
+Added in E6a step 13, the rows of "Cambiar carga" that had no label: EM-195 Fecha de carga, EM-196 Tipo contenedor,
+EM-197 Puerto de destino, EM-198 Lugar de carga, EM-199 Contacto de carga.
+
 ## 6. Decisions
 
 | Id     | Decision                                                                                                                                                                                                                                                                                                                                                                |

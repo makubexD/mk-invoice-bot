@@ -101,6 +101,8 @@ _OPERATION_FIELDS = frozenset(
     {"load_mode", "branch_id", "contact_id", "booking", "load_date", "load_time"}
     | {"destination_port", "container_type", "load_owner"}
 )
+#: What the load notice says: changing one makes it due again (R-E11).
+_TOLD = frozenset({"load_date", "load_time", "branch_id", "contact_id"})
 #: The columns :func:`save_unit` may write; the two times are the database's.
 _UNIT_FIELDS = frozenset(f.name for f in fields(Unit)) - {"operation_id", "confirmed_at", "guide_done_at"}
 
@@ -120,6 +122,7 @@ SELECT branch_id FROM exports_operations WHERE branch_id IS NOT NULL
 ORDER BY confirmed_at DESC, id DESC LIMIT 1
 """
 _CLOSED_SQL = "SELECT * FROM exports_operations WHERE state = 'closed' ORDER BY confirmed_at DESC, id DESC"
+_NOTICE_SQL = "UPDATE exports_operations SET noticed_at = CASE WHEN %s THEN now() END WHERE id = %s"
 _CLAIM_ASK_SQL = "INSERT INTO exports_asked (quote_id) VALUES (%s) ON CONFLICT DO NOTHING"
 _REPRESENTATIVE_SQL = "SELECT profile_id FROM exports_representatives WHERE customer_id = %s"
 _SET_REPRESENTATIVE_SQL = """
@@ -220,12 +223,20 @@ async def update_operation(
         ValueError: ``changes`` is empty or names a column this may not write.
     """
     _check(changes, _OPERATION_FIELDS)
+    if any(changes[name] != getattr(operation, name) for name in _TOLD & changes.keys()):
+        await conn.execute(_NOTICE_SQL, (False, operation.id))  # what the contact was told changed
     query = sql.SQL("UPDATE exports_operations SET {} WHERE id = {}").format(
         sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(c), sql.Placeholder(c)) for c in changes),
         sql.Literal(operation.id),
     )
     await conn.execute(query, dict(changes))
     await audit_change(conn, by, "update", operation.number, _plain(changes))
+
+
+async def answer_notice(conn: AsyncConnection[Any], by: By, operation: Operation, *, told: bool) -> None:
+    """Stop offering the load notice; ``told`` says whether the contact was (R-E12)."""
+    await conn.execute(_NOTICE_SQL, (True, operation.id))
+    await audit_change(conn, by, "notice", operation.number, {"told": told})
 
 
 async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operation) -> bool:

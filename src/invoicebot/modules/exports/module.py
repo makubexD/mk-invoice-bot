@@ -51,6 +51,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
+        text_steps=frozenset(screens.STEPS),
         handle=handler.ExportsHandler(screens.Seams(roles, settings)),
         catalog=CATALOG,
         settings=settings,

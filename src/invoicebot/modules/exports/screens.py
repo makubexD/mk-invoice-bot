@@ -27,6 +27,20 @@ type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[No
 SCREENS: dict[str, Screen] = {}
 
 
+#: What takes a typed answer, by the focus step that asked for it.
+STEPS: dict[str, Screen] = {}
+
+
+def step(name: str) -> Callable[[Screen], Screen]:
+    """Register the screen that takes what a person types at the focus step ``name``."""
+
+    def register(function: Screen) -> Screen:
+        STEPS[name] = function
+        return function
+
+    return register
+
+
 def screen(name: str) -> Callable[[Screen], Screen]:
     """Register the screen the button ``emb_<name>[_<arg>]`` opens."""
 

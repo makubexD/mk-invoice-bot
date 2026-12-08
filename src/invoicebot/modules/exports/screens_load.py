@@ -1,0 +1,235 @@
+"""Booking and loading data: "Datos de carga" asks what is missing, "Cambiar carga" edits (R-E11)."""
+
+from __future__ import annotations
+
+import re
+from datetime import date, time
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.exports import records
+from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.notice import offer_notice
+from invoicebot.modules.exports.screens import Seams, button, screen, step
+from invoicebot.modules.exports.screens_home import home
+from invoicebot.modules.exports.screens_place import load_at, show_places, workable
+
+#: A date further back than this is next year's.
+_PAST_DAYS = 183
+_BOOKING = re.compile(r"[A-Za-z0-9][A-Za-z0-9 /-]{2,29}")
+_DAY = re.compile(r"(\d{1,2})/(\d{1,2})")
+_HOUR = re.compile(r"(\d{1,2})(?::(\d{2}))?")
+#: A typed container type or port is one line no longer than these.
+_TYPE_MAX = 30
+_PORT_MAX = 60
+
+#: Each typed fact: the column it fills and the question that asks it (also EM-066's hint).
+_ASKS = {
+    "booking": ("booking", "EM-013"),
+    "type": ("container_type", "EM-035"),
+    "date": ("load_date", "EM-014"),
+    "hour": ("load_time", "EM-015"),
+    "port": ("destination_port", "EM-016"),
+}
+#: The rows of "Cambiar carga" and their labels; "contact" only with a branch.
+_EDITS = {
+    "booking": "EM-161",
+    "type": "EM-196",
+    "date": "EM-195",
+    "hour": "EM-184",
+    "port": "EM-197",
+    "place": "EM-198",
+    "contact": "EM-199",
+}
+
+
+def load_day(text: str, today: date) -> date | None:
+    """The day ``dd/mm`` means, or None; one over six months past is next year's."""
+    if (found := _DAY.fullmatch(text)) is None:
+        return None
+    for year in (today.year, today.year + 1):
+        try:
+            day = date(year, int(found[2]), int(found[1]))
+        except ValueError:
+            continue
+        if (today - day).days <= _PAST_DAYS:
+            return day
+    return None
+
+
+def load_time(text: str) -> time | None:
+    """``19``, ``7:30`` or ``19:00`` as a time of day, or None."""
+    if (found := _HOUR.fullmatch(text)) is None:
+        return None
+    hour, minute = int(found[1]), int(found[2] or 0)
+    return time(hour, minute) if hour < 24 and minute < 60 else None
+
+
+def _read(ctx: ModuleContext, fact: str, text: str) -> object:
+    """The typed ``text`` as the value of ``fact``, or None when it is not one."""
+    if fact == "date":
+        return load_day(text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
+    if fact == "hour":
+        return load_time(text)
+    if fact == "booking":
+        return text.upper() if _BOOKING.fullmatch(text) else None
+    longest = _TYPE_MAX if fact == "type" else _PORT_MAX
+    return text if 0 < len(text) <= longest and "\n" not in text else None
+
+
+async def _ask(ctx: ModuleContext, seams: Seams, operation: records.Operation, fact: str) -> None:
+    """Ask one fact; the type and the hour also offer the usual answer."""
+    await ctx.set_focus(fact, {"operation": operation.id})
+    buttons: tuple[Button, ...] = ()
+    if fact == "type":
+        buttons = (
+            button("hc", ctx.texts["EM-172"], operation.id),
+            button("typed", ctx.texts["EM-173"], f"{operation.id}_type"),
+        )
+    elif fact == "hour":
+        usual = seams.settings.current.load_hour
+        buttons = (
+            button("usual", usual, operation.id),
+            button("typed", ctx.texts["EM-176"], f"{operation.id}_hour"),
+        )
+    await ctx.reply(_ASKS[fact][1], record=operation.number, buttons=buttons)
+
+
+async def _carry_on(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
+    """Ask the first loading fact still missing; when none is, the notice or the card."""
+    operation = await records.get_operation(ctx.conn, operation_id)
+    if operation is None:
+        await home(ctx)
+        return
+    if operation.load_mode is None:
+        await show_places(ctx, operation)
+        return
+    for fact, (column, _) in _ASKS.items():
+        if getattr(operation, column) is None:
+            await _ask(ctx, seams, operation, fact)
+            return
+    await offer_notice(ctx, operation.id)
+
+
+async def _save(
+    ctx: ModuleContext, seams: Seams, operation: records.Operation, fact: str, value: object
+) -> None:
+    changes = {_ASKS[fact][0]: value}
+    await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await ctx.close_focus()
+    await _carry_on(ctx, seams, operation.id)
+
+
+async def _typed(ctx: ModuleContext, seams: Seams, fact: str, text: str) -> None:
+    """Take a typed answer for the operation the focus names; refuse what is not one (EM-066)."""
+    state = ctx.focus.state if ctx.focus is not None else {}
+    if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
+        await ctx.close_focus()
+        return
+    if (value := _read(ctx, fact, text)) is None:
+        hint = ctx.texts[_ASKS[fact][1]]
+        await ctx.reply("EM-066", record=operation.number, hint=hint)
+        return
+    await _save(ctx, seams, operation, fact, value)
+
+
+@step("booking")
+async def _booking(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, seams, "booking", text)
+
+
+@step("type")
+async def _type(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, seams, "type", text)
+
+
+@step("date")
+async def _date(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, seams, "date", text)
+
+
+@step("hour")
+async def _hour(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, seams, "hour", text)
+
+
+@step("port")
+async def _port(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    await _typed(ctx, seams, "port", text)
+
+
+@screen("load")
+async def _load(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if (operation := await workable(ctx, arg)) is not None:
+        await _carry_on(ctx, seams, operation.id)
+
+
+@screen("hc")
+async def _hc(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if (operation := await workable(ctx, arg)) is not None:
+        await _save(ctx, seams, operation, "type", ctx.texts["EM-172"])
+
+
+@screen("usual")
+async def _usual(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if (operation := await workable(ctx, arg)) is not None:
+        await _save(ctx, seams, operation, "hour", load_time(seams.settings.current.load_hour))
+
+
+@screen("typed")
+async def _other(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Otro tipo" and "Otra hora": the question again, to be typed."""
+    operation_id, _, fact = arg.partition("_")
+    if fact not in _ASKS or (operation := await workable(ctx, operation_id)) is None:
+        return
+    await ctx.set_focus(fact, {"operation": operation.id})
+    await ctx.reply(_ASKS[fact][1], record=operation.number)
+
+
+@screen("reload")
+async def _reload(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Cambiar carga": which of the loading facts."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    rows = tuple(
+        button("edit", ctx.texts[label], f"{operation.id}_{fact}")
+        for fact, label in _EDITS.items()
+        if fact != "contact" or operation.branch_id is not None
+    )
+    back = button("open", ctx.texts["EM-117"], operation.id)
+    await ctx.reply("EM-111", record=operation.number, buttons=(*rows, back))
+
+
+@screen("edit")
+async def _edit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    operation_id, _, fact = arg.partition("_")
+    if fact not in _EDITS or (operation := await workable(ctx, operation_id)) is None:
+        return
+    if fact in _ASKS:
+        await _ask(ctx, seams, operation, fact)
+        return
+    if fact == "contact" and operation.branch_id is not None:
+        branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
+        if branch is not None:
+            await load_at(ctx, operation, branch)  # the same branch: only its contact is asked
+            return
+    await show_places(ctx, operation)
+
+
+@screen("told")
+async def _told(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer(ctx, arg, told=True)
+
+
+@screen("untold")
+async def _untold(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    await _answer(ctx, arg, told=False)
+
+
+async def _answer(ctx: ModuleContext, arg: str, *, told: bool) -> None:
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    await records.answer_notice(ctx.conn, By(ctx.person, ctx.now), operation, told=told)
+    await offer_notice(ctx, operation.id)  # answered, so this shows the card

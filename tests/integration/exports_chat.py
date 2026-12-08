@@ -10,16 +10,20 @@ from pathlib import Path
 import pytest_asyncio
 
 from integration.catalog_chat import OWNER, CatalogChat, Channel
+from integration.catalog_db import SEEDED_GROUPS
 from integration.sales_chat import FACTORIES as SALES_FACTORIES
 from integration.sales_chat import SALES_SECTION, sales_deps, with_data_dir
 from integration.sales_pay_chat import add_quote
 from integration.task_context import task_context
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
+from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import module
 from invoicebot.store.db import Pool
 
 FACTORIES = SALES_FACTORIES | {module.NAME: module.build}
+_NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
+_LOADS = "Carga de contenedor"
 
 
 @pytest_asyncio.fixture(loop_scope="session", autouse=True)
@@ -68,6 +72,29 @@ async def add_person(
         if area is not None:
             await store.grant(conn, person.profile_id, area, OWNER, now)
     return person.profile_id
+
+
+async def add_supplier(pool: Pool, *contacts: str) -> int:
+    """The supplier "Alfa" with its ``contacts``."""
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT id FROM catalog_groups WHERE name = %s", (SEEDED_GROUPS[0],))
+        row = await cur.fetchone()
+        assert row is not None
+        category = await parties.add_category(conn, row[0], "Bebidas", actor="ana", now=_NOW)
+        new = parties.NewSupplier(
+            "20000000001", "Alfa", None, None, None, None, "unverified", None, [category.id]
+        )
+        supplier = (await parties.add_supplier(conn, new, actor="ana", now=_NOW)).id
+        for name in contacts:
+            await parties.add_contact(conn, supplier, parties.NewContact(name=name), actor="ana", now=_NOW)
+    return supplier
+
+
+async def add_branch(pool: Pool, party_id: int, name: str, anexo: str | None = "0002") -> int:
+    """A branch of ``party_id`` that loads containers."""
+    new = parties.NewBranch(name=name, address="Av. Ejemplo 1", services=(_LOADS,), anexo_code=anexo)
+    async with pool.connection() as conn:
+        return (await parties.add_branch(conn, party_id, new, actor="ana", now=_NOW)).id
 
 
 async def run_gate(chat: CatalogChat, pool: Pool) -> None:

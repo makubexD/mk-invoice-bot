@@ -112,6 +112,11 @@ EXPORTS = Catalog(
         "EM-192": "Avisos BL desde",
         "EM-193": "Avisos BL hasta",
         "EM-194": "Los embarques abiertos",
+        "EM-195": "Fecha de carga",
+        "EM-196": "Tipo contenedor",
+        "EM-197": "Puerto de destino",
+        "EM-198": "Lugar de carga",
+        "EM-199": "Contacto de carga",
         "EM-201": (
             "{contact}, la carga es el {date} a las {time} en {place}. Contenedor {type}, booking {booking}."
         ),
@@ -206,6 +211,11 @@ EXPORTS = Catalog(
                 "EM-191",
                 "EM-192",
                 "EM-193",
+                "EM-195",
+                "EM-196",
+                "EM-197",
+                "EM-198",
+                "EM-199",
             ),
             LABEL,
         ),

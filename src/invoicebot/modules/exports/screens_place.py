@@ -13,6 +13,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import records, rights
 from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.notice import offer_notice
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_home import home
@@ -50,7 +51,7 @@ async def question(conn: AsyncConnection[Any], operation: records.Operation) -> 
     return {"person": person, "version": None if sale is None else sale.agreed_version}
 
 
-async def _workable(ctx: ModuleContext, arg: str) -> records.Operation | None:
+async def workable(ctx: ModuleContext, arg: str) -> records.Operation | None:
     """The open operation a button names, for who may work on it; else say why and None."""
     if not arg.isdecimal() or not rights.allowed(ctx.areas, "work"):
         await home(ctx)
@@ -69,7 +70,7 @@ async def _workable(ctx: ModuleContext, arg: str) -> records.Operation | None:
 async def _chosen(ctx: ModuleContext, arg: str) -> tuple[records.Operation, catalog_api.Branch] | None:
     """The operation and the loading branch of ``<operation>_<branch>``; else answered and None."""
     operation_id, _, branch_id = arg.partition("_")
-    if (operation := await _workable(ctx, operation_id)) is None:
+    if (operation := await workable(ctx, operation_id)) is None:
         return None
     for branch in await catalog_api.loading_branches(ctx.conn, ctx.areas):
         if str(branch.id) == branch_id:
@@ -82,10 +83,14 @@ async def _chosen(ctx: ModuleContext, arg: str) -> tuple[records.Operation, cata
 async def _places(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-008's list again: "Ver más" and "Elegir otra"."""
     operation_id, _, offset = arg.partition("_")
-    if (operation := await _workable(ctx, operation_id)) is None:
+    if (operation := await workable(ctx, operation_id)) is None:
         return
-    start = int(offset) if offset.isdecimal() else 0
-    buttons = await places(ctx.conn, ctx.texts, ctx.areas, operation.id, start)
+    await show_places(ctx, operation, int(offset) if offset.isdecimal() else 0)
+
+
+async def show_places(ctx: ModuleContext, operation: records.Operation, offset: int = 0) -> None:
+    """EM-008 with the places from ``offset``."""
+    buttons = await places(ctx.conn, ctx.texts, ctx.areas, operation.id, offset)
     values = await question(ctx.conn, operation)
     await ctx.reply("EM-008", record=operation.number, buttons=buttons, **values)
 
@@ -103,17 +108,17 @@ async def _at(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) 
         )
         await ctx.reply("EM-009", record=operation.number, buttons=buttons, branch=branch.name)
         return
-    await _load_at(ctx, operation, branch)
+    await load_at(ctx, operation, branch)
 
 
 @screen("keep")
 async def _keep(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "La registraré": the branch stays; the guide waits for its code."""
     if (found := await _chosen(ctx, arg)) is not None:
-        await _load_at(ctx, *found)
+        await load_at(ctx, *found)
 
 
-async def _load_at(ctx: ModuleContext, operation: records.Operation, branch: catalog_api.Branch) -> None:
+async def load_at(ctx: ModuleContext, operation: records.Operation, branch: catalog_api.Branch) -> None:
     """Save the branch and ask who the supplier's load contact is (EM-010)."""
     if operation.branch_id != branch.id:  # another place has another contact
         changes = {"load_mode": "branch", "branch_id": branch.id, "contact_id": None}
@@ -123,7 +128,7 @@ async def _load_at(ctx: ModuleContext, operation: records.Operation, branch: cat
     if contacts:  # only a supplier has any here
         supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, branch.party_id)
     if supplier is None:
-        await card(ctx, operation.id)
+        await offer_notice(ctx, operation.id)
         return
     buttons = tuple(
         button("contact", contact.name, f"{operation.id}_{contact.id}")
@@ -137,7 +142,7 @@ async def _load_at(ctx: ModuleContext, operation: records.Operation, branch: cat
 @screen("port")
 async def _port(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Va al puerto": the supplier takes the goods there, so there is no contact to ask."""
-    if (operation := await _workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None:
         return
     changes = {"load_mode": "port", "branch_id": None, "contact_id": None}
     await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
@@ -148,7 +153,7 @@ async def _port(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 async def _contact(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Keep the load contact, one of the supplier of the chosen branch."""
     operation_id, _, contact_id = arg.partition("_")
-    if (operation := await _workable(ctx, operation_id)) is None:
+    if (operation := await workable(ctx, operation_id)) is None:
         return
     branch = None
     if operation.branch_id is not None:
@@ -160,4 +165,4 @@ async def _contact(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg:
         if str(contact.id) == contact_id:
             changes = {"contact_id": contact.id}
             await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
-    await card(ctx, operation.id)
+    await offer_notice(ctx, operation.id)

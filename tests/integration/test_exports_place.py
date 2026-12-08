@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
@@ -15,44 +14,20 @@ from integration.catalog_chat import (
     Replies,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
-from integration.catalog_db import SEEDED_GROUPS
 from integration.exports_chat import (
     accepted_quote,
+    add_branch,
+    add_supplier,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
     sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from invoicebot.kernel import store
-from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import records
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
-
-_NOW = datetime(2026, 12, 8, 15, 0, tzinfo=UTC)
-_LOADS = "Carga de contenedor"
-
-
-async def _supplier(pool: Pool, *contacts: str) -> int:
-    async with pool.connection() as conn:
-        cur = await conn.execute("SELECT id FROM catalog_groups WHERE name = %s", (SEEDED_GROUPS[0],))
-        row = await cur.fetchone()
-        assert row is not None
-        category = await parties.add_category(conn, row[0], "Bebidas", actor="ana", now=_NOW)
-        new = parties.NewSupplier(
-            "20000000001", "Alfa", None, None, None, None, "unverified", None, [category.id]
-        )
-        supplier = (await parties.add_supplier(conn, new, actor="ana", now=_NOW)).id
-        for name in contacts:
-            await parties.add_contact(conn, supplier, parties.NewContact(name=name), actor="ana", now=_NOW)
-    return supplier
-
-
-async def _branch(pool: Pool, party_id: int, name: str, anexo: str | None = "0002") -> int:
-    new = parties.NewBranch(name=name, address="Av. Ejemplo 1", services=(_LOADS,), anexo_code=anexo)
-    async with pool.connection() as conn:
-        return (await parties.add_branch(conn, party_id, new, actor="ana", now=_NOW)).id
 
 
 async def _chat(pool: Pool, tmp_path: Path, channel: Channel = "telegram") -> CatalogChat:
@@ -79,8 +54,8 @@ def _buttons(replies: Replies, text_id: str) -> list[tuple[str, str]]:
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
 async def test_a_branch_then_its_suppliers_contact(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-E6: the branch is saved, then the contact is asked among the supplier's."""
-    supplier = await _supplier(db_pool, "Rosa", "Luis")
-    branch = await _branch(db_pool, supplier, "Patio")
+    supplier = await add_supplier(db_pool, "Rosa", "Luis")
+    branch = await add_branch(db_pool, supplier, "Patio")
     chat = await _chat(db_pool, tmp_path, channel)
     asked = await _confirm(chat, db_pool)
     op = (await _operation(db_pool)).id
@@ -105,8 +80,8 @@ async def test_a_branch_that_cannot_start_a_guide_asks_first(
     db_pool: Pool, tmp_path: Path, anexo: str | None
 ) -> None:
     """R-E6: no code, or one that is not the company's, gets EM-009; "La registraré" keeps it."""
-    supplier = await _supplier(db_pool, "Rosa")
-    branch = await _branch(db_pool, supplier, "Patio", anexo)
+    supplier = await add_supplier(db_pool, "Rosa")
+    branch = await add_branch(db_pool, supplier, "Patio", anexo)
     chat = await _chat(db_pool, tmp_path)
     await _confirm(chat, db_pool)
     op = (await _operation(db_pool)).id
@@ -128,8 +103,8 @@ async def test_a_branch_that_cannot_start_a_guide_asks_first(
 
 async def test_going_to_the_port_asks_no_contact(db_pool: Pool, tmp_path: Path) -> None:
     """R-E6: the supplier takes the goods, so neither a branch nor a contact is kept."""
-    supplier = await _supplier(db_pool, "Rosa")
-    await _branch(db_pool, supplier, "Patio")
+    supplier = await add_supplier(db_pool, "Rosa")
+    await add_branch(db_pool, supplier, "Patio")
     chat = await _chat(db_pool, tmp_path)
     await _confirm(chat, db_pool)
 
@@ -142,8 +117,8 @@ async def test_going_to_the_port_asks_no_contact(db_pool: Pool, tmp_path: Path) 
 
 async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_path: Path) -> None:
     """R-E6, P1: at most 10 rows, "Ver más" reaches the rest, and the last used one leads."""
-    supplier = await _supplier(db_pool)
-    ids = [await _branch(db_pool, supplier, f"Patio {n:02}") for n in range(12)]
+    supplier = await add_supplier(db_pool)
+    ids = [await add_branch(db_pool, supplier, f"Patio {n:02}") for n in range(12)]
     chat = await _chat(db_pool, tmp_path, "whatsapp")
     first = _buttons(await _confirm(chat, db_pool), "EM-008")
     op = (await _operation(db_pool)).id
@@ -160,8 +135,8 @@ async def test_many_branches_page_with_the_last_used_first(db_pool: Pool, tmp_pa
 
 async def test_a_representatives_confirmation_asks_the_admin_where(db_pool: Pool, tmp_path: Path) -> None:
     """R-E6: whoever confirms, the admin gets the branches, and the representative cannot choose."""
-    supplier = await _supplier(db_pool, "Rosa")
-    branch = await _branch(db_pool, supplier, "Patio")
+    supplier = await add_supplier(db_pool, "Rosa")
+    branch = await add_branch(db_pool, supplier, "Patio")
     quote_id = await accepted_quote(db_pool, "COT-2027-001")
     chat = exports_chat(db_pool, tmp_path, "telegram", sender=DB_CHATTER)
     profile_id = await chat.ready()
