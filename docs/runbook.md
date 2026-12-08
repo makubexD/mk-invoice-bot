@@ -802,7 +802,8 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
-  with only those five keys if `bank` is off (`bank` itself needs the full account, see "Estados de cuenta"). The monthly check compares banks only once `bank` is on (E-D190).
+  with only those five keys if `bank` is off (`bank` itself needs the full account, see "Estados de cuenta"). The
+  monthly check compares banks only once `bank` is on (E-D190).
 
 - **Check the book first.** The bot reads the book as it is:
   - **Up to date.** Type the missing movements before turning on. On the first day the bot checks the month before,
