@@ -60,6 +60,21 @@ REMOVE_PERSON = "AD-170"
 YES_REMOVE_PERSON = "AD-172"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
+#: Admin → Módulos (R-A30): the row, each state and each module's name.
+MODULES = "AD-174"
+MODULE_ON = "AD-175"
+MODULE_OFF = "AD-176"
+MODULE_ERROR = "AD-177"
+MODULE_TITLES = {
+    "receipts": "AD-178",
+    "catalog": "AD-179",
+    "bank": "AD-180",
+    "expenses": EXPENSES_GROUP,
+    "sales": SALES_GROUP,
+    "results": "AD-181",
+    "exports": EXPORTS_GROUP,
+    "purchases": PURCHASES_GROUP,
+}
 #: Channel names, which are not texts (E-D201).
 TELEGRAM = "Telegram"
 WHATSAPP = "WhatsApp"
@@ -260,6 +275,23 @@ ADMIN_CATALOG = Catalog(
         "AD-603": "Escribe el código del anexo: 4 números, como en la Ficha RUC.",
         "AD-604": "Escribe la dirección del anexo, en una sola línea de hasta {max} letras.",
         "AD-605": "Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}",
+        "AD-174": "Módulos",
+        "AD-175": "encendido",
+        "AD-176": "apagado",
+        "AD-177": "con error",
+        "AD-178": "Recibos",
+        "AD-179": "Catálogo",
+        "AD-180": "Estados de cuenta",
+        "AD-181": "Resultados",
+        "AD-610": "¿Qué módulo quieres ver?",
+        "AD-611": "{module}: encendido.",
+        "AD-612": "{module}: apagado.",
+        "AD-613": "{module}: con error. Faltan datos en la configuración del servidor: {keys}",
+        "AD-614": "{module}: con error. La configuración tiene datos que el bot no conoce: {keys}",
+        "AD-615": "{module}: con error. La configuración tiene un valor que no sirve en: {keys}",
+        "AD-616": "{module}: con error. Antes tiene que funcionar: {needed}.",
+        "AD-617": "{module}: con error. Falta algo en el servidor, como una clave o el permiso de "
+        "Google. El detalle está en el registro del bot.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -327,6 +359,8 @@ ADMIN_CATALOG = Catalog(
             ),
             LABEL,
         ),
+        **dict.fromkeys((MODULES, "AD-178", "AD-179", "AD-180", "AD-181"), LABEL),
+        **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,
@@ -358,6 +392,9 @@ ADMIN_CATALOG = Catalog(
         "n": ("cuántas esperan", "2"),
         "channel": ("por dónde escribió", "WhatsApp"),
         "contact": ("su número o usuario", "+51987654321"),
+        "module": ("el módulo", "Ventas"),
+        "keys": ("los datos del servidor", "modules.sales.account"),
+        "needed": ("los módulos que faltan", "Ventas"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
         "invite": ("el texto que debe enviar", "inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),

@@ -39,6 +39,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.modules.admin import (
     join,
     messages,
+    module_screens,
     notices,
     person_email,
     remove,
@@ -154,6 +155,17 @@ _COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE
 _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
+def _section(ctx: ModuleContext, button: str) -> _Picked | None:
+    """The screen set with its own buttons that ``button`` belongs to, if any."""
+    if button.startswith(messages.PREFIX):
+        return messages.press
+    if button.startswith(module_screens.PREFIX):
+        return module_screens.press
+    if button.startswith(notices.PREFIX) and notices.available(ctx):
+        return notices.press
+    return None
+
+
 class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
@@ -161,7 +173,7 @@ class AdminHandler:
     by WhatsApp only (E-D012). With ``whatsapp_number``, WhatsApp codes are answered as links
     (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
-    module sends notices (R-Q6).
+    module sends notices (R-Q6). "Módulos" is always there (R-A30).
     """
 
     def __init__(
@@ -223,14 +235,11 @@ class AdminHandler:
         if button is None:
             await self._typed(ctx, msg)
             return
-        if button.startswith(messages.PREFIX):
-            await messages.press(ctx, button)
-            return
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
             return
-        if button.startswith(notices.PREFIX) and notices.available(ctx):
-            await notices.press(ctx, button)
+        if (section := _section(ctx, button)) is not None:
+            await section(ctx, button)
             return
         if (screen := self._screens.get(button)) is not None:
             await screen(ctx)
@@ -251,7 +260,8 @@ class AdminHandler:
         others = tuple(button for button in (catalog, statements, avisos) if button is not None)
         find = Button(id=messages.HOME, title=ctx.texts["AD-105"])
         adjust = settings_screens.settings_button(ctx)
-        found = (find,) if adjust is None else (find, adjust)
+        modules = module_screens.menu_button(ctx)
+        found = tuple(button for button in (find, adjust, modules) if button is not None)
         await ctx.reply("AD-001", buttons=(*screens, *found, *others, leave))
 
     async def _typed(self, ctx: ModuleContext, msg: InboundMessage) -> None:

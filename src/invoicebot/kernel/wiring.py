@@ -284,7 +284,7 @@ def erp_registry(
     if not modules:
         return None
     try:
-        registry = Registry.build(modules, frozenset(COMMANDS), off)
+        registry = Registry.build(modules, frozenset(COMMANDS), off, tuple(available))
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None

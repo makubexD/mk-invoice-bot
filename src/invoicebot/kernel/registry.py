@@ -188,6 +188,9 @@ class ModuleContext(Protocol):
     def module_on(self, name: str) -> bool:
         """Whether the module ``name`` is enabled (E-D292)."""
 
+    def module_states(self) -> Mapping[str, ModuleState]:
+        """Every module the bot has: on, off or why it did not start (R-A30)."""
+
     def hand_over(self, name: str) -> ModuleContext:
         """The same person's context as the enabled module ``name``, which takes the focus (E-D283)."""
 
@@ -458,6 +461,10 @@ class ModuleProblem:
     names: tuple[str, ...] = ()
 
 
+#: A module as the admin sees it: running, not asked for, or why it did not start (R-A30).
+type ModuleState = Literal["on", "off"] | ModuleProblem
+
+
 class ModuleOff(ValueError):
     """A factory's refusal; the message is for the log and ``problem`` for the admin."""
 
@@ -547,7 +554,10 @@ class Registry:
         modules: tuple[Module, ...],
         bot_commands: frozenset[str],
         off: Mapping[str, ModuleProblem] | None = None,
+        known: tuple[str, ...] = (),
     ) -> None:
+        #: Every module the bot has, enabled or not (R-A30).
+        self.known = known
         #: The enabled modules that did not start, and why (R-K17).
         self.off: Mapping[str, ModuleProblem] = off or {}
         self.modules = modules
@@ -561,6 +571,7 @@ class Registry:
         modules: Iterable[Module],
         bot_commands: frozenset[str],
         off: Mapping[str, ModuleProblem] | None = None,
+        known: tuple[str, ...] = (),
     ) -> Registry:
         """Validate ``modules`` (E-D008) and index them; raise ``ValueError`` naming the culprit."""
         built = tuple(modules)
@@ -570,7 +581,7 @@ class Registry:
         _check_tasks(built)
         _check_file_steps(built)
         _check_guests(built)
-        return cls(built, bot_commands, off)
+        return cls(built, bot_commands, off, known)
 
     @cached_property
     def texts(self) -> LiveTexts:
@@ -594,6 +605,10 @@ class Registry:
     def has(self, name: str) -> bool:
         """Whether a module called ``name`` is enabled."""
         return name in self._by_name
+
+    def states(self) -> dict[str, ModuleState]:
+        """Each known module's state, in the order the bot lists them (R-A30)."""
+        return {name: "on" if self.has(name) else self.off.get(name, "off") for name in self.known}
 
     def by_command(self, text: str) -> Module | None:
         """Return the module owning the first word of ``text``, ignoring case, a ``/`` and an ``@bot``."""
