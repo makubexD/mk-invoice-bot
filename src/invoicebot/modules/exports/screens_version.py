@@ -21,6 +21,7 @@ from invoicebot.modules.exports.screens_card import (
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_invoice import recheck_invoice
 from invoicebot.modules.exports.screens_packing import new_lines
+from invoicebot.modules.exports.screens_send import send_button
 from invoicebot.modules.sales import api as sales_api
 
 #: The changed lines EM-031 shows; the PDF has them all.
@@ -152,7 +153,8 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     if pdf is None:
         raise RuntimeError(f"{operation.number}: the adopted version has no PDF")
     text = f"{ctx.texts['EM-202'].format(version=version)}\n{sales_api.pdf_link(pdf)}"
-    buttons = (button("open", ctx.texts["EM-117"], operation.id),)
+    send = await send_button(ctx, operation, "version")
+    buttons = (*send, button("open", ctx.texts["EM-117"], operation.id))
     values = {"version": version, "text": text}
     await ctx.reply("EM-032", record=operation.number, buttons=buttons, **values)
     # What was made for the old version is not done any more; nothing was sent, or versions were closed.

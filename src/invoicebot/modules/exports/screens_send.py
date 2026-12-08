@@ -1,21 +1,21 @@
-""" "Enviar": by hand with "Ya los envié" (R-E26), or as a reply to everyone from here (R-E32)."""
+""" "Enviar": by hand with the text to copy (R-E26), or as a reply to everyone from here (R-E32)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
 from functools import partial
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, kind_of
 from invoicebot.kernel.mail import MailDraft
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
-from invoicebot.modules.exports import documents, ids, mail_out, records, rights
+from invoicebot.modules.exports import documents, ids, letters, mail_out, records, rights
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
-from invoicebot.modules.exports.screens_card import card
+from invoicebot.modules.exports.screens_card import card, may_change_versions
 from invoicebot.modules.exports.screens_files import MAX_BYTES
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -40,15 +40,41 @@ async def _ready(ctx: ModuleContext, seams: Seams, arg: str) -> records.Operatio
     return operation
 
 
+async def send_button(ctx: ModuleContext, operation: records.Operation, kind: str) -> tuple[Button, ...]:
+    """ "Enviar" for the mail ``kind``; none without a booking thread or while it is not due."""
+    if await records.booking_thread(ctx.conn, operation.id) is None:
+        return ()
+    if await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind) is None:
+        return ()
+    return (button("msend", ctx.texts["EM-145"], f"{operation.id}_{kind}"),)
+
+
+def _links(files: tuple[letters.Attached, ...]) -> str:
+    return "\n".join(f"{f.name}\n{file_url(f.file_id)}" for f in files)
+
+
+async def offer_confirmation(ctx: ModuleContext, operation: records.Operation) -> None:
+    """The loading confirmation for the forwarder (EM-207), where its booking thread is known."""
+    if not (send := await send_button(ctx, operation, "load")):
+        return
+    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, "load")
+    if letter is None:
+        return
+    buttons = (*send, button("open", ctx.texts["EM-117"], operation.id))
+    values = {"text": letter.text, "files": _links(letter.files)}
+    await ctx.reply("EM-053", record=operation.number, buttons=buttons, **values)
+
+
 @screen("send")
 async def _send(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """EM-053: what to send by hand."""
     if (operation := await _ready(ctx, seams, arg)) is None:
         return
     filed = await records.files_of(ctx.conn, operation.id)
-    text = ctx.texts["EM-203"].format(doc=mail_out.invoice_number(filed))
-    links = "\n".join(f"{f.name}\n{file_url(f.file_id)}" for f in mail_out.outgoing(filed))
+    text = ctx.texts["EM-203"].format(doc=letters.invoice_number(filed))
+    links = _links(letters.outgoing(filed))
     buttons = (
+        *await send_button(ctx, operation, "documents"),
         button("sent", ctx.texts["EM-137"], operation.id),
         button("open", ctx.texts["EM-117"], operation.id),
     )
@@ -76,20 +102,33 @@ class _Ready:
     """A reply as it would leave now."""
 
     operation: records.Operation
-    letter: mail_out.Letter
+    kind: str
+    letter: letters.Letter
     thread_id: str
     addressed: mail_out.Addressed
+
+
+async def _may_send(ctx: ModuleContext, operation: records.Operation, kind: str) -> bool:
+    """The same right as the screen that offers the mail: the buttons' arguments are not trusted."""
+    if kind == "bl_ok":
+        return rights.allowed(ctx.areas, "approve")
+    if kind != "version":
+        return True
+    sale = await sales_api.sale(ctx.conn, operation.quote_id)
+    if sale is None:
+        return False
+    return await may_change_versions(ctx, sale)
 
 
 async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | None:
     """The reply ``<operation>_<kind>`` names; else answered, and None."""
     operation_id, _, kind = arg.partition("_")
-    if kind not in mail_out.KINDS or (operation := await workable(ctx, operation_id)) is None:
+    if kind not in letters.KINDS or (operation := await workable(ctx, operation_id)) is None:
         return None
-    if kind in mail_out.APPROVALS and not rights.allowed(ctx.areas, "approve"):
+    if not await _may_send(ctx, operation, kind):
         await home(ctx)
         return None
-    letter = await mail_out.letter(ctx.conn, ctx.texts, operation, kind)
+    letter = await letters.letter(ctx.conn, ctx.texts, ctx.areas, operation, kind)
     thread_id = await records.booking_thread(ctx.conn, operation.id)
     if letter is None or thread_id is None or seams.mail is None:
         await card(ctx, seams, operation.id)
@@ -101,7 +140,7 @@ async def _reply_now(ctx: ModuleContext, seams: Seams, arg: str) -> _Ready | Non
     if addressed is None:
         await ctx.reply("EM-079", record=operation.number)
         return None
-    return _Ready(operation, letter, thread_id, addressed)
+    return _Ready(operation, kind, letter, thread_id, addressed)
 
 
 def _shown_state(ready: _Ready, arg: str, text: str) -> dict[str, object]:
@@ -121,6 +160,7 @@ async def _show(ctx: ModuleContext, ready: _Ready, arg: str, text: str) -> None:
         button("open", ctx.texts["EM-117"], ready.operation.id),
     )
     number = ready.operation.number
+    text = await mail_out.signed(ctx.conn, ctx.texts, ctx.person, text)
     whole = ctx.texts["EM-077"].format(recipients=recipients, text=text, files=files)
     if len(whole) > _SCREEN_MAX:
         await ctx.reply("EM-086", record=number, text=text)
@@ -183,7 +223,8 @@ async def _leave(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
         await ctx.reply("EM-039", record=operation.number, version=version)
         return
     await ctx.close_focus()
-    ctx.after_commit(partial(_send_mail, seams=seams, sender=sender, ready=ready, by=(ctx.person, text)))
+    body = await mail_out.signed(ctx.conn, ctx.texts, ctx.person, text)
+    ctx.after_commit(partial(_send_mail, seams=seams, sender=sender, ready=ready, by=(ctx.person, body)))
 
 
 async def _send_mail(
@@ -199,11 +240,13 @@ async def _send_mail(
             await task.notify(conn, person, "EM-079", record=operation.number)
         return
     draft = MailDraft(ready.addressed.to, text, files=files, thread_id=ready.thread_id)
-    record = mail_out.record_of(operation.id, "reply", ready.letter.documents)
+    # Every mail carrying the documents shares one record, so two of them never leave at once.
+    kind = "documents" if ready.letter.documents else ready.kind
+    record = mail_out.record_of(operation.id, kind, ready.letter.documents)
     await sender.send(task, ids.NAME, record, draft, person, creator="")
 
 
-async def _attachment(seams: Seams, filed: records.File) -> MediaFile:
+async def _attachment(seams: Seams, filed: letters.Attached) -> MediaFile:
     data = await seams.folders.read_file(filed.file_id, MAX_BYTES)
     if len(data) > MAX_BYTES or (ext := kind_of(data) or filed.name.rpartition(".")[2]) not in _MIMES:
         raise StorageRefused("not a file that can be attached")

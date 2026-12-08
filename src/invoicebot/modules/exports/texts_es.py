@@ -200,6 +200,10 @@ EXPORTS = Catalog(
         "EM-204": "Estimados, conforme con el borrador del BL.",
         "EM-205": "Estimados, conforme con el borrador del BL. Adjuntamos packing list y factura {doc}.",
         "EM-206": "Estimados, por favor corregir en el BL: {changes}.",
+        "EM-207": "Confirmamos carga el {date} a las {time} en {place}. Adjuntamos la proforma.",
+        "EM-208": "Estimados, adjuntamos la nota de crédito {note} y la factura {doc}.",
+        "EM-209": "Carga {number} · booking {booking}",
+        "EM-210": "Saludos,\n{sender}",
         "EM-301": "-",
         "EM-302": "Packing List",
         "EM-303": "(1) Shipper/Seller",
@@ -264,6 +268,7 @@ EXPORTS = Catalog(
         "EM-534": "{lines}",
         "EM-540": "Correos de agencia",
         "EM-541": "Escribe los correos de la agencia completos, separados por comas.",
+        "EM-542": "Correos del embarque:\n{link}",
     },
     kinds={
         **dict.fromkeys(
@@ -379,6 +384,9 @@ EXPORTS = Catalog(
             (
                 "EM-201",
                 "EM-202",
+                "EM-207",
+                "EM-208",
+                "EM-210",
             ),
             EMAIL_BODY,
         ),

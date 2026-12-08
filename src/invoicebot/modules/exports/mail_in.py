@@ -185,6 +185,8 @@ class ExportsMail:
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
         """A message in an open operation's thread: the forwarder's or the customer's (R-E34, R-E35)."""
+        if record.split(":")[1:2] == [mail_out.NOTICE]:
+            return  # the supplier's thread: never the booking one, whoever writes in it (R-E33)
         operation = await records.get_operation(conn, mail_out.operation_of(record))
         if operation is None or operation.state != "open":
             return

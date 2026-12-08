@@ -4,17 +4,21 @@ from __future__ import annotations
 
 import re
 from datetime import date, time
+from functools import partial
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.mail import MailDraft
+from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import records
+from invoicebot.modules.exports import ids, mail_out, records
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.notice import offer_notice
+from invoicebot.modules.exports.notice import due_notice, offer_notice
 from invoicebot.modules.exports.screens import Seams, button, screen, step
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import load_at, show_places, workable
+from invoicebot.modules.exports.screens_send import offer_confirmation
 
 #: A date further back than this is next year's.
 _PAST_DAYS = 183
@@ -110,6 +114,7 @@ async def _carry_on(ctx: ModuleContext, seams: Seams, operation_id: int) -> None
         if getattr(operation, column) is None:
             await _ask(ctx, seams, operation, fact)
             return
+    await offer_confirmation(ctx, operation)
     await offer_notice(ctx, seams, operation.id)
 
 
@@ -216,6 +221,28 @@ async def _edit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
             await load_at(ctx, seams, operation, branch)  # the same branch: only its contact is asked
             return
     await show_places(ctx, operation)
+
+
+@screen("ntell")
+async def _send_notice(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Enviar" on EM-018: the notice by mail, as a thread of its own (R-E33)."""
+    operation_id, _, shown = arg.partition("_")
+    if (operation := await workable(ctx, operation_id)) is None:
+        return
+    notice = await due_notice(ctx, operation)
+    sender = None if seams.mail_sender is None else seams.mail_sender.held
+    if sender is None or notice is None or not notice.email or notice.mark != shown:
+        await offer_notice(ctx, seams, operation.id)
+        return
+    body = await mail_out.signed(ctx.conn, ctx.texts, ctx.person, notice.text)
+    values = {"number": operation.number, "booking": operation.booking or "—"}
+    draft = MailDraft((notice.email,), body, subject=ctx.texts["EM-209"].format(**values))
+    record = mail_out.record_of(operation.id, mail_out.NOTICE, False)
+    ctx.after_commit(partial(_post, sender=sender, record=record, draft=draft, person=ctx.person))
+
+
+async def _post(task: TaskContext, sender: MailSender, record: str, draft: MailDraft, person: str) -> None:
+    await sender.send(task, ids.NAME, record, draft, person, creator="")
 
 
 @screen("told")

@@ -29,6 +29,7 @@ from invoicebot.modules.sales.records import (
     sale_lines,
     sale_versions,
 )
+from invoicebot.modules.sales.replies import thread_link
 from invoicebot.modules.sales.screens import button
 
 __all__ = [
@@ -56,6 +57,7 @@ __all__ = [
     "sale_lines",
     "sale_versions",
     "sending",
+    "thread_link",
 ]
 
 

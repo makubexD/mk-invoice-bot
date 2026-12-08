@@ -135,7 +135,7 @@ async def test_another_text_replaces_the_body(reply: Reply) -> None:
     await reply.rig.chat.press(buttons[0])
 
     [draft] = reply.rig.mail.sent
-    assert draft.body == "Van los documentos."
+    assert draft.body == "Van los documentos.\n\nSaludos,\nDueño"  # EM-210 (R-Q12)
 
 
 async def test_only_the_admin_sends_the_bl_approval(reply: Reply, tmp_path: Path) -> None:

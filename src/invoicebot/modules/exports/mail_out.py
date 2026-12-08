@@ -1,4 +1,4 @@
-"""A reply to everyone in an operation's booking thread: to whom, what, and how it went (R-E32).
+"""An operation's mails: to whom a reply goes, its signature, and how a send went (R-E32, R-E33).
 
 The addresses come from mail, so they are untrusted: the person sees every one before it is sent, and
 what is sent is exactly what was shown, with nobody added.
@@ -11,20 +11,18 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import store
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.kernel.texts import LiveTexts
-from invoicebot.modules.exports import documents, packing_file, records
+from invoicebot.modules.exports import documents, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.sales import api as sales_api
 
 #: The newest messages of a thread that are read for its addresses.
 _THREAD_READ = 30
-# shortcut: the newest invoices and notes only, as the by-hand screen lists.
-_ISSUED = 4
-#: The mails by their button; those of the BL approval are the admin's.
-KINDS = ("documents", "bl_ok")
-APPROVALS = frozenset({"bl_ok"})
+#: The kind of the load notice's send, which starts its own thread (R-E33).
+NOTICE = "notice"
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,13 +33,10 @@ class Addressed:
     new: frozenset[str]
 
 
-@dataclass(frozen=True, slots=True)
-class Letter:
-    """A mail that is due: its text, its files, and whether sending it sends the documents."""
-
-    text: str
-    files: tuple[records.File, ...]
-    documents: bool
+async def signed(conn: AsyncConnection[Any], texts: LiveTexts, person: str, text: str) -> str:
+    """``text`` ending with EM-210 and the name of who sends it (R-Q12)."""
+    names = {p.profile_id: p.display_name for p in await store.list_people(conn)}
+    return f"{text}\n\n{texts['EM-210'].format(sender=names.get(person, ''))}".rstrip()
 
 
 async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addressed | None:
@@ -65,35 +60,6 @@ async def addressed(mailbox: CompanyMail, thread_id: str, company: str) -> Addre
     return Addressed(to, frozenset(to) - seen if earlier else frozenset())
 
 
-def invoice_number(filed: list[records.File]) -> str:
-    """The newest invoice's number among ``filed``; empty when none was noted."""
-    return next((f.doc for f in reversed(filed) if f.kind == "invoice" and f.doc is not None), "")
-
-
-def outgoing(filed: list[records.File]) -> tuple[records.File, ...]:
-    """The packing list and the invoices and credit notes that go to the forwarder (R-E26)."""
-    packing = [f for f in filed if f.kind == packing_file.KIND][-1:]
-    issued = [f for f in filed if f.kind in ("invoice", "credit_note") and f.doc is not None]
-    return (*packing, *issued[-_ISSUED:])
-
-
-async def letter(
-    conn: AsyncConnection[Any], texts: LiveTexts, operation: records.Operation, kind: str
-) -> Letter | None:
-    """The mail ``kind`` of the operation, or None while it is not due."""
-    noted = await documents.get(conn, operation.id)
-    ready = noted.packing_list_at is not None and noted.invoice_ok_at is not None and noted.unsent
-    if kind == "documents" and not ready:
-        return None
-    if kind == "bl_ok" and noted.bl_approved_at is None:
-        return None
-    if not ready:
-        return Letter(texts["EM-204"], (), False)
-    filed = await records.files_of(conn, operation.id)
-    text = texts["EM-203" if kind == "documents" else "EM-205"].format(doc=invoice_number(filed))
-    return Letter(text, outgoing(filed), True)
-
-
 def record_of(operation_id: int, kind: str, with_documents: bool) -> str:
     """What the kernel keeps of a send: the operation first, as for a thread."""
     return f"{operation_id}:{kind}:{int(with_documents)}"
@@ -105,16 +71,32 @@ def operation_of(record: str) -> int:
 
 
 async def sent(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-    """The mail left: documents that went with it are marked sent (R-E20), and EM-078."""
+    """The mail left: note what "Ya lo envié" would have, and EM-078.
+
+    Documents that went with it close the versions (R-E20).
+    """
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
     if operation is None:
         return
-    if send.record.endswith(":1") and (await documents.get(conn, operation.id)).unsent:
-        at = task.now()
-        changes = {"sent_at": at, "sent_by": send.sent_by}
-        await documents.save(conn, By(send.sent_by, at), operation, changes)
-        await sales_api.close_versions(conn, sales_api.By(send.sent_by, at), operation.quote_id)
+    await _noted(task, conn, operation, send)
     await task.notify(conn, send.sent_by, "EM-078", record=operation.number)
+
+
+async def _noted(
+    task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, send: MailSend
+) -> None:
+    _, kind, with_documents = send.record.split(":")
+    at = task.now()
+    by = By(send.sent_by, at)
+    if kind == NOTICE:
+        await records.answer_notice(conn, by, operation, told=True)
+        return
+    noted = await documents.get(conn, operation.id)
+    if with_documents == "1" and noted.unsent:
+        await documents.save(conn, by, operation, {"sent_at": at, "sent_by": send.sent_by})
+        await sales_api.close_versions(conn, sales_api.By(send.sent_by, at), operation.quote_id)
+    if kind == "bl_fix" and noted.bl_approved_at is None:
+        await documents.save(conn, by, operation, {"bl_asked_at": at})
 
 
 async def not_delivered(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:

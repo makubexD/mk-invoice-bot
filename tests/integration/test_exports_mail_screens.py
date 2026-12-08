@@ -1,0 +1,246 @@
+"""R-E32, R-E33: each mail has "Enviar" on its screen, with what it says and attaches."""
+
+from __future__ import annotations
+
+from datetime import UTC, date, datetime, time
+from typing import Any
+
+import pytest
+
+from integration import test_exports_mail_send as sending
+from integration.catalog_chat import (
+    OWNER,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.exports_chat import (
+    add_branch,
+    add_supplier,
+    clean_exports,  # noqa: F401  autouse once imported
+    sent,
+)
+from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.test_exports_mail_send import Reply
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.mail import MailDraft
+from invoicebot.modules.catalog import parties
+from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports.audit import By
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+CONTACT = "patio@proveedor.example"
+reply = sending.reply  # its fixture: an operation with its booking thread and its list done
+
+
+async def _operation(reply: Reply) -> records.Operation:
+    async with reply.rig.pool.connection() as conn:
+        found = await records.get_operation(conn, reply.operation.id)
+    assert found is not None
+    return found
+
+
+async def _noted(reply: Reply) -> documents.Documents:
+    async with reply.rig.pool.connection() as conn:
+        return await documents.get(conn, reply.operation.id)
+
+
+async def _note(reply: Reply, **facts: object) -> None:
+    async with reply.rig.pool.connection() as conn:
+        by = By(OWNER, datetime.now(UTC))
+        await documents.save(conn, by, reply.operation, facts)
+
+
+async def _proforma(reply: Reply, version: int = 1) -> None:
+    """Give the agreed version a PDF, and number it ``version``."""
+    quote_id = reply.operation.quote_id
+    stored = (await _documents_file(reply)).file_id  # any PDF the fake Drive holds
+    async with reply.rig.pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET version = %s, pdf_file_id = %s, pdf_name = 'p.pdf',"
+            " pdf_stale = false WHERE quote_id = %s",
+            (version, stored, quote_id),
+        )
+        await conn.execute(
+            "UPDATE sales_quotes SET agreed_version = %s, current_version = %s WHERE id = %s",
+            (version, version, quote_id),
+        )
+
+
+async def _loading_at(reply: Reply, email: str | None) -> None:
+    """Every loading fact, at a branch whose contact has ``email``."""
+    pool = reply.rig.pool
+    supplier = await add_supplier(pool)
+    branch = await add_branch(pool, supplier, "Patio")
+    now = datetime.now(UTC)
+    async with pool.connection() as conn:
+        new = parties.NewContact(name="Beto", email=email)
+        contact = await parties.add_contact(conn, supplier, new, actor="ana", now=now)
+        facts: dict[str, object] = {
+            "load_mode": "branch",
+            "branch_id": branch,
+            "contact_id": contact.id,
+            "load_date": date(2027, 3, 5),
+            "load_time": time(19, 0),
+            "container_type": "40 HC",
+            "destination_port": "Valparaiso",
+        }
+        await records.update_operation(conn, By(OWNER, now), await _operation(reply), facts)
+
+
+async def _last(reply: Reply, text_id: str) -> OutboundMessage:
+    return (await sent(reply.rig.pool, text_id))[-1]
+
+
+def _ids(message: OutboundMessage) -> list[str]:
+    return [b.id for b in message.buttons]
+
+
+async def _send(reply: Reply, kind: str) -> MailDraft:
+    """Open the reply ``kind``, press "Enviar" and return what left."""
+    before = len(reply.rig.mail.sent)
+    await reply.rig.chat.press(f"emb_msend_{reply.operation.id}_{kind}")
+    _, buttons = await reply.screen()
+    await reply.rig.chat.press(buttons[0])
+    [draft] = reply.rig.mail.sent[before:]
+    return draft
+
+
+async def test_the_documents_screen_offers_enviar_and_sending_closes_versions(reply: Reply) -> None:
+    """R-E32, R-E20: EM-203 signed, with the list, and the versions closed as "Ya los envié" does."""
+    await reply.rig.chat.press(f"emb_send_{reply.operation.id}")
+    assert _ids(await _last(reply, "EM-053"))[0] == reply.open_button
+
+    draft = await _send(reply, "documents")
+
+    assert draft.body.startswith("Estimados, adjuntamos packing list y factura")
+    assert "Saludos," in draft.body
+    assert [f.name for f in draft.files] == ["lista.pdf"]
+    assert (await _noted(reply)).sent_at is not None
+    rows = await reply.rig.rows("SELECT versions_closed_at IS NOT NULL FROM sales_quotes")
+    assert rows == [(True,)]
+
+
+async def test_the_bl_approval_carries_the_unsent_documents(reply: Reply) -> None:
+    """R-E32: EM-205 with the list."""
+    await _note(reply, bl_approved_at=datetime.now(UTC), bl_approved_by=OWNER)
+
+    draft = await _send(reply, "bl_ok")
+
+    assert draft.body.startswith("Estimados, conforme con el borrador del BL. Adjuntamos")
+    assert [f.name for f in draft.files] == ["lista.pdf"]
+    assert (await _noted(reply)).sent_at is not None
+
+
+async def test_the_bl_correction_names_what_differs_and_is_noted_as_asked(reply: Reply) -> None:
+    """R-E32, R-E28: EM-206 with no file, then as "Ya la pedí"."""
+    rows = [{"label": "Cajas", "expected": "10", "mark": "✗"}]
+    await _note(reply, bl_checks={"file": 1, "rows": rows})
+
+    draft = await _send(reply, "bl_fix")
+
+    assert draft.body.startswith("Estimados, por favor corregir en el BL: Cajas: 10.")
+    assert draft.files == ()
+    assert (await _noted(reply)).bl_asked_at is not None
+
+
+async def test_a_new_version_and_the_loading_confirmation_attach_the_proforma(reply: Reply) -> None:
+    """R-E32: EM-202 and EM-207, two mails of one operation, each with the PDF."""
+    await _proforma(reply, version=2)
+    await _loading_at(reply, None)
+
+    version = await _send(reply, "version")
+    load = await _send(reply, "load")
+
+    assert version.body.startswith("Estimados, adjuntamos la proforma v2")
+    assert load.body.startswith("Confirmamos carga el 05/03/2027 a las 19:00 en Av. Ejemplo 1.")
+    assert [f.name for f in (*version.files, *load.files)] == ["COT-2027-001_proforma_v2.pdf"] * 2
+
+
+async def test_a_credit_note_and_new_invoice_go_together(reply: Reply) -> None:
+    """R-E32: EM-208 with both, once the old documents had been sent."""
+    await _note(reply, sent_at=datetime.now(UTC), sent_by=OWNER)
+    stored = (await _documents_file(reply)).file_id
+    async with reply.rig.pool.connection() as conn:
+        by = By(OWNER, datetime.now(UTC))
+        for kind, doc in (("credit_note", "E001-1"), ("invoice", "E001-2")):
+            new = records.NewFile(kind, stored, f"{doc}.pdf")
+            filed = await records.add_file(conn, by, reply.operation, new)
+            await records.set_read(conn, filed.id, doc, None)
+
+    draft = await _send(reply, "correction")
+
+    assert draft.body.startswith("Estimados, adjuntamos la nota de crédito E001-1 y la factura E001-2.")
+    assert [f.name for f in draft.files] == ["E001-1.pdf", "E001-2.pdf"]
+
+
+async def _documents_file(reply: Reply) -> records.File:
+    async with reply.rig.pool.connection() as conn:
+        return (await records.files_of(conn, reply.operation.id))[0]
+
+
+async def test_without_a_booking_thread_no_screen_offers_enviar(reply: Reply) -> None:
+    """R-E32: only the by-hand buttons, and "Más" has no "Correos"."""
+    async with reply.rig.pool.connection() as conn:
+        await conn.execute("DELETE FROM exports_mail")
+    operation = reply.operation.id
+
+    await reply.rig.chat.press(f"emb_send_{operation}")
+    await reply.rig.chat.press(f"emb_more_{operation}")
+
+    assert _ids(await _last(reply, "EM-053")) == [f"emb_sent_{operation}", f"emb_open_{operation}"]
+    assert f"emb_mails_{operation}" not in _ids(await _last(reply, "EM-109"))
+
+
+async def test_correos_links_the_booking_thread(reply: Reply) -> None:
+    """R-E7: "Más" lists "Correos", which answers the thread's link."""
+    await reply.rig.chat.press(f"emb_more_{reply.operation.id}")
+    assert f"emb_mails_{reply.operation.id}" in _ids(await _last(reply, "EM-109"))
+
+    await reply.rig.chat.press(f"emb_mails_{reply.operation.id}")
+
+    assert "#all/t1" in (await _last(reply, "EM-542")).text
+
+
+async def test_the_load_data_offers_the_confirmation(reply: Reply) -> None:
+    """R-E32: EM-207 to copy, with "Enviar"."""
+    await _proforma(reply)
+    await _loading_at(reply, None)
+
+    await reply.rig.chat.press(f"emb_load_{reply.operation.id}")
+
+    offered = await _last(reply, "EM-053")
+    assert "Confirmamos carga" in offered.text
+    assert _ids(offered)[0] == f"emb_msend_{reply.operation.id}_load"
+
+
+async def test_the_load_notice_goes_to_the_contact_as_its_own_thread(reply: Reply) -> None:
+    """R-E33: on "Enviar" only, once, and its thread is not the booking's."""
+    await _loading_at(reply, CONTACT)
+    await reply.rig.chat.press(f"emb_load_{reply.operation.id}")
+    notice = await _last(reply, "EM-018")
+    assert CONTACT in notice.text
+    assert reply.rig.mail.sent == []
+
+    await reply.rig.chat.press(_ids(notice)[0])
+    await reply.rig.chat.press(_ids(notice)[0])
+
+    [draft] = reply.rig.mail.sent
+    assert (draft.to, draft.thread_id) == ((CONTACT,), None)
+    assert draft.subject == "Carga COT-2027-001 · booking ABC123456"
+    assert draft.body.startswith("Beto, la carga es el 05/03/2027")
+    assert (await _operation(reply)).noticed_at is not None
+    threads: dict[str, Any] = await reply.rig.threads()
+    [own] = [t for t, record in threads.items() if record.endswith(":notice:0")]
+    await reply.rig.arrives(own, "Re: carga")
+    mails = await reply.rig.rows("SELECT thread_id FROM exports_mail")
+    assert (own,) not in mails
+
+
+async def test_a_contact_without_an_address_keeps_the_text_to_copy(reply: Reply) -> None:
+    """R-E33: no "Enviar"."""
+    await _loading_at(reply, None)
+
+    await reply.rig.chat.press(f"emb_load_{reply.operation.id}")
+
+    operation = reply.operation.id
+    assert _ids(await _last(reply, "EM-018")) == [f"emb_told_{operation}", f"emb_untold_{operation}"]
