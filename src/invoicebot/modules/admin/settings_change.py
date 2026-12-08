@@ -57,7 +57,6 @@ _PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
-#: Drive allows a name too long for one chat message.
 
 _PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
 _TIME = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])")

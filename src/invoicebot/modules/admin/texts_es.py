@@ -510,5 +510,13 @@ ADMIN_CATALOG = Catalog(
         "AD-062.text": ("lo que dice el botón", "Cambiar"),
         "AD-502.date": ("la fecha del cambio", "20/12"),
         "AD-502.name": ("quien lo cambió", "Ana"),
+        "account": ("el código de la cuenta", "BCP-S"),
+        "currency": ("la moneda", "PEN"),
+        "digits": ("los 4 últimos dígitos", "1234"),
+        "folders": ("las carpetas de la cuenta", "Banco A/Soles"),
+        "kind": ("de dónde sale el mes", "Dos fechas"),
+        "month": ("el primer mes", "2026-01"),
+        "sheet": ("el código del libro", "BCA"),
+        "password": ("el nombre de la contraseña", "bank_a"),
     },
 )

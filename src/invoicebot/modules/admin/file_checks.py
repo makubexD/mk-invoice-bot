@@ -2,6 +2,7 @@
 
 from invoicebot.kernel.storage import FileFacts
 
+#: Drive allows a name too long for one chat message.
 _NAME_MAX_CHARS = 80
 
 
