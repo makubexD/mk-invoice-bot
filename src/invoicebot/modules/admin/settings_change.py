@@ -34,7 +34,7 @@ from invoicebot.kernel.setting_store import (
     StoredSetting,
     lock_settings,
 )
-from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_pairs as pairs
 from invoicebot.modules.admin import settings_picks as picks
@@ -42,6 +42,7 @@ from invoicebot.modules.admin import settings_records as records
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import settings_step as step
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.file_checks import shown_name, unusable
 
 PREFIX = screens.PREFIX
 _ASK_STEP = "set_ask"
@@ -57,7 +58,6 @@ _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
 #: Drive allows a name too long for one chat message.
-_FILE_NAME_MAX_CHARS = 80
 
 _PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
 _TIME = re.compile(r"([01]?[0-9]|2[0-3]):([0-5][0-9])")
@@ -255,17 +255,6 @@ def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
     return _ask_again(key, "AD-072" if isinstance(error, StorageRefused) else "AD-073")
 
 
-def _unusable(facts: FileFacts) -> str | None:
-    """The text that says why the bot may not use this file, or None (R-A20, E-D211)."""
-    if not facts.owned:
-        return "AD-093"
-    return None if facts.writable else "AD-094"
-
-
-def _shown_name(facts: FileFacts) -> str:
-    return facts.name[:_FILE_NAME_MAX_CHARS]
-
-
 async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, FolderKind)
     try:
@@ -274,11 +263,11 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
         return _cannot_open(key, error)
     if facts is None or not facts.is_folder:
         return _ask_again(key, "AD-070")
-    if refused := _unusable(facts):
-        return _ask_again(key, refused, name=_shown_name(facts))
+    if refused := unusable(facts):
+        return _ask_again(key, refused, name=shown_name(facts))
 
     async def answer(ctx: ModuleContext) -> None:
-        await _confirm(ctx, key, new, f"{_shown_name(facts)}\n{folder_url(new)}")
+        await _confirm(ctx, key, new, f"{shown_name(facts)}\n{folder_url(new)}")
 
     return answer
 
@@ -289,15 +278,15 @@ async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
         facts = await kind.look(new)
         if facts is None:
             return _ask_again(key, "AD-071")
-        if refused := _unusable(facts):
-            return _ask_again(key, refused, name=_shown_name(facts))
+        if refused := unusable(facts):
+            return _ask_again(key, refused, name=shown_name(facts))
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
         await _show_options(
-            ctx, {"key": key, "id": new, "name": _shown_name(facts), "titles": tabs, "page": 0}
+            ctx, {"key": key, "id": new, "name": shown_name(facts), "titles": tabs, "page": 0}
         )
 
     return answer

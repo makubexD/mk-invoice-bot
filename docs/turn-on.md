@@ -45,9 +45,13 @@ otherwise); this page says what each step needs. Settings are named, never their
 
 A wrong or missing value turns off **that module alone**. Only a bad `enabled` list, an unknown top-level key or an
 unreadable `erp.yaml` turns every module off; capture keeps working. A hand-edited file can be checked first with
-`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**).
+`uv run python scripts/check_erp_config.py <erp.yaml>` (**[server]**; it reads the file only, not what was chosen in the
+chat).
 
 What is chosen in "Módulos" or "Ajustes" wins over `erp.yaml`.
+
+Give "Admin" only to people trusted as with the server: they can turn modules on or off, choose which mailbox is read
+and which account sends mail, and move the folders and sheets the bot writes.
 
 ## 1. `receipts` (Recibos)
 

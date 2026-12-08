@@ -152,3 +152,14 @@ def test_an_account_choice_makes_the_list_it_needs() -> None:
     )
 
     assert apply(ErpConfig(), [row]).modules["bank"]["accounts"] == [{"code": "A"}]
+
+
+def test_a_chosen_value_answers_a_section_the_file_got_wrong() -> None:
+    """R-A33: a module whose section was rejected can still be filled from the chat."""
+    erp = ErpConfig()
+    erp._rejected = ("modules.bank",)
+    row = StoredSetting(
+        "setup/modules.bank.statements_folder_id", "folder", "p", datetime(2026, 12, 8, tzinfo=UTC)
+    )
+
+    assert apply(erp, [row]).rejected == ()

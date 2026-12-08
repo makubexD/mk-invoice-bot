@@ -23,10 +23,11 @@ from invoicebot.kernel.setting_store import (
     save_setting,
     stored_settings,
 )
-from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.file_checks import shown_name, unusable
 from invoicebot.modules.admin.limits import PAGE_ROWS
 
 #: A module's card, where "Datos" is and where its list goes back to.
@@ -44,7 +45,6 @@ _PICK_STEP = "mod_pick"
 _CONFIRM_STEP = "mod_value"
 #: The steps where typed text is the answer.
 TEXT_STEPS = frozenset({_ASK_STEP, _PICK_STEP})
-_FILE_NAME_MAX_CHARS = 100
 #: The account the ERP's Drive and Sheets work is done with.
 _DRIVE = "modules.expenses.account"
 
@@ -255,13 +255,6 @@ def _cannot_open(state: Mapping[str, Any], error: StorageUnavailable) -> _Answer
     return _ask_again(state, "AD-072" if isinstance(error, StorageRefused) else "AD-073")
 
 
-def _unusable(facts: FileFacts) -> str | None:
-    """The text that says why the bot may not use this file, or None (R-A20, E-D211)."""
-    if not facts.owned:
-        return "AD-093"
-    return None if facts.writable else "AD-094"
-
-
 async def _check_file(
     control: ModuleControl, account: str, state: dict[str, Any], new: str, _task: TaskContext
 ) -> _Answer:
@@ -271,8 +264,8 @@ async def _check_file(
         facts = await control.look(account, new)
         if facts is None or (folder and not facts.is_folder):
             return _ask_again(state, "AD-070" if folder else "AD-071")
-        name = facts.name[:_FILE_NAME_MAX_CHARS]
-        if refused := _unusable(facts):
+        name = shown_name(facts)
+        if refused := unusable(facts):
             return _ask_again(state, refused, name=name)
         if not folder:
             tabs = list(await control.tabs(account, new))
@@ -378,7 +371,7 @@ def _numbered(rest: str) -> tuple[str, int] | None:
     """Return the module and field of ``<number>_<module>``, None for a forged one."""
     number, _, module = rest.partition("_")
     fields = FIELDS.get(module, ())
-    if not number.isdigit() or int(number) >= len(fields):
+    if not (number.isascii() and number.isdigit()) or int(number) >= len(fields):
         return None
     return module, int(number)
 
@@ -396,7 +389,7 @@ async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl)
         return await _save(ctx, control)
     row = pressed.removeprefix(_OPTION)
     focus = ctx.focus
-    if pressed.startswith(_OPTION) and row.isdigit() and focus and focus.step == _PICK_STEP:
+    if pressed.startswith(_OPTION) and row.isascii() and row.isdigit() and focus and focus.step == _PICK_STEP:
         titles = focus.state["titles"]
         if int(row) < len(titles):
             await _picked(ctx, titles[int(row)], msg, control)

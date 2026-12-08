@@ -542,3 +542,39 @@ async def test_an_old_account_save_button_stores_nothing(switching: Chat, db_poo
 
     assert answer.rule_id == "AD-610"
     assert await _stored(db_pool) == {}
+
+
+@_ASYNC
+async def test_an_answer_that_looks_like_a_command_stays_in_the_flow(switching: Chat) -> None:
+    """R-A23, R-A34: an account named like a command is the name asked for."""
+    await _new_account(switching)
+    await switching.send("BCP-S")
+
+    [currency] = await switching.send("Admin dólares")
+
+    assert currency.rule_id == "AD-633"
+
+
+@_ASYNC
+async def test_an_old_option_button_answers_nothing(switching: Chat) -> None:
+    """R-A34: a button of an answered question does not answer the next one."""
+    await _new_account(switching)
+    await switching.send("BCP-S")
+    [currency] = await switching.send("Banco Soles")
+    await switching.press(currency, "USD")
+
+    [answer] = await switching.send(button_id=currency.buttons[0].id)
+
+    assert answer.rule_id == "AD-610"
+
+
+@_ASYNC
+async def test_an_old_card_does_not_switch_what_is_already_so(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A32: "Encender" on a module that is on only shows its card."""
+    [answer] = await switching.send(button_id="ad_mod_on_sales")
+
+    assert answer.rule_id == "AD-611"
+    assert await _stored(db_pool) == {}
+    assert control.restarts == 0

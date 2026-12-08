@@ -24,22 +24,24 @@ def build_modules(
     roles: Roles,
     available: Mapping[str, ModuleFactory],
     deps: ModuleDeps | None,
+    level: int = logging.ERROR,
 ) -> tuple[list[Module], dict[str, ModuleProblem]]:
     """Return the modules that started and why each other enabled one did not.
 
     A module that failed is taken out of ``enabled`` and the rest are built again, so one that
-    needs it sees it is not there.
+    needs it sees it is not there. ``level`` is how loudly a module that stays off is logged:
+    a build that only asks what would happen is not an error.
     """
     off = {name: ModuleProblem("unknown") for name in erp.enabled if name not in available}
     for name in off:
-        logger.error("ERP module %s stays off: there is no module of that name", name)
+        logger.log(level, "ERP module %s stays off: there is no module of that name", name)
     while True:
         enabled = tuple(name for name in erp.enabled if name not in off)
         current = erp.model_copy(update={"enabled": enabled})
         built: list[Module] = []
         failed: dict[str, ModuleProblem] = {}
         for name in enabled:
-            result = _build(name, current, roles, available[name], deps)
+            result = _build(name, current, roles, available[name], deps, level)
             if isinstance(result, ModuleProblem):
                 failed[name] = result
             else:
@@ -50,7 +52,12 @@ def build_modules(
 
 
 def _build(
-    name: str, erp: ErpConfig, roles: Roles, factory: ModuleFactory, deps: ModuleDeps | None
+    name: str,
+    erp: ErpConfig,
+    roles: Roles,
+    factory: ModuleFactory,
+    deps: ModuleDeps | None,
+    level: int,
 ) -> Module | ModuleProblem:
     section = f"modules.{name}"
     detail = ""
@@ -67,7 +74,8 @@ def _build(
         except (ValueError, OSError, yaml.YAMLError) as err:
             problem = _problem(name, erp, err)
     # Keys only otherwise: an error's message can echo the values of the file.
-    logger.error("ERP module %s stays off: %s %s%s", name, problem.kind, ", ".join(problem.names), detail)
+    names = ", ".join(problem.names)
+    logger.log(level, "ERP module %s stays off: %s %s%s", name, problem.kind, names, detail)
     return problem
 
 

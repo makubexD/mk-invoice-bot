@@ -508,7 +508,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
    podman restart -t 90 "$APP"
    ```
 
-   The check prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
+   The check reads the file only, not what was chosen in the chat; it prints `ok` or every module's problem. A missing file means no module is on; a bad value turns off its
    module alone, and only a file wrong as a whole turns every module off.
 
    What was chosen in the chat is a row of `k_settings` (`switch/<module>`, `setup/<path>`) and wins over the file.

@@ -182,7 +182,9 @@ async def press(
         for prefixes, act in ((_DO, _switch), (_ASK, _ask)):
             if (picked := _picked(button, prefixes)) is None or picked[0] not in states:
                 continue
-            if act is _ask or _is_waiting(ctx, *picked):
+            # An old card can offer what the module already is: that would restart for nothing.
+            current = picked[1] == (states[picked[0]] == "off")
+            if current if act is _ask else _is_waiting(ctx, *picked):
                 await act(ctx, *picked, control)
             else:
                 await _card(ctx, picked[0], states[picked[0]], control)

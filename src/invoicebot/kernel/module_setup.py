@@ -33,7 +33,8 @@ def apply(erp: ErpConfig, rows: Iterable[StoredSetting]) -> ErpConfig:
     """Return ``erp`` with the choices among ``rows`` on top, the oldest change first.
 
     A setup value the config refuses is left out and the file's stays: a stored row never
-    stops the ERP (R-K17).
+    stops the ERP (R-K17). Inside ``modules.*`` only the module's own model can refuse, and it
+    then stays off.
     """
     choices = sorted((row for row in rows if is_choice(row.key)), key=lambda r: (r.changed_at, r.key))
     if not choices:
@@ -56,7 +57,7 @@ def apply(erp: ErpConfig, rows: Iterable[StoredSetting]) -> ErpConfig:
             logger.warning("ERP setting %s is stored but not in use", row.key)
             continue
         document = tried
-        replaced.add(path[0])
+        replaced.add(".".join(path[:2]) if path[0] == "modules" else path[0])
     effective = ErpConfig.model_validate(document)
     # A top-level key the file got wrong is answered by the value chosen for it.
     left_out = tuple(key for key in erp.rejected if key not in replaced)

@@ -716,7 +716,7 @@ class _AppModuleControl:
         bare = ModuleDeps(self.sunat, self.cfg.owner.ruc, media=MediaSlot(), data_dir=self.settings.data_dir)
         deps = dry_deps(bare, self.cfg, config_dir, self.http, erp)
         roles = Roles(self.cfg.owner.profile, admin_profiles(self.cfg))
-        return build_modules(erp, roles, AVAILABLE_MODULES, deps)[1]
+        return build_modules(erp, roles, AVAILABLE_MODULES, deps, logging.DEBUG)[1]
 
     def restart(self) -> None:
         """Reload as SIGHUP does: check the config on disk, then stop so compose starts the bot again."""

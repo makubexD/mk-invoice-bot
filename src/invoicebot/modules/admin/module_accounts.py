@@ -69,7 +69,8 @@ _QUESTIONS = (
 def _options(ctx: ModuleContext, question: _Question, control: ModuleControl) -> list[tuple[str, str]]:
     """The values to pick from, each with its title; none for a typed field."""
     if question.field == "password_secret":
-        secrets = [(name, name) for name in control.password_names()][: PAGE_ROWS - 1]
+        names = (n for n in control.password_names() if bank_api.account_value_fits("password_secret", n))
+        secrets = [(name, name) for name in names][: PAGE_ROWS - 1]
         return [("", ctx.texts[texts.OPENS_WITHOUT]), *secrets]
     return [(value, ctx.texts[text_id] if text_id else value) for value, text_id in question.options]
 
@@ -90,7 +91,7 @@ async def _ask(ctx: ModuleContext, answers: Mapping[str, str], control: ModuleCo
         return
     await ctx.set_focus(_ASK_STEP, {"answers": dict(answers)})
     rows = tuple(
-        Button(id=f"{_OPTION}{row}", title=title)
+        Button(id=f"{_OPTION}{row}_{question.field}", title=title)
         for row, (_, title) in enumerate(_options(ctx, question, control))
     )
     await ctx.reply(question.asks, buttons=(*rows, _cancel(ctx)))
@@ -221,11 +222,13 @@ async def press(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl)
         return True
     if pressed == _SAVE:
         return await _save(ctx, control)
-    row = pressed.removeprefix(_OPTION)
-    if not row.isdigit() or ctx.focus is None or ctx.focus.step != _ASK_STEP:
+    row, _, field = pressed.removeprefix(_OPTION).partition("_")
+    if not (row.isascii() and row.isdigit()) or ctx.focus is None or ctx.focus.step != _ASK_STEP:
         return False
     question = _next(ctx.focus.state["answers"])
-    options = [] if question is None else _options(ctx, question, control)
+    if question is None or question.field != field:
+        return False  # the button of a question already answered
+    options = _options(ctx, question, control)
     if int(row) >= len(options):
         return False
     await _answer(ctx, options[int(row)][1], control)
