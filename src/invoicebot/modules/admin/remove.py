@@ -24,11 +24,14 @@ async def ask(ctx: ModuleContext, person: store.Person, tag: str, back: Button) 
     await ctx.reply("AD-171", buttons=(yes, back), name=person.display_name)
 
 
-async def run(ctx: ModuleContext, person: store.Person) -> None:
-    """Remove the person, and tell the admin (AD-173) and who was covering their work (AD-029)."""
+async def run(ctx: ModuleContext, person: store.Person) -> bool:
+    """Remove the person, and tell the admin (AD-173) and who was covering their work (AD-029).
+
+    False when another admin removed them first.
+    """
     holders = await removal.remove(ctx.conn, person.profile_id, ctx.now, ctx.sender_key)
     if holders is None:
-        return
+        return False
     await ctx.audit("person_removed", person.profile_id, {})
     await ctx.close_focus()
     await ctx.reply("AD-173", name=person.display_name)
@@ -37,3 +40,4 @@ async def run(ctx: ModuleContext, person: store.Person) -> None:
         ctx.refresh_menu(holder)
     ctx.refresh_menu(person.profile_id)
     ctx.person_removed(person.profile_id)
+    return True

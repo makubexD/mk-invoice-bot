@@ -58,6 +58,7 @@ _WAITING_SQL = f"""
     ORDER BY created_at, id
 """  # noqa: S608  # nosec B608  # constants
 _DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
+_FORGET_SQL = "DELETE FROM k_join_requests WHERE sender_keys && %s::text[]"
 #: A held notice names the sender, so it goes with its request. Its first button carries the id.
 _DROP_NOTICES_SQL = """
     DELETE FROM k_held_messages h
@@ -111,7 +112,7 @@ async def request(
     addresses = _addresses(ask)
     if not _admin_on(services) or not addresses or await _address_taken(conn, ask, services.address_taken):
         return None
-    keys = [sender_hash(services.code_key, f"{ask.channel}:{value}") for value in addresses]
+    keys = [sender_hash(services.code_key, _sender(ask.channel, value)) for value in addresses]
     limits = services.join_limits
     await conn.execute(_LOCK_SQL)
     await purge_expired(conn)
@@ -199,6 +200,25 @@ async def reject(conn: AsyncConnection[Any], request_id: int, by: str) -> bool:
     rejected = await cur.fetchone() is not None
     await _drop_notices(conn)
     return rejected
+
+
+async def forget_senders(
+    conn: AsyncConnection[Any],
+    senders: Iterable[tuple[ChannelName, str]],
+    key_of: Callable[[str], str],
+) -> None:
+    """Erase every request of these addresses, a rejection included (R-K34). Does not commit.
+
+    ``key_of`` is ``sender_hash`` with the code key.
+    """
+    keys = [key_of(_sender(channel, value)) for channel, value in senders]
+    await conn.execute(_FORGET_SQL, (keys,))
+    await _drop_notices(conn)
+
+
+def _sender(channel: ChannelName, value: str) -> str:
+    """What a request's digest is made of."""
+    return f"{channel}:{value}"
 
 
 async def _drop_notices(conn: AsyncConnection[Any]) -> None:

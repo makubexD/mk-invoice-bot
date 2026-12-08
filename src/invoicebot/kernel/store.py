@@ -294,6 +294,14 @@ async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
     return [Person(profile_id=row[0], display_name=row[1]) for row in await cur.fetchall()]
 
 
+async def lock_active(conn: AsyncConnection[Any], profile_ids: tuple[str, str]) -> bool:
+    """Whether both people are still active, held so until the caller commits. Does not commit."""
+    cur = await conn.execute(
+        "SELECT 1 FROM k_people WHERE profile_id = ANY(%s) AND active FOR SHARE", (list(profile_ids),)
+    )
+    return len(await cur.fetchall()) == len(set(profile_ids))
+
+
 async def person_names(conn: AsyncConnection[Any]) -> dict[str, str]:
     """Return everyone's name, removed people too: their records stay theirs (R-K34).
 

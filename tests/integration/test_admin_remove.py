@@ -11,7 +11,7 @@ from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import removal, store
 from invoicebot.kernel.people import DbPerson
 from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
 
@@ -151,6 +151,31 @@ async def test_over_ten_rows_the_last_ones_are_behind_mas(owner: Owner) -> None:
     assert titles(first)[-1] == "Más"
     [rest] = await owner.press(first, "Más")
 
-    assert titles(rest) == ["Terminar encargo", _REMOVE]
+    assert "Terminar encargo" in titles(first)
+    assert titles(rest) == ["Vincular WhatsApp", _REMOVE]
     [confirm] = await owner.press(rest, _REMOVE)
     assert confirm.rule_id == "AD-171"
+
+
+async def test_a_cover_confirmed_after_a_removal_is_not_stored(owner: Owner) -> None:
+    """R-K34, E-D441: an open "Confirmar" cannot bring back a cover of a removed person's work."""
+    ana = await _add(owner, "Ana Ejemplo", 900109)
+    beto = await _add(owner, "Beto Ejemplo", 900110)
+    async with owner.chat.pool.connection() as conn:
+        await store.grant(conn, ana.profile_id, "ventas", OWNER, _SINCE)
+    [menu] = await owner.say(text="/admin")
+    [permissions] = await owner.press(menu, "Permisos")
+    [covered] = await owner.press(permissions, "Dejar a cargo")
+    [holders] = await owner.press(covered, "Ana Ejemplo")
+    await owner.press(holders, "Beto Ejemplo")
+    ends = datetime.now(UTC) + timedelta(days=10)
+    [question] = await owner.say(text=f"{ends:%d/%m}")
+    assert question.rule_id == "AD-023"
+    async with owner.chat.pool.connection() as conn:
+        await removal.remove(conn, ana.profile_id, datetime.now(UTC), str)
+
+    [after] = await owner.press(question, "Confirmar")
+
+    assert after.rule_id == "AD-001"
+    async with owner.chat.pool.connection() as conn:
+        assert await store.covers_of(conn, beto.profile_id, datetime.now(UTC)) == []

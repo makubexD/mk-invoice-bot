@@ -29,6 +29,7 @@ from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
+from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
 from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import OutboxSender
@@ -382,6 +383,24 @@ async def test_rejecting_erases_the_sender_and_never_asks_again(bot: _Bot) -> No
     stored = await bot.rows("SELECT telegram_user_id, name, contact FROM k_join_requests")
     assert stored == [(None, None, None)]
     assert await bot.rows("SELECT 1 FROM k_people WHERE source = 'db'") == []
+
+
+async def test_a_removed_person_may_ask_to_join_again(bot: _Bot) -> None:
+    """R-K34: removal forgets an old rejection of their address, so writing asks the owner anew."""
+    await bot.telegram()
+    await bot.press((await _buttons(bot))["Rechazar"])
+    async with bot.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Eva", telegram_user_id=STRANGER, now=datetime.now(UTC))
+    bot.erp.services.db_senders.add(person)
+    tag = tag_of(person.profile_id)
+    for button_id in (f"{PICK_PREFIX}{tag}", f"ad_rm_{tag}", f"ad_rmok_{tag}"):
+        await bot.press(button_id)
+
+    await bot.telegram()
+
+    assert len(bot.answers()) == 2
+    assert bot.answers()[-1]["text"] == bot.erp.services.registry.texts["K-017"]
+    assert [p["rule_id"] for p in await bot.queued()].count("AD-140") == 2
 
 
 async def test_an_expired_request_cannot_be_approved(bot: _Bot) -> None:

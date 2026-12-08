@@ -354,7 +354,8 @@ class AdminHandler:
             if state is not None:
                 await ctx.set_focus(remove.STEP, state)  # the newer confirm card keeps waiting
             return
-        await remove.run(ctx, person)
+        if not await remove.run(ctx, person):
+            await self._menu(ctx)
 
     async def _ask_email(self, ctx: ModuleContext, tag: str) -> None:
         """Ask for the e-mail of the button's person (R-A22)."""
@@ -429,6 +430,9 @@ class AdminHandler:
         held = await self._held(ctx, person.profile_id)
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
+        covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
+        if covers:
+            rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
         if await self._may_link(ctx, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
@@ -436,9 +440,6 @@ class AdminHandler:
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
             )
             rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
-        covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
-        if covers:
-            rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
         if await remove.offered(ctx, person.profile_id):
             rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
         if len(rows) > LIST_ROWS:
@@ -714,6 +715,9 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
         await ctx.reply("AD-022")
         return
     holder, covered = state["holder"], state["covered"]
+    if not await store.lock_active(ctx.conn, (holder, covered)):
+        await menu(ctx)  # one of the two was removed since the question (R-K34)
+        return
     cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)

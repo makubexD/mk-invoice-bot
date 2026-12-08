@@ -11,7 +11,8 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel import store
+from invoicebot.channels.base import ChannelName
+from invoicebot.kernel import join_requests, store
 from invoicebot.store import whatsapp_ids
 
 _PERSON_SQL = """
@@ -27,7 +28,6 @@ _END_COVERS_OF_THEIR_WORK_SQL = """
     RETURNING profile_id
 """
 _DROP_GRANTS_SQL = "DELETE FROM k_grants WHERE profile_id = %s"
-_DROP_REQUESTS_SQL = "DELETE FROM k_join_requests WHERE sender_keys && %s::text[]"
 
 
 async def removable(conn: AsyncConnection[Any], profile_id: str) -> bool:
@@ -41,7 +41,7 @@ async def remove(
 ) -> tuple[str, ...] | None:
     """Remove the person and return who was covering their work, or None when there is nobody to remove.
 
-    ``key_of`` digests ``<channel>:<address>`` as a request to join does, so an old rejection of
+    ``key_of`` is the digest a request to join uses, so an old rejection of
     their address does not silence them. The in-memory senders are the caller's to update.
     """
     cur = await conn.execute(f"{_PERSON_SQL} FOR UPDATE", (profile_id,))
@@ -49,15 +49,18 @@ async def remove(
     if row is None:
         return None
     telegram_user_id, number = row
+    # Codes end first: a redemption under way commits its binding before the forget below.
+    await store.end_link_codes(conn, profile_id, now)
     user_ids = await whatsapp_ids.forget(conn, profile_id)
     await conn.execute(_DEACTIVATE_SQL, (profile_id,))
     cur = await conn.execute(_END_COVERS_OF_THEIR_WORK_SQL, {"profile_id": profile_id, "now": now})
     holders = tuple(sorted({str(holder) for (holder,) in await cur.fetchall()}))
     await conn.execute(_DROP_GRANTS_SQL, (profile_id,))
-    await store.end_link_codes(conn, profile_id, now)
     await store.close_focus(conn, profile_id)
-    addresses = [f"whatsapp:{value}" for value in (number, *user_ids) if value is not None]
+    senders: list[tuple[ChannelName, str]] = [
+        ("whatsapp", value) for value in (number, *user_ids) if value is not None
+    ]
     if telegram_user_id is not None:
-        addresses.append(f"telegram:{telegram_user_id}")
-    await conn.execute(_DROP_REQUESTS_SQL, ([key_of(address) for address in addresses],))
+        senders.append(("telegram", str(telegram_user_id)))
+    await join_requests.forget_senders(conn, senders, key_of)
     return holders
