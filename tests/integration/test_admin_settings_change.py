@@ -405,6 +405,28 @@ async def test_a_page_turn_drops_the_tab_check_still_running(owner: Owner) -> No
     assert titles(second) == ["T9", "T10", "Más", "Cancelar"]
     assert owner.chat.fake.sent[sent:] == []
     assert await owner.rows() == {}
+    [preview] = await owner.press(second, "T9")
+    assert preview.rule_id == "AD-076"
+
+
+async def test_a_second_tab_pressed_during_a_check_wins(owner: Owner) -> None:
+    """R-A20: the list stays usable while a tab is checked, and the last pick is previewed."""
+    owner.shop.drive.sheets[SHEET_B] = ["T1", "T2"]
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+    first, second = tabs.buttons[:2]
+    owner.shop.drive.answering.clear()
+    await owner.chat.send(button_id=first.id)
+    await owner.chat.send(button_id=second.id)
+    sent = len(owner.chat.fake.sent)
+
+    owner.shop.drive.answering.set()
+    await owner.chat.settle()
+    await OutboxSender(owner.chat.pool, {"telegram": owner.chat.fake.transport()}).send_pending()
+
+    [preview] = owner.chat.fake.sent[sent:]
+    assert preview.rule_id == "AD-076"
+    assert "«T2»" in preview.text
 
 
 async def test_a_tab_list_opened_before_the_file_name_still_previews(owner: Owner) -> None:
