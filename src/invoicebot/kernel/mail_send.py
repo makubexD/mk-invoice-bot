@@ -79,8 +79,6 @@ _DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sen
 _SENT_IDS_SQL = "SELECT message_id FROM k_mail_sends WHERE message_id = ANY(%s)"
 _SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
 
-_SENDING_SQL = "SELECT 1 FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'sending'"
-
 
 @dataclass(frozen=True)
 class _Row:
@@ -221,6 +219,10 @@ class MailSender:
         return replace(draft, cc=(*draft.cc, email))
 
     async def _attempt(self, task: TaskContext, row: _Row) -> None:
+        if row.attempts > MAX_ATTEMPTS:
+            # The give-up itself failed and the row is still live: nothing is sent past the cap.
+            await self._later(task, row)
+            return
         try:
             async with asyncio.timeout(_DEADLINE_S):
                 await self._deliver(task, row)
@@ -229,6 +231,10 @@ class MailSender:
             await self._give_up(task, row)
         except (StorageUnavailable, DraftGone, TimeoutError) as err:
             logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
+            await self._later(task, row)
+        # An error nobody foresaw counts as an attempt too, so a send that keeps failing is given up.
+        except Exception:
+            logger.exception("mail send %s did not go", row.send_id)
             await self._later(task, row)
 
     async def _deliver(self, task: TaskContext, row: _Row) -> None:
@@ -284,8 +290,10 @@ class MailSender:
             return
         try:
             sent = await self._find(row)
-        except StorageUnavailable:
-            sent = None  # E-D180: the next "Enviar" looks again before it sends
+        # Any failure to look: E-D180, the next "Enviar" looks again before it sends.
+        except Exception:
+            logger.warning("mail send %s could not be looked up", row.send_id, exc_info=True)
+            sent = None
         if sent is None:
             await self._give_up(task, row)
         else:

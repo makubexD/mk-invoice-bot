@@ -247,6 +247,7 @@ PURCHASES = Catalog(
         "CP-190": "el lugar que coordinemos",
         "CP-191": "Ya se está enviando.",
         "CP-192": "No pude enviar el correo a {supplier}. La solicitud sigue igual.",
+        "CP-193": "Escribió {writer} en este hilo. No es la dirección de {supplier}: míralo en Gmail.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
@@ -309,6 +310,7 @@ PURCHASES = Catalog(
         "CP-522": "queda a favor nuestro",
         "CP-523": "sin referencia",
         "CP-524": "venta {number}",
+        "CP-525": "una dirección que no pude leer",
         "CP-530": "Cuenta habitual",
         "CP-531": "Horas sin respuesta",
         "CP-532": "Las horas van de 1 a 168.",
@@ -444,6 +446,7 @@ PURCHASES = Catalog(
                 "CP-522",
                 "CP-523",
                 "CP-524",
+                "CP-525",
             ),
             VALUE_WORD,
         ),
@@ -466,6 +469,7 @@ PURCHASES = Catalog(
         "currency": ("moneda", "PEN"),
         "who": ("quién lo hizo", "Daniel"),
         "file": ("archivo", "cotizacion.pdf"),
+        "writer": ("dirección que escribió", "ventas@example.com"),
         "snippet": ("comienzo de su correo", "Mañana les envío los precios"),
         "reference": ("cotización del proveedor", "C-0042"),
         "net": ("total sin IGV", "S/ 1,000.00"),
