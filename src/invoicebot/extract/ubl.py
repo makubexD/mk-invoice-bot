@@ -38,6 +38,9 @@ MAX_NUMERO_CHARS = 20
 # A UTF-16 LE BOM also starts a UTF-32 LE document; UTF-32 BE needs its own entry.
 REJECTED_BOMS = (b"\xff\xfe", b"\xfe\xff", b"\x00\x00\xfe\xff")
 INVOICE_ROOT = "Invoice"
+CREDIT_NOTE_ROOT = "CreditNote"
+#: The longest document number, party id or currency taken from a credit note.
+MAX_ID_CHARS = 40
 #: The most lines read from an invoice, and characters of each description (R-Q68).
 MAX_INVOICE_LINES = 500
 MAX_DESCRIPTION_CHARS = 200
@@ -114,6 +117,41 @@ def invoice_buyer(data: bytes) -> str | None:
     """
     found = _text(_party_id(_child(_invoice_root(data), "AccountingCustomerParty")))
     return None if found is None else found[:MAX_BUYER_CHARS]
+
+
+class XmlCreditNote(NamedTuple):
+    """What a credit note states; each is None when absent or out of bounds."""
+
+    doc: str | None
+    issuer: str | None
+    total: Decimal | None
+    currency: str | None
+
+
+def credit_note(data: bytes) -> XmlCreditNote | None:
+    """Return what a UBL credit note states, or None when the XML is another document (R-Q71).
+
+    Raises:
+        XmlRejected: as :func:`parse_root` does.
+    """
+    root = parse_root(data)
+    if root.xpath("local-name(.)") != CREDIT_NOTE_ROOT:
+        return None
+    fields: dict[str, Field] = {}
+    _add_id(fields, _short(_child(root, "ID")))
+    serie, numero = fields.get("serie"), fields.get("numero")
+    return XmlCreditNote(
+        doc=None if serie is None or numero is None else f"{serie.value}-{numero.value}",
+        issuer=_short(_party_id(_child(root, "AccountingSupplierParty"))),
+        total=_bounded(_path(root, "LegalMonetaryTotal", "PayableAmount")),
+        currency=_short(_child(root, "DocumentCurrencyCode")),
+    )
+
+
+def _short(element: etree._Element | None) -> str | None:
+    """The element's text when it is no longer than an identifier can be."""
+    found = _text(element)
+    return None if found is None or len(found) > MAX_ID_CHARS else found
 
 
 class XmlLine(NamedTuple):

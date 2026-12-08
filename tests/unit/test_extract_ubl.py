@@ -10,11 +10,14 @@ import pytest
 from invoicebot.extract.fields import Field, Reading
 from invoicebot.extract.ubl import (
     MAX_DESCRIPTION_CHARS,
+    MAX_ID_CHARS,
     MAX_INVOICE_LINES,
     MAX_XML_BYTES,
+    XmlCreditNote,
     XmlLine,
     XmlReason,
     XmlRejected,
+    credit_note,
     invoice_lines,
     matches_invoice,
     parse_invoice_xml,
@@ -485,3 +488,67 @@ def test_invoice_lines_refuses_a_doctype() -> None:
     """R-2.12: the lines go through the same hardened parser."""
     with pytest.raises(XmlRejected):
         invoice_lines(b'<!DOCTYPE x [<!ENTITY a "b">]>' + _with_lines(_line_xml()))
+
+
+def _note_xml(doc: str = "FC01-7", total: str = "23.60", ruc: str = SYNTHETIC_RUC) -> bytes:
+    return f"""<?xml version="1.0" encoding="UTF-8"?>
+<CreditNote xmlns="urn:oasis:names:specification:ubl:schema:xsd:CreditNote-2"
+    xmlns:cac="urn:cac" xmlns:cbc="urn:cbc">
+  <cbc:ID>{doc}</cbc:ID>
+  <cbc:DocumentCurrencyCode>PEN</cbc:DocumentCurrencyCode>
+  <cac:AccountingSupplierParty><cac:Party><cac:PartyIdentification>
+    <cbc:ID schemeID="6">{ruc}</cbc:ID>
+  </cac:PartyIdentification></cac:Party></cac:AccountingSupplierParty>
+  <cac:LegalMonetaryTotal><cbc:PayableAmount>{total}</cbc:PayableAmount></cac:LegalMonetaryTotal>
+</CreditNote>""".encode()
+
+
+def test_credit_note_reads_number_issuer_total_and_currency() -> None:
+    """R-Q71: what a credit note states."""
+    expected = XmlCreditNote("FC01-7", SYNTHETIC_RUC, Decimal("23.60"), "PEN")
+
+    assert credit_note(_note_xml(doc="FC01-00000007")) == expected
+
+
+def test_credit_note_is_none_for_another_root() -> None:
+    """R-Q71: an invoice is no credit note."""
+    assert credit_note(_with_lines(_line_xml())) is None
+
+
+def test_credit_note_refuses_a_doctype() -> None:
+    """R-2.12: a credit note goes through the same hardened parser."""
+    with pytest.raises(XmlRejected):
+        credit_note(b'<!DOCTYPE x [<!ENTITY a "b">]>' + _note_xml())
+
+
+@pytest.mark.parametrize(
+    ("note", "field"),
+    [
+        (_note_xml(doc="F" * MAX_ID_CHARS + "-1"), "doc"),
+        (_note_xml(ruc="2" * (MAX_ID_CHARS + 1)), "issuer"),
+        (_note_xml(total="10000000000"), "total"),
+        (_note_xml(total="-1"), "total"),
+        (_note_xml(total="NaN"), "total"),
+    ],
+    ids=["long-number", "long-issuer", "huge-total", "negative-total", "not-a-number"],
+)
+def test_credit_note_drops_a_value_out_of_bounds(note: bytes, field: str) -> None:
+    """R-2.12: a value no record could hold is not read."""
+    read = credit_note(note)
+
+    assert read is not None
+    assert getattr(read, field) is None
+
+
+def test_credit_note_over_the_size_cap_is_refused() -> None:
+    """R-2.12: the size is checked before parsing."""
+    with pytest.raises(XmlRejected):
+        credit_note(_note_xml() + b" " * MAX_XML_BYTES)
+
+
+def test_parse_invoice_xml_still_refuses_a_credit_note() -> None:
+    """R-2.12: what capture reads does not change."""
+    with pytest.raises(XmlRejected) as caught:
+        parse_invoice_xml(_note_xml())
+
+    assert caught.value.reason is XmlReason.NOT_INVOICE
