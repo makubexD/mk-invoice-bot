@@ -27,6 +27,7 @@ def live_section(section: dict[str, object]) -> LiveSection[AdminSettings]:
         MESSAGING,
         texts.PAID_TEMPLATES,
         ChoiceKind(lambda words: ((_OFF, words[texts.PAID_NO]), (_ON, words[texts.PAID_YES]))),
+        owner_value=_ON,  # zero cost: only the owner's own choice may start a bill
     )
     return LiveSection(section, AdminSettings.model_validate, (paid,))
 
