@@ -21,6 +21,7 @@ OVERFLOWED = "held limit reached"
 _CLOCK_SLACK = timedelta(minutes=1)
 #: The one channel with a send window, so where a moved row comes from.
 _WINDOWED = "whatsapp"
+_LAST_INBOUND_SQL = "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s"
 
 _MOVE_SQL = """
     WITH moved AS (
@@ -39,7 +40,7 @@ _MOVE_SQL = """
 """
 _TAKE_BACK_SQL = """
     WITH unmoved AS (
-        UPDATE k_held_messages SET released_at = NULL, created_at = now()
+        UPDATE k_held_messages SET released_at = NULL  -- created_at stays the move's time
         WHERE outbox_id = %(id)s
         RETURNING outbox_id
     )
@@ -141,12 +142,15 @@ async def take_back(
     return await _give_up_oldest(conn, recipient, policy)
 
 
-async def last_inbound(conn: AsyncConnection[Any], channel: str, recipient: str) -> datetime | None:
-    """When the person last wrote on ``channel``: a change during a send means do not hold yet."""
-    cur = await conn.execute(
-        "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s",
-        (channel, recipient),
-    )
+async def last_inbound(
+    conn: AsyncConnection[Any], channel: str, recipient: str, *, lock: bool = False
+) -> datetime | None:
+    """When the person last wrote on ``channel``: a change during a send means do not hold yet.
+
+    ``lock`` makes their next message wait for the caller's commit, so its release sees the hold.
+    """
+    query = _LAST_INBOUND_SQL + " FOR SHARE" if lock else _LAST_INBOUND_SQL
+    cur = await conn.execute(query, (channel, recipient))
     row = await cur.fetchone()
     return None if row is None else row[0]
 

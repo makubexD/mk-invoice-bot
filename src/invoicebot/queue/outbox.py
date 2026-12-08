@@ -486,7 +486,7 @@ class OutboxSender:
                         sent += 1
                     elif failure.outside_window is None:
                         overflowed = await self._record_failure(conn, row, failure)
-                    elif await last_inbound(conn, row.channel, row.to) == wrote_at:
+                    elif await last_inbound(conn, row.channel, row.to, lock=True) == wrote_at:
                         announced = failure.outside_window.announced
                         overflowed = await park(
                             conn, row.id, row.channel, row.to, self._policy, announced=announced

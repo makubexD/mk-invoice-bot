@@ -305,3 +305,28 @@ async def test_a_person_writing_during_the_send_gets_the_row_at_once(
 
     assert await OutboxSender(db_pool, {"whatsapp": late}).send_pending() == 1
     assert await _waiting(db_pool) == []
+
+
+async def test_a_taken_back_row_goes_out_when_they_wrote_while_it_was_away(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-1.10, E-D220: a WhatsApp message sent while Telegram was failing releases the row."""
+    await _reset(db_pool)
+    await _queue(db_pool, "aviso")
+    whatsapp = _WindowedChannel()
+
+    async def refused(_row: OutboxRow) -> str | None:
+        await _writes(db_pool)
+        whatsapp.open = True
+        raise PermanentSendError("gave up")
+
+    sender = OutboxSender(
+        db_pool,
+        {"whatsapp": whatsapp, "telegram": refused},
+        policy=HoldPolicy(reachable={"telegram": {PERSON}}),
+    )
+
+    await sender.send_pending()
+    await sender.send_pending()
+
+    assert whatsapp.sent == ["aviso"]

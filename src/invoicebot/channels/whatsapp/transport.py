@@ -220,7 +220,7 @@ async def _send_paid(
             try:
                 await notice.announced(row.to)
             except psycopg.Error as exc:
-                # Meta already took the paid template: hold the row, never retry and pay again.
+                # Meta already took the paid template: hold this row rather than retry it and pay again.
                 logger.warning("outbox row %d: notice not recorded: %s", row.id, type(exc).__name__)
         raise OutsideWindow(announced=True)
     except WhatsAppError as exc:
