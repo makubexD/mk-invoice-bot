@@ -21,6 +21,7 @@ from invoicebot.modules.purchases.screens import (
     Seams,
     button,
     listing,
+    number_in,
     paged,
     read_lines,
     screen,
@@ -164,7 +165,7 @@ async def _add(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
     if (state := _state(ctx)) is None or not arg.isdecimal():
         await _home(ctx, seams, msg)
         return
-    if await suggest.supplier(ctx.conn, ctx.areas, int(arg)) is None:
+    if await suggest.supplier(ctx.conn, ctx.areas, number_in(arg)) is None:
         await _first(ctx, state)
         return
     await _others(ctx, {**state, "chosen": [int(arg)]}, 0)
@@ -175,7 +176,7 @@ async def _picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     if (state := _state(ctx)) is None or not arg.isdecimal():
         await _home(ctx, seams, msg)
         return
-    if await suggest.supplier(ctx.conn, ctx.areas, int(arg)) is None:
+    if await suggest.supplier(ctx.conn, ctx.areas, number_in(arg)) is None:
         await _first(ctx, state)
         return
     chosen = list(dict.fromkeys([*state["chosen"], int(arg)]))

@@ -11,6 +11,7 @@ from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
     SCREENS,
     Seams,
+    number_in,
     product_name,
     screen,
     supplier_name,
@@ -36,13 +37,13 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     version = None
     if request is not None and request.state in OPEN_STATES:
         version = await records.shown_version(ctx.conn, request)
-    current = version is not None and str(version.version) == number and position.isdecimal()
+    current = version is not None and str(version.version) == number and position == str(number_in(position))
     if (
         request is None
         or version is None
         or not current
         or not await records.answer_replacement(
-            ctx.conn, By(ctx.person, ctx.now), request, version, int(position), accepted=accepted
+            ctx.conn, By(ctx.person, ctx.now), request, version, number_in(position), accepted=accepted
         )
     ):
         await SCREENS["card"](ctx, seams, msg, request_id)

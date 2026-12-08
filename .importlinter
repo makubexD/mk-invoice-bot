@@ -414,7 +414,6 @@ ignore_imports =
     invoicebot.modules.purchases.** -> invoicebot.modules.bank.api
     invoicebot.modules.purchases.** -> invoicebot.modules.catalog.api
     invoicebot.modules.purchases.** -> invoicebot.modules.expenses.api
-unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:purchases-private]
 name = No other ERP module imports purchases, except sales through its api (R-Q20)

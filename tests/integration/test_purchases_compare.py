@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -16,9 +17,12 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     clean_purchases,
     purchases_chat,
 )
+from integration.test_catalog_api import NOW
 from integration.test_purchases_order import _priced, _states
 from integration.test_purchases_prices import _draft
 from integration.test_purchases_supplier import _press, _seed, _titles
+from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -108,3 +112,24 @@ async def test_other_products_are_not_compared(db_pool: Pool, tmp_path: Path) ->
 
     assert offered[-1].rule_id == "CP-033"
     assert "S/ 30.00" in offered[-1].text
+
+
+async def test_a_request_one_may_not_change_is_not_compared(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q77: another buyer's request is neither listed nor rejected by this one's choice."""
+    (alfa, beta), (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])
+    chat = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    me = await chat.ready()
+    theirs = await _draft(db_pool, "otra", beta, [soda])
+    line = records.Line(soda, soda, Decimal(10), "caja", Decimal(1))
+    async with db_pool.connection() as conn:
+        request = await records.get_request(conn, theirs)
+        assert request is not None
+        offer = records.Offer((line,), includes_igv=False)
+        await records.add_version(conn, By("otra", NOW), request, offer, Decimal(18))
+    mine = await _draft(db_pool, me, alfa, [soda])
+
+    priced = await _priced(chat, mine, "3")
+
+    assert "CP-038" not in [reply.rule_id for reply in priced]
+    await chat.press(f"com_order_{mine}_1")
+    assert await _states(db_pool) == [("draft", None), ("accepted", 1)]

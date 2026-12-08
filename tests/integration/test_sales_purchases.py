@@ -24,6 +24,7 @@ from integration.test_catalog_api import NOW
 from integration.test_purchases_prices import _rows
 from integration.test_purchases_supplier import _press, _titles
 from integration.test_sales_prices import _catalog, _quoted
+from invoicebot.modules.catalog import products
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
@@ -71,10 +72,10 @@ async def test_without_purchases_there_is_no_button(db_pool: Pool, tmp_path: Pat
     assert _titles(lines) == ["Poner precios ya", "Salir (borrador)"]
 
 
-async def _order(pool: Pool, price: str) -> None:
+async def _order(pool: Pool, price: str, name: str = "Gaseosa Ejemplo 500 ml") -> None:
     """An accepted purchase of the sale for the product, at ``price`` without IGV."""
     ((number,),) = await _rows(pool, "SELECT number FROM sales_quotes")
-    ((product,),) = await _rows(pool, "SELECT id FROM catalog_products WHERE name = 'Gaseosa Ejemplo 500 ml'")
+    product = dict(await _rows(pool, "SELECT name, id FROM catalog_products"))[name]
     ((supplier,),) = await _rows(pool, "SELECT id FROM catalog_parties WHERE short_name = 'Proveedor Uno'")
     line = records.Line(product, product, Decimal(10), "caja", Decimal(price))
     by = By("example", NOW)
@@ -107,3 +108,26 @@ async def test_the_cost_is_the_orders_when_purchases_is_on(
         db_pool, "SELECT factor FROM catalog_products WHERE name = 'Gaseosa Ejemplo 500 ml'"
     )
     assert await _costs(db_pool) == [Decimal(cost) * factor]
+
+
+@pytest.mark.parametrize("bought_before_merge", [True, False])
+async def test_a_merged_product_keeps_its_ordered_cost(
+    db_pool: Pool, tmp_path: Path, bought_before_merge: bool
+) -> None:
+    """R-Q26: the sale line holds the old product, the purchase either of the two."""
+    await _quoted(db_pool, tmp_path, "telegram", "PEN", "10 gaseosa ejemplo 500 ml", FakeSheet())
+    ((quote,),) = await _rows(db_pool, "SELECT id FROM sales_quotes")
+    ((old,),) = await _rows(db_pool, "SELECT id FROM catalog_products WHERE name LIKE 'Gaseosa%'")
+    ((kept,),) = await _rows(db_pool, "SELECT id FROM catalog_products WHERE name LIKE 'Agua%'")
+    if bought_before_merge:
+        await _order(db_pool, "7")
+    async with db_pool.connection() as conn:
+        await products.merge_products(conn, kept, old, actor="example", now=NOW)
+    if not bought_before_merge:
+        await _order(db_pool, "7", "Agua Ejemplo 1 L")
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+
+    await chat.press(f"ven_price_{quote}")
+
+    factor = dict(await _rows(db_pool, "SELECT id, factor FROM catalog_products"))[old]
+    assert await _costs(db_pool) == [Decimal(7) * factor]
