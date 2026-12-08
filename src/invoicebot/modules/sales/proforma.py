@@ -144,7 +144,8 @@ def _edited(found: Content, last_written: str, about_to_write: Content) -> list[
 def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_to_write: Content) -> HandEdit:
     """The file's lines, total and terms; a line keeps its product when its text is unchanged.
 
-    The total cell holds no formula: when the lines were edited and it was not, it follows them.
+    The total cell holds no formula, so an unedited one may be stale: it follows edited lines, and
+    otherwise stays the record's.
 
     Raises:
         ProformaUnreadable: a number that cannot be read, too many rows or too long a cell.
@@ -155,8 +156,10 @@ def hand_edit(found: Content, record: Sequence[Line], last_written: str, about_t
     known = {line.text.strip(): line for line in record}
     lines = tuple(_line(row, known) for row in rows if row)
     lines_edited, total_edited, _ = _edited(found, last_written, about_to_write)
-    follows = lines_edited and not total_edited
-    total = _number(total_of(lines) if follows else _single(found.total), _TOTAL)
+    if total_edited:
+        total = _number(_single(found.total), _TOTAL)
+    else:
+        total = _number(total_of(lines) if lines_edited else _single(about_to_write.total), _TOTAL)
     return HandEdit(lines, total, _text(_single(found.terms), _TERMS_MAX, multiline=True))
 
 

@@ -15,7 +15,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
-from invoicebot.kernel.storage import Cell, StorageUnavailable
+from invoicebot.kernel.storage import Cell, FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.sales import drive, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import SalesSettings
@@ -262,6 +262,29 @@ class _HeldRead(FakeSheet):
             self.started.set()
             await self.release.wait()
         return await super().read_named(spreadsheet_id, name)
+
+
+async def test_a_pdf_deleted_for_good_is_made_again(db_pool: Pool) -> None:
+    """R-Q30: Drive refuses the old id, and the version still gets its PDF."""
+    folders, sheet = _Forgetful(), FakeSheet()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    first = await drive.save_pdf(files, quote.id)
+    folders.forgotten = first
+
+    assert await drive.save_pdf(files, quote.id) != first
+
+
+class _Forgetful(FakeFolders):
+    """Refuses one id, as Drive does once a file is deleted for good."""
+
+    forgotten = ""
+
+    async def look(self, file_id: str) -> FileFacts | None:
+        if file_id == self.forgotten:
+            raise StorageRefused
+        return await super().look(file_id)
 
 
 class _StoppingSheet(FakeSheet):

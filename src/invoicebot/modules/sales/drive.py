@@ -17,7 +17,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.settings import DEFAULT_LANGUAGE, SalesSettings
@@ -128,7 +128,7 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
-        if version.pdf_file_id and await files.folders.look(version.pdf_file_id) is not None:
+        if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
             pdf_id = version.pdf_file_id
             await files.folders.replace_file(pdf_id, data, _PDF_MIME)
         else:
@@ -178,6 +178,14 @@ async def _copy(
     if version.language != DEFAULT_LANGUAGE:  # a copy of its own: same-named files are kept (E-D278)
         name = f"{name}_{version.language}"
     return await files.folders.copy_file(source, inside, name)
+
+
+async def _still_there(folders: Folders, file_id: str) -> bool:
+    """False when the file is in the bin, or Drive refuses it because it was deleted for good."""
+    try:
+        return await folders.look(file_id) is not None
+    except StorageRefused:
+        return False
 
 
 def pdf_link(file_id: str) -> str:

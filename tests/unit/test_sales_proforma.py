@@ -200,6 +200,18 @@ def test_an_edit_of_the_terms_keeps_a_total_set_by_hand() -> None:
     assert _edit(sheets, content).total == Decimal("80.00")
 
 
+def test_a_total_left_stale_by_a_half_write_is_not_taken() -> None:
+    """R-Q31, E-D280: new lines over the old total, then an edit of the terms alone."""
+    sheets, old = _written()
+    new = proforma.content_of(RECORD[:1], Decimal("149.00"), TERMS)
+    sheets.named["lines"] = [list(row) for row in new.lines]
+    sheets.named["terms"] = [["A 30 días"]]
+
+    edit = proforma.hand_edit(_read(sheets), RECORD[:1], proforma.digest(old), new)
+
+    assert edit.total == Decimal("149.00")
+
+
 def test_terms_of_several_lines_are_kept() -> None:
     """R-Q31: a line break in the terms is no unsafe character."""
     sheets, content = _written()
