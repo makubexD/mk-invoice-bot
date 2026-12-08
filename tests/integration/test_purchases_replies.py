@@ -182,10 +182,11 @@ async def test_two_people_answer_the_same_reply(db_pool: Pool, tmp_path: Path) -
         ("ventas@example.com", "ventas@otro.example", "CP-193"),
         ("ventas@example.com", "ventas@mail.example.com", "CP-193"),
         ("ventas@example.com", "", "CP-193"),
+        (None, "ventas@example.com", "CP-193"),
     ],
 )
 async def test_only_the_suppliers_address_speaks_for_it(
-    db_pool: Pool, tmp_path: Path, quote_email: str, sender: str, said: str
+    db_pool: Pool, tmp_path: Path, quote_email: str | None, sender: str, said: str
 ) -> None:
     """E-D374: another address is named, with no button, and nothing of its mail is kept."""
     chat, mail, _ = await _sent_request(db_pool, tmp_path)

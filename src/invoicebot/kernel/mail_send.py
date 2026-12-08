@@ -230,7 +230,7 @@ class MailSender:
         except (StorageUnavailable, DraftGone, TimeoutError) as err:
             logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
             await self._later(task, row)
-        # An error nobody foresaw counts as an attempt too, so a record is never held for good.
+        # An error nobody foresaw counts as an attempt too, so a send that keeps failing is given up.
         except Exception:
             logger.exception("mail send %s did not go", row.send_id)
             await self._later(task, row)

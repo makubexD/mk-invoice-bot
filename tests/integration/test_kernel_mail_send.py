@@ -174,7 +174,8 @@ async def test_an_unexpected_error_is_retried_later(rig: Rig, caplog: pytest.Log
     await rig.sweep(due=False)
 
     assert (await rig.states(), rig.mail.sent) == (["sending"], [])
-    assert [record.exc_info is not None for record in caplog.records] == [True]
+    logged = [r for r in caplog.records if r.name == "invoicebot.kernel.mail_send"]
+    assert [r.exc_info is not None for r in logged] == [True]
     await rig.sweep()
     assert (await rig.states(), len(rig.mail.sent)) == (["sent"], 1)
 

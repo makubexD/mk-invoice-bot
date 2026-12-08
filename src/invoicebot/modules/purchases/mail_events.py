@@ -36,6 +36,7 @@ _SNIPPET_CHARS = 800
 #: The longest address mail allows; a longer one is not shown.
 _ADDRESS_CHARS = 254
 #: Domains anyone can open a mailbox at: sharing one does not make two addresses one supplier.
+#: shortcut: a deny-list, so a provider missing here passes by its domain.
 _PUBLIC_DOMAINS = frozenset(
     [
         "gmail.com",
@@ -57,6 +58,20 @@ _PUBLIC_DOMAINS = frozenset(
         "gmx.com",
         "terra.com.pe",
         "speedy.com.pe",
+        "pm.me",
+        "mail.com",
+        "mac.com",
+        "zoho.com",
+        "yandex.com",
+        "gmx.net",
+        "gmx.es",
+        "yahoo.com.ar",
+        "yahoo.com.co",
+        "yahoo.com.mx",
+        "hotmail.co.uk",
+        "live.com.mx",
+        "qq.com",
+        "163.com",
     ]
 )
 
@@ -96,6 +111,7 @@ def _is_suppliers(sender: str, supplier: catalog_api.Party | None) -> bool:
     """Whether ``sender`` is the supplier's quote address, or of its own domain (E-D374).
 
     ``sender`` is the mail's ``From``, which is not authenticated.
+    shortcut: the address is the catalog's of today, since a send does not keep where it went.
     """
     known = "" if supplier is None else (supplier.quote_email or "").lower()
     if not known:
