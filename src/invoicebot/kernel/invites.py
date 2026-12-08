@@ -9,7 +9,6 @@ here logs or stores one; the webhook logs the outcome.
 
 from __future__ import annotations
 
-from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -22,10 +21,9 @@ from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles, areas_for
-from invoicebot.kernel.context import KernelServices, fit
-from invoicebot.kernel.menu import module_entries
+from invoicebot.kernel.context import KernelServices, fit, queue_welcome
 from invoicebot.kernel.people import hash_code
-from invoicebot.kernel.registry import AREA_TITLES, Registry, area_list
+from invoicebot.kernel.registry import AREA_TITLES, Registry
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
@@ -36,8 +34,6 @@ _WHATSAPP: ChannelName = "whatsapp"
 _ADMIN_MODULE = "admin"
 _INVITE_USED = "invite_used"
 _WHATSAPP_LINKED = "whatsapp_linked"
-_WELCOME = "K-007"
-_WELCOME_NO_COMMANDS = "K-008"
 _CREATOR_NOTICE = "AD-017"
 _LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
@@ -169,7 +165,9 @@ async def _link(
     await store.audit(conn, now, entry)
     granted = await store.granted_areas(conn, person.profile_id, now)
     areas = areas_for(roles.of(person.profile_id), granted)
-    await _welcome_person(conn, arrival.channel, person.profile_id, (person.display_name, areas), registry)
+    await queue_welcome(
+        conn, Addressee(arrival.channel, person.profile_id), person.display_name, areas, registry
+    )
     await _tell_creator(conn, link.created_by, (_LINKED_NOTICE, person.display_name), services, registry)
     return Linked(person.profile_id)
 
@@ -212,7 +210,7 @@ async def _admit(
     entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _INVITE_USED, person.profile_id, detail)
     await store.audit(conn, now, entry)
     welcome = (person.display_name, invite.areas)
-    await _welcome_person(conn, arrival.channel, person.profile_id, welcome, registry)
+    await queue_welcome(conn, Addressee(arrival.channel, person.profile_id), *welcome, registry)
     notice = (_CREATOR_NOTICE, person.display_name)
     await _tell_creator(conn, invite.created_by, notice, services, registry)
     # Last, so a failure before it leaves the senders untouched and only the commit can follow.
@@ -234,19 +232,6 @@ async def _store_start(conn: AsyncConnection[Any], arrival: _Arrival, profile_id
     await touch_window(conn, message.channel, message.profile_id, message.received_at)
 
 
-async def _welcome_person(
-    conn: AsyncConnection[Any],
-    channel: ChannelName,
-    profile_id: str,
-    named: tuple[str, frozenset[str]],
-    registry: Registry,
-) -> None:
-    """Queue ``K-007`` or ``K-008`` to the person, on the channel their code came from."""
-    name, areas = named
-    welcome_id, welcome = _welcome(registry.texts, name, areas, registry)
-    await queue_message(conn, Addressee(channel, profile_id), fit(welcome), rule_id=welcome_id)
-
-
 async def _tell_creator(
     conn: AsyncConnection[Any],
     creator: str,
@@ -260,16 +245,3 @@ async def _tell_creator(
     news = f"{heading}\n{registry.texts[text_id].format(name=name)}"
     to = Addressee(services.recipient_channel(creator), creator)
     await queue_message(conn, to, fit(news), rule_id=text_id)
-
-
-def _welcome(
-    texts: Mapping[str, str], name: str, areas: frozenset[str], registry: Registry
-) -> tuple[str, str]:
-    """The welcome's id and text: ``K-007`` with the commands, or ``K-008`` when the areas have none."""
-    entries = module_entries(registry, areas_for("sender", areas))
-    if not entries:
-        return _WELCOME_NO_COMMANDS, texts[_WELCOME_NO_COMMANDS].format(
-            name=name, areas=area_list(areas, texts)
-        )
-    commands = ", ".join("/" + command for command, _ in entries)
-    return _WELCOME, texts[_WELCOME].format(name=name, commands=commands)

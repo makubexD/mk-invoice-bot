@@ -6,7 +6,9 @@ of the message (R-K31); its name, contact and address are personal data and are 
 
 from __future__ import annotations
 
+from collections.abc import Iterable
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -18,6 +20,8 @@ from invoicebot.kernel import store
 from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.store.invoices import touch_window
+from invoicebot.store.whatsapp_ids import Binding, bind
 
 _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
@@ -31,9 +35,7 @@ _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "W
 
 #: Serializes the check and the insert, so the limits and one request per sender hold.
 _LOCK_SQL = "SELECT pg_advisory_xact_lock(hashtext('k_join_requests'))"
-_PURGE_SQL = """
-    DELETE FROM k_join_requests WHERE rejected_at IS NULL AND created_at <= now() - make_interval(days => %s)
-"""
+_PURGE_SQL = "DELETE FROM k_join_requests WHERE rejected_at IS NULL AND expires_at <= now()"
 _KNOWN_SQL = "SELECT 1 FROM k_join_requests WHERE sender_keys && %s::text[]"
 _COUNTS_SQL = """
     SELECT count(*) FILTER (WHERE rejected_at IS NULL),
@@ -41,12 +43,13 @@ _COUNTS_SQL = """
     FROM k_join_requests
 """
 _ADD_SQL = """
-    INSERT INTO k_join_requests (channel, sender_keys, telegram_user_id, whatsapp, user_id, name, contact)
-    VALUES (%s, %s, %s, %s, %s, %s, %s)
+    INSERT INTO k_join_requests
+        (channel, sender_keys, telegram_user_id, whatsapp, user_id, name, contact, expires_at)
+    VALUES (%s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s))
     RETURNING id
 """
 _COLUMNS = "id, channel, telegram_user_id, whatsapp, user_id, name, created_at"
-_OPEN = "id = %s AND rejected_at IS NULL AND created_at > now() - make_interval(days => %s)"
+_OPEN = "id = %s AND rejected_at IS NULL AND expires_at > now()"
 _PENDING_SQL = f"SELECT {_COLUMNS} FROM k_join_requests WHERE {_OPEN} FOR UPDATE"  # noqa: S608 - constants
 _DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
 _REJECT_SQL = f"""
@@ -68,7 +71,7 @@ class Pending:
     whatsapp: str | None
     user_id: str | None
     name: str
-    created_at: Any
+    created_at: datetime
 
 
 async def request(
@@ -86,7 +89,7 @@ async def request(
     keys = [sender_hash(services.code_key, f"{ask.channel}:{value}") for value in _addresses(ask)]
     limits = services.join_limits
     await conn.execute(_LOCK_SQL)
-    await conn.execute(_PURGE_SQL, (limits.expire_days,))
+    await conn.execute(_PURGE_SQL)
     cur = await conn.execute(_KNOWN_SQL, (keys,))
     if await cur.fetchone() is not None:
         return None
@@ -95,28 +98,52 @@ async def request(
     if waiting >= limits.max_pending or today >= limits.max_per_day:
         return None
     row = (ask.channel, keys, ask.telegram_user_id, ask.whatsapp, ask.user_id, ask.name, ask.contact)
-    cur = await conn.execute(_ADD_SQL, row)
+    cur = await conn.execute(_ADD_SQL, (*row, limits.expire_days))
     added = await cur.fetchone()
     assert added is not None  # noqa: S101 - RETURNING always gives the inserted row
     await _tell_owner(conn, ask, int(added[0]), services, owner)
     return services.registry.texts[_ANSWER]
 
 
-async def pending(conn: AsyncConnection[Any], request_id: int, expire_days: int) -> Pending | None:
+async def pending(conn: AsyncConnection[Any], request_id: int) -> Pending | None:
     """Lock and return the request while it is still open, else None. Does not commit."""
     async with conn.cursor(row_factory=class_row(Pending)) as cur:
-        await cur.execute(_PENDING_SQL, (request_id, expire_days))
+        await cur.execute(_PENDING_SQL, (request_id,))
         return await cur.fetchone()
 
 
-async def remove(conn: AsyncConnection[Any], request_id: int) -> None:
-    """Drop an approved request: the person now exists. Does not commit."""
-    await conn.execute(_DELETE_SQL, (request_id,))
+async def admit(
+    conn: AsyncConnection[Any], asked: Pending, name: str, areas: Iterable[str], by: str
+) -> store.DbPerson | None:
+    """Turn the locked request into a person with ``areas``; None when the address got taken.
+
+    The request goes either way. The new person's window opens at the time they wrote, so the
+    welcome can be sent free. Does not commit (R-K33).
+    """
+    await conn.execute(_DELETE_SQL, (asked.id,))
+    number = asked.whatsapp
+    if number is not None and await store.whatsapp_taken(conn, number):
+        number = None
+    if asked.telegram_user_id is None and number is None and asked.user_id is None:
+        return None
+    telegram = asked.telegram_user_id
+    if telegram is not None and await store.person_by_telegram(conn, telegram) is not None:
+        return None
+    now = await store.db_now(conn)
+    person = await store.add_db_person(
+        conn, name, telegram_user_id=asked.telegram_user_id, whatsapp=number, now=now
+    )
+    for area in sorted(areas):
+        await store.grant(conn, person.profile_id, area, by, now)
+    if asked.user_id is not None:
+        await bind(conn, Binding(asked.user_id, person.profile_id, number))
+    await touch_window(conn, asked.channel, person.profile_id, asked.created_at)
+    return person
 
 
-async def reject(conn: AsyncConnection[Any], request_id: int, by: str, expire_days: int) -> bool:
+async def reject(conn: AsyncConnection[Any], request_id: int, by: str) -> bool:
     """Erase the open request's name and address and keep its digests (R-K33). Does not commit."""
-    cur = await conn.execute(_REJECT_SQL, (by, request_id, expire_days))
+    cur = await conn.execute(_REJECT_SQL, (by, request_id))
     return await cur.fetchone() is not None
 
 

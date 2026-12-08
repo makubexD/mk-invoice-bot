@@ -43,6 +43,8 @@ EXPECTED_TABLES = {
     "k_invites",
     "k_link_codes",
     "whatsapp_user_ids",
+    "k_join_requests",
+    "k_code_failures",
     "k_people",
     "k_settings",
     "k_texts",

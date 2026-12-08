@@ -1,0 +1,55 @@
+"""The admin's answer to a request to join: ask the areas and let in, or reject (R-K33).
+
+The requests themselves are the kernel's; the area screen is the invite's.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any
+
+from invoicebot.kernel import join_requests
+from invoicebot.kernel.registry import ModuleContext
+
+_ANSWERED = "AD-142"
+_REJECTED = "AD-141"
+_ADDED = "AD-017"
+
+
+async def open_request(ctx: ModuleContext, raw_id: str) -> join_requests.Pending | None:
+    """Return the request a button or step names while it is open; else say so (AD-142)."""
+    asked = None
+    if raw_id.isascii() and raw_id.isdigit() and len(raw_id) <= 18:
+        asked = await join_requests.pending(ctx.conn, int(raw_id))
+    if asked is None:
+        await ctx.close_focus()
+        await ctx.reply(_ANSWERED)
+    return asked
+
+
+async def admit(ctx: ModuleContext, state: Mapping[str, Any]) -> None:
+    """Let in the person of the request ``state`` names, with its chosen areas, and welcome them."""
+    if (asked := await open_request(ctx, str(state["request"]))) is None:
+        return
+    areas = frozenset(state["areas"])
+    person = await join_requests.admit(ctx.conn, asked, state["name"], areas, ctx.person)
+    await ctx.close_focus()
+    if person is None:
+        await ctx.reply(_ADDED, name=state["name"])
+        return
+    ctx.person_added(person)
+    detail = {"areas": sorted(areas), "channel": asked.channel}
+    await ctx.audit("join_approved", person.profile_id, detail)
+    await ctx.welcome(asked.channel, person, areas)
+    ctx.refresh_menu(person.profile_id)
+    await ctx.reply(_ADDED, name=person.display_name)
+
+
+async def reject(ctx: ModuleContext, raw_id: str) -> None:
+    """Reject the request for good, keeping no name or address (AD-141)."""
+    if await open_request(ctx, raw_id) is None:
+        return
+    await join_requests.reject(ctx.conn, int(raw_id), ctx.person)
+    await ctx.audit("join_rejected", raw_id, {})
+    await ctx.close_focus()
+    await ctx.reply(_REJECTED)

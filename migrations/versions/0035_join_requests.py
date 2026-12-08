@@ -30,6 +30,7 @@ def upgrade() -> None:
             name text,
             contact text,
             created_at timestamptz NOT NULL DEFAULT now(),
+            expires_at timestamptz NOT NULL,
             rejected_at timestamptz,
             decided_by text
         )

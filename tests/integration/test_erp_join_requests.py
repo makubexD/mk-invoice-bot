@@ -255,7 +255,9 @@ async def test_over_the_pending_limit_a_stranger_is_ignored_until_one_expires(bo
     assert (len(bot.answers()), len(await bot.queued())) == (1, 1)
 
     async with bot.pool.connection() as conn:
-        await conn.execute("UPDATE k_join_requests SET created_at = now() - interval '8 days'")
+        await conn.execute(
+            "UPDATE k_join_requests SET created_at = now() - interval '8 days', expires_at = now()"
+        )
     await bot.telegram(STRANGER + 1)
 
     assert (len(bot.answers()), len(await bot.queued())) == (2, 2)
@@ -279,3 +281,89 @@ async def test_without_the_admin_module_a_stranger_is_ignored(bot: _Bot) -> None
 
     assert bot.sent == []
     assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+
+
+async def _buttons(bot: _Bot) -> dict[str, str]:
+    """The owner notice's button ids by title."""
+    [notice] = [p for p in await bot.queued() if p["rule_id"] == "AD-140"]
+    return {button["title"]: button["id"] for button in notice["buttons"]}
+
+
+async def _let_in(bot: _Bot) -> None:
+    """The owner approves, picks Ventas and finishes."""
+    await bot.press((await _buttons(bot))["Aprobar"])
+    await bot.press("ad_choose_ventas")
+    await bot.press("ad_done")
+
+
+async def test_approving_asks_the_areas_then_adds_and_welcomes_the_person(bot: _Bot) -> None:
+    """R-K33: the person exists with the chosen area, is welcomed, and the request is gone."""
+    await bot.telegram()
+
+    await _let_in(bot)
+
+    [(profile_id, name)] = await bot.rows(
+        "SELECT profile_id, display_name FROM k_people WHERE telegram_user_id = %s", STRANGER
+    )
+    assert name == "Eva"
+    assert await bot.rows("SELECT area FROM k_grants WHERE profile_id = %s", profile_id) == [("ventas",)]
+    assert [p["rule_id"] for p in await bot.queued(profile_id)] == ["K-008"]
+    assert (await bot.queued())[-1]["rule_id"] == "AD-017"
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert bot.erp.services.db_senders.resolve("telegram", str(STRANGER)) == profile_id
+
+
+@pytest.mark.parametrize("number", [STRANGER_NUMBER, None], ids=["number", "user-id-only"])
+async def test_an_approved_whatsapp_sender_is_known_from_then_on(bot: _Bot, number: str | None) -> None:
+    """R-K33, E-D214: the next message reaches the bot as that person and asks nothing again."""
+    user_id = "PE.stranger78"
+    await bot.whatsapp(number=number, user_id=user_id)
+    await _let_in(bot)
+    [(profile_id,)] = await bot.rows("SELECT profile_id FROM k_people WHERE display_name = 'Eva Ejemplo'")
+
+    await bot.whatsapp(number=number, user_id=user_id)
+
+    assert [p["rule_id"] for p in await bot.queued(profile_id)] == ["K-008", "K-009"]
+    assert await bot.rows("SELECT channel FROM channel_windows WHERE recipient = %s", profile_id) == [
+        ("whatsapp",)
+    ]
+
+
+async def test_a_sender_without_a_name_is_asked_one(bot: _Bot) -> None:
+    """R-K33: the name is asked only when the channel gave none."""
+    await bot.telegram(first_name="", username="")
+    await bot.press((await _buttons(bot))["Aprobar"])
+    assert (await bot.queued())[-1]["rule_id"] == "AD-008"
+
+    await bot.telegram(OWNER_TELEGRAM, text="Eva Nueva", first_name="Dueño")
+    await bot.press("ad_choose_ventas")
+    await bot.press("ad_done")
+
+    assert await bot.rows("SELECT 1 FROM k_people WHERE display_name = 'Eva Nueva'") != []
+
+
+async def test_rejecting_erases_the_sender_and_never_asks_again(bot: _Bot) -> None:
+    """R-K33: no name or address left, the sender told nothing more, and no second notice."""
+    await bot.telegram()
+    buttons = await _buttons(bot)
+
+    await bot.press(buttons["Rechazar"])
+    await bot.telegram()
+    await bot.press(buttons["Aprobar"])
+
+    assert [p["rule_id"] for p in await bot.queued()] == ["AD-140", "AD-141", "AD-142"]
+    assert len(bot.answers()) == 1
+    stored = await bot.rows("SELECT telegram_user_id, name, contact FROM k_join_requests")
+    assert stored == [(None, None, None)]
+    assert await bot.rows("SELECT 1 FROM k_people WHERE source = 'db'") == []
+
+
+async def test_an_expired_request_cannot_be_approved(bot: _Bot) -> None:
+    """R-K32, R-K33: a late press says so and adds nobody."""
+    await bot.telegram()
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+
+    await bot.press((await _buttons(bot))["Aprobar"])
+
+    assert (await bot.queued())[-1]["rule_id"] == "AD-142"

@@ -24,7 +24,7 @@ from zoneinfo import ZoneInfo
 from psycopg.errors import UniqueViolation
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
 from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
@@ -36,7 +36,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.modules.admin import messages, person_email, settings_change, settings_screens
+from invoicebot.modules.admin import join, messages, person_email, settings_change, settings_screens
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -199,6 +199,8 @@ class AdminHandler:
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
+            (join_requests.APPROVE_PREFIX, _approve),
+            (join_requests.REJECT_PREFIX, join.reject),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -263,6 +265,9 @@ class AdminHandler:
             return
         if not state["areas"]:
             await ctx.reply("AD-010", buttons=_area_choices(ctx.texts, state["areas"]))
+            return
+        if "request" in state:  # they already wrote to the bot: no channel to ask (R-K33)
+            await join.admit(ctx, state)
             return
         await ctx.set_focus(INVITE_CHANNEL_STEP, state)
         channels = [Button(id=WHATSAPP_BUTTON, title=texts.WHATSAPP)]
@@ -701,8 +706,27 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
         await ctx.reply("AD-008")
         return
     state: dict[str, Any] = {"name": name, "areas": []}
+    asked = _step_state(ctx, INVITE_NAME_STEP)
+    if asked is not None and "request" in asked:
+        state["request"] = asked["request"]
+    await _ask_areas(ctx, state)
+
+
+async def _ask_areas(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask the areas of the person being invited or let in (AD-009)."""
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, []), name=name)
+    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, state["areas"]), name=state["name"])
+
+
+async def _approve(ctx: ModuleContext, raw_id: str) -> None:
+    """Start letting in the request's sender: their areas, and their name when none came (R-K33)."""
+    if (asked := await join.open_request(ctx, raw_id)) is None:
+        return
+    if not asked.name:
+        await ctx.set_focus(INVITE_NAME_STEP, {"request": asked.id})
+        await ctx.reply("AD-008")
+        return
+    await _ask_areas(ctx, {"name": asked.name, "areas": [], "request": asked.id})
 
 
 async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
