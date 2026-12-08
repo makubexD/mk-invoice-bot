@@ -9,7 +9,7 @@ from __future__ import annotations
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, records, rights, screens_lines
+from invoicebot.modules.sales import drafts, drive, payments, records, rights, screens_lines
 from invoicebot.modules.sales.screens import Seams, button, screen
 from invoicebot.modules.sales.screens_new import LINES
 
@@ -22,8 +22,8 @@ _STATES = {
 }
 _PAY_STATES = {"pending": "VE-507", "partial": "VE-508", "paid": "VE-509", "closed": "VE-510"}
 # A list takes 10 rows, "Volver" and "Más" counted first (R-Q19).
-_LAST_PAGE = 9
-_PAGE = 8
+LAST_PAGE = 9
+PAGE = 8
 _NAME_MAX = 40
 
 
@@ -32,12 +32,12 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
     """VE-052: the person's quotations, the admin everyone's, newest first."""
     offset = int(arg) if arg.isdecimal() else 0
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.list_quotes(ctx.conn, visible, offset, _LAST_PAGE + 1)
-    shown = found if len(found) <= _LAST_PAGE else found[:_PAGE]
+    found = await records.list_quotes(ctx.conn, visible, offset, LAST_PAGE + 1)
+    shown = found if len(found) <= LAST_PAGE else found[:PAGE]
     names = await records.people_names(ctx.conn) if visible is None else {}
     rows = [await _row(ctx, quote, names.get(quote.created_by)) for quote in shown]
     if len(shown) < len(found):
-        rows.append(button("list", ctx.texts["VE-177"], offset + _PAGE))
+        rows.append(button("list", ctx.texts["VE-177"], offset + PAGE))
     rows.append(button("home", ctx.texts["VE-139"]))
     await ctx.close_focus()
     await ctx.reply("VE-052", buttons=tuple(rows))
@@ -46,7 +46,7 @@ async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
 async def _row(ctx: ModuleContext, quote: records.Quote, creator: str | None) -> Button:
     """The number, with customer, state, validity while sent, and for the admin the creator."""
     state = ctx.texts[_STATES[quote.state]]
-    parts = [ctx.texts["VE-520"].format(customer=await _customer(ctx, quote), state=state)]
+    parts = [ctx.texts["VE-520"].format(customer=await customer_name(ctx, quote), state=state)]
     if until := await _until(ctx, quote):
         parts.append(until)
     if creator:
@@ -54,7 +54,7 @@ async def _row(ctx: ModuleContext, quote: records.Quote, creator: str | None) ->
     return button("open", quote.number[:BUTTONS_LABEL_MAX_CHARS], quote.id, " · ".join(parts))
 
 
-async def _customer(ctx: ModuleContext, quote: records.Quote) -> str:
+async def customer_name(ctx: ModuleContext, quote: records.Quote) -> str:
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     return "" if customer is None else customer.short_name[:_NAME_MAX]
 
@@ -78,18 +78,65 @@ async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
     return quote if rights.allowed(visible, quote.created_by) else None
 
 
+async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | None = None) -> bool:
+    """Whether "Registrar pago" is offered: never a gate on the state but "Anulada" (R-Q35).
+
+    It needs the expenses module, whose book takes the row, and a price on every line. ``fixing``
+    is a receipt being corrected (R-Q44): it does not count, and the payment state does not matter.
+    """
+    if not ctx.module_on("expenses") or quote.state == "cancelled":
+        return False
+    if fixing is None and quote.pay_state not in ("pending", "partial"):
+        return False
+    lines = await drafts.lines_of(ctx, quote)
+    if not lines or any(line.price is None for line in lines):
+        return False
+    return await payments.owed(ctx.conn, quote, without=fixing) > 0
+
+
 @screen("open")
 async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """VE-051 with what fits the quotation's state (R-Q48)."""
+    """VE-051 with what fits the quotation's state (R-Q48); a lapsed one asks first (R-Q37)."""
     if (quote := await visible_quote(ctx, arg)) is None:
         return
+    if quote.state == "lapsed":
+        await _lapsed(ctx, quote)
+        return
+    await _card(ctx, quote)
+
+
+@screen("lapsed")
+async def _leave_lapsed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Dejar vencida": nothing changes, and the card gives the rest of what fits it."""
+    if (quote := await visible_quote(ctx, arg)) is not None:
+        await _card(ctx, quote)
+
+
+async def _lapsed(ctx: ModuleContext, quote: records.Quote) -> None:
+    """VE-053 with "Nueva versión" and "Dejar vencida"."""
+    version = await records.current_version(ctx.conn, quote)
+    await ctx.close_focus()
+    await ctx.reply(
+        "VE-053",
+        record=quote.number,
+        buttons=(
+            button("newver", ctx.texts["VE-147"], quote.id),
+            button("lapsed", ctx.texts["VE-156"], quote.id),
+        ),
+        valid_until="" if version.valid_until is None else f"{version.valid_until:%d/%m/%Y}",
+        customer=await customer_name(ctx, quote),
+        total=drafts.money(quote.currency, version.total),
+    )
+
+
+async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
     version = await records.current_version(ctx.conn, quote)
     until = await _until(ctx, quote)
     await ctx.close_focus()
     await ctx.reply(
         "VE-051",
         buttons=await _choices(ctx, quote, version),
-        customer=await _customer(ctx, quote),
+        customer=await customer_name(ctx, quote),
         state=ctx.texts[_STATES[quote.state]],
         valid=f" · {until}" if until else "",
         total=drafts.money(quote.currency, version.total),
@@ -111,7 +158,11 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
         rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
     if quote.state in records.REOPENS:
         rows.append(button("newver", ctx.texts["VE-147"], quote.id))
+    if await payable(ctx, quote):
+        rows.append(button("pay", ctx.texts["VE-154"], quote.id))
     rows.append(button("copy", ctx.texts["VE-153"], quote.id))
+    if quote.state != "cancelled":
+        rows.append(button("cancel", ctx.texts["VE-155"], quote.id))
     rows.append(button("list", ctx.texts["VE-139"]))
     return tuple(rows)
 

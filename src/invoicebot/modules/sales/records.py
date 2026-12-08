@@ -157,14 +157,28 @@ _SET_LANGUAGE_SQL = """
 _SET_PRICING_SQL = "UPDATE sales_versions SET margin_pct = %s, rate = %s WHERE quote_id = %s AND version = %s"
 
 # R-Q45: owed is unpaid, and either accepted or, unless cancelled, with money already received.
-_COUNT_OWED_SQL = """
-    SELECT count(*) FROM sales_quotes q
-    WHERE q.pay_state IN ('pending', 'partial')
+_OWED_WHERE = """
+    q.pay_state IN ('pending', 'partial')
       AND (q.state = 'accepted'
            OR (q.state <> 'cancelled'
                AND EXISTS (SELECT 1 FROM sales_shares s WHERE s.quote_id = q.id)))
       AND (%(creators)s::text[] IS NULL OR q.created_by = ANY(%(creators)s::text[]))
 """
+_COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  # nosec B608  # fixed text
+_ALSO_OF_CUSTOMER = "q.customer_id = %(customer)s AND q.currency = %(currency)s AND q.id <> %(id)s AND "
+_ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  # nosec B608  # fixed text
+_LIST_OWED_SQL = f"""
+    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
+    FROM sales_quotes q WHERE {_OWED_WHERE}
+    ORDER BY q.id LIMIT %(limit)s OFFSET %(offset)s
+"""  # noqa: S608  # nosec B608  # fixed text
+_FAVOR_SQL = "SELECT coalesce(favor_amount, 0) FROM sales_quotes WHERE id = %s"
+_CANCEL_SQL = """
+    UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now(), cancel_note = %s WHERE id = %s
+"""
+_ADD_FAVOR_SQL = (
+    "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
+)
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
@@ -172,11 +186,62 @@ async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
     return {person.profile_id: person.display_name for person in await store.list_people(conn)}
 
 
+async def list_owed(
+    conn: AsyncConnection[Any], creators: frozenset[str] | None, offset: int, limit: int
+) -> list[Quote]:
+    """The owed quotations of ``creators`` (None: everyone), oldest first (R-Q45)."""
+    params = {"creators": None if creators is None else sorted(creators), "limit": limit, "offset": offset}
+    async with conn.cursor(row_factory=class_row(Quote)) as cur:
+        await cur.execute(_LIST_OWED_SQL, params)
+        return await cur.fetchall()
+
+
 async def count_owed(conn: AsyncConnection[Any], creators: frozenset[str] | None) -> int:
     """How many quotations of ``creators`` (None: everyone) are owed (R-Q45)."""
     params = {"creators": None if creators is None else sorted(creators)}
     row = await (await conn.execute(_COUNT_OWED_SQL, params)).fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def also_owed(conn: AsyncConnection[Any], quote: Quote, creators: frozenset[str] | None) -> list[int]:
+    """The other quotations of ``creators`` this customer owes in the same currency, oldest first."""
+    params = {
+        "customer": quote.customer_id,
+        "currency": quote.currency,
+        "id": quote.id,
+        "creators": None if creators is None else sorted(creators),
+    }
+    return [row[0] for row in await (await conn.execute(_ALSO_OWED_SQL, params)).fetchall()]
+
+
+async def favor(conn: AsyncConnection[Any], quote_id: int) -> Decimal:
+    """The money above what was owed that the quotation keeps."""
+    row = await (await conn.execute(_FAVOR_SQL, (quote_id,))).fetchone()
+    return Decimal(0) if row is None else Decimal(row[0])
+
+
+async def cancel(conn: AsyncConnection[Any], by: By, quote: Quote, note: str | None) -> None:
+    """Anulada: the number stays taken and what was received stays on it (R-Q47).
+
+    The caller holds the quotation's lock.
+    """
+    await conn.execute(_CANCEL_SQL, (note, quote.id))
+    await audit_change(conn, by, "cancel", quote.number, {"note": note})
+
+
+async def add_favor(conn: AsyncConnection[Any], quote_id: int, extra: Decimal) -> None:
+    """Keep money above what was owed as "a favor" on the quotation; negative takes it back (R-Q42)."""
+    await conn.execute(_ADD_FAVOR_SQL, (extra, quote_id))
+
+
+async def set_pay_state(conn: AsyncConnection[Any], quote_id: int, total: Decimal) -> None:
+    """Pendiente, Parcial or Pagada from the shares against ``total``; a closed one stays closed."""
+    await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote_id})
+
+
+async def set_folder(conn: AsyncConnection[Any], quote_id: int, folder_id: str) -> None:
+    """Remember the quotation's Drive folder."""
+    await conn.execute(_SET_FOLDER_SQL, (folder_id, quote_id))
 
 
 def line_amount(quantity: Decimal, price: Decimal) -> Decimal:
@@ -253,7 +318,7 @@ async def replace_lines(
         await conn.execute(_INSERT_LINE_SQL, row)
     total = total_of(lines) if total is None else total
     await conn.execute(_SET_TOTAL_SQL, (total, version.id))
-    await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote.id})
+    await set_pay_state(conn, quote.id, total)
     detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
     await audit_change(conn, by, "lines", quote.number, detail)
     return total
@@ -320,7 +385,7 @@ async def set_file(
     conn: AsyncConnection[Any], quote: Quote, folder_id: str, file_id: str, digest: str
 ) -> None:
     """Remember where the current version's proforma is and what was last written in it."""
-    await conn.execute(_SET_FOLDER_SQL, (folder_id, quote.id))
+    await set_folder(conn, quote.id, folder_id)
     await conn.execute(_SET_FILE_SQL, (file_id, digest, quote.id, quote.current_version))
 
 

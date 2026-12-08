@@ -153,7 +153,9 @@ async def test_an_income_is_more_than_zero(db_pool: Any, env: ExpensesEnv, amoun
 
 
 async def _correct(db_pool: Any, env: ExpensesEnv, row_id: int, income: api.NewIncome) -> api.Correction:
-    return await api.correct_income(db_pool.connection, SALES, env, row_id, income, person="luis", now=NOW)
+    return await api.correct_income(
+        db_pool.connection, SALES, env.sheets, env.settings.book, row_id, income, person="luis", now=NOW
+    )
 
 
 async def test_a_correction_rewrites_only_its_row(db_pool: Any, env: ExpensesEnv) -> None:

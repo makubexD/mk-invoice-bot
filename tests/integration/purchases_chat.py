@@ -15,7 +15,7 @@ from integration.catalog_chat import OWNER, CatalogChat, Channel
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
-from integration.sales_chat import OPERATIONS, SALES_SECTION, sales_deps
+from integration.sales_chat import OPERATIONS, SALES_SECTION, sales_deps, with_data_dir
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 
@@ -26,7 +26,8 @@ def purchases_chat(
     pool: Any, tmp_path: Path, channel: Channel, sender: str = OWNER, deps: ModuleDeps | None = None
 ) -> CatalogChat:
     """One person chatting with admin, the catalog, sales and purchases."""
-    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps or sales_deps(), sender=sender)
+    deps = with_data_dir(deps or sales_deps(), tmp_path)
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION}
     chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
     return chat

@@ -77,7 +77,7 @@ async def test_ventas_rows_not_built_yet_answer_the_home_and_salir_leaves(
     chat = sales_chat(db_pool, tmp_path, "telegram")
     await chat.send("/ventas")
 
-    assert (await chat.press("ven_owed"))[-1].rule_id == "VE-001"
+    assert (await chat.press("ven_gone"))[-1].rule_id == "VE-001"
     assert (await chat.press("ven_exit"))[-1].rule_id == "K-004"
     async with db_pool.connection() as conn:
         row = await (await conn.execute("SELECT count(*) FROM k_focus")).fetchone()

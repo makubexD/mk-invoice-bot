@@ -96,8 +96,8 @@ async def test_the_list_pages_newest_first(db_pool: Pool, tmp_path: Path, channe
 @pytest.mark.parametrize(
     ("state", "buttons"),
     [
-        ("draft", ["Editar", "Ver PDF", "Copiar para otro", "Volver"]),
-        ("sent", ["Ver PDF", "Nueva versión", "Copiar para otro", "Volver"]),
+        ("draft", ["Editar", "Ver PDF", "Copiar para otro", "Anular", "Volver"]),
+        ("sent", ["Ver PDF", "Nueva versión", "Copiar para otro", "Anular", "Volver"]),
         ("cancelled", ["Ver PDF", "Copiar para otro", "Volver"]),
     ],
 )

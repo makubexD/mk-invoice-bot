@@ -11,6 +11,7 @@ from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_vali
 from invoicebot.kernel.config import ErpConfig, GoogleId
 from invoicebot.kernel.numbers import DEFAULT_PREFIX, Prefix
 from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.expenses import api as expenses_api
 
 #: The language of the template every quotation can use (R-Q30).
 DEFAULT_LANGUAGE = "es"
@@ -20,7 +21,7 @@ Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 
 
 class SalesSettings(BaseModel):
-    """The templates of the host file, the /admin settings and the company's accounts."""
+    """The templates of the host file, the /admin settings and what a payment is recorded with."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
@@ -31,6 +32,9 @@ class SalesSettings(BaseModel):
     margin_pct: Decimal = Field(Decimal(10), ge=0, le=1000)
     default_account: str | None = None
     accounts: tuple[bank_api.AccountFacts, ...] = ()
+    #: Expenses' own: the book a payment is written in and how it names cash (R-Q17, R-Q41).
+    book: expenses_api.BookSettings | None = None
+    cash_sheet_code: str = "Efectivo"
 
     @model_validator(mode="after")
     def _spanish_template(self) -> Self:
@@ -60,7 +64,7 @@ def missing_keys(erp: ErpConfig) -> list[str]:
 
 
 def sales_section(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
-    """What the model checks: ``modules.sales`` with the bank's accounts.
+    """What the model checks: ``modules.sales`` with the bank's accounts and the expenses book.
 
     Raises:
         ValueError: the section holds accounts of its own.
@@ -68,4 +72,4 @@ def sales_section(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
     section = erp.modules.get("sales", {})
     if "accounts" in section:
         raise ValueError("accounts belong in modules.bank, not modules.sales")
-    return {**section, "accounts": bank_api.host_accounts(erp)}
+    return {**section, **expenses_api.income_facts(erp), "accounts": bank_api.host_accounts(erp)}

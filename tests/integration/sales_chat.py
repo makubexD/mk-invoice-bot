@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
@@ -33,11 +34,17 @@ def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = Non
     )
 
 
+def with_data_dir(deps: ModuleDeps, tmp_path: Path) -> ModuleDeps:
+    """The deps with a folder of the test's own for what is staged, unless it names one."""
+    return deps if deps.data_dir is not None else replace(deps, data_dir=tmp_path / "data")
+
+
 def sales_chat(
     pool: Any, tmp_path: Path, channel: Channel, sender: str = OWNER, deps: ModuleDeps | None = None
 ) -> CatalogChat:
     """One person chatting with admin, the catalog and sales."""
-    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps or sales_deps(), sender=sender)
+    deps = with_data_dir(deps or sales_deps(), tmp_path)
+    chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION}
     chat.erp_keys = {"operations_folder_id": "example-operations-folder-id", "mail": {"account": "ejemplo"}}
     return chat

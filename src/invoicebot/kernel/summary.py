@@ -5,7 +5,7 @@ from __future__ import annotations
 import logging
 from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
 
@@ -103,12 +103,24 @@ class Summary:
         local = self.settings.clock().astimezone(ZoneInfo(self.services.timezone))
         if local.time() < notice_settings(self.services.settings).summary_at:
             return
+        await self._bring_up_to_date(local)
         for person, areas in (await self._holders()).items():
             try:
                 await self._decide(person, areas, local.date())
             # The job runner's boundary: one person's failure must not leave the rest without theirs.
             except Exception as err:
                 logger.error("daily summary failed: %s", type(err).__name__, extra={"profile_id": person})
+
+    async def _bring_up_to_date(self, local: datetime) -> None:
+        for module in self.registry.modules:
+            if module.before_summary is None:
+                continue
+            try:
+                async with self.pool.connection() as conn, conn.transaction():
+                    await module.before_summary(conn, local)
+            # The job runner's boundary: a module's failure must not leave everyone without a summary.
+            except Exception as err:
+                logger.error("before the summary, %s failed: %s", module.name, type(err).__name__)
 
     async def _holders(self) -> dict[str, frozenset[str]]:
         """Each person who holds an area of the summary, with those areas."""

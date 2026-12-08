@@ -17,7 +17,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
     changes,
@@ -46,6 +46,7 @@ from invoicebot.modules.expenses.door import (
     sync,
 )
 from invoicebot.modules.expenses.queries import PendingRow
+from invoicebot.modules.expenses.reading import typed_amount, typed_date
 from invoicebot.modules.expenses.records import (
     Document,
     Expense,
@@ -59,12 +60,14 @@ from invoicebot.modules.expenses.records import (
     Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
-from invoicebot.modules.expenses.settings import CASH_CODE, Account, ExpenseSettings, account_of
+from invoicebot.modules.expenses.settings import CASH_CODE, Account, BookSettings, ExpenseSettings, account_of
 
 __all__ = [
     "CASH_CODE",
+    "INCOME_KEYS",
     "Account",
     "BookLoad",
+    "BookSettings",
     "Correction",
     "Difference",
     "Expense",
@@ -88,20 +91,26 @@ __all__ = [
     "file_document",
     "file_extension",
     "get_expense",
+    "income_facts",
     "load_book",
     "may_change",
     "open_expense",
     "open_expenses",
     "proof_extension",
+    "save_once",
     "settle",
     "short_name",
     "shown",
     "standings",
     "sync",
+    "typed_amount",
+    "typed_date",
 ]
 
 
 Conn = AsyncConnection[Any]
+#: The settings a module that records money in follows, so a change in /admin reaches it too.
+INCOME_KEYS = ("expenses.book", "expenses.cash_sheet_code")
 _PROOF_KIND = "payment_proof"
 _DOCUMENT_KINDS = frozenset({"invoice", "guia", "quote", _PROOF_KIND, "other"})
 _EXTENSION = re.compile(r"[a-z0-9]{1,5}")
@@ -208,7 +217,8 @@ async def add_income(
 async def correct_income(  # noqa: PLR0913  # the same shape as the other door functions (R-G24)
     tx: Tx,
     areas: Collection[str],
-    env: ExpensesEnv,
+    sheets: SheetValues,
+    settings: BookSettings,
     row_id: int,
     income: NewIncome,
     *,
@@ -218,7 +228,7 @@ async def correct_income(  # noqa: PLR0913  # the same shape as the other door f
     """Correct a money-in row after the commit, as it reaches the sheet (R-Q16)."""
     rights.require(areas, "income", person=person)
     _check_income(income)
-    return await book.correct_income(tx, env, row_id, income, actor=person, now=now)
+    return await book.correct_income(tx, sheets, settings, row_id, income, actor=person, now=now)
 
 
 async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q16)
@@ -361,3 +371,17 @@ def account_of_erp(erp: ErpConfig) -> str:
         ValueError: ``modules.expenses`` is missing or bad.
     """
     return ExpenseSettings.from_erp(erp).account
+
+
+def income_facts(erp: ErpConfig) -> dict[str, Any]:  # the host file's YAML
+    """The book and the name of cash as ``erp.yaml`` gives them; follow :data:`INCOME_KEYS`."""
+    section = erp.modules.get("expenses", {})
+    return {key: section[key] for key in ("book", "cash_sheet_code") if key in section}
+
+
+async def save_once(folders: Folders, folder_id: str, name: str, data: bytes, ext: str) -> tuple[str, str]:
+    """Save ``data`` as ``name`` in ``folder_id``; return its Drive id and the name it has there.
+
+    A file of that name with the same content is reused, so a retry saves it once (E-D122).
+    """
+    return await drive.save_file(folders, folder_id, "", name, data, drive.mime_of(ext))

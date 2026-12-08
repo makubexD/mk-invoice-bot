@@ -4,8 +4,11 @@ from __future__ import annotations
 
 from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field
+from pathlib import Path
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -25,6 +28,10 @@ class Seams:
     sunat: SunatPort
     operations_folder_id: str
     matching: catalog_api.Matching
+    media: Media
+    data_dir: Path
+    slots: SlowSlots
+    roles: Roles
     turns: drive.Turns = field(default_factory=drive.Turns)
 
 

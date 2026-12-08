@@ -13,6 +13,19 @@ with the exchange rate.
 
 The rules for every step, and what is left to E5c, are those of part 1: read its "Preconditions" section first.
 
+**Amendment, 2026-12-08 (coordinator).** E5a's mail steps (its steps 1 and 11 to 14) are still not built, and neither
+are part 1's steps 6, 13, 14 and 17. This overrides the first paragraph above for this run:
+
+- Build now: steps 4 to 12.
+- Leave for later: steps 1, 2, 3 and 13, and these parts of the others: "Aceptó y pagó", the reply's attachment as
+  evidence and VE-093 (step 4); the reply event, "Aceptada" and `accepted_at` (step 5); "Recordar cliente" (step 9).
+  Offer no button for a part that is left out.
+- "Registrar pago" is on the card in every state but Anulada while payment is Pendiente or Parcial and every line is
+  priced, since payment is never a gate (R-Q35).
+- Step 10 adds no VE-085: the `quotations-c-2` lane adds it. Nothing here edits `modules/purchases`; `modules/expenses`
+  changes only where `sales` cannot call it otherwise.
+- `sales` stays out of the host config. This partial set is reviewed and merged without `Plan-Done`.
+
 ## Step 1: a customer's mail reaches `sales` `[inline: untrusted input, judgment]`
 
 Files: `src/invoicebot/kernel/registry.py`, `mail_watch.py`, `src/invoicebot/modules/catalog/api.py`, `parties.py`,

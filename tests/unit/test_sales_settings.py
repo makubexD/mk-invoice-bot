@@ -42,7 +42,14 @@ def _erp(section: dict[str, Any] | None = None, **top: Any) -> ErpConfig:
 
 def _deps() -> ModuleDeps:
     seam: Any = object()  # the factory only keeps the seams
-    return ModuleDeps(sunat=seam, company_ruc="20000000001", folders=seam, sheets=seam)
+    return ModuleDeps(
+        sunat=seam,
+        company_ruc="20000000001",
+        folders=seam,
+        sheets=seam,
+        media=seam,
+        data_dir=Path("data"),
+    )
 
 
 def test_sales_settings_read_the_host_keys_and_defaults() -> None:
