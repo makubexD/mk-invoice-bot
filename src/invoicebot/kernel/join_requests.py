@@ -6,7 +6,7 @@ of the message (R-K31); its name, contact and address are personal data and are 
 
 from __future__ import annotations
 
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -21,7 +21,7 @@ from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.registry import AREA_TITLES
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
-from invoicebot.store.whatsapp_ids import Binding, bind
+from invoicebot.store.whatsapp_ids import Binding, bind, is_bound
 
 _ADMIN_MODULE = "admin"
 APPROVE_PREFIX = "ad_joinok_"
@@ -79,17 +79,18 @@ async def request(
 ) -> str | None:
     """File ``ask`` and tell the owner; return the one answer for the sender, or None to stay silent.
 
-    None when the admin module is off, the address is already someone's, this sender already asked
-    (or was rejected) or a limit is reached (R-K30, R-K32). Does not commit.
+    None when the admin module is off, the sender has no usable address or it is already
+    someone's, this sender already asked (or was rejected) or a limit is reached (R-K30, R-K32).
+    Does not commit.
     """
-    if all(module.name != _ADMIN_MODULE for module in services.registry.modules) or await _address_taken(
-        conn, ask, services
-    ):
+    addresses = _addresses(ask)
+    admin_off = all(module.name != _ADMIN_MODULE for module in services.registry.modules)
+    if admin_off or not addresses or await _address_taken(conn, ask, services.address_taken):
         return None
-    keys = [sender_hash(services.code_key, f"{ask.channel}:{value}") for value in _addresses(ask)]
+    keys = [sender_hash(services.code_key, f"{ask.channel}:{value}") for value in addresses]
     limits = services.join_limits
     await conn.execute(_LOCK_SQL)
-    await conn.execute(_PURGE_SQL)
+    await purge_expired(conn)
     cur = await conn.execute(_KNOWN_SQL, (keys,))
     if await cur.fetchone() is not None:
         return None
@@ -105,6 +106,11 @@ async def request(
     return services.registry.texts[_ANSWER]
 
 
+async def purge_expired(conn: AsyncConnection[Any]) -> None:
+    """Erase every waiting request past its expiry, name and address with it (E-D225). Does not commit."""
+    await conn.execute(_PURGE_SQL)
+
+
 async def pending(conn: AsyncConnection[Any], request_id: int) -> Pending | None:
     """Lock and return the request while it is still open, else None. Does not commit."""
     async with conn.cursor(row_factory=class_row(Pending)) as cur:
@@ -113,30 +119,30 @@ async def pending(conn: AsyncConnection[Any], request_id: int) -> Pending | None
 
 
 async def admit(
-    conn: AsyncConnection[Any], asked: Pending, name: str, areas: Iterable[str], by: str
+    conn: AsyncConnection[Any],
+    asked: Pending,
+    name: str,
+    areas: Iterable[str],
+    by: str,
+    taken: Callable[[str, str], bool],
 ) -> store.DbPerson | None:
     """Turn the locked request into a person with ``areas``; None when the address got taken.
 
-    The request goes either way. The new person's window opens at the time they wrote, so the
-    welcome can be sent free. Does not commit (R-K33).
+    The request goes either way. ``taken`` says whether an address is a profile's. The new
+    person's window opens at the time they wrote, so the welcome can be sent free. Does not
+    commit (R-K33).
     """
     await conn.execute(_DELETE_SQL, (asked.id,))
-    number = asked.whatsapp
-    if number is not None and await store.whatsapp_taken(conn, number):
-        number = None
-    if asked.telegram_user_id is None and number is None and asked.user_id is None:
-        return None
-    telegram = asked.telegram_user_id
-    if telegram is not None and await store.person_by_telegram(conn, telegram) is not None:
+    if await _address_taken(conn, asked, taken):
         return None
     now = await store.db_now(conn)
     person = await store.add_db_person(
-        conn, name, telegram_user_id=asked.telegram_user_id, whatsapp=number, now=now
+        conn, name, telegram_user_id=asked.telegram_user_id, whatsapp=asked.whatsapp, now=now
     )
     for area in sorted(areas):
         await store.grant(conn, person.profile_id, area, by, now)
     if asked.user_id is not None:
-        await bind(conn, Binding(asked.user_id, person.profile_id, number))
+        await bind(conn, Binding(asked.user_id, person.profile_id, asked.whatsapp))
     await touch_window(conn, asked.channel, person.profile_id, asked.created_at)
     return person
 
@@ -151,14 +157,17 @@ def _addresses(ask: JoinAsk) -> list[str]:
     return [str(value) for value in (ask.telegram_user_id, ask.whatsapp, ask.user_id) if value is not None]
 
 
-async def _address_taken(conn: AsyncConnection[Any], ask: JoinAsk, services: KernelServices) -> bool:
+async def _address_taken(
+    conn: AsyncConnection[Any], who: JoinAsk | Pending, taken: Callable[[str, str], bool]
+) -> bool:
     """Whether the address is a profile's or a person's, one who left included."""
-    if ask.telegram_user_id is not None:
-        known = await store.person_by_telegram(conn, ask.telegram_user_id)
-        return known is not None or services.address_taken("telegram", str(ask.telegram_user_id))
-    if ask.whatsapp is None:
-        return False
-    return services.address_taken("whatsapp", ask.whatsapp) or await store.whatsapp_taken(conn, ask.whatsapp)
+    if who.telegram_user_id is not None:
+        known = await store.person_by_telegram(conn, who.telegram_user_id)
+        return known is not None or taken("telegram", str(who.telegram_user_id))
+    number = who.whatsapp
+    if number is not None and (taken("whatsapp", number) or await store.whatsapp_taken(conn, number)):
+        return True
+    return who.user_id is not None and await is_bound(conn, who.user_id)
 
 
 async def _tell_owner(

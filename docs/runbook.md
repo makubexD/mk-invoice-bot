@@ -552,6 +552,8 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **Nobody invited:** when a stranger writes to the bot they get one short answer and you get **Aprobar** /
      **Rechazar**. Aprobar asks their areas. Rechazar is final: you are not asked about that sender again. At most
      10 requests wait at once, 20 arrive per day, and one expires after 7 days (`join_requests` in `erp.yaml`).
+     On WhatsApp, without `notices.whatsapp_template`, approve within 24 hours of their message; after that the
+     welcome cannot be sent, so tell them yourself to write to the bot.
    - Codes open during the deploy of this version stop working: give a new one (E-D222).
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;

@@ -17,6 +17,7 @@ _BIND_SQL = """
     ON CONFLICT (user_id) DO UPDATE
     SET profile_id = excluded.profile_id, number = excluded.number, linked_at = now()
 """
+_BOUND_SQL = "SELECT 1 FROM whatsapp_user_ids WHERE user_id = %s"
 _UNLINK_SQL = "DELETE FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
 _UNNUMBERED_SQL = "SELECT user_id FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
 
@@ -34,6 +35,12 @@ async def all_bindings(conn: AsyncConnection[Any]) -> dict[str, Binding]:
     """Return every binding by user id: one row per person of a small team. Does not commit."""
     cur = await conn.execute(_ALL_SQL)
     return {row[0]: Binding(*row) for row in await cur.fetchall()}
+
+
+async def is_bound(conn: AsyncConnection[Any], user_id: str) -> bool:
+    """Whether any profile holds this user id. Does not commit."""
+    cur = await conn.execute(_BOUND_SQL, (user_id,))
+    return await cur.fetchone() is not None
 
 
 async def bind(conn: AsyncConnection[Any], binding: Binding) -> None:

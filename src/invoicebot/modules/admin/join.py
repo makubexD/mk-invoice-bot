@@ -1,4 +1,4 @@
-"""The admin's answer to a request to join: ask the areas and let in, or reject (R-K33).
+"""The admin's side of requests to join: let in or reject (R-K33), and erase the expired ones.
 
 The requests themselves are the kernel's; the area screen is the invite's.
 """
@@ -6,10 +6,11 @@ The requests themselves are the kernel's; the area screen is the invite's.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import time
 from typing import Any
 
 from invoicebot.kernel import join_requests
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, ModuleTask, TaskContext
 
 _ANSWERED = "AD-142"
 _REJECTED = "AD-141"
@@ -32,7 +33,7 @@ async def admit(ctx: ModuleContext, state: Mapping[str, Any]) -> None:
     if (asked := await open_request(ctx, str(state["request"]))) is None:
         return
     areas = frozenset(state["areas"])
-    person = await join_requests.admit(ctx.conn, asked, state["name"], areas, ctx.person)
+    person = await join_requests.admit(ctx.conn, asked, state["name"], areas, ctx.person, ctx.address_taken)
     await ctx.close_focus()
     if person is None:
         await ctx.reply(_ADDED, name=state["name"])
@@ -53,3 +54,12 @@ async def reject(ctx: ModuleContext, raw_id: str) -> None:
     await ctx.audit("join_rejected", raw_id, {})
     await ctx.close_focus()
     await ctx.reply(_REJECTED)
+
+
+async def _purge(context: TaskContext) -> None:
+    async with context.transaction() as conn:
+        await join_requests.purge_expired(conn)
+
+
+#: Without it an expired request would keep its name until another stranger writes (E-D225).
+PURGE_TASK = ModuleTask("join_expiry", time(3, 30), _purge)

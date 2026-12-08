@@ -25,11 +25,13 @@ from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
 from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.kernel import store
 from invoicebot.kernel.people import INVITE_PATTERN, WHATSAPP_CODE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pipeline.intake_config import intake_settings
 from invoicebot.secrets import SecretStore
+from invoicebot.store.whatsapp_ids import Binding, bind
 from invoicebot.wiring.channels import CHANNEL_SECRETS
 from invoicebot.wiring.telegram import TelegramBuilder
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
@@ -367,3 +369,45 @@ async def test_an_expired_request_cannot_be_approved(bot: _Bot) -> None:
     await bot.press((await _buttons(bot))["Aprobar"])
 
     assert (await bot.queued())[-1]["rule_id"] == "AD-142"
+
+
+async def test_a_sender_with_no_usable_address_is_ignored(bot: _Bot) -> None:
+    """R-K30: no request, answer or notice when the number is too short and there is no user id."""
+    await bot.whatsapp(number="6831234")
+
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert await bot.queued() == []
+    assert bot.sent == []
+
+
+@pytest.mark.parametrize("number", [STRANGER_NUMBER, None], ids=["number", "user-id-only"])
+async def test_an_address_taken_since_the_request_adds_nobody_else(bot: _Bot, number: str | None) -> None:
+    """R-K33: someone invited between the request and "Aprobar" is not added a second time."""
+    user_id = "PE.stranger79"
+    await bot.whatsapp(number=number, user_id=user_id)
+    async with bot.pool.connection() as conn:
+        now = await store.db_now(conn)
+        person = await store.add_db_person(
+            conn, "Eva Invitada", telegram_user_id=None, whatsapp=number or "51900000079", now=now
+        )
+        await bind(conn, Binding(user_id, person.profile_id, number))
+
+    await _let_in(bot)
+
+    assert await bot.rows("SELECT profile_id FROM k_people WHERE source = 'db'") == [(person.profile_id,)]
+    assert await bot.rows("SELECT profile_id FROM whatsapp_user_ids WHERE user_id = %s", user_id) == [
+        (person.profile_id,)
+    ]
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+
+
+async def test_the_daily_task_erases_an_expired_request(bot: _Bot) -> None:
+    """E-D225: the name goes at expiry even when no other stranger writes."""
+    await bot.telegram()
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+    [task] = [task for task in bot.erp.daily_tasks if task.key == "erp_admin_join_expiry"]
+
+    await task.run()
+
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []

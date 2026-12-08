@@ -235,7 +235,9 @@ async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_o
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
 
-    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps, code_key=CODE_KEY
+    )
 
     assert erp is not None
     assert (erp.holder, erp.periodic) == (None, ())

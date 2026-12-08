@@ -4,7 +4,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.admin import NAME, messages, settings_change
+from invoicebot.modules.admin import NAME, join, messages, settings_change
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
 
@@ -28,4 +28,5 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
         ),
         catalog=texts.ADMIN_CATALOG,
         text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS,
+        daily=(join.PURGE_TASK,),
     )
