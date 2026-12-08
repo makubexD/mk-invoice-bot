@@ -20,7 +20,7 @@ _RECEIVED_SQL = "SELECT coalesce(sum(amount), 0) FROM sales_shares WHERE quote_i
 # The number is taken from the names already given, so a replaced evidence is not given twice.
 _NEXT_EVIDENCE_SQL = r"""
     SELECT coalesce(max(substring(r.evidence_name FROM '^pago_(\d+)')::int), 0) + 1
-    FROM sales_receipts r JOIN sales_shares s ON s.receipt_id = r.id WHERE s.quote_id = %s
+    FROM sales_receipts r JOIN sales_shares s ON s.receipt_id = r.id WHERE s.quote_id = ANY(%s)
 """
 _INSERT_RECEIPT_SQL = """
     INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, amount,
@@ -39,16 +39,25 @@ _SET_FILE_SQL = "UPDATE sales_shares SET file_id = %s WHERE receipt_id = %s AND 
 
 
 @dataclass(frozen=True, slots=True)
+class Share:
+    """The part of a payment that goes to one quotation."""
+
+    quote: records.Quote
+    amount: Decimal
+
+
+@dataclass(frozen=True, slots=True)
 class NewReceipt:
     """A payment as the person confirmed it.
 
-    ``amount`` is in the quotation's currency; ``income`` carries the day, the account and what
-    arrived in the account's currency.
+    ``amount`` is in the quotations' currency; ``income`` carries the day, the account and what
+    arrived in the account's currency. What ``shares`` leave of ``amount`` is in favour of the first.
     """
 
     amount: Decimal
     proof_ext: str
     income: expenses_api.NewIncome
+    shares: tuple[Share, ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -71,21 +80,21 @@ async def owed(conn: AsyncConnection[Any], quote: records.Quote) -> Decimal:
     return version.total - await received(conn, quote.id)
 
 
-async def record(
-    conn: AsyncConnection[Any], by: By, areas: Collection[str], quote: records.Quote, new: NewReceipt
-) -> int:
-    """Write the receipt, its share, the pay state, the audit row and the pending book row (R-Q41).
+async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new: NewReceipt) -> int:
+    """Write the receipt, its shares, pay states, audit rows and the pending book row (R-Q41, R-Q42).
 
-    The caller holds the quotation's lock. Returns the receipt's id.
+    The caller holds the lock of every shared quotation. Returns the receipt's id.
     """
-    next_row = await (await conn.execute(_NEXT_EVIDENCE_SQL, (quote.id,))).fetchone()
+    first = new.shares[0].quote
+    ids_ = [share.quote.id for share in new.shares]
+    next_row = await (await conn.execute(_NEXT_EVIDENCE_SQL, (ids_,))).fetchone()
     name = f"pago_{1 if next_row is None else next_row[0]:02d}.{new.proof_ext}"
     income = new.income
     values = (
-        quote.customer_id,
+        first.customer_id,
         income.received_on,
         income.account.code,
-        quote.currency,
+        first.currency,
         new.amount,
         income.amount,
         name,
@@ -95,16 +104,20 @@ async def record(
     if row is None:
         raise RuntimeError("the new receipt returned no row")
     receipt_id = int(row[0])
-    await conn.execute(_INSERT_SHARE_SQL, (receipt_id, quote.id, new.amount))
-    version = await records.current_version(conn, quote)
-    await records.set_pay_state(conn, quote.id, version.total)
+    extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
+    if extra > 0:
+        await records.add_favor(conn, first.id, extra)
+    for share in new.shares:
+        await conn.execute(_INSERT_SHARE_SQL, (receipt_id, share.quote.id, share.amount))
+        version = await records.current_version(conn, share.quote)
+        await records.set_pay_state(conn, share.quote.id, version.total)
+        detail = {"receipt": receipt_id, "amount": str(share.amount), "account": income.account.code}
+        await audit_change(conn, by, "payment", share.quote.number, detail)
     # E-D154: this row needs only ``ventas``; ``add_income`` grants it.
     book_row = await expenses_api.add_income(
         conn, areas, income, person=by.actor, ref=f"receipt:{receipt_id}", now=by.at
     )
     await conn.execute(_SET_BOOK_ROW_SQL, (book_row, receipt_id))
-    detail = {"receipt": receipt_id, "amount": str(new.amount), "account": income.account.code}
-    await audit_change(conn, by, "payment", quote.number, detail)
     return receipt_id
 
 

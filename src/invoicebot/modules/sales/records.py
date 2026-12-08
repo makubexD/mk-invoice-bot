@@ -157,14 +157,17 @@ _SET_LANGUAGE_SQL = """
 _SET_PRICING_SQL = "UPDATE sales_versions SET margin_pct = %s, rate = %s WHERE quote_id = %s AND version = %s"
 
 # R-Q45: owed is unpaid, and either accepted or, unless cancelled, with money already received.
-_COUNT_OWED_SQL = """
-    SELECT count(*) FROM sales_quotes q
-    WHERE q.pay_state IN ('pending', 'partial')
+_OWED_WHERE = """
+    q.pay_state IN ('pending', 'partial')
       AND (q.state = 'accepted'
            OR (q.state <> 'cancelled'
                AND EXISTS (SELECT 1 FROM sales_shares s WHERE s.quote_id = q.id)))
       AND (%(creators)s::text[] IS NULL OR q.created_by = ANY(%(creators)s::text[]))
 """
+_COUNT_OWED_SQL = f"SELECT count(*) FROM sales_quotes q WHERE {_OWED_WHERE}"  # noqa: S608  fixed text
+_ALSO_OF_CUSTOMER = "q.customer_id = %(customer)s AND q.currency = %(currency)s AND q.id <> %(id)s AND "
+_ALSO_OWED_SQL = f"SELECT q.id FROM sales_quotes q WHERE {_ALSO_OF_CUSTOMER}{_OWED_WHERE} ORDER BY q.id"  # noqa: S608  fixed text
+_ADD_FAVOR_SQL = "UPDATE sales_quotes SET favor_amount = coalesce(favor_amount, 0) + %s WHERE id = %s"
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
@@ -177,6 +180,22 @@ async def count_owed(conn: AsyncConnection[Any], creators: frozenset[str] | None
     params = {"creators": None if creators is None else sorted(creators)}
     row = await (await conn.execute(_COUNT_OWED_SQL, params)).fetchone()
     return 0 if row is None else int(row[0])
+
+
+async def also_owed(conn: AsyncConnection[Any], quote: Quote, creators: frozenset[str] | None) -> list[int]:
+    """The other quotations of ``creators`` this customer owes in the same currency, oldest first."""
+    params = {
+        "customer": quote.customer_id,
+        "currency": quote.currency,
+        "id": quote.id,
+        "creators": None if creators is None else sorted(creators),
+    }
+    return [row[0] for row in await (await conn.execute(_ALSO_OWED_SQL, params)).fetchall()]
+
+
+async def add_favor(conn: AsyncConnection[Any], quote_id: int, extra: Decimal) -> None:
+    """Keep money above what was owed as "a favor" on the quotation (R-Q42)."""
+    await conn.execute(_ADD_FAVOR_SQL, (extra, quote_id))
 
 
 async def set_pay_state(conn: AsyncConnection[Any], quote_id: int, total: Decimal) -> None:

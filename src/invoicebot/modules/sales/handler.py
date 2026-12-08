@@ -17,6 +17,7 @@ from invoicebot.modules.sales import (
     screens_pay,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
     screens_send,  # noqa: F401  registers its screens
+    split,  # noqa: F401  registers its screens
     versions,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, screen

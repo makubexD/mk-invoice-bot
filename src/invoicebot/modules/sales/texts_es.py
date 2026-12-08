@@ -237,6 +237,7 @@ SALES = Catalog(
         "VE-303": "50 % adelanto, 50 % antes del embarque",
         "VE-304": "{code} · {date} · {concept} · Ingresos Soles {amount}",
         "VE-305": "{code} · {date} · {concept} · Ingresos Dólares {amount}",
+        "VE-306": "{amount} a {number}",
         "VE-401": "1 borrador ({people}).",
         "VE-402": "{n} borradores ({people}).",
         "VE-403": "{numbers} venció sin respuesta.",

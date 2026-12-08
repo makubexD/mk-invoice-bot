@@ -28,7 +28,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.sales import drafts, evidence, payments, records
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import SCREENS, Seams, button, files_of, screen, step
+from invoicebot.modules.sales.screens import SCREENS, STEPS, Seams, button, files_of, screen, step
 from invoicebot.modules.sales.screens_card import payable, visible_quote
 
 AMOUNT: Final = "pay_amount"
@@ -87,7 +87,7 @@ async def _quote(ctx: ModuleContext, quote_id: object) -> records.Quote | None:
     return quote if quote is not None and await payable(ctx, quote) else None
 
 
-async def _open_draft(
+async def open_draft(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage
 ) -> tuple[Draft, records.Quote] | None:
     """The open payment and its quotation; else say where it stands and return None."""
@@ -120,7 +120,7 @@ async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> 
 
 @step(AMOUNT)
 async def _typed_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
     if (amount := typed(text, quote.currency)) is None:
@@ -146,14 +146,14 @@ async def _ask_account(ctx: ModuleContext, seams: Seams, quote: records.Quote, d
 
 @step(ACCOUNT)
 async def _typed_at_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
-    if (open_ := await _open_draft(ctx, seams, msg)) is not None:
+    if (open_ := await open_draft(ctx, seams, msg)) is not None:
         draft, quote = open_
         await _ask_account(ctx, seams, quote, draft)
 
 
 @screen("pacct")
 async def _picked_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
     token, _, code = arg.partition("_")
@@ -178,7 +178,7 @@ async def _ask_account_amount(
 
 @step(ACCOUNT_AMOUNT)
 async def _typed_account_amount(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
     if (account := account_of(ctx, seams, draft, quote.currency)) is None:
@@ -214,7 +214,7 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
 
     A file the channel does not take at all arrives with neither attachment nor text.
     """
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
     if not msg.attachments and text:
@@ -232,10 +232,10 @@ async def _sent_proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, tex
         "attachment": msg.attachments[0].model_dump(mode="json"),
         "name": file.name,
     }
-    await _show(ctx, seams, quote, {"on": today(ctx).isoformat(), **draft, "proof": proof})
+    await show(ctx, seams, quote, {"on": today(ctx).isoformat(), **draft, "proof": proof})
 
 
-async def _show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
+async def show(ctx: ModuleContext, seams: Seams, quote: records.Quote, draft: Draft) -> None:
     """VE-059 with "Confirmar", "Cambiar fecha" and "Cambiar"."""
     if (account := account_of(ctx, seams, draft, quote.currency)) is None:
         await _ask_account(ctx, seams, quote, draft)
@@ -268,7 +268,7 @@ async def confirming(
     ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 ) -> tuple[Draft, records.Quote] | None:
     """The payment a button of VE-059 is about; an older question's button shows the open one."""
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return None
     if ctx.focus is None or ctx.focus.step != CONFIRM or arg != str(open_[0]["ask"]):
         await ask_again(ctx, seams, msg)
@@ -278,11 +278,14 @@ async def confirming(
 
 async def ask_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
     """Show the question the payment is at, for a button of an older one."""
-    if (open_ := await _open_draft(ctx, seams, msg)) is None or ctx.focus is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None or ctx.focus is None:
         return
     draft, quote = open_
+    if ctx.focus.step not in (AMOUNT, ACCOUNT, ACCOUNT_AMOUNT, PROOF, CONFIRM, DATE):
+        await STEPS[ctx.focus.step](ctx, seams, msg, "")
+        return
     if ctx.focus.step in (CONFIRM, DATE):
-        await _show(ctx, seams, quote, draft)
+        await show(ctx, seams, quote, draft)
     elif ctx.focus.step == PROOF:
         await _ask_proof(ctx, quote, draft)
     elif ctx.focus.step == AMOUNT:
@@ -310,13 +313,13 @@ async def _ask_date(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> N
 @step(DATE)
 async def _typed_date(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     """A past day or today; anything else is asked again."""
-    if (open_ := await _open_draft(ctx, seams, msg)) is None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
         return
     draft, quote = open_
     if (day := expenses_api.typed_date(text, today(ctx))) is None:
         await _ask_date(ctx, quote, draft)
         return
-    await _show(ctx, seams, quote, {**draft, "on": day.isoformat()})
+    await show(ctx, seams, quote, {**draft, "on": day.isoformat()})
 
 
 @screen("pchange")
@@ -329,100 +332,146 @@ async def _change(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 
 @screen("pok")
 async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
-    """R-Q41: write the payment; the answer follows once its evidence has been tried."""
-    if (open_ := await confirming(ctx, seams, msg, arg)) is None:
-        return
-    draft, quote = open_
+    """R-Q41: write the payment; more than owed is asked about first (R-Q42)."""
+    if (open_ := await confirming(ctx, seams, msg, arg)) is not None:
+        await register(ctx, seams, msg, open_[0], open_[1])
+
+
+async def register(
+    ctx: ModuleContext,
+    seams: Seams,
+    msg: InboundMessage,
+    draft: Draft,
+    quote: records.Quote,
+) -> None:
+    """Write the payment of ``draft``; the answers follow once its evidence has been tried.
+
+    The draft's ``split`` and ``parts`` share it among quotations, and its ``favor`` accepts more
+    than is owed. Whatever no longer fits what is owed is asked again.
+    """
     proof = draft["proof"]
     attachment = Attachment.model_validate(proof["attachment"])
     file, ext = await evidence_of(seams, proof["channel"], attachment)
     if file is None or ext is None:
         await _ask_proof(ctx, quote, draft)
         return
-    # Locked after the download, and looked at again: another person may have registered it.
-    locked = await records.get_quote(ctx.conn, quote.id, lock=True)
-    if locked is None or not await payable(ctx, locked):
-        await ctx.close_focus()
-        await SCREENS["open"](ctx, seams, msg, str(quote.id))
+    # Locked after the download, and looked at again: another person may have registered one.
+    amount = Decimal(draft["amount"])
+    shares = await _locked_shares(ctx, quote, draft, amount)
+    if shares is None:
+        await SCREENS["over"](ctx, seams, msg, "")
         return
-    if (account := account_of(ctx, seams, draft, locked.currency)) is None:
-        await _ask_account(ctx, seams, locked, draft)
+    if (account := account_of(ctx, seams, draft, quote.currency)) is None:
+        await _ask_account(ctx, seams, quote, draft)
         return
-    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, locked.customer_id)
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
     name = "" if customer is None else customer.short_name
     concept = "VE-302" if account.code == expenses_api.CASH_CODE else "VE-301"
+    numbers = ", ".join(share.quote.number for share in shares)
     income = expenses_api.NewIncome(
         account=expenses_api.Account.model_validate(account.model_dump()),
         received_on=date.fromisoformat(draft["on"]),
         amount=Decimal(draft["account_amount"]),
         currency=account.currency,
-        concept=ctx.texts[concept].format(customer=name, numbers=locked.number),
+        concept=ctx.texts[concept].format(customer=name, numbers=numbers),
     )
-    new = payments.NewReceipt(Decimal(draft["amount"]), ext, income)
-    receipt_id = await payments.record(ctx.conn, By(ctx.person, ctx.now), ctx.areas, locked, new)
+    new = payments.NewReceipt(amount, ext, income, shares)
+    receipt_id = await payments.record(ctx.conn, By(ctx.person, ctx.now), ctx.areas, new)
     await evidence.stage(seams.data_dir, receipt_id, ext, file.data)
     await ctx.close_focus()
-    await _announce(ctx, seams, locked, name, new)
-    await _answer_after_commit(ctx, seams, locked, receipt_id, income)
+    await _announce(ctx, seams, name, new)
+    await _answer_after_commit(ctx, seams, receipt_id, new)
 
 
-async def _announce(
-    ctx: ModuleContext, seams: Seams, quote: records.Quote, customer: str, new: payments.NewReceipt
-) -> None:
-    """The ``payment`` notice: the creator and the admins, never who registered it (VE-089)."""
+async def _locked_shares(
+    ctx: ModuleContext, quote: records.Quote, draft: Draft, amount: Decimal
+) -> tuple[payments.Share, ...] | None:
+    """The shares to write, with every quotation locked in id order; None when they no longer fit."""
+    ids_ = [int(found) for found in draft.get("split", [quote.id])]
+    locked = {i: await records.get_quote(ctx.conn, i, lock=True) for i in sorted(ids_)}
+    parts = [Decimal(part) for part in draft.get("parts", [])]
+    shares = []
+    for position, quote_id in enumerate(ids_):
+        found = locked[quote_id]
+        if found is None or not await payable(ctx, found):
+            return None
+        owed = await payments.owed(ctx.conn, found)
+        if "split" not in draft:
+            if amount > owed and not draft.get("favor"):
+                return None
+            return (payments.Share(found, min(amount, owed)),)
+        part = parts[position] if position < len(parts) else Decimal(0)
+        if part > owed:
+            return None
+        if part > 0:
+            shares.append(payments.Share(found, part))
+    return tuple(shares)
+
+
+async def _announce(ctx: ModuleContext, seams: Seams, customer: str, new: payments.NewReceipt) -> None:
+    """The ``payment`` notice: the creators and the admins, never who registered it (VE-089)."""
     who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
     admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
+    first = new.shares[0].quote
 
     async def queue(profile_id: str) -> None:
         await ctx.notify(
             profile_id,
             "VE-089",
-            record=quote.number,
+            record=first.number,
             who=who,
             customer=customer,
-            amount=drafts.money(quote.currency, new.amount),
+            amount=drafts.money(first.currency, new.amount),
             account=new.income.account.name,
         )
 
-    recipients = (quote.created_by, *admins)
+    recipients = (*(share.quote.created_by for share in new.shares), *admins)
     await notices.send_notice(ctx.settings, "payment", recipients, queue, actor=ctx.person)
 
 
 async def _answer_after_commit(
-    ctx: ModuleContext,
-    seams: Seams,
-    quote: records.Quote,
-    receipt_id: int,
-    income: expenses_api.NewIncome,
+    ctx: ModuleContext, seams: Seams, receipt_id: int, new: payments.NewReceipt
 ) -> None:
-    """VE-061 or VE-062 once the evidence is saved; VE-095 while Drive does not take it."""
-    version = await records.current_version(ctx.conn, quote)
-    paid = await payments.received(ctx.conn, quote.id)
-    stored = await payments.evidence(ctx.conn, receipt_id, quote.id)
+    """One answer per quotation, VE-061, VE-062 or VE-067; VE-095 while Drive refuses the file."""
+    income = new.income
     row_text = "VE-304" if income.currency == "PEN" else "VE-305"
     book = seams.settings.current.book
-    values: dict[str, Any] = {
-        "paid": drafts.money(quote.currency, paid),
-        "total": drafts.money(quote.currency, version.total),
-        "owed": drafts.money(quote.currency, version.total - paid),
-        "tab": "" if book is None else book.tab,
-        "row": ctx.texts[row_text].format(
-            code=income.account.sheet_code,
-            date=f"{income.received_on:%d/%m/%Y}",
-            concept=income.concept,
-            amount=drafts.money(income.currency, income.amount),
-        ),
-    }
-    answer = "VE-062" if paid >= version.total else "VE-061"
+    row = ctx.texts[row_text].format(
+        code=income.account.sheet_code,
+        date=f"{income.received_on:%d/%m/%Y}",
+        concept=income.concept,
+        amount=drafts.money(income.currency, income.amount),
+    )
+    extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
+    answers: list[tuple[records.Quote, str, str, dict[str, Any]]] = []
+    for share in new.shares:
+        quote = share.quote
+        version = await records.current_version(ctx.conn, quote)
+        paid = await payments.received(ctx.conn, quote.id)
+        stored = await payments.evidence(ctx.conn, receipt_id, quote.id)
+        text_id = "VE-062" if paid >= version.total else "VE-061"
+        values: dict[str, Any] = {
+            "paid": drafts.money(quote.currency, paid),
+            "total": drafts.money(quote.currency, version.total),
+            "owed": drafts.money(quote.currency, version.total - paid),
+            "tab": "" if book is None else book.tab,
+            "row": row,
+        }
+        if extra > 0:
+            text_id = "VE-067"
+            values |= {"extra": drafts.money(quote.currency, extra), "number": quote.number}
+        answers.append((quote, text_id, f"{quote.number}_{stored.name}", values))
     person = ctx.person
 
     async def job(task: TaskContext) -> None:
-        text_id, name = answer, f"{quote.number}_{stored.name}"
-        try:
-            name = await evidence.file_share(files_of(task, seams), seams.data_dir, receipt_id, quote.id)
-        except (StorageUnavailable, StorageRefused):
-            text_id = "VE-095"
-        async with task.transaction() as conn:
-            await task.notify(conn, person, text_id, record=quote.number, file=name, **values)
+        files = files_of(task, seams)
+        for quote, answer, expected, values in answers:
+            text_id, name = answer, expected
+            try:
+                name = await evidence.file_share(files, seams.data_dir, receipt_id, quote.id)
+            except (StorageUnavailable, StorageRefused):
+                text_id = "VE-095"
+            async with task.transaction() as conn:
+                await task.notify(conn, person, text_id, record=quote.number, file=name, **values)
 
     ctx.after_commit(job)
