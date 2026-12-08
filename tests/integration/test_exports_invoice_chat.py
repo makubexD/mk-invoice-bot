@@ -36,6 +36,11 @@ async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, dict[bytes, F
     deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=reader)
     chat = exports_chat(pool, tmp_path, "telegram", deps=deps)
     operation_id = await _operation(pool, chat, _UNIT | _SEALS)
+    return chat, files, operation_id, await _matching(pool, operation_id)
+
+
+async def _matching(pool: Pool, operation_id: int) -> FileText:
+    """Give the customer a tax id and return the XML that matches the proforma."""
     async with pool.connection() as conn:
         operation = await records.get_operation(conn, operation_id)
         assert operation is not None
@@ -47,7 +52,7 @@ async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, dict[bytes, F
         assert sale.agreed_version is not None
         lines = await sales_api.sale_lines(conn, sale.id, sale.agreed_version)
         [total] = [v.total for v in await sales_api.sale_versions(conn, sale.id)]
-    matching = FileText(
+    return FileText(
         "",
         doc="E001-12",
         buyer=_TAX_ID,
@@ -59,7 +64,6 @@ async def _ready(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, dict[bytes, F
             if line.price is not None
         ),
     )
-    return chat, files, operation_id, matching
 
 
 async def _upload(chat: CatalogChat, operation_id: int, data: bytes) -> Replies:

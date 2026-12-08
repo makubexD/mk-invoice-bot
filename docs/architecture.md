@@ -235,9 +235,9 @@ sequenceDiagram
     E->>E: the book row and folder drop FACTURA PENDIENTE
 ```
 
-## ERP exports (mvp3 R-E1 to R-E20)
+## ERP exports (mvp3 R-E1 to R-E30, R-E37 to R-E39)
 
-One operation per container, up to the guide; packing list, invoice, BL and sailing come with E6b.
+One operation per container, from the accepted quotation to the DAM that closes it.
 
 ```mermaid
 flowchart LR
@@ -245,10 +245,18 @@ flowchart LR
     place --> load[loading data]
     load --> unit[unit data]
     unit --> guide[guide filed]
+    guide --> ticket[weighbridge ticket]
+    ticket --> list[packing list]
+    list --> invoice[export invoice checked]
+    invoice -- "Ya los envié (closes versions)" --> sent[documents sent]
+    sent --> bl[BL approved]
+    bl --> sail[sailing]
+    sail --> dam[DAM filed: closed]
 ```
 
 While it is held, a newer proforma version is a Ventas draft; "Usar" makes it the agreed one, "Descartar" drops it.
-Exports reaches sales only through `sales.api`.
+Documents are sent to the forwarder by hand; no version is closed while one is being mailed.
+Exports reaches sales only through `sales.api` and the catalog through `catalog.api`.
 
 ## Deploy topology (local MVP host)
 

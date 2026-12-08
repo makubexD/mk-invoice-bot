@@ -1203,8 +1203,8 @@ refunds and credit notes, and cancelling. When they are done, turn it on after P
 
 ### Embarques (`exports`)
 
-E6a covers the container up to the guide and the new proforma version. Packing list, invoice, BL and DAM are not
-built yet.
+E6 covers the container from the confirmation to the DAM that closes it. The documents are sent to the forwarder by
+hand: the bot gives the text to copy and "Ya los envié" records it.
 
 - **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
   either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1
@@ -1230,3 +1230,5 @@ Before the first packing list (P4), once:
 
 The list's Sheet and PDF are in the quotation's `4_Documentos`. A change typed in the Sheet is printed by
 "Nuevo PDF". "Corregir" and a new ticket rewrite only the lines and the gross total.
+
+After "Ya los envié" the proforma takes no new version. A closed operation only takes files.
