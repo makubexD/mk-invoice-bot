@@ -248,12 +248,15 @@ def _invoice_fields(
     raise ValueError(f"unknown invoice kind {kind!r}")
 
 
-async def _folder_of(conn: Conn, env: ExpensesEnv, expense: Expense) -> str:
+async def _folder_of(conn: Conn, env: ExpensesEnv, expense: Expense, *, pending: bool) -> str:
     """Return the expense's Drive folder, creating and recording it when it is missing."""
     if expense.folder_id is not None:
         return expense.folder_id
-    folder_id = await drive.ensure_expense_folder(env.folders, env.settings.facturas_folder_id, expense)
-    await changes.set_folder(conn, expense.id, folder_id)
+    # shortcut: if the caller rolls back, a suffixed folder stays unflagged and keeps its name (E-D144).
+    folder_id, suffixed = await drive.ensure_expense_folder(
+        env.folders, env.settings.facturas_folder_id, expense, pending=pending
+    )
+    await changes.set_folder(conn, expense.id, folder_id, suffixed=suffixed)
     return folder_id
 
 
@@ -288,7 +291,8 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
         name = await _file_name(conn, expense.id, kind, ext, label)
     else:
         name = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
-    folder_id = await _folder_of(conn, env, expense)
+    pending = fields is None and drive.lacks_invoice(expense)
+    folder_id = await _folder_of(conn, env, expense, pending=pending)
     file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
     if fields is None:
         new = NewDocument(expense.id, kind, False, label, file_id, name)

@@ -178,9 +178,17 @@ async def cancel(conn: Conn, expense_id: int, *, actor: str, now: datetime) -> N
     await audit_change(conn, now, actor, "cancelled", expense.number, {})
 
 
-async def set_folder(conn: Conn, expense_id: int, folder_id: str) -> None:
+async def set_folder(conn: Conn, expense_id: int, folder_id: str, *, suffixed: bool) -> None:
     """Record the Drive folder of an expense; Drive's own doing, so no audit row."""
-    await conn.execute("UPDATE expenses_expenses SET folder_id = %s WHERE id = %s", (folder_id, expense_id))
+    await conn.execute(
+        "UPDATE expenses_expenses SET folder_id = %s, folder_suffixed = %s WHERE id = %s",
+        (folder_id, suffixed, expense_id),
+    )
+
+
+async def clear_folder_suffix(conn: Conn, expense_id: int) -> None:
+    """Record that the expense's folder has its plain name again; Drive's own doing, so no audit row."""
+    await conn.execute("UPDATE expenses_expenses SET folder_suffixed = false WHERE id = %s", (expense_id,))
 
 
 async def set_document_file(conn: Conn, document_id: int, file_id: str, file_name: str) -> None:

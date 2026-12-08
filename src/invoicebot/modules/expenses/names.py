@@ -54,6 +54,11 @@ def folder_name(nn: int, short_name: str) -> str:
     return f"{nn_text(nn)}_{_SPACES.sub(' ', clean).strip()}"
 
 
+def pending_folder_name(name: str) -> str:
+    """Return the name a folder the bot creates carries while its invoice is missing (E-D144)."""
+    return f"{name} -- FACTURA PENDIENTE"
+
+
 def short_name_of(name: str) -> str:
     """Return the part of a folder name after its first underscore."""
     return name.partition("_")[2]

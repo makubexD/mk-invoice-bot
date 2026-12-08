@@ -94,7 +94,7 @@ async def _second_expense(world: _World, env: ExpensesEnv) -> Expense:
 
 
 def _proofs(world: _World, expense: Expense) -> dict[str, bytes]:
-    path = f"root/2026/11/Compras - Pagos/{expense.folder_name}/Comprobantes"
+    path = f"root/2026/11/Compras - Pagos/{expense.folder_name} -- FACTURA PENDIENTE/Comprobantes"
     return world.folders.files_in(world.folders.mkdir(path))
 
 
@@ -189,7 +189,7 @@ async def test_one_refused_folder_does_not_stop_the_rest(world: _World) -> None:
 
     class _Refusing(FakeFolders):
         async def ensure_folder(self, parent_id: str, name: str) -> str:
-            if name.endswith("Grifo Sur"):
+            if name.endswith("Grifo Sur -- FACTURA PENDIENTE"):
                 raise StorageRefused("403")
             return await super().ensure_folder(parent_id, name)
 

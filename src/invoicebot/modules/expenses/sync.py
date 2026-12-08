@@ -21,7 +21,7 @@ _UNFILED_SQL = """
     WHERE e.folder_id IS NULL OR EXISTS (
         SELECT 1 FROM expenses_documents d
         WHERE d.expense_id = e.id AND d.file_id IS NULL AND d.file_name IS NOT NULL
-    )
+    ) OR (e.folder_suffixed AND e.invoice_state <> 'missing')
     ORDER BY id
 """
 
