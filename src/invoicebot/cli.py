@@ -105,12 +105,8 @@ from invoicebot.config.models import (
     whatsapp_channel,
 )
 from invoicebot.erp_seams import (
-    SeamInputs,
     drive_account,
-    with_bank,
-    with_expenses,
-    with_receipts,
-    with_sales,
+    dry_deps,
 )
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import google_seams
@@ -131,13 +127,11 @@ from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.receipts.settings import ReceiptSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
-from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.pipeline.commands import menu_entries
 from invoicebot.pipeline.deliver import DELIVER_STEP
 from invoicebot.pipeline.intake_config import admin_profiles, intake_settings
 from invoicebot.pipeline.pending_auth import GOOGLE, MICROSOFT
 from invoicebot.queue.jobs import enqueue
-from invoicebot.queue.worker import HEAVY
 from invoicebot.secrets import Secrets, SecretStore, load_identity
 from invoicebot.settings import Settings
 from invoicebot.sinks.google_api import GoogleError
@@ -848,29 +842,14 @@ async def _telegram_commands(
         show(f"menu set: {name}")
 
 
-class _NoSignIn:
-    """A token source for the Menú listing, which builds the modules but never calls Google."""
-
-    def __init__(self, account: str) -> None:
-        self._account = account
-
-    async def token(self) -> str:
-        """Refuse: nothing here may reach Google."""
-        raise AuthRequired(self._account)
-
-
 async def _menu_registry(
     settings: Settings, cfg: Config, port: SunatPort
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
     config_dir = settings.config_path.parent
-    deps = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
+    bare = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
     async with httpx.AsyncClient() as http:
-        seams = SeamInputs(cfg, config_dir, http, _NoSignIn, ())
-        # No password is loaded: the Menús never open a PDF.
-        unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
-        deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
-        deps = with_sales(with_receipts(deps, seams), seams)
+        deps = dry_deps(bare, cfg, config_dir, http)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 

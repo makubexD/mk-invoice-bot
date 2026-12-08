@@ -30,6 +30,7 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
 from invoicebot.modules.receipts.settings import ReceiptSettings
+from invoicebot.pdfunlock.unlock import HelperUnlocker
 from invoicebot.queue.worker import HEAVY
 from invoicebot.sinks.base import TokenSource
 
@@ -85,15 +86,25 @@ class SeamInputs:
     http: httpx.AsyncClient
     tokens: Callable[[str], TokenSource]
     helper_prefix: tuple[str, ...]
+    #: Read in place of the file's config: for a check of modules the file does not enable.
+    override: ErpConfig | None = None
+
+    def erp(self) -> ErpConfig:
+        """Return the ERP config the seams are built for.
+
+        Raises:
+            ValueError, yaml.YAMLError, OSError: the file cannot be used.
+        """
+        return self.override or load_usable_erp_config(self.config_dir)
 
 
-def expenses_settings(config_dir: Path) -> ExpenseSettings | None:
+def expenses_settings(config_dir: Path, erp: ErpConfig | None = None) -> ExpenseSettings | None:
     """Return the settings of an enabled ``expenses``, or None when it is off or its config is bad.
 
     The kernel logs why a bad config turns the modules off, so nothing is logged here.
     """
     try:
-        erp = load_usable_erp_config(config_dir)
+        erp = erp or load_usable_erp_config(config_dir)
         return ExpenseSettings.from_erp(erp) if "expenses" in erp.enabled else None
     except (ValueError, yaml.YAMLError, OSError):
         return None
@@ -101,7 +112,7 @@ def expenses_settings(config_dir: Path) -> ExpenseSettings | None:
 
 def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive, Sheets, the mailbox and the file reader when ``expenses`` is on."""
-    settings = expenses_settings(inputs.config_dir)
+    settings = expenses_settings(inputs.config_dir, inputs.override)
     if settings is None:
         return deps
     cfg = inputs.cfg
@@ -122,10 +133,10 @@ def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def receipts_settings(config_dir: Path) -> ReceiptSettings | None:
+def receipts_settings(config_dir: Path, erp: ErpConfig | None = None) -> ReceiptSettings | None:
     """Return the settings of an enabled ``receipts``, or None when it is off or its config is bad."""
     try:
-        erp = load_usable_erp_config(config_dir)
+        erp = erp or load_usable_erp_config(config_dir)
         return ReceiptSettings.from_erp(erp) if "receipts" in erp.enabled else None
     except (ValueError, yaml.YAMLError, OSError):
         return None
@@ -133,7 +144,7 @@ def receipts_settings(config_dir: Path) -> ReceiptSettings | None:
 
 def with_receipts(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive and Sheets when ``receipts`` is on, so "Ajustes" can check them (R-U2)."""
-    settings = receipts_settings(inputs.config_dir)
+    settings = receipts_settings(inputs.config_dir, inputs.override)
     if settings is None:
         return deps
     if inputs.cfg.google is None:
@@ -159,7 +170,7 @@ def drive_account(erp: ErpConfig) -> str | None:
 def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive and Sheets when an operations module is on (E-D269)."""
     try:
-        erp = load_usable_erp_config(inputs.config_dir)
+        erp = inputs.erp()
     except (ValueError, yaml.YAMLError, OSError):
         return deps
     account = drive_account(erp)
@@ -172,10 +183,10 @@ def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def company_mail_account(config_dir: Path) -> str | None:
+def company_mail_account(config_dir: Path, erp: ErpConfig | None = None) -> str | None:
     """Return ``mail.account`` of the file in ``config_dir``, None when there is none to read (R-Q9)."""
     try:
-        mail = load_usable_erp_config(config_dir).mail
+        mail = (erp or load_usable_erp_config(config_dir)).mail
     except (ValueError, yaml.YAMLError, OSError):
         return None
     return None if mail is None else mail.account
@@ -183,7 +194,7 @@ def company_mail_account(config_dir: Path) -> str | None:
 
 def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with the company mailbox when ``erp.yaml`` has a ``mail`` section (R-Q9)."""
-    account, google = company_mail_account(inputs.config_dir), inputs.cfg.google
+    account, google = company_mail_account(inputs.config_dir, inputs.override), inputs.cfg.google
     if account is None or google is None:
         return deps
     mailbox = GmailCompanyMail(
@@ -219,7 +230,7 @@ def with_bank(
     The Menú listing passes ``runs_helper=False``.
     """
     try:
-        erp = load_usable_erp_config(inputs.config_dir)
+        erp = inputs.erp()
         if "bank" not in erp.enabled:
             return deps
         if runs_helper and not inputs.helper_prefix:
@@ -239,3 +250,31 @@ def with_bank(
         return deps
     folders = deps.folders or GoogleFolders(inputs.http, inputs.tokens(account), account=account)
     return replace(deps, folders=folders, pdf_unlocker=unlocker(section))
+
+
+class _NoSignIn:
+    """A token source for seams that are built and never called."""
+
+    def __init__(self, account: str) -> None:
+        self._account = account
+
+    async def token(self) -> str:
+        """Refuse: nothing here may reach Google."""
+        raise AuthRequired(self._account)
+
+
+def dry_deps(
+    bare: ModuleDeps,
+    cfg: Config,
+    config_dir: Path,
+    http: httpx.AsyncClient,
+    erp: ErpConfig | None = None,
+) -> ModuleDeps:
+    """Return the seams startup would build, to see which modules can start; none is ever used.
+
+    No password is loaded and no token read: for the Menú listing and the config check.
+    """
+    seams = SeamInputs(cfg, config_dir, http, _NoSignIn, (), erp)
+    unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
+    deps = with_bank(with_expenses(bare, seams), seams, lambda _section: unlocker, runs_helper=False)
+    return with_company_mail(with_sales(with_receipts(deps, seams), seams), seams)

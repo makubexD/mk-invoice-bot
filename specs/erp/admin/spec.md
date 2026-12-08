@@ -69,7 +69,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 
 | ID    | Requirement                                                                                                                                                                                                                                                                                                                 |
 | ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-A29 | One module's bad or missing value turns off that module alone (amends R-K17): an unknown or missing key, a bad value, a module it needs that did not start. The reason names keys and modules, never a value. `scripts/check_erp_config.py` checks every module that is enabled or has a section, and prints every problem. |
+| R-A29 | One module's bad or missing value turns off that module alone (amends R-K17): an unknown or missing key, a bad value, a module it needs that did not start. The reason names keys and modules, never a value. `scripts/check_erp_config.py` builds every enabled module as startup does and prints every problem. |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.

@@ -17,7 +17,7 @@ Test: `uv run pytest -q tests/unit/test_module_health.py tests/unit/test_erp_wir
 ## Step 2: The check script checks every module `[inline: shares step 1's build]`
 
 Files: `scripts/check_erp_config.py`, `erp_seams.py` (the dry build the Menú listing already does moves here),
-`cli.py`, its tests. Every module that is enabled or has a section is checked; every problem is printed.
+`cli.py`, its tests. Every enabled module is checked and every problem printed.
 
 Test: `uv run pytest -q tests/unit/test_check_erp_config.py`
 
