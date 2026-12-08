@@ -5,8 +5,10 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import Final
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, payments, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen, step
@@ -17,6 +19,8 @@ _NOTE_MAX: Final = 500
 #: What a money button keeps as the note, by the word it carries.
 _MONEY: Final = {"back": "VE-169", "favor": "VE-163"}
 _OTHER: Final = "other"
+#: A list shows this many purchases beside "Dejarlas"; one of them gives way to "Más" (R-Q19).
+_PURCHASE_ROWS: Final = 9
 
 
 async def _cancellable(
@@ -83,6 +87,7 @@ async def _cancel(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
         return
     await records.cancel(ctx.conn, By(ctx.person, ctx.now), quote, None)
     await ctx.reply("VE-084", record=quote.number)
+    await _offer_purchases(ctx, quote, 0)
 
 
 @screen("cmoney")
@@ -121,3 +126,44 @@ async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, quote_arg
     await records.cancel(ctx.conn, By(ctx.person, ctx.now), quote, note)
     await ctx.close_focus()
     await ctx.reply("VE-083", record=quote.number, paid=drafts.money(quote.currency, paid), note=note)
+    await _offer_purchases(ctx, quote, 0)
+
+
+async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int) -> None:
+    """VE-085: the sale's open purchases, none cancelled by itself (R-Q47, E-D156).
+
+    VE-096 instead for a person who may cancel none of them.
+    """
+    if not ctx.module_on("purchases"):
+        return
+    count, mine = await purchases_api.cancellable(ctx, quote.number)
+    if not count:
+        return
+    if not mine:
+        await ctx.reply("VE-096", record=quote.number, number=quote.number, n=count)
+        return
+    shown, room = mine[offset:], _PURCHASE_ROWS
+    more: tuple[Button, ...] = ()
+    if len(shown) > room:
+        room -= 1
+        more = (button("cbuys", ctx.texts["VE-177"], f"{quote.id}_{offset + room}"),)
+    rows = [await _purchase_row(ctx, request) for request in shown[:room]]
+    buttons = (*rows, *more, button("open", ctx.texts["VE-172"], quote.id))
+    await ctx.reply("VE-085", record=quote.number, buttons=buttons, number=quote.number, n=count)
+
+
+async def _purchase_row(ctx: ModuleContext, request: purchases_api.SaleRequest) -> Button:
+    """ "Anular {supplier}", cut to a button; the full name below it makes the choices a list."""
+    supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
+    name = "" if supplier is None else supplier.short_name
+    title = ctx.texts["VE-171"].format(supplier=name)[:BUTTONS_LABEL_MAX_CHARS]
+    row = purchases_api.cancel_button(request.id, title)
+    return row.model_copy(update={"description": name or None})
+
+
+@screen("cbuys")
+async def _more_purchases(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    quote_arg, _, offset = arg.partition("_")
+    quote = await visible_quote(ctx, quote_arg)
+    if quote is not None and quote.state == "cancelled" and offset.isdecimal():
+        await _offer_purchases(ctx, quote, int(offset))

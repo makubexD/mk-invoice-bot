@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -14,6 +15,11 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    clean_purchases,
+    purchases_chat,
+    revoke,
+)
 from integration.sales_chat import sales_deps
 from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autouse once imported
     add_quote,
@@ -22,6 +28,11 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     pay_chat,
     rows,
 )
+from integration.test_catalog_api import NOW
+from integration.test_purchases_supplier import _seed
+from invoicebot.kernel.store import grant
+from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -115,3 +126,109 @@ async def test_second_press(db_pool: Pool, tmp_path: Path) -> None:
     assert await rows(db_pool, _STATE, (quote_id,)) == [("cancelled", "Devolución", True)]
     home = await chat.send("/ventas")
     assert "Por cobrar (0)" in [b.title for b in home[-1].buttons]
+
+
+_REQUESTS = "SELECT state FROM purchases_requests ORDER BY id"
+
+
+async def _bought(pool: Pool, number: str, by: str, count: int = 1) -> list[int]:
+    """``count`` draft purchases of the sale ``number``, one a supplier."""
+    suppliers, (product,) = await _seed(pool, [f"Proveedor {i:02}" for i in range(count)], ["Gaseosa A"])
+    line = records.Line(product, product, Decimal(10), "caja")
+    made = []
+    async with pool.connection() as conn:
+        for supplier in suppliers:
+            new = records.NewRequest(supplier, "PEN", (line,))
+            made.append((await records.create_request(conn, By(by, NOW), new, number)).id)
+    return made
+
+
+async def _cancel_sale(chat: CatalogChat, quote_id: int) -> Replies:
+    asked = await _cancel(chat, quote_id)
+    return await chat.press(_button(asked, "Solo anular"))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_open_purchases_are_offered_and_only_the_picked_one_is_cancelled(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-Q47, E-D156: VE-085 lists them; a pick asks the questions of purchases."""
+    chat = purchases_chat(db_pool, tmp_path, channel)
+    me = await chat.ready()
+    quote = await add_quote(db_pool, "COT-2027-001")
+    await _bought(db_pool, "COT-2027-001", me, 2)
+
+    done = await _cancel_sale(chat, quote)
+
+    assert [r.rule_id for r in done] == ["VE-084", "VE-085"]
+    assert [b.title for b in done[-1].buttons] == ["Anular Proveedor 00", "Anular Proveedor 01", "Dejarlas"]
+    assert await rows(db_pool, _REQUESTS) == [("draft",), ("draft",)]
+    asked = await chat.press(_button(done, "Anular Proveedor 01"))
+    assert asked[-1].rule_id == "CP-080"
+    await chat.press(_button(asked, "Solo anular"))
+    assert await rows(db_pool, _REQUESTS) == [("draft",), ("cancelled",)]
+
+
+async def test_money_received_still_offers_the_purchases(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q47: VE-083 is followed by VE-085 too; "Dejarlas" leaves them."""
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    me = await chat.ready()
+    quote = await add_quote(db_pool, "COT-2027-001")
+    await _bought(db_pool, "COT-2027-001", me)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET favor_amount = 5 WHERE id = %s", (quote,))
+    asked = await _cancel(chat, quote)
+
+    done = await chat.press(_button(asked, "Devolución"))
+
+    assert [r.rule_id for r in done] == ["VE-083", "VE-085"]
+    await chat.press(_button(done, "Dejarlas"))
+    assert await rows(db_pool, _REQUESTS) == [("draft",)]
+
+
+async def test_more_than_nine_purchases_are_paged(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q47, R-Q19: eight rows, "Más", then the rest."""
+    chat = purchases_chat(db_pool, tmp_path, "whatsapp")
+    me = await chat.ready()
+    quote = await add_quote(db_pool, "COT-2027-001")
+    await _bought(db_pool, "COT-2027-001", me, 11)
+
+    done = await _cancel_sale(chat, quote)
+    rest = await chat.press(_button(done, "Más"))
+
+    assert len(done[-1].buttons) == 10
+    assert [b.title for b in rest[-1].buttons] == [
+        "Anular Proveedor 08",
+        "Anular Proveedor 09",
+        "Anular Proveedor 10",
+        "Dejarlas",
+    ]
+
+
+async def test_a_seller_who_does_not_buy_is_told(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q47, R-Q77: no rows without ``compras``, and VE-096 says there are purchases."""
+    chat = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    me = await chat.ready()
+    await revoke(db_pool, me)
+    async with db_pool.connection() as conn:
+        await grant(conn, me, "ventas", me, NOW)
+    quote = await add_quote(db_pool, "COT-2027-001", by=me)
+    await _bought(db_pool, "COT-2027-001", me)
+
+    done = await _cancel_sale(chat, quote)
+
+    assert [r.rule_id for r in done] == ["VE-084", "VE-096"]
+    assert done[-1].buttons == ()
+    assert await rows(db_pool, _REQUESTS) == [("draft",)]
+
+
+async def test_a_stale_pedir_a_proveedor_shows_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q52: the press on a quotation that is no longer a draft answers with it."""
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    await chat.ready()
+    quote = await add_quote(db_pool, "COT-2027-001", state="cancelled")
+
+    replies = await chat.press(f"ven_buy_{quote}")
+
+    assert replies[-1].rule_id == "VE-051"
+    assert await rows(db_pool, _REQUESTS) == []

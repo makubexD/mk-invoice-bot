@@ -63,9 +63,8 @@ async def _card(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     await _show(ctx, request)
 
 
-# shortcut: cancelling is not built yet; until then its row shows the card again, as "Más tarde" does.
+# "Más tarde" shows the card again.
 screen("later")(_card)
-screen("cancel")(_card)
 
 
 async def _show(ctx: ModuleContext, request: records.Request) -> None:

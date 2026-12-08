@@ -250,6 +250,9 @@ _OPEN_OF_SQL = """
 _REJECT_SQL = """
     UPDATE purchases_requests SET state = 'rejected' WHERE id = %s AND state IN ('draft', 'sent')
 """
+_CANCEL_SQL = """
+    UPDATE purchases_requests SET state = 'cancelled', cancelled_at = now(), cancel_note = %s WHERE id = %s
+"""
 _STATES_SQL = "SELECT id, supplier_id, state FROM purchases_requests WHERE number = %s ORDER BY id"
 _ASKED_SQL = """
     SELECT l.asked_product_id FROM purchases_requests r
@@ -577,6 +580,15 @@ def _plain(lines: Sequence[Line]) -> list[dict[str, Any]]:
         {key: str(value) if isinstance(value, Decimal) else value for key, value in asdict(line).items()}
         for line in lines
     ]
+
+
+async def cancel(conn: AsyncConnection[Any], by: By, request: Request, note: str | None) -> None:
+    """Anulada: the number stays taken and what was paid stays on it (R-Q75).
+
+    The caller holds the request's lock.
+    """
+    await conn.execute(_CANCEL_SQL, (note, request.id))
+    await audit_change(conn, by, "cancel", request.number, {"request": request.id, "note": note})
 
 
 async def set_expense(conn: AsyncConnection[Any], by: By, request: Request, expense_id: int) -> None:

@@ -126,6 +126,9 @@ SALES = Catalog(
         "VE-082": "{customer} ya pagó {paid}. ¿Qué se hace con ese dinero?",
         "VE-083": "Anulada. Pagado {paid} · nota: {note}.",
         "VE-084": "Anulada.",
+        "VE-085": (
+            "{number} tiene {n} compras abiertas. ¿Anulo alguna? Algunas cosas pueden estar ya compradas."
+        ),
         "VE-086": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.",
         "VE-087": "Escribe el correo correcto de {customer}.",
         "VE-088": "{who} envió {number} a {customer}: {total}.",
@@ -144,6 +147,7 @@ SALES = Catalog(
             "Pago registrado: {paid} de {total} · faltan {owed}. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
+        "VE-096": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",
@@ -213,6 +217,8 @@ SALES = Catalog(
         "VE-168": "Solo anular",
         "VE-169": "Devolución",
         "VE-170": "Otro",
+        "VE-171": "Anular {supplier}",
+        "VE-172": "Dejarlas",
         "VE-173": "Corregir correo",
         "VE-174": "Ver tarjeta",
         "VE-175": "Más tarde",
@@ -349,6 +355,8 @@ SALES = Catalog(
                 "VE-168",
                 "VE-169",
                 "VE-170",
+                "VE-171",
+                "VE-172",
                 "VE-173",
                 "VE-174",
                 "VE-175",
@@ -434,6 +442,7 @@ SALES = Catalog(
         "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
         "n": ("cuántas", "3"),
+        "supplier": ("proveedor", "Bebidas Alfa"),
         "customer": ("cliente", "Cliente Uno SL"),
         "contact": ("contacto del cliente", "Ana"),
         "country": ("país", "España"),
