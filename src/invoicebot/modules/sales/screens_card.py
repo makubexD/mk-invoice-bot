@@ -130,6 +130,8 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
     if await payable(ctx, quote):
         rows.append(button("pay", ctx.texts["VE-154"], quote.id))
     rows.append(button("copy", ctx.texts["VE-153"], quote.id))
+    if quote.state != "cancelled":
+        rows.append(button("cancel", ctx.texts["VE-155"], quote.id))
     rows.append(button("list", ctx.texts["VE-139"]))
     return tuple(rows)
 

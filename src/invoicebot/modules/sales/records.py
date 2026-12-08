@@ -172,6 +172,10 @@ _LIST_OWED_SQL = f"""
     FROM sales_quotes q WHERE {_OWED_WHERE}
     ORDER BY q.id LIMIT %(limit)s OFFSET %(offset)s
 """  # noqa: S608  fixed text
+_FAVOR_SQL = "SELECT coalesce(favor_amount, 0) FROM sales_quotes WHERE id = %s"
+_CANCEL_SQL = """
+    UPDATE sales_quotes SET state = 'cancelled', cancelled_at = now(), cancel_note = %s WHERE id = %s
+"""
 _ADD_FAVOR_SQL = (
     "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
 )
@@ -208,6 +212,21 @@ async def also_owed(conn: AsyncConnection[Any], quote: Quote, creators: frozense
         "creators": None if creators is None else sorted(creators),
     }
     return [row[0] for row in await (await conn.execute(_ALSO_OWED_SQL, params)).fetchall()]
+
+
+async def favor(conn: AsyncConnection[Any], quote_id: int) -> Decimal:
+    """The money above what was owed that the quotation keeps."""
+    row = await (await conn.execute(_FAVOR_SQL, (quote_id,))).fetchone()
+    return Decimal(0) if row is None else Decimal(row[0])
+
+
+async def cancel(conn: AsyncConnection[Any], by: By, quote: Quote, note: str | None) -> None:
+    """Anulada: the number stays taken and what was received stays on it (R-Q47).
+
+    The caller holds the quotation's lock.
+    """
+    await conn.execute(_CANCEL_SQL, (note, quote.id))
+    await audit_change(conn, by, "cancel", quote.number, {"note": note})
 
 
 async def add_favor(conn: AsyncConnection[Any], quote_id: int, extra: Decimal) -> None:
