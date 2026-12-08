@@ -186,7 +186,13 @@ async def _file(
     When nothing could be saved the question stays open and ``retry`` says what to send again.
     """
     env = seams.expenses_env(ctx)
-    said, done = await _filed(ctx, seams, env, request, found, retry)
+    try:
+        # The slot bounds how many wait for expenses' lock with a connection in hand.
+        async with seams.slots.hold():
+            said, done = await _filed(ctx, seams, env, request, found, retry)
+    except MediaUnavailable:
+        await ctx.reply(retry, record=await _record(ctx, request))
+        return
     if done:
         await ctx.close_focus()
     if said is not None:
@@ -207,10 +213,8 @@ async def _filed(  # one filing, and the words for the way it came in
     """
     record = await _record(ctx, request)
     try:
-        # The slot bounds how many wait for expenses' lock with a connection in hand.
-        async with seams.slots.hold():
-            said = await invoice.file(ctx, env, request, found)
-    except (expenses_api.StorageUnavailable, MediaUnavailable):
+        said = await invoice.file(ctx, env, request, found)
+    except expenses_api.StorageUnavailable:
         await ctx.reply(retry, record=record)
         return None, False
     except invoice.AlreadyFiled:
@@ -380,7 +384,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         logger.warning("purchases: SUNAT could not be asked: %s", type(err).__name__)
         failed = "CP-078"
     env, said, person = None, None, ""
-    async with task.transaction() as conn:
+    # The search is paid for, so wait for a slot, and wait before there is a connection to hold.
+    async with seams.slots.queued(), task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         # The person's rights and the request may have changed while SUNAT answered.
         request = await visible_request(ctx, str(request_id), lock=True)
@@ -399,7 +404,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")
         env, person = seams.expenses_env(ctx), ctx.person
-        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again.
+        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again;
+        # keeping it needs somewhere to store it.
         said, _ = await _filed(ctx, seams, env, request, found, "CP-181")
     if said is not None and env is not None:
         await expenses_api.sync(env, said.expense_id, person=person)(task)

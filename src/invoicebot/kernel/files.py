@@ -96,7 +96,7 @@ class SlowSlots:
     """The few places for slow outside work done inside a message's transaction, shared by every module."""
 
     def __init__(self) -> None:
-        self._free = _SLOW_SLOTS
+        self._free = asyncio.Semaphore(_SLOW_SLOTS)
 
     @asynccontextmanager
     async def hold(self) -> AsyncIterator[None]:
@@ -105,13 +105,19 @@ class SlowSlots:
         Raises:
             MediaUnavailable: every slot is taken.
         """
-        if self._free == 0:
+        if self._free.locked():
             raise MediaUnavailable("every slow slot is taken")
-        self._free -= 1
-        try:
+        async with self._free:
             yield
-        finally:
-            self._free += 1
+
+    @asynccontextmanager
+    async def queued(self) -> AsyncIterator[None]:
+        """Wait for a slot, for a job whose result cannot be asked for again.
+
+        The caller holds no connection or lock while it waits, and never nests it.
+        """
+        async with self._free:
+            yield
 
 
 class MediaSlot:
