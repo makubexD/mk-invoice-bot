@@ -1,0 +1,251 @@
+""" "Enviar" (R-Q33): one mail a version, however it is pressed, and what each outcome leaves."""
+
+from __future__ import annotations
+
+import asyncio
+from collections.abc import AsyncIterator
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    OWNER,
+    CatalogChat,
+    clean_catalog_chat,
+)
+from integration.expenses_fakes import FakeFolders, FakeSheet
+from integration.mail_rig import FakeMail, clear_mail_tables
+from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.modules.sales import proforma, send
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+_BUYER = "compras@example.com"
+
+
+@pytest_asyncio.fixture(autouse=True, loop_scope="session")
+async def clean(db_pool: Pool) -> AsyncIterator[None]:
+    """No quotation, number or send left from another test."""
+    for turn in range(2):
+        await clear_mail_tables(db_pool)
+        async with db_pool.connection() as conn:
+            await conn.execute("TRUNCATE sales_quotes CASCADE")
+            await conn.execute("DELETE FROM k_numbers")
+        if turn == 0:
+            yield
+
+
+class Desk:
+    """A priced draft with its send card on screen, and the fakes behind it."""
+
+    def __init__(self, pool: Pool) -> None:
+        self.pool = pool
+        self.mail = FakeMail()
+        self.sheet = FakeSheet()
+        self.folders = FakeFolders(OPERATIONS)
+        self.folders.add_top_folder("example-operations-folder-id")
+        self.chat: CatalogChat
+        self.quote_id = 0
+
+    async def open(self, tmp_path: Path, emails: list[str]) -> None:
+        category = await add_category(self.pool)
+        await add_product(self.pool, "Agua Ejemplo 1 L", category)
+        await self.sql(
+            "INSERT INTO catalog_parties (kind, short_name, currency, country, emails)"
+            " VALUES ('customer', 'Cliente Uno SL', 'PEN', 'España', %s)",
+            emails,
+        )
+        deps = sales_deps(self.folders, self.sheet, self.mail)
+        self.chat = sales_chat(self.pool, tmp_path, "telegram", deps=deps)
+        await self.chat.send("/ventas")
+        await self.chat.press("ven_new")
+        replies = await self.chat.send("uno")
+        await self.chat.press(next(b.id for b in replies[-1].buttons if b.title == "Es este"))
+        replies = await self.chat.send("10 agua ejemplo 1 l")
+        await self.chat.press(next(b.id for b in replies[-1].buttons if b.title == "Poner precios ya"))
+        replies = await self.chat.send("2")
+        await self.chat.press(next(b.id for b in replies[-1].buttons if b.title == "Usar estas"))
+        ((self.quote_id,),) = await self.sql("SELECT id FROM sales_quotes")
+
+    async def press(self, name: str = "send") -> Any:
+        return await self.chat.press(f"ven_{name}_{self.quote_id}")
+
+    async def sql(self, statement: str, *params: Any) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(statement, params)
+            return [] if cur.description is None else await cur.fetchall()
+
+    async def state(self) -> tuple[Any, ...]:
+        (row,) = await self.sql(
+            "SELECT q.state, v.send_started_at IS NULL, v.sent_by, v.valid_until IS NOT NULL"
+            " FROM sales_quotes q JOIN sales_versions v"
+            " ON v.quote_id = q.id AND v.version = q.current_version"
+        )
+        return row
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def desk(db_pool: Pool, tmp_path: Path) -> Desk:
+    desk = Desk(db_pool)
+    await desk.open(tmp_path, [_BUYER])
+    return desk
+
+
+def _ids(replies: Any) -> list[str]:
+    return [reply.rule_id for reply in replies]
+
+
+async def test_send_new_thread_attaches_the_pdf_and_locks(desk: Desk) -> None:
+    """R-Q33: the mail leaves with the PDF, the version is "Enviada" and VE-038 names it."""
+    replies = await desk.press()
+
+    assert _ids(replies) == ["VE-038"]
+    (mail,) = desk.mail.sent
+    assert mail.to == (_BUYER,)
+    assert [file.name.endswith(".pdf") for file in mail.files] == [True]
+    assert "Cotización" in mail.subject
+    assert await desk.state() == ("sent", True, OWNER, True)
+
+
+async def test_send_into_the_customers_thread_names_it(desk: Desk) -> None:
+    """R-Q33: a thread that holds the customer's mail is answered, and VE-037 names its subject."""
+    asked = desk.mail.add("t-customer", "INBOX", subject="Pedido de agua")
+    await desk.sql("UPDATE sales_quotes SET thread_id = %s", asked.thread_id)
+    await desk.sql("UPDATE sales_versions SET draft_id = NULL")
+
+    replies = await desk.press()
+
+    assert _ids(replies) == ["VE-037"]
+    assert "Pedido de agua" in replies[0].text
+    assert desk.mail.sent[0].thread_id == "t-customer"
+
+
+async def test_send_twice_sends_one_mail(desk: Desk) -> None:
+    """R-Q9, R-Q33: a second press of a sent version does nothing."""
+    await desk.press()
+
+    assert await desk.press() == []
+    assert len(desk.mail.sent) == 1
+
+
+async def test_send_while_one_is_on_its_way_is_refused(desk: Desk) -> None:
+    """E-D359: with a send pending, no second send, edit or cancel; VE-015."""
+    desk.mail.fail["send_draft"] = [StorageUnavailable("gmail")]
+    assert await desk.press() == []
+
+    for name in ("send", "edit", "cancel"):
+        assert _ids(await desk.press(name)) == ["VE-015"], name
+    assert desk.mail.sent == []
+    assert (await desk.state())[0] == "draft"
+
+
+async def test_send_without_an_address_asks_for_one(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q33: VE-039 and nothing is claimed."""
+    desk = Desk(db_pool)
+    await desk.open(tmp_path, [])
+
+    assert _ids(await desk.press()) == ["VE-039"]
+    assert await desk.state() == ("draft", True, None, False)
+
+
+async def test_send_with_a_failed_export_stays_a_draft(desk: Desk) -> None:
+    """R-Q33: VE-041, the claim is freed and the next press sends."""
+    export = desk.sheet.export_tab_pdf
+
+    async def broken(file_id: str, tab: str) -> bytes:
+        raise StorageUnavailable("drive")
+
+    desk.sheet.export_tab_pdf = broken  # type: ignore[method-assign]  # one failing call of the fake
+
+    assert _ids(await desk.press()) == ["VE-041"]
+    assert await desk.state() == ("draft", True, None, False)
+    desk.sheet.export_tab_pdf = export  # type: ignore[method-assign]  # the fake again
+    assert _ids(await desk.press()) == ["VE-038"]
+
+
+async def test_send_refused_by_gmail_stays_a_draft(desk: Desk) -> None:
+    """R-Q9, R-Q33: a refusal is final: VE-041 and "Borrador"."""
+    desk.mail.fail["send_draft"] = [StorageRefused("no")]
+
+    assert _ids(await desk.press()) == ["VE-041"]
+    assert await desk.state() == ("draft", True, None, False)
+
+
+async def test_send_over_a_hand_edit_shows_it_first(desk: Desk) -> None:
+    """R-Q31: VE-040 and nothing leaves; "Enviar así" then sends what the file says."""
+    ((file_id,),) = await desk.sql("SELECT file_id FROM sales_versions")
+    desk.sheet.named[file_id, proforma.TERMS] = [["Escrito a mano"]]
+
+    replies = await desk.press()
+
+    assert _ids(replies) == ["VE-040"]
+    assert [b.title for b in replies[0].buttons] == ["Enviar así", "Ver PDF", "Cancelar"]
+    assert desk.mail.sent == []
+    assert await desk.state() == ("draft", True, None, False)
+
+    assert _ids(await desk.press()) == ["VE-038"]
+    assert "Escrito a mano" in desk.mail.sent[0].body
+
+
+async def test_send_after_a_crashed_claim_goes_once_it_is_stale(desk: Desk) -> None:
+    """E-D359: a stamp of a job that died blocks while fresh and not after."""
+    await desk.sql("UPDATE sales_versions SET send_started_at = now()")
+    assert _ids(await desk.press()) == ["VE-015"]
+
+    await desk.sql("UPDATE sales_versions SET send_started_at = now() - interval '1 hour'")
+
+    assert _ids(await desk.press()) == ["VE-038"]
+    assert len(desk.mail.sent) == 1
+
+
+async def test_send_slow_first_job_and_second_press_send_one_mail(desk: Desk) -> None:
+    """R-Q9: a job whose stamp was taken over hands nothing to the kernel."""
+    export = desk.sheet.export_tab_pdf
+    started, go = asyncio.Event(), asyncio.Event()
+
+    async def slow(file_id: str, tab: str) -> bytes:
+        if not started.is_set():
+            started.set()
+            await go.wait()
+        return await export(file_id, tab)
+
+    desk.sheet.export_tab_pdf = slow  # type: ignore[method-assign]  # holds the first job
+    first = asyncio.create_task(desk.press())
+    await started.wait()
+    await desk.sql("UPDATE sales_versions SET send_started_at = now() - interval '1 hour'")
+    second = asyncio.create_task(desk.press())
+    await asyncio.sleep(0.2)
+    go.set()
+    await asyncio.gather(first, second)
+
+    assert len(desk.mail.sent) == 1
+    assert (await desk.state())[0] == "sent"
+
+
+async def test_send_by_the_admin_copies_the_creator_and_tells_the_creator_nothing(desk: Desk) -> None:
+    """R-Q14, R-Q4: the creator is in cc; an admin who sends gets no ``quote_sent`` of their own."""
+    await desk.sql("UPDATE k_people SET email = 'duena@example.com' WHERE profile_id = %s", OWNER)
+
+    replies = await desk.press()
+
+    assert desk.mail.sent[0].cc == ("duena@example.com",)
+    assert "VE-088" not in _ids(replies)
+
+
+async def test_send_job_over_its_deadline_frees_the_version(
+    desk: Desk, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """E-D359: the whole job has one deadline; past it, VE-041 and "Borrador"."""
+    monkeypatch.setattr(send, "_JOB_SECONDS", 0.05)
+
+    async def never(file_id: str, tab: str) -> bytes:
+        await asyncio.sleep(60)
+        return b""
+
+    desk.sheet.export_tab_pdf = never  # type: ignore[method-assign]  # a Drive that never answers
+
+    assert _ids(await desk.press()) == ["VE-041"]
+    assert await desk.state() == ("draft", True, None, False)

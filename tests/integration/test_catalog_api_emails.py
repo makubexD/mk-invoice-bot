@@ -121,3 +121,44 @@ async def test_latest_prices_returns_the_stored_igv_flag(
     [line] = await api.latest_prices(conn, {"compras"}, product)
 
     assert line.includes_igv is includes_igv
+
+
+async def test_customers_by_email_without_case_names_the_contact(conn: Conn) -> None:
+    """R-Q24: the card's address matches in any case, with the contact that has it."""
+    customer = await _customer(conn, "Cliente Ejemplo")
+    await parties.update_party(conn, customer, {"emails": ("Compras@Ejemplo.pe",)}, actor="p", now=_NOW)
+    contact = parties.NewContact(name="Rosa", role=None, email="compras@ejemplo.pe", phone=None)
+    await parties.add_contact(conn, customer, contact, actor="p", now=_NOW)
+
+    found = await api.customers_by_email(conn, {"ventas"}, "compras@EJEMPLO.pe")
+
+    assert [(one.customer.id, one.contact_name) for one in found] == [(customer, "Rosa")]
+
+
+async def test_customers_by_email_leaves_hidden_ones_and_other_kinds(conn: Conn, category_id: int) -> None:
+    """R-Q24: a hidden customer, a supplier and an unknown or empty address give nothing."""
+    hidden = await _customer(conn, "Cliente Oculto")
+    await _write(conn, "customer", {"ventas"}, hidden, "oculto@ejemplo.pe")
+    await parties.hide_party(conn, hidden, True, actor="p", now=_NOW)
+    supplier = await _party(conn, category_id, "supplier")
+    await parties.add_email(conn, supplier, "prov@ejemplo.pe", actor="p", now=_NOW)
+
+    for email in ("oculto@ejemplo.pe", "prov@ejemplo.pe", "nadie@ejemplo.pe", ""):
+        assert await api.customers_by_email(conn, {"ventas"}, email) == []
+
+
+async def test_customers_by_email_gives_every_customer_with_the_address(conn: Conn) -> None:
+    """R-Q24: two cards with one address are both returned, so the caller takes none."""
+    both = [await _customer(conn, name) for name in ("Cliente Uno", "Cliente Dos")]
+    for customer in both:
+        await _write(conn, "customer", {"ventas"}, customer, "compras@ejemplo.pe")
+
+    found = await api.customers_by_email(conn, {"ventas"}, "compras@ejemplo.pe")
+
+    assert [one.customer.id for one in found] == both
+
+
+async def test_customers_by_email_refuses_who_may_not_view_customers(conn: Conn) -> None:
+    """R-Q18: the lookup asks for ``view_customers``."""
+    with pytest.raises(CatalogDenied):
+        await api.customers_by_email(conn, set(), "compras@ejemplo.pe")

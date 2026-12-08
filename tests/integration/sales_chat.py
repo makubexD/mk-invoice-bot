@@ -24,7 +24,9 @@ SALES_SECTION = {"proforma_templates": {"es": "example-template-es-id"}, "profor
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog")} | {module.NAME: module.build}
 
 
-def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = None) -> ModuleDeps:
+def sales_deps(
+    folders: FakeFolders | None = None, sheet: FakeSheet | None = None, mail: FakeMail | None = None
+) -> ModuleDeps:
     """The seams the modules of a sales chat need, all fakes."""
     return ModuleDeps(
         sunat=catalog_fake_sunat(),
@@ -32,7 +34,7 @@ def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = Non
         folders=folders or FakeFolders(OPERATIONS),
         sheets=sheet or FakeSheet(),
         media=FakeMedia(),
-        company_mail=FakeMail(),
+        company_mail=mail or FakeMail(),
     )
 
 

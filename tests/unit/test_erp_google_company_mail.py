@@ -426,6 +426,33 @@ async def test_read_gives_the_snippet_as_one_line(gmail: FakeGmail, mail: GmailC
     assert "\n" not in read.snippet
 
 
+@pytest.mark.parametrize(
+    ("text", "body"),
+    [
+        (
+            'Content-Type: multipart/mixed; boundary="b"\n\n'
+            '--b\nContent-Type: text/plain\nContent-Disposition: attachment; filename="a.txt"\n\n9 falso\n'
+            "--b\nContent-Type: text/plain; charset=latin-1\nContent-Transfer-Encoding: quoted-printable\n\n"
+            "Se=F1ores\n5 agua=00 ejemplo\n--b--\n",
+            "Señores\n5 agua ejemplo",
+        ),
+        ("Content-Type: text/plain; charset=no-such\n\n2 pan\u202e\n", "2 pan"),
+        ("Content-Type: text/html\n\n<p>5 agua</p>\n", ""),
+    ],
+    ids=["text part, not the file", "unknown charset", "html only"],
+)
+async def test_read_gives_the_plain_text_cleaned(
+    gmail: FakeGmail, mail: GmailCompanyMail, text: str, body: str
+) -> None:
+    """R-Q24: the lines come from the mail's own plain text, without control or direction characters."""
+    gmail.answers["GET messages/m1"] = raw(f"From: buyer@example.com\n{text}", ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.body == body
+
+
 async def test_a_report_names_only_the_addresses_that_failed(
     gmail: FakeGmail, mail: GmailCompanyMail
 ) -> None:
@@ -438,3 +465,17 @@ async def test_a_report_names_only_the_addresses_that_failed(
 
     assert read is not None
     assert read.failed_to == ("nobody@example.invalid",)
+
+
+@pytest.mark.parametrize("charset", ["punycode", "idna", "no-such"])
+async def test_a_text_in_an_unusual_charset_is_read_as_utf8(
+    gmail: FakeGmail, mail: GmailCompanyMail, charset: str
+) -> None:
+    """R-Q24: the sender's charset never picks a slow or failing codec."""
+    text = f'From: a@example.com\nContent-Type: text/plain; charset="{charset}"\n\n-aaaa\n'
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.body == "-aaaa"

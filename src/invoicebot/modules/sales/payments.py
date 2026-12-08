@@ -194,7 +194,7 @@ async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new
     return receipt_id
 
 
-async def _apply_favor(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
+async def apply_favor(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
     """While the quotation owes, move its money in favour into the share that brought it (E-D343)."""
     quote = await records.get_quote(conn, quote_id)
     if quote is None:
@@ -235,7 +235,7 @@ async def rewrite(conn: AsyncConnection[Any], by: By, old: Receipt, new: NewRece
         if quote is not None:
             await _settle(conn, by, "payment_corrected", old.id, quote, Decimal(0), income.account.code)
     for quote_id in sorted(now_shared | old.shares.keys()):
-        await _apply_favor(conn, by, quote_id)
+        await apply_favor(conn, by, quote_id)
 
 
 async def close(conn: AsyncConnection[Any], by: By, quote: records.Quote, note: str) -> Decimal:

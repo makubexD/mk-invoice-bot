@@ -91,6 +91,41 @@ async def test_a_mail_in_no_registered_thread_is_left(rig: Rig) -> None:
     assert (rig.handler.calls, await rig.seen()) == ([], {other.id: None})
 
 
+async def test_an_unthreaded_mail_a_module_claims_is_routed_once(rig: Rig) -> None:
+    """R-Q10: claimed and recorded under the module, even when the cursor is read again."""
+    rig.handler.claims.add("pedido")
+    asked = rig.mail.add("t9", subject="pedido", sender="compras@ejemplo.pe")
+
+    await rig.watch.tick()
+    await rig.execute("UPDATE k_mail_cursor SET history_id = '0'")
+    await rig.watch.tick()
+
+    assert rig.handler.calls == [("claim", "compras@ejemplo.pe", "pedido")]
+    assert await rig.seen() == {asked.id: "sales"}
+
+
+@pytest.mark.parametrize(
+    ("labels", "fields"),
+    [
+        (("SENT",), {"sender": "compras@ejemplo.pe"}),
+        (("INBOX",), {"sender": "company"}),
+        (("INBOX",), {"sender": "compras@ejemplo.pe", "report": True}),
+        (("SPAM",), {"sender": "compras@ejemplo.pe"}),
+    ],
+    ids=["sent by us", "from our address", "delivery report", "spam"],
+)
+async def test_own_mail_reports_and_spam_are_never_offered(
+    rig: Rig, labels: tuple[str, ...], fields: dict[str, Any]
+) -> None:
+    """R-Q10: no module is asked about them."""
+    rig.handler.claims.add("pedido")
+    rig.mail.add("t9", *labels, subject="pedido", **fields)
+
+    await rig.watch.tick()
+
+    assert rig.handler.calls == []
+
+
 async def test_a_failing_handler_holds_the_cursor_then_is_given_up(rig: Rig) -> None:
     """R-Q10: not seen and retried; after the limit it is recorded, and the others went through at once."""
     await rig.thread("t1", "C-1")

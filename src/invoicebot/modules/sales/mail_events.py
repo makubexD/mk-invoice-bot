@@ -1,0 +1,188 @@
+"""What becomes of ``sales`` mail (R-Q11, R-Q24, R-Q33, R-Q46): a quotation's, and a customer's own."""
+
+from __future__ import annotations
+
+import logging
+from dataclasses import dataclass
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
+
+from invoicebot.kernel import notices, store
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.mail import ReadMail
+from invoicebot.kernel.mail_send import sent_by_bot
+from invoicebot.kernel.registry import MailSend, TaskContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import drafts, mail_records, payments, records, replies, requests
+from invoicebot.modules.sales.audit import By, audit_change
+from invoicebot.modules.sales.screens import button
+
+logger = logging.getLogger(__name__)
+
+_AREAS = frozenset({"admin"})
+#: A customer's own subject is shown cut to this.
+_SUBJECT_MAX = 150
+#: Who the audit names for what was done in Gmail itself.
+_GMAIL = "gmail"
+
+
+@dataclass(frozen=True)
+class SalesMail:
+    """Moves a quotation along as its mail leaves, fails, bounces or is sent from Gmail."""
+
+    roles: Roles
+    account: str
+
+    def _admins(self) -> tuple[str, ...]:
+        return notices.admins(self.roles.owner_profile, self.roles.admin_profiles)
+
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        """Take a new mail whose sender is on exactly one customer's card (R-Q10, R-Q24)."""
+        found = await catalog_api.customers_by_email(conn, _AREAS, mail.sender)
+        if len(found) > 1:
+            logger.warning("mail %s left: its sender is on more than one customer card", mail.id)
+        if len(found) != 1:
+            return False
+        await requests.record(task, conn, self.roles.owner_profile, found[0], mail)
+        return True
+
+    async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """ "Enviada", the money in favour used, and who sent it told (R-Q33, E-D355)."""
+        quote_id, version = _version_of(send.record)
+        quote = await records.get_quote(conn, quote_id, lock=True)
+        if quote is None:
+            return
+        done = await mail_records.set_sent(conn, quote_id, version, send.sent_by)
+        by = By(send.sent_by, task.now())
+        await audit_change(conn, by, "send", quote.number, {"version": version})
+        # Not for a late "it left after all" of a version that is no longer the draft.
+        if quote.state == "draft" and quote.current_version == version:
+            await payments.apply_favor(conn, by, quote_id)
+        customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
+        name = "" if customer is None else customer.short_name
+        names = await records.people_names(conn)
+        who = names.get(send.sent_by, send.sent_by)
+        if version > 1:
+            await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=version - 1)
+        else:
+            own = task.texts["VE-201"].format(number=quote.number, customer=name)
+            subject = own if done.reply_subject is None else done.reply_subject[:_SUBJECT_MAX]
+            values: dict[str, Any] = {"from": self.account, "subject": subject, "sender": who}
+            values["to"] = "" if customer is None else ", ".join(customer.emails)
+            text_id = "VE-038" if done.reply_subject is None else "VE-037"
+            await task.notify(conn, send.sent_by, text_id, **values)
+        total = (await records.current_version(conn, quote)).total
+
+        async def tell(profile_id: str) -> None:
+            await task.notify(
+                conn,
+                profile_id,
+                "VE-088",
+                who=who,
+                number=quote.number,
+                customer=name,
+                total=drafts.money(quote.currency, total),
+            )
+
+        await notices.send_notice(task.settings, "quote_sent", self._admins(), tell, actor=send.sent_by)
+
+    async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """Nothing left: the quotation stays "Borrador" (VE-041)."""
+        quote_id, version = _version_of(send.record)
+        await records.get_quote(conn, quote_id, lock=True)
+        if await mail_records.release(conn, quote_id, version):
+            await task.notify(conn, send.sent_by, "VE-041")
+
+    async def message(
+        self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
+    ) -> None:
+        """A message of the quotation's thread."""
+        quote_id = int(record.partition(":")[0])
+        if mail.sent:
+            await sent_from_gmail(task, conn, quote_id, mail)
+        else:
+            await replies.arrived(task, conn, self._admins(), quote_id, mail)
+
+    async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46).
+
+        A report of only our own copy is not the customer's bounce. While another of the customer's
+        addresses may have it, the version stays "Enviada" and the same people are told. Once a send
+        has bounced, a later report must not take back a version that was sent again.
+        """
+        quote_id, version = _version_of(send.record)
+        quote = await records.get_quote(conn, quote_id, lock=True)
+        if quote is None:
+            return
+        ours = await store.people_emails(conn)
+        failed = [a for a in send.failed_to if a not in ours]
+        copy_only = bool(send.failed_to) and not failed
+        reports = await mail_records.bounce_reports(conn, quote_id, send.send_id)
+        if copy_only or None in reports:
+            return
+        customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
+        before = {address for report in reports if report for address in report.split(",")}
+        emails = () if customer is None else customer.emails
+        if failed and any(e.lower() not in before.union(failed) for e in emails):
+            if not before.issuperset(failed):
+                await mail_records.add_event(conn, quote_id, "bounce", send.send_id, ",".join(failed))
+                await _partly(task, conn, quote, send, ", ".join(failed))
+            return
+        # A report has no message of ours to name: the send it is about stands for it.
+        await mail_records.add_event(conn, quote_id, "bounce", send.send_id)
+        if not await mail_records.set_bounced(conn, quote_id, version):
+            return
+        await audit_change(conn, By(_GMAIL, task.now()), "bounce", quote.number, {"version": version})
+        buttons = (
+            button("readdr", task.texts["VE-173"], quote_id),
+            button("open", task.texts["VE-174"], quote_id),
+            button("exit", task.texts["VE-175"]),
+        )
+        known = "" if customer is None else ", ".join(customer.emails)
+        to = ", ".join(failed) or known
+        for person in dict.fromkeys((send.sent_by, quote.created_by)):
+            await task.notify(
+                conn,
+                person,
+                "VE-086",
+                record=quote.number,
+                buttons=buttons,
+                to=to,
+                reason=task.texts["VE-513"],
+            )
+
+
+async def _partly(
+    task: TaskContext, conn: AsyncConnection[Any], quote: records.Quote, send: MailSend, to: str
+) -> None:
+    """VE-108: some addresses did not get it."""
+    for person in dict.fromkeys((send.sent_by, quote.created_by)):
+        await task.notify(conn, person, "VE-108", record=quote.number, number=quote.number, to=to)
+
+
+async def sent_from_gmail(
+    task: TaskContext, conn: AsyncConnection[Any], quote_id: int, mail: ReadMail
+) -> bool:
+    """Note a company mail the bot did not send; True when it was the draft's own PDF (R-Q11)."""
+    quote = await records.get_quote(conn, quote_id, lock=True)
+    if quote is None:
+        return False
+    known = await sent_by_bot(conn, (mail.id,)) | await records.mail_events(conn, quote_id)
+    if mail.id in known:
+        return False
+    await mail_records.add_event(conn, quote_id, "gmail_sent", mail.id, task.texts["VE-524"])
+    today = mail.received.astimezone(ZoneInfo(task.timezone)).date()
+    names = mail.attachment_names
+    if not await mail_records.set_sent_from_gmail(conn, quote, mail.received, today, names):
+        return False
+    by = By(_GMAIL, task.now())
+    await audit_change(conn, by, "send", quote.number, {"from": _GMAIL})
+    await payments.apply_favor(conn, by, quote_id)
+    return True
+
+
+def _version_of(record: str) -> tuple[int, int]:
+    quote_id, _, version = record.partition(":")
+    return int(quote_id), int(version)

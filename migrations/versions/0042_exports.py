@@ -3,14 +3,14 @@
 Expand-only: new tables, new nullable columns on sales' tables and two widened CHECKs. No foreign key
 to another module's table. The previous image never reads or writes any of them.
 
-Revision ID: 0040
-Revises: 0039
+Revision ID: 0042
+Revises: 0041
 """
 
 from alembic import op
 
-revision = "0040"
-down_revision = "0039"
+revision = "0042"
+down_revision = "0041"
 branch_labels = None
 depends_on = None
 

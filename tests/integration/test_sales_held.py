@@ -253,7 +253,7 @@ async def test_closed_versions_answer_ve098(db_pool: Pool, tmp_path: Path, press
 
     said = await chat.press(f"ven_{press}_{quote_id}")
 
-    assert [reply.rule_id for reply in said] == ["VE-098"]
+    assert [reply.rule_id for reply in said] == ["VE-178"]
     assert await rows(db_pool, _VERSIONS_SQL, (quote_id,)) == [(1, False), (2, True)]
 
 

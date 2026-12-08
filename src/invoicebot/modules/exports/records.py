@@ -111,7 +111,7 @@ _REPLANS = frozenset({"load_mode", "load_date", "load_time"})
 #: The columns :func:`save_unit` may write; the two times are the database's.
 _UNIT_FIELDS = frozenset(f.name for f in fields(Unit)) - {"operation_id", "confirmed_at", "guide_done_at"}
 
-# The index of 0040 refuses a second operation that is not cancelled (R-E3).
+# The index of 0042 refuses a second operation that is not cancelled (R-E3).
 _CREATE_SQL = """
 INSERT INTO exports_operations (quote_id, number, customer_id, confirmed_by)
 VALUES (%s, %s, %s, %s)

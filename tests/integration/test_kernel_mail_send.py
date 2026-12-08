@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from typing import Any
 
 import pytest
@@ -265,3 +266,21 @@ async def test_a_module_without_a_mail_handler_cannot_send(rig: Rig) -> None:
         await rig.sender.send(rig.task, "other", "C-1", DRAFT, SELLER, CREATOR)
 
     assert (await rig.states(), rig.mail.sent) == ([], [])
+
+
+@pytest.mark.parametrize("gone", [False, True])
+async def test_send_over_a_saved_draft_sends_once_or_fails(rig: Rig, gone: bool) -> None:
+    """R-Q9, E-D180: the record's draft is written over and sent; one that is gone is never replaced."""
+    mail, handler = rig.mail, rig.handler
+    draft = MailDraft(("buyer@example.com",), "Hola", subject="Cotizacion")
+    saved = await mail.save_draft(draft, "placeholder")
+    if gone:
+        mail.drafts.clear()
+
+    await MailSender(mail, {"sales": handler}).send(
+        sales_task(rig.pool, handler), "sales", "1:1", replace(draft, replaces=saved.id), "p", "p"
+    )
+
+    assert [call[0] for call in handler.calls] == (["failed"] if gone else ["sent"])
+    assert len(mail.sent) == (0 if gone else 1)
+    assert not mail.drafts

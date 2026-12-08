@@ -1,0 +1,309 @@
+"""A customer's reply to a sent quotation (R-Q37 to R-Q40, R-Q45): told, kept, answered once."""
+
+# the argument sent is the fixture below
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration import test_sales_send
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    OWNER,
+    clean_catalog_chat,
+)
+from integration.sales_pay_chat import pay_chat
+from integration.task_context import task_context
+from integration.test_sales_mail_events import _told
+from integration.test_sales_send import Desk, clean  # noqa: F401  clean is autouse once imported
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import wiring
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.mail_watch import MailWatch
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.sales import reply_files
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_BUYER = "compras@example.com"
+_PDF = MediaFile(b"%PDF-1.4 voucher", "application/pdf", "voucher.pdf")
+_ALL = ["Aceptó y pagó", "Aceptó, sin pago", "Otra cosa"]
+
+type Sent = tuple[Desk, MailWatch]
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def sent(db_pool: Pool, tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> AsyncIterator[Sent]:
+    """A sent quotation, with expenses on, and the watch past its first look."""
+    built: list[MailWatch] = []
+
+    class Kept(MailWatch):
+        def __init__(self, *args: Any, **kwargs: Any) -> None:
+            super().__init__(*args, **kwargs)
+            built.append(self)
+
+    monkeypatch.setattr(wiring, "MailWatch", Kept)
+    monkeypatch.setattr(test_sales_send, "sales_chat", pay_chat)
+    desk = Desk(db_pool)
+    await desk.open(tmp_path, [_BUYER])
+    await desk.press()
+    (watch,) = built
+    await watch.tick()
+    yield desk, watch
+
+
+async def _replied(desk: Desk, watch: MailWatch, *files: MediaFile) -> OutboundMessage:
+    ((thread,),) = await desk.sql("SELECT thread_id FROM sales_quotes")
+    mail = desk.mail.add(
+        thread, sender=_BUYER, snippet="Conforme, gracias", attachment_names=tuple(f.name for f in files)
+    )
+    desk.mail.files[mail.id] = files
+    (notice,) = await _told(desk, watch)
+    return notice
+
+
+def _titles(message: Any) -> list[str]:
+    return [b.title for b in message.buttons]
+
+
+def _button(message: Any, title: str) -> str:
+    return next(b.id for b in message.buttons if b.title == title)
+
+
+async def _quote(desk: Desk) -> tuple[Any, ...]:
+    (row,) = await desk.sql("SELECT state, accepted_at IS NOT NULL, pay_state FROM sales_quotes")
+    return row
+
+
+async def _answers(desk: Desk) -> list[tuple[Any, ...]]:
+    return await desk.sql("SELECT answer, answered_by FROM sales_events WHERE kind = 'reply'")
+
+
+async def _file_replies(desk: Desk) -> None:
+    door = desk.chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
+    assert door is not None
+    module = door.registry.by_name("sales")
+    assert module is not None
+    task = next(task for task in module.periodic if task.key == "reply_files")
+    await task.run(task_context(desk.pool, module, datetime.now(UTC)))
+
+
+def _in_drive(desk: Desk) -> list[str]:
+    items = (item for found in desk.folders._items.values() for item in found)
+    return sorted(item.name for item in items if item.name.startswith("voucher"))
+
+
+async def test_a_reply_is_told_with_its_files_and_three_answers(sent: Sent) -> None:
+    """R-Q38: VE-044 with the PDF named; the zip is not kept."""
+    desk, watch = sent
+    zipped = MediaFile(b"PK", "application/zip", "cosas.zip")
+
+    notice = await _replied(desk, watch, _PDF, zipped)
+
+    assert notice.rule_id == "VE-044"
+    assert "Conforme, gracias" in (notice.text or "")
+    assert "voucher.pdf, guardado en Drive." in (notice.text or "")
+    assert "cosas" not in (notice.text or "")
+    assert _titles(notice) == _ALL
+
+
+@pytest.mark.parametrize(
+    ("written", "kept"),
+    [("../../etc/pago.pdf", "pago.pdf"), ("a\\b\\..pago.PDF", "pago.PDF")],
+)
+async def test_a_reply_file_name_holds_no_path(written: str, kept: str) -> None:
+    """R-Q38: a stranger's file name is cleaned."""
+    cleaned = reply_files.clean_name(written)
+
+    assert "/" not in cleaned
+    assert ".." not in cleaned
+    assert cleaned.endswith(kept) or cleaned == "adjunto"
+
+
+async def test_reply_files_are_filed_by_content_once(sent: Sent) -> None:
+    """R-Q38: saved in 2_Pagos after the reply; a renamed file that is no PDF or photo is dropped."""
+    desk, watch = sent
+    fake = MediaFile(b"MZ not a picture", "image/png", "voucher-falso.png")
+    other = MediaFile(b"%PDF-1.4 another", "application/pdf", "voucher.pdf")
+    await _replied(desk, watch, _PDF, other, fake)
+
+    await _file_replies(desk)
+    await _file_replies(desk)
+
+    names = _in_drive(desk)
+    assert len(names) == 2
+    assert "voucher.pdf" in names
+    ((attachments,),) = await desk.sql("SELECT attachments FROM sales_events WHERE kind = 'reply'")
+    assert [file["file_id"] is not None for file in attachments] == [True, True]
+
+
+async def test_a_reply_file_drive_refuses_is_told_once_and_retried(sent: Sent) -> None:
+    """R-Q3: VE-098 at once, a single time; the next run files it."""
+    desk, watch = sent
+    await _replied(desk, watch, _PDF)
+    desk.mail.fail["attachments"] = [StorageUnavailable("gmail")] * 2
+
+    ((before,),) = await desk.sql("SELECT coalesce(max(id), 0) FROM outbox")
+    await _file_replies(desk)
+    await _file_replies(desk)
+    told = await desk.sql("SELECT payload_json->>'rule_id' FROM outbox WHERE id > %s", before)
+    await _file_replies(desk)
+
+    assert told == [("VE-098",)]
+    assert _in_drive(desk) == ["voucher.pdf"]
+
+
+async def test_accepted_without_payment_and_the_first_answer_wins(sent: Sent) -> None:
+    """R-Q38, R-Q39: "Aceptada" with VE-047; any later answer gets VE-048 and changes nothing."""
+    desk, watch = sent
+    notice = await _replied(desk, watch)
+
+    first = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+    second = await desk.chat.press(_button(notice, "Otra cosa"))
+
+    assert [r.rule_id for r in first] == ["VE-047"]
+    assert _titles(first[0]) == ["Ver hilo", "Listo"]
+    assert [r.rule_id for r in second] == ["VE-048"]
+    assert "Aceptó, sin pago" in second[0].text
+    assert await _quote(desk) == ("accepted", True, "pending")
+    assert await _answers(desk) == [("accepted", OWNER)]
+    (link,) = await desk.chat.press(_button(first[0], "Ver hilo"))
+    assert link.rule_id == "VE-016"
+
+
+async def test_something_else_changes_nothing(sent: Sent) -> None:
+    """R-Q38: VE-046 with its three ways on."""
+    desk, watch = sent
+    notice = await _replied(desk, watch)
+
+    (reply,) = await desk.chat.press(_button(notice, "Otra cosa"))
+
+    assert reply.rule_id == "VE-046"
+    assert _titles(reply) == ["Nueva versión", "Responder", "Listo"]
+    assert await _quote(desk) == ("sent", False, "pending")
+
+
+async def test_accepted_and_paid_takes_the_replys_file_as_evidence(sent: Sent) -> None:
+    """R-Q40, R-Q41: no file is asked for; "Confirmar" writes the payment and accepts, once."""
+    desk, watch = sent
+    notice = await _replied(desk, watch, _PDF)
+    await desk.chat.press(_button(notice, "Aceptó y pagó"))
+    assert await _answers(desk) == [(None, None)]
+
+    replies = await desk.chat.send("20")
+    replies = await desk.chat.press(_button(replies[-1], "Efectivo"))
+    assert replies[-1].rule_id == "VE-059"
+    assert "voucher.pdf" in replies[-1].text
+    await desk.chat.press(_button(replies[-1], "Confirmar"))
+    again = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+
+    assert await _quote(desk) == ("accepted", True, "paid")
+    assert await _answers(desk) == [("accepted_paid", OWNER)]
+    assert [r.rule_id for r in again] == ["VE-048"]
+    assert _titles(again[0]) == ["Ver comprobante", "Corregir"]
+    (proof,) = await desk.chat.press(_button(again[0], "Ver comprobante"))
+    assert proof.rule_id == "VE-079"
+
+
+async def test_several_files_ask_which_is_the_evidence(sent: Sent) -> None:
+    """R-Q40: VE-068 names them; the picked one goes to the confirmation."""
+    desk, watch = sent
+    second = MediaFile(b"\xff\xd8\xff photo", "image/jpeg", "recibo.jpg")
+    notice = await _replied(desk, watch, _PDF, second)
+    await desk.chat.press(_button(notice, "Aceptó y pagó"))
+    replies = await desk.chat.send("20")
+    replies = await desk.chat.press(_button(replies[-1], "Efectivo"))
+
+    assert replies[-1].rule_id == "VE-068"
+    chosen = await desk.chat.press(_button(replies[-1], "recibo.jpg"))
+
+    assert chosen[-1].rule_id == "VE-059"
+    assert "recibo.jpg" in chosen[-1].text
+
+
+async def test_a_reply_answered_meanwhile_saves_no_payment(sent: Sent) -> None:
+    """R-Q39: "Confirmar" after another answer writes nothing."""
+    desk, watch = sent
+    notice = await _replied(desk, watch, _PDF)
+    await desk.chat.press(_button(notice, "Aceptó y pagó"))
+    replies = await desk.chat.send("20")
+    replies = await desk.chat.press(_button(replies[-1], "Efectivo"))
+    await desk.sql("UPDATE sales_events SET answer = 'other', answered_by = %s, answered_at = now()", OWNER)
+
+    done = await desk.chat.press(_button(replies[-1], "Confirmar"))
+
+    assert [r.rule_id for r in done] == ["VE-048"]
+    assert await desk.sql("SELECT count(*) FROM sales_shares") == [(0,)]
+
+
+async def test_a_reply_past_the_date_offers_a_new_version(sent: Sent) -> None:
+    """R-Q37: VE-045; "Nueva versión" makes a draft to price again (VE-050)."""
+    desk, watch = sent
+    await desk.sql("UPDATE sales_versions SET valid_until = current_date - 2")
+
+    notice = await _replied(desk, watch)
+
+    assert notice.rule_id == "VE-045"
+    assert _titles(notice) == ["Nueva versión", "Otra cosa"]
+    made = await desk.chat.press(_button(notice, "Nueva versión"))
+    assert made[-1].rule_id in {"VE-049", "VE-050"}
+    assert (await _quote(desk))[0] == "draft"
+
+
+async def test_a_quotation_that_lapsed_since_the_notice_is_not_accepted(sent: Sent) -> None:
+    """R-Q37: state and date are read again at the answer."""
+    desk, watch = sent
+    notice = await _replied(desk, watch)
+    await desk.sql("UPDATE sales_versions SET valid_until = current_date - 2")
+
+    (reply,) = await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+
+    assert reply.rule_id == "VE-045"
+    assert await _quote(desk) == ("sent", False, "pending")
+    assert await _answers(desk) == [(None, None)]
+
+
+async def test_a_reply_to_a_cancelled_quotation_is_kept_with_no_buttons(sent: Sent) -> None:
+    """R-Q38: told and saved; nothing to accept."""
+    desk, watch = sent
+    await desk.sql("UPDATE sales_quotes SET state = 'cancelled'")
+
+    notice = await _replied(desk, watch, _PDF)
+
+    assert notice.rule_id == "VE-044"
+    assert not notice.buttons
+    await _file_replies(desk)
+    assert _in_drive(desk) == ["voucher.pdf"]
+
+
+async def test_remind_leaves_a_draft_and_sends_nothing(sent: Sent) -> None:
+    """R-Q45, E-D153: a draft in the customer's thread with what is owed (VE-074)."""
+    desk, watch = sent
+    notice = await _replied(desk, watch)
+    await desk.chat.press(_button(notice, "Aceptó, sin pago"))
+    mails = len(desk.mail.sent)
+
+    owing = await desk.chat.press(f"ven_owing_{desk.quote_id}")
+    (done,) = await desk.chat.press(_button(owing[-1], "Recordar cliente"))
+
+    assert done.rule_id == "VE-074"
+    assert len(desk.mail.sent) == mails
+    draft = list(desk.mail.drafts.values())[-1][0]
+    assert draft.to == (_BUYER,)
+    assert "saldo de" in draft.body
+
+
+async def test_a_reply_file_named_in_capitals_is_filed(sent: Sent) -> None:
+    """R-Q38: "voucher.JPEG" is saved under the type its content has, and nothing waits behind it."""
+    desk, watch = sent
+    photo = MediaFile(b"\xff\xd8\xff photo", "image/jpeg", "voucher.JPEG")
+    await _replied(desk, watch, photo)
+
+    await _file_replies(desk)
+
+    assert _in_drive(desk) == ["voucher.jpg"]

@@ -249,6 +249,16 @@ _ADD_FAVOR_SQL = (
     "UPDATE sales_quotes SET favor_amount = nullif(coalesce(favor_amount, 0) + %s, 0) WHERE id = %s"
 )
 
+_MAIL_STATE_SQL = """
+    SELECT q.thread_id, v.draft_id, q.created_at FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s
+"""
+_SET_THREAD_SQL = "UPDATE sales_quotes SET thread_id = %s WHERE id = %s"
+_SET_DRAFT_SQL = """
+    UPDATE sales_versions v SET draft_id = %s FROM sales_quotes q
+    WHERE q.id = %s AND v.quote_id = q.id AND v.version = q.current_version
+"""
 _SALE_SQL = """
     SELECT id, number, customer_id, currency, state, folder_id, current_version, agreed_version,
            versions_closed_at IS NOT NULL AS versions_closed, accepted_at,
@@ -652,6 +662,39 @@ async def set_file(
 async def set_pdf(conn: AsyncConnection[Any], quote: Quote, file_id: str, name: str, *, stale: bool) -> None:
     """Remember the current version's exported PDF; ``stale`` when it lacks the record's last edit."""
     await conn.execute(_SET_PDF_SQL, (file_id, name, stale, quote.id, quote.current_version))
+
+
+@dataclass(frozen=True, slots=True)
+class MailState:
+    """The Gmail side of a quotation: its thread, and the current version's draft."""
+
+    thread_id: str | None
+    draft_id: str | None
+    created_at: datetime
+
+
+async def mail_state(conn: AsyncConnection[Any], quote_id: int) -> MailState:
+    """The thread and the current version's draft of a quotation."""
+    async with conn.cursor(row_factory=class_row(MailState)) as cursor:
+        await cursor.execute(_MAIL_STATE_SQL, (quote_id,))
+        state = await cursor.fetchone()
+    if state is None:
+        raise LookupError(f"no quotation {quote_id}")
+    return state
+
+
+async def set_draft(
+    conn: AsyncConnection[Any], quote_id: int, draft_id: str | None, thread_id: str | None
+) -> None:
+    """Remember the current version's Gmail draft and the quotation's thread."""
+    await conn.execute(_SET_THREAD_SQL, (thread_id, quote_id))
+    await conn.execute(_SET_DRAFT_SQL, (draft_id, quote_id))
+
+
+async def mail_events(conn: AsyncConnection[Any], quote_id: int) -> set[str]:
+    """The messages already noted on the quotation."""
+    cur = await conn.execute("SELECT message_id FROM sales_events WHERE quote_id = %s", (quote_id,))
+    return {row[0] for row in await cur.fetchall()}
 
 
 def _plain(values: dict[str, Any]) -> dict[str, Any]:  # an audit detail is JSON

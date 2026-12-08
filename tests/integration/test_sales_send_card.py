@@ -90,17 +90,15 @@ async def _edit(chat: CatalogChat, card: Any, title: str) -> Any:
 
 
 @pytest.mark.parametrize("channel", CHANNELS)
-async def test_terms_then_the_card_without_a_send_button(
-    db_pool: Pool, tmp_path: Path, channel: Channel
-) -> None:
-    """R-Q28, R-Q32: VE-029, VE-031, then VE-032 with "Editar" and "Ver PDF" only."""
+async def test_terms_then_the_card(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q28, R-Q32: VE-029, VE-031, then VE-032 with "Enviar", "Editar" and "Ver PDF"."""
     chat, replies = await _card(db_pool, tmp_path, channel, FakeSheet())
 
     assert [reply.rule_id for reply in replies] == ["VE-031", "VE-032"]
     card = replies[-1]
     assert "Cliente Uno SL · S/ 20.00" in card.text
     assert "https://drive.google.com/file/d/" in card.text
-    assert [b.title for b in card.buttons] == ["Editar", "Ver PDF"]
+    assert [b.title for b in card.buttons] == ["Enviar", "Editar", "Ver PDF"]
     link = await chat.press(_button(replies, "Ver PDF"))
     assert [reply.rule_id for reply in link] == ["VE-043"]
 

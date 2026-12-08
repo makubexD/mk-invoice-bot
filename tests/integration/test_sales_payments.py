@@ -52,7 +52,7 @@ async def _retry(pool: Pool, chat: CatalogChat) -> None:
     assert door is not None
     module = door.registry.by_name("sales")
     assert module is not None
-    [task] = module.periodic
+    task = next(task for task in module.periodic if task.key == "evidence")
     await task.run(task_context(pool, module, datetime.now(UTC)))
 
 

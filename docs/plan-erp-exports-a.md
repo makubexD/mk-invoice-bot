@@ -77,9 +77,9 @@ Files: `src/invoicebot/modules/sales/drafts.py`, `drive.py`, `versions.py`, `scr
 
 - Read every place that tests `state == 'draft'` before changing one: the edit screens, the file and the PDF follow the
   draft version, not the quotation's state, only when held.
-- A frozen version is never edited and its PDF never replaced. With `versions_closed_at`: VE-098. Any send path to the
+- A frozen version is never edited and its PDF never replaced. With `versions_closed_at`: VE-178. Any send path to the
   customer built by then keeps the state `accepted`.
-- Cases: the draft's lines edit and its PDF is made; closed versions answer VE-098 from the card and from a stale
+- Cases: the draft's lines edit and its PDF is made; closed versions answer VE-178 from the card and from a stale
   press; a frozen version refuses edits; a discarded version is not listed, copied or offered.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_card.py`.
 

@@ -9,7 +9,7 @@ from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMes
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import api as purchases_api
-from invoicebot.modules.sales import drafts, payments, records
+from invoicebot.modules.sales import drafts, mail_records, payments, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import SCREENS, Seams, button, screen, step
 from invoicebot.modules.sales.screens_card import customer_name, visible_quote
@@ -33,6 +33,9 @@ async def _cancellable(
     if quote is None or quote.state == "cancelled":
         await ctx.close_focus()
         await SCREENS["open"](ctx, seams, msg, quote_arg)
+        return None
+    if await mail_records.pending(ctx.conn, quote):
+        await ctx.reply("VE-015", number=quote.number)
         return None
     return quote
 

@@ -223,7 +223,7 @@ async def test_a_persons_pdf_of_the_same_name_is_not_replaced(db_pool: Pool) -> 
     folder = folders.mkdir("root/COT-2027-001_Cliente Uno/1_Cotizacion")
     theirs = await folders.put_file(folder, "COT-2027-001_proforma_v1.pdf", b"signed", "application/pdf")
 
-    assert await drive.save_pdf(files, quote.id) != theirs
+    assert (await drive.save_pdf(files, quote.id)).file_id != theirs
 
 
 async def test_a_change_made_while_the_file_is_read_still_meets_the_hand_edit(db_pool: Pool) -> None:
@@ -272,9 +272,9 @@ async def test_a_pdf_deleted_for_good_is_made_again(db_pool: Pool) -> None:
     quote = await _draft(db_pool, "Gaseosa A")
     await drive.write_file(files, quote.id, BY, CUSTOMER)
     first = await drive.save_pdf(files, quote.id)
-    folders.forgotten = first
+    folders.forgotten = first.file_id
 
-    assert await drive.save_pdf(files, quote.id) != first
+    assert (await drive.save_pdf(files, quote.id)).file_id != first.file_id
 
 
 class _Forgetful(FakeFolders):

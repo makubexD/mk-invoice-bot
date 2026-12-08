@@ -112,8 +112,17 @@ async def _bring_up_to_date(
     return None
 
 
-async def save_pdf(files: Files, quote_id: int) -> str:
-    """Export the customer tab beside the file, replacing the version's one PDF; returns its id.
+@dataclass(frozen=True, slots=True)
+class Pdf:
+    """The version's exported PDF: where it is in Drive and what it holds."""
+
+    file_id: str
+    name: str
+    data: bytes
+
+
+async def save_pdf(files: Files, quote_id: int) -> Pdf:
+    """Export the customer tab beside the file, replacing the version's one PDF.
 
     A frozen version keeps the PDF it has (R-E20).
 
@@ -125,13 +134,13 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         async with files.transaction() as conn:
             record = await _record(conn, quote_id)
         quote, version = record.quote, record.version
-        if version.frozen and version.pdf_file_id is not None:
-            return version.pdf_file_id
         if quote.folder_id is None or version.file_id is None:
             raise LookupError(f"{quote.number} has no proforma file")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
-        folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
+        if version.frozen and version.pdf_file_id is not None:
+            return Pdf(version.pdf_file_id, name, data)
+        folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
         if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
             pdf_id = version.pdf_file_id
@@ -147,7 +156,7 @@ async def save_pdf(files: Files, quote_id: int) -> str:
             moved = now.version.id == version.id and (now.version, now.lines) != (version, record.lines)
             stale = behind or moved
             await records.set_pdf(conn, quote, pdf_id, name, stale=stale)
-    return pdf_id
+    return Pdf(pdf_id, name, data)
 
 
 class _RecordMoved(Exception):

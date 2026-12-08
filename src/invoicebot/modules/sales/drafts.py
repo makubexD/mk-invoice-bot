@@ -7,6 +7,7 @@ import zlib
 from collections.abc import Awaitable, Callable, Mapping, Sequence
 from decimal import Decimal
 from typing import Literal
+from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel import amounts
@@ -14,7 +15,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import drive, proforma, records, rights
+from invoicebot.modules.sales import drive, mail_draft, mail_records, proforma, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, files_of
 
@@ -30,26 +31,32 @@ type Written = Literal["written", "edited", "failed"]
 
 
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
-    """The quotation, locked, when this person may change its draft version (R-Q49, R-E20)."""
+    """The quotation, locked, when this person may change its draft version now (R-Q49, R-E20).
+
+    While its mail is on its way nothing may change it, and VE-015 says so.
+    """
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
     if quote is None:
         return None
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     if not rights.allowed(visible, quote.created_by):
         return None
-    if await records.editable(ctx.conn, quote.id):
-        return quote
-    await refused_closed(ctx, quote)
-    return None
+    if not await records.editable(ctx.conn, quote.id):
+        await refused_closed(ctx, quote)
+        return None
+    if await mail_records.pending(ctx.conn, quote):
+        await ctx.reply("VE-015", number=quote.number)
+        return None
+    return quote
 
 
 async def refused_closed(ctx: ModuleContext, quote: records.Quote) -> bool:
-    """VE-098 when the packing list closed the quotation's versions; False otherwise (R-E20)."""
+    """VE-178 when the packing list closed the quotation's versions; False otherwise (R-E20)."""
     sale = await records.sale(ctx.conn, quote.id)
     if sale is None or not sale.versions_closed or quote.state != "accepted":
         return False
     await ctx.close_focus()
-    await ctx.reply("VE-098", record=quote.number)
+    await ctx.reply("VE-178", record=quote.number)
     return True
 
 
@@ -106,12 +113,39 @@ async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: rec
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
         return "failed"
     if edit is None:
+        await _keep_draft(task, seams, quote.id, customer, by)
         return "written"
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         total = money(quote.currency, edit.total)
         await ctx.reply("VE-090", lines=listing(edit.lines), total=total)
     return "edited"
+
+
+async def _keep_draft(
+    task: TaskContext, seams: Seams, quote_id: int, customer: catalog_api.Party, by: By
+) -> None:
+    """Give the version its Gmail draft when it has none (E-D136).
+
+    Without an address or with Gmail down the record stays usable: "Enviar" makes the draft.
+    """
+    if not customer.emails:
+        return
+    async with seams.mail_turns.of(quote_id):
+        async with task.transaction() as conn:
+            quote = await records.get_quote(conn, quote_id)
+            if quote is None or quote.state != "draft" or await mail_records.pending(conn, quote):
+                return
+            if (await records.mail_state(conn, quote_id)).draft_id is not None:
+                return
+            sender = (await records.people_names(conn)).get(by.actor, "")
+        today = by.at.astimezone(ZoneInfo(task.timezone)).date()
+        letter = mail_draft.Letter(customer, sender, today)
+        try:
+            draft = await mail_draft.compose(task, quote_id, letter)
+            await mail_draft.save(task, seams.mail, quote_id, draft)
+        except (StorageUnavailable, ValueError) as err:
+            logger.warning("the Gmail draft was not made", extra={"error_type": type(err).__name__})
 
 
 def number(value: Decimal) -> str:

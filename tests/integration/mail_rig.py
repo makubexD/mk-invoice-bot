@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.daily import KernelTaskContext
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
     HistoryGone,
@@ -40,6 +41,7 @@ class FakeMail:
     """The ``CompanyMail`` port; ``fail[method]`` holds the errors its next calls raise."""
 
     messages: dict[str, ReadMail] = field(default_factory=dict)
+    files: dict[str, tuple[MediaFile, ...]] = field(default_factory=dict)
     drafts: dict[str, tuple[MailDraft, str, str]] = field(default_factory=dict)
     sent: list[MailDraft] = field(default_factory=list)
     history: list[str] = field(default_factory=list)
@@ -54,6 +56,10 @@ class FakeMail:
         if self.fail.get(method):
             raise self.fail[method].pop(0)
 
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        self._raise("attachments")
+        return self.files.get(message_id, ())
+
     def add(self, thread_id: str, *labels: str, **fields: Any) -> ReadMail:
         message_id = f"m{next(_ids)}"
         mail = ReadMail(message_id, thread_id, frozenset(labels or ("INBOX",)), datetime.now(UTC), **fields)
@@ -63,6 +69,10 @@ class FakeMail:
 
     async def save_draft(self, draft: MailDraft, send_id: str, draft_id: str | None = None) -> SavedDraft:
         self._raise("save_draft")
+        if draft_id is not None:
+            if draft_id not in self.drafts:
+                raise DraftGone
+            self.messages.pop(self.drafts[draft_id][2], None)
         thread_id = draft.thread_id or f"t{next(_ids)}"
         new_id = draft_id or f"r{next(_ids)}"
         self.drafts[new_id] = (draft, send_id, self.add(thread_id, "DRAFT", send_id=send_id).id)
@@ -93,6 +103,11 @@ class FakeMail:
         self._raise("send_id_of")
         return self.message_ids.get(message_id_header, "")
 
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        self._raise("thread_messages")
+        found = self.messages.values()
+        return tuple(m.id for m in found if m.thread_id == thread_id and "DRAFT" not in m.labels)
+
     async def read(self, message_id: str) -> ReadMail | None:
         self._raise("read")
         return self.messages.get(message_id)
@@ -121,10 +136,20 @@ class FakeMail:
 
 @dataclass
 class Records:
-    """A ``MailHandler``; ``raises`` names the records whose message cannot be handled."""
+    """A ``MailHandler`` that claims the unthreaded mails whose subject is in ``claims``.
+
+    ``raises`` names the records whose message cannot be handled.
+    """
 
     calls: list[tuple[str, str, str]] = field(default_factory=list)
     raises: set[str] = field(default_factory=set)
+    claims: set[str] = field(default_factory=set)
+
+    async def claim(self, task: TaskContext, conn: AsyncConnection[Any], mail: ReadMail) -> bool:
+        if mail.subject not in self.claims:
+            return False
+        self.calls.append(("claim", mail.sender, mail.subject))
+        return True
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         self.calls.append(("sent", send.record, send.sent_by))

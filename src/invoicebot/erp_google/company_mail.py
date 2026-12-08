@@ -6,7 +6,9 @@ recognised by :data:`SEND_HEADER` (E-D352). Everything read here is untrusted.
 
 from __future__ import annotations
 
+import asyncio
 import base64
+import codecs
 import json
 import logging
 import re
@@ -24,6 +26,7 @@ from typing import Any
 import httpx
 
 from invoicebot.erp_google import storage_errors
+from invoicebot.kernel.files import MediaFile
 from invoicebot.kernel.mail import (
     DraftGone,
     HistoryGone,
@@ -64,6 +67,8 @@ _PAGE_SIZE = "100"
 _MAX_NAMES = 20
 _MAX_REFERENCES = 20
 _MAX_TEXT_CHARS = 500
+#: How much of a mail's text is kept: a request's lines are near its start.
+_MAX_BODY_CHARS = 20_000
 #: Search compares a send's time with Gmail's own, which may differ by a little.
 _CLOCK_SLACK = timedelta(minutes=1)
 
@@ -136,6 +141,45 @@ def _line(value: object) -> str:
     return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
 
 
+def _files(message: Message) -> list[Message]:
+    return [part for part in message.walk() if part.get_filename()][:_MAX_NAMES]
+
+
+def _file(part: Message) -> MediaFile:
+    payload = part.get_payload(decode=True)
+    data = payload if isinstance(payload, bytes) else b""
+    return MediaFile(data, part.get_content_type(), _line(part.get_filename()))
+
+
+_CHARSETS = ("utf-8", "utf-16", "ascii", "iso8859", "cp125")
+
+
+def _codec(charset: str | None) -> str:
+    """The codec to read a text with: the sender names it, and some codecs are slow or fail."""
+    try:
+        name = codecs.lookup(charset or "utf-8").name
+    except LookupError:
+        return "utf-8"
+    return name if name.startswith(_CHARSETS) else "utf-8"
+
+
+def _body(message: Message) -> str:
+    """Return the first plain-text part that is not a file, its lines cleaned as headers are.
+
+    shortcut: an HTML-only mail gives nothing; the mail programs customers use send both.
+    """
+    for part in message.walk():
+        if part.get_content_type() != "text/plain" or part.get_filename():
+            continue
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            continue
+        # Only as much as can be kept is decoded.
+        text = payload[: _MAX_BODY_CHARS * 4].decode(_codec(part.get_content_charset()), "replace")
+        return "\n".join(_line(line) for line in text[:_MAX_BODY_CHARS].splitlines())
+    return ""
+
+
 def _bounded_parse(raw: bytes) -> Message:
     """Parse the message, giving up at the first part past :data:`_MAX_PARTS`."""
     parts = 0
@@ -187,6 +231,10 @@ def _from_gmail(message: Message) -> bool:
     return dmarc[0][0] == "dmarc=pass" and f"header.from={_MAIL_DOMAIN}" in dmarc[0]
 
 
+def _attached(raw: bytes) -> tuple[MediaFile, ...]:
+    return tuple(_file(part) for part in _files(_bounded_parse(raw)))
+
+
 def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
     message = _bounded_parse(raw)
     sender = parseaddr(_line(message.get("From")))[1].lower()
@@ -201,7 +249,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         failed_to = tuple(filter(None, map(_recipient, failures)))[:_MAX_NAMES]
         found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
         bounced = found.group(0) if found else ""
-    names = (_line(part.get_filename()) for part in message.walk() if part.get_filename())
+    names = (_line(part.get_filename()) for part in _files(message))
     return ReadMail(
         meta.id,
         meta.thread_id,
@@ -209,11 +257,12 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         meta.received,
         sender=sender,
         subject=_line(message.get("Subject")),
-        attachment_names=tuple(names)[:_MAX_NAMES],
+        attachment_names=tuple(names),
         send_id=_line(message.get(SEND_HEADER)),
         report=report,
         bounced_id=bounced,
         failed_to=failed_to,
+        body=_body(message),
     )
 
 
@@ -227,9 +276,10 @@ def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
     if draft.cc:
         message["Cc"] = ", ".join(draft.cc)
     subject = draft.subject
-    if draft.thread_id is not None:
+    # A thread holding only drafts has nothing to reply to: it keeps the subject given.
+    if draft.thread_id is not None and thread:
         ids = [m.group(0) for e in thread if (m := _MESSAGE_ID.search(e.headers.get("message-id", "")))]
-        first = _line(thread[0].headers.get("subject")) if thread else subject
+        first = _line(thread[0].headers.get("subject"))
         subject = first if first.lower().startswith("re:") else f"Re: {first}"
         if ids:
             message["In-Reply-To"] = ids[-1]
@@ -321,6 +371,11 @@ class GmailCompanyMail:
                     return meta.headers.get(SEND_HEADER.lower(), "")
             return ""
 
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        """Return the thread's messages that are not drafts (R-Q11)."""
+        async with storage_errors():
+            return tuple(m.id for m in await self._thread(thread_id) if "DRAFT" not in m.labels)
+
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message; one over the byte or part cap comes with its headers only."""
         async with storage_errors():
@@ -328,7 +383,8 @@ class GmailCompanyMail:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
                 snippet = _line(unescape(str(body.get("snippet", ""))))
-                return replace(_parsed(_meta(body), raw), snippet=snippet)
+                parsed = await asyncio.to_thread(_parsed, _meta(body), raw)
+                return replace(parsed, snippet=snippet)
             except _TooLarge:
                 return await self._headers_only(message_id)
             except ValueError as err:
@@ -336,6 +392,22 @@ class GmailCompanyMail:
             except GoogleError as err:
                 if err.status == httpx.codes.NOT_FOUND:
                     return None
+                raise
+
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        """Return a message's files (R-Q38)."""
+        async with storage_errors():
+            try:
+                body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return await asyncio.to_thread(_attached, raw)
+            except _TooLarge:
+                return ()
+            except ValueError as err:
+                raise GoogleError() from err
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    return ()
                 raise
 
     async def cursor_now(self) -> str:

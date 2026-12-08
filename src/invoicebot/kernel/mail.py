@@ -49,7 +49,8 @@ class MailDraft:
     """A mail to write: a new thread under ``subject``, or a reply in ``thread_id``.
 
     A reply takes its subject from the thread. ``html`` is the same mail as HTML, shown instead of
-    ``body`` where it can be; whoever builds it escapes it.
+    ``body`` where it can be; whoever builds it escapes it. ``replaces`` is the
+    saved draft a send writes over.
     """
 
     to: tuple[str, ...]
@@ -59,6 +60,7 @@ class MailDraft:
     files: tuple[MediaFile, ...] = ()
     thread_id: str | None = None
     html: str = ""
+    replaces: str | None = None
 
 
 @dataclass(frozen=True)
@@ -98,6 +100,8 @@ class ReadMail:
     bounced_id: str = ""
     #: The addresses the report with a ``bounced_id`` says delivery failed for, lower-cased.
     failed_to: tuple[str, ...] = ()
+    #: The plain text, cut; lines end in "\n". A mail with no plain-text part has none.
+    body: str = ""
     #: The start of the text, as one line.
     snippet: str = ""
 
@@ -151,8 +155,19 @@ class CompanyMail(Protocol):
         """Return the ``send_id`` of the thread's sent message with that ``Message-ID``, or ``""``."""
         ...
 
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        """Return the ids of the thread's messages, drafts left out, oldest first; none when it is gone."""
+        ...
+
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message, or None when it is gone."""
+        ...
+
+    async def attachments(self, message_id: str) -> tuple[MediaFile, ...]:
+        """Return a message's files in the order of ``attachment_names``, with their declared type.
+
+        Names, types and bytes are untrusted. A message that is gone or over the size cap has none.
+        """
         ...
 
     async def cursor_now(self) -> str:

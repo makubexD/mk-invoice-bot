@@ -32,6 +32,7 @@ SALES = Catalog(
         ),
         "VE-013": 'Parecidos a "{text}":',
         "VE-014": "{contact} ({customer}) pidió cotización por correo. Leí {n} líneas:\n{lines}",
+        "VE-015": "{number} se está enviando. Te aviso cuando salga o si falla.",
         "VE-016": "Hilo en Gmail: {link}",
         "VE-017": "Listo, no abro cotización.",
         "VE-018": (
@@ -108,6 +109,7 @@ SALES = Catalog(
             "Pagado {total} completo; quedan {extra} a favor del cliente en {number}.\nFila en "
             "Gastos › {tab}:\n{row}"
         ),
+        "VE-068": "¿Cuál es el comprobante?",
         "VE-069": "Escribe la nota.",
         "VE-070": 'Cerrada con nota: faltaron {gap}, "{note}". No toco Gastos.',
         "VE-071": "Por cobrar:",
@@ -132,6 +134,10 @@ SALES = Catalog(
         ),
         "VE-086": "❗ No se pudo entregar a {to}: {reason}. La cotización sigue en Borrador.",
         "VE-087": "Escribe el correo correcto de {customer}.",
+        "VE-108": (
+            "⚠️ {number}: no se pudo entregar a {to}. Las otras direcciones del cliente no fallaron, "
+            "así que sigue Enviada. Revisa el correo en su ficha."
+        ),
         "VE-088": "{who} envió {number} a {customer}: {total}.",
         "VE-089": "{who} registró un pago de {customer}: {amount} en {account}.",
         "VE-090": (
@@ -153,8 +159,9 @@ SALES = Catalog(
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
-        "VE-098": "El packing list ya se envió: la proforma no cambia.",
+        "VE-098": "Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.",
         "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
+        "VE-178": "El packing list ya se envió: la proforma no cambia.",
         "VE-100": (
             "Pagado {total} completo. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
