@@ -99,7 +99,8 @@ def _invoice_pdf(path: Path) -> bytes:
     lines = (
         f"RUC: {RUC}",
         "FACTURA ELECTRONICA E001-40",
-        f"Fecha de emision: {datetime.now(ZoneInfo('America/Lima')):%d/%m/%Y}",
+        # Lima's today: the UTC date is tomorrow there from 00:00 to 05:00 UTC.
+        f"Fecha de emision: {datetime.now(ZoneInfo(load_config(EXAMPLE).owner.timezone)):%d/%m/%Y}",
         "IMPORTE TOTAL S/ 118.00",
     )
     document = pdfium.PdfDocument.new()

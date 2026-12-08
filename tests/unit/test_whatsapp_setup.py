@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from urllib.parse import parse_qs
+import logging
+from urllib.parse import parse_qs, unquote
 
 import httpx
 import pytest
@@ -23,24 +24,31 @@ class Graph:
     """A fake Graph API: the token's app and its subscriptions (D237)."""
 
     def __init__(
-        self, *, subscriptions: object = None, post_failures: int = 0, app_id: object = APP_ID
+        self,
+        *,
+        subscriptions: object = None,
+        post_failures: int = 0,
+        failure: tuple[int, int] = (400, VERIFY_FAILED),
+        app_id: object = APP_ID,
     ) -> None:
         self.subscriptions = [] if subscriptions is None else subscriptions
         self.post_failures = post_failures
+        self.failure = failure
         self.app_id = app_id
         self.requests: list[httpx.Request] = []
 
     def __call__(self, request: httpx.Request) -> httpx.Response:
         self.requests.append(request)
-        if request.url.path == "/v1.0/debug_token":
-            return httpx.Response(200, json={"data": {"app_id": self.app_id}})
+        if request.url.path == "/v1.0/app":
+            return httpx.Response(200, json={"id": self.app_id})
         assert request.url.path == f"/v1.0/{APP_ID}/subscriptions"
         if request.method == "GET":
             return httpx.Response(200, json={"data": self.subscriptions})
         if self.post_failures:
             self.post_failures -= 1
             echo = f"verification failed {TOKEN} {APP_SECRET} {VERIFY_TOKEN}"
-            return httpx.Response(400, json={"error": {"code": VERIFY_FAILED, "message": echo}})
+            status, code = self.failure
+            return httpx.Response(status, json={"error": {"code": code, "message": echo}})
         return httpx.Response(200, json={"success": True})
 
     def posts(self) -> list[dict[str, list[str]]]:
@@ -71,7 +79,7 @@ async def test_callback_url_is_the_whatsapp_object_one() -> None:
     graph = Graph(subscriptions=[{"object": "page", "callback_url": NEW_URL}, _subscription("messages")])
 
     assert await _api(graph).callback_url() == OLD_URL
-    assert graph.requests[0].url.params["input_token"] == TOKEN
+    assert graph.requests[0].headers["Authorization"] == f"Bearer {TOKEN}"
     assert graph.requests[1].headers["Authorization"] == f"Bearer {APP_ID}|{APP_SECRET}"
 
 
@@ -121,9 +129,55 @@ async def test_register_gives_up_without_naming_a_secret() -> None:
         assert secret not in str(raised.value)
 
 
+@pytest.mark.parametrize(("status", "code"), [(400, 100), (401, 190), (403, 10), (403, 200)])
+async def test_register_does_not_repeat_a_permanent_error(status: int, code: int) -> None:
+    """D237: a bad request, token or permission fails at once."""
+    graph, sleeps = Graph(post_failures=1, failure=(status, code)), Sleeps()
+
+    with pytest.raises(WhatsAppError) as raised:
+        await _api(graph).register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert (raised.value.status, raised.value.code) == (status, code)
+    assert len(graph.posts()) == 1
+    assert sleeps == []
+
+
+@pytest.mark.parametrize(
+    ("status", "code"),
+    [(500, 100), (429, 100), (400, 1), (400, 2), (400, 4), (400, 17), (400, 341), (400, 613)],
+)
+async def test_register_repeats_a_temporary_error(status: int, code: int) -> None:
+    """D237: a server error or a limit is tried again."""
+    graph, sleeps = Graph(post_failures=1, failure=(status, code)), Sleeps()
+
+    await _api(graph).register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert len(graph.posts()) == 2
+    assert sleeps == [setup.REGISTER_RETRY_SECONDS]
+
+
+async def test_register_repeats_a_network_failure() -> None:
+    """D237: a POST that got no answer is tried again."""
+    graph, sleeps = Graph(), Sleeps()
+    failures = [httpx.ConnectError("down")]
+
+    def flaky(request: httpx.Request) -> httpx.Response:
+        if request.method == "POST" and failures:
+            raise failures.pop()
+        return graph(request)
+
+    http = httpx.AsyncClient(transport=httpx.MockTransport(flaky))
+    api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
+
+    await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+
+    assert len(graph.posts()) == 1  # the failed one never reached the fake
+    assert sleeps == [setup.REGISTER_RETRY_SECONDS]
+
+
 @pytest.mark.parametrize("app_id", [None, "", "me/accounts", 12])
 async def test_a_bad_app_id_never_reaches_a_path(app_id: object) -> None:
-    """D237: only a digit string from debug_token is used."""
+    """D237: only a digit string from /app is used."""
     graph = Graph(app_id=app_id)
 
     with pytest.raises(WhatsAppError):
@@ -140,8 +194,25 @@ async def test_an_unreadable_subscription_list_stops_the_register() -> None:
     assert graph.posts() == []
 
 
+async def test_no_credential_reaches_a_url_or_a_log(caplog: pytest.LogCaptureFixture) -> None:
+    """R-9.16: every credential travels in a header or the body, so no URL log can show one."""
+    # Named: app startup in another test leaves the httpx logger at WARNING.
+    caplog.set_level(logging.DEBUG, logger="httpx")
+    graph = Graph(post_failures=1)
+    api = _api(graph)
+
+    await api.callback_url()
+    await api.register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
+
+    urls = " ".join(unquote(str(request.url)) for request in graph.requests)
+    assert "/v1.0/app" in caplog.text  # the HTTP log is captured
+    for secret in (TOKEN, APP_SECRET, VERIFY_TOKEN):
+        assert secret not in urls
+        assert secret not in unquote(caplog.text)
+
+
 async def test_a_transport_error_does_not_carry_the_url() -> None:
-    """R-9.16: the debug_token URL holds the token, so the httpx text is dropped."""
+    """R-9.16: the httpx text can hold the request URL, so it is dropped."""
 
     def broken(request: httpx.Request) -> httpx.Response:
         raise httpx.ConnectError(f"cannot reach {request.url}")
@@ -219,16 +290,19 @@ async def test_meta_text_stays_one_short_line(response: httpx.Response, message:
     assert len(str(raised.value)) < setup.ERROR_TEXT_MAX_CHARS + 100
 
 
-async def test_a_post_without_success_is_a_failure() -> None:
-    """D237: only Meta's success counts as registered."""
+@pytest.mark.parametrize("answer", [{}, {"success": False}])
+async def test_a_post_without_success_is_a_failure(answer: dict[str, bool]) -> None:
+    """D237: only Meta's success counts as registered, and the POST is not repeated."""
+    sleeps = Sleeps()
 
     def refuse(request: httpx.Request) -> httpx.Response:
         if request.method == "POST":
-            return httpx.Response(200, json={"success": False})
+            return httpx.Response(200, json=answer)
         return Graph()(request)
 
     http = httpx.AsyncClient(transport=httpx.MockTransport(refuse))
     api = setup.CallbackApi(http, graph_api_version="v1.0", token=TOKEN, app_secret=APP_SECRET)
 
     with pytest.raises(WhatsAppError, match="did not confirm"):
-        await api.register(NEW_URL, VERIFY_TOKEN, sleep=Sleeps())
+        await api.register(NEW_URL, VERIFY_TOKEN, sleep=sleeps)
+    assert sleeps == []
