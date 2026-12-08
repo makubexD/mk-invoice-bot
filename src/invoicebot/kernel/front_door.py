@@ -20,7 +20,6 @@ from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
 from invoicebot.kernel.file_question import KERNEL_PRESSES
-from invoicebot.kernel.held import CHANNEL as HELD_CHANNEL
 from invoicebot.kernel.held import NOTICES_PRESS, release
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
@@ -205,7 +204,7 @@ class FrontDoor:
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
-        await release(conn, msg, self.held_limits, *await self._held_rights(conn, msg))
+        await release(conn, msg, self.held_limits, self.registry.modules)
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)
@@ -231,21 +230,6 @@ class FrontDoor:
             await self._refresh_menus(ctx)
             self._start_after_commit(ctx)
         return True
-
-    async def _held_rights(
-        self, conn: AsyncConnection[Any], msg: InboundMessage
-    ) -> tuple[frozenset[str], list[str]]:
-        """The sender's areas, and the text id prefixes of the business modules outside them."""
-        if msg.channel != HELD_CHANNEL:  # only that channel holds messages
-            return frozenset(), []
-        async with conn.transaction():
-            granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
-        areas = areas_for(msg.sender_role, granted)
-        return areas, [
-            m.catalog.prefix
-            for m in self.registry.modules
-            if m.area in BUSINESS_AREAS and m.area not in areas
-        ]
 
     async def _own_press(
         self, conn: AsyncConnection[Any], msg: InboundMessage, *, show_pending: bool

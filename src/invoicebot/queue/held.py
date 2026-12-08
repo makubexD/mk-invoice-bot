@@ -76,18 +76,9 @@ _OVERFLOW_SQL = """
     UPDATE outbox SET state = 'dead', last_error = %(overflowed)s
     WHERE id IN (SELECT outbox_id FROM given_up)
 """
-_GIVE_UP_SQL = """
-    WITH given_up AS (
-        UPDATE k_held_messages SET released_at = now()
-        WHERE profile_id = %(to)s AND released_at IS NULL AND rule_id ^@ ANY(%(prefixes)s::text[])
-        RETURNING outbox_id
-    )
-    UPDATE outbox SET state = 'dead', last_error = %(reason)s
-    WHERE id IN (SELECT outbox_id FROM given_up)
-"""
 _WAITING_SQL = """
-    SELECT outbox_id, buttons FROM k_held_messages
-    WHERE profile_id = %s AND released_at IS NULL AND rule_id = %s
+    SELECT outbox_id, rule_id, buttons FROM k_held_messages
+    WHERE profile_id = %s AND released_at IS NULL
     FOR UPDATE
 """
 _DROP_SQL = """
@@ -190,24 +181,18 @@ async def _give_up_oldest(conn: AsyncConnection[Any], recipient: str, policy: Ho
     return cur.rowcount > 0
 
 
-async def give_up(conn: AsyncConnection[Any], recipient: str, prefixes: Sequence[str], reason: str) -> None:
-    """Drop what is held for ``recipient`` under one of these rule id ``prefixes``, never to be sent."""
-    await conn.execute(_GIVE_UP_SQL, {"to": recipient, "prefixes": list(prefixes), "reason": reason})
-
-
 async def give_up_unless(
     conn: AsyncConnection[Any],
     recipient: str,
-    rule_id: str,
-    keeps: Callable[[Sequence[str]], bool],
+    keeps: Callable[[str, Sequence[str]], bool],
     reason: str,
 ) -> None:
-    """Drop each held ``rule_id`` message of ``recipient`` whose button ids ``keeps`` refuses."""
-    cur = await conn.execute(_WAITING_SQL, (recipient, rule_id))
+    """Drop each held message of ``recipient`` that ``keeps`` refuses by rule id and button ids."""
+    cur = await conn.execute(_WAITING_SQL, (recipient,))
     refused = [
         outbox_id
-        for outbox_id, buttons in await cur.fetchall()
-        if not keeps([button["id"] for button in buttons])
+        for outbox_id, rule_id, buttons in await cur.fetchall()
+        if not keeps(rule_id, [button["id"] for button in buttons])
     ]
     if refused:
         await conn.execute(_DROP_SQL, {"ids": refused, "reason": reason})

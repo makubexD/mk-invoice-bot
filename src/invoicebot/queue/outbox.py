@@ -10,8 +10,9 @@ backoff; once ``max_attempts`` is reached the row becomes ``dead`` and is
 logged. A :class:`PermanentSendError` marks the row ``dead`` at once, whatever
 the attempt count, and a :class:`SendLater` reschedules the row by the delay it
 carries without counting an attempt (R-11.10). An :class:`OutsideWindow` row is
-moved to another channel or held (:mod:`invoicebot.queue.held`, E-D220). All
-scheduling uses the database clock.
+moved to another channel or held (:mod:`invoicebot.queue.held`, E-D220). A row
+the sender's ``may_send`` refuses is closed ``dead`` before any transport sees it
+(E-D277). All scheduling uses the database clock.
 """
 
 import logging
@@ -23,7 +24,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Json
 
-from invoicebot.queue.held import HoldPolicy, last_inbound, park, release, take_back
+from invoicebot.queue.held import AREA_LOST, HoldPolicy, last_inbound, park, release, take_back
 from invoicebot.queue.retry import backoff_minutes, describe_error
 from invoicebot.store.db import Pool
 
@@ -50,6 +51,10 @@ class OutboxRow:
 #: A coroutine that delivers one outbox row and returns the channel's message id,
 #: or None when the channel assigns none; raising means the send failed.
 Transport = Callable[[OutboxRow], Awaitable[str | None]]
+
+
+#: Asked right before a send: False means the row must never go out (E-D277).
+MaySend = Callable[[AsyncConnection[Any], OutboxRow], Awaitable[bool]]
 
 
 class PermanentSendError(Exception):
@@ -437,11 +442,13 @@ class OutboxSender:
         *,
         max_attempts: int = MAX_ATTEMPTS,
         policy: HoldPolicy | None = None,
+        may_send: MaySend | None = None,
     ) -> None:
         self._pool = pool
         self._transports = dict(transports)
         self._max_attempts = max_attempts
         self._policy = policy or HoldPolicy()
+        self._may_send = may_send
 
     async def send_pending(self) -> int:
         """Send every due row once and return how many were delivered.
@@ -472,6 +479,9 @@ class OutboxSender:
                     if raw is None:
                         return sent
                     row = _outbox_row(raw)
+                    if self._may_send is not None and not await self._may_send(conn, row):
+                        await _refuse(conn, row)
+                        continue
                     wrote_at = await last_inbound(conn, row.channel, row.to)
                     message_id, failure = await self._deliver(row)
                     if failure is None:
@@ -578,6 +588,12 @@ class OutboxSender:
             },
         )
         return False
+
+
+async def _refuse(conn: AsyncConnection[Any], row: OutboxRow) -> None:
+    """Close a row its person may no longer read: not a failed send, so it is never held again."""
+    await conn.execute("UPDATE outbox SET state = 'dead', last_error = %s WHERE id = %s", (AREA_LOST, row.id))
+    logger.debug("outbox row %d on channel %s not sent: %s", row.id, row.channel, AREA_LOST)
 
 
 def _outbox_row(raw: tuple[Any, ...]) -> OutboxRow:
