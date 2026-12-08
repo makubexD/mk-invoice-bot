@@ -26,6 +26,7 @@ from invoicebot.store.flow_b import (
     get_batch_state,
     load_flow_data,
     merge_flow_data,
+    stored_overrides,
 )
 from invoicebot.store.invoices import find_override_target, get_state_rule, set_state
 from invoicebot.text import has_unsafe_char
@@ -94,7 +95,7 @@ async def apply_overrides(
     if state == DONE or batch_state == SENT_BATCH_STATE:
         await send_stale(conn, msg, invoice_id)
         return invoice_id
-    merged = {**_stored_overrides(await load_flow_data(conn, invoice_id)), **overrides}
+    merged = {**stored_overrides(await load_flow_data(conn, invoice_id)), **overrides}
     await merge_flow_data(conn, invoice_id, {"overrides": merged})
     if state == BATCHED and batch_state == PREPARED_BATCH_STATE:
         await set_state(conn, invoice_id, DELIVERING)
@@ -107,14 +108,6 @@ async def edit_target(conn: AsyncConnection[Any], msg: InboundMessage) -> int | 
     """Return the invoice the message's edit or override applies to, or None (D90, D97)."""
     reply_to = None if msg.reply_to_external_id is None else (msg.channel, msg.reply_to_external_id)
     return await find_override_target(conn, msg.profile_id, reply_to)
-
-
-def _stored_overrides(flow_data: Mapping[str, Any]) -> dict[str, str]:
-    """Return the invoice's existing overrides so a later one adds to them (R-7.4)."""
-    raw = flow_data.get("overrides")
-    if not isinstance(raw, dict):
-        return {}
-    return {str(key): str(value) for key, value in raw.items()}
 
 
 async def _confirm(conn: AsyncConnection[Any], msg: InboundMessage, invoice_id: int) -> None:

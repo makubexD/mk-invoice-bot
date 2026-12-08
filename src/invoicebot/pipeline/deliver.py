@@ -148,6 +148,7 @@ from invoicebot.store.flow_b import (
     open_batch,
     set_batch_email_ref,
     set_batch_state,
+    stored_overrides,
     take_photo_paths,
 )
 from invoicebot.store.invoices import (
@@ -630,7 +631,7 @@ async def _prepare_values(context: DeliverContext, invoice: _Invoice) -> _Values
             "the issuer has no store; the slug stands in for the store name",
             extra={"step": DELIVER_STEP, "invoice_id": invoice.job.invoice_id},
         )
-    overrides = _overrides(invoice.flow_data)
+    overrides = stored_overrides(invoice.flow_data)
     comercio = _comercio(store, invoice.flow_data, serie, razon_social)
     if comercio is None:
         raise RuntimeError(f"invoice {invoice.job.invoice_id} has no comercio")
@@ -1272,14 +1273,6 @@ def _comercio(store: Store | None, flow_data: Mapping[str, Any], serie: str, raz
     if isinstance(chosen, str) and store is not None and any(b.comercio == chosen for b in store.brands):
         return chosen
     return comercio_for(store, serie, razon_social)
-
-
-def _overrides(flow_data: Mapping[str, Any]) -> dict[str, str]:
-    """Return the sender's stored overrides as text, or nothing when absent (R-7.4)."""
-    raw = flow_data.get("overrides")
-    if not isinstance(raw, dict):
-        return {}
-    return {str(key): str(value) for key, value in raw.items()}
 
 
 async def _read_bytes(path: Path) -> bytes:

@@ -37,8 +37,9 @@ Test: `uv run pytest -q tests/unit/test_net_http.py tests/unit/test_telegram_cli
 
 ## Step 3: One Telegram integer reader and one stored-overrides reader `[inline: owner rule, no DeepSeek worker]`
 
-Files: `channels/telegram/parse.py`, `client.py`, `setup.py`, `pipeline/overrides.py`, `pipeline/deliver.py`.
-Change: `int_value` (three copies) and `stored_overrides` (R-7.4, two copies) are public in one module and imported.
+Files: `channels/telegram/client.py`, `parse.py`, `setup.py`, `store/flow_b.py`, `pipeline/overrides.py`, `pipeline/deliver.py`.
+Change: `int_value` (three copies) and `stored_overrides` (R-7.4, two copies) are public in one module and imported
+(`channels/telegram/client.py` and `store/flow_b.py`, which their users already import).
 Test: `uv run pytest -q tests/unit/test_telegram_parse.py tests/unit/test_telegram_client.py tests/unit/test_telegram_setup.py tests/integration/test_pipeline_overrides.py tests/integration/test_pipeline_deliver.py`
 
 ## Step 4: A kernel screen table, used by expenses `[inline: shared design]`
