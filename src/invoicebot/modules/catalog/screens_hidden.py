@@ -158,11 +158,13 @@ async def _ask(ctx: CatalogContext, kind: _Kind, record: _Record) -> None:
     await ctx.set_focus(_STEP, focus_state(kind.list_screen, record=record.id))
     count = await kind.history(ctx, record.id)
     history = (
-        texts_es.PIECES["history_prices"].format(count=count) if count else texts_es.PIECES["no_history"]
+        ctx.texts[texts_es.PIECES["history_prices"]].format(count=count)
+        if count
+        else ctx.texts[texts_es.PIECES["no_history"]]
     )
     rows = [
-        button(ids.button_id(kind.hide_screen, "yes", record.id), texts_es.HIDE),
-        button(ids.button_id(kind.card, record=record.id), texts_es.CANCEL),
+        button(ids.button_id(kind.hide_screen, "yes", record.id), ctx.texts[texts_es.HIDE]),
+        button(ids.button_id(kind.card, record=record.id), ctx.texts[texts_es.CANCEL]),
     ]
     await show(ctx, "CA-012", rows, record=record.name, history=history)
 
@@ -185,7 +187,7 @@ async def _change(
     """Hide or show the record, say so and show its list; a repeated press changes nothing."""
     if record.hidden != hidden:
         await kind.set_hidden(ctx, record.id, hidden)
-    await show(ctx, "CA-195" if hidden else "CA-196", record=record.name, list=kind.list_title)
+    await show(ctx, "CA-195" if hidden else "CA-196", record=record.name, list=ctx.texts[kind.list_title])
     await ctx.open(kind.list_screen, msg)
 
 
@@ -204,8 +206,8 @@ async def _hidden_list(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
     shown = records[page * _HIDDEN_ROWS : (page + 1) * _HIDDEN_ROWS]
     rows = [button(ids.button_id(kind.card, record=record.id), record.name) for record in shown]
     if len(records) > (page + 1) * _HIDDEN_ROWS:
-        rows.append(button(ids.button_id("hidden", name, page + 1), texts_es.MORE))
-    rows.append(back(ids.button_id(name)))
+        rows.append(button(ids.button_id("hidden", name, page + 1), ctx.texts[texts_es.MORE]))
+    rows.append(back(ctx, ids.button_id(name)))
     # A name a row had to cut is written out in the message.
     cut = [clip(record.name) for record in shown if row_title(record.name) != record.name]
     lines = f"\n{numbered(cut)}" if cut else ""
@@ -215,7 +217,7 @@ async def _hidden_list(ctx: CatalogContext, msg: InboundMessage, arg: str) -> No
         ctx,
         "CA-198",
         rows,
-        record=texts_es.PIECES["hidden_title"].format(title=kind.list_title),
+        record=ctx.texts[texts_es.PIECES["hidden_title"]].format(title=ctx.texts[kind.list_title]),
         count=len(records),
         lines=lines,
     )

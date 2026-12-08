@@ -13,8 +13,11 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_db import clear_expenses
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.texts import merge
+from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.bank import store
 from invoicebot.modules.bank.api import BankLine, BookTotals, month_lines
+from invoicebot.modules.bank.texts_es import BANK
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -40,6 +43,9 @@ USD: dict[str, Any] = {
     "currency_folder": "Dolares",
 }
 BOOK = {("BCA", "PEN"): BookTotals(Decimal("1200.00"), Decimal("800.00"))}
+
+
+TEXTS = merge([KERNEL, BANK])
 
 
 def _erp(*accounts: dict[str, Any]) -> ErpConfig:
@@ -81,7 +87,7 @@ async def test_equal_totals_give_an_ok_line(conn: Conn) -> None:
 
     line = await _only(conn, _erp(PEN))
 
-    assert line == BankLine(
+    assert (line.account_code, line.ok, line.render(TEXTS)) == (
         "BA-PEN",
         True,
         "\nBanco A · PEN: entradas S/ 1,200.00 y salidas S/ 800.00, igual que el estado de cuenta.",
@@ -96,7 +102,9 @@ async def test_a_differing_side_is_named_with_its_difference(conn: Conn) -> None
     line = await _only(conn, _erp(PEN), book)
 
     assert not line.ok
-    assert line.text == "\n✗ Banco A · PEN: el libro difiere del estado de cuenta en salidas S/ 12.50."
+    assert (
+        line.render(TEXTS) == "\n✗ Banco A · PEN: el libro difiere del estado de cuenta en salidas S/ 12.50."
+    )
 
 
 async def test_both_sides_differing_are_joined(conn: Conn) -> None:
@@ -106,7 +114,7 @@ async def test_both_sides_differing_are_joined(conn: Conn) -> None:
 
     line = await _only(conn, _erp(PEN), book)
 
-    assert line.text == (
+    assert line.render(TEXTS) == (
         "\n✗ Banco A · PEN: el libro difiere del estado de cuenta en entradas S/ 10.00 y salidas S/ 12.50."
     )
 
@@ -115,7 +123,7 @@ async def test_no_statement_is_a_missing_line(conn: Conn) -> None:
     """R-G34: no statement row gives the missing line."""
     line = await _only(conn, _erp(PEN))
 
-    assert (line.ok, line.text) == (False, "\n✗ Banco A · PEN: falta el estado de cuenta.")
+    assert (line.ok, line.render(TEXTS)) == (False, "\n✗ Banco A · PEN: falta el estado de cuenta.")
 
 
 async def test_an_unreadable_total_is_an_unreadable_line(conn: Conn) -> None:
@@ -124,7 +132,7 @@ async def test_an_unreadable_total_is_an_unreadable_line(conn: Conn) -> None:
 
     line = await _only(conn, _erp(PEN))
 
-    assert (line.ok, line.text) == (False, "\n✗ Banco A · PEN: no pude leer los totales.")
+    assert (line.ok, line.render(TEXTS)) == (False, "\n✗ Banco A · PEN: no pude leer los totales.")
 
 
 async def test_usd_account_uses_usd_amounts_and_a_zero_book(conn: Conn) -> None:
@@ -134,7 +142,7 @@ async def test_usd_account_uses_usd_amounts_and_a_zero_book(conn: Conn) -> None:
     line = await _only(conn, _erp(USD), {})
 
     assert line.ok
-    assert line.text == (
+    assert line.render(TEXTS) == (
         "\nBanco A · USD: entradas USD 0.00 y salidas USD 0.00, igual que el estado de cuenta."
     )
 

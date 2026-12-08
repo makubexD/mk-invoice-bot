@@ -16,7 +16,7 @@ from invoicebot.kernel.registry import ModuleTask, TaskContext
 from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
-from invoicebot.modules.catalog.ruc import ruc_problem
+from invoicebot.modules.catalog.ruc import RucProblem, ruc_problem
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.sunat.port import (
     SunatBlocked,
@@ -53,7 +53,7 @@ class SupplierFacts:
 class Invalid:
     """The text is not a RUC; ``reason`` says why."""
 
-    reason: str
+    reason: RucProblem
 
 
 @dataclass(frozen=True)

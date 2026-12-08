@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from decimal import Decimal
 
+from invoicebot.kernel.texts_es import AND
 from invoicebot.modules.bank.names import account_title, money
 from invoicebot.modules.bank.settings import BankAccount, BankSettings
 from invoicebot.modules.bank.store import StatementRow
@@ -15,7 +16,6 @@ from invoicebot.modules.bank.texts_es import (
     BANK_LINE_SAME,
     BANK_LINE_UNREADABLE,
     DIFF_IN,
-    DIFF_JOINER,
     DIFF_OUT,
 )
 
@@ -30,36 +30,47 @@ class BookTotals:
 
 @dataclass(frozen=True)
 class BankLine:
-    """One line of the monthly check; ``ok`` is False when the line is one of the check's items."""
+    """One line of the monthly check; ``ok`` is False when the line is one of the check's items.
+
+    ``diffs`` is each side that differs, as its text id and amount.
+    """
 
     account_code: str
     ok: bool
-    text: str
+    text_id: str
+    values: Mapping[str, str]
+    diffs: tuple[tuple[str, str], ...] = ()
+
+    def render(self, texts: Mapping[str, str]) -> str:
+        """Return the line in the effective ``texts``, starting on a new line of GA-023."""
+        values = dict(self.values)
+        if self.diffs:
+            joiner = f" {texts[AND]} "
+            values["diffs"] = joiner.join(texts[side].format(amount=amount) for side, amount in self.diffs)
+        return "\n" + texts[self.text_id].format(**values)
 
 
 def _line(account: BankAccount, statement: StatementRow | None, book: BookTotals) -> BankLine:
-    title = account_title(account)
+    title = {"title": account_title(account)}
     if statement is None:
-        return BankLine(account.code, False, BANK_LINE_MISSING.format(title=title))
+        return BankLine(account.code, False, BANK_LINE_MISSING, title)
     if statement.total_in is None or statement.total_out is None:
-        return BankLine(account.code, False, BANK_LINE_UNREADABLE.format(title=title))
-    diffs: list[str] = []
-    if statement.total_in != book.total_in:
-        diffs.append(DIFF_IN.format(amount=money(abs(statement.total_in - book.total_in), account.currency)))
-    if statement.total_out != book.total_out:
-        diffs.append(
-            DIFF_OUT.format(amount=money(abs(statement.total_out - book.total_out), account.currency))
+        return BankLine(account.code, False, BANK_LINE_UNREADABLE, title)
+    diffs = tuple(
+        (side, money(abs(filed - booked), account.currency))
+        for side, filed, booked in (
+            (DIFF_IN, statement.total_in, book.total_in),
+            (DIFF_OUT, statement.total_out, book.total_out),
         )
-    if diffs:
-        return BankLine(
-            account.code, False, BANK_LINE_DIFFERS.format(title=title, diffs=DIFF_JOINER.join(diffs))
-        )
-    same = BANK_LINE_SAME.format(
-        title=title,
-        amount_in=money(book.total_in, account.currency),
-        amount_out=money(book.total_out, account.currency),
+        if filed != booked
     )
-    return BankLine(account.code, True, same)
+    if diffs:
+        return BankLine(account.code, False, BANK_LINE_DIFFERS, title, diffs)
+    same = title | {
+        "amount_in": money(book.total_in, account.currency),
+        "amount_out": money(book.total_out, account.currency),
+    }
+    return BankLine(account.code, True, BANK_LINE_SAME, same)
 
 
 def month_check(

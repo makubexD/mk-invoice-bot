@@ -57,12 +57,16 @@ def _name_key(ctx: CatalogContext, product: products.Product) -> str:
 async def _entries(ctx: CatalogContext, product: products.Product) -> list[tuple[str, str, str]]:
     """Return ``(button id, name, where it came from)``: merged products, then removable names."""
     merged = [
-        (ids.button_id("prodpart", record=member.id), member.name, texts_es.ALIAS_SOURCES["merge"])
+        (ids.button_id("prodpart", record=member.id), member.name, ctx.texts[texts_es.ALIAS_SOURCES["merge"]])
         for member in await products.merged_members(ctx.conn, product.id)
     ]
     removable = await products.removable_aliases(ctx.conn, product.id, _name_key(ctx, product))
     return merged + [
-        (ids.button_id("prodalias", str(product.id), a.id), a.raw, texts_es.ALIAS_SOURCES[a.source])
+        (
+            ids.button_id("prodalias", str(product.id), a.id),
+            a.raw,
+            ctx.texts[texts_es.ALIAS_SOURCES[a.source]],
+        )
         for a in removable
     ]
 
@@ -70,7 +74,7 @@ async def _entries(ctx: CatalogContext, product: products.Product) -> list[tuple
 async def _show_names(ctx: CatalogContext, product: products.Product, page: int = 0) -> None:
     # Typing here goes back to the card.
     await ctx.set_focus("prod_card", focus_state("product", record=product.id))
-    to_card = back(ids.button_id("product", record=product.id))
+    to_card = back(ctx, ids.button_id("product", record=product.id))
     entries = await _entries(ctx, product)
     if not entries:
         await show(ctx, "CA-230", [to_card], record=product.name)
@@ -81,11 +85,11 @@ async def _show_names(ctx: CatalogContext, product: products.Product, page: int 
     rows = [button(pressed, name) for pressed, name, _ in shown]
     if len(entries) > _PAGE_ROWS:
         # "Más" goes round, back to the first page after the last.
-        rows.append(button(ids.button_id("prodnames", f"p{page + 1}", product.id), texts_es.MORE))
+        rows.append(button(ids.button_id("prodnames", f"p{page + 1}", product.id), ctx.texts[texts_es.MORE]))
     rows.append(to_card)
     # A row cuts a long name, so the message writes each one out.
     lines = numbered(
-        [texts_es.PIECES["other_name"].format(name=_cut(name), source=source) for _, name, source in shown]
+        [texts_es.FORMATS["other_name"].format(name=_cut(name), source=source) for _, name, source in shown]
     )
     await show(ctx, "CA-231", rows, record=product.name, lines=lines)
 
@@ -115,8 +119,8 @@ async def _confirm(ctx: CatalogContext, member: products.Product, kept: products
     state = focus_state("product", record=kept.id, draft={"member": member.id})
     await ctx.set_focus(_CONFIRM, state)
     rows = [
-        button(ids.button_id("prodsep", record=member.id), texts_es.SEPARATE),
-        button(ids.button_id("product", record=kept.id), texts_es.CANCEL),
+        button(ids.button_id("prodsep", record=member.id), ctx.texts[texts_es.SEPARATE]),
+        button(ids.button_id("product", record=kept.id), ctx.texts[texts_es.CANCEL]),
     ]
     await show(ctx, "CA-232", rows, record=kept.name, member=clip(member.name), kept=clip(kept.name))
 
@@ -176,11 +180,11 @@ async def _offer(ctx: CatalogContext, product: products.Product, alias: products
     await ctx.set_focus(_CHOOSING, state)
     pair = str(product.id)
     rows = [
-        button(ids.button_id("aliassplit", pair, alias.id), texts_es.MAKE_PRODUCT),
-        button(ids.button_id("aliasdel", pair, alias.id), texts_es.REMOVE),
-        button(ids.button_id("product", record=product.id), texts_es.CANCEL),
+        button(ids.button_id("aliassplit", pair, alias.id), ctx.texts[texts_es.MAKE_PRODUCT]),
+        button(ids.button_id("aliasdel", pair, alias.id), ctx.texts[texts_es.REMOVE]),
+        button(ids.button_id("product", record=product.id), ctx.texts[texts_es.CANCEL]),
     ]
-    source = texts_es.ALIAS_SOURCES[alias.source]
+    source = ctx.texts[texts_es.ALIAS_SOURCES[alias.source]]
     await show(ctx, "CA-234", rows, record=product.name, name=clip(alias.raw), source=source)
 
 

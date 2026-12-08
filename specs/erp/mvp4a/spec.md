@@ -230,6 +230,20 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-010 | Carpeta de los estados de cuenta: {link}                                                                                                                                           |
 | BA-011 | {account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}.                                                                                   |
 | BA-012 | Carpeta de estados                                                                                                                                                                 |
+| BA-101 | Enviar estados                                                                                                                                                                     |
+| BA-102 | Recordarme mañana                                                                                                                                                                  |
+| BA-103 | Ver carpeta                                                                                                                                                                        |
+| BA-501 | Quité la clave y lo guardé como                                                                                                                                                    |
+| BA-502 | Lo guardé como                                                                                                                                                                     |
+| BA-503 | {title}: entradas {amount_in} y salidas {amount_out}, igual que el estado de cuenta.                                                                                               |
+| BA-504 | ✗ {title}: el libro difiere del estado de cuenta en {diffs}.                                                                                                                       |
+| BA-505 | ✗ {title}: falta el estado de cuenta.                                                                                                                                              |
+| BA-506 | ✗ {title}: no pude leer los totales.                                                                                                                                               |
+| BA-507 | entradas {amount}                                                                                                                                                                  |
+| BA-508 | salidas {amount}                                                                                                                                                                   |
+| BA-509 | y {n} más                                                                                                                                                                          |
+| BA-510 | soles                                                                                                                                                                              |
+| BA-511 | dólares                                                                                                                                                                            |
 
 GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
 

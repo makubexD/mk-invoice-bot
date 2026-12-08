@@ -4,10 +4,11 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterable, Sequence
+from collections.abc import Iterable, Mapping, Sequence
 from decimal import Decimal
 
 from invoicebot.modules.bank.settings import BankAccount
+from invoicebot.modules.bank.texts_es import CURRENCY_WORDS, MORE_LINES
 
 MONTHS = (
     "enero",
@@ -37,7 +38,6 @@ _LIST_NAME_MAX = 20
 _RUN_MIN = 4
 _CENTURY = 2000
 _STANDARD = re.compile(r"(\d{4})-(\d{2})_([A-Z0-9-]+)_(PEN|USD)_(\d{4})\.pdf", re.IGNORECASE)
-_CURRENCY_WORDS = {"PEN": "soles", "USD": "dólares"}
 _MONEY_PREFIX = {"PEN": "S/ ", "USD": "USD "}
 
 
@@ -112,19 +112,19 @@ def parse_file_name(name: str, accounts: Sequence[BankAccount]) -> tuple[str, in
     return _standard_match(name, accounts) or _legacy_match(name, accounts)
 
 
-def currency_word(currency: str) -> str:
-    """``soles`` or ``dólares`` for ``PEN`` or ``USD``."""
-    return _CURRENCY_WORDS[currency]
+def currency_word(texts: Mapping[str, str], currency: str) -> str:
+    """``soles`` or ``dólares`` for ``PEN`` or ``USD``, from the effective ``texts``."""
+    return texts[CURRENCY_WORDS[currency]]
 
 
-def account_label(account: BankAccount) -> str:
+def account_label(texts: Mapping[str, str], account: BankAccount) -> str:
     """``Banco A · soles``, as the texts show an account (BA texts)."""
-    return f"{account.name} · {currency_word(account.currency)}"
+    return f"{account.name} · {currency_word(texts, account.currency)}"
 
 
-def account_list_label(account: BankAccount) -> str:
+def account_list_label(texts: Mapping[str, str], account: BankAccount) -> str:
     """``account_label`` for a list line, the name cut to 20 characters (spec §4)."""
-    return f"{account.name[:_LIST_NAME_MAX]} · {currency_word(account.currency)}"
+    return f"{account.name[:_LIST_NAME_MAX]} · {currency_word(texts, account.currency)}"
 
 
 def account_title(account: BankAccount) -> str:
@@ -167,8 +167,8 @@ def month_runs(months: Iterable[tuple[int, int]], last_year: int) -> str:
     return ", ".join(parts)
 
 
-def capped(lines: Sequence[str], limit: int = 9) -> list[str]:
+def capped(texts: Mapping[str, str], lines: Sequence[str], limit: int = 9) -> list[str]:
     """At most ``limit`` lines, then ``y {n} más`` for the rest (spec §4)."""
     if len(lines) <= limit:
         return list(lines)
-    return [*lines[:limit], f"y {len(lines) - limit} más"]
+    return [*lines[:limit], texts[MORE_LINES].format(n=len(lines) - limit)]

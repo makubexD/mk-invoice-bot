@@ -95,7 +95,7 @@ def item_lines(found: month_check.Findings, texts: Mapping[str, str]) -> list[st
     items += [texts[PIECES["item_no_folder"]].format(concept=c) for c in found.rows_without_folder]
     items += [texts[PIECES["item_invoice"]].format(number=n, vendor=v) for n, v in found.missing_invoices]
     items += _other_findings(found, texts)
-    items += [line.text.strip().removeprefix("✗ ") for line in found.bank if not line.ok]
+    items += [line.render(texts).strip().removeprefix("✗ ") for line in found.bank if not line.ok]
     return [cut(f"✗ {item}", _ITEM_MAX) for item in items]
 
 
@@ -115,7 +115,7 @@ def text_values(found: month_check.Findings, record: str, texts: Mapping[str, st
         "count_lines": _counted(texts, "unpaid", len(found.unpaid))
         + _counted(texts, "no_folder", len(found.rows_without_folder))
         + _counted(texts, "invoices", len(found.missing_invoices), vendors=_vendors(found, texts)),
-        "bank_lines": "".join(line.text for line in found.bank),
+        "bank_lines": "".join(line.render(texts) for line in found.bank),
     }
     bare = texts["GA-023"].format(other_lines="", **values)
     room = _MESSAGE_MAX - len(f"{heading(rights.AREA, record)}\n{bare}")
