@@ -19,7 +19,9 @@ from http.cookiejar import CookieJar, DefaultCookiePolicy
 from pathlib import Path
 
 import httpx
+import psycopg
 import pyrage  # type: ignore[import-untyped]  # pyrage ships no type information
+import yaml
 from fastapi import FastAPI
 from fastapi.responses import JSONResponse
 
@@ -62,8 +64,8 @@ from invoicebot.config.models import (
 from invoicebot.erp_seams import (
     LateSeams,
     SeamInputs,
-    bank_drive_account,
     company_mail_account,
+    drive_account,
     expenses_settings,
     receipts_settings,
     with_bank,
@@ -85,11 +87,14 @@ from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolF
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
+from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -289,6 +294,8 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
 
 
 #: Per-request timeout for the shared HTTP clients and the GitHub App (R-1.4, R-11.10).
+#: How long startup waits for the database to read the module choices.
+CHOICES_TIMEOUT_S = 5.0
 HTTP_TIMEOUT_S = 30.0
 #: The Microsoft account flow B files through and the backup uploads with (R-7.1, D119).
 MICROSOFT_ACCOUNT = PERSONAL_MICROSOFT_ACCOUNT
@@ -410,8 +417,6 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
     assert_no_plain_secrets(os.environ)
     runtime = _load_runtime(settings)
     cfg = runtime.cfg
-    directory = runtime.directory
-    rules = runtime.rules
     store = _load_secrets(settings)
     configure_logging(store.values())
     async with (
@@ -443,6 +448,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             settings.data_dir,
         )
         late = LateSeams()
+        choices = await _module_choices(pool, settings.config_path.parent)
         erp = await _erp_for(
             pool,
             settings.config_path.parent,
@@ -455,8 +461,16 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     media=late.media,
                     data_dir=settings.data_dir,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
+                    choices=choices,
                 ),
-                SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
+                SeamInputs(
+                    cfg,
+                    settings.config_path.parent,
+                    http,
+                    late.tokens,
+                    prefixes.image,
+                    _erp_in_use(settings.config_path.parent, choices),
+                ),
                 store,
             ),
         )
@@ -484,7 +498,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         _mount_routers(app, wirings)
         # One token source per Google account for the whole process: two instances on the
         # same token file would race on a refresh (D135).
-        google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings))
+        google_tokens = _google_tokens(settings, cfg, http, store, _erp_google_accounts(settings, choices))
         sources = _media_sources(wirings)
         late.fill(ChannelMedia(sources, settings.data_dir / "erp" / "media", cfg.limits.media), google_tokens)
         started = _Started(
@@ -492,8 +506,8 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             cfg=cfg,
             pool=pool,
             store=store,
-            directory=directory,
-            rules=rules,
+            directory=runtime.directory,
+            rules=runtime.rules,
             prefixes=prefixes,
             sunat_port=sunat_port,
             sources=sources,
@@ -505,14 +519,16 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             probe_http=probe_http,
         )
         handlers = _job_handlers(started)
-        deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
+        deliver = _deliver_handlers(settings, cfg, started.directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
         worker = Worker(
             pool,
             _for_receipt_users(
                 erp,
                 cfg,
-                _ViewSteps(pool, settings, prefixes, directory, http, sunat_secrets, sources, google_tokens),
+                _ViewSteps(
+                    pool, settings, prefixes, started.directory, http, sunat_secrets, sources, google_tokens
+                ),
                 handlers,
             ),
             on_dead=partial(notify_dead, profiles=cfg.profiles),
@@ -1205,15 +1221,41 @@ def _google_tokens(
     }
 
 
-def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
-    expenses = expenses_settings(settings.config_path.parent)
-    bank = bank_drive_account(settings.config_path.parent)
+async def _module_choices(pool: Pool, config_dir: Path) -> tuple[StoredSetting, ...]:
+    """Return the stored ERP settings, which hold what the admin chose for the modules (E-D520).
+
+    Raises:
+        psycopg.OperationalError: no database while the file enables a module, which the admin
+            may have switched off: it must not start on the file alone.
+    """
+    try:
+        async with pool.connection(timeout=CHOICES_TIMEOUT_S) as conn:
+            return tuple(await stored_settings(conn))
+    except psycopg.OperationalError:
+        in_file = _erp_in_use(config_dir, ())
+        if in_file is not None and in_file.enabled:
+            raise
+        logger.warning("no database: the admin's module choices are not in use")
+        return ()
+
+
+def _erp_in_use(config_dir: Path, choices: Sequence[StoredSetting]) -> ErpConfig | None:
+    """Return the ERP config in use, None when the file cannot be used; the kernel logs why."""
+    try:
+        return effective_erp_config(config_dir, choices)
+    except (ValueError, yaml.YAMLError, OSError):
+        return None
+
+
+def _erp_google_accounts(settings: Settings, choices: Sequence[StoredSetting] = ()) -> tuple[str, ...]:
+    erp = _erp_in_use(settings.config_path.parent, choices)
+    expenses = expenses_settings(erp)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    receipt = receipts_settings(settings.config_path.parent)
+    receipt = receipts_settings(erp)
     extra = (
-        bank,
+        None if erp is None else drive_account(erp),
         None if receipt is None else receipt.account,
-        company_mail_account(settings.config_path.parent),
+        company_mail_account(erp),
     )
     return tuple(dict.fromkeys((*accounts, *(account for account in extra if account is not None))))
 

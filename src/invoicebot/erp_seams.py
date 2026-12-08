@@ -97,22 +97,30 @@ class SeamInputs:
         """
         return self.override or load_usable_erp_config(self.config_dir)
 
+    def erp_or_none(self) -> ErpConfig | None:
+        """As :meth:`erp`, None when the file cannot be used; the kernel logs why."""
+        try:
+            return self.erp()
+        except (ValueError, yaml.YAMLError, OSError):
+            return None
 
-def expenses_settings(config_dir: Path, erp: ErpConfig | None = None) -> ExpenseSettings | None:
+
+def expenses_settings(erp: ErpConfig | None) -> ExpenseSettings | None:
     """Return the settings of an enabled ``expenses``, or None when it is off or its config is bad.
 
     The kernel logs why a bad config turns the modules off, so nothing is logged here.
     """
+    if erp is None or "expenses" not in erp.enabled:
+        return None
     try:
-        erp = erp or load_usable_erp_config(config_dir)
-        return ExpenseSettings.from_erp(erp) if "expenses" in erp.enabled else None
-    except (ValueError, yaml.YAMLError, OSError):
+        return ExpenseSettings.from_erp(erp)
+    except ValueError:
         return None
 
 
 def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive, Sheets, the mailbox and the file reader when ``expenses`` is on."""
-    settings = expenses_settings(inputs.config_dir, inputs.override)
+    settings = expenses_settings(inputs.erp_or_none())
     if settings is None:
         return deps
     cfg = inputs.cfg
@@ -133,18 +141,19 @@ def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def receipts_settings(config_dir: Path, erp: ErpConfig | None = None) -> ReceiptSettings | None:
+def receipts_settings(erp: ErpConfig | None) -> ReceiptSettings | None:
     """Return the settings of an enabled ``receipts``, or None when it is off or its config is bad."""
+    if erp is None or "receipts" not in erp.enabled:
+        return None
     try:
-        erp = erp or load_usable_erp_config(config_dir)
-        return ReceiptSettings.from_erp(erp) if "receipts" in erp.enabled else None
-    except (ValueError, yaml.YAMLError, OSError):
+        return ReceiptSettings.from_erp(erp)
+    except ValueError:
         return None
 
 
 def with_receipts(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive and Sheets when ``receipts`` is on, so "Ajustes" can check them (R-U2)."""
-    settings = receipts_settings(inputs.config_dir, inputs.override)
+    settings = receipts_settings(inputs.erp_or_none())
     if settings is None:
         return deps
     if inputs.cfg.google is None:
@@ -169,12 +178,11 @@ def drive_account(erp: ErpConfig) -> str | None:
 
 def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive and Sheets when an operations module is on (E-D269)."""
-    try:
-        erp = inputs.erp()
-    except (ValueError, yaml.YAMLError, OSError):
+    erp = inputs.erp_or_none()
+    if erp is None or inputs.cfg.google is None:
         return deps
     account = drive_account(erp)
-    if not set(_OPERATIONS_MODULES) & set(erp.enabled) or account is None or inputs.cfg.google is None:
+    if not set(_OPERATIONS_MODULES) & set(erp.enabled) or account is None:
         return deps
     return replace(
         deps,
@@ -183,18 +191,14 @@ def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def company_mail_account(config_dir: Path, erp: ErpConfig | None = None) -> str | None:
-    """Return ``mail.account`` of the file in ``config_dir``, None when there is none to read (R-Q9)."""
-    try:
-        mail = (erp or load_usable_erp_config(config_dir)).mail
-    except (ValueError, yaml.YAMLError, OSError):
-        return None
-    return None if mail is None else mail.account
+def company_mail_account(erp: ErpConfig | None) -> str | None:
+    """Return ``mail.account``, None when there is none (R-Q9)."""
+    return None if erp is None or erp.mail is None else erp.mail.account
 
 
 def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with the company mailbox when ``erp.yaml`` has a ``mail`` section (R-Q9)."""
-    account, google = company_mail_account(inputs.config_dir, inputs.override), inputs.cfg.google
+    account, google = company_mail_account(inputs.erp_or_none()), inputs.cfg.google
     if account is None or google is None:
         return deps
     mailbox = GmailCompanyMail(
@@ -205,14 +209,6 @@ def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
         max_message_bytes=google.max_message_bytes,
     )
     return replace(deps, company_mail=mailbox)
-
-
-def bank_drive_account(config_dir: Path) -> str | None:
-    """Return :func:`drive_account` of the file in ``config_dir``, None when it cannot be read."""
-    try:
-        return drive_account(load_usable_erp_config(config_dir))
-    except (ValueError, yaml.YAMLError, OSError):
-        return None
 
 
 def with_bank(

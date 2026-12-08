@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from functools import partial
@@ -19,7 +19,7 @@ from invoicebot.channels.whatsapp.transport import Notice
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
-from invoicebot.kernel.config import ErpConfig, load_usable_erp_config
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import KernelServices, ReceiptIntake, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import (
     DailySettings,
@@ -36,10 +36,11 @@ from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.module_health import build_modules
+from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import Module, Registry
-from invoicebot.kernel.setting_store import stored_settings
+from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
 from invoicebot.kernel.summary import Summary
@@ -116,6 +117,8 @@ class ModuleDeps:
     receipt_sheets: SheetValues | None = None
     #: Not a module's need but the kernel's: capture for receipt users, from outside the ERP (R-U3).
     receipt_intake: ReceiptIntakeFactory | None = None
+    #: The stored settings read at startup; the admin's module choices are among them (E-D520).
+    choices: tuple[StoredSetting, ...] = ()
 
 
 #: Builds the receipt users' intake from the enabled modules and the database people (R-U3).
@@ -276,7 +279,7 @@ def erp_registry(
     others still start; ``registry.off`` says why. Every module stays off, with an error log,
     for a file that cannot be used as a whole or modules that clash.
     """
-    erp = _load(config_dir)
+    erp = _load(config_dir, () if deps is None else deps.choices)
     if erp is None or not erp.enabled:
         return None
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
@@ -291,10 +294,10 @@ def erp_registry(
     return registry, erp
 
 
-def _load(config_dir: Path) -> ErpConfig | None:
+def _load(config_dir: Path, choices: Sequence[StoredSetting]) -> ErpConfig | None:
     """Load ``erp.yaml``, logging why an unreadable or invalid file turns ERP off."""
     try:
-        erp = load_usable_erp_config(config_dir)
+        erp = effective_erp_config(config_dir, choices)
     except (ValidationError, yaml.YAMLError, OSError, UnicodeDecodeError) as err:
         # The error type only: a validation message can echo the file's values.
         logger.error("erp.yaml rejected (%s): %s", type(err).__name__, _MODULES_OFF)
