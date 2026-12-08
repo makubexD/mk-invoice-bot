@@ -79,6 +79,11 @@ def _cut(title: str, limit: int) -> str:
     return title if len(title) <= limit else f"{title[: limit - 1]}…"
 
 
+#: Hand a receipt user's message to capture in the caller's transaction; False when capture does
+#: not take it from them, so the kernel answers instead (R-U3).
+type ReceiptIntake = Callable[[AsyncConnection[Any], InboundMessage], Awaitable[bool]]
+
+
 @dataclass(frozen=True)
 class KernelServices:
     """What the kernel shares across messages: database people, addresses, time zone and the Menú hook."""
@@ -97,6 +102,8 @@ class KernelServices:
     #: The enabled modules and their texts, for a message built outside a module (R-K30, R-K33).
     registry: Registry = field(kw_only=True, default_factory=lambda: Registry.build([], frozenset()))
     join_limits: JoinLimits = field(kw_only=True, default_factory=JoinLimits)
+    #: Capture for a receipt user (R-U3); None while the receipts module is off (R-U2).
+    receipts: ReceiptIntake | None = field(kw_only=True, default=None)
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:

@@ -19,7 +19,7 @@ from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.config import ErpConfig, load_erp_config
-from invoicebot.kernel.context import KernelServices, address_taken_for, recipient_channel_for
+from invoicebot.kernel.context import KernelServices, ReceiptIntake, address_taken_for, recipient_channel_for
 from invoicebot.kernel.daily import DailySettings, module_daily_tasks, module_periodic_loops
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
@@ -61,7 +61,12 @@ class ModuleDeps:
     #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
     receipt_folders: Folders | None = None
     receipt_sheets: SheetValues | None = None
+    #: Not a module's need but the kernel's: capture for receipt users, from outside the ERP (R-U3).
+    receipt_intake: ReceiptIntakeFactory | None = None
 
+
+#: Builds the receipt users' intake from the enabled modules and the database people (R-U3).
+type ReceiptIntakeFactory = Callable[[Registry, DbSenders], ReceiptIntake | None]
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
 #: none); ``modules.AVAILABLE`` maps names to these.
@@ -96,7 +101,8 @@ async def erp_wiring(
     Only an enabled setup touches the database: it mirrors the config profiles into ``k_people``
     loads the database people into the one ``DbSenders`` the channels share (R-K19) and the
     changed texts and settings into the registry's live views (admin spec R-A3, R-A16).
-    ``deps`` is handed to every module factory.
+    ``deps`` is handed to every module factory, and its ``receipt_intake`` builds capture's intake
+    for receipt users from the modules and the database people (R-U3).
     """
     built = erp_registry(config_dir, cfg, available, deps=deps)
     if built is None:
@@ -128,6 +134,7 @@ async def erp_wiring(
         code_key=code_key,
         registry=registry,
         join_limits=erp.join_requests,
+        receipts=_receipt_intake(deps, registry, senders),
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
     settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))
@@ -140,6 +147,12 @@ async def erp_wiring(
     template = erp.notices.whatsapp_template
     holder = None if template is None else HeldMessages(pool, texts, template)
     return ErpWiring(front_door, services, daily_tasks, periodic, holder)
+
+
+def _receipt_intake(deps: ModuleDeps | None, registry: Registry, senders: DbSenders) -> ReceiptIntake | None:
+    if deps is None or deps.receipt_intake is None:
+        return None
+    return deps.receipt_intake(registry, senders)
 
 
 def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:

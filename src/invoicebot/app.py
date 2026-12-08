@@ -189,6 +189,7 @@ from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
+from invoicebot.wiring import receipts as receipt_wiring
 from invoicebot.wiring.channels import SENDER_HASH_KEY, ChannelBuilder, ChannelWiring, channel_secrets
 from invoicebot.wiring.console import ConsoleBuilder
 from invoicebot.wiring.telegram import TelegramBuilder
@@ -679,7 +680,12 @@ async def _erp_for(
     if not shared.enabled:
         return None
     return await erp_wiring(
-        pool, config_dir, cfg, AVAILABLE_MODULES, code_key=shared.get(SENDER_HASH_KEY), deps=deps
+        pool,
+        config_dir,
+        cfg,
+        AVAILABLE_MODULES,
+        code_key=shared.get(SENDER_HASH_KEY),
+        deps=replace(deps, receipt_intake=partial(receipt_wiring.intake, cfg)),
     )
 
 
@@ -1047,8 +1053,8 @@ def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
     expenses = expenses_settings(settings.config_path.parent)
     bank = bank_drive_account(settings.config_path.parent)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    receipts = receipts_settings(settings.config_path.parent)
-    extra = (bank, None if receipts is None else receipts.account)
+    receipt = receipts_settings(settings.config_path.parent)
+    extra = (bank, None if receipt is None else receipt.account)
     return (*accounts, *(account for account in extra if account is not None and account not in accounts))
 
 

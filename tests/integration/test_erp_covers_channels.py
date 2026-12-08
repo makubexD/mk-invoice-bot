@@ -356,6 +356,20 @@ async def test_a_past_or_impossible_date_is_asked_again(world: _World, date_text
     assert await world.audit_count("cover_started") == 0
 
 
+async def test_receipts_are_never_left_to_someone_else(world: _World) -> None:
+    """R-U1: a person whose only area is ``recibos`` has nothing a cover can pass on."""
+    async with world.pool.connection() as conn:
+        assert await store.revoke(conn, ANA.profile_id, "ventas")
+        await store.grant(conn, ANA.profile_id, "recibos", ANA.profile_id, datetime(2026, 12, 1, tzinfo=UTC))
+    menu = await world.send(text="/admin")
+    permissions = await world.press(menu, "Permisos")
+    covered_list = await world.press(permissions, "Dejar a cargo")
+
+    reply = await world.press(covered_list, ANA_NAME)
+
+    assert reply.rule_id == "AD-024"
+
+
 async def test_a_person_with_no_areas_has_nothing_to_leave(world: _World) -> None:
     """R-K20: Ana with no areas left replies AD-024 and asks nobody."""
     async with world.pool.connection() as conn:
