@@ -63,6 +63,8 @@ class TelegramWebhookDeps:
     client: TelegramClient
     on_invite_start: InviteHandler | None = None
     on_join: JoinHandler | None = None
+    #: What to alert an unknown presser with, if anything (R-K35).
+    stale_press_alert: Callable[[], str | None] | None = None
 
 
 def _secret_matches(header: str | None, secret: str) -> bool:
@@ -106,9 +108,19 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
                 await _answer_callback_query(deps.client, query_id, deadline)
             for settled in parsed.settled:
                 await _settle_keyboard(deps.client, settled, deadline)
+            await _alert_stale_presses(deps, parsed.stale_presses, deadline)
         return response
 
     return router
+
+
+async def _alert_stale_presses(deps: TelegramWebhookDeps, query_ids: list[str], deadline: float) -> None:
+    """Tell an unknown presser they have no access; without ERP they get nothing (R-K35)."""
+    alert = None if deps.stale_press_alert is None else deps.stale_press_alert()
+    if alert is None:
+        return
+    for query_id in query_ids:
+        await _answer_callback_query(deps.client, query_id, deadline, alert)
 
 
 async def _unknown_arrivals(deps: TelegramWebhookDeps, parsed: ParsedUpdate, stored: Response) -> Response:
@@ -160,11 +172,13 @@ async def _refuse(client: TelegramClient, chat_id: int, text: str, deadline: flo
         logger.warning("invite refusal not sent", extra={"error_type": type(exc).__name__})
 
 
-async def _answer_callback_query(client: TelegramClient, query_id: str, deadline: float) -> None:
+async def _answer_callback_query(
+    client: TelegramClient, query_id: str, deadline: float, alert: str | None = None
+) -> None:
     """Acknowledge one button press by the request's ``deadline``, logging a failure (D177, D228)."""
     try:
         async with asyncio.timeout_at(deadline):
-            await client.answer_callback_query(query_id)
+            await client.answer_callback_query(query_id, alert)
     except (TelegramError, TimeoutError) as exc:
         logger.warning("answerCallbackQuery failed", extra={"error_type": type(exc).__name__})
 

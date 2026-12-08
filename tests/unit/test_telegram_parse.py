@@ -442,3 +442,13 @@ def test_known_sender_invite_start_is_a_normal_message(invite_index: ProfileInde
 
     assert _only(parsed).text == INVITE_TEXT
     assert parsed.invite_starts == []
+
+
+def test_unknown_sender_press_is_reported_as_stale_and_asks_nothing(index: ProfileIndex) -> None:
+    """R-K35: the press id is kept for the alert; no request to join."""
+    parsed = _pressed(index, sender=UNKNOWN_USER_ID)
+
+    assert len(parsed.stale_presses) == 1
+    assert parsed.join_asks == []
+    assert parsed.messages == []
+    assert parsed.callback_query_ids == []

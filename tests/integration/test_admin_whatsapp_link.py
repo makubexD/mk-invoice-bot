@@ -15,6 +15,7 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN, hash_code
 from invoicebot.modules.admin.handler import PICK_PREFIX, tag_of
+from invoicebot.store.invoices import touch_window
 from invoicebot.store.whatsapp_ids import Binding, bind
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
@@ -160,3 +161,29 @@ async def test_a_linked_person_is_unlinked_before_a_new_code(owner: Owner) -> No
     assert done.rule_id == "AD-139"
     assert await _rows(owner, "SELECT 1 FROM whatsapp_user_ids WHERE profile_id = 'yo'") == []
     assert await _rows(owner, "SELECT 1 FROM k_link_codes WHERE used_at IS NULL AND expires_at > now()") == []
+
+
+async def test_a_person_who_came_by_whatsapp_has_neither_link_button(owner: Owner) -> None:
+    """R-K29, E-D443: one never written keeps "Vincular"; once written, old presses change nothing."""
+    async with owner.chat.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Wa Ejemplo", whatsapp="51900000055", now=_SINCE)
+    owner.chat.front_door.services.db_senders.add(person)
+    tag = tag_of(person.profile_id)
+    [before] = await owner.say(button_id=f"{PICK_PREFIX}{tag}")
+    assert "Vincular WhatsApp" in titles(before)
+    async with owner.chat.pool.connection() as conn:
+        await touch_window(conn, "whatsapp", person.profile_id, _SINCE)
+        await bind(conn, Binding("PE.came", person.profile_id))
+
+    [screen] = await owner.say(button_id=f"{PICK_PREFIX}{tag}")
+    [linked] = await owner.say(button_id=f"ad_wlink_{tag}")
+    [unlinked] = await owner.say(button_id=f"ad_wunlink_{tag}")
+
+    assert not {"Vincular WhatsApp", "Desvincular WhatsApp"} & set(titles(screen))
+    assert (linked.rule_id, unlinked.rule_id) == ("AD-004", "AD-004")
+    assert await _rows(owner, "SELECT 1 FROM k_link_codes") == []
+    assert await _rows(owner, "SELECT 1 FROM whatsapp_user_ids WHERE user_id = 'PE.came'") != []
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("DELETE FROM whatsapp_user_ids WHERE user_id = 'PE.came'")
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (person.profile_id,))
+        await conn.execute("DELETE FROM k_people WHERE profile_id = %s", (person.profile_id,))

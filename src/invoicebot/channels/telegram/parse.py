@@ -68,7 +68,8 @@ class InviteStart:
 class ParsedUpdate:
     """Messages accepted from one update, rejected senders' digests, presses to ack and to settle (D195).
 
-    ``invite_starts`` holds the invite links unknown senders opened (E-D011).
+    ``invite_starts`` holds the invite links unknown senders opened (E-D011), and
+    ``stale_presses`` the ids of the buttons unknown senders pressed (R-K35).
     """
 
     messages: list[InboundMessage]
@@ -77,6 +78,7 @@ class ParsedUpdate:
     settled: list[SettledKeyboard]
     invite_starts: list[InviteStart] = field(default_factory=list)
     join_asks: list[JoinAsk] = field(default_factory=list)
+    stale_presses: list[str] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -207,7 +209,7 @@ def _parse_callback(
         return _empty()
     profile_id = index.resolve("telegram", sender_id)
     if profile_id is None:
-        return _unknown_sender(sender_hash_key, sender_id)
+        return replace(_unknown_sender(sender_hash_key, sender_id), stale_presses=[query_id])
     return ParsedUpdate(
         messages=[
             InboundMessage(

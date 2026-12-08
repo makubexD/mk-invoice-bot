@@ -294,6 +294,23 @@ async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
     return [Person(profile_id=row[0], display_name=row[1]) for row in await cur.fetchall()]
 
 
+async def lock_active(conn: AsyncConnection[Any], profile_ids: tuple[str, str]) -> bool:
+    """Whether both people are still active, held so until the caller commits. Does not commit."""
+    cur = await conn.execute(
+        "SELECT 1 FROM k_people WHERE profile_id = ANY(%s) AND active FOR SHARE", (list(profile_ids),)
+    )
+    return len(await cur.fetchall()) == len(set(profile_ids))
+
+
+async def person_names(conn: AsyncConnection[Any]) -> dict[str, str]:
+    """Return everyone's name, removed people too: their records stay theirs (R-K34).
+
+    For saying who did something; ``list_people`` is who is here now. Does not commit.
+    """
+    cur = await conn.execute("SELECT profile_id, display_name FROM k_people")
+    return {str(profile_id): str(name) for profile_id, name in await cur.fetchall()}
+
+
 async def people_emails(conn: AsyncConnection[Any]) -> frozenset[str]:
     """Return the e-mail of everyone who has one, lower-cased. Does not commit."""
     cur = await conn.execute("SELECT lower(email) FROM k_people WHERE email IS NOT NULL")
@@ -531,6 +548,20 @@ async def add_code_failure(conn: AsyncConnection[Any], sender_key: str) -> None:
 async def whatsapp_linked(conn: AsyncConnection[Any], profile_id: str) -> bool:
     """Whether a code linked a WhatsApp to the person (R-K29). Does not commit."""
     return await whatsapp_ids.unnumbered_user_id(conn, profile_id) is not None
+
+
+async def came_by_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether a person added in chat has no Telegram and has written on WhatsApp (E-D443).
+
+    Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT 1 FROM k_people p JOIN channel_windows w ON w.recipient = p.profile_id "
+        "AND w.channel = 'whatsapp' "
+        "WHERE p.profile_id = %s AND p.source = 'db' AND p.telegram_user_id IS NULL",
+        (profile_id,),
+    )
+    return await cur.fetchone() is not None
 
 
 async def unlink_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> None:

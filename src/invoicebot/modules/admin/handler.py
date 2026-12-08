@@ -41,6 +41,7 @@ from invoicebot.modules.admin import (
     messages,
     notices,
     person_email,
+    remove,
     settings_change,
     settings_screens,
 )
@@ -207,6 +208,8 @@ class AdminHandler:
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
+            (remove.ASK_PREFIX, self._ask_removal),
+            (remove.YES_PREFIX, self._remove),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
             (join.ROW_PREFIX, join.show_card),
@@ -323,6 +326,32 @@ class AdminHandler:
         await ctx.set_focus(PERSON_STEP, {"page": _state(ctx).get("page", 0), "person": person.profile_id})
         await self._show_person(ctx, "AD-004", person, later=later)
 
+    async def _ask_removal(self, ctx: ModuleContext, tag: str) -> None:
+        """Ask to confirm the removal of the button's person (AD-171, R-K34)."""
+        person = await _person_by_tag(ctx, tag)
+        if person is None or not await remove.offered(ctx, person.profile_id):
+            await self._pick(ctx, tag)
+            return
+        back = Button(id=f"{PICK_PREFIX}{tag}", title=ctx.texts["AD-113"])
+        await remove.ask(ctx, person, tag, back)
+
+    async def _remove(self, ctx: ModuleContext, tag: str) -> None:
+        """Remove the person whose confirm step is open; an old "Sí" only shows the menu (R-K34)."""
+        state = _step_state(ctx, remove.STEP)
+        person = await _person_by_tag(ctx, tag)
+        if (
+            state is None
+            or person is None
+            or state["person"] != person.profile_id
+            or not await remove.offered(ctx, person.profile_id)
+        ):
+            await self._menu(ctx)
+            if state is not None:
+                await ctx.set_focus(remove.STEP, state)  # the newer confirm card keeps waiting
+            return
+        if not await remove.run(ctx, person):
+            await self._menu(ctx)
+
     async def _ask_email(self, ctx: ModuleContext, tag: str) -> None:
         """Ask for the e-mail of the button's person (R-A22)."""
         if (person := await _person_by_tag(ctx, tag)) is None:
@@ -333,7 +362,7 @@ class AdminHandler:
     async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Store a one-use code that links a WhatsApp to the button's person (AD-095, R-K26)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
+        if person is None or not await self._may_link(ctx, person.profile_id):
             await self._pick(ctx, tag)
             return
         if await store.whatsapp_linked(ctx.conn, person.profile_id):
@@ -349,7 +378,7 @@ class AdminHandler:
     async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
+        if person is None or not await self._may_link(ctx, person.profile_id):
             await self._pick(ctx, tag)
             return
         await store.unlink_whatsapp(ctx.conn, person.profile_id)
@@ -398,7 +427,7 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         areas = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows = [Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL])]
-        if self._roles.may_link(ctx.person, person.profile_id):
+        if await self._may_link(ctx, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
             prefix, title = (
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
@@ -407,6 +436,8 @@ class AdminHandler:
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
+        if await remove.offered(ctx, person.profile_id):
+            rows.append(Button(id=f"{remove.ASK_PREFIX}{tag}", title=ctx.texts[texts.REMOVE_PERSON]))
         if len(areas) + len(rows) > LIST_ROWS:
             first = LIST_ROWS - len(rows) - 1
             turn = f"{PICK_PREFIX if later else LATER_AREAS_PREFIX}{tag}"
@@ -428,6 +459,12 @@ class AdminHandler:
             covers=lines,
             **values,
         )
+
+    async def _may_link(self, ctx: ModuleContext, profile_id: str) -> bool:
+        """Who may link or unlink, and never for a person who came by WhatsApp (R-K26, R-K29)."""
+        if not self._roles.may_link(ctx.person, profile_id):
+            return False
+        return not await store.came_by_whatsapp(ctx.conn, profile_id)
 
     async def _held(self, ctx: ModuleContext, profile_id: str) -> frozenset[str]:
         """The person's own areas: their role's and their own grants, never a cover's (R-K23)."""
@@ -676,6 +713,9 @@ async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
         await ctx.reply("AD-022")
         return
     holder, covered = state["holder"], state["covered"]
+    if not await store.lock_active(ctx.conn, (holder, covered)):
+        await menu(ctx)  # one of the two was removed since the question (R-K34)
+        return
     cover = store.Cover(holder, covered, frozenset(state["areas"]), ends_at)
     # A new cover of the same pair replaces the old one whole, so no area keeps an older date.
     await store.end_cover(ctx.conn, holder, covered, ctx.now)

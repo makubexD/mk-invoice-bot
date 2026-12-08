@@ -18,6 +18,7 @@ from invoicebot.channels.base import (
     InboundMessage,
     SenderRole,
 )
+from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
@@ -182,6 +183,7 @@ class KernelContext:
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
+    removed_ids: list[str] = field(default_factory=list)
     #: Each job with the module that queued it, whose heading and texts it runs under.
     after_jobs: list[tuple[Module, Callable[[TaskContext], Awaitable[None]]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
@@ -223,6 +225,10 @@ class KernelContext:
         """The digest to store for an invite or link code, never the code (E-D222)."""
         return hash_code(self.services.code_key, code)
 
+    def sender_key(self, address: str) -> str:
+        """The digest of ``<channel>:<address>`` that a request to join is kept under (R-K34)."""
+        return sender_hash(self.services.code_key, address)
+
     async def welcome(self, to: ChannelName, person: store.DbPerson, areas: frozenset[str]) -> None:
         """Queue the new person's welcome on the channel they came from (K-007, K-008)."""
         addressee = Addressee(to, person.profile_id)
@@ -258,6 +264,10 @@ class KernelContext:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""
         self.services.db_senders.add(person)
         self.added_people.append(person)
+
+    def person_removed(self, profile_id: str) -> None:
+        """Remember a removed person, to forget them once the message commits (R-K34)."""
+        self.removed_ids.append(profile_id)
 
     def text_changed(self, text_id: str, row: StoredText | None) -> None:
         """Remember a saved or restored text, to use it once the message commits (E-D167)."""

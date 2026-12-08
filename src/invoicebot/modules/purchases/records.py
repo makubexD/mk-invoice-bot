@@ -554,8 +554,8 @@ async def orders(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) 
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
-    """The name of each active person, by profile id."""
-    return {person.profile_id: person.display_name for person in await store.list_people(conn)}
+    """Everyone's name by profile id, removed people too (R-K34)."""
+    return await store.person_names(conn)
 
 
 async def _insert_version(
