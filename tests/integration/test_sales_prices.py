@@ -167,6 +167,26 @@ async def test_the_margin_and_rate_can_be_changed(db_pool: Pool, tmp_path: Path)
     assert (await _version(db_pool))[:2] == (Decimal(20), Decimal(4))
 
 
+async def test_a_price_too_big_to_keep_asks_for_the_prices(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q27: a tiny typed rate gives no database error; the prices are typed instead."""
+    chat, replies = await _quoted(
+        db_pool, tmp_path, CHANNELS[0], "USD", "1 gaseosa ejemplo 500 ml", FakeSheet()
+    )
+    async with db_pool.connection() as conn:
+        cursor = await conn.execute("SELECT product_id, party_id FROM catalog_prices")
+        row = await cursor.fetchone()
+        assert row is not None
+        dear = prices.NewPrice(*row, Decimal("100000"), "PEN", "caja", date(2027, 2, 2), "typed", "example")
+        await prices.add_price(conn, dear, actor="example", now=NOW)
+    await chat.press(_button(replies, "Cambiar % o T.C."))
+    replies = await chat.send("20 0.0001")
+
+    replies = await chat.press(_button(replies, "Usar sugerido"))
+
+    assert replies[-1].rule_id == "VE-023"
+    assert (await _version(db_pool))[2] == 0
+
+
 async def test_another_currency_asks_for_the_rate(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q27: SUNAT has no euro rate, so VE-020 at once."""
     _, replies = await _quoted(

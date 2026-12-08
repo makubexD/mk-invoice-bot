@@ -225,6 +225,45 @@ async def test_a_persons_pdf_of_the_same_name_is_not_replaced(db_pool: Pool) -> 
     assert await drive.save_pdf(files, quote.id) != theirs
 
 
+async def test_a_change_made_while_the_file_is_read_is_not_overwritten(db_pool: Pool) -> None:
+    """R-Q31: the hand edit is left for the newer change's own job."""
+    folders, sheet = FakeFolders(), _HeldRead()
+    files = _files(db_pool, folders, sheet)
+    quote = await _draft(db_pool, "Gaseosa A")
+    await drive.write_file(files, quote.id, BY, CUSTOMER)
+    file_id = next(file_id for file_id, name in sheet.named if name == "lines")
+    sheet.named[(file_id, "terms")] = [["A 30 días"]]
+    sheet.hold = True
+    job = asyncio.create_task(drive.write_file(files, quote.id, BY, CUSTOMER))
+    await sheet.started.wait()
+    await _lines(db_pool, quote, "Gaseosa B")
+    sheet.release.set()
+
+    assert await job is None
+    async with db_pool.connection() as conn:
+        version = await records.current_version(conn, quote)
+        stored = await records.version_lines(conn, version.id)
+    assert [line.text for line in stored] == ["Gaseosa B"]
+
+
+class _HeldRead(FakeSheet):
+    """Holds the next read, once told to, until released."""
+
+    hold = False
+
+    def __init__(self) -> None:
+        super().__init__()
+        self.started = asyncio.Event()
+        self.release = asyncio.Event()
+
+    async def read_named(self, spreadsheet_id: str, name: str) -> list[list[Cell]]:
+        if self.hold:
+            self.hold = False
+            self.started.set()
+            await self.release.wait()
+        return await super().read_named(spreadsheet_id, name)
+
+
 class _StoppingSheet(FakeSheet):
     """Fails at one range's write."""
 
