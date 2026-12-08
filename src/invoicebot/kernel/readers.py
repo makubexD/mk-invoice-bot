@@ -23,16 +23,23 @@ _AREAS_BY_PREFIX: Final = {
     "AD-": "admin",
     "BA-": "admin",
     "CA-": "catalogo",
+    "CP-": "compras",
     "GA-": "gastos",
     "VE-": "ventas",
 }
 #: What a module's buttons need, for the pending list (K-015), whose rows are records of several areas.
-_AREAS_BY_BUTTON: Final = {"ban_": "admin", "cat_": "catalogo", "gas_": "gastos", "ven_": "ventas"}
+_AREAS_BY_BUTTON: Final = {
+    "ban_": "admin",
+    "cat_": "catalogo",
+    "com_": "compras",
+    "gas_": "gastos",
+    "ven_": "ventas",
+}
 #: Cover and address notices go to people without ``admin``; AD-006 answers taking away one's own.
 _ANYONE: Final = frozenset({"AD-006", "AD-026", "AD-027", "AD-029", "AD-033", "AD-034"})
 #: Module texts that Ajustes answers a refused value with, to someone who may hold only ``admin``.
 ADMIN_ANSWERS: Final = frozenset(
-    {"CA-370", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548", "VE-534", "VE-535", "VE-536"}
+    {"CA-370", "CP-532", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548", "VE-534", "VE-535", "VE-536"}
 )
 
 

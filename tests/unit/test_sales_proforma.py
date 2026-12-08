@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import pytest
 
+from invoicebot.kernel import numbers, typed_lines
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.records import Line
@@ -64,8 +65,8 @@ def _read(sheets: _Sheets) -> proforma.Content:
 
 def test_the_folder_and_file_names_are_clean() -> None:
     """R-Q30: no path separator or control character reaches Drive."""
-    assert proforma.folder_name("COT-2027-007", " Cliente/Uno\n  SL ") == "COT-2027-007_Cliente Uno SL"
-    assert len(proforma.folder_name("COT-2027-007", "x" * 500)) == len("COT-2027-007_") + 60
+    assert numbers.folder_name("COT-2027-007", " Cliente/Uno\n  SL ") == "COT-2027-007_Cliente Uno SL"
+    assert len(numbers.folder_name("COT-2027-007", "x" * 500)) == len("COT-2027-007_") + 60
     assert proforma.file_name("COT-2027-007", 2) == "COT-2027-007_proforma_v2"
 
 
@@ -82,7 +83,7 @@ def test_every_range_is_written_and_no_cost_is_in_any() -> None:
         "terms",
         "valid_until",
     }
-    assert len(sheets.named["lines"]) == proforma.LINE_ROWS
+    assert len(sheets.named["lines"]) == typed_lines.LINE_ROWS
     assert sheets.named["lines"][0] == [Decimal(100), "caja", "Gaseosa A", Decimal("1.5"), Decimal("150.00")]
     assert sheets.named["lines"][1] == [Decimal(2), None, "Gaseosa B", None, None]
     assert sheets.named["quote_date"] == [["14/01/2027"]]

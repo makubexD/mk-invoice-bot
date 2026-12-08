@@ -6,6 +6,7 @@ import logging
 from dataclasses import replace
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
+from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -176,7 +177,7 @@ async def new_quote(
         if source is not None:
             old = await records.current_version(conn, source)
             new = replace(new, language=old.language, terms=old.terms, validity_days=old.validity_days)
-        series = records.Series(settings.number_prefix, task.timezone, names)
+        series = numbers.Series(settings.number_prefix, task.timezone, names)
         quote = await records.create_quote(conn, by, new, series)
         if source is not None:
             await records.copy_content(conn, by, source, quote)

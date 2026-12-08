@@ -10,7 +10,7 @@ from invoicebot.modules.sales.texts_es import SALES
 
 SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp2b" / "spec.md"
 #: They have no caller until E5c.
-LATER = {"VE-085", "VE-112", "VE-171", "VE-172"}
+LATER = {"VE-085", "VE-171", "VE-172"}
 
 
 def _filled(text_id: str) -> str:

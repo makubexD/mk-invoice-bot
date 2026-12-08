@@ -15,10 +15,12 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, lines, pricing, records, screens_send
+from invoicebot.modules.purchases import api as purchases_api
+from invoicebot.modules.sales import drafts, pricing, records, screens_send
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, screen, step
 from invoicebot.sunat.port import SunatPortError
@@ -61,7 +63,7 @@ async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
     quote = await _focused(ctx)
     if quote is None:
         return
-    typed = [lines.number(part.rstrip("%")) for part in text.split()]
+    typed = [typed_lines.number(part.rstrip("%")) for part in text.split()]
     margin = typed[0] if typed else None
     rate = typed[1] if len(typed) == 2 else None
     bad_rate = len(typed) == 2 and not (rate and rate < _RATE_MAX)
@@ -122,7 +124,7 @@ async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
     understood = True
     for written in msg.text_lines or (text,):
         found = _TYPED_PRICE.fullmatch(written)
-        price = lines.number(found.group(2)) if found else None
+        price = typed_lines.number(found.group(2)) if found else None
         named = _named(kept, found.group(1)) if found else None
         if not price or named is None:
             understood = False
@@ -140,7 +142,7 @@ async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
         return
     kept = await drafts.lines_of(ctx, quote)
     name = str(ctx.focus.state.get("line"))
-    price = lines.number(text)
+    price = typed_lines.number(text)
     if not price:
         await ctx.reply("VE-028", product=name, currency=quote.currency)
         return
@@ -223,6 +225,25 @@ def _suggest_after_commit(
     ctx.after_commit(suggest)
 
 
+async def _ordered(
+    ctx: ModuleContext, number: str, found: dict[int, catalog_api.CostPrices], igv: Decimal
+) -> dict[int, catalog_api.CostPrices]:
+    """A product the sale has ordered takes that price in place of the catalog's (R-Q26)."""
+    zone = ZoneInfo(ctx.timezone)
+    costs = await purchases_api.costs(ctx.conn, number, igv)
+    for product_id in list(found):
+        # A purchase made before a merge holds the line's product; one made after, the kept one.
+        product = await catalog_api.get_product(ctx.conn, ctx.areas, product_id)
+        kept = product.id if product is not None else product_id
+        if (cost := costs.get(product_id) or costs.get(kept)) is None:
+            continue
+        supplier = await catalog_api.cost_supplier(ctx.conn, ctx.areas, cost.supplier_id)
+        day = cost.confirmed_at.astimezone(zone).date()
+        price = catalog_api.CostPrice(supplier, cost.price, cost.currency, day, False)
+        found[product_id] = catalog_api.CostPrices(found[product_id].factor, (price,))
+    return found
+
+
 async def _suggest(
     task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, terms: _Terms
 ) -> None:
@@ -233,6 +254,8 @@ async def _suggest(
         found = {one: await catalog_api.cost_prices(conn, ctx.areas, one) for one in products}
         igv = igv_pct(ctx.settings)
         today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
+        if ctx.module_on("purchases"):
+            found = await _ordered(ctx, quote.number, found, igv)
     days = {price.priced_on for one in found.values() for price in one.prices if price.currency == "USD"}
     usd_rates = {day: rate for day in days if (rate := await _rate(seams, day)) is not None}
     rate = terms.rate

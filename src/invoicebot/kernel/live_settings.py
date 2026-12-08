@@ -208,11 +208,11 @@ class LiveSection[M: BaseModel]:
         section: Mapping[str, Any],
         parse: Callable[[Mapping[str, Any]], M],
         items: Sequence[Setting],
-        follows: str | None = None,
+        follows: str | tuple[str, ...] | None = None,
     ) -> None:
         """Start from the host file's ``section``; ``parse`` is the module's own check of it.
 
-        ``follows`` is the prefix of another module's keys whose values this section holds too.
+        ``follows`` is the prefix, or prefixes, of another module's keys whose values this section holds too.
 
         Raises:
             ValueError: the host section does not pass ``parse``.

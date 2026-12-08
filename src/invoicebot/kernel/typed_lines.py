@@ -1,4 +1,7 @@
-"""Reads the products and quantities a person types, one per line (R-Q25)."""
+"""Reads the products and quantities a person types, one per line (R-Q25).
+
+``sales`` and ``purchases`` both read them, and neither imports the other (R-Q20).
+"""
 
 from __future__ import annotations
 
@@ -7,8 +10,8 @@ from dataclasses import dataclass
 from decimal import Decimal
 from typing import Final
 
-from invoicebot.modules.sales.proforma import LINE_ROWS
-
+#: The most lines one record takes: the rows the proforma template has (R-Q25).
+LINE_ROWS: Final = 30
 #: A longer line is not a product and its quantity.
 LINE_MAX: Final = 200
 

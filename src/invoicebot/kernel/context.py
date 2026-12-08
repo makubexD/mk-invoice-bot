@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Awaitable, Callable, Mapping
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import datetime
 from typing import Any
 
@@ -182,7 +182,8 @@ class KernelContext:
     services: KernelServices
     refresh_ids: list[str] = field(default_factory=list)
     added_people: list[store.DbPerson] = field(default_factory=list)
-    after_jobs: list[Callable[[TaskContext], Awaitable[None]]] = field(default_factory=list)
+    #: Each job with the module that queued it, whose heading and texts it runs under.
+    after_jobs: list[tuple[Module, Callable[[TaskContext], Awaitable[None]]]] = field(default_factory=list)
     text_changes: dict[str, StoredText | None] = field(default_factory=dict)
     setting_changes: dict[str, StoredSetting | None] = field(default_factory=dict)
 
@@ -196,11 +197,19 @@ class KernelContext:
         return self.services.address_taken(channel, sender_id)
 
     async def notify(
-        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
     ) -> None:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
-        await queue_message(self.conn, to, fit(self._headed(text_id, record, values)), rule_id=text_id)
+        buttons = fit_buttons(buttons)
+        body = fit(self._headed(text_id, record, values), buttons)
+        await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
@@ -229,7 +238,21 @@ class KernelContext:
 
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Remember ``job`` to run after the message commits (D5)."""
-        self.after_jobs.append(job)
+        self.after_jobs.append((self.module, job))
+
+    def module_on(self, name: str) -> bool:
+        """Whether the module ``name`` is enabled (E-D292)."""
+        return self.services.registry.has(name)
+
+    def hand_over(self, name: str) -> KernelContext:
+        """This person's context as the enabled module ``name``, in the same transaction (E-D283).
+
+        The focus is the other module's from now on: this context drops it, so the front door does
+        not store it again over what the other module sets.
+        """
+        other = replace(self, module=self.services.registry.by_name(name))
+        self.focus = None
+        return other
 
     def person_added(self, person: store.DbPerson) -> None:
         """Let the sender check know ``person`` now, so a queued message to them can be delivered."""

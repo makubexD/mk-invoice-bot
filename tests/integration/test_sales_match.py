@@ -17,6 +17,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.sales_chat import OPERATIONS, add_category, add_product, sales_chat, sales_deps
+from invoicebot.kernel import typed_lines
 from invoicebot.modules.sales import proforma
 from invoicebot.store.db import Pool
 
@@ -166,7 +167,7 @@ async def test_more_lines_than_the_file_holds_are_refused(db_pool: Pool, tmp_pat
     """R-Q25: VE-091 and nothing is kept."""
     chat = await _draft(db_pool, tmp_path, CHANNELS[0], FakeSheet())
 
-    replies = await chat.send("\n".join(["1 caja"] * (proforma.LINE_ROWS + 1)))
+    replies = await chat.send("\n".join(["1 caja"] * (typed_lines.LINE_ROWS + 1)))
 
     assert replies[-1].rule_id == "VE-091"
     assert await _lines(db_pool) == []

@@ -363,7 +363,7 @@ ignore_imports =
     invoicebot.modules.expenses.** -> invoicebot.modules.bank.api
 
 [importlinter:contract:sales-uses-module-apis]
-name = Sales imports only the catalog's, expenses' and bank's apis (R-Q20)
+name = Sales imports only the catalog's, expenses', bank's and purchases' apis (R-Q20)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
@@ -374,7 +374,9 @@ forbidden_modules =
     invoicebot.modules.catalog
     invoicebot.modules.expenses
     invoicebot.modules.receipts
+    invoicebot.modules.purchases
 ignore_imports =
+    invoicebot.modules.sales.** -> invoicebot.modules.purchases.api
     invoicebot.modules.sales.** -> invoicebot.modules.bank.api
     invoicebot.modules.sales.** -> invoicebot.modules.catalog.api
     invoicebot.modules.sales.** -> invoicebot.modules.expenses.api
@@ -391,8 +393,40 @@ source_modules =
     invoicebot.modules.catalog
     invoicebot.modules.expenses
     invoicebot.modules.receipts
+    invoicebot.modules.purchases
 forbidden_modules =
     invoicebot.modules.sales
+
+[importlinter:contract:purchases-uses-module-apis]
+name = Purchases imports only the catalog's, expenses' and bank's apis (R-Q20)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.purchases
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+    invoicebot.modules.sales
+ignore_imports =
+    invoicebot.modules.purchases.** -> invoicebot.modules.bank.api
+    invoicebot.modules.purchases.** -> invoicebot.modules.catalog.api
+    invoicebot.modules.purchases.** -> invoicebot.modules.expenses.api
+
+[importlinter:contract:purchases-private]
+name = No other ERP module imports purchases, except sales through its api (R-Q20)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+    invoicebot.modules.receipts
+forbidden_modules =
+    invoicebot.modules.purchases
 
 [importlinter:contract:only-composition-imports-modules]
 name = Only app and cli import ERP modules (R-K3)

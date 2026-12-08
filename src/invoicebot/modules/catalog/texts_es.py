@@ -118,7 +118,9 @@ KEEP_ANEXO = "CA-336"
 #: The roles offered for a new contact (CA-132).
 CONTACT_ROLES = ("Ventas", "Despacho")
 #: What a branch can offer (CA-140), in the order shown.
-BRANCH_SERVICES = ("Carga de contenedor", "Paletizado", "Almacenaje")
+#: The services of a branch that goods may be delivered to (mvp2b spec R-Q55).
+DELIVERY_SERVICES = ("Carga de contenedor", "Almacenaje")
+BRANCH_SERVICES = (DELIVERY_SERVICES[0], "Paletizado", DELIVERY_SERVICES[1])
 
 #: The customer card's rows, in the order shown (A4).
 EMAILS = "CA-337"

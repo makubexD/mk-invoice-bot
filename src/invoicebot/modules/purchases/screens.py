@@ -1,0 +1,173 @@
+"""What the purchases screens share: their table, their buttons and the seams they are handed."""
+
+from __future__ import annotations
+
+import re
+from collections.abc import Awaitable, Callable, Sequence
+from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.amounts import plain
+from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.storage import Folders
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import ids, records, rights
+from invoicebot.modules.purchases.settings import PurchasesSettings
+
+#: No list is longer, its fixed rows included (R-Q19).
+ROWS = 10
+#: A button's number is never longer; a forged one would overflow the database.
+_ARG_DIGITS = 9
+#: A text lists this many lines, then " y {n} más", with names cut (§5).
+_LINES_SHOWN = 9
+_NAME_CHARS = 20
+_DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
+#: 29/02 comes back within this many years.
+_YEARS_AHEAD = 8
+#: The states that take prices; without mail a request only reaches "Borrador".
+OPEN_STATES = ("draft", "sent")
+
+
+@dataclass(frozen=True)
+class Seams:
+    """What the screens need beyond the kernel's context."""
+
+    settings: LiveSection[PurchasesSettings]
+    folders: Folders
+    operations_folder_id: str
+    matching: catalog_api.Matching
+    roles: Roles
+
+
+type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]
+
+#: Button screens by the word after ``com_``.
+SCREENS: dict[str, Screen] = {}
+#: Typed-answer screens by focus step.
+STEPS: dict[str, Screen] = {}
+
+
+def screen(name: str) -> Callable[[Screen], Screen]:
+    """Register the screen the button ``com_<name>[_<arg>]`` opens."""
+
+    def register(function: Screen) -> Screen:
+        SCREENS[name] = function
+        return function
+
+    return register
+
+
+def step(name: str) -> Callable[[Screen], Screen]:
+    """Register the screen that takes what a person types at the focus step ``name``."""
+
+    def register(function: Screen) -> Screen:
+        STEPS[name] = function
+        return function
+
+    return register
+
+
+def button(name: str, title: str, arg: object = "", description: str | None = None) -> Button:
+    """A ``com_`` button; ``arg`` reaches the screen as text, and a long description is cut."""
+    suffix = f"_{arg}" if arg != "" else ""
+    return Button(
+        id=f"{ids.PREFIX}{name}{suffix}",
+        title=title,
+        description=description and description[:BUTTON_DESCRIPTION_MAX],
+    )
+
+
+def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
+    """Lines as the focus state keeps them."""
+    return [
+        {"product_id": line.product_id, "quantity": str(line.quantity), "unit": line.unit} for line in lines
+    ]
+
+
+def read_lines(rows: Sequence[dict[str, Any]]) -> list[records.Line]:
+    """The lines :func:`stored` kept."""
+    return [
+        records.Line(row["product_id"], row["product_id"], Decimal(row["quantity"]), row["unit"])
+        for row in rows
+    ]
+
+
+def paged(
+    ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
+) -> tuple[Button, ...]:
+    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
+    room = ROWS - len(fixed)
+    shown = rows[offset:]
+    if len(shown) > room:
+        room -= 1
+        shown = [*shown[:room], button(more, ctx.texts["CP-163"], offset + room)]
+    return (*shown, *fixed)
+
+
+async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
+    """The ``{lines}`` of §5: a quantity and a product name each."""
+    shown = []
+    for line in lines[:_LINES_SHOWN]:
+        product = await catalog_api.get_product(ctx.conn, ctx.areas, line.product_id)
+        name = "" if product is None else product.name[:_NAME_CHARS]
+        shown.append(f"{plain(line.quantity)} × {name}")
+    text = "\n".join(shown)
+    rest = len(lines) - len(shown)
+    return f"{text} y {rest} más" if rest else text
+
+
+def state_at(ctx: ModuleContext, name: str) -> dict[str, Any] | None:
+    """The focus state at the step ``name``; None for a press on an old message."""
+    if ctx.focus is None or ctx.focus.module != ids.NAME or ctx.focus.step != name:
+        return None
+    return ctx.focus.state
+
+
+def today(ctx: ModuleContext) -> date:
+    """The date where the company is."""
+    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
+
+
+def next_day(text: str, start: date) -> date | None:
+    """The next ``dd/mm`` from ``start``, that day included; None when it is no date."""
+    if (found := _DAY.fullmatch(text)) is None:
+        return None
+    day, month = int(found[1]), int(found[2])
+    for year in range(start.year, start.year + _YEARS_AHEAD + 1):
+        try:
+            candidate = date(year, month, day)
+        except ValueError:
+            continue
+        if candidate >= start:
+            return candidate
+    return None
+
+
+async def product_name(ctx: ModuleContext, product_id: int) -> str:
+    """The product's name, empty when it is not shown any more."""
+    product = await catalog_api.get_product(ctx.conn, ctx.areas, product_id)
+    return "" if product is None else product.name
+
+
+async def supplier_name(ctx: ModuleContext, party_id: int) -> str:
+    """The supplier's short name, empty when it is not shown any more."""
+    party = await catalog_api.get_supplier(ctx.conn, ctx.areas, party_id)
+    return "" if party is None else party.short_name
+
+
+def number_in(arg: str) -> int:
+    """The whole number a button carries, or 0 (no row's id, the first page) when it is none."""
+    return int(arg) if arg.isdecimal() and len(arg) <= _ARG_DIGITS else 0
+
+
+async def visible_request(ctx: ModuleContext, arg: str, *, lock: bool = False) -> records.Request | None:
+    """The request ``arg`` names, if this person may see it (R-Q77)."""
+    request = await records.get_request(ctx.conn, number_in(arg), lock=lock)
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    return request if request is not None and rights.allowed(visible, request.created_by) else None

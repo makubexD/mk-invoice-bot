@@ -203,6 +203,29 @@ async def suppliers_for(conn: AsyncConnection[Any], product_id: int) -> list[int
     return [price.party_id for price in newest_first]
 
 
+_SELECT_CATEGORY_SUPPLIERS = """
+    WITH RECURSIVE family AS (
+        SELECT id FROM catalog_products
+        WHERE category_id = %s AND merged_into IS NULL AND hidden_at IS NULL
+        UNION
+        SELECT m.id FROM catalog_products m JOIN family f ON m.merged_into = f.id
+    )
+    SELECT s.id FROM catalog_parties s
+    WHERE s.kind = 'supplier' AND s.hidden_at IS NULL AND EXISTS (
+        SELECT 1 FROM catalog_prices p JOIN family f ON f.id = p.product_id
+        WHERE p.party_id = s.id
+          AND NOT EXISTS (SELECT 1 FROM catalog_prices c WHERE c.corrects_id = p.id)
+    )
+    ORDER BY catalog_fold(s.short_name), s.id
+"""
+
+
+async def suppliers_in_category(conn: AsyncConnection[Any], category_id: int) -> list[int]:
+    """Return the visible suppliers with a live price for a product of the category, by name (R-C17)."""
+    cur = await conn.execute(_SELECT_CATEGORY_SUPPLIERS, (category_id,))
+    return [row[0] for row in await cur.fetchall()]
+
+
 async def count_prices(conn: AsyncConnection[Any], product_id: int) -> int:
     """Return how many price rows the family has, corrected ones included (R-C17)."""
     family = await family_ids(conn, product_id)

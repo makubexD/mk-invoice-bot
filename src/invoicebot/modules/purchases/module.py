@@ -1,0 +1,63 @@
+"""The purchases module as the kernel registers it (R-Q51)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.live_settings import PURCHASES, ChoiceKind, LiveSection, NumberKind, Setting
+from invoicebot.kernel.numbers import PREFIX_KEY
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import handler, ids, screens
+from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
+from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
+
+NAME = ids.NAME
+
+
+def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
+    """The settings of §3 over the host section, with the accounts and prefix /admin changes."""
+
+    def accounts(_texts: Mapping[str, str]) -> Sequence[tuple[str, str]]:
+        return [(a.code, a.name) for a in live.current.accounts if a.active]
+
+    items = (
+        Setting("purchases.default_account", PURCHASES, "CP-530", ChoiceKind(accounts)),
+        Setting("purchases.unanswered_hours", PURCHASES, "CP-531", NumberKind(), "CP-532"),
+    )
+    follows = (bank_api.ACCOUNT_KEYS, PREFIX_KEY)
+    live = LiveSection(purchases_section(erp), PurchasesSettings.model_validate, items, follows=follows)
+    return live
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+    """Return the purchases module.
+
+    Raises:
+        ModuleOff: a key of ``erp.yaml`` or a seam it needs is missing; the others still start.
+        ValueError: ``modules.purchases`` holds a bad value or an unknown key.
+    """
+    if missing := missing_keys(erp):
+        raise ModuleOff(f"missing {', '.join(missing)}")
+    if deps is None or deps.folders is None or erp.operations_folder_id is None:
+        raise ModuleOff("Drive is not wired")
+    settings = _live(erp)
+    seams = screens.Seams(
+        settings, deps.folders, erp.operations_folder_id, catalog_api.load_matching(erp), roles
+    )
+    return Module(
+        name=NAME,
+        area=ids.AREA,
+        title=AREA_TITLES[ids.AREA],
+        commands=(MenuEntry(ids.COMMAND, "CP-109"),),
+        button_prefix=ids.PREFIX,
+        handle=handler.PurchasesHandler(seams),
+        text_steps=frozenset(screens.STEPS),
+        catalog=CATALOG,
+        settings=settings,
+        reads_igv=True,
+    )

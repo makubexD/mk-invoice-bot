@@ -1,0 +1,140 @@
+"""Ordering from a supplier: the offer, the confirmation and who is told (R-Q60, R-Q77), E-D290."""
+
+from __future__ import annotations
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import notices
+from invoicebot.kernel.amounts import money
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import compare, records
+from invoicebot.modules.purchases.audit import By
+from invoicebot.modules.purchases.screens import (
+    OPEN_STATES,
+    SCREENS,
+    Seams,
+    button,
+    product_name,
+    screen,
+    supplier_name,
+    visible_request,
+)
+
+
+async def _ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
+    """CP-027 for the first REEMPLAZO of the newest version not answered; False when there is none."""
+    if (version := await records.shown_version(ctx.conn, request)) is None:
+        return False
+    lines = await records.version_lines(ctx.conn, version.id)
+    pending = ((index, line) for index, line in enumerate(lines) if line.replacement == "pending")
+    index, line = next(pending, (0, None))
+    if line is None or line.price is None:
+        return False
+    arg = f"{request.id}_{version.version}_{index}"
+    buttons = (
+        button("accept", ctx.texts["CP-125"], arg),
+        button("refuse", ctx.texts["CP-126"], arg),
+    )
+    await ctx.reply(
+        "CP-027",
+        buttons=buttons,
+        record=f"{request.number} · {await supplier_name(ctx, request.supplier_id)}",
+        asked=await product_name(ctx, line.asked_product_id),
+        offered=await product_name(ctx, line.product_id),
+        price=money(line.price, request.currency),
+    )
+    return True
+
+
+async def after_prices(ctx: ModuleContext, request: records.Request) -> None:
+    """The next question of a priced request: an open REEMPLAZO, the comparison or the order."""
+    if await _ask_pending(ctx, request):
+        return
+    if len(asked := await compare.rivals(ctx, request)) > 1:
+        await compare.show(ctx, asked)
+        return
+    version = await records.shown_version(ctx.conn, request)
+    if version is None or not version.total_net:
+        return
+    supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
+    name = "" if supplier is None else supplier.short_name
+    await ctx.reply(
+        "CP-033",
+        buttons=(button("order", ctx.texts["CP-129"], f"{request.id}_{version.version}"),),
+        record=f"{request.number} · {name}",
+        reference=version.reference or ctx.texts["CP-523"],
+        net=money(version.total_net, request.currency),
+        supplier=name,
+    )
+
+
+@screen("order")
+async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Solo pagar" or a row of CP-038: accepted with no mail, its rivals rejected (R-Q61)."""
+    request_id, _, number = arg.partition("_")
+    request = await visible_request(ctx, request_id)
+    asked: list[records.Request] = []
+    if request is not None:
+        # Every rival's row is locked first, in id order, so two choices cannot cross.
+        asked = await compare.rivals(ctx, request, lock=True)
+        request = await records.get_request(ctx.conn, request.id, lock=True)
+    version = None
+    if request is not None and request.state in OPEN_STATES:
+        version = await records.shown_version(ctx.conn, request)
+    if request is None or version is None or str(version.version) != number:
+        await SCREENS["card"](ctx, seams, msg, request_id)
+        return
+    if await _ask_pending(ctx, request):
+        return
+    if version.total_net is None or version.total_gross is None or not version.total_net:
+        await SCREENS["card"](ctx, seams, msg, request_id)
+        return
+    by = By(ctx.person, ctx.now)
+    await records.set_final(ctx.conn, by, request, version.version)
+    for rival in asked:
+        if rival.id != request.id:
+            await records.reject(ctx.conn, by, rival)
+    await _announce(ctx, seams, request, version)
+
+
+async def _announce(
+    ctx: ModuleContext, seams: Seams, request: records.Request, version: records.Version
+) -> None:
+    """CP-034 to CP-036 to who confirmed, ``to_pay`` to the admins, and the missing account."""
+    if version.total_net is None or version.total_gross is None:
+        raise ValueError(f"version {version.id} holds no prices")
+    supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
+    name = "" if supplier is None else supplier.short_name
+    record = f"{request.number} · {name}"
+    gross = money(version.total_gross, request.currency)
+    admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
+    if "admin" in ctx.areas:
+        await ctx.reply("CP-036", buttons=_pay_buttons(ctx, request), record=record, gross=gross)
+    elif request.from_sale:
+        net = money(version.total_net, request.currency)
+        await ctx.reply("CP-034", record=record, net=net, sale=request.number, gross=gross)
+    else:
+        await ctx.reply("CP-035", record=record, gross=gross)
+    who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
+
+    async def to_pay(profile_id: str) -> None:
+        buttons = _pay_buttons(ctx, request)
+        await ctx.notify(
+            profile_id, "CP-037", record=record, buttons=buttons, who=who, supplier=name, gross=gross
+        )
+
+    await notices.send_notice(ctx.settings, "to_pay", admins, to_pay, actor=ctx.person)
+    if supplier is None or supplier.bank is not None:
+        return
+    # An admin who created it gets the text that says what to do, not the one that says they are told.
+    if request.created_by not in admins:
+        await ctx.notify(request.created_by, "CP-057", record=record, gross=gross, supplier=name)
+    for admin in admins:
+        await ctx.notify(admin, "CP-058", record=record, supplier=name, number=request.number)
+
+
+def _pay_buttons(ctx: ModuleContext, request: records.Request) -> tuple[Button, ...]:
+    return (
+        button("pay", ctx.texts["CP-130"], request.id),
+        button("later", ctx.texts["CP-131"], request.id),
+    )

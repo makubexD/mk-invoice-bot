@@ -15,6 +15,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 
 from integration.expenses_fakes import FakeFolders, FakeSheet
+from invoicebot.kernel import numbers
 from invoicebot.kernel.storage import Cell, FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.sales import drive, records
 from invoicebot.modules.sales.audit import By
@@ -48,7 +49,7 @@ def _files(pool: Pool, folders: FakeFolders, sheet: FakeSheet) -> drive.Files:
 async def _draft(pool: Pool, *texts: str) -> records.Quote:
     new = records.NewQuote(7, "USD", "es", "Al contado", 2)
     async with pool.connection() as conn:
-        quote = await records.create_quote(conn, BY, new, records.Series("COT", "America/Lima", ()))
+        quote = await records.create_quote(conn, BY, new, numbers.Series("COT", "America/Lima", ()))
     await _lines(pool, quote, *texts)
     return quote
 

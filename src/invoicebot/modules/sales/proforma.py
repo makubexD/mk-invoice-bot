@@ -12,6 +12,7 @@ from datetime import date
 from decimal import Decimal
 
 from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
 from invoicebot.modules.sales.records import Line, line_amount, total_of
 
@@ -19,10 +20,9 @@ from invoicebot.modules.sales.records import Line, line_amount, total_of
 NUMBER, DATE, CUSTOMER, LINES = "quote_number", "quote_date", "customer", "lines"
 TOTAL, TERMS, VALID_UNTIL = "total", "terms", "valid_until"
 #: The height of ``lines``; its columns are quantity, unit, product, price and amount (E-D270).
-LINE_ROWS = 30
 _LINE_COLUMNS = 5
 
-_PRODUCT_MAX, _UNIT_MAX, _TERMS_MAX, _FOLDER_NAME_MAX = 200, 20, 500, 60
+_PRODUCT_MAX, _UNIT_MAX, _TERMS_MAX = 200, 20, 500
 # The sizes of the columns a number is kept in: digits before and after the point.
 _QUANTITY, _PRICE, _TOTAL = (10, 4), (8, 4), (10, 2)
 
@@ -63,12 +63,6 @@ class HandEdit:
     lines: tuple[Line, ...]
     total: Decimal
     terms: str
-
-
-def folder_name(number: str, customer_short: str) -> str:
-    """``<number>_<customer short name>``, with nothing Drive or a download would trip on."""
-    safe = "".join(c if c.isprintable() and c not in "/\\" else " " for c in customer_short)
-    return f"{number}_{' '.join(safe.split())[:_FOLDER_NAME_MAX].rstrip()}"
 
 
 def file_name(number: str, version: int) -> str:

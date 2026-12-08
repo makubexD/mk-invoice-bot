@@ -128,9 +128,18 @@ class ModuleContext(Protocol):
         """True when a config profile or a database person already uses this address on ``channel``."""
 
     async def notify(
-        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
     ) -> None:
-        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel.
+
+        ``buttons`` travel with the message (E-D290).
+        """
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""
@@ -161,6 +170,12 @@ class ModuleContext(Protocol):
 
     def after_commit(self, job: Callable[[TaskContext], Awaitable[None]]) -> None:
         """Run ``job`` after this message commits; a failed handler drops it (D5)."""
+
+    def module_on(self, name: str) -> bool:
+        """Whether the module ``name`` is enabled (E-D292)."""
+
+    def hand_over(self, name: str) -> ModuleContext:
+        """The same person's context as the enabled module ``name``, which takes the focus (E-D283)."""
 
     async def set_focus(self, step: str, state: dict[str, Any]) -> None:
         """Open or move the person's focus on this module."""
@@ -441,6 +456,10 @@ class Registry:
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""
         return self._by_name[name]
+
+    def has(self, name: str) -> bool:
+        """Whether a module called ``name`` is enabled."""
+        return name in self._by_name
 
     def by_command(self, text: str) -> Module | None:
         """Return the module owning the first word of ``text``, ignoring case, a ``/`` and an ``@bot``."""

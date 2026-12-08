@@ -84,6 +84,13 @@ EXPECTED_TABLES = {
     "portal_probes",
     "taught_links",
     "upload_rejections",
+    "purchases_credit_notes",
+    "purchases_events",
+    "purchases_lines",
+    "purchases_merma",
+    "purchases_payments",
+    "purchases_requests",
+    "purchases_versions",
     "sales_events",
     "sales_lines",
     "sales_mail_requests",
@@ -558,6 +565,56 @@ async def test_sales_refuses_a_second_number_version_or_share(
             (share, (receipt_id, quote_id)),
         ):
             with pytest.raises(UniqueViolation):
+                async with conn.transaction():
+                    await conn.execute(statement, args)
+        await conn.rollback()
+
+
+async def test_purchases_tables_have_their_added_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q64, R-Q73, E-D281: the columns §4 gains for E5c exist."""
+    assert {"currency", "send_started_at", "bounced_at", "sent_at"} <= await _columns(
+        db_pool, "purchases_requests"
+    )
+    assert {"source_message_id", "source_attachment", "expense_filed_at"} <= await _columns(
+        db_pool, "purchases_versions"
+    )
+    assert "attachments" in await _columns(db_pool, "purchases_events")
+
+
+async def test_purchases_refuses_a_second_version_or_an_unknown_value(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q58, R-Q59: one version per number, and only the states, directions and replacements of §4."""
+    request = (
+        "INSERT INTO purchases_requests (number, supplier_id, currency, state, created_by) "
+        "VALUES ('COT-2027-007', 1, 'PEN', %s, 'tester') RETURNING id"
+    )
+    version = (
+        "INSERT INTO purchases_versions (request_id, version, created_by) "
+        "VALUES (%s, 0, 'tester') RETURNING id"
+    )
+    line = (
+        "INSERT INTO purchases_lines (version_id, asked_product_id, product_id, quantity, replacement) "
+        "VALUES (%s, 1, 1, 1, %s)"
+    )
+    payment = (
+        "INSERT INTO purchases_payments (request_id, direction, amount, currency, paid_on, account_code, "
+        "account_amount, created_by) VALUES (%s, %s, 1, 'PEN', '2027-01-14', 'CASH', 1, 'tester')"
+    )
+    async with db_pool.connection() as conn:
+        request_id = (await (await conn.execute(request, ("draft",))).fetchone())[0]
+        version_id = (await (await conn.execute(version, (request_id,))).fetchone())[0]
+        with pytest.raises(UniqueViolation):
+            async with conn.transaction():
+                await conn.execute(version, (request_id,))
+        for statement, args in (
+            (request, ("paid",)),
+            (line, (version_id, "maybe")),
+            (payment, (request_id, "sideways")),
+        ):
+            with pytest.raises(CheckViolation):
                 async with conn.transaction():
                     await conn.execute(statement, args)
         await conn.rollback()

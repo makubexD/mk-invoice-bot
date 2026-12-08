@@ -4,8 +4,8 @@ from decimal import Decimal
 
 import pytest
 
-from invoicebot.modules.sales import lines
-from invoicebot.modules.sales.proforma import LINE_ROWS
+from invoicebot.kernel import typed_lines as lines
+from invoicebot.kernel.typed_lines import LINE_ROWS
 
 
 @pytest.mark.parametrize(

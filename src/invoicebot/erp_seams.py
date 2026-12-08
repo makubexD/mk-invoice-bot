@@ -146,24 +146,28 @@ def with_receipts(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def drive_account(erp: ErpConfig) -> str | None:
-    """Return the ERP's Drive account for an enabled ``bank`` or ``sales``: ``modules.expenses.account``.
+#: The modules that keep their files in the operations folder.
+_OPERATIONS_MODULES = ("sales", "purchases")
 
-    E-D120 for the bank, E-D269 for sales.
+
+def drive_account(erp: ErpConfig) -> str | None:
+    """Return the ERP's Drive account for ``bank``, ``sales`` or ``purchases``: ``modules.expenses.account``.
+
+    E-D120 for the bank, E-D269 for sales and purchases.
     """
     account = erp.modules.get("expenses", {}).get("account")
-    needed = "bank" in erp.enabled or "sales" in erp.enabled
+    needed = bool({"bank", *_OPERATIONS_MODULES} & set(erp.enabled))
     return account if needed and isinstance(account, str) and account else None
 
 
 def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
-    """Return ``deps`` with Drive and Sheets when ``sales`` is on (E-D269)."""
+    """Return ``deps`` with Drive and Sheets when ``sales`` or ``purchases`` is on (E-D269)."""
     try:
         erp = load_erp_config(inputs.config_dir)
     except (ValueError, yaml.YAMLError, OSError):
         return deps
     account = drive_account(erp)
-    if "sales" not in erp.enabled or account is None or inputs.cfg.google is None:
+    if not set(_OPERATIONS_MODULES) & set(erp.enabled) or account is None or inputs.cfg.google is None:
         return deps
     return replace(
         deps,

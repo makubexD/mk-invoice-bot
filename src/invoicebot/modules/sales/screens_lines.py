@@ -10,11 +10,13 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, lines, proforma, records
+from invoicebot.modules.purchases import api as purchases_api
+from invoicebot.modules.sales import drafts, records
 from invoicebot.modules.sales.audit import By
-from invoicebot.modules.sales.screens import Seams, button, screen, step
+from invoicebot.modules.sales.screens import Seams, button, buy_buttons, screen, step
 from invoicebot.modules.sales.screens_new import LINES
 
 #: The focus steps while a product is being created.
@@ -23,15 +25,28 @@ NAME, CATEGORY = "product_name", "product_category"
 _PAGE = 9
 
 
+@screen("buy")
+async def _buy(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """Hand the draft's lines to Compras; a press for what is no longer a draft does nothing here."""
+    quote = await drafts.draft(ctx, int(arg)) if arg.isdecimal() else None
+    if quote is None:
+        return
+    if ctx.module_on("purchases"):
+        wanted = [(line.product_id, line.quantity) for line in await drafts.lines_of(ctx, quote)]
+        if await purchases_api.start_request(ctx, quote.number, quote.folder_id, wanted):
+            return
+    await ask_next(ctx, seams, quote)
+
+
 @step(LINES)
 async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
     quote = await drafts.draft(ctx, int(str(ctx.focus.state["quote"]))) if ctx.focus else None
     if quote is None:
         return
-    typed = lines.parse("\n".join(msg.text_lines) or text)
+    typed = typed_lines.parse("\n".join(msg.text_lines) or text)
     kept = await drafts.lines_of(ctx, quote)
-    if typed.over or len(kept) + len(typed.lines) > proforma.LINE_ROWS:
-        await ctx.reply("VE-091", n=proforma.LINE_ROWS)
+    if typed.over or len(kept) + len(typed.lines) > typed_lines.LINE_ROWS:
+        await ctx.reply("VE-091", n=typed_lines.LINE_ROWS)
         return
     for line in typed.unread:
         await ctx.reply("VE-008", line=line)
@@ -40,7 +55,9 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     await save(ctx, seams, msg, quote, [*kept, *await matched(ctx, seams, typed.lines)])
 
 
-async def matched(ctx: ModuleContext, seams: Seams, typed: Sequence[lines.TypedLine]) -> list[records.Line]:
+async def matched(
+    ctx: ModuleContext, seams: Seams, typed: Sequence[typed_lines.TypedLine]
+) -> list[records.Line]:
     """The typed lines, each with its product when the catalog is sure of it (R-Q25)."""
     matches = await catalog_api.match_names(
         ctx.conn, ctx.areas, [line.product for line in typed], seams.matching
@@ -223,6 +240,7 @@ async def ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> No
         return
     ready = (
         button("price", ctx.texts["VE-113"], quote.id),
+        *buy_buttons(ctx, quote.id),
         button("exit", ctx.texts["VE-114"]),
     )
     await ctx.reply("VE-007", buttons=ready, lines=drafts.listing(kept))

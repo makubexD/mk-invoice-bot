@@ -32,6 +32,26 @@ and WhatsApp payloads (R-Q19). A new text takes the next free `CP-` id of its ra
 decision takes the next free `E-D` id when its step runs (check `specs/erp/*/spec.md` on a fresh `origin/main` and
 the open branches); this plan calls them by name.
 
+**Amendment, 2026-12-08 (coordinator).** The mail work is not built: E5a steps 1 and 11 to 14, E5b steps 6, 13, 14,
+17 and E5b part 2. This overrides the "E5a built" and "E5b built" rows for this run:
+
+- Build now: steps 1, 3, 5, 6, 8 and 9 whole.
+- Build now without the mail parts:
+  - 2: the parser, the `{lines}` text if shared, the number prefix; no `mail_files.py` (sales has no attachment check).
+  - 4: add the module's line in `kernel/readers.py`.
+  - 7: no `TaskContext` hand-over (only mail hooks call it).
+  - 10: no "Ver correo" or "Enviar" on CP-009. A supplier with no quote e-mail gets CP-012 with "Precio a mano" only
+    (from Step 11; no "Escribir correo", it leads to a send).
+  - 12: no "Ver hilo", "Recordar proveedor" or "Confirmar pedido" row; "Escribir precios" is also offered on a
+    "Borrador", the only state a request reaches without mail.
+  - 15: typed prices with no reference ("Precio a mano"); no PDF from a mail, no `drive.py` retry.
+  - 16: "Aceptar reemplazo" and "Rechazar"; no "Pedir el original".
+  - 17: CP-033 with "Solo pagar" only.
+  - 18: comparing (R-Q61) only; no "Pedir cambios", no later versions (R-Q62, R-Q63).
+  - 19: VE-112 and the purchase cost; no `sale_changed` (R-Q66).
+- Leave for later: steps 11, 13 and 14.
+- `purchases` stays out of the host config. This partial set is reviewed and merged without `Plan-Done`.
+
 ## Step 1: the purchases migration `[inline: owner rule, no worker]`
 
 Files: `migrations/versions/<next>_purchases.py`, `tests/integration/test_schema.py`, `specs/erp/mvp2b/spec.md`.
