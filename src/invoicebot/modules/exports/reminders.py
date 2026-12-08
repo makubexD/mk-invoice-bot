@@ -1,4 +1,7 @@
-"""The loading reminder and the sweep that sends what is due (R-E18, R-E19, mvp3 spec §4)."""
+"""The reminders of the loading, the unsent documents and the BL, and the sweep that sends them.
+
+R-E18, R-E19, R-E26, R-E28 and mvp3 spec §4.
+"""
 
 from __future__ import annotations
 
@@ -11,8 +14,9 @@ from psycopg import AsyncConnection
 
 from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.notices import notice_settings
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import ids, records
+from invoicebot.modules.exports import documents, ids, records
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
@@ -21,6 +25,8 @@ from invoicebot.modules.sales import api as sales_api
 EVERY = timedelta(minutes=5)
 #: How often a reminder comes back on the loading day.
 _ON_THE_DAY = timedelta(hours=1)
+#: How often the BL one comes back while the draft waits (R-E28).
+_BL_EVERY = timedelta(hours=4)
 
 
 @dataclass(frozen=True, slots=True)
@@ -35,13 +41,13 @@ class Window:
         return self.start <= moment.time() <= self.until
 
 
-def next_due(now: datetime, loading: date, window: Window) -> datetime:
+def next_due(now: datetime, loading: date, window: Window, every: timedelta = _ON_THE_DAY) -> datetime:
     """When to remind after ``now``, both in the owner's time zone.
 
-    Every hour while it is the loading day and inside the window, else at the next ``window.start``.
+    After ``every`` while it is still ``loading`` and inside the window, else at the next ``window.start``.
     Counted from ``now``, so what was missed while stopped is not sent again.
     """
-    later = now + _ON_THE_DAY
+    later = now + every
     if later.date() == loading and window.holds(later):
         return later
     start = datetime.combine(now.date(), window.start, now.tzinfo)
@@ -49,11 +55,83 @@ def next_due(now: datetime, loading: date, window: Window) -> datetime:
 
 
 async def run(task: TaskContext, settings: LiveSection[ExportsSettings]) -> None:
-    """Plan the new loadings, then send each due reminder in its own transaction."""
+    """Plan the new reminders, then send each due one in its own transaction."""
+    summary_at = notice_settings(task.settings).summary_at
     async with task.transaction() as conn:
         await records.plan_guide_reminders(conn, task.timezone)
+        documents_at = settings.current.documents_at
+        await records.plan_document_reminders(conn, task.timezone, documents_at, summary_at)
+        await records.plan_bl_reminders(conn, _BL_EVERY)
     while await _one_due(task, settings.current):
         pass
+    while await _one_unsent(task, summary_at):
+        pass
+    while await _one_unapproved(task, settings.current):
+        pass
+
+
+async def _one_unsent(task: TaskContext, summary_at: time) -> bool:
+    """Handle one due reminder of unsent documents; False when none is left (EM-054)."""
+    async with task.transaction() as conn:
+        if (operation_id := await records.due_reminder(conn, "documents")) is None:
+            return False
+        operation = await records.get_operation(conn, operation_id)
+        noted = await documents.get(conn, operation_id)
+        if operation is None or operation.state != "open" or not noted.unsent:
+            await records.drop_reminder(conn, operation_id, "documents")
+            return True
+        now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))
+        sale = await sales_api.sale(conn, operation.quote_id)
+        if sale is not None and sale.state != "cancelled":
+            to = dict.fromkeys((await _load_owner(task, conn, operation), task.owner))
+            buttons = (button("open", task.texts["EM-178"], operation.id),)
+            for person in to:
+                await task.notify(conn, person, "EM-054", record=operation.number, buttons=buttons)
+        tomorrow = datetime.combine(now.date() + timedelta(days=1), summary_at, now.tzinfo)
+        await records.move_reminder(conn, operation_id, "documents", tomorrow)
+    return True
+
+
+async def _one_unapproved(task: TaskContext, settings: ExportsSettings) -> bool:
+    """Handle one due BL reminder, the admin's; False when none is left (EM-059)."""
+    async with task.transaction() as conn:
+        if (operation_id := await records.due_reminder(conn, "bl")) is None:
+            return False
+        operation = await records.get_operation(conn, operation_id)
+        draft = await _waiting_draft(conn, operation_id)
+        if operation is None or operation.state != "open" or draft is None:
+            await records.drop_reminder(conn, operation_id, "bl")
+            return True
+        now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))
+        window = Window(time.fromisoformat(settings.bl_from), time.fromisoformat(settings.bl_until))
+        sale = await sales_api.sale(conn, operation.quote_id)
+        if window.holds(now) and sale is not None and sale.state != "cancelled":
+            buttons = (
+                button("blsee", task.texts["EM-177"], operation.id),
+                button("blapproved", task.texts["EM-170"], f"{operation.id}_{draft}"),
+            )
+            await task.notify(conn, task.owner, "EM-059", record=operation.number, buttons=buttons)
+        due = next_due(now, now.date(), window, _BL_EVERY)
+        await records.move_reminder(conn, operation_id, "bl", due)
+    return True
+
+
+async def _waiting_draft(conn: AsyncConnection[Any], operation_id: int) -> int | None:
+    """The newest draft's file id; None once approved, sailed or the final BL is filed (R-E28)."""
+    noted = await documents.get(conn, operation_id)
+    filed = await records.files_of(conn, operation_id)
+    final = any(file.kind == "bl_final" for file in filed)
+    if noted.bl_approved_at is not None or noted.sailed_on is not None or final:
+        return None
+    return next((file.id for file in reversed(filed) if file.kind == "bl_draft"), None)
+
+
+async def _load_owner(task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation) -> str:
+    """The operation's load owner; the admin when none was named, or they lost the area."""
+    person = operation.load_owner
+    if person is None or person not in await task.holders(conn, ids.AREA):
+        return task.owner
+    return person
 
 
 async def _one_due(task: TaskContext, settings: ExportsSettings) -> bool:
@@ -94,9 +172,7 @@ async def _remind(
     sale = await sales_api.sale(conn, operation.quote_id)
     if sale is None or sale.state == "cancelled":
         return
-    person = operation.load_owner
-    if person not in await task.holders(conn, ids.AREA):  # none was named, or they lost the area
-        person = task.owner
+    person = await _load_owner(task, conn, operation)
     confirmed = unit is not None and unit.confirmed_at is not None
     do = ("guide", "EM-125") if confirmed else ("unit", "EM-120")
     buttons = (

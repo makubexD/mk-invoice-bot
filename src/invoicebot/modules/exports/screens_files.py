@@ -3,13 +3,14 @@
 from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable
+from invoicebot.kernel.drive_links import file_url
+from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
@@ -30,21 +31,26 @@ KINDS = {
 }
 #: A photo or a PDF; anything else is refused before it is read.
 _EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
+#: An invoice may also be its XML (R-E24).
+_INVOICE_EXTENSIONS = _EXTENSIONS | {"application/xml": "xml", "text/xml": "xml"}
 _MAX_BYTES = 10 * 1024 * 1024
 # shortcut: the newest files only, so the message stays under P1's 1024 characters.
 _LISTED = 6
+#: Filed without being compared, so never read (E-D410).
+_UNREAD = ("dam",)
 
 
 async def show_files(ctx: ModuleContext, operation: records.Operation) -> None:
-    """The filed documents with their links, "Subir" while the operation is open, and "Volver"."""
+    """The filed documents with their links, "Subir" and "Volver"."""
     filed = (await records.files_of(ctx.conn, operation.id))[-_LISTED:]
-    buttons: tuple[Button, ...] = (button("open", ctx.texts["EM-117"], operation.id),)
-    if operation.state == "open":
-        buttons = (button("upload", ctx.texts["EM-118"], operation.id), *buttons)
+    buttons: tuple[Button, ...] = (
+        button("upload", ctx.texts["EM-118"], operation.id),
+        button("open", ctx.texts["EM-117"], operation.id),
+    )
     if not filed:
         await ctx.reply("EM-038", record=operation.number, buttons=buttons)
         return
-    lines = "\n".join(f"{file.name}\nhttps://drive.google.com/file/d/{file.file_id}/view" for file in filed)
+    lines = "\n".join(f"{file.name}\n{file_url(file.file_id)}" for file in filed)
     await ctx.reply("EM-037", record=operation.number, buttons=buttons, files=lines)
 
 
@@ -59,10 +65,19 @@ async def _files(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     await show_files(ctx, operation)
 
 
+async def _fileable(ctx: ModuleContext, arg: str) -> records.Operation | None:
+    """The operation that takes a file: one that is workable, or closed (R-E30)."""
+    if arg.isdecimal() and rights.allowed(ctx.areas, "work"):
+        operation = await records.get_operation(ctx.conn, int(arg), lock=True)
+        if operation is not None and operation.state == "closed":
+            return operation
+    return await workable(ctx, arg)
+
+
 @screen("upload")
 async def _upload(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Which kind of file."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await _fileable(ctx, arg)) is None:
         return
     rows = tuple(button("kind", ctx.texts[label], f"{operation.id}_{kind}") for kind, label in KINDS.items())
     back = button("files", ctx.texts["EM-117"], operation.id)
@@ -72,8 +87,13 @@ async def _upload(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
 @screen("kind")
 async def _kind(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     operation_id, _, kind = arg.partition("_")
-    if kind not in KINDS or (operation := await workable(ctx, operation_id)) is None:
+    if kind not in KINDS or (operation := await _fileable(ctx, operation_id)) is None:
         return
+    await ask_file(ctx, operation, kind)
+
+
+async def ask_file(ctx: ModuleContext, operation: records.Operation, kind: str) -> None:
+    """Open the file step for ``kind`` of this operation (R-E10)."""
     await ctx.set_focus(FILE_STEP, {"operation": operation.id, "kind": kind})
     await _ask(ctx, operation, kind)
 
@@ -87,7 +107,7 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     """The file belongs to the operation and kind the step was opened for."""
     state = ctx.focus.state if ctx.focus is not None else {}
     kind = str(state.get("kind"))
-    operation = await workable(ctx, str(state.get("operation", "")))
+    operation = await _fileable(ctx, str(state.get("operation", "")))
     if operation is None or kind not in KINDS:
         await ctx.close_focus()
         return
@@ -95,34 +115,41 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         await _ask(ctx, operation, kind)
         return
     sent = msg.attachments[0]
-    if sent.mime not in _EXTENSIONS or sent.size > _MAX_BYTES:
+    if sent.mime not in _extensions(kind) or sent.size > _MAX_BYTES:
         await ctx.reply("EM-064", record=operation.number)
         return
+    follow = None if operation.state == "closed" else FILED.get(kind)
     try:
         async with seams.slots.hold():
             media = await seams.media.read(msg.channel, sent)
             file_id, name = await _save(ctx, seams, operation, kind, media)
-            text = await _read_text(seams, media) if kind in FILED else ""
+            read = FileText("")
+            if follow is not None and kind not in _UNREAD:
+                read = await _read(seams, media)
     except (MediaUnavailable, MediaRefused, StorageUnavailable):
         await ctx.reply("EM-064", record=operation.number)  # nothing is recorded; the step stays
         return
     new = records.NewFile(kind, file_id, name, source_message_id=msg.external_id)
-    await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
+    added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
     await ctx.close_focus()
-    if (follow := FILED.get(kind)) is None:
+    if follow is None:
         await show_files(ctx, operation)
         return
-    await follow(ctx, seams, operation, text)
+    await follow(ctx, seams, operation, Upload(added, read))
 
 
-async def _read_text(seams: Seams, media: MediaFile) -> str:
-    """The file's text; empty when it cannot be read, since the file is filed all the same (R-E16)."""
+def _extensions(kind: str) -> dict[str, str]:
+    return _INVOICE_EXTENSIONS if kind == "invoice" else _EXTENSIONS
+
+
+async def _read(seams: Seams, media: MediaFile) -> FileText:
+    """What the file says; empty when it cannot be read, since the file is filed all the same (R-E16)."""
     if seams.reader is None:
-        return ""
+        return FileText("")
     try:
-        return (await seams.reader.read(media)).text
+        return await seams.reader.read(media)
     except (MediaUnavailable, MediaRefused):
-        return ""
+        return FileText("")
 
 
 async def _save(
@@ -131,11 +158,11 @@ async def _save(
     """Put the file in Drive; its type is the one that was read, not the one announced.
 
     Raises:
-        MediaRefused: what was read is neither a photo nor a PDF.
+        MediaRefused: what was read is not a type this kind takes.
         StorageUnavailable: Drive cannot be used now.
     """
-    if (ext := _EXTENSIONS.get(media.mime)) is None:
-        raise MediaRefused("not a photo or a PDF")
+    if (ext := _extensions(kind).get(media.mime)) is None:
+        raise MediaRefused("not a type this kind of file takes")
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None:
         raise RuntimeError("an operation without its quotation")

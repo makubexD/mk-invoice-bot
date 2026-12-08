@@ -141,6 +141,7 @@ _SET_REPRESENTATIVE_SQL = """
 INSERT INTO exports_representatives (customer_id, profile_id) VALUES (%s, %s)
 ON CONFLICT (customer_id) DO UPDATE SET profile_id = excluded.profile_id
 """
+_CLOSE_SQL = "UPDATE exports_operations SET state = 'closed' WHERE id = %s AND state = 'open'"
 _CANCEL_SQL = "UPDATE exports_operations SET state = 'cancelled' WHERE id = %s AND state = 'open'"
 _UNIT_SQL = "SELECT * FROM exports_units WHERE operation_id = %s"
 _CONFIRM_UNIT_SQL = "UPDATE exports_units SET confirmed_at = now() WHERE operation_id = %s"
@@ -154,6 +155,30 @@ SELECT o.id, 'guide', (o.load_date + o.load_time) AT TIME ZONE %s
 FROM exports_operations o LEFT JOIN exports_units u ON u.operation_id = o.id
 WHERE o.state = 'open' AND o.load_mode = 'branch' AND o.load_date IS NOT NULL
   AND o.load_time IS NOT NULL AND u.guide_done_at IS NULL
+ON CONFLICT DO NOTHING
+"""
+_PLAN_BL_SQL = """
+INSERT INTO exports_reminders (operation_id, kind, due_at)
+SELECT o.id, 'bl', max(f.added_at) + %s
+FROM exports_operations o
+JOIN exports_files f ON f.operation_id = o.id AND f.kind = 'bl_draft'
+LEFT JOIN exports_documents d ON d.operation_id = o.id
+WHERE o.state = 'open' AND d.bl_approved_at IS NULL AND d.sailed_on IS NULL
+  AND NOT EXISTS (SELECT 1 FROM exports_files x WHERE x.operation_id = o.id AND x.kind = 'bl_final')
+GROUP BY o.id
+ON CONFLICT DO NOTHING
+"""
+_PLAN_DOCUMENTS_SQL = """
+INSERT INTO exports_reminders (operation_id, kind, due_at)
+SELECT o.id, 'documents', CASE
+    WHEN t.ticket::time < %(documents_at)s::time THEN t.ticket::date + %(documents_at)s::time
+    ELSE t.ticket::date + 1 + %(summary_at)s::time
+  END AT TIME ZONE %(zone)s
+FROM exports_operations o
+JOIN exports_documents d ON d.operation_id = o.id
+CROSS JOIN LATERAL (SELECT d.ticket_at AT TIME ZONE %(zone)s AS ticket) t
+WHERE o.state = 'open' AND d.ticket_at IS NOT NULL
+  AND (d.sent_at IS NULL OR d.packing_list_at IS NULL OR d.sent_at < d.packing_list_at)
 ON CONFLICT DO NOTHING
 """
 _DUE_SQL = """
@@ -293,6 +318,12 @@ async def cancel_operation(conn: AsyncConnection[Any], by: By, operation: Operat
     return True
 
 
+async def close_operation(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """Close an open operation (R-E30)."""
+    await conn.execute(_CLOSE_SQL, (operation.id,))
+    await audit_change(conn, by, "close", operation.number, {"operation": operation.id})
+
+
 async def get_unit(conn: AsyncConnection[Any], operation_id: int) -> Unit | None:
     """The operation's unit, or None while nothing of it is known."""
     async with conn.cursor(row_factory=class_row(Unit)) as cur:
@@ -345,6 +376,22 @@ async def plan_guide_reminders(conn: AsyncConnection[Any], timezone: str) -> Non
     await conn.execute(_PLAN_GUIDE_SQL, (timezone,))
 
 
+async def plan_document_reminders(
+    conn: AsyncConnection[Any], timezone: str, documents_at: str, summary_at: time
+) -> None:
+    """Give each operation with a ticket and unsent documents its first reminder (R-E26).
+
+    ``documents_at`` of the ticket's day, or ``summary_at`` of the next one when that hour had passed.
+    """
+    params = {"zone": timezone, "documents_at": documents_at, "summary_at": summary_at}
+    await conn.execute(_PLAN_DOCUMENTS_SQL, params)
+
+
+async def plan_bl_reminders(conn: AsyncConnection[Any], every: timedelta) -> None:
+    """Give each BL draft that waits for approval its first reminder, ``every`` after it (R-E28)."""
+    await conn.execute(_PLAN_BL_SQL, (every,))
+
+
 async def due_reminder(conn: AsyncConnection[Any], kind: ReminderKind) -> int | None:
     """Take one due reminder of ``kind``: its operation, locked until the transaction ends.
 
@@ -383,6 +430,14 @@ async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new
         raise RuntimeError("the new file returned no row")
     await audit_change(conn, by, "file", operation.number, {"kind": new.kind, "name": new.name})
     return added
+
+
+async def set_read(conn: AsyncConnection[Any], file_id: int, doc: str | None, total: Decimal | None) -> None:
+    """Keep the number and total a filed document states; a None leaves what was there."""
+    await conn.execute(
+        "UPDATE exports_files SET doc = coalesce(%s, doc), total = coalesce(%s, total) WHERE id = %s",
+        (doc, total, file_id),
+    )
 
 
 async def files_of(conn: AsyncConnection[Any], operation_id: int) -> list[File]:

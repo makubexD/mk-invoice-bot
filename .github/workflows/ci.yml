@@ -162,14 +162,14 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
           path: ~/apt-debs
-          key: apt-${{ steps.image.outputs.id }}-tesseract-spa-pgclient-v1
+          key: apt-${{ steps.image.outputs.id }}-tesseract-spa-pgclient-fonts-v1
 
       - name: Install Tesseract
         env:
           CACHE_HIT: ${{ steps.apt-cache.outputs.cache-hit }}
         run: |
           set -euo pipefail
-          pkgs=(tesseract-ocr tesseract-ocr-spa postgresql-client)
+          pkgs=(tesseract-ocr tesseract-ocr-spa postgresql-client fonts-crosextra-carlito fonts-liberation)
           from_apt() {
             sudo apt-get update
             sudo apt-get install -f -y  # repairs a half-applied dpkg -i of stale cached debs

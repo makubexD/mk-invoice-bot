@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from zoneinfo import ZoneInfo
 
 import pytest
@@ -39,3 +39,18 @@ def test_hourly_on_the_loading_day_and_daily_after(now: datetime, then: datetime
 def test_the_window_holds_its_two_ends(moment: datetime, inside: bool) -> None:
     """R-E18: none is sent outside it."""
     assert _WINDOW.holds(moment) is inside
+
+
+@pytest.mark.parametrize(
+    ("hour", "day", "then"),
+    [(9, 11, (11, 13)), (17, 11, (12, 8)), (6, 11, (11, 10))],
+    ids=["four-hours-on", "past-the-window", "before-it"],
+)
+def test_next_due_every_four_hours_stays_in_the_window(hour: int, day: int, then: tuple[int, int]) -> None:
+    """R-E28: the BL reminder comes back after 4 hours, else when the window next opens."""
+    now = datetime(2027, 1, day, hour, 0, tzinfo=_LIMA)
+    window = Window(time(8, 0), time(20, 0))
+
+    due = next_due(now, now.date(), window, timedelta(hours=4))
+
+    assert due == datetime(2027, 1, then[0], then[1], 0, tzinfo=_LIMA)
