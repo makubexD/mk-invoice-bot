@@ -1,58 +1,61 @@
 # Plan: late WhatsApp notices cost nothing and are never lost
 
-Owner rule 2026-12-07: no budget, no payment card on the WhatsApp account. Decision E-D220 replaces the paid
-fallback of R-1.10 and BR-S04. All steps are inline: the owner excludes `mk-exec`.
+Brief: `../brief-whatsapp-zero-cost.md`. Owner rule 2026-12-07: no budget, no payment card on the WhatsApp account.
+Decision E-D220. All steps are inline: the owner excludes `mk-exec`. PR, review, merge on `pr-ready` 0. No deploy.
 
-Order outside the 24 h window (also when Meta answers 131047):
+Order outside the 24 h window (also when Meta answers 131047): the paid template only while switched on in /admin;
+else Telegram when the person has it; else hold and send free when they next write.
 
-1. Paid templates switched on in /admin and a template covers the message: send it. Meta refusing it falls through.
-2. The person is reachable on Telegram: the row moves to Telegram.
-3. Otherwise the row is held and goes out free when the person next writes on WhatsApp.
+**Coordinator, 2026-12-07 (after steps 1 and 2):** `origin/erp/quotations-a` (not merged) already holds module
+messages (`kernel/held.py`, `k_held_messages`, `k_held_template`, migration 0033, `holding_transport`, E-D214,
+commit 709a5d42). No second hold store and no clashing migration: reuse its design, cover capture BR- notices and
+documents, and put its paid notice template behind the same off-by-default switch.
 
-A held row stays `pending` with a far `run_after` and `last_error = 'held'`, so retention, review-file and
-chat-document protection already cover it. No migration.
+State: steps 1 and 2 are committed. Step 2's commit also holds the wiring, the /admin switch, specs and runbook. Lint,
+mypy and import contracts passed. Full suite with `-n 4`: 8177 passed, 8 failed and 2 errors in `restore_drill`,
+`schema`, `store_portal_probes` and `sunat_mk_lookup`, not yet checked against main (coverage 93.9%). Use
+`TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_bank_test`. `-n 8` ran out of
+Postgres connections while another lane was testing.
 
 ## Step 1: hold, move and release in the outbox `[inline: owner excludes mk-exec]`
 
-Files: `queue/held.py` (new), `queue/outbox.py`, `config/models.py`, `ops/selfcheck.py`,
-`tests/integration/test_outbox_held.py` (new).
-
-- `OutsideWindow` exception; `OutboxSender` takes a `HoldPolicy` (channels that reach a person any time, the limits,
-  an overflow callback).
-- Release: held rows of a recipient who wrote since the hold; first `held_release_batch` now, the next ones every
-  `held_release_spacing_min`.
-- At most `held_notices_max` held per recipient; the oldest becomes `dead` and the admin is told.
-- BR-O01 does not count held rows.
+Done.
 
 Test: `uv run pytest -q tests/integration/test_outbox_held.py`
 
-## Step 2: the WhatsApp transport sends nothing paid by default `[inline: owner excludes mk-exec]`
+## Step 2: free by default, Telegram fallback and the /admin switch `[inline: owner excludes mk-exec]`
 
-Files: `channels/whatsapp/transport.py`, `store/invoices.py`, `tests/integration/test_whatsapp_transport.py`.
-
-- `paid_templates: Callable[[], bool]`, default off. Documents and uncovered messages raise `OutsideWindow`.
-- The window counts as closed 5 minutes early: Meta reports a late 131047 only by status webhook, which is not read.
+Done.
 
 Test: `uv run pytest -q tests/integration/test_whatsapp_transport.py`
 
-## Step 3: wire the Telegram fallback and the overflow alert `[inline: owner excludes mk-exec]`
+## Step 3: build on the quotations branch `[inline: owner excludes mk-exec]`
 
-Files: `wiring/channels.py`, `wiring/telegram.py`, `wiring/whatsapp.py`, `app.py`, `rules/messages_es.py`, their tests.
+Wait until `origin/erp/quotations-a` contains main's #157 (it was mid-merge in the `sunat` worktree). Merge main, or
+`origin/erp/quotations-a` if it has not landed yet; the PR cannot merge before it does. Never edit its migration
+0033. `make_transport` now takes `paid: PaidTemplates`, and #157 changed the address lookup.
 
-Test: `uv run pytest -q tests/unit/test_wiring_telegram.py tests/unit/test_wiring_whatsapp.py`
+Test: `uv run mypy src && uv run lint-imports`
 
-## Step 4: the switch in /admin `[inline: owner excludes mk-exec]`
+## Step 4: one hold store, in `k_held_messages` `[inline: owner excludes mk-exec]`
 
-Files: `modules/admin/api.py`, `modules/admin/settings.py` (new), `kernel/live_settings.py`,
-`modules/admin/settings_screens.py`, `modules/admin/texts_es.py`, `app.py`, tests.
+- `park` (in `queue/held.py`) keeps moving to Telegram; to hold, it writes `k_held_messages` instead of the
+  `last_error='held'` marker. Drop that marker, its release SQL and the selfcheck exclusion.
+- Release stays the quotations one (on the person's inbound), also when ERP is off. Release copies the original outbox
+  row (`outbox_id`), so documents, links and `invoice_id` survive: no new column, no migration.
+- Retention and `has_pending_document` keep an outbox row, and its files, while its held entry is unreleased.
+- `holding_transport` covers every message, capture's BR- and documents included, and merges with the
+  `OutsideWindow` path so one place decides.
+- Keep the bounds of `limits.held_notices` (per person cap, batches on release, admins told of a drop), although
+  R-Q8 says held messages never expire: update R-Q8 and E-D214.
 
-- Ajustes → WhatsApp → "Avisos pagados": No (default) or Sí.
+Test: `uv run pytest -q tests/integration/test_kernel_held.py tests/integration/test_outbox_held.py`
 
-Test: `uv run pytest -q tests/integration/test_admin_paid_templates.py`
+## Step 5: the notice template behind the switch, and docs `[inline: owner excludes mk-exec]`
 
-## Step 5: specs and runbook `[inline: owner excludes mk-exec]`
+- Their "Ver avisos" notice template is sent only while paid templates are on. Off: nothing is announced.
+- Their Admin → Avisos screen (notice routes) and this plan's Ajustes group "Avisos" share a name: keep one entry
+  point and rename mine if they clash.
+- Reconcile R-Q8, R-1.10, BR-S04, R-K25, R-G28, the runbook and the E-D numbers (check every branch first).
 
-Files: `specs/02-requirements.md` (R-1.10, R-9.3), `specs/06-business-rules.md` (BR-S04), `specs/03-design.md`,
-`specs/04-tasks.md` (S0.7, S2.8), `specs/01-research.md`, `specs/erp/admin/spec.md` (E-D220), `docs/runbook.md`.
-
-Test: `git diff --stat`
+Test: `uv run pytest -q --cov`
