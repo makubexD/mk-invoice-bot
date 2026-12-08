@@ -589,15 +589,10 @@ class GmailCompanyMail:
         meta = await self._metadata(message_id)
         if meta is None:
             return None
-        return ReadMail(
-            meta.id,
-            meta.thread_id,
-            meta.labels,
-            meta.received,
-            sender=_sender([meta.headers.get("from", "")]),
+        return replace(
+            _of_headers(meta),
             subject=_line(meta.headers.get("subject")),
             send_id=_line(meta.headers.get(SEND_HEADER.lower())),
-            recipients=_addresses([meta.headers.get("to", ""), meta.headers.get("cc", "")]),
             oversized=True,
         )
 

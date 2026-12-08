@@ -6,6 +6,7 @@ when a verified sender names that operation's booking, and otherwise a person is
 
 from __future__ import annotations
 
+import logging
 import re
 from collections.abc import Sequence
 from dataclasses import dataclass
@@ -28,6 +29,8 @@ from invoicebot.modules.exports.screens_load import load_day
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
 
+logger = logging.getLogger(__name__)
+
 #: A booking number written after the word: letters, digits and hyphens, with four digits or more.
 _NAMED = re.compile(
     r"\bbooking\b[\s:#.]*(?:(?:n|nro|no|number)\b[\s:#.°º]*)?([A-Z0-9][A-Z0-9-]{4,24}[A-Z0-9])(?![A-Z0-9])",
@@ -38,7 +41,7 @@ _NAMED_DIGITS = 4
 _LINKABLE_CHARS = 5
 #: A WhatsApp list holds ten rows, and one is "Ninguna".
 _ROWS_MAX = 9
-#: The unanswered questions about unverified senders: anyone can write a forwarder's address.
+#: The unanswered questions about one unverified sender: anyone can write a forwarder's address.
 _UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
 #: A loading day and hour as a button carries them.
@@ -224,7 +227,7 @@ class ExportsMail:
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """A reply came back (R-E32)."""
-        await mail_out.bounced(task, conn, send)
+        await mail_out.bounced(task, conn, send, self.settings.current.forwarders)
 
 
 async def _is_customers(conn: AsyncConnection[Any], operation: records.Operation, sender: str) -> bool:
@@ -257,16 +260,18 @@ async def _ask(
         rows = [button("mnew", s.number, f"{mail.id}_{s.id}") for s in sales[:_ROWS_MAX]]
     if not rows:
         return
-    open_ones = 0 if mail.verified else await records.unverified_asks(conn)
+    doubted = None if mail.verified else mail.sender
+    open_ones = 0 if doubted is None else await records.unverified_asks(conn, doubted)
     if open_ones >= _UNVERIFIED_MAX:
+        logger.warning("exports mail %s: not asked about, too many unverified questions", mail.id)
         return
-    asked = records.MailRow(mail.id, mail.thread_id, "ask", booking=booking, unverified=not mail.verified)
+    asked = records.MailRow(mail.id, mail.thread_id, "ask", booking=booking, unverified_from=doubted)
     await records.add_mail(conn, asked)
-    last = not mail.verified and open_ones + 1 == _UNVERIFIED_MAX
+    last = doubted is not None and open_ones + 1 == _UNVERIFIED_MAX
     buttons = (*rows, button("mnone", task.texts["EM-148"], mail.id))
     for person in sorted(await task.holders(conn, area)):
         if not mail.verified:
             await task.notify(conn, person, "EM-081")
         await task.notify(conn, person, text_id, buttons=buttons, **values)
         if last:
-            await task.notify(conn, person, "EM-089", count=_UNVERIFIED_MAX)
+            await task.notify(conn, person, "EM-089", count=_UNVERIFIED_MAX, sender=mail.sender)

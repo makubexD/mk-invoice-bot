@@ -248,7 +248,11 @@ async def test_a_contact_without_an_address_keeps_the_text_to_copy(reply: Reply)
     assert _ids(await _last(reply, "EM-018")) == [f"emb_told_{operation}", f"emb_untold_{operation}"]
 
 
-async def _hook(reply: Reply, hook: Any, record: str) -> None:
+async def _bounced(task: Any, conn: Any, send: MailSend) -> None:
+    await mail_out.bounced(task, conn, send, (sending.FORWARDER,))
+
+
+async def _hook(reply: Reply, hook: Any, record: str, failed_to: tuple[str, ...] = ()) -> None:
     """Run a send's hook as the kernel does once Gmail answers."""
     door = reply.rig.chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
@@ -256,7 +260,7 @@ async def _hook(reply: Reply, hook: Any, record: str) -> None:
     assert exports is not None
     task = task_context(reply.rig.pool, exports, datetime.now(UTC))
     async with task.transaction() as conn:
-        await hook(task, conn, MailSend("s1", record, OWNER))
+        await hook(task, conn, MailSend("s1", record, OWNER, failed_to=failed_to))
 
 
 async def test_a_list_redone_while_the_mail_waited_stays_to_be_sent(reply: Reply) -> None:
@@ -275,7 +279,7 @@ async def test_a_bounced_load_notice_is_offered_again(reply: Reply) -> None:
     await _hook(reply, mail_out.sent, record)
     assert (await _operation(reply)).noticed_at is not None
 
-    await _hook(reply, mail_out.bounced, record)
+    await _hook(reply, _bounced, record)
 
     assert (await _operation(reply)).noticed_at is None
 
@@ -286,7 +290,7 @@ async def test_a_bounced_documents_mail_is_offered_again(reply: Reply) -> None:
     await _hook(reply, mail_out.sent, record)
     assert (await _noted(reply)).sent_at is not None
 
-    await _hook(reply, mail_out.bounced, record)
+    await _hook(reply, _bounced, record)
     await reply.rig.chat.press(reply.open_button)
 
     assert (await _noted(reply)).sent_at is None
@@ -299,7 +303,32 @@ async def test_a_bounce_of_an_older_list_changes_nothing(reply: Reply) -> None:
     made = datetime.now(UTC)
     await _note(reply, packing_list_at=made, sent_at=made, sent_by=OWNER)
 
-    await _hook(reply, mail_out.bounced, record)
+    await _hook(reply, _bounced, record)
+
+    assert (await _noted(reply)).sent_at is not None
+
+
+@pytest.mark.parametrize(
+    ("failed", "unsent"),
+    [(("copia@agencia.example",), False), (("copia@agencia.example", sending.FORWARDER), True)],
+)
+async def test_a_bounce_unsends_only_when_the_forwarder_missed_it(
+    reply: Reply, failed: tuple[str, ...], unsent: bool
+) -> None:
+    """R-E32: a dead copied address does not mean the forwarder lacks the documents."""
+    record = mail_out.record_of(reply.operation.id, "documents", letters.stamp(await _noted(reply)))
+    await _hook(reply, mail_out.sent, record)
+
+    await _hook(reply, _bounced, record, failed)
+
+    assert ((await _noted(reply)).sent_at is None) is unsent
+
+
+async def test_a_bounced_mail_without_documents_unsends_nothing(reply: Reply) -> None:
+    """R-E32: not even while the list is being redone."""
+    await _note(reply, packing_list_at=None, sent_at=datetime.now(UTC), sent_by=OWNER)
+
+    await _hook(reply, _bounced, mail_out.record_of(reply.operation.id, "bl_fix", 0))
 
     assert (await _noted(reply)).sent_at is not None
 

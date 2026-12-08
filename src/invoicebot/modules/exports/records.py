@@ -204,17 +204,20 @@ _REMEMBERED_SQL = "SELECT value FROM exports_remembered WHERE kind = %s AND key 
 
 
 _ADD_MAIL_SQL = """
-INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking, unverified)
+INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking, unverified_from)
 VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
 """
 _WAITING_MAIL_SQL = """
 SELECT message_id, thread_id, kind, operation_id FROM exports_mail
-WHERE kind IN ('files', 'receipt', 'unread') ORDER BY message_id
+WHERE kind IN ('files', 'receipt', 'unread') AND (retry_at IS NULL OR retry_at <= now())
+ORDER BY message_id
 """
 _SET_MAIL_KIND_SQL = "UPDATE exports_mail SET kind = %s WHERE message_id = %s"
-_COUNT_ATTEMPT_SQL = (
-    "UPDATE exports_mail SET attempts = attempts + 1 WHERE message_id = %s RETURNING attempts"
-)
+# Each retry waits a minute longer than the one before.
+_COUNT_ATTEMPT_SQL = """
+UPDATE exports_mail SET attempts = attempts + 1, retry_at = now() + (attempts + 1) * interval '1 minute'
+WHERE message_id = %s RETURNING attempts
+"""
 # Mail ids grow with time, so the lowest is the operation's first: its booking thread.
 _BOOKING_THREAD_SQL = """
 SELECT thread_id FROM exports_mail WHERE operation_id = %s AND kind <> 'receipt'
@@ -222,7 +225,8 @@ ORDER BY length(message_id), message_id LIMIT 1
 """
 _THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
 _UNVERIFIED_ASKS_SQL = """
-SELECT count(*) FROM exports_mail WHERE unverified AND kind = 'ask' AND answered_at IS NULL
+SELECT count(*) FROM exports_mail
+WHERE unverified_from = %s AND kind = 'ask' AND answered_at IS NULL
 """
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
@@ -251,18 +255,25 @@ class MailRow:
     kind: Literal["linked", "ask", "files", "receipt", "unread"]
     operation_id: int | None = None
     booking: str | None = None
-    #: A question about a sender the mailbox does not vouch for (E-D485).
-    unverified: bool = False
+    #: The sender of a question the mailbox does not vouch for (E-D485).
+    unverified_from: str | None = None
 
 
 async def add_mail(conn: AsyncConnection[Any], mail: MailRow) -> None:
     """Record a mail; one already recorded stays as it is."""
-    values = (mail.message_id, mail.thread_id, mail.kind, mail.operation_id, mail.booking, mail.unverified)
+    values = (
+        mail.message_id,
+        mail.thread_id,
+        mail.kind,
+        mail.operation_id,
+        mail.booking,
+        mail.unverified_from,
+    )
     await conn.execute(_ADD_MAIL_SQL, values)
 
 
 async def waiting_mail(conn: AsyncConnection[Any]) -> list[MailRow]:
-    """The mails whose files, or all of them, are still to be read."""
+    """The mails whose files, or all of them, are due to be read."""
     return [MailRow(*row) for row in await (await conn.execute(_WAITING_MAIL_SQL)).fetchall()]
 
 
@@ -290,9 +301,9 @@ async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:
     return await (await conn.execute(_THREAD_ASKED_SQL, (thread_id,))).fetchone() is not None
 
 
-async def unverified_asks(conn: AsyncConnection[Any]) -> int:
-    """How many questions about unverified senders wait for an answer."""
-    row = await (await conn.execute(_UNVERIFIED_ASKS_SQL)).fetchone()
+async def unverified_asks(conn: AsyncConnection[Any], sender: str) -> int:
+    """How many questions about this unverified sender wait for an answer."""
+    row = await (await conn.execute(_UNVERIFIED_ASKS_SQL, (sender,))).fetchone()
     return 0 if row is None else int(row[0])
 
 

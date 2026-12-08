@@ -1,6 +1,6 @@
-"""Exports hardening: how often a mail's reading failed, and which questions are unverified (R-E34).
+"""Exports hardening: the retries of a mail's reading, and who raised an unverified question (R-E34).
 
-Expand-only: two columns with defaults. The previous image never reads or writes them.
+Expand-only: three columns the previous image never reads or writes.
 
 Revision ID: 0047
 Revises: 0046
@@ -15,7 +15,8 @@ depends_on = None
 
 _UPGRADE = (
     "ALTER TABLE exports_mail ADD COLUMN attempts integer NOT NULL DEFAULT 0",
-    "ALTER TABLE exports_mail ADD COLUMN unverified boolean NOT NULL DEFAULT false",
+    "ALTER TABLE exports_mail ADD COLUMN retry_at timestamptz",
+    "ALTER TABLE exports_mail ADD COLUMN unverified_from text",
 )
 
 
@@ -25,4 +26,6 @@ def upgrade() -> None:
 
 
 def downgrade() -> None:
-    op.execute("ALTER TABLE exports_mail DROP COLUMN unverified, DROP COLUMN attempts")
+    op.execute(
+        "ALTER TABLE exports_mail DROP COLUMN unverified_from, DROP COLUMN retry_at, DROP COLUMN attempts"
+    )

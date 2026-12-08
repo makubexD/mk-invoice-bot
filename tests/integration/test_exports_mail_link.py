@@ -35,6 +35,7 @@ from invoicebot.store.db import Pool
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 FORWARDER = "booking@agencia.example"
+OTHER_FORWARDER = "otra@carga.example"
 
 
 @dataclass
@@ -78,7 +79,7 @@ class Rig:
 async def rig(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Rig]:
     await clear_mail_tables(db_pool)
     chat = exports_chat(db_pool, tmp_path, "telegram")
-    chat.erp_modules = {**chat.erp_modules, "exports": {"forwarder_emails": [FORWARDER]}}
+    chat.erp_modules = {**chat.erp_modules, "exports": {"forwarder_emails": [FORWARDER, OTHER_FORWARDER]}}
     await chat.send("/embarques")
     door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
@@ -216,3 +217,5 @@ async def test_unverified_senders_raise_a_bounded_number_of_questions(rig: Rig) 
     await rig.chat.press(asked[0].buttons[-1].id)  # "Ninguna" frees one
     await rig.arrives("t4", "Booking 10004", verified=False)
     assert len(await sent(rig.pool, "EM-070")) == 5
+    await rig.arrives("t6", "Booking 10006", sender=OTHER_FORWARDER, verified=False)
+    assert len(await sent(rig.pool, "EM-070")) == 6  # another sender has its own three

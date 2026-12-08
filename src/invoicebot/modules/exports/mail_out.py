@@ -6,6 +6,7 @@ what is sent is exactly what was shown, with nobody added.
 
 from __future__ import annotations
 
+from collections.abc import Collection
 from dataclasses import dataclass
 from typing import Any
 
@@ -111,23 +112,30 @@ async def _noted(
         await documents.save(conn, by, operation, {"bl_asked_at": at})
 
 
-async def bounced(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+async def bounced(
+    task: TaskContext, conn: AsyncConnection[Any], send: MailSend, forwarders: Collection[str]
+) -> None:
     """The mail came back: what it told is offered again, and EM-079."""
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
     if operation is not None:
-        await _reopen(conn, By(send.sent_by, task.now()), operation, send.record)
+        by = By(send.sent_by, task.now())
+        _, kind, carried = send.record.split(":")
+        # A report that names only copied addresses says the forwarder has the documents.
+        missed = not send.failed_to or any(a in forwarders for a in send.failed_to)
+        if kind == NOTICE:
+            await records.reopen_notice(conn, by, operation)
+        elif carried != "0" and missed and operation.state == "open":
+            await _unsend(conn, by, operation, carried)
     await not_delivered(task, conn, send)
 
 
-async def _reopen(conn: AsyncConnection[Any], by: By, operation: records.Operation, record: str) -> None:
-    """Offer the load notice again, or the documents the mail carried (R-E32, R-E33)."""
-    _, kind, carried = record.split(":")
-    if kind == NOTICE:
-        await records.reopen_notice(conn, by, operation)
-        return
+async def _unsend(conn: AsyncConnection[Any], by: By, operation: records.Operation, carried: str) -> None:
+    """Mark the list and the invoice to be sent again (R-E32, E-D484).
+
+    A list made since is waiting already, and the quotation's versions stay closed.
+    """
     noted = await documents.get(conn, operation.id)
-    # A list made since is waiting to be sent already; the quotation's versions stay closed (E-D484).
-    if operation.state == "open" and noted.sent_at is not None and carried == str(letters.stamp(noted)):
+    if noted.sent_at is not None and carried == str(letters.stamp(noted)):
         await documents.save(conn, by, operation, {"sent_at": None, "sent_by": None})
 
 

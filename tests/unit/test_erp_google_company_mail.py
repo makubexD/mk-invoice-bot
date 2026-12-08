@@ -687,3 +687,18 @@ async def test_a_threads_forged_headers_verify_nothing(
     [read] = await mail.thread_headers("t1")
 
     assert read.verified is False
+
+
+async def test_a_message_over_the_cap_keeps_its_verified_sender(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-E31: a big mail of a vouched sender links by itself like any other."""
+    gmail.answers["GET messages/m1"] = raw("From: a@example.com\n\n" + "x" * CAP, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta(
+        "m1", ["INBOX"], Authentication_Results=_VOUCHED, From="a@example.com"
+    )
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.verified, read.oversized) == (True, True)

@@ -8,7 +8,7 @@ from contextlib import asynccontextmanager
 import httpx
 
 from invoicebot.auth.msal_cache import AuthRequired
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.sinks.google_api import GoogleError, GoogleTransient
 
 #: Every call's deadline: it can run inside a message, which holds a database connection.
@@ -21,11 +21,13 @@ async def storage_errors() -> AsyncIterator[None]:
 
     Raises:
         StorageUnavailable: a rate limit, a server error, a timeout or a transport error.
-        StorageRefused: a refusal no retry fixes, a needed sign-in included.
+        StorageRefused: a refusal no retry fixes; ``SignInNeeded`` when it is the account's.
     """
     try:
         yield
     except (GoogleTransient, httpx.TransportError, TimeoutError) as err:
         raise StorageUnavailable(type(err).__name__) from err
-    except (GoogleError, AuthRequired) as err:
+    except AuthRequired as err:
+        raise SignInNeeded(type(err).__name__) from err
+    except GoogleError as err:
         raise StorageRefused(type(err).__name__) from err

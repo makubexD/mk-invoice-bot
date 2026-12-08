@@ -17,7 +17,7 @@ from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable, kind_of
 from invoicebot.kernel.mail import CompanyMail, ReadMail
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, ids, mail_in, mail_text, records
 from invoicebot.modules.exports.audit import By
@@ -29,7 +29,7 @@ logger = logging.getLogger(__name__)
 
 #: The most files of one mail that are kept.
 _MAX_FILES: Final = 5
-#: The runs, one a minute, a mail is tried while the mailbox or the folder cannot be reached.
+#: The tries of a mail that cannot be reached, spread over about three quarters of an hour.
 _MAX_ATTEMPTS: Final = 10
 _NAME_SHOWN: Final = 60
 _WORD: Final = "correo"
@@ -47,17 +47,26 @@ async def run(task: TaskContext, seams: Seams) -> None:
     for row in waiting:
         try:
             await _read_mail(task, seams, mailbox, row)
+        except SignInNeeded:
+            logger.warning("exports mail: not read until the account is signed in again")
+            return
         except (StorageUnavailable, StorageRefused) as err:
             logger.warning("exports mail %s: not read: %s", row.message_id, type(err).__name__)
             await _failed(task, row, refused=isinstance(err, StorageRefused))
 
 
 async def _failed(task: TaskContext, row: records.MailRow, *, refused: bool) -> None:
-    """Count the failure; a refusal, or one too many, is told (EM-088) and not tried again."""
+    """Count the failure; a refusal, or one too many, is not tried again and is told (EM-088).
+
+    A mail of an operation that is no longer open is dropped without a word, as a read one is.
+    """
     async with task.transaction() as conn:
         tried = await records.count_attempt(conn, row.message_id)
         operation = await records.get_operation(conn, row.operation_id or 0)
-    if operation is not None and (refused or tried >= _MAX_ATTEMPTS):
+    if operation is None or operation.state != "open":
+        async with task.transaction() as conn:
+            await records.set_mail_kind(conn, row.message_id, "linked")
+    elif refused or tried >= _MAX_ATTEMPTS:
         await _give_up(task, operation, row.message_id, "EM-088")
 
 

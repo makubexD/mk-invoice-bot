@@ -29,7 +29,7 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.registry import PeriodicTask, TaskContext
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import SignInNeeded, StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -65,6 +65,12 @@ class Files:
 
     async def run(self) -> None:
         await self.periodic.run(self.task)
+
+    async def run_due(self) -> None:
+        """Run as when the wait before the next try is over."""
+        async with self.rig.pool.connection() as conn:
+            await conn.execute("UPDATE exports_mail SET retry_at = NULL")
+        await self.run()
 
     async def saved(self) -> list[tuple[Any, ...]]:
         return await self.rig.rows("SELECT kind, name FROM exports_files ORDER BY id")
@@ -135,9 +141,10 @@ async def test_a_failed_save_is_tried_again(files: Files) -> None:
     await files.arrives(("a.pdf", PDF))
     files.rig.mail.fail["read"] = [StorageUnavailable("down")]
     await files.run()
+    await files.run()  # not due yet
     assert await files.saved() == []
 
-    await files.run()
+    await files.run_due()
     assert len(await files.saved()) == 1
 
 
@@ -206,10 +213,48 @@ async def test_a_mail_that_keeps_failing_is_given_up_and_told(
     files.rig.mail.fail["attachments"] = [error] * (runs + 1)
 
     for _ in range(runs - 1):
-        await files.run()
+        await files.run_due()
     assert await sent(files.rig.pool, "EM-088") == []
-    await files.run()
-    await files.run()
+    await files.run_due()
+    await files.run_due()
 
     assert len(await sent(files.rig.pool, "EM-088")) == 1
     assert len(files.rig.mail.fail["attachments"]) == 1  # not tried again
+
+
+async def test_a_missing_sign_in_gives_no_mail_up(files: Files) -> None:
+    """R-E34: the account's trouble is not the mail's; it is read once signed in."""
+    await files.arrives(("a.pdf", PDF))
+    files.rig.mail.fail["read"] = [SignInNeeded("AuthRequired")]
+
+    await files.run()
+    await files.run()
+
+    assert await sent(files.rig.pool, "EM-088") == []
+    assert len(await files.saved()) == 1
+
+
+async def test_a_failing_mail_of_a_cancelled_operation_is_dropped_quietly(files: Files) -> None:
+    """R-E34: nothing is told about an operation that is over."""
+    await files.arrives(("a.pdf", PDF))
+    async with files.rig.pool.connection() as conn:
+        await conn.execute("UPDATE exports_operations SET state = 'cancelled'")
+    files.rig.mail.fail["read"] = [StorageRefused("no")]
+
+    await files.run()
+
+    assert await sent(files.rig.pool, "EM-088") == []
+    assert await files.rig.rows("SELECT kind FROM exports_mail") == [("linked",)]
+
+
+async def test_a_held_mail_too_big_to_read_is_told_after_the_answer(files: Files) -> None:
+    """R-E31, R-E34: the question about it comes first."""
+    await files.rig.operation("COT-2027-002")
+    files.rig.mail.add("t9", subject="Booking 99887766", sender=FORWARDER, oversized=True)
+    await files.rig.watch.tick()
+    [question] = await sent(files.rig.pool, "EM-070")
+    await files.rig.chat.press(question.buttons[0].id)
+
+    await files.run()
+
+    assert len(await sent(files.rig.pool, "EM-087")) == 1
