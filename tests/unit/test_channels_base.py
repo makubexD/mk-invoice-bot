@@ -16,6 +16,7 @@ from invoicebot.channels.base import (
     InboundMessage,
     Link,
     OutboundMessage,
+    split_lines,
 )
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.config.loader import load_config
@@ -224,3 +225,13 @@ def test_button_description_is_capped_at_72_characters() -> None:
     assert Button(id="x", title="T", description="d" * 72).description == "d" * 72
     with pytest.raises(ValidationError):
         Button(id="x", title="T", description="d" * 73)
+
+
+def test_split_lines_keeps_each_line_clean() -> None:
+    """R-12.8: line breaks divide lines; no control character survives in one."""
+    assert split_lines("200 gaseosa\r\n\n 5\u202e caja \n") == ("200 gaseosa", "5  caja")
+
+
+def test_split_lines_of_one_line_is_empty() -> None:
+    """R-12.8: a one-line message has only its ``text``."""
+    assert split_lines("200 gaseosa\n") == ()

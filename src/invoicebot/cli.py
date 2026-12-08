@@ -104,7 +104,14 @@ from invoicebot.config.models import (
     enabled_chat_channels,
     whatsapp_channel,
 )
-from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses, with_receipts
+from invoicebot.erp_seams import (
+    SeamInputs,
+    drive_account,
+    with_bank,
+    with_expenses,
+    with_receipts,
+    with_sales,
+)
 from invoicebot.expenses_load import LoadRun as BookLoadRun
 from invoicebot.expenses_load import google_seams
 from invoicebot.expenses_load import run_load as run_book_load
@@ -863,7 +870,7 @@ async def _menu_registry(
         # No password is loaded: the Menús never open a PDF.
         unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
         deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
-        deps = with_receipts(deps, seams)
+        deps = with_sales(with_receipts(deps, seams), seams)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 
@@ -1110,6 +1117,8 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
     bank = drive_account(erp)
     if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
         needs[bank].append(DRIVE_SCOPE)
+    if bank is not None and "sales" in erp.enabled and SHEETS_SCOPE not in needs[bank]:
+        needs[bank].append(SHEETS_SCOPE)
     if erp.mail is not None:
         scopes = needs.setdefault(erp.mail.account, [])
         scopes.extend(scope for scope in (GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE) if scope not in scopes)

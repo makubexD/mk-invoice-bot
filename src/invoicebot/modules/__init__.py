@@ -8,6 +8,7 @@ from invoicebot.modules.bank import api as bank
 from invoicebot.modules.catalog import api as catalog
 from invoicebot.modules.expenses import module as expenses
 from invoicebot.modules.receipts import api as receipts
+from invoicebot.modules.sales import module as sales
 
 #: Every module the bot can enable, by name; ``erp.yaml`` picks from these (R-K17).
 AVAILABLE: Mapping[str, ModuleFactory] = {
@@ -16,4 +17,5 @@ AVAILABLE: Mapping[str, ModuleFactory] = {
     catalog.NAME: catalog.build,
     expenses.NAME: expenses.build,
     receipts.NAME: receipts.build,
+    sales.NAME: sales.build,
 }

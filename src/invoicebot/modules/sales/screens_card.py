@@ -1,0 +1,135 @@
+"""A quotation's card and the list of quotations (R-Q19, R-Q48, R-Q49).
+
+``ven_open_<id>`` opens a card from anywhere. The card offers only what is built: there is no
+"Enviar" or "Ver hilo" until the mail port exists.
+"""
+
+from __future__ import annotations
+
+from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import drafts, drive, records, rights, screens_lines
+from invoicebot.modules.sales.screens import Seams, button, screen
+from invoicebot.modules.sales.screens_new import LINES
+
+_STATES = {
+    "draft": "VE-501",
+    "sent": "VE-502",
+    "accepted": "VE-503",
+    "lapsed": "VE-505",
+    "cancelled": "VE-506",
+}
+_PAY_STATES = {"pending": "VE-507", "partial": "VE-508", "paid": "VE-509", "closed": "VE-510"}
+# A list takes 10 rows, "Volver" and "Más" counted first (R-Q19).
+_LAST_PAGE = 9
+_PAGE = 8
+_NAME_MAX = 40
+
+
+@screen("list")
+async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """VE-052: the person's quotations, the admin everyone's, newest first."""
+    offset = int(arg) if arg.isdecimal() else 0
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    found = await records.list_quotes(ctx.conn, visible, offset, _LAST_PAGE + 1)
+    shown = found if len(found) <= _LAST_PAGE else found[:_PAGE]
+    names = await records.people_names(ctx.conn) if visible is None else {}
+    rows = [await _row(ctx, quote, names.get(quote.created_by)) for quote in shown]
+    if len(shown) < len(found):
+        rows.append(button("list", ctx.texts["VE-177"], offset + _PAGE))
+    rows.append(button("home", ctx.texts["VE-139"]))
+    await ctx.close_focus()
+    await ctx.reply("VE-052", buttons=tuple(rows))
+
+
+async def _row(ctx: ModuleContext, quote: records.Quote, creator: str | None) -> Button:
+    """The number, with customer, state, validity while sent, and for the admin the creator."""
+    state = ctx.texts[_STATES[quote.state]]
+    parts = [ctx.texts["VE-520"].format(customer=await _customer(ctx, quote), state=state)]
+    if until := await _until(ctx, quote):
+        parts.append(until)
+    if creator:
+        parts.append(creator)
+    return button("open", quote.number[:BUTTONS_LABEL_MAX_CHARS], quote.id, " · ".join(parts))
+
+
+async def _customer(ctx: ModuleContext, quote: records.Quote) -> str:
+    customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+    return "" if customer is None else customer.short_name[:_NAME_MAX]
+
+
+async def _until(ctx: ModuleContext, quote: records.Quote) -> str:
+    """VE-521 while sent, else nothing."""
+    if quote.state != "sent":
+        return ""
+    version = await records.current_version(ctx.conn, quote)
+    if version.valid_until is None:
+        return ""
+    return ctx.texts["VE-521"].format(date=f"{version.valid_until:%d/%m/%Y}")
+
+
+async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
+    """The quotation, when this person may see it (R-Q49)."""
+    quote = await records.get_quote(ctx.conn, int(arg)) if arg.isdecimal() else None
+    if quote is None:
+        return None
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    return quote if rights.allowed(visible, quote.created_by) else None
+
+
+@screen("open")
+async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """VE-051 with what fits the quotation's state (R-Q48)."""
+    if (quote := await visible_quote(ctx, arg)) is None:
+        return
+    version = await records.current_version(ctx.conn, quote)
+    until = await _until(ctx, quote)
+    await ctx.close_focus()
+    await ctx.reply(
+        "VE-051",
+        buttons=await _choices(ctx, quote, version),
+        customer=await _customer(ctx, quote),
+        state=ctx.texts[_STATES[quote.state]],
+        valid=f" · {until}" if until else "",
+        total=drafts.money(quote.currency, version.total),
+        pay=ctx.texts[_PAY_STATES[quote.pay_state]],
+        version=version.version,
+        creator=(await records.people_names(ctx.conn)).get(quote.created_by, ""),
+    )
+
+
+async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Version) -> tuple[Button, ...]:
+    rows: list[Button] = []
+    if quote.state == "draft":
+        kept = await records.version_lines(ctx.conn, version.id)
+        unnamed = not kept or any(line.product_id is None for line in kept)
+        rows.append(button("resume" if unnamed else "edit", ctx.texts["VE-132"], quote.id))
+        if kept and all(line.price is not None for line in kept):
+            rows.append(button("pdf", ctx.texts["VE-133"], quote.id))
+    elif version.pdf_file_id is not None:
+        rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
+    if quote.state in records.REOPENS:
+        rows.append(button("newver", ctx.texts["VE-147"], quote.id))
+    rows.append(button("copy", ctx.texts["VE-153"], quote.id))
+    rows.append(button("list", ctx.texts["VE-139"]))
+    return tuple(rows)
+
+
+@screen("resume")
+async def _resume(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """A draft left with a line still without its product goes on from that question."""
+    if not arg.isdecimal() or (quote := await drafts.draft(ctx, int(arg))) is None:
+        return
+    await ctx.set_focus(LINES, {"quote": quote.id})
+    await screens_lines.ask_next(ctx, seams, quote)
+
+
+@screen("seepdf")
+async def _see_pdf(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """VE-043 for a version that is no longer a draft: its PDF as it was made."""
+    if (quote := await visible_quote(ctx, arg)) is None or quote.state == "draft":
+        return
+    version = await records.current_version(ctx.conn, quote)
+    if version.pdf_file_id is not None:
+        await ctx.reply("VE-043", link=drive.pdf_link(version.pdf_file_id))

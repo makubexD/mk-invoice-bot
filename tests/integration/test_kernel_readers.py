@@ -205,7 +205,7 @@ async def test_a_deactivated_person_gets_nothing_about_an_area(db_pool: Pool) ->
     assert whatsapp.sent == []
 
 
-@pytest.mark.parametrize("rule_id", ["AD-140", "BA-901", "CA-901", "GA-901", "GA-544", "ZZ-901"])
+@pytest.mark.parametrize("rule_id", ["AD-140", "BA-901", "CA-901", "GA-901", "GA-544", "VE-901", "ZZ-901"])
 async def test_an_area_text_needs_its_area(db_pool: Pool, rule_id: str) -> None:
     """R-Q8, E-D277: checked with the module switched off, and for an enabled module's own prefix."""
     added = Module("sales", "ventas", "Ventas", (), "zz_", _unused, Catalog("ZZ-", {}))
@@ -284,7 +284,7 @@ async def test_every_refusal_of_a_setting_reaches_a_person_with_only_admin() -> 
     roots = Path(invoicebot.modules.__file__).parent
     source = "".join(path.read_text() for path in roots.rglob("*.py"))
 
-    declared = set(re.findall(r'Setting\(.*, "((?:CA|GA)-\d{3})"\),', source))
-    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|GA)-\d{3})"', source))
+    declared = set(re.findall(r'Setting\(.*, "((?:CA|GA|VE)-\d{3})"\),', source))
+    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|GA|VE)-\d{3})"', source))
 
     assert declared == ADMIN_ANSWERS - {"GA-542"}  # copy.tab_refusal returns that one

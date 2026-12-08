@@ -22,6 +22,7 @@ from invoicebot.channels.base import (
     InboundMessage,
     JoinAsk,
     clean_name,
+    split_lines,
 )
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
@@ -161,6 +162,7 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
             profile_id=profile_id,
             sender_role=sender_role(profile_id, senders.owner_profile, senders.admin_profiles),
             text=replace_unsafe_chars(content.text),
+            text_lines=split_lines(content.text),
             attachments=content.attachments,
             reply_to_external_id=_reply_to(raw),
             button_id=content.button_id,

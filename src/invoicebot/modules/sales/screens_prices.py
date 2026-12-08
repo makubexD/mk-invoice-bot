@@ -1,0 +1,321 @@
+"""Pricing a draft: the suggestion from cost, margin and rate, or typed prices (R-Q26, R-Q27).
+
+Cost, margin and rate are internal: only whoever may change the draft reaches these screens
+(R-Q49), and none of them goes into the proforma file.
+"""
+
+from __future__ import annotations
+
+import logging
+import re
+from collections.abc import Sequence
+from dataclasses import dataclass, replace
+from datetime import date
+from decimal import Decimal
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.igv import igv_pct
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import drafts, lines, pricing, records, screens_send
+from invoicebot.modules.sales.audit import By
+from invoicebot.modules.sales.screens import Seams, button, screen, step
+from invoicebot.sunat.port import SunatPortError
+
+logger = logging.getLogger(__name__)
+
+#: The focus steps: margin and rate, all the prices, and the price of one line.
+ADJUST, PRICES, ONE = "price_adjust", "price_all", "price_one"
+_TYPED_PRICE = re.compile(r"(.*\S)\s+a\s+([0-9][0-9.,]*)", re.IGNORECASE)
+_MARGIN_MAX = Decimal(1000)
+_RATE_MAX = Decimal(1000)
+_SOLES = "PEN"
+
+
+@dataclass(frozen=True)
+class _Terms:
+    """The margin to suggest with, and the rate when the person typed one."""
+
+    margin_pct: Decimal
+    rate: Decimal | None = None
+
+
+@screen("price")
+async def _price(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Poner precios ya": suggest with the usual margin."""
+    if (quote := await _draft(ctx, arg)) is not None:
+        _suggest_after_commit(ctx, seams, msg, quote, _Terms(seams.settings.current.margin_pct))
+
+
+@screen("adjust")
+async def _adjust(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if (quote := await _draft(ctx, arg)) is None:
+        return
+    await ctx.set_focus(ADJUST, {"quote": quote.id})
+    await ctx.reply("VE-022" if quote.currency == _SOLES else "VE-021")
+
+
+@step(ADJUST)
+async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    quote = await _focused(ctx)
+    if quote is None:
+        return
+    typed = [lines.number(part.rstrip("%")) for part in text.split()]
+    margin = typed[0] if typed else None
+    rate = typed[1] if len(typed) == 2 else None
+    bad_rate = len(typed) == 2 and not (rate and rate < _RATE_MAX)
+    if margin is None or margin > _MARGIN_MAX or len(typed) > 2 or bad_rate:
+        await ctx.reply("VE-022" if quote.currency == _SOLES else "VE-021")
+        return
+    _suggest_after_commit(ctx, seams, msg, quote, _Terms(margin, rate))
+
+
+@screen("suggested")
+async def _use_suggested(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Usar sugerido": from the margin and rate the suggestion was shown with."""
+    if (quote := await _draft(ctx, arg)) is None:
+        return
+    version = await records.current_version(ctx.conn, quote)
+    margin, rate = version.margin_pct, version.rate
+    if margin is None or (quote.currency != _SOLES and rate is None):
+        _suggest_after_commit(ctx, seams, msg, quote, _Terms(seams.settings.current.margin_pct))
+        return
+    priced = [
+        line if line.cost_pen is None else replace(line, price=pricing.suggested(line.cost_pen, margin, rate))
+        for line in await records.version_lines(ctx.conn, version.id)
+    ]
+    await _save(ctx, seams, msg, quote, priced)
+
+
+@screen("one")
+async def _type_one(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Escribir precio" of the line ``<quote>_<token>`` names (R-Q29)."""
+    quote_id, _, token = arg.partition("_")
+    if (quote := await _draft(ctx, quote_id)) is None:
+        return
+    for line in await drafts.lines_of(ctx, quote):
+        if str(drafts.token(line)) == token:
+            await _ask_price(ctx, quote, line.text)
+            return
+
+
+async def _ask_price(ctx: ModuleContext, quote: records.Quote, product: str) -> None:
+    await ctx.set_focus(ONE, {"quote": quote.id, "line": product})
+    await ctx.reply("VE-028", product=product, currency=quote.currency)
+
+
+@screen("typed")
+async def _type_all(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    if (quote := await _draft(ctx, arg)) is None:
+        return
+    await ctx.set_focus(PRICES, {"quote": quote.id})
+    await ctx.reply("VE-023")
+
+
+@step(PRICES)
+async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """Take "<producto> a <precio>" lines; what matches no line is asked again."""
+    if (quote := await _focused(ctx)) is None:
+        return
+    kept = await drafts.lines_of(ctx, quote)
+    understood = True
+    for written in msg.text_lines or (text,):
+        found = _TYPED_PRICE.fullmatch(written)
+        price = lines.number(found.group(2)) if found else None
+        named = _named(kept, found.group(1)) if found else None
+        if not price or named is None:
+            understood = False
+            continue
+        kept = [replace(line, price=price) if line.text == named else line for line in kept]
+    if not understood and all(line.price is not None for line in kept):
+        await ctx.reply("VE-023")
+        return
+    await _save(ctx, seams, msg, quote, kept)
+
+
+@step(ONE)
+async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    if (quote := await _focused(ctx)) is None or ctx.focus is None:
+        return
+    kept = await drafts.lines_of(ctx, quote)
+    name = str(ctx.focus.state.get("line"))
+    price = lines.number(text)
+    if not price:
+        await ctx.reply("VE-028", product=name, currency=quote.currency)
+        return
+    priced = [replace(line, price=price) if line.text == name else line for line in kept]
+    await _save(ctx, seams, msg, quote, priced)
+
+
+async def _draft(ctx: ModuleContext, arg: str) -> records.Quote | None:
+    return await drafts.draft(ctx, int(arg)) if arg.isdecimal() else None
+
+
+async def _focused(ctx: ModuleContext) -> records.Quote | None:
+    return None if ctx.focus is None else await _draft(ctx, str(ctx.focus.state.get("quote")))
+
+
+def _named(kept: Sequence[records.Line], typed: str) -> str | None:
+    """The one product of the lines whose name holds every typed word, or is exactly it."""
+    wanted = typed.casefold().split()
+    names = {line.text for line in kept}
+    exact = [name for name in names if name.casefold() == typed.casefold()]
+    held = exact or [name for name in names if all(word in name.casefold() for word in wanted)]
+    return held[0] if len(held) == 1 else None
+
+
+async def _save(
+    ctx: ModuleContext,
+    seams: Seams,
+    msg: InboundMessage,
+    quote: records.Quote,
+    priced: Sequence[records.Line],
+) -> None:
+    """Keep the prices, write the file, then ask the next missing price or show the result."""
+    # A tiny exchange rate gives a price no column holds, under a total that fits.
+    too_dear = any(line.price is not None and line.price > records.PRICE_MAX for line in priced)
+    if too_dear or records.total_of(priced) > records.TOTAL_MAX:
+        await ctx.reply("VE-023")
+        return
+    await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, priced)
+    drafts.write_then(ctx, seams, msg, quote, _priced)
+
+
+async def _priced(ctx: ModuleContext, quote: records.Quote) -> None:
+    """The next line without a price (VE-028), else the sale against its cost (VE-024 to VE-026)."""
+    version = await records.current_version(ctx.conn, quote)
+    kept = await records.version_lines(ctx.conn, version.id)
+    missing = next((line for line in kept if line.price is None), None)
+    if missing is not None:
+        await _ask_price(ctx, quote, missing.text)
+        return
+    await _compared(ctx, quote, version, kept)
+    await screens_send.ask_terms(ctx, quote)
+
+
+async def _compared(
+    ctx: ModuleContext, quote: records.Quote, version: records.Version, kept: Sequence[records.Line]
+) -> None:
+    total = drafts.money(quote.currency, version.total)
+    result = pricing.summary(kept, version.rate)
+    comparable = quote.currency == _SOLES or version.rate is not None
+    if result.cost_pen is None or result.margin_pct is None or not comparable:
+        await ctx.reply("VE-026", total=total)
+        return
+    values = {
+        "total": total,
+        "cost": drafts.money(_SOLES, result.cost_pen),
+        "margin": drafts.number(result.margin_pct),
+    }
+    if quote.currency == _SOLES:
+        await ctx.reply("VE-025", buttons=(), **values)
+    else:
+        await ctx.reply("VE-024", buttons=(), rate=drafts.number(version.rate or Decimal(0)), **values)
+
+
+def _suggest_after_commit(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, quote: records.Quote, terms: _Terms
+) -> None:
+    async def suggest(task: TaskContext) -> None:
+        await _suggest(task, seams, msg, quote, terms)
+
+    ctx.after_commit(suggest)
+
+
+async def _suggest(
+    task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, terms: _Terms
+) -> None:
+    """Read the costs, ask SUNAT outside any transaction, keep what it gave and show it."""
+    async with task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        products = {line.product_id for line in await drafts.lines_of(ctx, quote) if line.product_id}
+        found = {one: await catalog_api.cost_prices(conn, ctx.areas, one) for one in products}
+        igv = igv_pct(ctx.settings)
+        today = ctx.now.astimezone(ZoneInfo(task.timezone)).date()
+    days = {price.priced_on for one in found.values() for price in one.prices if price.currency == "USD"}
+    usd_rates = {day: rate for day in days if (rate := await _rate(seams, day)) is not None}
+    rate = terms.rate
+    if quote.currency == _SOLES:
+        rate = None
+    elif rate is None and quote.currency == "USD":
+        rate = await _rate(seams, today)
+    costs = {one: pricing.line_cost(prices, igv, usd_rates) for one, prices in found.items()}
+    async with task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        if (current := await drafts.draft(ctx, quote.id)) is None:
+            return
+        kept = []
+        for line in await drafts.lines_of(ctx, current):
+            cost = costs.get(line.product_id) if line.product_id else None
+            kept.append(replace(line, cost_pen=None if cost is None else cost.cost_pen))
+        by = By(ctx.person, ctx.now)
+        await records.replace_lines(
+            conn, by, current, kept, (await records.current_version(conn, current)).total
+        )
+        await records.set_pricing(conn, by, current, terms.margin_pct, rate)
+        suppliers = sorted({cost.supplier for cost in costs.values() if cost is not None})
+        await _show(ctx, current, kept, _Terms(terms.margin_pct, rate), suppliers)
+
+
+async def _rate(seams: Seams, day: date) -> Decimal | None:
+    try:
+        return await seams.sunat.exchange_rate(day)
+    except SunatPortError as err:
+        logger.warning("no exchange rate", extra={"error_type": type(err).__name__})
+        return None
+
+
+async def _show(
+    ctx: ModuleContext,
+    quote: records.Quote,
+    kept: Sequence[records.Line],
+    terms: _Terms,
+    suppliers: Sequence[str],
+) -> None:
+    """VE-018 or VE-019; VE-020 without a rate; with no cost at all the prices are typed."""
+    cost = pricing.summary(kept, terms.rate).cost_pen
+    if cost is None:
+        await _priced(ctx, quote)
+        return
+    typed = button("typed", ctx.texts["VE-125"], quote.id)
+    soles = quote.currency == _SOLES
+    if not soles and terms.rate is None:
+        await ctx.set_focus(ADJUST, {"quote": quote.id})
+        await ctx.reply("VE-020", buttons=(button("adjust", ctx.texts["VE-127"], quote.id), typed))
+        return
+    buttons: tuple[Button, ...] = (
+        button("suggested", ctx.texts["VE-123"], quote.id),
+        button("adjust", ctx.texts["VE-126" if soles else "VE-124"], quote.id),
+        typed,
+    )
+    prices = drafts.cut(
+        "\n".join(
+            f"{line.text}: "
+            + (
+                "—"
+                if line.cost_pen is None
+                else drafts.money(
+                    quote.currency, pricing.suggested(line.cost_pen, terms.margin_pct, terms.rate)
+                )
+            )
+            for line in kept
+        )
+    )
+    values = {
+        "cost": drafts.money(_SOLES, cost),
+        "margin": drafts.number(terms.margin_pct),
+        "prices": prices,
+    }
+    if terms.rate is None:
+        customer = await catalog_api.get_customer(ctx.conn, ctx.areas, quote.customer_id)
+        name = "" if customer is None else customer.short_name
+        await ctx.reply("VE-019", buttons=buttons, customer=name, **values)
+        return
+    await ctx.reply(
+        "VE-018",
+        buttons=buttons,
+        suppliers=", ".join(suppliers),
+        rate=drafts.number(terms.rate),
+        **values,
+    )

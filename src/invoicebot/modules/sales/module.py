@@ -1,0 +1,75 @@
+"""The sales module as the kernel registers it (R-Q21). There is no ``sales.api`` (R-Q50)."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping, Sequence
+
+from invoicebot.kernel.access import Roles
+from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.live_settings import (
+    SALES,
+    ChoiceKind,
+    LiveSection,
+    NumberKind,
+    PercentKind,
+    Setting,
+    TextKind,
+)
+from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.sales import handler, ids, screens
+from invoicebot.modules.sales.settings import SalesSettings, missing_keys, sales_section
+from invoicebot.modules.sales.texts_es import SALES as CATALOG
+
+NAME = ids.NAME
+
+
+def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:
+    """The settings of §3 over the host section, with the accounts /admin changes."""
+
+    def accounts(_texts: Mapping[str, str]) -> Sequence[tuple[str, str]]:
+        return [(a.code, a.name) for a in live.current.accounts if a.active]
+
+    items = (
+        Setting("sales.number_prefix", SALES, "VE-530", TextKind(), "VE-534"),
+        Setting("sales.validity_days", SALES, "VE-531", NumberKind(), "VE-535"),
+        Setting("sales.margin_pct", SALES, "VE-532", PercentKind(), "VE-536"),
+        Setting("sales.default_account", SALES, "VE-533", ChoiceKind(accounts)),
+    )
+    live = LiveSection(sales_section(erp), SalesSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS)
+    return live
+
+
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+    """Return the sales module.
+
+    Raises:
+        ModuleOff: a key of ``erp.yaml`` or a seam it needs is missing; the others still start.
+        ValueError: ``modules.sales`` holds a bad value or an unknown key.
+    """
+    if missing := missing_keys(erp):
+        raise ModuleOff(f"missing {', '.join(missing)}")
+    if deps is None or deps.folders is None or deps.sheets is None or erp.operations_folder_id is None:
+        raise ModuleOff("Drive and Sheets are not wired")
+    settings = _live(erp)
+    seams = screens.Seams(
+        settings,
+        deps.folders,
+        deps.sheets,
+        deps.sunat,
+        erp.operations_folder_id,
+        catalog_api.load_matching(erp),
+    )
+    return Module(
+        name=NAME,
+        area=ids.AREA,
+        title=AREA_TITLES[ids.AREA],
+        commands=(MenuEntry(ids.COMMAND, "VE-109"),),
+        button_prefix=ids.PREFIX,
+        handle=handler.SalesHandler(seams),
+        catalog=CATALOG,
+        settings=settings,
+        reads_igv=True,
+    )

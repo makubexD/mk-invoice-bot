@@ -4,7 +4,7 @@ Every function takes the caller's areas and checks their rights before it reads 
 (R-C18). None commits: the caller owns the transaction.
 """
 
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
 from datetime import UTC, date, datetime
@@ -58,7 +58,7 @@ from invoicebot.modules.catalog import (
     screens_suppliers as _screens_suppliers,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.catalog import search as catalog_search
-from invoicebot.modules.catalog.adding import Matching, ProductRequest
+from invoicebot.modules.catalog.adding import NAME_MAX, NAME_MIN, Matching, ProductRequest
 from invoicebot.modules.catalog.format import month
 from invoicebot.modules.catalog.handler import CatalogHandler
 from invoicebot.modules.catalog.load import (
@@ -70,8 +70,8 @@ from invoicebot.modules.catalog.load import (
     LoadRow,
     first_load,
 )
-from invoicebot.modules.catalog.match import Match
-from invoicebot.modules.catalog.normalize import load_dictionary
+from invoicebot.modules.catalog.match import Match, match
+from invoicebot.modules.catalog.normalize import Dictionary, load_dictionary, normalize
 from invoicebot.modules.catalog.parties import NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
@@ -103,10 +103,15 @@ from invoicebot.modules.catalog.texts_es import (
 from invoicebot.sunat.port import SunatPort
 
 __all__ = [
+    "CANDIDATES_MAX",
     "LOAD_ACTOR",
+    "NAME_MAX",
+    "NAME_MIN",
     "OPEN_BUTTON_ID",
     "CatalogDenied",
     "CatalogSettings",
+    "CostPrice",
+    "CostPrices",
     "Hit",
     "LoadContext",
     "LoadError",
@@ -115,8 +120,10 @@ __all__ = [
     "LoadRow",
     "LoadSource",
     "Matching",
+    "NameMatch",
     "PriceLine",
     "PriceRequest",
+    "Product",
     "ProductRequest",
     "VendorCreated",
     "VendorExisting",
@@ -126,6 +133,7 @@ __all__ = [
     "add_price",
     "build",
     "categories",
+    "cost_prices",
     "create_product",
     "create_vendor",
     "first_load",
@@ -134,9 +142,13 @@ __all__ = [
     "get_supplier",
     "latest_prices",
     "load_dictionary",
+    "load_matching",
+    "match_names",
     "open_catalog",
+    "product_categories",
     "report_message",
     "search",
+    "similar_products",
     "suppliers_for_product",
 ]
 
@@ -170,15 +182,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         "catalog.company_anexos", COMPANY, ANEXOS_LABEL, AnexoKind(ANEXO_ADDRESS_MAX), ANEXOS_REFUSAL
     )
     live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck, anexos))
-    settings = live.current  # the dictionary is the host's
-    try:
-        dictionary = load_dictionary(settings.dictionary)
-    except OSError as err:
-        # The ERP wiring turns the modules off on a ValueError; anything else would stop the app.
-        raise ValueError(f"catalog dictionary: {err}") from err
-    except yaml.YAMLError as err:
-        # Without the parser's message, which quotes the file.
-        raise ValueError("catalog dictionary: not valid YAML") from err
+    dictionary = _host_dictionary(live.current)  # the dictionary is the host's
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -190,6 +194,99 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         daily=(recheck_task(deps.sunat, lambda: live.current.recheck_at),),
         settings=live,
     )
+
+
+def _host_dictionary(settings: CatalogSettings) -> Dictionary:
+    try:
+        return load_dictionary(settings.dictionary)
+    except OSError as err:
+        # The ERP wiring turns the modules off on a ValueError; anything else would stop the app.
+        raise ValueError(f"catalog dictionary: {err}") from err
+    except yaml.YAMLError as err:
+        # Without the parser's message, which quotes the file.
+        raise ValueError("catalog dictionary: not valid YAML") from err
+
+
+def load_matching(erp: ErpConfig) -> Matching:
+    """Return what the matcher needs, from the host's catalog settings (R-Q18).
+
+    Raises:
+        ValueError: a bad ``modules.catalog`` section, or a dictionary that cannot be read.
+    """
+    settings = CatalogSettings.model_validate(erp.modules.get("catalog", {}))
+    return Matching(settings, _host_dictionary(settings))
+
+
+@dataclass(frozen=True)
+class NameMatch:
+    """``product`` is what a typed name stands for; without one, ``candidates`` it may be."""
+
+    product: Product | None
+    candidates: tuple[Product, ...] = ()
+
+
+#: With "Crear producto" and "Quitar línea" these fill a list's 10 rows.
+CANDIDATES_MAX: Final = 8
+#: A shorter word is no clue to a similar product.
+_WORD_MIN: Final = 3
+
+
+async def match_names(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], names: Sequence[str], matching: Matching
+) -> list[NameMatch]:
+    """Run the matcher on each typed name, writing nothing (R-Q25, R-C13, R-C14).
+
+    An exact or alias hit is the product. Otherwise the candidates are the matcher's doubts and
+    then the products the search finds.
+
+    Raises:
+        CatalogDenied: the areas may not view products.
+    """
+    require(areas, "view_products")
+    known = await products.candidates(conn, matching.dictionary)
+    answers = []
+    for name in names:
+        found = match(normalize(name, matching.dictionary), known, matching.settings)
+        if found.product_id is not None:
+            answers.append(NameMatch(await products.live_product(conn, found.product_id)))
+            continue
+        doubted = [doubt.product_id for doubt in found.doubts]
+        answers.append(NameMatch(None, await _products_of(conn, doubted, [name])))
+    return answers
+
+
+async def similar_products(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], text: str
+) -> tuple[Product, ...]:
+    """Return the products that share a word with ``text`` (R-Q25).
+
+    Raises:
+        CatalogDenied: the areas may not view products.
+    """
+    require(areas, "view_products")
+    return await _products_of(conn, [], [word for word in text.split() if len(word) >= _WORD_MIN])
+
+
+async def _products_of(
+    conn: AsyncConnection[Any], first: Sequence[int], texts: Sequence[str]
+) -> tuple[Product, ...]:
+    """The products of the ids ``first``, then those each text finds, once each."""
+    found = list(first)
+    for text in texts:
+        hits = await catalog_search.search(conn, text, kinds={"product"}, limit=CANDIDATES_MAX)
+        found += [hit.id for hit in hits]
+    live = [await products.live_product(conn, product_id) for product_id in dict.fromkeys(found)]
+    return tuple(product for product in live if product is not None)[:CANDIDATES_MAX]
+
+
+async def product_categories(conn: AsyncConnection[Any], areas: AbstractSet[str]) -> list[parties.Category]:
+    """Return the categories a new product may take (R-Q25).
+
+    Raises:
+        CatalogDenied: the areas may not add products.
+    """
+    require(areas, "add_product")
+    return await parties.categories(conn)
 
 
 @dataclass(frozen=True)
@@ -205,6 +302,25 @@ class PriceLine:
     source: str
     source_ref: str | None
     includes_igv: bool
+
+
+@dataclass(frozen=True)
+class CostPrice:
+    """A supplier's price as a quotation's cost needs it."""
+
+    supplier: str
+    amount: Decimal
+    currency: str
+    priced_on: date
+    includes_igv: bool
+
+
+@dataclass(frozen=True)
+class CostPrices:
+    """A product's newest prices, all of one date, and its factor."""
+
+    factor: int
+    prices: tuple[CostPrice, ...]
 
 
 @dataclass(frozen=True)
@@ -239,6 +355,25 @@ async def search(
     if not kinds:
         raise CatalogDenied("view_products")
     return await catalog_search.search(conn, text, kinds=kinds, offset=offset, limit=limit)
+
+
+async def search_customers(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    text: str,
+    *,
+    offset: int = 0,
+    limit: int = catalog_search.PAGE_SIZE,
+) -> list[Hit]:
+    """Return one page of the customers that match ``text`` (R-C4, R-Q18).
+
+    :func:`search` lists suppliers first, so its first page can hold no customer.
+
+    Raises:
+        CatalogDenied: the areas may not view customers.
+    """
+    require(areas, "view_customers")
+    return await catalog_search.search(conn, text, kinds={"customer"}, offset=offset, limit=limit)
 
 
 #: What a payee viewer sees of a party; a field added to ``Party`` later is hidden until listed here.
@@ -347,6 +482,31 @@ async def latest_prices(
             )
         )
     return lines
+
+
+async def cost_prices(conn: AsyncConnection[Any], areas: AbstractSet[str], product_id: int) -> CostPrices:
+    """Return the newest prices of the product, for the cost of a quotation (R-Q26, R-Q18).
+
+    Ventas may, without ``view_prices``, which would open the price history in Catálogo.
+
+    Raises:
+        CatalogDenied: the areas are neither Ventas nor may view prices.
+        LookupError: there is no such product.
+    """
+    if "ventas" not in areas:
+        require(areas, "view_prices")
+    product = await _live_product(conn, product_id)
+    latest = await prices.latest_prices(conn, product.id)
+    newest = max((price.priced_on for price in latest), default=None)
+    found = []
+    for price in latest:
+        if price.priced_on != newest:
+            continue
+        supplier = await _priced_supplier(conn, price.party_id)
+        found.append(
+            CostPrice(supplier.short_name, price.amount, price.currency, price.priced_on, price.includes_igv)
+        )
+    return CostPrices(product.factor, tuple(found))
 
 
 async def create_product(

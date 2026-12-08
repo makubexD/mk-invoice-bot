@@ -72,7 +72,7 @@ class _File:
 
 
 _PHOTO_MIMES = frozenset({"image/jpeg", "image/png"})
-_NEED_SETTINGS = frozenset({"bank", "expenses", "receipts"})
+_NEED_SETTINGS = frozenset({"bank", "expenses", "receipts", "sales"})
 
 
 @dataclass(frozen=True)
@@ -211,6 +211,8 @@ class CatalogChat:
         self.company_anexos: Sequence[tuple[str, str]] = COMPANY_ANEXOS
         #: Other modules' settings for the test ``erp.yaml``'s ``modules:``; set before the first message.
         self.erp_modules: dict[str, Any] = {}
+        #: More top-level keys for that file, such as ``mail``; set before the first message.
+        self.erp_keys: dict[str, Any] = {}
         self._cfg = _config()
         self._profile_id = sender
         self._intake: IntakeDeps | None = None
@@ -301,7 +303,8 @@ class CatalogChat:
         if "catalog" in self._factories:
             modules["catalog"] = catalog
         # JSON is YAML, so the settings need no quoting care.
-        text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n"
+        keys = "".join(f"{key}: {json.dumps(value)}\n" for key, value in self.erp_keys.items())
+        text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n{keys}"
         (self._tmp_path / "erp.yaml").write_text(text, encoding="utf-8")
         erp = await erp_wiring(
             self._pool, self._tmp_path, self._cfg, factories, deps=self._deps, code_key=CODE_KEY

@@ -67,6 +67,7 @@ from invoicebot.erp_seams import (
     with_bank,
     with_expenses,
     with_receipts,
+    with_sales,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
 from invoicebot.fetchers.base import Fetcher, FetchInvoice
@@ -569,7 +570,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
-    return with_receipts(with_bank(with_expenses(bare, seams), seams, unlocker), seams)
+    return with_sales(with_receipts(with_bank(with_expenses(bare, seams), seams, unlocker), seams), seams)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import logging
-from collections.abc import Awaitable, Callable, Iterable, Mapping
+from collections.abc import Awaitable, Callable, Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
@@ -28,7 +28,7 @@ from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Module, Registry
+from invoicebot.kernel.registry import Module, ModuleOff, Registry
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
@@ -219,13 +219,22 @@ def erp_registry(
         return None
     roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     try:
-        registry = Registry.build(
-            (available[name](erp, roles, deps) for name in erp.enabled), frozenset(COMMANDS)
-        )
+        registry = Registry.build(_modules(erp, roles, available, deps), frozenset(COMMANDS))
     except ValueError as err:
         logger.error("ERP modules rejected (%s): %s", err, _MODULES_OFF)
         return None
     return registry, erp
+
+
+def _modules(
+    erp: ErpConfig, roles: Roles, available: Mapping[str, ModuleFactory], deps: ModuleDeps | None
+) -> Iterator[Module]:
+    """Build each enabled module, leaving out one that says it is not set up (:class:`ModuleOff`)."""
+    for name in erp.enabled:
+        try:
+            yield available[name](erp, roles, deps)
+        except ModuleOff as err:
+            logger.error("ERP module %s stays off: %s", name, err)
 
 
 def _load(config_dir: Path) -> ErpConfig | None:
