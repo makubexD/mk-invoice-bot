@@ -604,6 +604,13 @@ remove them before rolling back to such an image.
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 
+To register that template in Meta (P7): category utility, a body with **no variables**, and exactly one quick-reply
+button, for example "Ver avisos". The bot sends the button's payload itself, so a template without the button is
+refused. `language` must be the code Meta approved. With the key set, an ERP message to someone who has not written
+for 24 hours is kept, the template is sent once, and everything kept goes out when they write or press the button.
+Without the key nothing is kept. A refused template shows as a failed outbox send; the kept message stays in
+`k_held_messages` and still goes out when the person next writes.
+
 Migration `0033` adds columns to the Gastos tables. An older image reads those rows whole and fails on the new
 columns, so before rolling back to one, take `expenses` out of `enabled`. Capture and the other modules are not
 affected.
