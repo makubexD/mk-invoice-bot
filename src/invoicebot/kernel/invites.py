@@ -20,7 +20,7 @@ from invoicebot.channels.base import ChannelName, InboundMessage
 from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
-from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.people import hash_code
@@ -100,7 +100,12 @@ async def redeem(
 
 
 async def redeem_whatsapp(
-    conn: AsyncConnection[Any], start: CodeStart, *, services: KernelServices, registry: Registry
+    conn: AsyncConnection[Any],
+    start: CodeStart,
+    *,
+    services: KernelServices,
+    registry: Registry,
+    roles: Roles,
 ) -> Redeemed | Linked | None:
     """Redeem an invite or a link code an unknown WhatsApp sender sent (R-K26, E-D215).
 
@@ -119,15 +124,21 @@ async def redeem_whatsapp(
         )
         return await _admit(conn, arrival, invite, code_hash, services, registry)
     link = await store.take_link_code(conn, code_hash, start.received_at)
-    return None if link is None else await _link(conn, start, link, services, registry)
+    return (
+        None
+        if link is None
+        else await _link(conn, start, link, services=services, registry=registry, roles=roles)
+    )
 
 
 async def _link(
     conn: AsyncConnection[Any],
     start: CodeStart,
     link: store.LinkCode,
+    *,
     services: KernelServices,
     registry: Registry,
+    roles: Roles,
 ) -> Linked | None:
     """Bind the sender's user id to the code's person, audit it and tell both."""
     people = await store.list_people(conn)
@@ -141,7 +152,8 @@ async def _link(
     detail = {"created_by": link.created_by}
     entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _WHATSAPP_LINKED, person.profile_id, detail)
     await store.audit(conn, now, entry)
-    areas = await store.granted_areas(conn, person.profile_id, now)
+    granted = await store.granted_areas(conn, person.profile_id, now)
+    areas = areas_for(roles.of(person.profile_id), granted)
     await _welcome_person(conn, arrival.channel, person.profile_id, (person.display_name, areas), registry)
     await _tell_creator(conn, link.created_by, (_LINKED_NOTICE, person.display_name), services, registry)
     return Linked(person.profile_id)

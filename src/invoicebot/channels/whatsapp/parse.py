@@ -11,7 +11,7 @@ id (``from_user_id``) bound to a profile (E-D214). Names and usernames are never
 from __future__ import annotations
 
 import re
-from collections.abc import Callable, Mapping
+from collections.abc import Callable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
@@ -90,17 +90,26 @@ def parse_webhook(
     """Return the canonical messages of one webhook call, counting malformed items (R-1.2, R-1.9)."""
     senders = _Senders(index, owner_profile, admin_profiles, sender_hash_key, dict(bindings or {}))
     parsed = ParsedWebhook()
+    for raw in _raw_messages(payload):
+        if isinstance(raw, dict):
+            _parse_message(raw, senders, parsed)
+        else:
+            parsed.unreadable.append(None)
+    return parsed
+
+
+def names_a_user_id(payload: dict[str, Any]) -> bool:
+    """Whether any message carries a user id: only then do the stored bindings matter (E-D214)."""
+    return any(_str_field(raw, "from_user_id") for raw in _raw_messages(payload))
+
+
+def _raw_messages(payload: dict[str, Any]) -> Iterator[Any]:
     for entry in _items(payload, "entry"):
         for change in _items(entry, "changes"):
             if _str_field(change, "field") != "messages":
                 continue
             value = change.get("value") if isinstance(change, dict) else None
-            for raw in _items(value, "messages"):
-                if isinstance(raw, dict):
-                    _parse_message(raw, senders, parsed)
-                else:
-                    parsed.unreadable.append(None)
-    return parsed
+            yield from _items(value, "messages")
 
 
 def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook) -> None:

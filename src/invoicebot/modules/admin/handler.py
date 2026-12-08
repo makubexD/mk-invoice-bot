@@ -306,8 +306,9 @@ class AdminHandler:
 
     async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Store a one-use code that links a WhatsApp to the button's person (AD-095, R-K26)."""
-        if (person := await _person_by_tag(ctx, tag)) is None:
-            await _people_page(ctx, 0)
+        person = await _person_by_tag(ctx, tag)
+        if person is None or not self._may_link(ctx.person, person.profile_id):
+            await self._pick(ctx, tag)
             return
         code = new_invite_code()
         link = store.LinkCode(person.profile_id, ctx.person)
@@ -315,6 +316,14 @@ class AdminHandler:
         await ctx.audit("link_code_created", person.profile_id, {})
         await ctx.close_focus()
         await ctx.reply("AD-095", name=person.display_name, invite=f"inv-{code}")
+
+    def _may_link(self, actor: str, target: str) -> bool:
+        """Whether ``actor`` may give ``target`` a link code (E-D215).
+
+        A link code lets its sender act as the person, so for the owner or a config admin only
+        that person or the owner may make one.
+        """
+        return self._roles.of(target) == "sender" or actor in (target, self._roles.owner_profile)
 
     async def _take_email(self, ctx: ModuleContext, text: str) -> None:
         state = _step_state(ctx, person_email.STEP)
@@ -353,7 +362,8 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
-        rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
+        if self._may_link(ctx.person, person.profile_id):
+            rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))

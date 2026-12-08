@@ -21,7 +21,7 @@ from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.config.models import MediaMaxBytes, Profile
 from invoicebot.pipeline.handlers import MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
-from invoicebot.store.db import Pool
+from invoicebot.store.db import Pool, create_pool
 from invoicebot.store.whatsapp_ids import Binding, all_bindings
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -140,3 +140,19 @@ async def test_a_code_reaches_the_handler_and_is_never_logged(
     assert status == 200
     assert [start.code for start in seen] == ["ABCD2345"]
     assert "ABCD2345" not in caplog.text
+
+
+async def test_a_delivery_without_user_ids_does_not_need_the_database() -> None:
+    """E-D214: Meta's status callbacks are answered while Postgres is down."""
+    profile_id, number, _ = _ids()
+    closed = create_pool("postgresql://nobody@127.0.0.1:1/none")
+    deps = _deps(closed, profile_id, number)
+    body = json.dumps({"entry": [{"changes": [{"field": "messages", "value": {"statuses": []}}]}]}).encode()
+    signature = "sha256=" + hmac.new(APP_KEY.encode(), body, hashlib.sha256).hexdigest()
+
+    async for client in _client(deps):
+        response = await client.post(
+            "/webhook/whatsapp", content=body, headers={"x-hub-signature-256": signature}
+        )
+
+    assert response.status_code == 200

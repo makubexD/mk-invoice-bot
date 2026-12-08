@@ -3,12 +3,17 @@
 import asyncio
 from typing import Any
 
+import psycopg
+import psycopg_pool
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 Pool = AsyncConnectionPool[AsyncConnection[Any]]
 
 PING_TIMEOUT_S = 2.0
+
+#: What a request handler answers 503 to: the database, not the message, is at fault.
+DATABASE_ERRORS = (psycopg.Error, psycopg_pool.PoolTimeout, psycopg_pool.PoolClosed)
 
 
 def create_pool(dsn: str) -> Pool:

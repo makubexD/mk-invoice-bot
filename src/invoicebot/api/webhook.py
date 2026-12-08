@@ -18,20 +18,18 @@ from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from typing import Any
 
-import psycopg
-import psycopg_pool
 from fastapi import APIRouter, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from invoicebot.api.intake_route import IntakeDeps, intake, parse_json, read_body
 from invoicebot.channels.profiles import ProfileIndex
-from invoicebot.channels.whatsapp.parse import CodeStart, ParsedWebhook, parse_webhook
+from invoicebot.channels.whatsapp.parse import CodeStart, ParsedWebhook, names_a_user_id, parse_webhook
 from invoicebot.channels.whatsapp.signature import verify_handshake, verify_signature
+from invoicebot.store.db import DATABASE_ERRORS
 from invoicebot.store.whatsapp_ids import all_bindings, bind
 
 logger = logging.getLogger(__name__)
 
-_DATABASE_ERRORS = (psycopg.Error, psycopg_pool.PoolTimeout, psycopg_pool.PoolClosed)
 
 #: Redeems one code in its own transaction; True when it was used (E-D215).
 CodeHandler = Callable[[CodeStart], Awaitable[bool]]
@@ -86,7 +84,7 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
         return Response(status_code=400)
     try:
         parsed = await _identified(deps, payload)
-    except _DATABASE_ERRORS as exc:
+    except DATABASE_ERRORS as exc:
         logger.error("webhook database error", extra={"error_type": type(exc).__name__})
         return Response(status_code=503)
     for digest in dict.fromkeys(parsed.unknown_senders):
@@ -101,8 +99,10 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
 
 async def _identified(deps: WebhookDeps, payload: dict[str, Any]) -> ParsedWebhook:
     """Parse ``payload`` against the stored bindings and store the ones it teaches."""
-    async with deps.intake_deps.pool.connection() as conn:
-        bindings = await all_bindings(conn)
+    bindings = {}
+    if names_a_user_id(payload):
+        async with deps.intake_deps.pool.connection() as conn:
+            bindings = await all_bindings(conn)
     parsed = parse_webhook(
         payload,
         deps.index,
@@ -123,7 +123,7 @@ async def _redeem(on_code: CodeHandler | None, starts: list[CodeStart], response
     for start in starts:
         try:
             used = on_code is not None and await on_code(start)
-        except _DATABASE_ERRORS as exc:
+        except DATABASE_ERRORS as exc:
             logger.error("code database error", extra={"error_type": type(exc).__name__})
             return Response(status_code=503)
         logger.info("code %s from %s", "used" if used else "ignored", start.digest)

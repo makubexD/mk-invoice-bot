@@ -40,7 +40,7 @@ present; unknown id; binding of a removed profile or changed number refused; bad
 `channels/whatsapp/payloads.py` (`recipient` for an id, `to` for a phone, never both), `transport.py` (phone first,
 else the bound id of a person who still exists; 131062 permanent), `wiring/whatsapp.py`.
 
-Test: `uv run pytest -q tests/unit/test_whatsapp_payloads.py tests/unit/test_whatsapp_transport.py`: every builder with
+Test: `uv run pytest -q tests/unit/test_whatsapp_payloads.py tests/integration/test_whatsapp_transport.py`: every builder with
 an id; free form, template and document to an id-only person; phone wins; removed person fails permanently.
 
 ## Step 5: redeem a code on WhatsApp `[inline: security]`

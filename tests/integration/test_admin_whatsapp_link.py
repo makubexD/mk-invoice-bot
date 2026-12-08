@@ -1,18 +1,23 @@
 """Admin → the two WhatsApp codes: "No tengo el número" and "Vincular WhatsApp" (R-K26, E-D215)."""
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 import pytest_asyncio
 
-from integration.admin_chat import OWNER, Pool, titles
+from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN, hash_code
+from invoicebot.modules.admin.handler import tag_of
 
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
+
+_SINCE = datetime(2026, 1, 1, tzinfo=UTC)
 
 
 async def _forget_codes(pool: Pool) -> None:
@@ -90,3 +95,19 @@ async def test_linking_a_person_shows_a_code_and_stores_its_hash(owner: Owner) -
     stored = await _rows(owner, "SELECT code_hash, created_by FROM k_link_codes")
     assert stored == [(hash_code(code), OWNER)]
     await _assert_never_audited(owner, code)
+
+
+async def test_another_admin_cannot_link_the_owner(owner: Owner) -> None:
+    """E-D215: a link code lets its sender act as the person, so the owner's is theirs alone."""
+    async with owner.chat.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Ana Ejemplo", telegram_user_id=900002, now=_SINCE)
+        await store.grant(conn, person.profile_id, "admin", OWNER, _SINCE)
+    owner.chat.front_door.services.db_senders.add(person)
+    helper = Owner(Chat(owner.chat.pool, owner.chat.front_door, "telegram", person.profile_id), owner.shop)
+
+    [screen] = await helper.say(button_id=f"ad_pick_{tag_of(OWNER)}")
+    assert "Vincular WhatsApp" not in titles(screen)
+
+    [again] = await helper.say(button_id=f"ad_wlink_{tag_of(OWNER)}")
+    assert again.rule_id == "AD-004"
+    assert await _rows(owner, "SELECT 1 FROM k_link_codes") == []

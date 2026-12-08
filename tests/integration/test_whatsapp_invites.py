@@ -8,6 +8,7 @@ import pytest
 
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.context import KernelServices
 from invoicebot.kernel.invites import Linked, Redeemed, redeem_whatsapp
 from invoicebot.kernel.menu import MenuSlot
@@ -21,6 +22,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 CREATOR = "wa-invite-creator"
+OWNER = "wa-invite-owner"
 
 
 async def _noop(*_args: object) -> None:
@@ -67,7 +69,8 @@ async def _link_code(pool: Pool, profile_id: str) -> str:
 
 async def _redeem(pool: Pool, start: CodeStart, services: KernelServices) -> Redeemed | Linked | None:
     async with pool.connection() as conn, conn.transaction():
-        return await redeem_whatsapp(conn, start, services=services, registry=_registry())
+        roles = Roles(OWNER, frozenset())
+        return await redeem_whatsapp(conn, start, services=services, registry=_registry(), roles=roles)
 
 
 async def _rows(pool: Pool, query: str, *args: object) -> list[Any]:
@@ -133,6 +136,17 @@ async def test_a_link_code_binds_the_user_id_to_the_person(db_pool: Pool) -> Non
 async def test_a_link_code_for_a_person_who_left_binds_nothing(db_pool: Pool) -> None:
     """E-D215: the target must still be active when the code arrives."""
     start = _start(await _link_code(db_pool, "p-does-not-exist"))
+
+    assert await _redeem(db_pool, start, _services()) is None
+    assert await _binding(db_pool, start.user_id) is None
+
+
+async def test_a_link_code_for_an_inactive_person_binds_nothing(db_pool: Pool) -> None:
+    """E-D215: someone who was deactivated cannot be linked."""
+    async with db_pool.connection() as conn:
+        person = await store.add_db_person(conn, "Ida", now=NOW)
+        await conn.execute("UPDATE k_people SET active = false WHERE profile_id = %s", (person.profile_id,))
+    start = _start(await _link_code(db_pool, person.profile_id))
 
     assert await _redeem(db_pool, start, _services()) is None
     assert await _binding(db_pool, start.user_id) is None

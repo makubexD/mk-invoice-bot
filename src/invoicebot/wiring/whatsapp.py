@@ -28,8 +28,10 @@ from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.channels.whatsapp.transport import AddressOf, address_book, make_transport
 from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Linked, Redeemed, redeem_whatsapp
 from invoicebot.kernel.wiring import ErpWiring
+from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
@@ -102,7 +104,8 @@ class WhatsAppBuilder:
         )
         deps = _webhook_deps(index, cfg, secrets, shared, intake_deps)
         if self._erp is not None:
-            deps = replace(deps, on_code=partial(_redeem_code, intake_deps.pool, self._erp))
+            roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+            deps = replace(deps, on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles))
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
             transport=_transport(
@@ -128,7 +131,7 @@ class WhatsAppBuilder:
         return None
 
 
-async def _redeem_code(pool: Pool, erp: ErpWiring, start: CodeStart) -> bool:
+async def _redeem_code(pool: Pool, erp: ErpWiring, roles: Roles, start: CodeStart) -> bool:
     """Redeem ``start`` in its own transaction (E-D215).
 
     A new person joins the in-memory senders before the commit, so a failed commit takes
@@ -138,7 +141,7 @@ async def _redeem_code(pool: Pool, erp: ErpWiring, start: CodeStart) -> bool:
     try:
         async with pool.connection() as conn, conn.transaction():
             outcome = await redeem_whatsapp(
-                conn, start, services=erp.services, registry=erp.front_door.registry
+                conn, start, services=erp.services, registry=erp.front_door.registry, roles=roles
             )
     except BaseException:
         if isinstance(outcome, Redeemed):
