@@ -233,7 +233,12 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
         return (WhatsAppBuilder(data_dir), TelegramBuilder(data_dir), ConsoleBuilder(data_dir))
     senders = erp.services.db_senders
     return (
-        WhatsAppBuilder(data_dir, sender_fallback=senders.resolve, extra_addresses=senders.whatsapp_numbers),
+        WhatsAppBuilder(
+            data_dir,
+            sender_fallback=senders.resolve,
+            extra_addresses=senders.whatsapp_numbers,
+            person_exists=senders.is_db,
+        ),
         TelegramBuilder(
             data_dir,
             sender_fallback=senders.resolve,

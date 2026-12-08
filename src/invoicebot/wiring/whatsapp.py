@@ -8,7 +8,7 @@ secret views are complete (R-1.7, R-9.10, D174).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
@@ -23,7 +23,7 @@ from invoicebot.channels.whatsapp.client import (
     whatsapp_secrets,
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
-from invoicebot.channels.whatsapp.transport import make_transport
+from invoicebot.channels.whatsapp.transport import AddressOf, address_book, make_transport
 from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
@@ -43,8 +43,9 @@ class WhatsAppBuilder:
     """Builds the WhatsApp channel, or ``None`` while its config or secrets are missing.
 
     It is bound to the process's data directory, where the transport reads documents (D194).
-    ``sender_fallback`` extends the sender index, and ``extra_addresses`` is the live
-    ``{profile id: WhatsApp number}`` map added to the config's (R-K19).
+    ``sender_fallback`` and ``person_exists`` extend the sender index, and
+    ``extra_addresses`` is the live ``{profile id: WhatsApp number}`` map added to the
+    config's (R-K19).
     """
 
     def __init__(
@@ -53,7 +54,9 @@ class WhatsAppBuilder:
         *,
         sender_fallback: SenderFallback | None = None,
         extra_addresses: Mapping[str, str] | None = None,
+        person_exists: Callable[[str], bool] | None = None,
     ) -> None:
+        self._person_exists = person_exists
         self._data_dir = data_dir
         self._sender_fallback = sender_fallback
         self._extra_addresses = extra_addresses
@@ -81,15 +84,23 @@ class WhatsAppBuilder:
             graph_api_version=channel.graph_api_version,
             token=secrets.get("whatsapp_token"),
         )
+        index = ProfileIndex.from_config(
+            cfg, fallback=self._sender_fallback, person_exists=self._person_exists
+        )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
             transport=_transport(
-                cfg, channel, client, intake_deps.pool, self._data_dir, self._extra_addresses
+                cfg,
+                channel,
+                client,
+                intake_deps.pool,
+                self._data_dir,
+                address_book(intake_deps.pool, _numbers(cfg, self._extra_addresses), index.exists),
             ),
             media_source=WhatsAppMediaSource(client),
             router=make_router(
                 _webhook_deps(
-                    ProfileIndex.from_config(cfg, fallback=self._sender_fallback),
+                    index,
                     cfg,
                     secrets,
                     shared,
@@ -109,24 +120,25 @@ class WhatsAppBuilder:
         return None
 
 
+def _numbers(cfg: Config, extra_addresses: Mapping[str, str] | None) -> Mapping[str, str]:
+    """Return ``{profile id: WhatsApp number}``, the config's first (R-K19)."""
+    numbers = {name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp}
+    return numbers if extra_addresses is None else ConfigFirst(numbers, extra_addresses)
+
+
 def _transport(
     cfg: Config,
     channel: WhatsAppChannel,
     client: WhatsAppClient,
     pool: Pool,
     data_dir: Path,
-    extra_addresses: Mapping[str, str] | None,
+    address_of: AddressOf,
 ) -> Transport:
     """Return the outbox transport that delivers one WhatsApp message per row (R-1.10, PT-4)."""
-    numbers: Mapping[str, str] = {
-        name: profile.whatsapp for name, profile in cfg.profiles.items() if profile.whatsapp
-    }
-    if extra_addresses is not None:
-        numbers = ConfigFirst(numbers, extra_addresses)
     return make_transport(
         client,
         pool,
-        numbers=numbers,
+        address_of=address_of,
         data_dir=data_dir,
         channel=channel,
         on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),

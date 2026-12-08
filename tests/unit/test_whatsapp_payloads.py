@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+from collections.abc import Callable
+from typing import Any
+
 import pytest
 
 from invoicebot.channels.base import Button, OutboundMessage
@@ -187,3 +190,25 @@ def test_free_form_payload_uses_a_list_for_described_buttons_and_reply_buttons_o
 
     assert _free_form_payload(TO, described)["interactive"]["type"] == "list"
     assert _free_form_payload(TO, plain)["interactive"]["type"] == "button"
+
+
+USER_ID = "PE.A000000000000000001"
+
+
+@pytest.mark.parametrize(
+    "build",
+    [
+        lambda to: text_payload(to, "hola"),
+        lambda to: buttons_payload(to, "hola", _buttons(1)),
+        lambda to: list_payload(to, "hola", "Ver", _buttons(4)),
+        lambda to: document_payload(to, "MEDIA1", "a.xlsx", "hola"),
+        lambda to: template_payload(to, "invoice_done", "es", ["hola"]),
+    ],
+    ids=["text", "buttons", "list", "document", "template"],
+)
+def test_every_payload_addresses_a_user_id_with_recipient(build: Callable[[str], dict[str, Any]]) -> None:
+    """E-D214: a user id goes in ``recipient`` and a phone number in ``to``, never both."""
+    by_id, by_phone = build(USER_ID), build(TO)
+
+    assert (by_id.get("recipient"), by_id.get("to")) == (USER_ID, None)
+    assert (by_phone.get("to"), by_phone.get("recipient")) == (TO, None)
