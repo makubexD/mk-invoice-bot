@@ -56,7 +56,7 @@ async def _run(pool: Pool, sql: str, *params: object) -> None:
 
 
 async def _lapse(pool: Pool, quote_id: int, when: str = "now()") -> None:
-    await _run(pool, f"UPDATE sales_quotes SET lapsed_at = {when} WHERE id = %s", quote_id)  # noqa: S608
+    await _run(pool, f"UPDATE sales_quotes SET lapsed_at = {when} WHERE id = %s", quote_id)  # noqa: S608  fixed SQL of this test
 
 
 async def test_nothing_open(db_pool: Pool) -> None:
@@ -115,12 +115,12 @@ async def test_owed_names_nine_then_the_rest(db_pool: Pool) -> None:
 async def test_yesterday(db_pool: Pool) -> None:
     """R-Q3, R-Q5, E-D316: yesterday's counts, whatever the route; own ones for a non-admin."""
     quote = await add_quote(db_pool, "COT-2027-001", state="sent", by=_OTHER)
-    await _run(db_pool, f"UPDATE sales_versions SET sent_at = {_YESTERDAY} WHERE quote_id = %s", quote)  # noqa: S608
+    await _run(db_pool, f"UPDATE sales_versions SET sent_at = {_YESTERDAY} WHERE quote_id = %s", quote)  # noqa: S608  fixed SQL of this test
     assert await _said(db_pool, _scope()) == ["Ayer: 1 enviadas, 0 aceptadas, 0 pagos."]
-    await _run(db_pool, f"UPDATE sales_quotes SET accepted_at = {_YESTERDAY} WHERE id = %s", quote)  # noqa: S608
+    await _run(db_pool, f"UPDATE sales_quotes SET accepted_at = {_YESTERDAY} WHERE id = %s", quote)  # noqa: S608  fixed SQL of this test
     await _run(
         db_pool,
-        "WITH r AS (INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, "  # noqa: S608
+        "WITH r AS (INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, "  # noqa: S608  fixed SQL of this test
         f"amount, account_amount, created_by, created_at) VALUES (1, current_date, 'usd', 'USD', 5, 5, "
         f"'x', {_YESTERDAY}) RETURNING id) INSERT INTO sales_shares SELECT id, %s, 5 FROM r",
         quote,
