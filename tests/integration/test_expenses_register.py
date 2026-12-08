@@ -56,6 +56,9 @@ class _Registrar:
     def can_register(self, profile_id: str) -> bool:
         return self.able
 
+    async def lock(self, conn: AsyncConnection[Any], profile_id: str) -> None:
+        return None
+
     async def register(
         self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
     ) -> int:

@@ -29,7 +29,6 @@ Offer = Callable[[TaskContext, int], Awaitable[None]]
 
 _ASKED = "register_asked"
 _CLOSED = "register_closed"
-_LOCK_SQL = "SELECT 1 FROM expenses_expenses WHERE id = %s FOR UPDATE"
 
 
 def offer_for(ctx: ModuleContext, seams: Seams) -> Offer | None:
@@ -108,7 +107,7 @@ def _register(seams: Seams, expense: Expense, person: str, channel: ChannelName)
                 await task.notify(conn, person, "GA-046", record=expense.number)
             return
         async with task.transaction() as conn:
-            await conn.execute(_LOCK_SQL, (expense.id,))
+            await registrar.lock(conn, person)
             if not await _open_for(conn, expense, person):
                 return
             try:

@@ -126,7 +126,7 @@ EXPENSES = Catalog(
         "GA-535": "sin asunto",
         "GA-549": "coinciden en todos los bancos y monedas",
         "GA-550": "difieren en {pairs}",
-        "GA-551": "Gastos de embarque",
+        "GA-551": "Categorías embarque",
         "GA-041": "¿De qué embarque es?",
         "GA-042": "Listo: es del embarque {number}.",
         "GA-043": "Listo: queda sin embarque.",

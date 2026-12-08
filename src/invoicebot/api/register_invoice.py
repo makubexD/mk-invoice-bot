@@ -7,7 +7,6 @@ The file is stored before the job is queued, so the invoice goes straight to ``e
 import asyncio
 import hashlib
 from dataclasses import dataclass
-from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
@@ -18,9 +17,10 @@ from invoicebot.channels.base import Attachment, ChannelName, InboundMessage
 from invoicebot.channels.profiles import sender_role
 from invoicebot.config.models import Config
 from invoicebot.fetchers.base import is_pdf
+from invoicebot.kernel import store
 from invoicebot.kernel.wiring import InvoiceRefused
 from invoicebot.pipeline.handlers import TMP_DIRECTORY
-from invoicebot.pipeline.intake import RULE_ACK
+from invoicebot.pipeline.intake import LOCK_PREFIX, RULE_ACK
 from invoicebot.pipeline.intake_config import admin_profiles
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.pipeline.steps import EXTRACT_STEP
@@ -50,6 +50,10 @@ class CaptureRegistrar:
         """Only a config profile has capture flows to route an invoice to."""
         return profile_id in self.cfg.profiles
 
+    async def lock(self, conn: AsyncConnection[Any], profile_id: str) -> None:
+        """Take the lock capture's intake takes for this person, until the transaction ends (PT-2)."""
+        await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + profile_id,))
+
     async def register(
         self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
     ) -> int:
@@ -70,6 +74,8 @@ class CaptureRegistrar:
             raise InvoiceRefused("not a PDF")
         ref = f"{HANDED_REF}-{uuid4().hex}"
         path = self.data_dir / TMP_DIRECTORY / f"{ref}.pdf"
+        await self.lock(conn, profile_id)
+        # shortcut: a rolled back transaction leaves this file in tmp, as a failed download does.
         await asyncio.to_thread(_write, path, pdf)
         msg = InboundMessage(
             channel=channel,
@@ -77,7 +83,7 @@ class CaptureRegistrar:
             profile_id=profile_id,
             sender_role=sender_role(profile_id, self.cfg.owner.profile, admin_profiles(self.cfg)),
             attachments=[Attachment(kind="pdf", media_ref=ref, mime=PDF_MIME, size=len(pdf))],
-            received_at=datetime.now(UTC),
+            received_at=await store.db_now(conn),
         )
         await store_inbound(conn, msg)
         invoice_id = await create_invoice(conn, profile_id, channel)

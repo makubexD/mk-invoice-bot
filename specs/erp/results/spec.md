@@ -110,3 +110,7 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 Charts, spreadsheet export, budgets, a year view, profit per product, IGV refunds and bank charges are not in E8.
 Containers from before the system have no result. A supplier credit note lowers the goods only when Compras
 records it.
+
+The register button shows for every person capture takes invoices from; capture's own routing then decides whether the
+invoice belongs to "Mi empresa". It does not count against the sender's queue limit (BR-S01). The console rehearsal
+does not offer it.

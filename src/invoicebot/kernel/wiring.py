@@ -81,6 +81,9 @@ class InvoiceRegistrar(Protocol):
     def can_register(self, profile_id: str) -> bool:
         """Whether this person's invoices can enter capture."""
 
+    async def lock(self, conn: AsyncConnection[Any], profile_id: str) -> None:
+        """Serialise with capture's intake for this person; take it before reading what to register."""
+
     async def register(
         self, conn: AsyncConnection[Any], profile_id: str, channel: ChannelName, pdf: bytes
     ) -> int:
