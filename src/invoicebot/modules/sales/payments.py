@@ -18,6 +18,7 @@ from invoicebot.modules.sales.audit import By, audit_change
 
 _RECEIVED_SQL = "SELECT coalesce(sum(amount), 0) FROM sales_shares WHERE quote_id = %s"
 # The number is taken from the names already given, so a replaced evidence is not given twice.
+_CLOSE_SQL = "UPDATE sales_quotes SET pay_state = 'closed', close_note = %s WHERE id = %s"
 _NEXT_EVIDENCE_SQL = r"""
     SELECT coalesce(max(substring(r.evidence_name FROM '^pago_(\d+)')::int), 0) + 1
     FROM sales_receipts r JOIN sales_shares s ON s.receipt_id = r.id WHERE s.quote_id = ANY(%s)
@@ -119,6 +120,17 @@ async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new
     )
     await conn.execute(_SET_BOOK_ROW_SQL, (book_row, receipt_id))
     return receipt_id
+
+
+async def close(conn: AsyncConnection[Any], by: By, quote: records.Quote, note: str) -> Decimal:
+    """Close the payment state with a note and return the gap; the book gets no row (R-Q43).
+
+    The caller holds the quotation's lock.
+    """
+    gap = await owed(conn, quote)
+    await conn.execute(_CLOSE_SQL, (note, quote.id))
+    await audit_change(conn, by, "close", quote.number, {"gap": str(gap), "note": note})
+    return gap
 
 
 async def waiting_evidence(conn: AsyncConnection[Any]) -> list[tuple[int, int]]:

@@ -37,9 +37,11 @@ ACCOUNT_AMOUNT: Final = "pay_account_amount"
 PROOF: Final = "pay_proof"
 CONFIRM: Final = "pay_confirm"
 DATE: Final = "pay_date"
+CLOSE_NOTE: Final = "pay_close_note"
 
 _ACCOUNT_ROWS: Final = 10
 _TOKEN_MAX: Final = 10**9
+_NOTE_MAX: Final = 500
 
 type Draft = dict[str, Any]
 
@@ -443,7 +445,7 @@ async def _answer_after_commit(
         amount=drafts.money(income.currency, income.amount),
     )
     extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
-    answers: list[tuple[records.Quote, str, str, dict[str, Any]]] = []
+    answers: list[tuple[records.Quote, str, str, tuple[Button, ...], dict[str, Any]]] = []
     for share in new.shares:
         quote = share.quote
         version = await records.current_version(ctx.conn, quote)
@@ -457,21 +459,68 @@ async def _answer_after_commit(
             "tab": "" if book is None else book.tab,
             "row": row,
         }
+        buttons = _owing_buttons(ctx, quote) if text_id == "VE-061" else ()
         if extra > 0:
-            text_id = "VE-067"
+            text_id, buttons = "VE-067", ()
             values |= {"extra": drafts.money(quote.currency, extra), "number": quote.number}
-        answers.append((quote, text_id, f"{quote.number}_{stored.name}", values))
+        answers.append((quote, text_id, f"{quote.number}_{stored.name}", buttons, values))
     person = ctx.person
 
     async def job(task: TaskContext) -> None:
         files = files_of(task, seams)
-        for quote, answer, expected, values in answers:
+        for quote, answer, expected, buttons, values in answers:
             text_id, name = answer, expected
             try:
                 name = await evidence.file_share(files, seams.data_dir, receipt_id, quote.id)
             except (StorageUnavailable, StorageRefused):
                 text_id = "VE-095"
             async with task.transaction() as conn:
-                await task.notify(conn, person, text_id, record=quote.number, file=name, **values)
+                await task.notify(
+                    conn, person, text_id, record=quote.number, buttons=buttons, file=name, **values
+                )
 
     ctx.after_commit(job)
+
+
+def _owing_buttons(ctx: ModuleContext, quote: records.Quote) -> tuple[Button, ...]:
+    return (
+        button("owes", ctx.texts["VE-165"], quote.id),
+        button("shut", ctx.texts["VE-166"], quote.id),
+    )
+
+
+@screen("owes")
+async def _still_owes(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """R-Q43: "Sigue debiendo" changes nothing; the card shows what stands."""
+    await SCREENS["open"](ctx, seams, msg, arg)
+
+
+@screen("shut")
+async def _close_with_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """R-Q43: "Cerrar con nota", while something is still owed."""
+    if (quote := await _quote(ctx, arg)) is None:
+        await SCREENS["open"](ctx, seams, msg, arg)
+        return
+    await _ask_note(ctx, quote)
+
+
+async def _ask_note(ctx: ModuleContext, quote: records.Quote) -> None:
+    await ctx.set_focus(CLOSE_NOTE, {"quote": quote.id})
+    await ctx.reply("VE-069", record=quote.number)
+
+
+@step(CLOSE_NOTE)
+async def _typed_note(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    if (open_ := await open_draft(ctx, seams, msg)) is None:
+        return
+    if not (note := text.strip()[:_NOTE_MAX]):
+        await _ask_note(ctx, open_[1])
+        return
+    # Looked at again under the lock: another person may have registered a payment.
+    quote = await records.get_quote(ctx.conn, open_[1].id, lock=True)
+    await ctx.close_focus()
+    if quote is None or not await payable(ctx, quote):
+        await SCREENS["open"](ctx, seams, msg, str(open_[1].id))
+        return
+    gap = await payments.close(ctx.conn, By(ctx.person, ctx.now), quote, note)
+    await ctx.reply("VE-070", record=quote.number, gap=drafts.money(quote.currency, gap), note=note)
