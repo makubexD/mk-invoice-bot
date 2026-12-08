@@ -15,6 +15,7 @@ from invoicebot.channels.base import (
     TEXT_MAX_CHARS,
     Button,
     ChannelName,
+    Document,
     InboundMessage,
     SenderRole,
 )
@@ -41,7 +42,7 @@ from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.texts_es import BUTTON_IS_INVOICE, RECEIPTS_HELP, RECEIPTS_OFF
-from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.pipeline.outgoing import Addressee, queue_document, queue_message
 
 DEFAULT_CHANNEL: ChannelName = "telegram"
 
@@ -212,6 +213,14 @@ class KernelContext:
         buttons = fit_buttons(buttons)
         body = fit(self._headed(text_id, record, values), buttons)
         await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
+
+    async def send_file(self, profile_id: str, text_id: str, document: Document, **values: object) -> None:
+        """Queue ``document``, captioned with the headed catalog text, to ``profile_id`` (R-U11, R-U19)."""
+        to = Addressee(self.services.recipient_channel(profile_id), profile_id)
+        caption = self._headed(text_id, None, values)[
+            :INTERACTIVE_BODY_MAX_CHARS
+        ]  # both channels cap a caption at 1024
+        await queue_document(self.conn, to, document, caption=caption, rule_id=text_id)
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""

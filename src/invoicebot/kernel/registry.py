@@ -13,7 +13,7 @@ from typing import TYPE_CHECKING, Any, Protocol, runtime_checkable
 
 from psycopg import AsyncConnection
 
-from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
+from invoicebot.channels.base import Button, ChannelName, Document, InboundMessage, SenderRole
 from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
 from invoicebot.kernel.mail import ReadMail
@@ -135,6 +135,10 @@ class ModuleContext(Protocol):
 
     def address_taken(self, channel: str, sender_id: str) -> bool:
         """True when a config profile or a database person already uses this address on ``channel``."""
+
+    async def send_file(self, profile_id: str, text_id: str, document: Document, **values: object) -> None:
+        """Queue ``document`` to ``profile_id`` with the catalog text as its caption (R-U11)."""
+        ...
 
     async def notify(
         self,
