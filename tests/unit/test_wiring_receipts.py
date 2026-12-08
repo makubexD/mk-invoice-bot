@@ -17,6 +17,7 @@ from invoicebot.kernel.registry import RECEIPTS_AREA
 from invoicebot.kernel.store import DbPerson
 from invoicebot.modules.receipts.settings import HEADER
 from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
+from invoicebot.states import CANCELLED, DELIVERING
 from invoicebot.wiring import receipts
 
 _TARGET = receipts.ReceiptTarget(
@@ -130,16 +131,22 @@ class _NoDbPool:
 
 
 @pytest.mark.parametrize(
-    ("step", "ran"), [(DELIVER_STEP, ["header", "job"]), (FETCH_STEP, ["job"])], ids=["deliver", "fetch"]
+    ("step", "state", "ran"),
+    [
+        (DELIVER_STEP, DELIVERING, ["header", "job"]),
+        (FETCH_STEP, DELIVERING, ["job"]),
+        (DELIVER_STEP, CANCELLED, ["job"]),
+    ],
+    ids=["deliver", "fetch", "stale"],
 )
 async def test_the_header_is_checked_before_a_receipt_row_is_filed(
-    cfg: Config, monkeypatch: pytest.MonkeyPatch, step: str, ran: list[str]
+    cfg: Config, monkeypatch: pytest.MonkeyPatch, step: str, state: str, ran: list[str]
 ) -> None:
     """R-U2 a receipt is never appended to a tab whose header was not looked at first."""
     calls: list[str] = []
 
     async def head(*_args: object) -> object:
-        return SimpleNamespace(profile_id="p-1")
+        return SimpleNamespace(profile_id="p-1", state=state)
 
     async def check() -> None:
         calls.append("header")

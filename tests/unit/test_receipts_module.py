@@ -155,3 +155,24 @@ async def test_the_header_check_before_filing_raises_while_google_does_not_answe
     await header.tick(cast(Any, None))
     with pytest.raises(StorageUnavailable):
         await header.check()
+
+
+async def test_the_header_check_before_filing_lets_a_refusal_through() -> None:
+    """R-U2 a refusal no retry fixes is left to the delivery, which records why."""
+
+    class _Refusing:
+        looks = 0
+
+        async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+            self.looks += 1
+            raise StorageRefused("no tab")
+
+    sheet = SimpleNamespace(spreadsheet_id="s", tab="t")
+    live = SimpleNamespace(current=SimpleNamespace(sheet=sheet))
+    sheets = _Refusing()
+    header = api._HeaderWriter(cast(Any, live), cast(Any, sheets))
+
+    await header.check()
+    await header.check()
+
+    assert sheets.looks == 2
