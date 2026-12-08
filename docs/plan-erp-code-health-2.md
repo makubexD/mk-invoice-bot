@@ -33,3 +33,10 @@ Cases (R-2.12): a document naming an external DTD file parses without loading it
 document nested 300 deep raises `XMLSyntaxError`.
 `no_network` gets no test of its own: with no DTD loaded and no entity resolved, nothing asks for the network.
 Test: `uv run pytest -q tests/unit/test_xml_parser.py`
+
+## Done (2026-12-08)
+
+All three steps built. Full suite: 11135 passed. The review's three low findings are fixed, among them two more
+copies of `today` in the sales price and send screens.
+
+Left for a next pass: the two items under "Later" above, and `modules/results` onto `ScreenTable`.
