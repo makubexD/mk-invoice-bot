@@ -43,6 +43,15 @@ _UPDATE_RECEIPT_SQL = """
     WHERE id = %s
 """
 _INSERT_SHARE_SQL = "INSERT INTO sales_shares (receipt_id, quote_id, amount) VALUES (%s, %s, %s)"
+# The receipts that left money in favour on a quotation: above the sum of their shares, oldest first.
+_EXTRA_SQL = """
+    SELECT r.id, r.amount - t.shared, r.account_code
+    FROM sales_receipts r
+    JOIN sales_shares s ON s.receipt_id = r.id AND s.quote_id = %s
+    CROSS JOIN LATERAL (SELECT sum(amount) AS shared FROM sales_shares WHERE receipt_id = r.id) t
+    WHERE r.amount > t.shared ORDER BY r.id
+"""
+_GROW_SHARE_SQL = "UPDATE sales_shares SET amount = amount + %s WHERE receipt_id = %s AND quote_id = %s"
 _SET_BOOK_ROW_SQL = "UPDATE sales_receipts SET book_row_id = %s WHERE id = %s"
 _WAITING_SQL = "SELECT receipt_id, quote_id FROM sales_shares WHERE file_id IS NULL ORDER BY 1, 2"
 _EVIDENCE_SQL = """
@@ -186,16 +195,37 @@ async def record(conn: AsyncConnection[Any], by: By, areas: Collection[str], new
     return receipt_id
 
 
+async def _apply_favor(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
+    """While the quotation owes, move its money in favour into the share that brought it (E-D343)."""
+    quote = await records.get_quote(conn, quote_id)
+    if quote is None:
+        return
+    still = await owed(conn, quote)
+    for receipt_id, extra, account in await (await conn.execute(_EXTRA_SQL, (quote_id,))).fetchall():
+        moved = min(extra, still)
+        if moved <= 0:
+            return
+        await records.add_favor(conn, quote_id, -moved)
+        await conn.execute(_GROW_SHARE_SQL, (moved, receipt_id, quote_id))
+        await _settle(conn, by, "favor_applied", receipt_id, quote, moved, account)
+        still -= moved
+
+
 async def rewrite(conn: AsyncConnection[Any], by: By, old: Receipt, new: NewReceipt) -> None:
     """Replace what a receipt says with ``new``; the book row is corrected after the commit (R-Q44).
 
-    The caller holds the lock of the receipt and of every quotation shared before or now.
+    The caller holds the lock of the receipt and of every quotation shared before or now. A
+    quotation left owing takes back its money in favour (E-D343).
     """
     now_shared = {share.quote.id for share in new.shares}
     name = await _evidence_name(conn, sorted(now_shared | old.shares.keys()), new.proof_ext)
-    extra = old.amount - sum(old.shares.values(), Decimal(0))
+    # Read again: a correction this one waited for may have moved favour into these shares.
+    stored = await get_receipt(conn, old.id)
+    if stored is None:
+        raise LookupError(f"receipt {old.id} is gone")
+    extra = stored.amount - sum(stored.shares.values(), Decimal(0))
     if extra > 0:  # only an unshared payment has one
-        await records.add_favor(conn, next(iter(old.shares)), -extra)
+        await records.add_favor(conn, next(iter(stored.shares)), -extra)
     await conn.execute(_DELETE_SHARES_SQL, (old.id,))
     income = new.income
     values = (income.received_on, income.account.code, new.amount, income.amount, name, old.id)
@@ -205,6 +235,8 @@ async def rewrite(conn: AsyncConnection[Any], by: By, old: Receipt, new: NewRece
         quote = await records.get_quote(conn, quote_id)
         if quote is not None:
             await _settle(conn, by, "payment_corrected", old.id, quote, Decimal(0), income.account.code)
+    for quote_id in sorted(now_shared | old.shares.keys()):
+        await _apply_favor(conn, by, quote_id)
 
 
 async def close(conn: AsyncConnection[Any], by: By, quote: records.Quote, note: str) -> Decimal:
