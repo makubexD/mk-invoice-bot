@@ -48,7 +48,7 @@ class HistoryGone(Exception):
 class MailDraft:
     """A mail to write: a new thread under ``subject``, or a reply in ``thread_id``.
 
-    A reply takes its subject from the thread.
+    A reply takes its subject from the thread. ``replaces`` is the saved draft a send writes over.
     """
 
     to: tuple[str, ...]
@@ -57,6 +57,7 @@ class MailDraft:
     cc: tuple[str, ...] = ()
     files: tuple[MediaFile, ...] = ()
     thread_id: str | None = None
+    replaces: str | None = None
 
 
 @dataclass(frozen=True)
@@ -143,6 +144,10 @@ class CompanyMail(Protocol):
 
     async def send_id_of(self, thread_id: str, message_id_header: str) -> str:
         """Return the ``send_id`` of the thread's sent message with that ``Message-ID``, or ``""``."""
+        ...
+
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        """Return the ids of the thread's messages, drafts left out, oldest first; none when it is gone."""
         ...
 
     async def read(self, message_id: str) -> ReadMail | None:

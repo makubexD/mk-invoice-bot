@@ -214,9 +214,10 @@ def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
     if draft.cc:
         message["Cc"] = ", ".join(draft.cc)
     subject = draft.subject
-    if draft.thread_id is not None:
+    # A thread holding only drafts has nothing to reply to: it keeps the subject given.
+    if draft.thread_id is not None and thread:
         ids = [m.group(0) for e in thread if (m := _MESSAGE_ID.search(e.headers.get("message-id", "")))]
-        first = _line(thread[0].headers.get("subject")) if thread else subject
+        first = _line(thread[0].headers.get("subject"))
         subject = first if first.lower().startswith("re:") else f"Re: {first}"
         if ids:
             message["In-Reply-To"] = ids[-1]
@@ -305,6 +306,11 @@ class GmailCompanyMail:
                 if meta.sent and meta.headers.get("message-id", "").strip() == message_id_header:
                     return meta.headers.get(SEND_HEADER.lower(), "")
             return ""
+
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        """Return the thread's messages that are not drafts (R-Q11)."""
+        async with storage_errors():
+            return tuple(m.id for m in await self._thread(thread_id) if "DRAFT" not in m.labels)
 
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message; one over the byte or part cap comes with its headers only."""

@@ -63,6 +63,10 @@ class FakeMail:
 
     async def save_draft(self, draft: MailDraft, send_id: str, draft_id: str | None = None) -> SavedDraft:
         self._raise("save_draft")
+        if draft_id is not None:
+            if draft_id not in self.drafts:
+                raise DraftGone
+            self.messages.pop(self.drafts[draft_id][2], None)
         thread_id = draft.thread_id or f"t{next(_ids)}"
         new_id = draft_id or f"r{next(_ids)}"
         self.drafts[new_id] = (draft, send_id, self.add(thread_id, "DRAFT", send_id=send_id).id)
@@ -92,6 +96,11 @@ class FakeMail:
     async def send_id_of(self, thread_id: str, message_id_header: str) -> str:
         self._raise("send_id_of")
         return self.message_ids.get(message_id_header, "")
+
+    async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
+        self._raise("thread_messages")
+        found = self.messages.values()
+        return tuple(m.id for m in found if m.thread_id == thread_id and "DRAFT" not in m.labels)
 
     async def read(self, message_id: str) -> ReadMail | None:
         self._raise("read")

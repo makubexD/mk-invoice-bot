@@ -10,6 +10,7 @@ from typing import Any
 from integration.catalog_chat import OWNER, CatalogChat, Channel
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from integration.mail_rig import FakeMail
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -23,7 +24,9 @@ SALES_SECTION = {"proforma_templates": {"es": "example-template-es-id"}, "profor
 FACTORIES = {name: AVAILABLE[name] for name in ("admin", "catalog")} | {module.NAME: module.build}
 
 
-def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = None) -> ModuleDeps:
+def sales_deps(
+    folders: FakeFolders | None = None, sheet: FakeSheet | None = None, mail: FakeMail | None = None
+) -> ModuleDeps:
     """The seams the modules of a sales chat need, all fakes."""
     return ModuleDeps(
         sunat=catalog_fake_sunat(),
@@ -31,6 +34,7 @@ def sales_deps(folders: FakeFolders | None = None, sheet: FakeSheet | None = Non
         folders=folders or FakeFolders(OPERATIONS),
         sheets=sheet or FakeSheet(),
         media=FakeMedia(),
+        company_mail=mail or FakeMail(),
     )
 
 

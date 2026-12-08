@@ -84,6 +84,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("Drive and Sheets are not wired")
     if deps.media is None or deps.data_dir is None:
         raise ModuleOff("the media seam and a data folder are not wired")
+    if deps.company_mail is None:
+        raise ModuleOff("the company mailbox is not wired")
     settings = _live(erp)
     seams = screens.Seams(
         settings,
@@ -96,6 +98,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.data_dir,
         deps.slots,
         roles,
+        deps.company_mail,
     )
     return Module(
         name=NAME,
