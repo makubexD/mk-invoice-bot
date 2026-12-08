@@ -29,10 +29,13 @@ async def test_only_a_cancelled_sale_is_cancelled(db_pool: Pool, state: str, can
 async def test_a_cancellation_waits_for_whoever_asked(db_pool: Pool) -> None:
     """E-D354: until the asking transaction ends, the sale cannot be cancelled."""
     await add_quote(db_pool, "COT-2027-001")
+    cancel = "UPDATE sales_quotes SET state = 'cancelled' WHERE number = 'COT-2027-001'"
 
     async with db_pool.connection() as asking, db_pool.connection() as cancelling:
         await api.is_cancelled(asking, "COT-2027-001")
         await cancelling.execute("SET LOCAL lock_timeout = '200ms'")
         with pytest.raises(errors.LockNotAvailable):
-            await cancelling.execute("UPDATE sales_quotes SET state = 'cancelled'")
+            await cancelling.execute(cancel)
         await cancelling.rollback()
+        await asking.commit()
+        assert (await cancelling.execute(cancel)).rowcount == 1
