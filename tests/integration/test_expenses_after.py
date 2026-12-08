@@ -212,7 +212,9 @@ async def test_a_paid_expense_gets_its_folder_proof_and_book_row(world: _World) 
     chat = world.chat()
     _, expense = await _appended(world, chat)
 
-    proofs = world.folders.mkdir(f"root/2026/11/Compras - Pagos/{expense.folder_name}/Comprobantes")
+    proofs = world.folders.mkdir(
+        f"root/2026/11/Compras - Pagos/{expense.folder_name} -- FACTURA PENDIENTE/Comprobantes"
+    )
     assert world.folders.files_in(proofs) == {"Pago_01.jpg": b"proof"}
     assert [write[2] for write in world.sheet.writes] == [FIRST_ROW]
     assert world.sheet.writes[0][4][:3] == ("BCP S/", "14/11/2026", PENDING)
@@ -340,7 +342,7 @@ async def test_two_jobs_on_one_new_expense_make_one_folder(db_pool: Pool, tmp_pa
         door.after.start(module, [after.after_message(env, expense.id, person=OWNER, rewrite=False)])
     await door.settle()
 
-    assert folders.named(expense.folder_name) == 1
+    assert folders.named(f"{expense.folder_name} -- FACTURA PENDIENTE") == 1
     assert folders.named("Pago_01.jpg") == 1
     assert len(world.sheet.writes) == 1
 
@@ -387,6 +389,6 @@ async def test_attaching_while_the_creation_job_runs_makes_one_folder(db_pool: P
         folders.gate.set()
         await attached
 
-    assert folders.named(expense.folder_name) == 1
+    assert folders.named(f"{expense.folder_name} -- FACTURA PENDIENTE") == 1
     assert folders.named("Cotizacion_01.pdf") == 1
     assert folders.named("Pago_01.jpg") == 1

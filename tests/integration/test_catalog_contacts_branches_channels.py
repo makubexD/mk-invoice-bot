@@ -2,7 +2,8 @@
 
 from __future__ import annotations
 
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -38,6 +39,9 @@ class _NoSunat(FakeSunat):
 
     async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:  # port signature
         raise AssertionError(f"the anexo picker called SUNAT for {ruc}")
+
+    async def exchange_rate(self, day: date) -> Decimal:
+        raise AssertionError(f"the anexo picker asked a rate for {day}")
 
 
 def _chat(

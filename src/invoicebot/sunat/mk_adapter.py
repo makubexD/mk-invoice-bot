@@ -9,6 +9,8 @@ import asyncio
 import dataclasses
 import logging
 from collections.abc import Callable
+from datetime import date
+from decimal import Decimal
 from typing import Any, Literal, TypedDict
 
 import httpx
@@ -236,3 +238,8 @@ class MkSunatPort:
             source=found.source,
             fetched_at=found.fetched_at,
         )
+
+    async def exchange_rate(self, day: date) -> Decimal:  # noqa: ARG002  # port signature
+        """Refuse: the library cannot read a rate yet (R-Q15)."""
+        # shortcut: mk-sunat-api has no exchange rate; release it and bump the pin before E5b goes live.
+        raise SunatUnavailable(None)

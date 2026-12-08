@@ -15,6 +15,7 @@ from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.notices import SUMMARY_AT
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext
 from invoicebot.kernel.store import add_db_person, db_now
 from invoicebot.kernel.text_store import StoredText, save_text, stored_texts
@@ -218,6 +219,20 @@ async def test_enabled_catalog_gives_its_recheck_as_a_daily_task(
 
     assert erp is not None
     assert [(task.key, task.at) for task in erp.daily_tasks] == [("erp_catalog_recheck", at)]
+
+
+async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_on(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-Q8, R-Q5: with only admin there is no holder, no summary loop and no notice setting."""
+    (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+
+    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+
+    assert erp is not None
+    assert (erp.holder, erp.periodic) == (None, ())
+    assert erp.front_door.registry.settings.section(SUMMARY_AT) is None
 
 
 async def test_enabled_catalog_without_deps_turns_erp_off(

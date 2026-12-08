@@ -20,6 +20,7 @@ from invoicebot.channels.whatsapp.transport import (
     TEMPLATE_PARAM_MAX_CHARS,
     TEMPLATE_SLOT_BY_RULE,
     PaidTemplates,
+    address_book,
     make_transport,
 )
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
@@ -35,6 +36,7 @@ from invoicebot.queue.outbox import (
 )
 from invoicebot.rules.messages_es import LIST_BUTTON, MESSAGES
 from invoicebot.store.db import Pool
+from invoicebot.store.whatsapp_ids import Binding, bind
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -43,6 +45,7 @@ NUMBER = "51999999999"
 PHONE_NUMBER_ID = "123456789"
 GRAPH_VERSION = "v23.0"
 BEARER = "synthetic-bearer-value"
+USER_ID = "PE.A000000000000000009"
 #: The data directory of tests that never send a document (D194).
 NO_DATA_DIR = Path("/nonexistent-data-dir")
 DOCUMENT_MIME = "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -158,7 +161,7 @@ async def _transport(
         transport = make_transport(
             client,
             pool,
-            numbers={PROFILE: NUMBER},
+            address_of=address_book(pool, {PROFILE: NUMBER}, lambda _: False),
             data_dir=data_dir,
             paid=paid,
             on_token_rejected=on_token_rejected,
@@ -741,3 +744,61 @@ async def test_outbox_sender_holds_a_row_no_template_covers(db_pool: Pool) -> No
     async with db_pool.connection() as conn:
         cur = await conn.execute("SELECT state, attempts, last_error FROM outbox WHERE id = %s", (outbox_id,))
         assert await cur.fetchone() == ("pending", 0, HELD)
+
+
+async def _send_to_user_id(
+    pool: Pool, msg: OutboundMessage, *, numbers: dict[str, str] | None = None, exists: bool = True
+) -> list[Payload]:
+    """Send ``msg`` with ``USER_ID`` linked to the profile as a code does, and return what went out."""
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM whatsapp_user_ids")
+        await bind(conn, Binding(USER_ID, PROFILE))
+    sent: list[Payload] = []
+
+    def recording(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content))
+        return _accept(request)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(recording)) as http:
+        client = WhatsAppClient(
+            http, phone_number_id=PHONE_NUMBER_ID, graph_api_version=GRAPH_VERSION, token=BEARER
+        )
+        transport = make_transport(
+            client,
+            pool,
+            address_of=address_book(pool, numbers or {}, lambda _: exists),
+            data_dir=NO_DATA_DIR,
+            paid=PaidTemplates(CHANNEL, lambda: True),
+            on_token_rejected=_noop_token_rejected,
+        )
+        await transport(_row(msg))
+    return sent
+
+
+@pytest.mark.parametrize("hours_ago", [1, None], ids=["free-form", "template"])
+async def test_a_person_known_only_by_user_id_gets_the_message(db_pool: Pool, hours_ago: int | None) -> None:
+    """R-1.10: replies and templates reach a user id through ``recipient``, with no ``to``."""
+    await _prepare(db_pool, window_hours_ago=hours_ago)
+
+    [payload] = await _send_to_user_id(db_pool, _message(rule_id="BR-F07"))
+
+    assert payload["recipient"] == USER_ID
+    assert "to" not in payload
+
+
+async def test_the_number_is_the_address_when_the_person_has_one(db_pool: Pool) -> None:
+    """E-D214: the phone is used even when a user id is linked."""
+    await _prepare(db_pool, window_hours_ago=1)
+
+    [payload] = await _send_to_user_id(db_pool, _message(), numbers={PROFILE: NUMBER})
+
+    assert payload["to"] == NUMBER
+    assert "recipient" not in payload
+
+
+async def test_a_user_id_of_a_removed_person_is_never_written_to(db_pool: Pool) -> None:
+    """E-D214: a link may outlive its person as a row; nothing is sent to it."""
+    await _prepare(db_pool, window_hours_ago=1)
+
+    with pytest.raises(PermanentSendError, match="no WhatsApp address"):
+        await _send_to_user_id(db_pool, _message(), exists=False)

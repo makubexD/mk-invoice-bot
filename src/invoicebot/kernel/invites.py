@@ -1,4 +1,6 @@
-"""Invite redemption: turn a Telegram ``/start inv-<code>`` into a database person, once (R-K19, E-D011).
+"""Code redemption: turn a channel's invite code into a database person or a link, once (R-K19, R-K26).
+
+Telegram sends ``/start inv-<code>`` (E-D011); WhatsApp sends ``inv-<code>`` (E-D215).
 
 Everything runs in the caller's transaction. The invite row's lock (``take_invite``) is what
 serializes two taps of one code; a loser re-reads the committed row. Codes are secrets: nothing
@@ -9,14 +11,16 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from datetime import datetime
 from typing import Any
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import ChannelName, InboundMessage
 from invoicebot.channels.telegram.parse import InviteStart
+from invoicebot.channels.whatsapp.parse import CodeStart
 from invoicebot.kernel import store
-from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.access import Roles, areas_for
 from invoicebot.kernel.context import KernelServices, fit
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.people import hash_code
@@ -24,13 +28,17 @@ from invoicebot.kernel.registry import AREA_TITLES, Registry, area_list
 from invoicebot.pipeline.outgoing import Addressee, queue_message
 from invoicebot.store.invoices import touch_window
 from invoicebot.store.messages import store_inbound
+from invoicebot.store.whatsapp_ids import Binding, bind
 
 _TELEGRAM: ChannelName = "telegram"
+_WHATSAPP: ChannelName = "whatsapp"
 _ADMIN_MODULE = "admin"
 _INVITE_USED = "invite_used"
+_WHATSAPP_LINKED = "whatsapp_linked"
 _WELCOME = "K-007"
 _WELCOME_NO_COMMANDS = "K-008"
 _CREATOR_NOTICE = "AD-017"
+_LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
 #: The only text the stored inbound row keeps of the ``/start``: never the code.
 _STORED_START_TEXT = "/start"
@@ -44,10 +52,29 @@ class Redeemed:
 
 
 @dataclass(frozen=True)
+class Linked:
+    """A WhatsApp user id was linked to ``profile_id``; the caller commits."""
+
+    profile_id: str
+
+
+@dataclass(frozen=True)
 class Refused:
     """The code is used or expired and this is the first time it was refused: the caller sends ``text``."""
 
     text: str
+
+
+@dataclass(frozen=True)
+class _Arrival:
+    """The message that presented a code, and the address it gives the new person."""
+
+    channel: ChannelName
+    external_id: str
+    received_at: datetime
+    telegram_user_id: int | None = None
+    whatsapp: str | None = None
+    user_id: str | None = None
 
 
 async def redeem(
@@ -67,8 +94,69 @@ async def redeem(
     code_hash = hash_code(start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
-        return await _admit(conn, start, invite, code_hash, services, registry)
+        arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at, telegram_user_id=sender_id)
+        return await _admit(conn, arrival, invite, code_hash, services, registry)
     return await _refuse_or_ignore(conn, start, code_hash, registry.texts[_REFUSAL])
+
+
+async def redeem_whatsapp(
+    conn: AsyncConnection[Any],
+    start: CodeStart,
+    *,
+    services: KernelServices,
+    registry: Registry,
+    roles: Roles,
+) -> Redeemed | Linked | None:
+    """Redeem an invite or a link code an unknown WhatsApp sender sent (R-K26, E-D215).
+
+    None when the code is unknown, used or expired, or its person left. Does not commit; as
+    in ``redeem``, a new person joins ``services.db_senders`` as the last step.
+    """
+    code_hash = hash_code(start.code)
+    invite = await store.take_invite(conn, code_hash, start.received_at)
+    if invite is not None:
+        number = start.number
+        # Held by someone who left: the new person is known by the user id alone.
+        if number is not None and await store.whatsapp_taken(conn, number):
+            number = None
+        arrival = _Arrival(
+            _WHATSAPP, start.external_id, start.received_at, whatsapp=number, user_id=start.user_id
+        )
+        return await _admit(conn, arrival, invite, code_hash, services, registry)
+    link = await store.take_link_code(conn, code_hash, start.received_at)
+    return (
+        None
+        if link is None
+        else await _link(conn, start, link, services=services, registry=registry, roles=roles)
+    )
+
+
+async def _link(
+    conn: AsyncConnection[Any],
+    start: CodeStart,
+    link: store.LinkCode,
+    *,
+    services: KernelServices,
+    registry: Registry,
+    roles: Roles,
+) -> Linked | None:
+    """Bind the sender's user id to the code's person, audit it and tell both."""
+    people = await store.list_people(conn)
+    person = next((p for p in people if p.profile_id == link.profile_id), None)
+    if person is None:
+        return None
+    now = await store.db_now(conn)
+    await bind(conn, Binding(start.user_id, person.profile_id))
+    arrival = _Arrival(_WHATSAPP, start.external_id, start.received_at)
+    await _store_start(conn, arrival, person.profile_id)
+    detail = {"created_by": link.created_by}
+    entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _WHATSAPP_LINKED, person.profile_id, detail)
+    await store.audit(conn, now, entry)
+    granted = await store.granted_areas(conn, person.profile_id, now)
+    areas = areas_for(roles.of(person.profile_id), granted)
+    await _welcome_person(conn, arrival.channel, person.profile_id, (person.display_name, areas), registry)
+    await _tell_creator(conn, link.created_by, (_LINKED_NOTICE, person.display_name), services, registry)
+    return Linked(person.profile_id)
 
 
 async def _refuse_or_ignore(
@@ -84,7 +172,7 @@ async def _refuse_or_ignore(
 
 async def _admit(
     conn: AsyncConnection[Any],
-    start: InviteStart,
+    arrival: _Arrival,
     invite: store.Invite,
     code_hash: str,
     services: KernelServices,
@@ -93,51 +181,70 @@ async def _admit(
     """Create the person the taken invite describes, with their areas, audit row and both messages."""
     now = await store.db_now(conn)
     person = await store.add_db_person(
-        conn, invite.display_name, telegram_user_id=start.telegram_user_id, now=now
+        conn,
+        invite.display_name,
+        telegram_user_id=arrival.telegram_user_id,
+        whatsapp=arrival.whatsapp,
+        now=now,
     )
     for area in sorted(invite.areas):
         await store.grant(conn, person.profile_id, area, invite.created_by, now)
     await store.set_invite_user(conn, code_hash, person.profile_id)
-    await _store_start(conn, start, person)
+    if arrival.user_id is not None:
+        await bind(conn, Binding(arrival.user_id, person.profile_id))
+    await _store_start(conn, arrival, person.profile_id)
     detail = {"areas": sorted(invite.areas)}
     entry = store.AuditEntry(person.profile_id, _ADMIN_MODULE, _INVITE_USED, person.profile_id, detail)
     await store.audit(conn, now, entry)
-    await _queue_notices(conn, person, invite, services, registry)
+    welcome = (person.display_name, invite.areas)
+    await _welcome_person(conn, arrival.channel, person.profile_id, welcome, registry)
+    notice = (_CREATOR_NOTICE, person.display_name)
+    await _tell_creator(conn, invite.created_by, notice, services, registry)
     # Last, so a failure before it leaves the senders untouched and only the commit can follow.
     services.db_senders.add(person)
     return Redeemed(person)
 
 
-async def _store_start(conn: AsyncConnection[Any], start: InviteStart, person: store.DbPerson) -> None:
-    """Keep the ``/start`` as the new person's inbound row, so a redelivery is deduplicated (R-K7)."""
+async def _store_start(conn: AsyncConnection[Any], arrival: _Arrival, profile_id: str) -> None:
+    """Keep the code's message as the person's inbound row, so a redelivery is deduplicated (R-K7)."""
     message = InboundMessage(
-        channel=_TELEGRAM,
-        external_id=start.external_id,
-        profile_id=person.profile_id,
+        channel=arrival.channel,
+        external_id=arrival.external_id,
+        profile_id=profile_id,
         sender_role="sender",
         text=_STORED_START_TEXT,
-        received_at=start.received_at,
+        received_at=arrival.received_at,
     )
     await store_inbound(conn, message)
     await touch_window(conn, message.channel, message.profile_id, message.received_at)
 
 
-async def _queue_notices(
+async def _welcome_person(
     conn: AsyncConnection[Any],
-    person: store.DbPerson,
-    invite: store.Invite,
+    channel: ChannelName,
+    profile_id: str,
+    named: tuple[str, frozenset[str]],
+    registry: Registry,
+) -> None:
+    """Queue ``K-007`` or ``K-008`` to the person, on the channel their code came from."""
+    name, areas = named
+    welcome_id, welcome = _welcome(registry.texts, name, areas, registry)
+    await queue_message(conn, Addressee(channel, profile_id), fit(welcome), rule_id=welcome_id)
+
+
+async def _tell_creator(
+    conn: AsyncConnection[Any],
+    creator: str,
+    notice: tuple[str, str],
     services: KernelServices,
     registry: Registry,
 ) -> None:
-    """Queue the welcome (``K-007`` or ``K-008``) to the person and ``AD-017`` to the invite's creator."""
-    texts = registry.texts
-    welcome_id, welcome = _welcome(texts, person.display_name, invite.areas, registry)
-    await queue_message(conn, Addressee(_TELEGRAM, person.profile_id), fit(welcome), rule_id=welcome_id)
-    creator = invite.created_by
+    """Queue ``notice`` (its text id and the person's name) to whoever made the code."""
+    text_id, name = notice
     heading = AREA_TITLES[_ADMIN_MODULE]
-    news = f"{heading}\n{texts[_CREATOR_NOTICE].format(name=person.display_name)}"
+    news = f"{heading}\n{registry.texts[text_id].format(name=name)}"
     to = Addressee(services.recipient_channel(creator), creator)
-    await queue_message(conn, to, fit(news), rule_id=_CREATOR_NOTICE)
+    await queue_message(conn, to, fit(news), rule_id=text_id)
 
 
 def _welcome(

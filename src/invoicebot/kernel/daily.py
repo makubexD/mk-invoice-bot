@@ -101,13 +101,7 @@ class KernelTaskContext:
 
     async def holders(self, conn: AsyncConnection[Any], area: str) -> tuple[str, ...]:
         """Return the profile ids, config and database people, that hold ``area`` now (R-K11)."""
-        roles = Roles(self.owner, self.admins)
-        people = await store.people_with_grant(conn, area, await store.db_now(conn))
-        return tuple(
-            profile_id
-            for profile_id, granted in people
-            if area in areas_for(roles.of(profile_id), frozenset({area}) if granted else frozenset())
-        )
+        return await holders_of(conn, Roles(self.owner, self.admins), area)
 
     async def message_context(self, conn: AsyncConnection[Any], msg: InboundMessage) -> ModuleContext:
         """Lock the person and return ``msg``'s context, with the focus only if still ours (R-K8)."""
@@ -120,6 +114,16 @@ class KernelTaskContext:
             # A later message may have touched the focus: a job's write never moves the stamp back.
             ctx.now = max(ctx.now, focus.last_activity_at)
         return ctx
+
+
+async def holders_of(conn: AsyncConnection[Any], roles: Roles, area: str) -> tuple[str, ...]:
+    """Return the profile ids, config and database people, that hold ``area`` now (R-K11)."""
+    people = await store.people_with_grant(conn, area, await store.db_now(conn))
+    return tuple(
+        profile_id
+        for profile_id, granted in people
+        if area in areas_for(roles.of(profile_id), frozenset({area}) if granted else frozenset())
+    )
 
 
 def module_daily_tasks(
@@ -170,10 +174,14 @@ def _context(
 
 
 async def _forever(module_name: str, task: PeriodicTask, context: TaskContext) -> None:
-    """Wait ``task.every``, run, and repeat; only cancellation ends it."""
+    await repeat(f"{module_name}_{task.key}", task.every, partial(task.run, context))
+
+
+async def repeat(name: str, every: timedelta, run: Callable[[], Awaitable[None]]) -> None:
+    """Wait ``every``, run, and repeat; only cancellation ends it."""
     while True:
-        await asyncio.sleep(task.every.total_seconds())
+        await asyncio.sleep(every.total_seconds())
         try:
-            await task.run(context)
+            await run()
         except Exception as err:  # the job runner's boundary: one failure must not end the loop
-            logger.error("periodic task %s_%s failed: %s", module_name, task.key, type(err).__name__)
+            logger.error("periodic task %s failed: %s", name, type(err).__name__)

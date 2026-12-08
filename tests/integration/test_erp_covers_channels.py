@@ -32,7 +32,7 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.parse import parse_update
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.parse import parse_webhook
-from invoicebot.channels.whatsapp.transport import PaidTemplates, make_transport
+from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, TelegramChannel
 from invoicebot.kernel import store
@@ -431,7 +431,7 @@ async def test_a_whatsapp_holder_who_never_wrote_keeps_the_notice_waiting(
         real = make_transport(
             client,
             world.pool,
-            numbers={MARTA.profile_id: MARTA.whatsapp},
+            address_of=address_book(world.pool, {MARTA.profile_id: MARTA.whatsapp}, lambda _: False),
             data_dir=NO_DATA_DIR,
             paid=PaidTemplates(CHANNEL, lambda: False),
             on_token_rejected=token_rejected,

@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage, SenderRole
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
+from invoicebot.kernel.notices import notice_section
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
@@ -25,6 +26,8 @@ if TYPE_CHECKING:
 AREAS = ("admin", "ventas", "compras", "embarques", "catalogo", "gastos")
 #: The areas of the business, without ``admin``: what a cover passes on (R-K23) and K-009 names.
 BUSINESS_AREAS = tuple(area for area in AREAS if area != "admin")
+#: The areas whose modules send notices and have lines in the daily summary (R-Q5), in its order.
+NOTICE_AREAS = ("ventas", "compras", "gastos")
 #: What an invite grants (R-K22). Not ``catalogo``: an invite link works for whoever opens it (R-C1).
 INVITE_AREAS = tuple(area for area in BUSINESS_AREAS if area != "catalogo")
 AREA_TITLES = {
@@ -259,6 +262,47 @@ class FileSteps:
 
 
 @dataclass(frozen=True)
+class SummaryScope:
+    """Whose summary is being built; ``everyone`` is True for an admin, who sees every record (R-Q5)."""
+
+    person: str
+    everyone: bool
+    settings: LiveSettings
+
+
+@dataclass(frozen=True)
+class SummaryLine:
+    """One sentence of a module's summary: a text of its catalog and that text's values."""
+
+    text_id: str
+    values: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PendingItem:
+    """One open record: the row's title and the module's button that opens it."""
+
+    title: str
+    button_id: str
+
+
+class SummarySource(Protocol):
+    """What a module has open, for the daily summary and "Ver pendientes" (R-Q5).
+
+    Both read only, in the caller's transaction, and cover only ``scope.person``'s records unless
+    ``scope.everyone``. A settled record is in neither.
+    """
+
+    async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
+        """Return the module's sentences for the summary; none when it has nothing open."""
+        ...
+
+    async def pending(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[PendingItem]:
+        """Return the open records as they are now."""
+        ...
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -275,6 +319,7 @@ class Module:
     periodic: tuple[PeriodicTask, ...] = ()
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
+    summary: SummarySource | None = None
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:
@@ -364,8 +409,11 @@ class Registry:
 
     @cached_property
     def settings(self) -> LiveSettings:
-        """The settings the modules declare, as one view (admin spec R-A16)."""
-        return LiveSettings(module.settings for module in self.modules if module.settings is not None)
+        """The settings the modules declare, plus the notices' when one of them has notices (R-A16, R-Q6)."""
+        own = [module.settings for module in self.modules if module.settings is not None]
+        if any(module.area in NOTICE_AREAS for module in self.modules):
+            own.append(notice_section())
+        return LiveSettings(own)
 
     def by_name(self, name: str) -> Module:
         """Return the module called ``name``."""

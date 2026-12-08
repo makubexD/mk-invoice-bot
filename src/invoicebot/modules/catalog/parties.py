@@ -326,6 +326,25 @@ async def update_party(
     await _audit(conn, now, actor, f"{kind}_edited", subject_of(kind, party_id), fields)
 
 
+async def add_email(
+    conn: AsyncConnection[Any], party_id: int, email: str, *, actor: str, now: datetime
+) -> None:
+    """Add an address to a party's list, in lower case; one already there writes nothing (R-C10).
+
+    The party stays locked until the caller commits, so two additions cannot drop each other.
+
+    Raises:
+        LookupError: there is no such party.
+    """
+    cur = await conn.execute("SELECT emails FROM catalog_parties WHERE id = %s FOR UPDATE", (party_id,))
+    row = await cur.fetchone()
+    if row is None:
+        raise LookupError(f"no party {party_id}")
+    emails = tuple(row[0])
+    if email.lower() not in emails:
+        await update_party(conn, party_id, {"emails": (*emails, email.lower())}, actor=actor, now=now)
+
+
 async def list_parties(
     conn: AsyncConnection[Any],
     kind: str,

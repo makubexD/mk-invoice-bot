@@ -33,9 +33,14 @@ MESSAGING_GROUP = "AD-136"
 PAID_TEMPLATES = "AD-137"
 PAID_NO = "AD-138"
 PAID_YES = "AD-139"
+#: The "Avisos" row (R-Q6).
+NOTICES = "AD-101"
 ADD = "AD-133"
 REMOVE = "AD-134"
 YES_REMOVE = "AD-135"
+#: The WhatsApp code buttons (R-K26).
+NO_NUMBER = "AD-136"
+LINK_WHATSAPP = "AD-137"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
@@ -122,6 +127,9 @@ ADMIN_CATALOG = Catalog(
         "AD-036": '¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo.',
         "AD-037": '"{text}" no parece un correo. Escríbelo de nuevo.',
         "AD-038": "Listo: guardé el correo de {name}.",
+        "AD-030": "¿Qué aviso cambio?",
+        "AD-031": "{type}: {route}. ¿Cómo lo quieres?",
+        "AD-032": "Listo: {type}, {route}.",
         "AD-060": "Listo: quité el correo de {name}.",
         "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
         "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
@@ -139,6 +147,9 @@ ADMIN_CATALOG = Catalog(
         "AD-093": "«{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa "
         "cuenta y pega su enlace.",
         "AD-094": "No puedo escribir en «{name}». Quita su bloqueo en Drive y pega el enlace otra vez.",
+        "AD-095": "Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence "
+        "en 24 h:\n{invite}",
+        "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -181,9 +192,12 @@ ADMIN_CATALOG = Catalog(
         PAID_TEMPLATES: "Pago de WhatsApp",
         PAID_NO: "No pagar",
         PAID_YES: "Pagar plantillas",
+        NOTICES: "Avisos",
         ADD: "Agregar",
         REMOVE: "Quitar",
         YES_REMOVE: "Sí, quitar",
+        NO_NUMBER: "No tengo el número",
+        LINK_WHATSAPP: "Vincular WhatsApp",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -227,9 +241,12 @@ ADMIN_CATALOG = Catalog(
                 PAID_TEMPLATES,
                 PAID_NO,
                 PAID_YES,
+                NOTICES,
                 ADD,
                 REMOVE,
                 YES_REMOVE,
+                NO_NUMBER,
+                LINK_WHATSAPP,
             ),
             LABEL,
         ),
@@ -257,6 +274,7 @@ ADMIN_CATALOG = Catalog(
         "holder": ("quien queda a cargo", "Luis"),
         "lines": ("la lista de personas", "Ana, Luis"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
+        "invite": ("el texto que debe enviar", "inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),
         "who": ("quien lo cambió", "Luis"),
         "email": ("tu correo", "ana@ejemplo.com"),
@@ -266,6 +284,8 @@ ADMIN_CATALOG = Catalog(
         "setting": ("el ajuste", "Carpeta Facturas"),
         "tab": ("la pestaña", "2027"),
         "value": ("lo que vale ahora", "Pestaña «2027»"),
+        "type": ("el aviso", "Pago registrado"),
+        "route": ("cómo llega el aviso", "en el resumen"),
         "side": ("lo que se busca", "el servicio"),
         "row": ("el par de la lista", "Armado de caja → Caja armada"),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),

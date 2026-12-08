@@ -8,21 +8,26 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import (
+    book,
     changes,
     drive,
     expenses,
     names,
     queries,
     rights,
+    screens,
 )
+from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
     Document,
@@ -34,16 +39,25 @@ from invoicebot.modules.expenses.records import (
     NewPayment,
     Payment,
     StagedFile,
+    Tx,
 )
 from invoicebot.modules.expenses.rights import ExpensesDenied
+from invoicebot.modules.expenses.settings import account_of
 
 __all__ = [
+    "Correction",
     "ExpensesDenied",
+    "NewIncome",
     "StorageUnavailable",
+    "account_of",
+    "add_income",
     "add_payment",
+    "add_refund",
+    "correct_income",
     "create_expense",
     "file_document",
     "get_expense",
+    "open_expense",
     "open_expenses",
 ]
 
@@ -137,6 +151,71 @@ async def add_payment(  # noqa: PLR0913  # the plan fixes this signature (R-G24,
     return added, _staged_proof(added.proof_document_id, payment.proof_ext, proof)
 
 
+def _check_income(income: NewIncome) -> None:
+    if income.currency not in ("PEN", "USD") or income.currency != income.account.currency:
+        raise ValueError("an income is in its account's currency, soles or dollars")
+    if not income.amount.is_finite() or income.amount <= 0:
+        raise ValueError("an income is more than zero")
+    if not income.concept.strip():
+        raise ValueError("an income needs a concept")
+
+
+async def add_income(
+    conn: Conn,
+    areas: Collection[str],
+    income: NewIncome,
+    *,
+    person: str,
+    ref: str,
+    now: datetime,
+) -> int:
+    """Record money in with no expense, once per receipt ``ref``; return its book row's id (R-Q16)."""
+    rights.require(areas, "income", person=person)
+    _check_income(income)
+    if not ref:
+        raise ValueError("an income needs the receipt it belongs to")
+    return await book.record_income(conn, income, ref=ref, actor=person, now=now)
+
+
+async def correct_income(  # noqa: PLR0913  # the same shape as the other door functions (R-G24)
+    tx: Tx,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    row_id: int,
+    income: NewIncome,
+    *,
+    person: str,
+    now: datetime,
+) -> Correction:
+    """Correct a money-in row after the commit, as it reaches the sheet (R-Q16)."""
+    rights.require(areas, "income", person=person)
+    _check_income(income)
+    return await book.correct_income(tx, env, row_id, income, actor=person, now=now)
+
+
+async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q16)
+    conn: Conn,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    *,
+    person: str,
+    expense_id: int,
+    payment: NewPayment,
+    proof: bytes | None,
+    now: datetime,
+) -> tuple[Payment, StagedFile | None]:
+    """Add money that came back on an expense: a payment in, with its own book row (R-Q16, E-D145)."""
+    refund = replace(payment, direction="in")
+    return await add_payment(
+        conn, areas, env, person=person, expense_id=expense_id, payment=refund, proof=proof, now=now
+    )
+
+
+def open_expense(expense_id: int, title: str) -> Button:
+    """Return the button, titled by the caller, that opens the expense's card (R-Q16)."""
+    return Button(id=f"{screens.PREFIX}card_{expense_id}", title=title)
+
+
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
     """Name a non-invoice file after its place among its kind, never as a recorded one (R-G10).
 
@@ -145,7 +224,9 @@ async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: st
     await expenses.lock_for_naming(conn, expense_id)
     documents = await expenses.documents(conn, expense_id)
     used = {d.file_name for d in documents}
-    place = 1 if kind == "other" else 1 + sum(d.kind == kind and not d.expected for d in documents)
+    refunds = names.PROOF_PREFIXES["in"]  # numbered apart from the payments' proofs
+    same = [d for d in documents if d.kind == kind and not d.expected]
+    place = 1 if kind == "other" else 1 + sum(not (d.file_name or "").startswith(refunds) for d in same)
     while (name := drive.file_name_for(kind, ext=ext, n=place, label=label)) in used:
         place += 1
     return name
@@ -167,12 +248,15 @@ def _invoice_fields(
     raise ValueError(f"unknown invoice kind {kind!r}")
 
 
-async def _folder_of(conn: Conn, env: ExpensesEnv, expense: Expense) -> str:
+async def _folder_of(conn: Conn, env: ExpensesEnv, expense: Expense, *, pending: bool) -> str:
     """Return the expense's Drive folder, creating and recording it when it is missing."""
     if expense.folder_id is not None:
         return expense.folder_id
-    folder_id = await drive.ensure_expense_folder(env.folders, env.settings.facturas_folder_id, expense)
-    await changes.set_folder(conn, expense.id, folder_id)
+    # shortcut: if the caller rolls back, a suffixed folder stays unflagged and keeps its name (E-D144).
+    folder_id, suffixed = await drive.ensure_expense_folder(
+        env.folders, env.settings.facturas_folder_id, expense, pending=pending
+    )
+    await changes.set_folder(conn, expense.id, folder_id, suffixed=suffixed)
     return folder_id
 
 
@@ -207,7 +291,8 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
         name = await _file_name(conn, expense.id, kind, ext, label)
     else:
         name = drive.file_name_for("invoice", ext=ext, doc=fields[1], invoice_kind=fields[0].capitalize())
-    folder_id = await _folder_of(conn, env, expense)
+    pending = fields is None and drive.lacks_invoice(expense)
+    folder_id = await _folder_of(conn, env, expense, pending=pending)
     file_id, name = await drive.save_file(env.folders, folder_id, kind, name, data, mime)
     if fields is None:
         new = NewDocument(expense.id, kind, False, label, file_id, name)

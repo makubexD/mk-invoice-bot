@@ -249,6 +249,8 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
             sender_fallback=senders.resolve,
             extra_addresses=senders.whatsapp_numbers,
             paid_templates=partial(paid_templates_on, erp.services.settings),
+            person_exists=senders.is_db,
+            erp=erp,
         ),
         TelegramBuilder(
             data_dir,

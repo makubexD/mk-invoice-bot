@@ -14,7 +14,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     OWNER,
     clean_catalog_chat,
 )
-from integration.expenses_db import clear_expenses
+from integration.expenses_db import clear_expenses, set_missing_route
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.test_expenses_after import Pool, _World
 from integration.test_expenses_channels import _expense, _run, send_outside_window
@@ -26,11 +26,14 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
 async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
+    """GA-018 is sent at once only on the ``now`` route (R-Q5); the default is the summary."""
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await set_missing_route(conn, "now")
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await set_missing_route(conn, None)
 
 
 async def _daily(pool: Pool, tmp_path: Path, channel: Channel) -> list[OutboundMessage]:

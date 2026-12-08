@@ -31,8 +31,9 @@ SenderFallback = Callable[[str, str], str | None]
 class ProfileIndex:
     """Map a WhatsApp number or Telegram user id to its profile id (P6).
 
-    ``invite_pattern`` is the one text an unknown Telegram sender may send: a
-    ``/start inv-<code>`` that is checked against open invites (E-D011).
+    ``invite_pattern`` is the one text an unknown sender of the channel may send: a
+    code that is checked against open invites (E-D011, E-D215). ``person_exists`` says
+    whether an id is a database person, who may have no number at all.
     """
 
     def __init__(
@@ -41,7 +42,9 @@ class ProfileIndex:
         *,
         fallback: SenderFallback | None = None,
         invite_pattern: re.Pattern[str] | None = None,
+        person_exists: Callable[[str], bool] | None = None,
     ) -> None:
+        self._person_exists = person_exists
         self._profiles = profiles
         self._fallback = fallback
         self.invite_pattern = invite_pattern
@@ -59,9 +62,12 @@ class ProfileIndex:
         *,
         fallback: SenderFallback | None = None,
         invite_pattern: re.Pattern[str] | None = None,
+        person_exists: Callable[[str], bool] | None = None,
     ) -> ProfileIndex:
         """Build the index from the loaded runtime config."""
-        return cls(cfg.profiles, fallback=fallback, invite_pattern=invite_pattern)
+        return cls(
+            cfg.profiles, fallback=fallback, invite_pattern=invite_pattern, person_exists=person_exists
+        )
 
     def resolve(self, channel: ChannelName, sender_id: str | int) -> str | None:
         """Return the profile id for a sender, or ``None`` when not allowlisted.
@@ -74,6 +80,22 @@ class ProfileIndex:
         if profile_id is None and self._fallback is not None:
             return self._fallback(channel, key)
         return profile_id
+
+    def exists(self, profile_id: str) -> bool:
+        """Return whether ``profile_id`` is a config profile or a database person."""
+        if profile_id in self._profiles:
+            return True
+        return self._person_exists is not None and self._person_exists(profile_id)
+
+    def holds(self, profile_id: str, number: str | None) -> bool:
+        """Return whether a WhatsApp user id bound to ``profile_id`` still names it (E-D214).
+
+        A binding learned with ``number`` lasts while that number is the profile's; one
+        linked by a code has no number and lasts while the profile exists.
+        """
+        if number is None:
+            return self.exists(profile_id)
+        return self.resolve("whatsapp", number) == profile_id
 
     def reply_channel(self, invoice_origin_channel: ChannelName) -> ChannelName:
         """Replies about an invoice always go back to its origin channel."""

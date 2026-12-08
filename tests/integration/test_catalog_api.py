@@ -326,10 +326,26 @@ async def test_latest_prices_one_line_per_supplier_and_denied_to_ventas(conn: Co
 
     assert await api.latest_prices(conn, {"compras"}, product_id) == [
         api.PriceLine(
-            first, "Ábarrotes Ejemplo", Decimal("11.00"), "PEN", "caja", date(2026, 11, 3), "typed", None
+            first,
+            "Ábarrotes Ejemplo",
+            Decimal("11.00"),
+            "PEN",
+            "caja",
+            date(2026, 11, 3),
+            "typed",
+            None,
+            False,
         ),
         api.PriceLine(
-            second, "Bebidas Ejemplo", Decimal("12.00"), "PEN", "caja", date(2026, 11, 2), "typed", None
+            second,
+            "Bebidas Ejemplo",
+            Decimal("12.00"),
+            "PEN",
+            "caja",
+            date(2026, 11, 2),
+            "typed",
+            None,
+            False,
         ),
     ]
     suppliers = await api.suppliers_for_product(conn, {"compras"}, product_id)

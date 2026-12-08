@@ -573,6 +573,9 @@ class _SpyPort:
         self.conns.append(conn)
         return await self._inner.lookup_ruc(ruc, conn)
 
+    async def exchange_rate(self, day: date) -> Decimal:
+        return await self._inner.exchange_rate(day)
+
 
 async def test_port_lookups_use_their_own_connection(live_conn: Conn) -> None:
     """E-D069: the load's transaction is never handed to the port."""

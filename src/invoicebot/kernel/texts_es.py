@@ -15,6 +15,38 @@ NO_AREAS = "K-511"
 AND = "K-512"
 #: Describes ``ayuda`` in the Menú of a database person with no module commands (R-K15).
 AYUDA_MENU_DESCRIPTION = "K-515"
+#: R-Q6: the three route buttons and the name of the summary's hour in Ajustes.
+ROUTE_NOW = "K-109"
+ROUTE_SUMMARY = "K-110"
+ROUTE_OFF = "K-111"
+SUMMARY_AT_LABEL = "K-516"
+#: R-Q3: the notice types' names.
+_NOTICE_LABELS = {
+    "K-102": "Cotización enviada",
+    "K-103": "Respuesta recibida",
+    "K-104": "Pedido por pagar",
+    "K-105": "Pago registrado",
+    "K-106": "Merma",
+    "K-107": "Venció sin respuesta",
+    "K-108": "Gastos pendientes",
+}
+_ROUTE_WORDS = {"K-508": "al momento", "K-509": "en el resumen", "K-510": "silencio"}
+#: R-Q5: the daily summary, its button and the weekdays from Monday.
+SUMMARY_TEXT = "K-012"
+SUMMARY_AREA_LINE = "K-013"
+SUMMARY_INVOICES = "K-014"
+PENDING_LIST = "K-015"
+NOTHING_PENDING = "K-016"
+BUTTON_PENDING = "K-101"
+WEEKDAYS = {
+    "K-501": "lunes",
+    "K-502": "martes",
+    "K-503": "miércoles",
+    "K-504": "jueves",
+    "K-505": "viernes",
+    "K-506": "sábado",
+    "K-507": "domingo",
+}
 
 KERNEL = Catalog(
     "K-",
@@ -39,6 +71,19 @@ KERNEL = Catalog(
         FILE_PHOTO: "la foto",
         FILE_OTHER: "el archivo",
         AYUDA_MENU_DESCRIPTION: "Ver qué puedes hacer",
+        SUMMARY_TEXT: "Resumen · {weekday} {date}\n{lines}",
+        SUMMARY_AREA_LINE: "{area}: {parts}",
+        SUMMARY_INVOICES: "Facturas: {n} guardadas ayer.",
+        PENDING_LIST: "Pendientes:",
+        NOTHING_PENDING: "Ya no hay nada pendiente.",
+        BUTTON_PENDING: "Ver pendientes",
+        **WEEKDAYS,
+        **_NOTICE_LABELS,
+        ROUTE_NOW: "Al momento",
+        ROUTE_SUMMARY: "En el resumen",
+        ROUTE_OFF: "Silencio",
+        **_ROUTE_WORDS,
+        SUMMARY_AT_LABEL: "Hora del resumen",
     },
     title="General",
     kinds={
@@ -51,6 +96,9 @@ KERNEL = Catalog(
         FILE_PHOTO: VALUE_WORD,
         FILE_OTHER: VALUE_WORD,
         AYUDA_MENU_DESCRIPTION: MENU_DESCRIPTION,
+        **dict.fromkeys((*_NOTICE_LABELS, ROUTE_NOW, ROUTE_SUMMARY, ROUTE_OFF, SUMMARY_AT_LABEL), LABEL),
+        BUTTON_PENDING: LABEL,
+        **dict.fromkeys((*_ROUTE_WORDS, *WEEKDAYS), VALUE_WORD),
     },
     samples={
         "area": ("el área en la que estás", "Gastos"),
@@ -59,5 +107,10 @@ KERNEL = Catalog(
         "file": ("el archivo recibido", "la foto"),
         "name": ("el nombre de la persona", "Ana"),
         "record": ("el registro abierto", "12_Taller"),
+        "weekday": ("el día de la semana", "lunes"),
+        "date": ("la fecha de hoy", "04/01"),
+        "lines": ("las líneas del resumen", "Gastos: 2 gastos sin documento."),
+        "parts": ("lo pendiente del área", "2 gastos sin documento."),
+        "n": ("la cantidad", "3"),
     },
 )

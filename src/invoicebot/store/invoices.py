@@ -808,6 +808,18 @@ async def window_open(conn: AsyncConnection[Any], channel: ChannelName, profile_
     return row is not None and bool(row[0])
 
 
+async def last_inbound_at(
+    conn: AsyncConnection[Any], channel: ChannelName, profile_id: str
+) -> datetime | None:
+    """Return when the recipient last wrote on ``channel``, or None when never (R-1.10)."""
+    cur = await conn.execute(
+        "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s",
+        (channel, profile_id),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
 async def save_reading(conn: AsyncConnection[Any], invoice_id: int, reading: Reading) -> None:
     """Write a reading's typed columns and keep the whole reading in fields_json (R-2.6).
 

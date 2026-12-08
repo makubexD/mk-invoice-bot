@@ -63,6 +63,8 @@ DRIVE_SCOPE = "https://www.googleapis.com/auth/drive"
 SHEETS_SCOPE = "https://www.googleapis.com/auth/spreadsheets"
 #: The Gmail scope a ``gmail`` inbox's account signs in with (R-6.5, D129).
 GMAIL_READ_SCOPE = "https://www.googleapis.com/auth/gmail.readonly"
+#: Saving and sending drafts in the company mailbox (R-Q9, P4).
+GMAIL_COMPOSE_SCOPE = "https://www.googleapis.com/auth/gmail.compose"
 #: Read-only Drive access, for the catalog's first load only (R-C23).
 DRIVE_READ_SCOPE = "https://www.googleapis.com/auth/drive.readonly"
 

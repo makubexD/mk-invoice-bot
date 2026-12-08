@@ -45,8 +45,11 @@ def test_merge_reserved_br_prefix_raises() -> None:
 
 
 def test_spec_rows_kernel_matches_catalog() -> None:
-    """R-K5: the spec's text table and the kernel catalog are the same."""
-    assert spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-") == dict(KERNEL.entries)
+    """R-K5, R-Q1: the spec tables of mvp0 and mvp2b and the kernel catalog are the same."""
+    rows = spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-") | spec_rows(
+        ROOT / "specs/erp/mvp2b/spec.md", "K-"
+    )
+    assert rows == dict(KERNEL.entries)
 
 
 def test_admin_catalog_matches_the_spec_tables() -> None:
@@ -58,7 +61,7 @@ def test_admin_catalog_matches_the_spec_tables() -> None:
         rows |= found
     assert dict(ADMIN_CATALOG.entries) == {text_id: rows[text_id] for text_id in ADMIN_CATALOG.entries}
     #: Rows E5a builds; every other row of these specs is in the code today.
-    later = {"AD-030", "AD-031", "AD-032", "AD-101"}
+    later: set[str] = set()
     assert rows.keys() - ADMIN_CATALOG.entries.keys() == later
 
 
