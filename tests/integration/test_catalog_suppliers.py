@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -131,6 +132,7 @@ async def _run_recheck(pool: Pool, port: FakeSunat) -> None:
         address_taken_for(CFG, senders),
         CFG.owner.timezone,
         MenuSlot(),
+        code_key=CODE_KEY,
     )
     context = KernelTaskContext(
         pool, module, services, merge([CATALOG]), OWNER, lambda: NOW, timedelta(minutes=30)

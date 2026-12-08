@@ -11,6 +11,7 @@ from typing import Any
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 
 from invoicebot.channels.base import Button, ChannelName, InboundMessage, OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient
@@ -137,7 +138,7 @@ async def _queued(pool: Pool) -> list[dict[str, Any]]:
 
 def _door() -> FrontDoor:
     services = KernelServices(
-        DbSenders(), lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", MenuSlot()
+        DbSenders(), lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", MenuSlot(), code_key=CODE_KEY
     )
     texts = LiveTexts([Catalog("AD-", {TEXT_ID: "Hola."})])
     return FrontDoor(Registry.build((), frozenset()), timedelta(minutes=120), texts, services)

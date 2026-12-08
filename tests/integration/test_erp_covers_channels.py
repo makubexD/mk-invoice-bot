@@ -19,6 +19,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 from test_conversation_channels import _Identity, _telegram_update, _whatsapp_payload
@@ -300,7 +301,9 @@ async def world(channel: Channel, db_pool: Pool, tmp_path: Path) -> AsyncIterato
     cfg = _config()
     recorder = _Recorder()
     (tmp_path / "erp.yaml").write_text("enabled: [admin, ventas]\n", encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, cfg, {**AVAILABLE, "ventas": _ventas_factory(recorder)})
+    erp = await erp_wiring(
+        db_pool, tmp_path, cfg, {**AVAILABLE, "ventas": _ventas_factory(recorder)}, code_key=CODE_KEY
+    )
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES

@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -68,7 +69,7 @@ async def test_the_owner_admins_and_live_grants_hold_an_area_once(db_pool: Db, t
         return Module("demo", "ventas", "Demo", (), "de_", _ignore, catalog, (task,))
 
     (tmp_path / "erp.yaml").write_text("enabled: [demo]\n", encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, CFG, {"demo": demo})
+    erp = await erp_wiring(db_pool, tmp_path, CFG, {"demo": demo}, code_key=CODE_KEY)
     assert erp is not None
     now = datetime.now(UTC)
     async with db_pool.connection() as conn:

@@ -9,6 +9,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 
 from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
@@ -66,7 +67,9 @@ async def _chat(pool: Pool, tmp_path: Path, channel: Channel) -> Chat:
         data_dir=tmp_path,
         pdf_unlocker=HelperUnlocker(passwords=(), slot=HEAVY),
     )
-    erp = await erp_wiring(pool, tmp_path, load_config(_EXAMPLE_CONFIG), AVAILABLE, deps=deps)
+    erp = await erp_wiring(
+        pool, tmp_path, load_config(_EXAMPLE_CONFIG), AVAILABLE, deps=deps, code_key=CODE_KEY
+    )
     assert erp is not None
     return Chat(pool, erp.front_door, channel)
 

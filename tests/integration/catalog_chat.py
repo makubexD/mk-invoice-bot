@@ -18,6 +18,7 @@ from typing import Any, Literal
 from uuid import uuid4
 
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -302,7 +303,9 @@ class CatalogChat:
         # JSON is YAML, so the settings need no quoting care.
         text = f"enabled: [{enabled}]\nmodules: {json.dumps(modules)}\n"
         (self._tmp_path / "erp.yaml").write_text(text, encoding="utf-8")
-        erp = await erp_wiring(self._pool, self._tmp_path, self._cfg, factories, deps=self._deps)
+        erp = await erp_wiring(
+            self._pool, self._tmp_path, self._cfg, factories, deps=self._deps, code_key=CODE_KEY
+        )
         assert erp is not None
         async with self._pool.connection() as conn:
             now = await db_now(conn)

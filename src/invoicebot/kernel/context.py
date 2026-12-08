@@ -21,10 +21,20 @@ from invoicebot.channels.base import (
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.config import JoinLimits
 from invoicebot.kernel.live_settings import LiveSettings
-from invoicebot.kernel.menu import EVERYONE, MenuSlot
-from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.menu import EVERYONE, MenuSlot, module_entries
+from invoicebot.kernel.people import DbSenders, hash_code
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    K_FILE,
+    PRESS_CAPTURE,
+    Focus,
+    Module,
+    Registry,
+    TaskContext,
+    area_list,
+)
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
@@ -82,6 +92,11 @@ class KernelServices:
     capture: Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]] | None = None
     #: The modules' settings in use (R-A16).
     settings: LiveSettings = field(default_factory=lambda: LiveSettings(()))
+    #: ``sender_hash_key``: keys the stored codes and sender digests (E-D222).
+    code_key: str = field(kw_only=True, repr=False)
+    #: The enabled modules and their texts, for a message built outside a module (R-K30, R-K33).
+    registry: Registry = field(kw_only=True, default_factory=lambda: Registry.build([], frozenset()))
+    join_limits: JoinLimits = field(kw_only=True, default_factory=JoinLimits)
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:
@@ -187,6 +202,15 @@ class KernelContext:
         await self.set_focus(self.focus.step, {**self.focus.state, K_FILE: pending})
         return Button(id=PRESS_CAPTURE, title=self.texts[BUTTON_IS_INVOICE])
 
+    def hash_code(self, code: str) -> str:
+        """The digest to store for an invite or link code, never the code (E-D222)."""
+        return hash_code(self.services.code_key, code)
+
+    async def welcome(self, to: ChannelName, person: store.DbPerson, areas: frozenset[str]) -> None:
+        """Queue the new person's welcome on the channel they came from (K-007, K-008)."""
+        addressee = Addressee(to, person.profile_id)
+        await queue_welcome(self.conn, addressee, person.display_name, areas, self.services.registry)
+
     def refresh_menu(self, profile_id: str) -> None:
         """Remember ``profile_id`` for a Menú republish after the commit (R-K15)."""
         self.refresh_ids.append(profile_id)
@@ -248,3 +272,19 @@ class KernelContext:
         """Write one audit row for a change this person made through this module (R-K13)."""
         entry = store.AuditEntry(self.person, self.module.name, action, subject, detail)
         await store.audit(self.conn, self.now, entry)
+
+
+async def queue_welcome(
+    conn: AsyncConnection[Any], to: Addressee, name: str, areas: frozenset[str], registry: Registry
+) -> None:
+    """Greet a new person: ``K-007`` with their commands, or ``K-008`` when their areas have none."""
+    entries = module_entries(registry, areas_for("sender", areas))
+    if entries:
+        rule_id = "K-007"
+        text = registry.texts[rule_id].format(
+            name=name, commands=", ".join("/" + command for command, _ in entries)
+        )
+    else:
+        rule_id = "K-008"
+        text = registry.texts[rule_id].format(name=name, areas=area_list(areas, registry.texts))
+    await queue_message(conn, to, fit(text), rule_id=rule_id)

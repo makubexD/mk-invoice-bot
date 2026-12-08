@@ -22,6 +22,7 @@ from fastapi import APIRouter, Request, Response
 from fastapi.responses import PlainTextResponse
 
 from invoicebot.api.intake_route import IntakeDeps, intake, parse_json, read_body
+from invoicebot.channels.base import JoinAsk
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.whatsapp.parse import CodeStart, ParsedWebhook, names_a_user_id, parse_webhook
 from invoicebot.channels.whatsapp.signature import verify_handshake, verify_signature
@@ -33,6 +34,7 @@ logger = logging.getLogger(__name__)
 
 #: Redeems one code in its own transaction; True when it was used (E-D215).
 CodeHandler = Callable[[CodeStart], Awaitable[bool]]
+JoinHandler = Callable[[JoinAsk], Awaitable[None]]
 
 
 @dataclass(frozen=True)
@@ -47,6 +49,7 @@ class WebhookDeps:
     sender_hash_key: str
     #: Set only with ERP on.
     on_code: CodeHandler | None = None
+    on_join: JoinHandler | None = None
 
 
 def make_router(deps: WebhookDeps) -> APIRouter:
@@ -94,7 +97,15 @@ async def _receive(deps: WebhookDeps, request: Request) -> Response:
     response = await intake(deps.intake_deps, parsed.messages)
     if response.status_code != 200:
         return response
-    return await _redeem(deps.on_code, parsed.code_starts, response)
+    return await _unknown_arrivals(deps, parsed, response)
+
+
+async def _unknown_arrivals(deps: WebhookDeps, parsed: ParsedWebhook, stored: Response) -> Response:
+    """Redeem the codes of unknown senders, then file their requests to join."""
+    response = await _redeem(deps.on_code, parsed.code_starts, stored)
+    if response.status_code != 200 or deps.on_join is None:
+        return response
+    return await _ask_to_join(deps.on_join, parsed.join_asks, response)
 
 
 async def _identified(deps: WebhookDeps, payload: dict[str, Any]) -> ParsedWebhook:
@@ -116,6 +127,17 @@ async def _identified(deps: WebhookDeps, payload: dict[str, Any]) -> ParsedWebho
             for binding in parsed.learned:
                 await bind(conn, binding)
     return parsed
+
+
+async def _ask_to_join(on_join: JoinHandler, asks: list[JoinAsk], response: Response) -> Response:
+    """File each request to join; a database error asks for a redelivery (R-K30)."""
+    for ask in asks:
+        try:
+            await on_join(ask)
+        except DATABASE_ERRORS as exc:
+            logger.error("join request database error", extra={"error_type": type(exc).__name__})
+            return Response(status_code=503)
+    return response
 
 
 async def _redeem(on_code: CodeHandler | None, starts: list[CodeStart], response: Response) -> Response:

@@ -85,6 +85,7 @@ async def erp_wiring(
     cfg: Config,
     available: Mapping[str, ModuleFactory],
     *,
+    code_key: str,
     deps: ModuleDeps | None = None,
 ) -> ErpWiring | None:
     """Return the front door and services for the enabled modules, or None so capture runs alone.
@@ -121,6 +122,9 @@ async def erp_wiring(
         MenuSlot(),
         _capture_for(cfg),
         registry.settings,
+        code_key=code_key,
+        registry=registry,
+        join_limits=erp.join_requests,
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
     settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))

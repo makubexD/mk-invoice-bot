@@ -7,6 +7,7 @@ views are complete (R-1.7, R-9.10, D174).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Mapping, Sequence
@@ -18,10 +19,12 @@ import httpx
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import InviteHandler, TelegramWebhookDeps, make_router
+from invoicebot.channels.base import JoinAsk
 from invoicebot.channels.profiles import ProfileIndex, SenderFallback
 from invoicebot.channels.telegram.client import (
     TELEGRAM_ADAPTER,
     TelegramClient,
+    TelegramError,
     telegram_secrets,
     webhook_secret_is_strong,
 )
@@ -30,6 +33,7 @@ from invoicebot.channels.telegram.parse import InviteStart
 from invoicebot.channels.telegram.setup import set_commands
 from invoicebot.channels.telegram.transport import make_transport
 from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.kernel import join_requests
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Redeemed, Refused, redeem
 from invoicebot.kernel.menu import MenuPorts, TelegramMenuRefresher
@@ -48,6 +52,8 @@ from invoicebot.wiring.channels import (
 )
 
 logger = logging.getLogger(__name__)
+#: The most the webhook waits to send the one answer to a sender asking to join.
+_JOIN_ANSWER_SECONDS = 5.0
 
 
 class TelegramBuilder:
@@ -98,7 +104,11 @@ class TelegramBuilder:
         client = TelegramClient(http, token=secrets.get("telegram_bot_token"))
         deps = _webhook_deps(self._index(cfg), cfg, secrets, shared, intake_deps, client)
         if self._erp is not None:
-            deps = replace(deps, on_invite_start=_erp_invites(cfg, self._erp, intake_deps.pool, client))
+            deps = replace(
+                deps,
+                on_invite_start=_erp_invites(cfg, self._erp, intake_deps.pool, client),
+                on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
+            )
         user_ids = self._user_ids(cfg)
         return ChannelWiring(
             name=TELEGRAM_ADAPTER,
@@ -203,6 +213,19 @@ async def _redeem_start(
     if isinstance(outcome, Redeemed):
         await _refresh_after_commit(refresher, outcome.person.profile_id)
     return outcome
+
+
+async def _ask_to_join(pool: Pool, erp: ErpWiring, owner: str, client: TelegramClient, ask: JoinAsk) -> None:
+    """File the request in its own transaction, then give the sender the one answer (R-K30, E-D224)."""
+    async with pool.connection() as conn, conn.transaction():
+        answer = await join_requests.request(conn, ask, services=erp.services, owner=owner)
+    if answer is None:
+        return
+    try:
+        async with asyncio.timeout(_JOIN_ANSWER_SECONDS):
+            await client.send_message({"chat_id": ask.telegram_user_id, "text": answer})
+    except (TelegramError, TimeoutError) as exc:
+        logger.warning("join answer not sent", extra={"error_type": type(exc).__name__})
 
 
 async def _refresh_after_commit(refresher: TelegramMenuRefresher, profile_id: str) -> None:

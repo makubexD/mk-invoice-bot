@@ -22,6 +22,7 @@ from uuid import uuid4
 
 import httpx
 import pytest
+from code_key import CODE_KEY
 from fastapi import FastAPI
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
@@ -514,7 +515,9 @@ async def _open_invite(pool: Pool, cfg: Config, code: str, expires_at: datetime)
     """Store an open ``ventas`` invite created by the owner."""
     invite = Invite(INVITE_HOLDER, frozenset({"ventas"}), cfg.owner.profile)
     async with pool.connection() as conn:
-        await create_invite(conn, hash_code(code), invite, UPDATE_AT - timedelta(hours=1), expires_at)
+        await create_invite(
+            conn, hash_code(CODE_KEY, code), invite, UPDATE_AT - timedelta(hours=1), expires_at
+        )
 
 
 @asynccontextmanager
@@ -526,7 +529,7 @@ async def _erp_client(
     erp = None
     if erp_on:
         (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
-        erp = await erp_wiring(pool, tmp_path, cfg, AVAILABLE)
+        erp = await erp_wiring(pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY)
         assert erp is not None
     senders = None if erp is None else erp.services.db_senders
     builder = TelegramBuilder(

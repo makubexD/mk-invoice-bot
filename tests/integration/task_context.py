@@ -4,6 +4,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 from typing import Any
 
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -31,6 +32,7 @@ def task_context(
         address_taken_for(CFG, senders),
         CFG.owner.timezone,
         MenuSlot(),
+        code_key=CODE_KEY,
     )
     return KernelTaskContext(
         pool, module, services, merge(registry.catalogs()), CFG.owner.profile, lambda: now, FOCUS_TIMEOUT

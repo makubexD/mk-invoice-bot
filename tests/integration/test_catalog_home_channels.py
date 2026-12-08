@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -290,7 +291,9 @@ async def test_bad_settings_leave_erp_off(
         "enabled: [catalog]\nmodules: {catalog: {alias_threshold: 2}}\n", encoding="utf-8"
     )
 
-    wiring = await erp_wiring(db_pool, tmp_path, load_config(_EXAMPLE_CONFIG), FACTORIES, deps=_deps())
+    wiring = await erp_wiring(
+        db_pool, tmp_path, load_config(_EXAMPLE_CONFIG), FACTORIES, deps=_deps(), code_key=CODE_KEY
+    )
 
     assert wiring is None
 
