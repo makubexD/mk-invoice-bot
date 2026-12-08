@@ -1,0 +1,43 @@
+"""The receipts module's section of ``erp.yaml``: the Google account, the folder and the sheet (R-U2)."""
+
+from __future__ import annotations
+
+from typing import Self
+
+from pydantic import BaseModel, ConfigDict, Field
+
+from invoicebot.kernel.config import ErpConfig
+
+NAME = "receipts"
+_GOOGLE_ID = r"^[A-Za-z0-9_-]+$"
+
+
+class ReceiptSheet(BaseModel):
+    """The spreadsheet and tab the receipts' rows go to (R-U5)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    spreadsheet_id: str = Field(pattern=_GOOGLE_ID)
+    #: A tab picked from the file itself, so Sheets has already accepted the name.
+    tab: str = Field(min_length=1)
+
+
+class ReceiptSettings(BaseModel):
+    """``modules.receipts``: ``account`` is the owner's Google account that files the receipts (R-U2)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    account: str = Field(pattern=r"^[a-z0-9_]+$")
+    folder_id: str = Field(pattern=_GOOGLE_ID)
+    sheet: ReceiptSheet
+
+    @classmethod
+    def from_erp(cls, erp: ErpConfig) -> Self:
+        """Return the validated section.
+
+        Raises:
+            ValueError: ``modules.receipts`` is missing or does not pass this model.
+        """
+        if NAME not in erp.modules:
+            raise ValueError("erp.yaml has no modules.receipts section")
+        return cls.model_validate(erp.modules[NAME])

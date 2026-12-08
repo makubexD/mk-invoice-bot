@@ -104,7 +104,7 @@ from invoicebot.config.models import (
     enabled_chat_channels,
     whatsapp_channel,
 )
-from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses
+from invoicebot.erp_seams import SeamInputs, drive_account, with_bank, with_expenses, with_receipts
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
@@ -827,6 +827,7 @@ async def _menu_registry(
         # No password is loaded: the Menús never open a PDF.
         unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
         deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
+        deps = with_receipts(deps, seams)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 

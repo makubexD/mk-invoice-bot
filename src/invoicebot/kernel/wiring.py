@@ -58,6 +58,9 @@ class ModuleDeps:
     slots: SlowSlots = field(default_factory=SlowSlots)
     mail: MailSearch | None = None
     pdf_unlocker: PdfUnlocker | None = None
+    #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).
+    receipt_folders: Folders | None = None
+    receipt_sheets: SheetValues | None = None
 
 
 #: Builds one module from the ERP config, capture's roles and the deps (None when the caller wires
