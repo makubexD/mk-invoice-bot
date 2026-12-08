@@ -553,47 +553,53 @@ class _Started:
     probe_http: httpx.AsyncClient
 
 
-def _job_handlers(d: _Started) -> dict[str, Handler]:
+def _job_handlers(started: _Started) -> dict[str, Handler]:
     """The handler of every job step, except flow B's deliver steps."""
     handlers: dict[str, Handler] = {
-        **_media_handlers(d.cfg, d.sources, d.settings, d.pool),
-        **_portal_handlers(d.pool, d.probe_http, _probe_deps(d.pool, d.cfg, d.settings, d.prefixes)),
-        EXTRACT_STEP: _extract_handler(d.pool, d.cfg, d.settings, d.prefixes),
-        ROUTE_STEP: make_route_handler(d.pool, d.cfg, d.directory, d.rules),
+        **_media_handlers(started.cfg, started.sources, started.settings, started.pool),
+        **_portal_handlers(
+            started.pool,
+            started.probe_http,
+            _probe_deps(started.pool, started.cfg, started.settings, started.prefixes),
+        ),
+        EXTRACT_STEP: _extract_handler(started.pool, started.cfg, started.settings, started.prefixes),
+        ROUTE_STEP: make_route_handler(started.pool, started.cfg, started.directory, started.rules),
         FETCH_STEP: make_fetch_handler(
-            d.pool,
-            d.cfg,
-            d.directory,
+            started.pool,
+            started.cfg,
+            started.directory,
             _fetch_registries(
-                d.settings,
-                d.cfg,
-                d.directory,
-                d.guarded_http,
-                _InboxDeps(d.http, d.graph_http, d.google_tokens),
+                started.settings,
+                started.cfg,
+                started.directory,
+                started.guarded_http,
+                _InboxDeps(started.http, started.graph_http, started.google_tokens),
                 _FetcherDeps(
-                    _sol_fetcher(d.cfg, d.directory, d.store, d.prefixes),
-                    d.prefixes,
-                    PoolLearnedPortals(d.pool),
-                    d.sunat_port,
+                    _sol_fetcher(started.cfg, started.directory, started.store, started.prefixes),
+                    started.prefixes,
+                    PoolLearnedPortals(started.pool),
+                    started.sunat_port,
                 ),
             ),
-            d.settings.data_dir,
-            schedules=_fetch_schedules(d.directory),
+            started.settings.data_dir,
+            schedules=_fetch_schedules(started.directory),
         ),
-        FETCH_PROGRESS_STEP: make_fetch_progress_handler(d.pool),
+        FETCH_PROGRESS_STEP: make_fetch_progress_handler(started.pool),
         BOUNCE_CHECK_STEP: make_bounce_check_handler(
-            d.pool, d.cfg, _bounce_readers(d.settings, d.cfg, d.graph_http)
+            started.pool, started.cfg, _bounce_readers(started.settings, started.cfg, started.graph_http)
         ),
-        SEND_DOCUMENTS_STEP: make_send_documents_handler(d.pool, d.settings.data_dir),
-        CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(d.pool, d.settings.data_dir),
-        FETCH_KEY_STEP: _key_fetch_handler(d.pool, d.cfg, d.sunat_port, d.settings.data_dir),
+        SEND_DOCUMENTS_STEP: make_send_documents_handler(started.pool, started.settings.data_dir),
+        CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(started.pool, started.settings.data_dir),
+        FETCH_KEY_STEP: _key_fetch_handler(
+            started.pool, started.cfg, started.sunat_port, started.settings.data_dir
+        ),
     }
-    handlers |= _validation_handlers(d.cfg, d.pool, d.http, d.sunat_secrets)
+    handlers |= _validation_handlers(started.cfg, started.pool, started.http, started.sunat_secrets)
     return handlers
 
 
 def _background_tasks(
-    d: _Started,
+    started: _Started,
     worker: Worker,
     sender: OutboxSender,
     daily_tasks: list[DailyTask],
@@ -603,15 +609,17 @@ def _background_tasks(
     return {
         "worker": worker.run,
         "outbox": partial(_send_forever, sender),
-        "park": partial(_park_forever, d.pool, d.cfg.limits.question_timeout_h),
-        "reevaluate": partial(_reevaluate_at_start, d.pool, d.cfg, d.directory),
-        "daily": partial(daily_forever, d.pool, d.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)),
+        "park": partial(_park_forever, started.pool, started.cfg.limits.question_timeout_h),
+        "reevaluate": partial(_reevaluate_at_start, started.pool, started.cfg, started.directory),
+        "daily": partial(
+            daily_forever, started.pool, started.cfg.owner.timezone, _with_erp_tasks(daily_tasks, erp)
+        ),
         "selfcheck": partial(
             selfcheck_forever,
-            d.pool,
-            d.cfg.profiles,
-            d.cfg.ops.self_alerts,
-            d.settings.data_dir,
+            started.pool,
+            started.cfg.profiles,
+            started.cfg.ops.self_alerts,
+            started.settings.data_dir,
             disk_used_pct,
         ),
     }
@@ -1358,15 +1366,19 @@ class DailyRuns:
     github_health: Callable[[], Awaitable[None]] | None
 
 
-def _daily_runs(d: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
+def _daily_runs(started: _Started, drive: Drive, github_app: GitHubApp | None) -> DailyRuns:
     """What the daily timetable runs."""
     return DailyRuns(
-        backup=partial(_run_backup, d.settings, d.cfg, d.pool, drive),
-        retention=partial(_run_retention, d.pool, d.cfg),
-        housekeeping=partial(housekeep, d.pool, d.settings.data_dir, d.cfg.ops.retention_days.chat_documents),
-        padron=partial(_run_padron_refresh, d.pool, d.guarded_http, d.cfg, d.settings.data_dir),
-        digest=partial(daily_digest, d.pool, d.cfg.profiles, d.cfg.gaps),
-        github_health=_github_health_run(github_app, d.pool, d.cfg),
+        backup=partial(_run_backup, started.settings, started.cfg, started.pool, drive),
+        retention=partial(_run_retention, started.pool, started.cfg),
+        housekeeping=partial(
+            housekeep, started.pool, started.settings.data_dir, started.cfg.ops.retention_days.chat_documents
+        ),
+        padron=partial(
+            _run_padron_refresh, started.pool, started.guarded_http, started.cfg, started.settings.data_dir
+        ),
+        digest=partial(daily_digest, started.pool, started.cfg.profiles, started.cfg.gaps),
+        github_health=_github_health_run(github_app, started.pool, started.cfg),
     )
 
 
