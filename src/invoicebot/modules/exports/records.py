@@ -131,6 +131,7 @@ ON CONFLICT (customer_id) DO UPDATE SET profile_id = excluded.profile_id
 """
 _CANCEL_SQL = "UPDATE exports_operations SET state = 'cancelled' WHERE id = %s AND state = 'open'"
 _UNIT_SQL = "SELECT * FROM exports_units WHERE operation_id = %s"
+_CONFIRM_UNIT_SQL = "UPDATE exports_units SET confirmed_at = now() WHERE operation_id = %s"
 _ADD_FILE_SQL = """
 INSERT INTO exports_files (operation_id, kind, doc, total, file_id, name, added_by, source_message_id)
 VALUES (%(operation_id)s, %(kind)s, %(doc)s, %(total)s, %(file_id)s, %(name)s, %(added_by)s,
@@ -276,6 +277,12 @@ async def save_unit(
     )
     await conn.execute(query, dict(changes))
     await audit_change(conn, by, "unit", operation.number, _plain(changes))
+
+
+async def confirm_unit(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """A person said the noted unit is right (R-E13); nothing happens while nothing of it is noted."""
+    if (await conn.execute(_CONFIRM_UNIT_SQL, (operation.id,))).rowcount:
+        await audit_change(conn, by, "unit confirmed", operation.number, {"operation": operation.id})
 
 
 async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new: NewFile) -> File:

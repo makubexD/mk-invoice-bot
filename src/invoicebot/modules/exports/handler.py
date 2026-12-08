@@ -13,6 +13,7 @@ from invoicebot.modules.exports import (
     screens_gate,  # noqa: F401  registers its screens
     screens_load,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
+    screens_unit,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.exports.screens import SCREENS, STEPS, Seams
 from invoicebot.modules.exports.screens_home import home

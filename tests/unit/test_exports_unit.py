@@ -1,0 +1,92 @@
+"""The unit data parser (R-E13)."""
+
+from __future__ import annotations
+
+from decimal import Decimal
+
+import pytest
+
+from invoicebot.modules.exports import unit
+
+_BLOCK = """Estimados, estos son los datos:
+DAM: 118-2027-40-012345
+*Contenedor:* abcu 123456-7
+Tara: 3,900 kg
+Transportista: Transportes Ejemplo SAC
+RUC: 20000000001
+MTC: 1500001CNG
+- Chofer: Juan Ejemplo
+D.N.I.: 00000001
+Brevete: q-00000001
+Placa: abc123
+TUC: 150000001
+Carreta: XYZ-987
+TUC carreta: 150000002
+Precinto aduana: A100
+Precinto línea: L200
+Otro precinto: X300
+Terminal: Terminal Ejemplo
+RUC: 20000000001
+Dirección: Av. Ejemplo 123: km 5
+"""
+
+
+def test_a_full_block_is_read() -> None:
+    """R-E13: every field, by its label or a synonym; codes are normalized."""
+    read = unit.parse(_BLOCK)
+
+    assert read == {
+        "dam": "118-2027-40-012345",
+        "container": "ABCU1234567",
+        "tare_kg": Decimal("3900"),
+        "carrier_name": "Transportes Ejemplo SAC",
+        "carrier_ruc": "20000000001",
+        "mtc": "1500001CNG",
+        "driver_name": "Juan Ejemplo",
+        "driver_dni": "00000001",
+        "driver_licence": "Q00000001",
+        "plate_tractor": "ABC-123",
+        "tuc_tractor": "150000001",
+        "plate_trailer": "XYZ-987",
+        "tuc_trailer": "150000002",
+        "seal_customs": "A100",
+        "seal_line": "L200",
+        "seal_extra": "X300",
+        "terminal_name": "Terminal Ejemplo",
+        "terminal_ruc": "20000000001",
+        "terminal_address": "Av. Ejemplo 123: km 5",
+    }
+    assert set(read) == set(unit.names())
+
+
+def test_unknown_lines_and_empty_values_are_ignored() -> None:
+    """R-E13: what names no field says nothing."""
+    assert unit.parse("Hola\nBuque: Ejemplo\nPlaca:\nContenedor ABCU1234567\n\n") == {}
+
+
+@pytest.mark.parametrize(
+    ("line", "field"),
+    [
+        ("Contenedor: ABC1234567", "container"),
+        ("RUC transportista: 20000000000", "carrier_ruc"),
+        ("Placa: AB-1234", "plate_tractor"),
+        ("Carreta: ninguna", "plate_trailer"),
+        ("DAM: 40-012345", "dam"),
+        ("Tara: mucha", "tare_kg"),
+        ("Tara: 0", "tare_kg"),
+        ("Conductor: " + "x" * 61, "driver_name"),
+    ],
+)
+def test_a_value_that_fails_its_check_is_missing(line: str, field: str) -> None:
+    """R-E13: a bad format, or a value over its length cap, is read as missing."""
+    assert unit.parse(line) == {field: None}
+
+
+def test_a_repeated_label_keeps_the_last() -> None:
+    """R-E13: the last line of a field wins."""
+    assert unit.parse("Placa: AAA-111\nPlaca tracto: BBB-222") == {"plate_tractor": "BBB-222"}
+
+
+def test_only_the_first_lines_are_read() -> None:
+    """R-E13: the block is capped."""
+    assert unit.parse("x\n" * 60 + "Placa: AAA-111") == {}
