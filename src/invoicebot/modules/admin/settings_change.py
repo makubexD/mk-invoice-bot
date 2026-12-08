@@ -19,6 +19,7 @@ from invoicebot.kernel.live_settings import (
     PercentKind,
     SettingKind,
     SheetKind,
+    TabRefusal,
     TextKind,
     TimeKind,
 )
@@ -28,7 +29,7 @@ from invoicebot.kernel.setting_store import (
     lock_settings,
     stored_settings,
 )
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_pairs as pairs
 from invoicebot.modules.admin import settings_screens as screens
@@ -47,6 +48,8 @@ _PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
+#: Drive allows a name too long for one chat message.
+_FILE_NAME_MAX_CHARS = 80
 
 _TEXT_MAX_CHARS = 40
 _PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
@@ -135,7 +138,7 @@ async def _take_folder(ctx: ModuleContext, key: str, text: str, msg: InboundMess
     if (new := folder_id(text)) is None:
         await ctx.reply("AD-070", buttons=(step.cancel(ctx, key),))
         return
-    await _check_later(ctx, key, msg, partial(_check_folder, key, new))
+    await _check_later(ctx, msg, _ASK_STEP, {"key": key}, partial(_check_folder, key, new))
 
 
 async def _take_sheet(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:
@@ -144,7 +147,7 @@ async def _take_sheet(ctx: ModuleContext, key: str, text: str, msg: InboundMessa
     if new is None:
         await ctx.reply("AD-071", buttons=(step.cancel(ctx, key),))
         return
-    await _check_later(ctx, key, msg, partial(_check_sheet, key, new))
+    await _check_later(ctx, msg, _ASK_STEP, {"key": key}, partial(_check_sheet, key, new))
 
 
 async def _take_percent(ctx: ModuleContext, key: str, text: str, msg: InboundMessage) -> None:  # noqa: ARG001  # the takers' one signature
@@ -183,16 +186,22 @@ type _Answer = Callable[[ModuleContext], Awaitable[None]]
 type _Check = Callable[[TaskContext], Awaitable[_Answer]]
 
 
-async def _check_later(ctx: ModuleContext, key: str, msg: InboundMessage, check: _Check) -> None:
-    """Run ``check`` after the commit, and answer only if the person still waits for this message."""
-    await ctx.set_focus(_ASK_STEP, {"key": key, "check": msg.external_id})
+async def _check_later(
+    ctx: ModuleContext, msg: InboundMessage, at: str, state: dict[str, Any], check: _Check
+) -> None:
+    """Run ``check`` after the commit, and answer only if the person still waits for this message.
+
+    The person stays at the step ``at`` with ``state`` meanwhile.
+    """
+    key = str(state["key"])
+    await ctx.set_focus(at, {**state, "check": msg.external_id})
 
     async def job(task: TaskContext) -> None:
         answer = await check(task)
         async with task.transaction() as conn:
             later = await task.message_context(conn, msg)
-            state = step.waiting(later, _ASK_STEP, key)
-            if state is None or state.get("check") != msg.external_id or screens.found(later, key) is None:
+            now = step.waiting(later, at, key)
+            if now is None or now.get("check") != msg.external_id or screens.found(later, key) is None:
                 return
             if NAME not in later.areas:  # taken away while the check ran
                 return
@@ -201,30 +210,45 @@ async def _check_later(ctx: ModuleContext, key: str, msg: InboundMessage, check:
     ctx.after_commit(job)
 
 
-def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
-    """Say the file could not be opened (AD-072), or not checked just now (AD-073)."""
-    text_id = "AD-072" if isinstance(error, StorageRefused) else "AD-073"
+def _ask_again(key: str, text_id: str, **fields: str) -> _Answer:
+    """Say why the file is not taken and wait for another address; nothing is saved."""
 
     async def answer(ctx: ModuleContext) -> None:
         await ctx.set_focus(_ASK_STEP, {"key": key})
-        await ctx.reply(text_id, buttons=(step.cancel(ctx, key),))
+        await ctx.reply(text_id, buttons=(step.cancel(ctx, key),), **fields)
 
     return answer
+
+
+def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
+    """Say the file could not be opened (AD-072), or not checked just now (AD-073)."""
+    return _ask_again(key, "AD-072" if isinstance(error, StorageRefused) else "AD-073")
+
+
+def _unusable(facts: FileFacts) -> str | None:
+    """The text that says why the bot may not use this file, or None (R-A20, E-D211)."""
+    if not facts.owned:
+        return "AD-093"
+    return None if facts.writable else "AD-094"
+
+
+def _shown_name(facts: FileFacts) -> str:
+    return facts.name[:_FILE_NAME_MAX_CHARS]
 
 
 async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, FolderKind)
     try:
-        name = await kind.name_of(new)
+        facts = await kind.look(new)
     except StorageUnavailable as error:
         return _cannot_open(key, error)
+    if facts is None or not facts.is_folder:
+        return _ask_again(key, "AD-070")
+    if refused := _unusable(facts):
+        return _ask_again(key, refused, name=_shown_name(facts))
 
     async def answer(ctx: ModuleContext) -> None:
-        if name is None:
-            await ctx.set_focus(_ASK_STEP, {"key": key})
-            await ctx.reply("AD-070", buttons=(step.cancel(ctx, key),))
-            return
-        await _confirm(ctx, key, new, f"{name}\n{folder_url(new)}")
+        await _confirm(ctx, key, new, f"{_shown_name(facts)}\n{folder_url(new)}")
 
     return answer
 
@@ -232,12 +256,35 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
 async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, SheetKind)
     try:
+        facts = await kind.look(new)
+        if facts is None:
+            return _ask_again(key, "AD-071")
+        if refused := _unusable(facts):
+            return _ask_again(key, refused, name=_shown_name(facts))
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
-        await _show_options(ctx, {"key": key, "id": new, "titles": tabs, "page": 0})
+        await _show_options(
+            ctx, {"key": key, "id": new, "name": _shown_name(facts), "titles": tabs, "page": 0}
+        )
+
+    return answer
+
+
+async def _check_tab(
+    refusal: TabRefusal, key: str, value: dict[str, str], shown: str, task: TaskContext
+) -> _Answer:
+    try:
+        refused = await refusal(task.transaction, value["spreadsheet_id"], value["tab"])
+    except StorageUnavailable as error:
+        return _cannot_open(key, error)
+    if refused:
+        return _ask_again(key, refused, tab=value["tab"])
+
+    async def answer(ctx: ModuleContext) -> None:
+        await _confirm(ctx, key, value, shown)
 
     return answer
 
@@ -247,7 +294,9 @@ async def _show_options(ctx: ModuleContext, state: dict[str, Any]) -> None:
     key, titles, page = str(state["key"]), list(state["titles"]), int(state["page"])
     if page * _PICK_PAGE_ROWS >= len(titles):
         page = 0
-    await ctx.set_focus(_PICK_STEP, {**state, "page": page})
+    # A page turn forgets a check still running: its preview would arrive over another list.
+    kept = {name: held for name, held in state.items() if name != "check"}
+    await ctx.set_focus(_PICK_STEP, {**kept, "page": page})
     start = page * _PICK_PAGE_ROWS
     rows = [
         Button(id=f"{PREFIX}pick_{index}", title=titles[index])
@@ -259,20 +308,30 @@ async def _show_options(ctx: ModuleContext, state: dict[str, Any]) -> None:
     await ctx.reply(text_id, buttons=(*rows, step.cancel(ctx, key)))
 
 
-async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int) -> None:
+async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int, msg: InboundMessage) -> None:
     """Preview the option or the tab at ``index``."""
     key = str(state["key"])
     if "values" in state:
         await _confirm(ctx, key, state["values"][index])
         return
-    await _confirm(ctx, key, {"spreadsheet_id": state["id"], "tab": state["titles"][index]})
+    value = {"spreadsheet_id": state["id"], "tab": state["titles"][index]}
+    _section, setting = step.of(ctx, key)
+    # A list opened before this release carries no file name.
+    lines = (state.get("name"), screens.shown(ctx, setting, value))
+    shown = "\n".join(line for line in lines if line)
+    refusal = setting.kind.tab_refusal if isinstance(setting.kind, SheetKind) else None
+    # The model's own refusal first: a tab of the book's file is never called merely "in use".
+    if refusal is None or await _tried(ctx, key, value) is _REFUSED:
+        await _confirm(ctx, key, value, shown)
+        return
+    await _check_later(ctx, msg, _PICK_STEP, state, partial(_check_tab, refusal, key, value, shown))
 
 
-async def _take_title(ctx: ModuleContext, state: dict[str, Any], name: str) -> None:
+async def _take_title(ctx: ModuleContext, state: dict[str, Any], name: str, msg: InboundMessage) -> None:
     """Take a typed option or tab name, ignoring case."""
     titles = [str(title).casefold() for title in state["titles"]]
     if name.casefold() in titles:
-        await _take_option(ctx, state, titles.index(name.casefold()))
+        await _take_option(ctx, state, titles.index(name.casefold()), msg)
         return
     text_id = "AD-083" if "values" in state else "AD-075"
     await ctx.reply(text_id, buttons=(step.cancel(ctx, str(state["key"])),), tab=name[:40])
@@ -289,7 +348,7 @@ async def typed(ctx: ModuleContext, text: str, msg: InboundMessage) -> None:
         await pairs.typed(ctx, text.strip())
         return
     if focus.step == _PICK_STEP:
-        await _take_title(ctx, focus.state, text.strip())
+        await _take_title(ctx, focus.state, text.strip(), msg)
         return
     await _TAKE[type(pair[1].kind)](ctx, key, text.strip(), msg)
 
@@ -348,7 +407,7 @@ _ACTIONS: dict[str, Callable[[ModuleContext, str], Awaitable[None]]] = {
 }
 
 
-async def press(ctx: ModuleContext, button: str) -> None:
+async def press(ctx: ModuleContext, button: str, msg: InboundMessage) -> None:
     """Answer any Ajustes button."""
     verb, _, subject = button.removeprefix(PREFIX).partition("_")
     if (action := _ACTIONS.get(verb)) is not None and screens.found(ctx, subject) is not None:
@@ -363,6 +422,6 @@ async def press(ctx: ModuleContext, button: str) -> None:
             await _show_options(ctx, {**state, "page": state["page"] + 1})
             return
         if verb == "pick" and subject.isdecimal() and int(subject) < len(state["titles"]):
-            await _take_option(ctx, state, int(subject))
+            await _take_option(ctx, state, int(subject), msg)
             return
     await screens.show(ctx, button)

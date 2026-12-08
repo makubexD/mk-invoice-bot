@@ -218,6 +218,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-539 | Carpeta Facturas                                                                                                                                                                   |
 | GA-540 | La copia de los contadores no puede estar en el mismo archivo que el libro.                                                                                                        |
 | GA-541 | La primera fila es un número desde 7.                                                                                                                                              |
+| GA-542 | La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía y pega el enlace otra vez.                                                                       |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |
@@ -246,6 +247,7 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-511 | dólares                                                                                                                                                                            |
 
 GA-536 to GA-541: admin A3. The names of the expenses settings and what their checks expect (admin spec R-A16, R-A17).
+GA-542 refuses an accountants' copy tab that is in use (admin spec R-A20, E-D211).
 
 BA-010 and BA-011: E4b, decided while planning. BA-010 answers "Ver carpeta"; `{link}` is
 `https://drive.google.com/drive/folders/<statements_folder_id>`. BA-011 replaces BA-002 when the statement just filed

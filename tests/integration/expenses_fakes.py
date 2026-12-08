@@ -9,7 +9,7 @@ from typing import Any
 
 from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
-from invoicebot.kernel.storage import Cell, DriveItem, StorageUnavailable
+from invoicebot.kernel.storage import Cell, DriveItem, FileFacts, StorageUnavailable
 
 ALPHABET_SIZE = 26
 #: The ``modules.expenses`` section every expenses test uses; its Drive root is ``FakeFolders("root")``.
@@ -53,6 +53,7 @@ class FakeFolders:
     def __init__(self, root_id: str = "root") -> None:
         self.root_id = root_id
         self.calls: list[tuple[str, tuple[Any, ...]]] = []
+        self.facts: dict[str, FileFacts | None] = {}
         self._failures = _Failures()
         self._items: dict[str, list[DriveItem]] = {root_id: []}
         self._data: dict[str, bytes] = {}
@@ -97,14 +98,16 @@ class FakeFolders:
             item.name: self._data[item.id] for item in self._items.get(folder_id, []) if not item.is_folder
         }
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the name of the folder, or ``None`` when the id is no folder."""
-        self.calls.append(("folder_name", (folder_id,)))
-        self._failures.check("folder_name")
-        if folder_id == self.root_id:
-            return folder_id
-        folders = (item for items in self._items.values() for item in items if item.is_folder)
-        return next((item.name for item in folders if item.id == folder_id), None)
+    async def look(self, file_id: str) -> FileFacts | None:
+        """Return the facts of a seeded folder, or of any other id as a file; ``facts`` overrides."""
+        self.calls.append(("look", (file_id,)))
+        self._failures.check("look")
+        if file_id in self.facts:
+            return self.facts[file_id]
+        folders = [item for items in self._items.values() for item in items if item.is_folder]
+        name = next((item.name for item in folders if item.id == file_id), None)
+        is_folder = name is not None or file_id in self._items
+        return FileFacts(name or file_id, is_folder=is_folder, owned=True, writable=True)
 
     async def child(self, parent_id: str, name: str) -> DriveItem | None:
         """Return the entry called ``name`` in ``parent_id``, or ``None``."""
@@ -157,6 +160,12 @@ class FakeSheet:
         """Return the tabs of the spreadsheet that hold something here."""
         self._failures.check("tabs")
         return [tab for sheet, tab in self.grid if sheet == spreadsheet_id]
+
+    async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+        """Return whether no cell of the tab holds anything."""
+        self._failures.check("is_empty")
+        rows = self.grid.get((spreadsheet_id, tab), {})
+        return all(cell in (None, "") for row in rows.values() for cell in row)
 
     async def read(
         self,
