@@ -10,7 +10,6 @@ import secrets
 from datetime import date
 from decimal import Decimal
 from typing import Any, Final
-from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import (
     BUTTONS_LABEL_MAX_CHARS,
@@ -22,6 +21,7 @@ from invoicebot.channels.base import (
 from invoicebot.kernel import notices
 from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.kernel.screens import today
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -44,11 +44,6 @@ _TOKEN_MAX: Final = 10**9
 _NOTE_MAX: Final = 500
 
 type Draft = dict[str, Any]
-
-
-def today(ctx: ModuleContext) -> date:
-    """The message's date in the owner's time zone."""
-    return ctx.now.astimezone(ZoneInfo(ctx.timezone)).date()
 
 
 def typed(text: str, currency: str) -> Decimal | None:
