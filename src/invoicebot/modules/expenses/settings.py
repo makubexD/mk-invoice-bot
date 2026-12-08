@@ -8,7 +8,8 @@ from typing import Any, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 
-from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId
+from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId, TimeOfDay
+from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
 
 #: The first row a book entry may be written to; rows above it hold the sheet's headings.
 FIRST_BOOK_ROW = 7
@@ -78,8 +79,8 @@ class ExpenseSettings(BaseModel):
     account: str
     mailbox_account: str
     accountants_copy: CopySettings
-    daily_at: time = time(8, 0)
-    month_check_day: int = Field(3, ge=1, le=28)
+    daily_at: TimeOfDay = time(8, 0)
+    month_check_day: int = Field(3, ge=1, le=DAY_OF_MONTH_MAX)
     copy_delay_minutes: int = Field(5, ge=1, le=1440)
     #: A supplier invoice is looked for from this many days before its expense was opened (R-G20).
     invoice_days_before: int = Field(15, ge=0, le=90)

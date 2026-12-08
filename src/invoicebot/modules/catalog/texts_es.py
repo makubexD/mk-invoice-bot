@@ -544,7 +544,7 @@ CATALOG = Catalog(
         "CA-548": "solo debe tener números",
         "CA-549": "tiene {length} dígitos; debe tener {needed}",
         "CA-550": "el dígito verificador no cuadra",
-        "CA-551": "Revisión SUNAT",
+        "CA-551": "Hora revisión SUNAT",
     },
     title=AREA_TITLES["catalogo"],
     kinds={

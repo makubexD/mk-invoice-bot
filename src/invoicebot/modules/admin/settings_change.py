@@ -68,8 +68,8 @@ _ASK: dict[type[SettingKind], str] = {
     ChoiceKind: "AD-083",
 }
 _NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
-#: What a saved and a restored value say; a time may already have passed today (E-D208).
-_APPLIES: dict[type[SettingKind], tuple[str, str]] = {TimeKind: ("AD-084", "AD-085")}
+#: What a saved and a restored value say; today's run of a time or a day may already be done (E-D208).
+_APPLIES: dict[type[SettingKind], tuple[str, str]] = dict.fromkeys((TimeKind, DayKind), ("AD-084", "AD-085"))
 _APPLIES_NOW = ("AD-077", "AD-079")
 #: What :func:`_tried` returns for a refused value; None is a value a choice may hold.
 _REFUSED = object()

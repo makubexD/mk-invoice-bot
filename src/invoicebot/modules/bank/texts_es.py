@@ -42,8 +42,8 @@ BANK = Catalog(
             "{account} · {month} {year}. {action} {name}.\nYa están todos los estados de cuenta hasta {last}."
         ),
         "BA-012": "Carpeta de estados",
-        "BA-013": "Día aviso estados",
-        "BA-014": "Hora aviso estados",
+        "BA-013": "Aviso estados: día",
+        "BA-014": "Aviso estados: hora",
         "BA-101": "Enviar estados",
         "BA-102": "Recordarme mañana",
         "BA-103": "Ver carpeta",

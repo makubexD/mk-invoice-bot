@@ -96,3 +96,20 @@ def test_horarios_holds_every_schedule_of_the_modules(tmp_path: Path) -> None:
         "expenses.daily_at",
         "expenses.month_check_day",
     }
+
+
+@pytest.mark.parametrize(
+    ("name", "key"),
+    [
+        ("catalog", "catalog.recheck_at"),
+        ("bank", "bank.reminder_at"),
+        ("expenses", "expenses.daily_at"),
+    ],
+)
+def test_daily_time_near_midnight_is_refused(tmp_path: Path, name: str, key: str) -> None:
+    """R-A25, R-A17: a time the sweep could miss is not taken."""
+    live = _build(tmp_path)[name].settings
+    assert live is not None
+
+    with pytest.raises(ValueError, match="less than or equal"):
+        live.candidate((), key, "23:51")

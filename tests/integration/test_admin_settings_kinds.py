@@ -298,9 +298,9 @@ async def test_a_day_the_month_may_not_have_is_refused(owner: Owner, typed: str)
     assert await owner.rows() == {}
 
 
-async def test_a_day_of_the_month_is_saved_and_applies_now(owner: Owner) -> None:
+async def test_a_day_of_the_month_is_saved_and_says_when_it_applies(owner: Owner) -> None:
     """R-A18, R-A25: a day is stored as a number."""
     done = await _save(owner, "shop.close_day", "5")
 
-    assert done.rule_id == "AD-077"
+    assert done.rule_id == "AD-084"
     assert await owner.rows() == {"shop.close_day": 5}

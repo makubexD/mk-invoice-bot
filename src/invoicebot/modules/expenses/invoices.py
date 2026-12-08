@@ -45,7 +45,6 @@ logger = logging.getLogger(__name__)
 
 Conn = AsyncConnection[Any]
 
-#: An invoice may be dated this long before its expense was opened.
 #: Document rows of one GA-020 page; "Más" and "Ninguno" follow, 10 rows in all (R-K16).
 _PAGE = 8
 #: Fewer when some came by mail: each of those adds its sender and subject to the message (E-D191).

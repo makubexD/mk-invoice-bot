@@ -163,7 +163,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """
     if deps is None:
         raise ValueError("catalog needs the SUNAT port")
-    settings = CatalogSettings.from_erp(erp)
+    recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
+    live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck,))
+    settings = live.current  # only recheck_at changes while the app runs
     try:
         dictionary = load_dictionary(settings.dictionary)
     except OSError as err:
@@ -172,8 +174,6 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     except yaml.YAMLError as err:
         # Without the parser's message, which quotes the file.
         raise ValueError("catalog dictionary: not valid YAML") from err
-    recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
-    live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck,))
     return Module(
         name=NAME,
         area=ids.AREA,

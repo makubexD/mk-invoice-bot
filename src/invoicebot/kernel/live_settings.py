@@ -17,6 +17,8 @@ from pydantic import BaseModel
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
 
+#: The last day of the month every month has; ``AD-097`` says it too.
+DAY_OF_MONTH_MAX = 28
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 

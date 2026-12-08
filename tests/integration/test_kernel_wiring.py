@@ -273,3 +273,26 @@ async def test_wiring_uses_a_stored_text_that_still_fits(
     assert erp.front_door.texts is erp.front_door.registry.texts
     async with db_pool.connection() as conn:
         assert [row.body for row in await stored_texts(conn)] == [body]
+
+
+async def test_wiring_uses_a_stored_daily_time_from_the_first_look(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path
+) -> None:
+    """R-A25, R-A16: after a restart the task runs at the time stored in the database."""
+    (tmp_path / "erp.yaml").write_text("enabled: [catalog]\n", encoding="utf-8")
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_settings (key, value, changed_by, changed_at)"
+            " VALUES ('catalog.recheck_at', '\"06:15\"', 'ana', now())"
+        )
+    try:
+        erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+    finally:
+        async with db_pool.connection() as conn:
+            await conn.execute("DELETE FROM k_settings WHERE key = 'catalog.recheck_at'")
+
+    assert erp is not None
+    [task] = erp.daily_tasks
+    assert callable(task.at)
+    assert task.at() == time(6, 15)

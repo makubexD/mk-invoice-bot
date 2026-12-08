@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from datetime import time
 from pathlib import Path
 from typing import Annotated, Any
 
@@ -16,6 +17,13 @@ ERP_CONFIG_FILE = "erp.yaml"
 GoogleId = Annotated[str, StringConstraints(pattern=GOOGLE_ID_PATTERN.pattern)]
 #: A Drive folder id; ``root`` is the top of My Drive.
 FolderId = Annotated[str, StringConstraints(pattern=f"^{GOOGLE_DRIVE_ROOT_ID}$|{GOOGLE_ID_PATTERN.pattern}")]
+
+
+#: The latest time of day a setting takes: tasks are looked for every few minutes and a day ends at
+#: midnight, so a later one could be missed (R-A25). ``AD-082`` says it too.
+LATEST_TIME = time(23, 50)
+#: A time of day a module's task runs from.
+TimeOfDay = Annotated[time, Field(le=LATEST_TIME)]
 
 
 class MailConfig(BaseModel):

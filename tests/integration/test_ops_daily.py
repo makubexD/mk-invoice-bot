@@ -251,5 +251,6 @@ async def test_a_changed_time_is_read_at_the_next_sweep(
     assert await run_due(db_pool, TIMEZONE, [task]) == []
     now_at[0] = ALL_DUE
     assert await run_due(db_pool, TIMEZONE, [task]) == [key]
+    now_at[0] = time(0, 1)
     assert await run_due(db_pool, TIMEZONE, [task]) == []
     assert calls == [key]

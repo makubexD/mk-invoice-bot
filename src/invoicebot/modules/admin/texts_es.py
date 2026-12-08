@@ -129,7 +129,7 @@ ADMIN_CATALOG = Catalog(
         "AD-060": "Listo: quité el correo de {name}.",
         "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
         "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
-        "AD-082": "Escribe la hora, de 00:00 a 23:59. Ejemplo: 08:00.",
+        "AD-082": "Escribe la hora, de 00:00 a 23:50. Ejemplo: 08:00.",
         "AD-083": "Toca una opción o escribe su nombre.",
         "AD-084": "Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.",
         "AD-085": "Listo: {setting} vuelve al original. Si hoy ya se cumplió, vale desde mañana.",
