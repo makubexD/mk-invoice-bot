@@ -197,11 +197,19 @@ class KernelContext:
         return self.services.address_taken(channel, sender_id)
 
     async def notify(
-        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
     ) -> None:
         """Queue the catalog text, under the area and ``record`` heading, to ``profile_id`` (R-K10)."""
         to = Addressee(self.services.recipient_channel(profile_id), profile_id)
-        await queue_message(self.conn, to, fit(self._headed(text_id, record, values)), rule_id=text_id)
+        buttons = fit_buttons(buttons)
+        body = fit(self._headed(text_id, record, values), buttons)
+        await queue_message(self.conn, to, body, rule_id=text_id, buttons=buttons)
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""

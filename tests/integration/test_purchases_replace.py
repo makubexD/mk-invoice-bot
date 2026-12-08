@@ -73,7 +73,7 @@ async def test_a_replacement_is_out_of_the_total_until_accepted(
 
     done = await chat.press(_press(saved, "Aceptar reemplazo"))
 
-    assert done[-1].rule_id == "CP-029"
+    assert [reply.rule_id for reply in done[-2:]] == ["CP-029", "CP-033"]
     assert await _versions(db_pool) == [(1, False, Decimal("30.00"), Decimal("35.40"), None, None)]
     assert await _lines(db_pool) == [(soda, nectar, "accepted")]
 
@@ -89,7 +89,7 @@ async def test_two_replacements_are_asked_one_after_the_other(db_pool: Pool, tmp
     assert [reply.rule_id for reply in second[-2:]] == ["CP-030", "CP-027"]
     assert "ofrece Nectar D" in second[-1].text
     done = await chat.press(_press(second, "Aceptar reemplazo"))
-    assert done[-1].rule_id == "CP-029"
+    assert [reply.rule_id for reply in done[-2:]] == ["CP-029", "CP-033"]
 
     again = await chat.press(_press(first, "Aceptar reemplazo"))
 
@@ -114,7 +114,7 @@ async def test_an_unknown_or_the_same_product(db_pool: Pool, tmp_path: Path) -> 
     validity = await chat.send("2")
     saved = await chat.press(_press(validity, "No dice"))
 
-    assert saved[-1].rule_id == "CP-017"
+    assert [reply.rule_id for reply in saved[-2:]] == ["CP-017", "CP-033"]
     assert await _lines(db_pool) == [(soda, soda, "none")]
 
 

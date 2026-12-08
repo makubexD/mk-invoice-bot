@@ -63,6 +63,7 @@ async def _card(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
 
 # shortcut: paying and cancelling are part 2's; until then their rows show the card again.
 screen("pay")(_card)
+screen("later")(_card)
 screen("cancel")(_card)
 
 

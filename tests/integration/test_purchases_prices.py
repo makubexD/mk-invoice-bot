@@ -96,8 +96,8 @@ async def test_prices_with_and_without_igv_make_a_version(
     assert _titles(validity) == ["No dice", "Escribir fecha"]
     saved = await chat.press(_press(validity, "No dice"))
 
-    assert saved[-1].rule_id == "CP-018"
-    assert "Guardados 2 precios" in saved[-1].text
+    assert [reply.rule_id for reply in saved[-2:]] == ["CP-018", "CP-033"]
+    assert "Guardados 2 precios" in saved[-2].text
     assert await _versions(db_pool) == [(1, included, net, gross, None, None)]
     assert await _history(db_pool) == [
         (Decimal("2.0000"), included, "typed", None),
@@ -119,7 +119,7 @@ async def test_a_bad_price_is_asked_again(db_pool: Pool, tmp_path: Path) -> None
 
     assert validity[-1].rule_id == "CP-024"
     saved = await chat.press(_press(validity, "No dice"))
-    assert saved[-1].rule_id == "CP-017"
+    assert [reply.rule_id for reply in saved[-2:]] == ["CP-017", "CP-033"]
     assert await _history(db_pool) == [(Decimal("2.0000"), False, "typed", None)]
 
 
@@ -136,7 +136,7 @@ async def test_the_validity_date_is_kept(db_pool: Pool, tmp_path: Path) -> None:
     assert again[-1].rule_id == "CP-008"
     saved = await chat.send("31/12")
 
-    assert saved[-1].rule_id == "CP-017"
+    assert [reply.rule_id for reply in saved[-2:]] == ["CP-017", "CP-033"]
     (version,) = await _versions(db_pool)
     until = version[-1]
     assert isinstance(until, date)

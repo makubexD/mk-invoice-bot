@@ -3,46 +3,19 @@
 from __future__ import annotations
 
 from invoicebot.channels.base import InboundMessage
-from invoicebot.kernel.amounts import money
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases import order, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
     SCREENS,
     Seams,
-    button,
     product_name,
     screen,
     supplier_name,
     visible_request,
 )
-
-
-async def ask_pending(ctx: ModuleContext, request: records.Request) -> bool:
-    """CP-027 for the first REEMPLAZO of the newest version not answered; False when there is none."""
-    if (version := await records.shown_version(ctx.conn, request)) is None:
-        return False
-    lines = await records.version_lines(ctx.conn, version.id)
-    pending = ((index, line) for index, line in enumerate(lines) if line.replacement == "pending")
-    index, line = next(pending, (0, None))
-    if line is None or line.price is None:
-        return False
-    arg = f"{request.id}_{version.version}_{index}"
-    buttons = (
-        button("accept", ctx.texts["CP-125"], arg),
-        button("refuse", ctx.texts["CP-126"], arg),
-    )
-    await ctx.reply(
-        "CP-027",
-        buttons=buttons,
-        record=f"{request.number} · {await supplier_name(ctx, request.supplier_id)}",
-        asked=await product_name(ctx, line.asked_product_id),
-        offered=await product_name(ctx, line.product_id),
-        price=money(line.price, request.currency),
-    )
-    return True
 
 
 @screen("accept")
@@ -56,7 +29,7 @@ async def _refuse(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
 
 
 async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, accepted: bool) -> None:
-    """CP-029 or CP-030, then the next REEMPLAZO; a button that no longer applies shows the card."""
+    """CP-029 or CP-030, then the next question; a button that no longer applies shows the card."""
     request_id, _, rest = arg.partition("_")
     number, _, position = rest.partition("_")
     request = await visible_request(ctx, request_id, lock=True)
@@ -83,4 +56,4 @@ async def _answer(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     else:
         asked = await product_name(ctx, line.asked_product_id)
         await ctx.reply("CP-030", record=record, asked=asked, supplier=supplier)
-    await ask_pending(ctx, request)
+    await order.after_prices(ctx, request)

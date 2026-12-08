@@ -11,6 +11,7 @@ from typing import Any
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
@@ -39,6 +40,7 @@ class Seams:
     folders: Folders
     operations_folder_id: str
     matching: catalog_api.Matching
+    roles: Roles
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]

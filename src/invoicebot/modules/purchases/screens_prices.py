@@ -16,7 +16,7 @@ from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import records, versions
-from invoicebot.modules.purchases.replace import ask_pending
+from invoicebot.modules.purchases.order import after_prices
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
     SCREENS,
@@ -198,7 +198,7 @@ async def _save(
     who = (await records.people_names(ctx.conn)).get(ctx.person, "")
     record = await _record(ctx, request)
     await ctx.reply("CP-017" if saved == 1 else "CP-018", record=record, n=saved, who=who)
-    await ask_pending(ctx, request)
+    await after_prices(ctx, request)
 
 
 async def _open(

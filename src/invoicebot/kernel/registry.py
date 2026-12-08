@@ -128,9 +128,18 @@ class ModuleContext(Protocol):
         """True when a config profile or a database person already uses this address on ``channel``."""
 
     async def notify(
-        self, profile_id: str, text_id: str, *, record: str | None = None, **values: object
+        self,
+        profile_id: str,
+        text_id: str,
+        *,
+        record: str | None = None,
+        buttons: tuple[Button, ...] = (),
+        **values: object,
     ) -> None:
-        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel."""
+        """Queue the catalog text with the area (and ``record``) heading to ``profile_id``'s channel.
+
+        ``buttons`` travel with the message (E-D290).
+        """
 
     async def capture_button(self, msg: InboundMessage) -> Button | None:
         """Keep ``msg``'s file for "Es una factura" and return that button; None for a database person."""

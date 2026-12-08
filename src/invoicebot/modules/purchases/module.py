@@ -34,7 +34,7 @@ def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
     return live
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
+def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     """Return the purchases module.
 
     Raises:
@@ -46,7 +46,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
     settings = _live(erp)
-    seams = screens.Seams(settings, deps.folders, erp.operations_folder_id, catalog_api.load_matching(erp))
+    seams = screens.Seams(
+        settings, deps.folders, erp.operations_folder_id, catalog_api.load_matching(erp), roles
+    )
     return Module(
         name=NAME,
         area=ids.AREA,
