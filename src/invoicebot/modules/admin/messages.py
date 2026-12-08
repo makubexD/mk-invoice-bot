@@ -10,9 +10,21 @@ from typing import Any
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, Problem, ProblemKind, check_edit, fields
+from invoicebot.kernel.text_check import (
+    EMAIL_BODY,
+    EMAIL_SUBJECT,
+    LABEL,
+    MENU_DESCRIPTION,
+    SHEET_ROW,
+    SIGNATURE,
+    Problem,
+    ProblemKind,
+    check_edit,
+    fields,
+)
 from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.modules.admin import texts_es
 from invoicebot.modules.admin.message_search import search
 from invoicebot.modules.admin.origin import origin
 
@@ -23,6 +35,12 @@ _AREAS = f"{PREFIX}areas"
 _MORE = f"{PREFIX}more"
 _AREA = f"{PREFIX}area_"
 _CARD = f"{PREFIX}card_"
+_KIND = f"{PREFIX}kind_"
+#: The lists of the texts that are written outside the chat: their label and kinds (R-A28).
+_KIND_LISTS = {
+    "mail": (texts_es.MAIL_TEXTS, (EMAIL_SUBJECT, EMAIL_BODY, SIGNATURE)),
+    "sheet": (texts_es.SHEET_TEXTS, (SHEET_ROW,)),
+}
 #: Any ``ad_`` id the handler does not know shows the admin menu.
 _TO_MENU = "ad_back"
 
@@ -53,8 +71,20 @@ def _back(ctx: ModuleContext, to: str = HOME) -> Button:
 async def home(ctx: ModuleContext) -> None:
     """Ask for a word or a code (AD-039)."""
     await ctx.set_focus(SEARCH_STEP, {})
-    buttons = (_button(ctx, _CHANGED, "AD-106"), _button(ctx, _AREAS, "AD-107"), _back(ctx, _TO_MENU))
+    lists = [
+        _button(ctx, f"{_KIND}{name}", label)
+        for name, (label, _) in _KIND_LISTS.items()
+        if _of_kind(ctx.texts, name)
+    ]
+    buttons = (_button(ctx, _CHANGED, "AD-106"), _button(ctx, _AREAS, "AD-107"), *lists, _back(ctx, _TO_MENU))
     await ctx.reply("AD-039", buttons=buttons)
+
+
+def _of_kind(texts: LiveTexts, name: str) -> list[str]:
+    """The ids of the kinds of list ``name``, by catalog and then id."""
+    kinds = _KIND_LISTS[name][1]
+    ids = (text_id for catalog in texts.catalogs for text_id in sorted(catalog.entries))
+    return [text_id for text_id in ids if texts.kind(text_id) in kinds]
 
 
 async def press(ctx: ModuleContext, button: str) -> None:
@@ -66,6 +96,8 @@ async def press(ctx: ModuleContext, button: str) -> None:
         await _show_list(ctx, {"list": "changed"})
     elif button == _AREAS:
         await _show_areas(ctx)
+    elif button.startswith(_KIND) and subject in _KIND_LISTS and _of_kind(ctx.texts, subject):
+        await _show_list(ctx, {"list": "kind", "name": subject})
     elif button.startswith(_AREA):
         await _show_list(ctx, {"list": "area", "prefix": button.removeprefix(_AREA)})
     elif button == _MORE and ctx.focus is not None and "list" in ctx.focus.state:
@@ -109,6 +141,11 @@ async def _show_list(ctx: ModuleContext, state: dict[str, object]) -> None:
     elif state["list"] == "changed":
         found = ctx.texts.changed()
         text_id = "AD-044" if found else "AD-043"
+    elif state["list"] == "kind":
+        name = str(state["name"])
+        found = _of_kind(ctx.texts, name)
+        text_id = "AD-046"
+        values["area"] = ctx.texts[_KIND_LISTS[name][0]]
     else:
         catalog = next((c for c in ctx.texts.catalogs if c.prefix == state["prefix"]), None)
         if catalog is None:

@@ -10,7 +10,7 @@ import unicodedata
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date, datetime
-from decimal import Decimal
+from decimal import ROUND_HALF_UP, Decimal
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
@@ -38,6 +38,7 @@ _KEY_SEPARATOR = "\x1f"
 _IDEM_PREFIX = "own:"
 #: The amount columns hold numeric(12, 2).
 _AMOUNT_LIMIT = Decimal("1e10")
+_CENT = Decimal("0.01")
 
 #: How a row the bot did not write was first seen: by a sync, or by the first load.
 Origin = Literal["owner", "backfill"]
@@ -173,9 +174,17 @@ async def _match_bot_rows(
     """Match each present bot row to a sheet row, at its own place first, else to the one equal row.
 
     With several equal rows the bot row cannot be told from the owner's, so it is not matched; returns the
-    ones not found."""
+    ones not found. A pending bot row still equal to the sheet row it was written to claims it too: the first
+    load runs in another process and may read between the bot's write and its mark."""
     gone: list[BookRow] = []
-    for row in (r for r in await _book_rows(conn, "bot") if r.state == "present" and _held_in(r, book)):
+    held = [r for r in await _book_rows(conn, "bot") if _held_in(r, book)]
+    for row in (r for r in held if r.state == "pending"):
+        if row.sheet_row is None or row.sheet_row not in free:
+            continue
+        concepts = {row.concept, await target_concept(conn, row)}
+        if same_values(free[row.sheet_row].cells, row, concepts):
+            del free[row.sheet_row]
+    for row in (r for r in held if r.state == "present"):
         concepts = {row.concept, await target_concept(conn, row)}
         place = row.sheet_row if row.sheet_row in free else None
         if place is None or not same_values(free[place].cells, row, concepts):
@@ -232,7 +241,12 @@ async def _linked_expense(
 
 
 def _amount(cell: Cell) -> Decimal | None:
-    return cell if isinstance(cell, Decimal) and abs(cell) < _AMOUNT_LIMIT else None
+    """Return the cell as the column stores it, rounded as ``numeric`` rounds, or None."""
+    if not isinstance(cell, Decimal) or abs(cell) >= _AMOUNT_LIMIT:
+        return None
+    # A formula's cell carries float noise, and rounding may reach the limit.
+    stored = cell.quantize(_CENT, ROUND_HALF_UP)
+    return stored if abs(stored) < _AMOUNT_LIMIT else None
 
 
 def _readable(found: _SheetRow) -> bool:

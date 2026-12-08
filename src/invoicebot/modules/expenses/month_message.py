@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import date, timedelta
+from typing import Any
 
+from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import Button
@@ -42,15 +44,16 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
     last = today.replace(day=1) - timedelta(days=1)
     try:
         async with task.transaction() as conn:
-            done = await conn.execute(
-                "SELECT 1 FROM expenses_checks WHERE year = %s AND month = %s", (last.year, last.month)
-            )
-            if await done.fetchone() is not None:
+            if await _is_checked(conn, last):
+                return
+        # Outside a transaction: it waits for the book's lock.
+        books = await books_check.compare(task.transaction, env, last.year, last.month)
+        async with task.transaction() as conn:
+            if await _is_checked(conn, last):
                 return
             found = await month_check.run(
                 conn, erp, env.settings.facturas_folder_id, env.folders.children, last.year, last.month
             )
-            books = await books_check.compare(conn, env, last.year, last.month)
             items = item_lines(found, task.texts)
             result: dict[str, object] = {"items": items}
             if books is not None:
@@ -72,6 +75,13 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
     except StorageUnavailable:
         logger.warning("expenses month check: Drive or the book could not be read")
+
+
+async def _is_checked(conn: AsyncConnection[Any], month: date) -> bool:
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_checks WHERE year = %s AND month = %s", (month.year, month.month)
+    )
+    return await cur.fetchone() is not None
 
 
 async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:

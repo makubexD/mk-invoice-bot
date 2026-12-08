@@ -21,6 +21,8 @@ from invoicebot.modules.expenses.records import BookRow, Tx
 logger = logging.getLogger(__name__)
 
 _ALL_TAB = "Todos"
+#: A date before this, or after next year, is a typing slip: it gets no tab of its own (E-D263).
+_FIRST_YEAR = 2000
 _TOTAL_HEADINGS: tuple[Cell, ...] = ("Banco", "Moneda", "Entradas", "Salidas")
 #: Columns H to J are the owner's own: never stored, so left empty.
 _OWNERS: tuple[Cell, ...] = (None, None, None)
@@ -90,13 +92,17 @@ async def refresh(tx: Tx, sheets: SheetValues, spreadsheet_id: str, now: datetim
         claims = await (await conn.execute(_CLAIMS_SQL, (_CLAIMED,))).fetchall()
         written = dict(await (await conn.execute(_LAST_DIGESTS_SQL, (_WRITTEN,))).fetchall())
     claimed = {subject for (subject,) in claims}
-    years = {str(r.row_date.year) for r in rows if r.row_date is not None}
+    years = {
+        str(r.row_date.year)
+        for r in rows
+        if r.row_date is not None and _FIRST_YEAR <= r.row_date.year <= now.year + 1
+    }
     years |= {s.removeprefix(prefix) for s in claimed if s.startswith(prefix)} - {_ALL_TAB}
-    wanted = {
+    # ``Todos`` first: it must not wait on a year's tab that is refused.
+    wanted = {_ALL_TAB: list(rows)} | {
         year: [r for r in rows if r.row_date is not None and str(r.row_date.year) == year]
         for year in sorted(years)
     }
-    wanted[_ALL_TAB] = list(rows)
 
     titles: dict[str, str] | None = None
     for tab, tab_rows in wanted.items():

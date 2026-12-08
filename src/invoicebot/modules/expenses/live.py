@@ -19,6 +19,7 @@ from invoicebot.kernel.live_settings import (
     TimeKind,
 )
 from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import copy
 from invoicebot.modules.expenses.settings import ExpenseSettings
 
@@ -34,7 +35,7 @@ def _items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
         Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
         Setting("expenses.cash_sheet_code", live_settings.EXPENSES, "GA-543", TextKind(), "GA-544"),
         Setting("expenses.daily_at", SCHEDULES, "GA-545", TimeKind()),
-        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind()),
+        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind(monthly=True)),
         Setting("expenses.invoice_days_before", live_settings.EXPENSES, "GA-547", NumberKind(), "GA-548"),
     )
 
@@ -46,4 +47,6 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
         ValueError: the section is missing or bad.
     """
     items = _items(folders, sheets)
-    return LiveSection(ExpenseSettings.section(erp), ExpenseSettings.model_validate, items)
+    return LiveSection(
+        ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
+    )

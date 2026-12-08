@@ -95,9 +95,20 @@ async def test_refresh_undated_row_is_only_in_todos(db_pool: Pool, sheet: FakeSh
 
     await _refresh(db_pool, sheet)
 
-    assert await sheet.tabs(_FILE) == ["2026", "Todos"]
+    assert await sheet.tabs(_FILE) == ["Todos", "2026"]
     assert _concepts(sheet, "2026") == ["dated"]
     assert _concepts(sheet, "Todos") == ["dated", "undated"]
+
+
+async def test_refresh_mistyped_year_gets_no_tab(db_pool: Pool, sheet: FakeSheet) -> None:
+    """E-D263: a year before 2000 or after next year is only in Todos."""
+    await _row(db_pool, "old", date(207, 1, 9))
+    await _row(db_pool, "far", date(2062, 1, 9))
+
+    await _refresh(db_pool, sheet)
+
+    assert await sheet.tabs(_FILE) == ["Todos"]
+    assert _concepts(sheet, "Todos") == ["old", "far"]
 
 
 async def test_refresh_unchanged_data_writes_nothing(db_pool: Pool, sheet: FakeSheet) -> None:
@@ -128,11 +139,11 @@ async def test_refresh_failed_first_write_is_retried(db_pool: Pool, sheet: FakeS
     sheet.fail("replace_tab")
     with pytest.raises(StorageUnavailable):
         await _refresh(db_pool, sheet)
-    sheet.seed(_FILE, "2026", 1, ["half"])
+    sheet.seed(_FILE, "Todos", 1, ["half"])
 
     await _refresh(db_pool, sheet)
 
-    assert _concepts(sheet, "2026") == ["a"]
+    assert _concepts(sheet, "Todos") == ["a"]
 
 
 async def test_refresh_gone_row_leaves_and_emptied_year_keeps_headings(

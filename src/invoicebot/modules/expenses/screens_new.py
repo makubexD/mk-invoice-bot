@@ -21,6 +21,7 @@ from invoicebot.modules.expenses.screens_proof import (
     REASK,
     Draft,
     Flow,
+    account_off,
     advance,
     choose_account,
     draft_of,
@@ -242,7 +243,11 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     if value is None or not value.isdecimal() or int(value) not in ids:
         await stale(ctx, seams, msg)
         return
-    await _create(ctx, seams, draft_of(ctx), int(value))
+    draft = draft_of(ctx)
+    if draft["proof"] is not None and account_off(seams, draft):
+        await choose_account(ctx, seams, draft)
+        return
+    await _create(ctx, seams, draft, int(value))
 
 
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:

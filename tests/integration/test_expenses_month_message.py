@@ -294,6 +294,17 @@ async def test_matching_books_are_said_and_saved(db_pool: Pool, tmp_path: Path, 
     assert books == {"match": True}
 
 
+async def test_a_formula_cells_float_noise_is_no_difference(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G38: the old book's amounts are rounded as the database stores them."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "300.30")
+    sheet.seed(_BOOK, "2025", 7, ["BCA", "20/11/2026", "Peaje", None, Decimal("300.29999999999995")])
+
+    _, books = await _books(db_pool, tmp_path, sheet, generated_book="generated-file")
+
+    assert books == {"match": True}
+
+
 async def test_a_differing_pair_is_named_with_the_amount(db_pool: Pool, tmp_path: Path) -> None:
     """R-G38, E-D265: an older tab is read fresh, so a row changed there by hand shows."""
     sheet = FakeSheet()

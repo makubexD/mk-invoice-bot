@@ -97,8 +97,9 @@ async def test_load_keeps_the_sheet_order_of_the_rows(db_pool: Pool) -> None:
     assert [r.sheet_row for r in await _rows(db_pool)] == [7, 8, 9]
 
 
-async def test_load_does_not_duplicate_a_row_the_bot_wrote(db_pool: Pool) -> None:
-    """R-G36: a payment the bot appended stays its one row."""
+@pytest.mark.parametrize("state", ["present", "pending"])
+async def test_load_does_not_duplicate_a_row_the_bot_wrote(db_pool: Pool, state: str) -> None:
+    """R-G36: a payment the bot appended stays its one row, even before the bot marked it present."""
     sheet = FakeSheet()
     async with db_pool.connection() as conn:
         new = NewExpense(
@@ -113,11 +114,23 @@ async def test_load_does_not_duplicate_a_row_the_bot_wrote(db_pool: Pool) -> Non
         )
         await expenses.open_expense(conn, new, actor="ana", now=NOW)
     await book.append_pending(db_pool.connection, sheet, BOOK, NOW)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE expenses_book_rows SET state = %s", (state,))
 
     result = await _sync(db_pool, sheet, "backfill")
 
     assert (result.read, result.added, result.gone) == (1, 0, [])
     assert [r.origin for r in await _rows(db_pool)] == ["bot"]
+
+
+async def test_load_names_an_amount_that_rounds_past_the_column(db_pool: Pool) -> None:
+    """E-D262: an amount the column cannot hold once rounded is unreadable, not an error."""
+    sheet = FakeSheet()
+    _typed(sheet, 7, "Peaje", amount="9999999999.996")
+
+    result = await _sync(db_pool, sheet, "backfill")
+
+    assert (result.added, result.unreadable) == (1, (7,))
 
 
 async def test_load_stores_and_names_the_rows_it_cannot_fully_read(db_pool: Pool) -> None:
