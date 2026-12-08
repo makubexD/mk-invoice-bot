@@ -130,6 +130,10 @@ ADMIN_CATALOG = Catalog(
         "AD-090": "¿Quito este?\n{row}",
         "AD-091": "Listo: agregué {row}. Se usa desde ahora.",
         "AD-092": "Listo: quité {row}. Se usa desde ahora.",
+        "AD-093": "«{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa "
+        "cuenta y pega su enlace.",
+        "AD-094": "No puedo escribir en «{name}». Quita su bloqueo o dale permiso de edición al bot y "
+        "pega el enlace otra vez.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
