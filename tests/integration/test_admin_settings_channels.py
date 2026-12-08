@@ -186,7 +186,7 @@ async def test_every_single_value_kind_fits_the_channel(
                 await _step(chat, question, "Más")
             seen += 1
 
-    assert seen == 7
+    assert seen == 8
 
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
