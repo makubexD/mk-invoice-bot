@@ -27,6 +27,7 @@ from invoicebot.modules.purchases import (
     screens_pay,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
+    screens_refund,  # noqa: F401  registers its screens
     screens_supplier,  # noqa: F401  registers its screens
     send,  # noqa: F401  registers its screens
     thread_view,  # noqa: F401  registers its screens

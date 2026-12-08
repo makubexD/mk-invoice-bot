@@ -66,6 +66,11 @@ def totals_of(gross: Decimal, igv_pct: Decimal) -> Totals:
     return Totals(net=_cents(gross * _HUNDRED / (_HUNDRED + igv_pct)), gross=gross)
 
 
+def returnable(paid: Decimal, refunded: Decimal) -> Decimal:
+    """What was paid and has not come back: the most a refund may be (R-Q70, E-D386)."""
+    return max(paid - refunded, Decimal(0))
+
+
 def owed(gross: Decimal, paid: Decimal, refunded: Decimal, noted: Decimal) -> Decimal:
     """What is still to pay on a request, in its currency; below zero the supplier owes it back (R-Q64).
 

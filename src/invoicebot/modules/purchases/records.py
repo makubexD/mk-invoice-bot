@@ -7,7 +7,7 @@ from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
 from decimal import Decimal
-from typing import Any
+from typing import Any, Literal
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -133,13 +133,17 @@ class UnfiledQuote:
 
 @dataclass(frozen=True, slots=True)
 class Payment:
-    """One payment to the supplier: ``amount`` in the request's currency, the account's in its own."""
+    """Money moved with the supplier: ``amount`` in the request's currency, the account's in its own.
+
+    ``direction`` is ``out`` for a payment and ``in`` for money that came back.
+    """
 
     amount: Decimal
     paid_on: date
     account_code: str
     account_amount: Decimal
     expense_payment_id: int | None
+    direction: Literal["out", "in"] = "out"
 
 
 @dataclass(frozen=True, slots=True)
@@ -323,7 +327,7 @@ _INSERT_PAYMENT_SQL = """
     INSERT INTO purchases_payments
         (request_id, direction, amount, currency, paid_on, account_code, account_amount,
          expense_payment_id, created_by)
-    VALUES (%(request_id)s, 'out', %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
+    VALUES (%(request_id)s, %(direction)s, %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
             %(account_amount)s, %(expense_payment_id)s, %(created_by)s)
 """
 _INVOICE_SQL = (
@@ -664,11 +668,12 @@ async def set_expense(conn: AsyncConnection[Any], by: By, request: Request, expe
 
 
 async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, payment: Payment) -> None:
-    """Record a payment to the supplier (R-Q65); the caller holds the request's lock."""
+    """Record a payment or a refund (R-Q65, R-Q70); the caller holds the request's lock."""
     params = {**asdict(payment), "request_id": request.id, "currency": request.currency}
     await conn.execute(_INSERT_PAYMENT_SQL, {**params, "created_by": by.actor})
     detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
-    await audit_change(conn, by, "payment", request.number, detail)
+    action = "refund" if payment.direction == "in" else "payment"
+    await audit_change(conn, by, action, request.number, detail)
 
 
 async def invoice_of(conn: AsyncConnection[Any], request_id: int) -> Invoice | None:
