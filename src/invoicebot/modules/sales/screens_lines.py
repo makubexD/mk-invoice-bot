@@ -62,7 +62,7 @@ async def _chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     quote, kept, index = target
     product = await catalog_api.get_product(ctx.conn, ctx.areas, int(product_id))
     if product is None:
-        await _ask_next(ctx, seams, quote)
+        await ask_next(ctx, seams, quote)
         return
     await save(ctx, seams, msg, quote, _settled(kept, index, product))
 
@@ -167,7 +167,7 @@ async def _target(
     for index, line in enumerate(kept):
         if line.product_id is None and drafts.token(line) == int(token):
             return quote, kept, index
-    await _ask_next(ctx, seams, quote)
+    await ask_next(ctx, seams, quote)
     return None
 
 
@@ -195,12 +195,12 @@ async def save(
     await records.replace_lines(ctx.conn, By(ctx.person, ctx.now), quote, changed)
 
     async def ask(after: ModuleContext, written: records.Quote) -> None:
-        await _ask_next(after, seams, written)
+        await ask_next(after, seams, written)
 
     drafts.write_then(ctx, seams, msg, quote, ask)
 
 
-async def _ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> None:
+async def ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> None:
     """Ask about the first line without a product; with none, show the lines (VE-007)."""
     kept = await drafts.lines_of(ctx, quote)
     open_line = next((line for line in kept if line.product_id is None), None)

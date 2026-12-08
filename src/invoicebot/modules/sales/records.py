@@ -50,6 +50,7 @@ class Version:
     total: Decimal
     file_id: str | None
     file_digest: str | None
+    pdf_file_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -101,9 +102,15 @@ _QUOTE_SQL = """
     FROM sales_quotes WHERE id = %s
 """
 _LOCK_QUOTE_SQL = _QUOTE_SQL + " FOR UPDATE"
+_LIST_SQL = """
+    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
+    FROM sales_quotes
+    WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
+    ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s
+"""
 _VERSION_SQL = """
     SELECT id, version, language, terms, validity_days, valid_until, margin_pct, rate, total,
-           file_id, file_digest
+           file_id, file_digest, pdf_file_id
     FROM sales_versions WHERE quote_id = %s AND version = %s
 """
 _LINES_SQL = """
@@ -185,6 +192,16 @@ async def get_quote(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = F
     async with conn.cursor(row_factory=class_row(Quote)) as cursor:
         await cursor.execute(_LOCK_QUOTE_SQL if lock else _QUOTE_SQL, (quote_id,))
         return await cursor.fetchone()
+
+
+async def list_quotes(
+    conn: AsyncConnection[Any], creators: frozenset[str] | None, offset: int, limit: int
+) -> list[Quote]:
+    """The quotations of ``creators`` (None: everyone), newest first."""
+    params = {"creators": None if creators is None else sorted(creators), "offset": offset, "limit": limit}
+    async with conn.cursor(row_factory=class_row(Quote)) as cursor:
+        await cursor.execute(_LIST_SQL, params)
+        return await cursor.fetchall()
 
 
 async def current_version(conn: AsyncConnection[Any], quote: Quote) -> Version:
