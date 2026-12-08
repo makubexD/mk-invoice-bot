@@ -23,6 +23,7 @@ from invoicebot.kernel.store import db_now
 from invoicebot.kernel.texts import Catalog, merge
 from invoicebot.modules.catalog import parties, suppliers
 from invoicebot.modules.catalog.parties import NewSupplier, Party
+from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.settings import CatalogSettings
 from invoicebot.modules.catalog.suppliers import (
     Existing,
@@ -153,7 +154,7 @@ async def test_lookup_short_ruc_is_invalid_without_a_port_call(db_pool: Pool) ->
 
     outcome = await _lookup(db_pool, port, "2000000001")
 
-    assert outcome == Invalid("tiene 10 dígitos; debe tener 11")
+    assert outcome == Invalid(RucProblem("length", 10))
     assert port.calls == []
 
 

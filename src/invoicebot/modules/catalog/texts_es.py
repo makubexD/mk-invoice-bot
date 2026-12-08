@@ -1,135 +1,141 @@
-"""The catalog module's Spanish texts: its ``CA-`` catalog (R-K5)."""
+"""The catalog module's Spanish texts: its ``CA-`` catalog (R-K5).
+
+A constant that names a button, row, fragment or value word holds the id of its text,
+which a screen reads from ``ctx.texts``.
+"""
 
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import MENU_DESCRIPTION
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
-SUPPLIERS = "Proveedores"
-CUSTOMERS = "Clientes"
-PRODUCTS = "Productos"
-CATEGORIES = "Categorías"
-BACK = "Volver"
-EXIT = "Salir"
-MORE = "Más"
-HIDDEN = "Ocultos"
-NEW_SUPPLIER = "Nuevo proveedor"
-NEW_CUSTOMER = "Nuevo cliente"
-NEW_PRODUCT = "Nuevo producto"
-CREATE_PRODUCT = "Crear producto"
-SEARCH_SIMILAR = "Buscar parecido"
+SUPPLIERS = "CA-301"
+CUSTOMERS = "CA-302"
+PRODUCTS = "CA-303"
+CATEGORIES = "CA-304"
+BACK = "CA-305"
+EXIT = "CA-306"
+MORE = "CA-307"
+HIDDEN = "CA-308"
+NEW_SUPPLIER = "CA-309"
+NEW_CUSTOMER = "CA-310"
+NEW_PRODUCT = "CA-311"
+CREATE_PRODUCT = "CA-312"
+SEARCH_SIMILAR = "CA-313"
 
 #: How a search result line is named, by the kind of record.
 HIT_LINES = {
-    "supplier": "Proveedor · {title}",
-    "customer": "Cliente · {title}",
-    "product": "Producto · {title}",
-    "category": "Categoría · {title} ({detail})",
+    "supplier": "CA-524",
+    "customer": "CA-525",
+    "product": "CA-526",
+    "category": "CA-527",
 }
 
 
-KEEP_ANYWAY = "Guardar igual"
-DROP = "No guardar"
-TYPE_ANOTHER = "Escribir otro"
-DONE = "Listo"
-ADD_CONTACT = "Agregar contacto"
-EDIT_OR_REMOVE = "Editar o quitar"
-REMOVE = "Quitar"
-PRODUCT_NAMES = "Otros nombres"
-SEPARATE = "Separar"
-MAKE_PRODUCT = "Hacer producto"
-SEE_CARD = "Ver ficha"
+KEEP_ANYWAY = "CA-314"
+DROP = "CA-315"
+TYPE_ANOTHER = "CA-316"
+DONE = "CA-317"
+ADD_CONTACT = "CA-318"
+EDIT_OR_REMOVE = "CA-319"
+REMOVE = "CA-320"
+PRODUCT_NAMES = "CA-321"
+SEPARATE = "CA-322"
+MAKE_PRODUCT = "CA-323"
+SEE_CARD = "CA-324"
 MARKED = "✓ {name}"
-NO_ADDRESS = "dirección pendiente"
+NO_ADDRESS = "CA-543"
 #: What a just-saved supplier can still lack (CA-011), in the order shown.
 MISSING = {
-    "verification": "verificación en SUNAT",
-    "quote_email": "correo de cotizaciones",
-    "contacts": "contactos",
+    "verification": "CA-528",
+    "quote_email": "CA-529",
+    "contacts": "CA-530",
 }
 
 #: The supplier card's rows, in the order shown (A3).
-CARD_EDIT = "Editar"
-CARD_CONTACTS = "Contactos"
-CARD_BRANCHES = "Sedes"
+CARD_EDIT = "CA-325"
+CARD_CONTACTS = "CA-326"
+CARD_BRANCHES = "CA-327"
 CARD_CATEGORIES = CATEGORIES
-CARD_PRODUCTS = "Productos y precios"
-CARD_QUOTE_EMAIL = "Correo cotizaciones"
-CARD_TERMS = "Moneda y términos"
-CARD_BANK = "Cuenta bancaria"
-CARD_HIDE = "Ocultar proveedor"
+CARD_PRODUCTS = "CA-328"
+CARD_QUOTE_EMAIL = "CA-329"
+CARD_TERMS = "CA-330"
+CARD_BANK = "CA-331"
+CARD_HIDE = "CA-332"
 #: The pieces the card and the contact and branch lists are built from.
 PIECES = {
+    "name_hidden": "CA-502",
+    "menu_title": "CA-501",
+    "no_bank": "CA-503",
+    "sunat_unverified": "CA-504",
+    "sunat_checked": "CA-505",
+    "branch_with_anexo": "CA-506",
+    "branch_no_anexo": "CA-507",
+    "last_price": "CA-508",
+    "no_contacts": "CA-509",
+    "no_branches": "CA-510",
+    "new_customer_missing": "CA-511",
+    "no_emails": "CA-512",
+    "also_written": "CA-513",
+    "more_prices": "CA-514",
+    "no_prices": "CA-515",
+    "prices_heading": "CA-516",
+    "corrected_price": "CA-517",
+    "more_rows": "CA-518",
+    "expenses_group": "CA-519",
+    "history_prices": "CA-520",
+    "no_history": "CA-521",
+    "hidden_title": "CA-522",
+    "doubt_heading": "CA-523",
+}
+#: Formats with no Spanish word, so not texts (E-D210).
+FORMATS = {
     "category_in_group": "{name} ({group})",
     "other_name": "{name} ({source})",
-    "name_hidden": " Está oculta: la puedes mostrar desde Ocultas.",
-    # What the Menú says beside the command.
-    "menu_title": "CA-501",
     "empty": "—",
-    "no_bank": "— (opcional)",
     "flag_line": "⚠ {mark}\n",
     "named_ruc": "{legal_name} · RUC {ruc}",
     "bare_ruc": "RUC {ruc}",
-    "sunat_unverified": "sin verificar",
-    "sunat_checked": "{facts} (revisado {checked})",
     "bank_line": "{bank} ···{last}",
     "contact_with_role": "{name} ({role})",
-    "branch_with_anexo": "{name} (anexo {anexo})",
-    "branch_no_anexo": "{name} (sin anexo)",
-    "last_price": "{count} · último precio {month}",
-    "no_contacts": "Aún no hay contactos.",
-    "no_branches": "Aún no hay sedes.",
     "detail_separator": " · ",
     "anexo_line": "{code} · {address}",
     "tax_clause": " · {label} {tax_id}",
-    "new_customer_missing": "correos y representante",
-    "no_emails": "Aún no hay correos.",
     "quoted": '"{text}"',
-    "also_written": "También escrito como: {names}\n",
     "price_line": "{supplier} · {amount} ({month})",
-    "more_prices": "y {count} más",
-    "no_prices": "Sin precios aún.",
-    "prices_heading": "{name} · precios",
     "history_price": "· {amount} · {month} · {source}",
-    "corrected_price": "· {amount} · {month} · corregido por {name} el {day}",
-    "more_rows": "…y {count} más.",
     "price_row": "{supplier} {amount}",
     "price_choice": "{supplier} · {amount} · {month}",
     "category_count": "{name} ({count})",
-    "expenses_group": "{group} (solo Gastos)",
-    "history_prices": "{count} precios",
-    "no_history": "sin movimientos",
-    "hidden_title": "{title} ocultos",
-    "doubt_heading": "Duda {position} de {total}",
     "alias_source": "{label}, {month}",
 }
 #: The answer that clears the payment terms (CA-125).
 NO_ANSWER = "no"
 
-ADD_BRANCH = "Agregar sede"
-OTHER = "Otro"
-NO_BRANCH_ANEXO = "Sin anexo aún"
-KEEP_ANEXO = "Mantener {code}"
+ADD_BRANCH = "CA-333"
+OTHER = "CA-334"
+NO_BRANCH_ANEXO = "CA-335"
+KEEP_ANEXO = "CA-336"
 #: The roles offered for a new contact (CA-132).
 CONTACT_ROLES = ("Ventas", "Despacho")
 #: What a branch can offer (CA-140), in the order shown.
 BRANCH_SERVICES = ("Carga de contenedor", "Paletizado", "Almacenaje")
 
 #: The customer card's rows, in the order shown (A4).
-EMAILS = "Correos"
-REPRESENTATIVE = "Representante"
-HIDE_CUSTOMER = "Ocultar cliente"
-ADD_EMAIL = "Agregar correo"
+EMAILS = "CA-337"
+REPRESENTATIVE = "CA-338"
+HIDE_CUSTOMER = "CA-339"
+ADD_EMAIL = "CA-340"
 #: The countries offered before "Otro" (R-C10).
 COUNTRIES = ("España", "Estados Unidos")
 #: The currencies a customer is offered, in this order (CA-155).
 CUSTOMER_CURRENCIES = ("USD", "EUR", "PEN")
 #: The rows of "Editar": the field each one asks again, in the order a new customer is asked.
 CUSTOMER_FIELDS = {
-    "name": "Nombre",
-    "country": "País",
-    "tax": "Número fiscal",
-    "address": "Dirección",
-    "currency": "Moneda",
+    "name": "CA-341",
+    "country": "CA-342",
+    "tax": "CA-343",
+    "address": "CA-344",
+    "currency": "CA-345",
 }
 #: The country whose tax number is called NIF; the others' is a VAT number.
 NIF_COUNTRY = COUNTRIES[0]
@@ -139,73 +145,88 @@ TAX_LABELS = {"nif": "NIF", "vat": "VAT"}
 #: The units a product is bought in, as rows; each is stored lower-cased (R-C12).
 PURCHASE_UNITS = ("Caja", "Paquete", "Unidad")
 #: How CA-167 counts each of them.
-HOW_MANY = {"caja": "Cuántas cajas", "paquete": "Cuántos paquetes", "unidad": "Cuántas unidades"}
+HOW_MANY = {
+    "caja": "CA-531",
+    "paquete": "CA-532",
+    "unidad": "CA-533",
+}
 #: How a product can be exported: like it is bought, in a master carton, or in another unit.
-SAME_UNIT = "Igual"
+SAME_UNIT = "CA-346"
 MASTER_CARTON = "Caja master"
 PACKED_UNIT = "{unit} x{factor}"
 
 
 #: The product card's rows, in the order shown (A5).
-PRODUCT_PRICES = "Precios"
-PRODUCT_RENAME = "Cambiar nombre"
-PRODUCT_UNITS = "Unidades"
-PRODUCT_CATEGORY = "Categoría"
-PRODUCT_MERGE = "Unir con otro"
-PRODUCT_HIDE = "Ocultar"
-MERGE = "Unir"
-CANCEL = "Cancelar"
+PRODUCT_PRICES = "CA-347"
+PRODUCT_RENAME = "CA-348"
+PRODUCT_UNITS = "CA-349"
+PRODUCT_CATEGORY = "CA-350"
+PRODUCT_MERGE = "CA-351"
+PRODUCT_HIDE = "CA-352"
+MERGE = "CA-353"
+CANCEL = "CA-354"
 
 
-NEW_CATEGORY = "Nueva categoría"
-RENAME_CATEGORY = "Cambiar nombre"
-MOVE_CATEGORY = "Mover a otro grupo"
-HIDE_CATEGORY = "Ocultar"
-HIDDEN_CATEGORIES = "Ocultas"
+NEW_CATEGORY = "CA-355"
+RENAME_CATEGORY = "CA-348"
+MOVE_CATEGORY = "CA-356"
+HIDE_CATEGORY = "CA-352"
+HIDDEN_CATEGORIES = "CA-357"
 
 
 #: Confirms hiding a record (CA-012), and what a hidden one's card offers instead.
-HIDE = "Ocultar"
-SHOW = "Mostrar"
+HIDE = "CA-352"
+SHOW = "CA-358"
 
 
 #: The rows under a doubt (CA-020).
-SAME_PRODUCT = "Sí, unir"
-DISTINCT_PRODUCTS = "Son distintos"
-SKIP = "Saltar"
-LATER = "Más tarde"
+SAME_PRODUCT = "CA-359"
+DISTINCT_PRODUCTS = "CA-360"
+SKIP = "CA-361"
+LATER = "CA-362"
 #: The buttons under the load report (CA-030, R-C24).
-LOAD_REVIEW = "Revisar dudas"
-LOAD_SUMMARY = "Ver resumen"
+LOAD_REVIEW = "CA-363"
+LOAD_SUMMARY = "CA-364"
 #: Where a product's first name came from (CA-020), by alias source.
 ALIAS_SOURCES = {
-    "typed": "escrito",
-    "first_load": "carga inicial",
-    "invoice": "factura",
-    "quotation": "cotización",
-    "rename": "nombre anterior",
-    "merge": "unido",
+    "typed": "CA-534",
+    "first_load": "CA-535",
+    "invoice": "CA-536",
+    "quotation": "CA-537",
+    "rename": "CA-538",
+    "merge": "CA-539",
 }
 
 
-ADD_PRICE = "Agregar precio"
-FIX_PRICE = "Corregir"
-OTHER_SUPPLIER = "Otro proveedor"
+ADD_PRICE = "CA-365"
+FIX_PRICE = "CA-366"
+OTHER_SUPPLIER = "CA-367"
 #: What a price is quoted per when the product says no purchase unit.
-UNKNOWN_UNIT = "unidad"
+UNKNOWN_UNIT = "CA-544"
 #: Where a price came from (R-C17), as its line says it.
 PRICE_SOURCES = {
-    "quotation": "respuesta a {ref}",
-    "invoice": "factura {ref}",
-    "typed": "escrito por {name}",
-    "first_load": "carga inicial",
+    "quotation": "CA-540",
+    "invoice": "CA-541",
+    "typed": "CA-542",
+    "first_load": "CA-535",
 }
 
 
-def review_doubts(count: int) -> str:
-    """Return the home's row for the doubts still open."""
-    return f"Revisar dudas ({count})"
+#: The home's row for the doubts still open.
+REVIEW_DOUBTS = "CA-368"
 
+#: The currencies a price can be in, as named in a sentence.
+CURRENCY_WORDS = {
+    "PEN": "CA-545",
+    "USD": "CA-546",
+    "EUR": "CA-547",
+}
+#: Why a RUC is refused (CA-003), by ``ruc.RucProblem.kind``.
+RUC_PROBLEMS = {
+    "not_digits": "CA-548",
+    "length": "CA-549",
+    "check_digit": "CA-550",
+}
 
 CATALOG = Catalog(
     "CA-",
@@ -404,10 +425,225 @@ CATALOG = Catalog(
             '¿Cómo se llama? Lo guardo como "sin verificar" y lo reviso cuando llegue el padrón nuevo.'
         ),
         "CA-501": "Catálogo de proveedores, clientes y productos",
+        "CA-301": "Proveedores",
+        "CA-302": "Clientes",
+        "CA-303": "Productos",
+        "CA-304": "Categorías",
+        "CA-305": "Volver",
+        "CA-306": "Salir",
+        "CA-307": "Más",
+        "CA-308": "Ocultos",
+        "CA-309": "Nuevo proveedor",
+        "CA-310": "Nuevo cliente",
+        "CA-311": "Nuevo producto",
+        "CA-312": "Crear producto",
+        "CA-313": "Buscar parecido",
+        "CA-314": "Guardar igual",
+        "CA-315": "No guardar",
+        "CA-316": "Escribir otro",
+        "CA-317": "Listo",
+        "CA-318": "Agregar contacto",
+        "CA-319": "Editar o quitar",
+        "CA-320": "Quitar",
+        "CA-321": "Otros nombres",
+        "CA-322": "Separar",
+        "CA-323": "Hacer producto",
+        "CA-324": "Ver ficha",
+        "CA-325": "Editar",
+        "CA-326": "Contactos",
+        "CA-327": "Sedes",
+        "CA-328": "Productos y precios",
+        "CA-329": "Correo cotizaciones",
+        "CA-330": "Moneda y términos",
+        "CA-331": "Cuenta bancaria",
+        "CA-332": "Ocultar proveedor",
+        "CA-333": "Agregar sede",
+        "CA-334": "Otro",
+        "CA-335": "Sin anexo aún",
+        "CA-336": "Mantener {code}",
+        "CA-337": "Correos",
+        "CA-338": "Representante",
+        "CA-339": "Ocultar cliente",
+        "CA-340": "Agregar correo",
+        "CA-341": "Nombre",
+        "CA-342": "País",
+        "CA-343": "Número fiscal",
+        "CA-344": "Dirección",
+        "CA-345": "Moneda",
+        "CA-346": "Igual",
+        "CA-347": "Precios",
+        "CA-348": "Cambiar nombre",
+        "CA-349": "Unidades",
+        "CA-350": "Categoría",
+        "CA-351": "Unir con otro",
+        "CA-352": "Ocultar",
+        "CA-353": "Unir",
+        "CA-354": "Cancelar",
+        "CA-355": "Nueva categoría",
+        "CA-356": "Mover a otro grupo",
+        "CA-357": "Ocultas",
+        "CA-358": "Mostrar",
+        "CA-359": "Sí, unir",
+        "CA-360": "Son distintos",
+        "CA-361": "Saltar",
+        "CA-362": "Más tarde",
+        "CA-363": "Revisar dudas",
+        "CA-364": "Ver resumen",
+        "CA-365": "Agregar precio",
+        "CA-366": "Corregir",
+        "CA-367": "Otro proveedor",
+        "CA-368": "Revisar dudas ({n})",
+        "CA-502": "Está oculta: la puedes mostrar desde Ocultas.",
+        "CA-503": "— (opcional)",
+        "CA-504": "sin verificar",
+        "CA-505": "{facts} (revisado {checked})",
+        "CA-506": "{name} (anexo {anexo})",
+        "CA-507": "{name} (sin anexo)",
+        "CA-508": "{count} · último precio {month}",
+        "CA-509": "Aún no hay contactos.",
+        "CA-510": "Aún no hay sedes.",
+        "CA-511": "correos y representante",
+        "CA-512": "Aún no hay correos.",
+        "CA-513": "También escrito como: {names}",
+        "CA-514": "y {count} más",
+        "CA-515": "Sin precios aún.",
+        "CA-516": "{name} · precios",
+        "CA-517": "· {amount} · {month} · corregido por {name} el {day}",
+        "CA-518": "…y {count} más.",
+        "CA-519": "{group} (solo Gastos)",
+        "CA-520": "{count} precios",
+        "CA-521": "sin movimientos",
+        "CA-522": "{title} ocultos",
+        "CA-523": "Duda {position} de {total}",
+        "CA-524": "Proveedor · {title}",
+        "CA-525": "Cliente · {title}",
+        "CA-526": "Producto · {title}",
+        "CA-527": "Categoría · {title} ({detail} productos)",
+        "CA-528": "verificación en SUNAT",
+        "CA-529": "correo de cotizaciones",
+        "CA-530": "contactos",
+        "CA-531": "Cuántas cajas",
+        "CA-532": "Cuántos paquetes",
+        "CA-533": "Cuántas unidades",
+        "CA-534": "escrito",
+        "CA-535": "carga inicial",
+        "CA-536": "factura",
+        "CA-537": "cotización",
+        "CA-538": "nombre anterior",
+        "CA-539": "unido",
+        "CA-540": "respuesta a {ref}",
+        "CA-541": "factura {ref}",
+        "CA-542": "escrito por {name}",
+        "CA-543": "dirección pendiente",
+        "CA-544": "unidad",
+        "CA-545": "soles",
+        "CA-546": "dólares",
+        "CA-547": "euros",
+        "CA-548": "solo debe tener números",
+        "CA-549": "tiene {length} dígitos; debe tener {needed}",
+        "CA-550": "el dígito verificador no cuadra",
     },
     title=AREA_TITLES["catalogo"],
     kinds={
+        "CA-301": LABEL,
+        "CA-302": LABEL,
+        "CA-303": LABEL,
+        "CA-304": LABEL,
+        "CA-305": LABEL,
+        "CA-306": LABEL,
+        "CA-307": LABEL,
+        "CA-308": LABEL,
+        "CA-309": LABEL,
+        "CA-310": LABEL,
+        "CA-311": LABEL,
+        "CA-312": LABEL,
+        "CA-313": LABEL,
+        "CA-314": LABEL,
+        "CA-315": LABEL,
+        "CA-316": LABEL,
+        "CA-317": LABEL,
+        "CA-318": LABEL,
+        "CA-319": LABEL,
+        "CA-320": LABEL,
+        "CA-321": LABEL,
+        "CA-322": LABEL,
+        "CA-323": LABEL,
+        "CA-324": LABEL,
+        "CA-325": LABEL,
+        "CA-326": LABEL,
+        "CA-327": LABEL,
+        "CA-328": LABEL,
+        "CA-329": LABEL,
+        "CA-330": LABEL,
+        "CA-331": LABEL,
+        "CA-332": LABEL,
+        "CA-333": LABEL,
+        "CA-334": LABEL,
+        "CA-335": LABEL,
+        "CA-336": LABEL,
+        "CA-337": LABEL,
+        "CA-338": LABEL,
+        "CA-339": LABEL,
+        "CA-340": LABEL,
+        "CA-341": LABEL,
+        "CA-342": LABEL,
+        "CA-343": LABEL,
+        "CA-344": LABEL,
+        "CA-345": LABEL,
+        "CA-346": LABEL,
+        "CA-347": LABEL,
+        "CA-348": LABEL,
+        "CA-349": LABEL,
+        "CA-350": LABEL,
+        "CA-351": LABEL,
+        "CA-352": LABEL,
+        "CA-353": LABEL,
+        "CA-354": LABEL,
+        "CA-355": LABEL,
+        "CA-356": LABEL,
+        "CA-357": LABEL,
+        "CA-358": LABEL,
+        "CA-359": LABEL,
+        "CA-360": LABEL,
+        "CA-361": LABEL,
+        "CA-362": LABEL,
+        "CA-363": LABEL,
+        "CA-364": LABEL,
+        "CA-365": LABEL,
+        "CA-366": LABEL,
+        "CA-367": LABEL,
+        "CA-368": LABEL,
         "CA-501": MENU_DESCRIPTION,
+        "CA-503": VALUE_WORD,
+        "CA-504": VALUE_WORD,
+        "CA-506": SUMMARY_LINE,
+        "CA-507": SUMMARY_LINE,
+        "CA-511": VALUE_WORD,
+        "CA-516": SUMMARY_LINE,
+        "CA-521": VALUE_WORD,
+        "CA-522": SUMMARY_LINE,
+        "CA-523": SUMMARY_LINE,
+        "CA-524": SUMMARY_LINE,
+        "CA-525": SUMMARY_LINE,
+        "CA-526": SUMMARY_LINE,
+        "CA-527": SUMMARY_LINE,
+        "CA-528": VALUE_WORD,
+        "CA-529": VALUE_WORD,
+        "CA-530": VALUE_WORD,
+        "CA-534": VALUE_WORD,
+        "CA-535": VALUE_WORD,
+        "CA-536": VALUE_WORD,
+        "CA-537": VALUE_WORD,
+        "CA-538": VALUE_WORD,
+        "CA-539": VALUE_WORD,
+        "CA-540": SUMMARY_LINE,
+        "CA-541": SUMMARY_LINE,
+        "CA-542": SUMMARY_LINE,
+        "CA-543": VALUE_WORD,
+        "CA-544": VALUE_WORD,
+        "CA-545": VALUE_WORD,
+        "CA-546": VALUE_WORD,
+        "CA-547": VALUE_WORD,
     },
     samples={
         "a": ("el primer nombre", "Gaseosa Ejemplo 2 L"),
@@ -421,6 +657,7 @@ CATALOG = Catalog(
         "branches": ("las sedes", "1 sede"),
         "categories": ("las categorías", "Bebidas"),
         "category": ("la categoría", "Bebidas"),
+        "code": ("el anexo que tiene", "0001"),
         "condicion": ("la condición en SUNAT", "habido"),
         "contacts": ("los contactos", "2 contactos"),
         "count": ("cuántos son", "12"),
@@ -481,6 +718,25 @@ CATALOG = Catalog(
         "unverified": ("cuántos sin verificar", "2"),
         "value": ("el valor actual", "S/ 25.00"),
         "verified": ("cuántos verificados", "13"),
+        "n": ("cuántas dudas hay", "3"),
+        "anexo": ("el código del anexo", "0001"),
+        "checked": ("cuándo se revisó", "28/11"),
+        "day": ("qué día", "28/11"),
+        "detail": ("cuántos productos tiene", "2"),
+        "facts": ("lo que dice SUNAT", "activo, habido"),
+        "length": ("cuántos dígitos tiene", "10"),
+        "needed": ("cuántos debe tener", "11"),
+        "position": ("qué número de duda", "1"),
+        "ref": ("el documento", "F001-12"),
+        "CA-506.name": ("el nombre de la sede", "Almacén Norte"),
+        "CA-507.name": ("el nombre de la sede", "Almacén Norte"),
+        "CA-517.name": ("quién lo corrigió", "Rosa Díaz"),
+        "CA-542.name": ("quién lo escribió", "Rosa Díaz"),
+        "CA-513.names": ("los otros nombres", '"gaseosa 2L"'),
+        "CA-524.title": ("el proveedor", "Mayorista Ejemplo"),
+        "CA-525.title": ("el cliente", "Importadora Ejemplo"),
+        "CA-526.title": ("el producto", "Gaseosa Ejemplo 2 L"),
+        "CA-527.title": ("la categoría", "Bebidas"),
         "CA-136.name": ("el nombre del contacto", "Rosa Díaz"),
         "CA-143.name": ("el nombre de la sede", "Almacén Norte"),
         "CA-157.name": ("el nombre del cliente", "Importadora Ejemplo"),

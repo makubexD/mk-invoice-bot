@@ -7,16 +7,21 @@ may not import ``extract`` (R-C2); a unit test keeps the two in agreement.
 from __future__ import annotations
 
 import re
-from typing import Final
+from dataclasses import dataclass
+from typing import Final, Literal
 
 RUC_LENGTH: Final = 11
 _WEIGHTS: Final = (5, 4, 3, 2, 7, 6, 5, 4, 3, 2)
 _STANDALONE_RUN: Final = re.compile(rf"(?<![0-9])[0-9]{{{RUC_LENGTH}}}(?![0-9])")
 _SEPARATORS: Final = str.maketrans("", "", " -")
 
-#: The reasons below fill CA-003's ``{reason}``.
-_NOT_DIGITS: Final = "solo debe tener números"
-_BAD_CHECK_DIGIT: Final = "el dígito verificador no cuadra"
+
+@dataclass(frozen=True)
+class RucProblem:
+    """Why a text is not a RUC; ``length`` is how many digits it has."""
+
+    kind: Literal["not_digits", "length", "check_digit"]
+    length: int = 0
 
 
 def is_valid_ruc(ruc: str) -> bool:
@@ -28,15 +33,15 @@ def is_valid_ruc(ruc: str) -> bool:
     return (11 - total % 11) % 10 == int(ruc[-1])
 
 
-def ruc_problem(text: str) -> str | None:
+def ruc_problem(text: str) -> RucProblem | None:
     """Return why ``text`` is not a RUC, ignoring spaces and dashes, or ``None`` if it is one."""
     ruc = text.translate(_SEPARATORS)
     if not (ruc.isascii() and ruc.isdigit()):
-        return _NOT_DIGITS
+        return RucProblem("not_digits")
     if len(ruc) != RUC_LENGTH:
-        return f"tiene {len(ruc)} dígitos; debe tener {RUC_LENGTH}"
+        return RucProblem("length", len(ruc))
     if not is_valid_ruc(ruc):
-        return _BAD_CHECK_DIGIT
+        return RucProblem("check_digit")
     return None
 
 

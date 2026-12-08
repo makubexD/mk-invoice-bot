@@ -17,6 +17,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.registry import Focus, ModuleContext
+from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import ids
 from invoicebot.modules.catalog.normalize import Dictionary
@@ -129,6 +130,11 @@ class CatalogContext:
     def conn(self) -> AsyncConnection[Any]:
         """The message's transaction; a screen never commits it."""
         return self.kernel.conn
+
+    @property
+    def texts(self) -> LiveTexts:
+        """The effective texts, the stored ones included (R-A3)."""
+        return self.kernel.texts
 
     @property
     def person(self) -> str:

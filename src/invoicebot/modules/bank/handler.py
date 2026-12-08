@@ -45,10 +45,10 @@ class BankHandler:
         """Say what is missing and, if anything is, wait for the PDFs (D8)."""
         last = coverage.last_closed(ctx.now, ctx.timezone)
         gaps = await coverage.missing(ctx.conn, self._seams.folders, settings, last)
-        status = status_message(gaps, last, settings)
+        status = status_message(ctx.texts, gaps, last, settings)
         if gaps:
             await ctx.set_focus(ids.WAITING, {})
         else:
             await intake.close_own_focus(ctx)
-        buttons = (Button(id=ids.FOLDER, title=FOLDER),)
+        buttons = (Button(id=ids.FOLDER, title=ctx.texts[FOLDER]),)
         await ctx.reply(status.text_id, buttons=buttons, record=status.record, **status.values)

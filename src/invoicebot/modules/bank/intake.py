@@ -130,12 +130,15 @@ async def _refuse(
             await ctx.reply(
                 "BA-009",
                 record=ids.RECORD,
-                currency=currency_word(found.currency),
-                account=account_label(found.account),
+                currency=currency_word(ctx.texts, found.currency),
+                account=account_label(ctx.texts, found.account),
             )
         case statement.NotOneMonth():
             await ctx.reply(
-                "BA-007", record=ids.RECORD, account=account_label(found.account), period=found.period_text
+                "BA-007",
+                record=ids.RECORD,
+                account=account_label(ctx.texts, found.account),
+                period=found.period_text,
             )
         case statement.NotStatement():
             await _not_a_statement(ctx, msg)
@@ -175,7 +178,9 @@ async def _file(
         # Filed early, it would keep the whole month's statement out as already filed.
         period = f"{month_name(month)} {year}"
         async with _answering(task, msg) as ctx:
-            await ctx.reply("BA-007", record=ids.RECORD, account=account_label(found.account), period=period)
+            await ctx.reply(
+                "BA-007", record=ids.RECORD, account=account_label(ctx.texts, found.account), period=period
+            )
         return
     drive = _Drive(folders)
     await _to_the_end(_record_or_keep_row(task, msg, found, unlocked, settings, drive), drive, found)
@@ -348,10 +353,10 @@ async def _confirm(
 ) -> None:
     """Say it was kept and how many are left; after the last one stop waiting (D9)."""
     values: dict[str, object] = {
-        "account": account_label(found.account),
+        "account": account_label(ctx.texts, found.account),
         "month": month_name(found.month),
         "year": found.year,
-        "action": ACTION_UNLOCKED if was_locked else ACTION_PLAIN,
+        "action": ctx.texts[ACTION_UNLOCKED if was_locked else ACTION_PLAIN],
         "name": name,
     }
     if gaps:

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import time
 from zoneinfo import ZoneInfo
@@ -32,7 +33,10 @@ class Status:
 
 
 def status_message(
-    missing: dict[str, list[tuple[int, int]]], last: tuple[int, int], settings: BankSettings
+    texts: Mapping[str, str],
+    missing: dict[str, list[tuple[int, int]]],
+    last: tuple[int, int],
+    settings: BankSettings,
 ) -> Status:
     """Pick the BA text for ``missing`` (per account code) given the last closed month ``last`` (D3)."""
     month = month_name(last[1])
@@ -42,15 +46,15 @@ def status_message(
     older = {account.code: [m for m in missing[account.code] if m < last] for account in accounts}
     if any(older.values()):
         lines = [
-            f"{account_list_label(account)}: {month_runs(older[account.code], last[0])}"
+            f"{account_list_label(texts, account)}: {month_runs(older[account.code], last[0])}"
             for account in accounts
             if older[account.code]
         ]
         count = sum(len(months) for months in older.values())
-        values: dict[str, object] = {"n": count, "month": month, "lines": "\n".join(capped(lines))}
+        values: dict[str, object] = {"n": count, "month": month, "lines": "\n".join(capped(texts, lines))}
         return Status(_OLDER_MISSING, values, ids.RECORD)
-    lines = [account_list_label(account) for account in accounts]
-    values = {"n": len(lines), "lines": "\n".join(capped(lines))}
+    lines = [account_list_label(texts, account) for account in accounts]
+    values = {"n": len(lines), "lines": "\n".join(capped(texts, lines))}
     return Status(_LAST_MONTH_MISSING, values, f"{ids.RECORD} · {month}")
 
 
@@ -68,12 +72,13 @@ def reminder_task(live: LiveSection[BankSettings], folders: Folders) -> ModuleTa
             gaps = await coverage.missing(conn, folders, settings, last)
         if not gaps:
             return
-        status = status_message(gaps, last, settings)
-        later = Button(id=ids.LATER, title=LATER)
-        folder = Button(id=ids.FOLDER, title=FOLDER)
+        status = status_message(ctx.texts, gaps, last, settings)
+        later = Button(id=ids.LATER, title=ctx.texts[LATER])
+        folder = Button(id=ids.FOLDER, title=ctx.texts[FOLDER])
         async with ctx.transaction() as conn:
             opened = await ctx.open_focus(conn, ctx.owner, ids.WAITING, {})
-            buttons = (later, folder) if opened else (Button(id=ids.SEND, title=SEND), later, folder)
+            send = Button(id=ids.SEND, title=ctx.texts[SEND])
+            buttons = (later, folder) if opened else (send, later, folder)
             await ctx.notify(
                 conn, ctx.owner, status.text_id, record=status.record, buttons=buttons, **status.values
             )

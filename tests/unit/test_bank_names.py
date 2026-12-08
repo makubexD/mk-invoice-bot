@@ -21,6 +21,7 @@ from invoicebot.modules.bank.names import (
     statement_file_name,
 )
 from invoicebot.modules.bank.settings import BankAccount
+from invoicebot.modules.bank.texts_es import BANK
 
 BASE: dict[str, Any] = {
     "code": "BA-PEN",
@@ -34,6 +35,9 @@ BASE: dict[str, Any] = {
     "sheet_code": "BA",
     "legacy_pattern": r"EECC BA (?P<month>\w{3}) (?P<year>\d{4})\.pdf",
 }
+
+
+TEXTS = BANK.entries
 
 
 def _account(**change: Any) -> BankAccount:
@@ -115,9 +119,9 @@ def test_labels_and_money() -> None:
     """R-G33: labels, titles and amounts."""
     account = _account()
     usd = _account(code="BB-USD", currency="USD", name="x" * 20)
-    assert currency_word(account.currency) == "soles"
-    assert currency_word(usd.currency) == "dólares"
-    assert account_label(account) == "Banco A · soles"
+    assert currency_word(TEXTS, account.currency) == "soles"
+    assert currency_word(TEXTS, usd.currency) == "dólares"
+    assert account_label(TEXTS, account) == "Banco A · soles"
     assert account_title(account) == "Banco A · PEN"
     assert account_title(usd) == "x" * 14 + " · USD"
     assert money(Decimal("1200"), "PEN") == "S/ 1,200.00"
@@ -127,8 +131,8 @@ def test_labels_and_money() -> None:
 def test_capped_cuts_after_nine_lines() -> None:
     """R-G33: twelve lines give nine and ``y 3 más``; nine or fewer are unchanged."""
     lines = [f"l{i}" for i in range(12)]
-    assert capped(lines) == [*lines[:9], "y 3 más"]
-    assert capped(lines[:9]) == lines[:9]
+    assert capped(TEXTS, lines) == [*lines[:9], "y 3 más"]
+    assert capped(TEXTS, lines[:9]) == lines[:9]
 
 
 def test_parse_legacy_group_that_took_no_part_is_no_match() -> None:
@@ -141,8 +145,8 @@ def test_account_list_label_cuts_a_long_name() -> None:
     """R-G33: a list line keeps the first 20 characters of the name; the single-account label stays whole."""
     account = _account(name="Banco de Ahorro y Credito")
     assert len(account.name) == 25
-    assert account_list_label(account) == "Banco de Ahorro y Cr · soles"
-    assert account_label(account) == "Banco de Ahorro y Credito · soles"
+    assert account_list_label(TEXTS, account) == "Banco de Ahorro y Cr · soles"
+    assert account_label(TEXTS, account) == "Banco de Ahorro y Credito · soles"
 
 
 def test_parse_legacy_superscript_digit_is_no_match() -> None:

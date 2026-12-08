@@ -3,6 +3,7 @@
 import re
 from pathlib import Path
 
+from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import merge, spec_rows
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.admin.texts_es import ADMIN_CATALOG
@@ -36,14 +37,27 @@ def test_every_catalog_id_is_a_spec_row_or_a_mock_up_id() -> None:
 
 
 def test_every_button_label_fits_a_channel_button() -> None:
-    """R-K16: each button-label constant is at most 20 characters."""
+    """R-K16: each button-label default is at most 20 characters."""
     too_long = {
-        name: value
-        for name, value in vars(texts_es).items()
-        if name.isupper() and isinstance(value, str) and len(value) > BUTTON_TITLE_LIMIT
+        key: words
+        for key, words in CATALOG.entries.items()
+        if CATALOG.kinds.get(key) == LABEL and len(words) > BUTTON_TITLE_LIMIT
     }
 
     assert too_long == {}
+
+
+def test_every_row_that_stayed_in_code_fits_a_channel_button() -> None:
+    """R-K16: the rows that are stored values, so not texts, are at most 20 characters."""
+    rows = (
+        *texts_es.COUNTRIES,
+        *texts_es.PURCHASE_UNITS,
+        *texts_es.CONTACT_ROLES,
+        *texts_es.BRANCH_SERVICES,
+        texts_es.MASTER_CARTON,
+    )
+
+    assert [row for row in rows if len(row) > BUTTON_TITLE_LIMIT] == []
 
 
 def test_catalog_merges_with_the_other_catalogs() -> None:

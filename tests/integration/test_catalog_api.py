@@ -164,7 +164,7 @@ async def test_search_supplier_and_category_by_name_ordered_by_kind(
 
     assert hits == [
         api.Hit("supplier", supplier_id, "Bebidas Ejemplo SAC", "Ejemplo Legal"),
-        api.Hit("category", category_id, "Bebidas", "1 productos"),
+        api.Hit("category", category_id, "Bebidas", "1"),
     ]
 
 
