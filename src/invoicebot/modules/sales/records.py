@@ -95,6 +95,7 @@ _QUOTE_SQL = """
     FROM sales_quotes WHERE id = %s
 """
 _LOCK_QUOTE_SQL = _QUOTE_SQL + " FOR UPDATE"
+_HOLD_STATE_SQL = "SELECT state FROM sales_quotes WHERE number = %s FOR SHARE"
 _LIST_SQL = """
     SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
     FROM sales_quotes
@@ -273,6 +274,12 @@ async def get_quote(conn: AsyncConnection[Any], quote_id: int, *, lock: bool = F
     async with conn.cursor(row_factory=class_row(Quote)) as cursor:
         await cursor.execute(_LOCK_QUOTE_SQL if lock else _QUOTE_SQL, (quote_id,))
         return await cursor.fetchone()
+
+
+async def hold_state(conn: AsyncConnection[Any], number: str) -> str | None:
+    """The state of the quotation ``number``, or None; nothing changes it until the transaction ends."""
+    row = await (await conn.execute(_HOLD_STATE_SQL, (number,))).fetchone()
+    return None if row is None else row[0]
 
 
 async def list_quotes(

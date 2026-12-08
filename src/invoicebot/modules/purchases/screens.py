@@ -11,6 +11,8 @@ from decimal import Decimal
 from typing import Any
 from zoneinfo import ZoneInfo
 
+from psycopg import AsyncConnection
+
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
@@ -46,6 +48,9 @@ OPEN_STATES = ("draft", "sent")
 #: A request in one of these has nothing left to cancel.
 CLOSED_STATES = ("cancelled", "rejected")
 
+#: Asks sales, in the caller's transaction, whether the sale of this number is cancelled (E-D354).
+type SaleCancelled = Callable[[AsyncConnection[Any], str], Awaitable[bool]]
+
 
 @dataclass(frozen=True)
 class Seams:
@@ -61,6 +66,7 @@ class Seams:
     expenses: SeamSlot
     sunat: SunatPort
     reader: FileReader | None
+    sale_cancelled: SaleCancelled
     #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
     #: none of ``slots``, so a queue of them never makes another person's file wait.
     filing: asyncio.Lock = field(default_factory=asyncio.Lock)

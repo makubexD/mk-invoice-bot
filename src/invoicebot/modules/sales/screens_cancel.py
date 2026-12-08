@@ -132,7 +132,7 @@ async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, quote_arg
 async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int) -> None:
     """VE-085: the sale's open purchases, none cancelled by itself (R-Q47, E-D156).
 
-    VE-097 instead for a person who may cancel none of them.
+    VE-097 instead for a person who may cancel none of them, VE-098 before it for the others.
     """
     if not ctx.module_on("purchases"):
         return
@@ -142,6 +142,8 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
     if not mine:
         await ctx.reply("VE-097", record=quote.number, number=quote.number, n=count)
         return
+    if offset == 0 and (others := count - len(mine)):
+        await ctx.reply("VE-098", record=quote.number, number=quote.number, n=others)
     # shortcut: the offset counts rows of a list read again, so after a cancellation "Más" can skip
     # one; it takes more than nine open purchases of one sale.
     shown, room = mine[offset:], _PURCHASE_ROWS
@@ -151,7 +153,7 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
         more = (button("cbuys", ctx.texts["VE-177"], f"{quote.id}_{offset + room}"),)
     rows = [await _purchase_row(ctx, request) for request in shown[:room]]
     buttons = (*rows, *more, button("open", ctx.texts["VE-172"], quote.id))
-    await ctx.reply("VE-085", record=quote.number, buttons=buttons, number=quote.number, n=count)
+    await ctx.reply("VE-085", record=quote.number, buttons=buttons, number=quote.number, n=len(mine))
 
 
 async def _purchase_row(ctx: ModuleContext, request: purchases_api.SaleRequest) -> Button:

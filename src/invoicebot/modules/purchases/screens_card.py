@@ -69,7 +69,7 @@ screen("later")(_card)
 
 
 async def _show(ctx: ModuleContext, request: records.Request) -> None:
-    """CP-093 for an order, CP-169 for prices with no order, CP-168 with no price yet."""
+    """CP-189 cancelled after paying, CP-093 an order, CP-169 prices and no order, CP-168 neither."""
     supplier = await supplier_name(ctx, request.supplier_id)
     number = request.number
     sale = " · " + ctx.texts["CP-524"].format(number=number) if request.from_sale else ""
@@ -77,7 +77,10 @@ async def _show(ctx: ModuleContext, request: records.Request) -> None:
     version = await records.shown_version(ctx.conn, request)
     paid, refunded, noted = await records.moved(ctx.conn, request.id)
     owed = Decimal(0)
-    if version is None or version.total_net is None or version.total_gross is None:
+    note = await records.cancel_note(ctx.conn, request.id)
+    if note is not None:
+        text, values["paid"], values["note"] = "CP-189", money(paid, request.currency), note
+    elif version is None or version.total_net is None or version.total_gross is None:
         asked = await records.get_version(ctx.conn, request.id, 0)
         lines = [] if asked is None else await records.version_lines(ctx.conn, asked.id)
         text, values["lines"] = "CP-168", await listing(ctx, lines)

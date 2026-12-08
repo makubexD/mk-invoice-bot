@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -22,6 +23,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
     purchases_chat,
 )
 from integration.sales_chat import OPERATIONS, sales_deps
+from integration.sales_pay_chat import add_quote
 from integration.test_catalog_api import NOW
 from integration.test_purchases_supplier import SALE, _ask, _press, _price, _seed, _titles
 from invoicebot.modules.catalog import parties
@@ -266,6 +268,46 @@ async def test_a_supplier_that_can_no_longer_be_read_is_still_said(db_pool: Pool
     answered = await chat.send("14/01")
 
     assert "Un proveedor ya no está disponible" in answered[-1].text
+    assert await _requests(db_pool) == []
+
+
+async def _waits_for_the_sale(pool: Pool) -> None:
+    """Return once a save is blocked on the quotation's row."""
+    query = (
+        "SELECT 1 FROM pg_stat_activity WHERE wait_event_type = 'Lock' "
+        "AND query LIKE 'SELECT state FROM sales_quotes%'"
+    )
+    async with asyncio.timeout(10):
+        while True:
+            async with pool.connection() as conn:
+                if await (await conn.execute(query)).fetchone():
+                    return
+            await asyncio.sleep(0.02)
+
+
+@pytest.mark.parametrize("meanwhile", [False, True], ids=["before the date", "while saving"])
+async def test_a_sale_cancelled_meanwhile_gets_no_request(
+    db_pool: Pool, tmp_path: Path, meanwhile: bool
+) -> None:
+    """R-Q52, E-D354: nothing is created and the person is told, also while the cancel commits."""
+    _, soda = await _one_supplier(db_pool)
+    await add_quote(db_pool, SALE)
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, offered = await _ask(db_pool, chat, [(soda, Decimal(10))])
+    await chat.press(offered[-1].buttons[0].id)
+
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET state = 'cancelled' WHERE number = %s", (SALE,))
+        if not meanwhile:
+            await conn.commit()
+        saving = asyncio.create_task(chat.send("14/01"))
+        if meanwhile:
+            await _waits_for_the_sale(db_pool)
+            await conn.commit()
+    answered = await saving
+
+    assert answered[-1].rule_id == "CP-187"
+    assert SALE in answered[-1].text
     assert await _requests(db_pool) == []
 
 
