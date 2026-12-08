@@ -228,6 +228,15 @@ async def asked_products(conn: AsyncConnection[Any], number: str) -> set[int]:
     return {row[0] for row in await (await conn.execute(_ASKED_SQL, (number,))).fetchall()}
 
 
+async def claim_asked(conn: AsyncConnection[Any], number: str) -> set[int]:
+    """:func:`asked_products`, holding ``number`` until the transaction ends.
+
+    What the caller then creates cannot be asked for twice.
+    """
+    await conn.execute("SELECT pg_advisory_xact_lock(hashtext(%s))", (f"purchases:{number}",))
+    return await asked_products(conn, number)
+
+
 async def last_orders(conn: AsyncConnection[Any], products: Sequence[int]) -> list[tuple[int, datetime]]:
     """Supplier and date of each confirmed order holding any of ``products``, newest first."""
     return await (await conn.execute(_LAST_ORDERS_SQL, (list(products),))).fetchall()
@@ -257,15 +266,17 @@ async def set_folder(conn: AsyncConnection[Any], by: By, request: Request, folde
 
 
 async def create_request(
-    conn: AsyncConnection[Any], by: By, new: NewRequest, number: str | numbers.Series
+    conn: AsyncConnection[Any], by: By, new: NewRequest, number: str | numbers.Series | Request
 ) -> Request:
     """Create a draft with its version 0 (R-Q51).
 
     ``number`` is the sale's own when the request comes from a sale; a series takes the next one
-    (R-Q22).
+    (R-Q22); a request shares that one's number, so suppliers asked together compare (R-Q54).
     """
     from_sale = isinstance(number, str)
-    if isinstance(number, numbers.Series):
+    if isinstance(number, Request):
+        from_sale, number = number.from_sale, number.number
+    elif isinstance(number, numbers.Series):
         number = await numbers.next_in(conn, number, by.at)
     params = {**asdict(new), "number": number, "from_sale": from_sale, "created_by": by.actor}
     async with conn.cursor(row_factory=class_row(Request)) as cursor:

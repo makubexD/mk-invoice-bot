@@ -16,6 +16,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, records, screens_place, suggest
 from invoicebot.modules.purchases.screens import (
+    ROWS,
     SCREENS,
     Seams,
     button,
@@ -29,8 +30,6 @@ from invoicebot.modules.purchases.screens import (
 
 CHOOSE = "supplier"
 SEARCH = "supsearch"
-#: No list is longer, its fixed rows included (R-Q19).
-_ROWS = 10
 
 
 async def start(
@@ -121,14 +120,14 @@ async def _others(ctx: ModuleContext, state: dict[str, Any], offset: int) -> Non
 async def _search_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -> None:
     """The suppliers matching the typed text; CP-005 again when none does."""
     text = state["text"]
-    hits = await catalog_api.search_suppliers(ctx.conn, ctx.areas, text, offset=offset, limit=_ROWS)
+    hits = await catalog_api.search_suppliers(ctx.conn, ctx.areas, text, offset=offset, limit=ROWS)
     if not hits:
         await ctx.reply("CP-005", record=state["number"])
         return
-    more = len(hits) == _ROWS
-    rows = [button("sup", hit.title, hit.id, hit.detail or None) for hit in hits[: _ROWS - more]]
+    more = len(hits) == ROWS
+    rows = [button("sup", hit.title, hit.id, hit.detail or None) for hit in hits[: ROWS - more]]
     if more:
-        rows.append(button("supmore", ctx.texts["CP-163"], offset + _ROWS - 1))
+        rows.append(button("supmore", ctx.texts["CP-163"], offset + ROWS - 1))
     await ctx.reply("CP-005", buttons=tuple(rows), record=state["number"])
 
 

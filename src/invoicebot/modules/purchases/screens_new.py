@@ -15,15 +15,23 @@ from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, records, rights, screens_place, screens_supplier, suggest
-from invoicebot.modules.purchases.screens import Seams, button, paged, read_lines, screen, step, stored
+from invoicebot.modules.purchases.screens import (
+    ROWS,
+    Seams,
+    button,
+    number_in,
+    paged,
+    read_lines,
+    screen,
+    step,
+    stored,
+)
 
 PRODUCT = "newproduct"
 CATEGORY = "newcategory"
 LINES = "newlines"
 WHICH = "newwhich"
 PREVIOUS = "previous"
-#: No list is longer, its "Más" row included (R-Q19).
-_ROWS = 10
 
 
 @screen("byproduct")
@@ -61,7 +69,7 @@ async def _by_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
     categories = await catalog_api.product_categories(ctx.conn, ctx.areas)
     rows = [button("newcat", c.name[:BUTTONS_LABEL_MAX_CHARS], c.id, c.group_name) for c in categories]
     await ctx.set_focus(CATEGORY, {})
-    offset = int(arg) if arg.isdecimal() else 0
+    offset = number_in(arg)
     await ctx.reply("CP-096", buttons=paged(ctx, rows, offset, [], "bycategory"))
 
 
@@ -79,7 +87,7 @@ async def _category_picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage
         return
     rows = [button("newsup", s.short_name[:BUTTONS_LABEL_MAX_CHARS], s.id) for s in sellers]
     await ctx.set_focus(CATEGORY, {"offered": [s.id for s in sellers]})
-    start = int(offset) if offset.isdecimal() else 0
+    start = number_in(offset)
     buttons = paged(ctx, rows, start, [], f"newcat_{category}")
     await ctx.reply("CP-097", buttons=buttons, category=named[category])
 
@@ -198,13 +206,13 @@ async def _which(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
 @screen("previous")
 async def _previous(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """CP-098: the requests this person may see, newest first."""
-    offset = int(arg) if arg.isdecimal() else 0
+    offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.recent(ctx.conn, visible, offset=offset, limit=_ROWS + 1)
+    found = await records.recent(ctx.conn, visible, offset=offset, limit=ROWS + 1)
     if not found:
         await ctx.reply("CP-165")
         return
-    shown = found if len(found) <= _ROWS else found[: _ROWS - 1]
+    shown = found if len(found) <= ROWS else found[: ROWS - 1]
     rows = []
     for request in shown:
         party = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
@@ -219,7 +227,7 @@ async def _previous(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg
 @screen("newcopy")
 async def _copy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     """Copy what was asked, and from whom; rights are checked again for a late or forged press."""
-    request = await records.get_request(ctx.conn, int(arg)) if arg.isdecimal() else None
+    request = await records.get_request(ctx.conn, number_in(arg))
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     asked = None
     if request is not None and rights.allowed(visible, request.created_by):

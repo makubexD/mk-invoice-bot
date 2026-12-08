@@ -230,8 +230,11 @@ async def _ordered(
 ) -> dict[int, catalog_api.CostPrices]:
     """A product the sale has ordered takes that price in place of the catalog's (R-Q26)."""
     zone = ZoneInfo(ctx.timezone)
-    for product_id, cost in (await purchases_api.costs(ctx.conn, number, igv)).items():
-        if product_id not in found:
+    costs = await purchases_api.costs(ctx.conn, number, igv)
+    for product_id in list(found):
+        # The purchase holds the product kept after a merge; the sale line may hold the old one.
+        product = await catalog_api.get_product(ctx.conn, ctx.areas, product_id)
+        if product is None or (cost := costs.get(product.id)) is None:
             continue
         supplier = await catalog_api.cost_supplier(ctx.conn, ctx.areas, cost.supplier_id)
         day = cost.confirmed_at.astimezone(zone).date()

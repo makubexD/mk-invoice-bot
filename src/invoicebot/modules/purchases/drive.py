@@ -23,13 +23,15 @@ type Transaction = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]
 async def make_folders(
     transaction: Transaction, seams: Seams, by: By, made: Sequence[tuple[records.Request, str]]
 ) -> None:
-    """Give each request with no folder one in the operations folder, reusing one already there.
+    """Give each request with no sale and no folder one in the operations folder, or the one there.
+
+    A sale's request files into the sale's folder, also when that is not made yet (R-Q58).
 
     ``made`` pairs each request with its supplier's short name. Runs after the requests are
     committed, so Drive is never called inside a transaction.
     """
     for request, supplier in made:
-        if request.folder_id:
+        if request.folder_id or request.from_sale:
             continue
         name = numbers.folder_name(request.number, supplier)
         try:

@@ -21,7 +21,9 @@ from invoicebot.modules.purchases import ids, records, rights
 from invoicebot.modules.purchases.settings import PurchasesSettings
 
 #: No list is longer, its fixed rows included (R-Q19).
-_ROWS = 10
+ROWS = 10
+#: A button's number is never longer; a forged one would overflow the database.
+_ARG_DIGITS = 9
 #: A text lists this many lines, then " y {n} más", with names cut (§5).
 _LINES_SHOWN = 9
 _NAME_CHARS = 20
@@ -100,7 +102,7 @@ def paged(
     ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
 ) -> tuple[Button, ...]:
     """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
-    room = _ROWS - len(fixed)
+    room = ROWS - len(fixed)
     shown = rows[offset:]
     if len(shown) > room:
         room -= 1
@@ -159,8 +161,13 @@ async def supplier_name(ctx: ModuleContext, party_id: int) -> str:
     return "" if party is None else party.short_name
 
 
+def number_in(arg: str) -> int:
+    """The whole number a button carries, or 0 (no row's id, the first page) when it is none."""
+    return int(arg) if arg.isdecimal() and len(arg) <= _ARG_DIGITS else 0
+
+
 async def visible_request(ctx: ModuleContext, arg: str, *, lock: bool = False) -> records.Request | None:
     """The request ``arg`` names, if this person may see it (R-Q77)."""
-    request = await records.get_request(ctx.conn, int(arg), lock=lock) if arg.isdecimal() else None
+    request = await records.get_request(ctx.conn, number_in(arg), lock=lock)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     return request if request is not None and rights.allowed(visible, request.created_by) else None

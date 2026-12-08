@@ -7,11 +7,8 @@ from decimal import Decimal
 
 from invoicebot.kernel.amounts import money as shown_money
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import money, records
-from invoicebot.modules.purchases.screens import button, supplier_name
-
-#: No list is longer (R-Q19).
-_ROWS = 10
+from invoicebot.modules.purchases import money, records, rights
+from invoicebot.modules.purchases.screens import ROWS, button, supplier_name
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,7 +25,12 @@ async def rivals(
     """The open requests of the same number asking for the same products, ``request`` among them."""
     wanted = await _asked_products(ctx, request)
     found = await records.open_of(ctx.conn, request.number, lock=lock)
-    return [other for other in found if await _asked_products(ctx, other) == wanted]
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
+    return [
+        other
+        for other in found
+        if rights.allowed(visible, other.created_by) and await _asked_products(ctx, other) == wanted
+    ]
 
 
 async def show(ctx: ModuleContext, asked: list[records.Request]) -> None:
@@ -46,7 +48,7 @@ async def show(ctx: ModuleContext, asked: list[records.Request]) -> None:
     if len({offer.request.currency for offer in offers}) == 1:
         lowest = next((offer.net for offer in offers if not offer.missing), None)
     rows = []
-    for offer in offers[:_ROWS]:
+    for offer in offers[:ROWS]:
         name = await supplier_name(ctx, offer.request.supplier_id)
         described = ctx.texts["CP-512"].format(
             total=shown_money(offer.net, offer.request.currency), mark=_mark(ctx, offer, lowest)

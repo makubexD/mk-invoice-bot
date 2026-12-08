@@ -27,7 +27,7 @@ _PAGE = 9
 
 @screen("buy")
 async def _buy(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """Hand the draft's lines to Compras; a press that no longer applies shows the lines."""
+    """Hand the draft's lines to Compras; a press for what is no longer a draft does nothing here."""
     quote = await drafts.draft(ctx, int(arg)) if arg.isdecimal() else None
     if quote is None:
         return

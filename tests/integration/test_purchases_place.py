@@ -25,6 +25,8 @@ from integration.sales_chat import OPERATIONS, sales_deps
 from integration.test_catalog_api import NOW
 from integration.test_purchases_supplier import SALE, _ask, _press, _price, _seed, _titles
 from invoicebot.modules.catalog import parties
+from invoicebot.modules.purchases import records
+from invoicebot.modules.purchases.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -180,3 +182,61 @@ async def test_a_sale_with_drinks_and_boxes_takes_two_presses(db_pool: Pool, tmp
 
     rows = await _requests(db_pool)
     assert [(row[0], row[1]) for row in rows] == [(SALE, alfa), (SALE, beta)]
+
+
+async def test_two_suppliers_with_no_sale_share_a_number(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q54, R-Q61: suppliers asked together can be compared; each has its own folder."""
+    (alfa, beta), (soda,) = await _seed(db_pool, ["Bebidas Alfa", "Bebidas Beta"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 2, 1))
+    await _price(db_pool, soda, beta, date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, "telegram", deps=sales_deps(FakeFolders(OPERATIONS)))
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    await chat.send("Gaseosa A")
+    offered = await chat.send("5")
+    others = await chat.press(_press(offered, "Añadir otro"))
+    chosen = await chat.press(_press(others, "Bebidas Beta"))
+    places = await chat.press(_press(chosen, "Listo"))
+    await chat.press(_press(places, "Sede"))
+
+    await chat.send("14/01")
+
+    first, second = await _requests(db_pool)
+    assert first[0] == second[0]
+    assert (first[1], second[1]) == (alfa, beta)
+    assert first[5] != second[5]
+    async with db_pool.connection() as conn:
+        query = "SELECT bool_or(from_sale) FROM purchases_requests"
+        assert await (await conn.execute(query)).fetchone() == (False,)
+
+
+async def test_a_sales_request_never_gets_a_folder_of_its_own(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q58: the request's folder is the sale's, also while that one is not made yet."""
+    _, soda = await _one_supplier(db_pool)
+    folders = FakeFolders(OPERATIONS)
+    chat = purchases_chat(db_pool, tmp_path, "telegram", deps=sales_deps(folders))
+    _, offered = await _ask(db_pool, chat, [(soda, Decimal(10))])
+    await chat.press(offered[-1].buttons[0].id)
+
+    await chat.send("14/01")
+
+    [(number, _, _, _, _, folder_id)] = await _requests(db_pool)
+    assert (number, folder_id) == (SALE, None)
+    assert await folders.child(OPERATIONS, f"{SALE}_Bebidas Alfa") is None
+
+
+async def test_goods_asked_meanwhile_are_not_asked_twice(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q52: what another request took between the choice and the date is left out."""
+    alfa, soda = await _one_supplier(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+    _, offered = await _ask(db_pool, chat, [(soda, Decimal(10))])
+    await chat.press(offered[-1].buttons[0].id)
+    line = records.Line(soda, soda, Decimal(10), "UND")
+    async with db_pool.connection() as conn:
+        new = records.NewRequest(alfa, "PEN", (line,))
+        await records.create_request(conn, By("otra", NOW), new, SALE)
+
+    answered = await chat.send("14/01")
+
+    assert answered[-1].rule_id == "CP-099"
+    assert len(await _requests(db_pool)) == 1

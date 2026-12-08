@@ -409,11 +409,11 @@ forbidden_modules =
     invoicebot.modules.catalog
     invoicebot.modules.expenses
     invoicebot.modules.receipts
+    invoicebot.modules.sales
 ignore_imports =
     invoicebot.modules.purchases.** -> invoicebot.modules.bank.api
     invoicebot.modules.purchases.** -> invoicebot.modules.catalog.api
     invoicebot.modules.purchases.** -> invoicebot.modules.expenses.api
-# Nothing in purchases imports expenses until the payments of part 2.
 unmatched_ignore_imports_alerting = none
 
 [importlinter:contract:purchases-private]

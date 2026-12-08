@@ -23,6 +23,7 @@ from invoicebot.modules.purchases.screens import (
     button,
     listing,
     next_day,
+    number_in,
     paged,
     read_lines,
     screen,
@@ -79,7 +80,7 @@ async def _all_places(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg
         await _home(ctx, seams, msg)
         return
     rows = [_place_button(place) for place in await _places(ctx, state["suppliers"][0])]
-    offset = int(arg) if arg.isdecimal() else 0
+    offset = number_in(arg)
     name = await supplier_name(ctx, state["suppliers"][0])
     await ctx.reply(
         "CP-006",
@@ -147,28 +148,38 @@ async def _save(
                 await ctx.reply("CP-167")
             return
     series = numbers.Series(seams.settings.current.number_prefix, task.timezone, names)
-    made: list[tuple[records.Request, str]] = []
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         by = By(ctx.person, ctx.now)
-        for supplier_id in state["suppliers"]:
-            party = await catalog_api.get_supplier(conn, ctx.areas, supplier_id)
-            if party is None:
-                continue
-            new = records.NewRequest(
-                party.id,
-                party.currency,
-                tuple(read_lines(state["lines"])),
-                state["place"],
-                day,
-                state["folder_id"],
-            )
-            request = await records.create_request(conn, by, new, state["number"] or series)
-            made.append((request, party.short_name))
-            await _ready(ctx, request, party, new.lines)
+        made = await _create(ctx, by, state, day, series)
         if state_at(ctx, SAVING) is not None:
             await ctx.close_focus()
     await drive.make_folders(task.transaction, seams, by, made)
+
+
+async def _create(
+    ctx: ModuleContext, by: By, state: dict[str, Any], day: date, series: numbers.Series
+) -> list[tuple[records.Request, str]]:
+    """One draft a supplier, each paired with its short name; CP-099 when all was asked meanwhile."""
+    lines = tuple(read_lines(state["lines"]))
+    if state["number"]:
+        asked = await records.claim_asked(ctx.conn, state["number"])
+        lines = tuple(line for line in lines if line.product_id not in asked)
+    if not lines:
+        await ctx.reply("CP-099")
+        return []
+    made: list[tuple[records.Request, str]] = []
+    number: str | numbers.Series | records.Request = state["number"] or series
+    for supplier_id in state["suppliers"]:
+        party = await catalog_api.get_supplier(ctx.conn, ctx.areas, supplier_id)
+        if party is None:
+            continue
+        new = records.NewRequest(party.id, party.currency, lines, state["place"], day, state["folder_id"])
+        request = await records.create_request(ctx.conn, by, new, number)
+        number = state["number"] or request
+        made.append((request, party.short_name))
+        await _ready(ctx, request, party, new.lines)
+    return made
 
 
 async def _ready(

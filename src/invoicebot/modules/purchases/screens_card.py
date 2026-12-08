@@ -11,17 +11,17 @@ from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import records, rights
 from invoicebot.modules.purchases.screens import (
     OPEN_STATES,
+    ROWS,
     SCREENS,
     Seams,
     button,
     listing,
+    number_in,
     screen,
     supplier_name,
     visible_request,
 )
 
-#: No list is longer, its "Más" row included (R-Q19).
-_ROWS = 10
 _STATE_TEXTS = {
     "draft": "CP-501",
     "sent": "CP-502",
@@ -34,10 +34,10 @@ _STATE_TEXTS = {
 @screen("list")
 async def _list(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """CP-089, the admin CP-090: the requests this person may see, newest first."""
-    offset = int(arg) if arg.isdecimal() else 0
+    offset = number_in(arg)
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    found = await records.recent(ctx.conn, visible, offset=offset, limit=_ROWS + 1)
-    shown = found if len(found) <= _ROWS else found[: _ROWS - 1]
+    found = await records.recent(ctx.conn, visible, offset=offset, limit=ROWS + 1)
+    shown = found if len(found) <= ROWS else found[: ROWS - 1]
     rows = []
     for request in shown:
         described = ctx.texts["CP-503"].format(
