@@ -91,6 +91,7 @@ class File:
     added_by: str
     added_at: datetime
     source_message_id: str | None
+    total_unconfirmed: bool = False
 
 
 #: What a value is remembered for (R-E14).
@@ -432,12 +433,34 @@ async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new
     return added
 
 
-async def set_read(conn: AsyncConnection[Any], file_id: int, doc: str | None, total: Decimal | None) -> None:
-    """Keep the number and total a filed document states; a None leaves what was there."""
+async def set_read(
+    conn: AsyncConnection[Any],
+    file_id: int,
+    doc: str | None,
+    total: Decimal | None,
+    *,
+    unconfirmed: bool = False,
+) -> None:
+    """Keep the number and total a filed document states; a None leaves what was there.
+
+    ``unconfirmed`` marks a total that waits for the admin (R-E25).
+    """
     await conn.execute(
-        "UPDATE exports_files SET doc = coalesce(%s, doc), total = coalesce(%s, total) WHERE id = %s",
-        (doc, total, file_id),
+        "UPDATE exports_files SET doc = coalesce(%s, doc), total = coalesce(%s, total),"
+        " total_unconfirmed = total_unconfirmed OR %s WHERE id = %s",
+        (doc, total, unconfirmed, file_id),
     )
+
+
+async def confirm_totals(conn: AsyncConnection[Any], by: By, operation: Operation) -> None:
+    """The admin takes the typed totals of the operation's files as right (R-E25)."""
+    cur = await conn.execute(
+        "UPDATE exports_files SET total_unconfirmed = false"
+        " WHERE operation_id = %s AND total_unconfirmed RETURNING id",
+        (operation.id,),
+    )
+    ids = sorted(row[0] for row in await cur.fetchall())
+    await audit_change(conn, by, "file", operation.number, {"totals_confirmed": ids})
 
 
 async def files_of(conn: AsyncConnection[Any], operation_id: int) -> list[File]:

@@ -10,8 +10,9 @@ from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
+from invoicebot.kernel import export_amounts
 from invoicebot.kernel.files import FileText, InvoiceLine
-from invoicebot.modules.exports import checks
+from invoicebot.modules.exports import checks, records
 from invoicebot.modules.exports.unit import code
 
 # shortcut: SOL's usual wording; no real export invoice PDF was at hand. An XML does not need it.
@@ -168,3 +169,16 @@ def typed_total(text: str) -> Decimal | None:
         return None
     total = _number(text.strip())
     return total if 0 < total < _TOTAL_LIMIT else None
+
+
+def waiting_totals(filed: Sequence[records.File], total: Decimal) -> list[records.File]:
+    """The typed totals the admin must confirm before invoices less notes may stand for ``total``.
+
+    Empty when no counted file has one, or when the sum does not match anyway (R-E25).
+    """
+    issued = [f for f in filed if f.kind in ("invoice", export_amounts.NOTE)]
+    counted = export_amounts.counted(issued)
+    if any(f.total is None for f in counted):
+        return []
+    net = export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
+    return [f for f in counted if f.total_unconfirmed] if net == total else []

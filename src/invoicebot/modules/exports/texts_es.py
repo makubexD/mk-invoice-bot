@@ -79,6 +79,10 @@ EXPORTS = Catalog(
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
         "EM-067": "Importe total del documento:",
+        "EM-068": (
+            "Con los importes escritos a mano, facturas menos notas dan {total}, como la proforma."
+            "\n{typed}\nFalta que el administrador los confirme."
+        ),
         "EM-069": "La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.",
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
@@ -239,6 +243,7 @@ EXPORTS = Catalog(
         "EM-532": "Firma del packing",
         "EM-533": "Nuevo PDF",
         "EM-534": "{lines}",
+        "EM-535": "Confirmar importes",
         "EM-536": "Cerrar operación",
     },
     kinds={
@@ -338,6 +343,7 @@ EXPORTS = Catalog(
                 "EM-531",
                 "EM-532",
                 "EM-533",
+                "EM-535",
                 "EM-536",
             ),
             LABEL,

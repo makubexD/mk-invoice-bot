@@ -244,6 +244,10 @@ async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[r
     """EM-052; the invoice step is done exactly while the sum is the proforma's."""
     proforma = await agreed_proforma(ctx, operation)
     net = export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
+    if waiting := invoice.waiting_totals(counted, proforma.total):
+        await _unaccept(ctx, operation)
+        await _ask_admin(ctx, operation, proforma, waiting)
+        return
     right = net == proforma.total
     if right:
         changes = {"invoice_ok_at": ctx.now, "invoice_ok_by": ctx.person}
@@ -260,6 +264,52 @@ async def _sum(ctx: ModuleContext, operation: records.Operation, counted: list[r
         "verdict": ctx.texts["EM-521" if right else "EM-522"],
     }
     await ctx.reply("EM-052", record=operation.number, buttons=buttons, **values)
+
+
+async def _ask_admin(
+    ctx: ModuleContext, operation: records.Operation, proforma: Proforma, waiting: list[records.File]
+) -> None:
+    """EM-068: the sum matches, but rests on totals the admin has not confirmed (R-E25)."""
+    typed = "\n".join(
+        f"{ctx.texts['EM-165' if f.kind == _NOTE else 'EM-164']} {f.doc or ''}: "
+        f"{money(f.total or Decimal(0), proforma.currency)}"
+        for f in waiting
+    )
+    buttons: tuple[Button, ...] = (button("open", ctx.texts["EM-117"], operation.id),)
+    if rights.allowed(ctx.areas, "accept"):
+        newest = (await _issued(ctx, operation))[-1].id
+        confirm = button("totalsok", ctx.texts["EM-535"], f"{operation.id}_{newest}")
+        buttons = (confirm, *buttons)
+    total = money(proforma.total, proforma.currency)
+    await ctx.reply("EM-068", record=operation.number, buttons=buttons, typed=typed, total=total)
+
+
+@screen("totals")
+async def _totals(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Confirmar importes" on the card: shows what is to be confirmed."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    proforma = await agreed_proforma(ctx, operation)
+    if not (waiting := invoice.waiting_totals(await _issued(ctx, operation), proforma.total)):
+        await card(ctx, seams, operation.id)
+        return
+    await _ask_admin(ctx, operation, proforma, waiting)
+
+
+@screen("totalsok")
+async def _totals_stand(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """The admin's confirmation, while no other file was filed since (R-E2, R-E25)."""
+    operation_arg, _, file_arg = arg.partition("_")
+    if (operation := await workable(ctx, operation_arg)) is None:
+        return
+    filed = await _issued(ctx, operation)
+    pending = (await documents.get(ctx.conn, operation.id)).invoice_ok_at is None
+    current = bool(filed) and str(filed[-1].id) == file_arg and pending
+    if not current or not rights.allowed(ctx.areas, "accept"):
+        await card(ctx, seams, operation.id)
+        return
+    await records.confirm_totals(ctx.conn, By(ctx.person, ctx.now), operation)
+    await _sum(ctx, operation, export_amounts.counted(await _issued(ctx, operation)))
 
 
 @screen("correct")
@@ -312,7 +362,8 @@ async def _typed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: 
         hint = ctx.texts["EM-065" if state.get("field") == "doc" else "EM-067"]
         await ctx.reply("EM-066", record=operation.number, hint=hint)
         return
-    await records.set_read(ctx.conn, int(state["file"]), doc, total)
+    typed = total is not None and not rights.allowed(ctx.areas, "accept")
+    await records.set_read(ctx.conn, int(state["file"]), doc, total, unconfirmed=typed)
     await _settle(ctx, operation)
 
 
