@@ -494,6 +494,8 @@ uv run python scripts/regress_telegram.py --reset ~/.config/invoicebot-e2e/scena
 
 ## 19. ERP modules (R-K17, R-K18, R-K24)
 
+The order to turn the modules on, and what each one needs, is in [turn-on.md](turn-on.md).
+
 The ERP modules sit in front of capture; capture works the same with every module off.
 
 1. **Turn a module on.** Copy `config/erp.example.yaml` to `$LIVE_ROOT/config/erp.yaml`, beside `config.yaml`, and
@@ -613,7 +615,7 @@ the check of a past month compares the new code with them. A new account, and ev
 
 `/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in
 `k_people.email`; the audit row says the field changed and never holds the address. When you change someone else's, the bot tells them
-who did it and the address (`AD-033`, `AD-034`). Nothing sends mail to it yet.
+who did it and the address (`AD-033`, `AD-034`). Quotation mail copies it (R-Q14).
 
 ### Cotizaciones: host settings (mvp2b spec R-Q2)
 
@@ -624,8 +626,8 @@ remove them before rolling back to such an image.
 - `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
   add the key, then sign the account in again (§1) so the stored token gets the scopes to read, draft and send.
   `mail.poll_minutes` defaults to 5. If it is also the account of Gastos or the statements, that one stored token
-  can read and send the company's mail as well as use Drive and Sheets. Nothing sends mail yet, so add the key
-  only when you need it.
+  can read and send the company's mail as well as use Drive and Sheets. Add the key only when a module that uses
+  mail is turned on.
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 
@@ -648,7 +650,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
 - **Turn it on.** In `$LIVE_ROOT/config/erp.yaml`, set `enabled: [admin, catalog]`, then check and restart as in
   step 1. The check also reads `modules.catalog` and its dictionary. Every setting has a default;
   `config/erp.example.yaml` shows them.
-- **RUC lookups use the fake** until `sunat.port: mk_sunat` works (E2a, §20); this build cannot start with it. With
+- **RUC lookups use the fake** until `sunat.port: mk_sunat` is set (§20, §22). With
   `port: fake` and no `fake_data` (production allows none), the fake knows no taxpayer: every new valid RUC answers
   CA-005 ("SUNAT no tiene el RUC"), so no supplier can be added by RUC yet. A development config can list test
   taxpayers in `sunat.fake_data`.
@@ -668,7 +670,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   120 characters, at most 8 entries and no repeated code. Take the real values from the company's Ficha RUC (SUNAT
   SOL) and put them only in the live `erp.yaml`. An empty or missing list means branches are saved without an anexo.
   `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then restart. A
-  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns the catalog off.
+  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns every module off.
 - **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
   because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
   runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in
@@ -680,7 +682,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
           WHERE c.oid = 'catalog_prices'::regclass ORDER BY 1, 2"
   ```
 
-- **First load.** Importing the existing catalog from the company Drive and mailbox is a later phase (E3b).
+- **First load.** Importing the existing catalog from the company Drive and mailbox: see "Catálogo: primera carga" below.
 
 #### Give or take away "Catálogo" (R-C1, R-C18)
 
@@ -800,7 +802,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
-  with only those five keys if you like, and do **not** add `bank` to `enabled` (see "Estados de cuenta"). The
+  with only those five keys if `bank` is off (`bank` itself needs the full account, see "Estados de cuenta"). The
   monthly check compares banks only once `bank` is on (E-D190).
 
 - **Check the book first.** The bot reads the book as it is:
@@ -1197,8 +1199,8 @@ It answers `{"success": true}`. The same command without `-X POST` lists the sub
 
 ### Compras (`purchases`): keep it off
 
-Do not add `purchases` to the host config yet. Still to build: the mail steps of E5a, E5b and E5c, later versions,
-refunds and credit notes, and cancelling. When they are done, turn it on after P1 to P8 of
+Do not add `purchases` to the host config yet. What is still to build is listed in [turn-on.md](turn-on.md), step 9.
+When it is done, turn it on after P1 to P8 of
 `specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
 
 ### Embarques (`exports`)
