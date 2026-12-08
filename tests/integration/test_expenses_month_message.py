@@ -273,7 +273,8 @@ async def _book_row(pool: Pool, sheet: FakeSheet, tab: str, out: str) -> None:
 async def _books(pool: Pool, tmp_path: Path, sheet: FakeSheet, **settings: Any) -> tuple[str, Any]:
     """Run the check and return the message and what was saved of the two books."""
     chat = _chat(pool, tmp_path, "telegram", FakeFolders(_ROOT), sheet=sheet)
-    chat.erp_modules = {"expenses": SETTINGS | settings}
+    bank = settings.pop("bank", None)
+    chat.erp_modules = {"expenses": SETTINGS | settings} | ({"bank": bank} if bank else {})
     [sent] = await _daily(chat, 3)
     async with pool.connection() as conn:
         row = await (await conn.execute("SELECT result FROM expenses_checks")).fetchone()
@@ -303,6 +304,20 @@ async def test_a_differing_pair_is_named_with_the_amount(db_pool: Pool, tmp_path
 
     assert text.endswith("\nLibro antiguo y libro nuevo: difieren en BCA · PEN (S/ 12.50)")
     assert books == {"match": False}
+
+
+async def test_a_differing_pair_of_an_account_is_named_by_its_title(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G38: GA-030 names a configured account as the bank lines do."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "10.00")
+    sheet.seed(_BOOK, "2025", 7, ["BCA", "20/11/2026", "Peaje", None, Decimal("22.50")])
+    account = {"code": "a", "name": "Banco A", "currency": "PEN", "sheet_code": "BCA"}
+
+    text, _ = await _books(
+        db_pool, tmp_path, sheet, generated_book="generated-file", bank={"accounts": [account]}
+    )
+
+    assert "Libro antiguo y libro nuevo: difieren en Banco A · PEN (S/ 12.50)" in text
 
 
 async def test_without_a_generated_book_there_is_no_line(db_pool: Pool, tmp_path: Path) -> None:

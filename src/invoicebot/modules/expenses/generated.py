@@ -21,7 +21,7 @@ from invoicebot.modules.expenses.records import BookRow, Tx
 logger = logging.getLogger(__name__)
 
 _ALL_TAB = "Todos"
-_TOTAL_HEADINGS: tuple[Cell, ...] = ("Banco", "Moneda", "Ingresos", "Egresos")
+_TOTAL_HEADINGS: tuple[Cell, ...] = ("Banco", "Moneda", "Entradas", "Salidas")
 #: Columns H to J are the owner's own: never stored, so left empty.
 _OWNERS: tuple[Cell, ...] = (None, None, None)
 #: The book's columns A to K.
@@ -29,10 +29,10 @@ _HEADINGS: tuple[Cell, ...] = (
     "Banco",
     "Fecha",
     "Concepto",
-    "Ingreso S/",
-    "Egreso S/",
-    "Ingreso US$",
-    "Egreso US$",
+    "Entrada S/",
+    "Salida S/",
+    "Entrada US$",
+    "Salida US$",
     *_OWNERS,
     "Etiqueta",
 )
