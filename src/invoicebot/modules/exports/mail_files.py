@@ -1,7 +1,7 @@
 """The files a mail brought, saved in ``5_Correos`` after the watch's commit (R-E34, R-E35).
 
 Names and bytes are a stranger's: the saved name is ours and the content decides what is kept. A mail
-whose files could not be saved stays waiting and is tried again.
+whose files could not be saved stays waiting and is tried again, a few times (E-D482).
 """
 
 from __future__ import annotations
@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 
 #: The most files of one mail that are kept.
 _MAX_FILES: Final = 5
+#: The runs, one a minute, a mail is tried while the mailbox or the folder cannot be reached.
+_MAX_ATTEMPTS: Final = 10
 _NAME_SHOWN: Final = 60
 _WORD: Final = "correo"
 MIMES: Final[Mapping[str, str]] = {"pdf": "application/pdf", "jpg": "image/jpeg", "png": "image/png"}
@@ -37,7 +39,7 @@ OFFERED: Final = ("booking", "ticket", "bl_draft", "bl_final", "dam")
 
 
 async def run(task: TaskContext, seams: Seams) -> None:
-    """Read every waiting mail; one that fails is left for the next run."""
+    """Read every waiting mail; one that fails is tried again until it is given up."""
     if (mailbox := seams.mail) is None:
         return
     async with task.transaction() as conn:
@@ -47,6 +49,16 @@ async def run(task: TaskContext, seams: Seams) -> None:
             await _read_mail(task, seams, mailbox, row)
         except (StorageUnavailable, StorageRefused) as err:
             logger.warning("exports mail %s: not read: %s", row.message_id, type(err).__name__)
+            await _failed(task, row, refused=isinstance(err, StorageRefused))
+
+
+async def _failed(task: TaskContext, row: records.MailRow, *, refused: bool) -> None:
+    """Count the failure; a refusal, or one too many, is told (EM-088) and not tried again."""
+    async with task.transaction() as conn:
+        tried = await records.count_attempt(conn, row.message_id)
+        operation = await records.get_operation(conn, row.operation_id or 0)
+    if operation is not None and (refused or tried >= _MAX_ATTEMPTS):
+        await _give_up(task, operation, row.message_id, "EM-088")
 
 
 async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row: records.MailRow) -> None:
@@ -64,7 +76,7 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
             await mail_in.offer(task, conn, operation, mail)
             await records.set_mail_kind(conn, row.message_id, "files")
     if mail.oversized and (theirs or forwarder):
-        await _give_up(task, operation, row.message_id, "EM-087", mail.sender)
+        await _give_up(task, operation, row.message_id, "EM-087", sender=mail.sender)
         return
     found = await mailbox.attachments(row.message_id) if theirs or forwarder else ()
     for part, file in enumerate(found[:_MAX_FILES]):
@@ -74,7 +86,7 @@ async def _read_mail(task: TaskContext, seams: Seams, mailbox: CompanyMail, row:
 
 
 async def _give_up(
-    task: TaskContext, operation: records.Operation, message_id: str, text_id: str, sender: str
+    task: TaskContext, operation: records.Operation, message_id: str, text_id: str, sender: str = ""
 ) -> None:
     """Tell that the mail has to be opened in Gmail, and read it no more, in one transaction."""
     async with task.transaction() as conn:

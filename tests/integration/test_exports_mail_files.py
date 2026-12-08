@@ -29,7 +29,7 @@ from invoicebot.kernel.files import FileText, MediaFile
 from invoicebot.kernel.mail_send import MailSender
 from invoicebot.kernel.mail_watch import MailWatch
 from invoicebot.kernel.registry import PeriodicTask, TaskContext
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -195,3 +195,21 @@ async def test_a_mail_too_big_to_read_is_told_once(files: Files, sender: str) ->
     [told] = await sent(files.rig.pool, "EM-087")
     assert sender in told.text
     assert await files.saved() == []
+
+
+@pytest.mark.parametrize(("error", "runs"), [(StorageUnavailable("down"), 10), (StorageRefused("no"), 1)])
+async def test_a_mail_that_keeps_failing_is_given_up_and_told(
+    files: Files, error: Exception, runs: int
+) -> None:
+    """R-E34: a few tries while it cannot be reached, one when refused; then told, once."""
+    await files.arrives(("a.pdf", PDF))
+    files.rig.mail.fail["attachments"] = [error] * (runs + 1)
+
+    for _ in range(runs - 1):
+        await files.run()
+    assert await sent(files.rig.pool, "EM-088") == []
+    await files.run()
+    await files.run()
+
+    assert len(await sent(files.rig.pool, "EM-088")) == 1
+    assert len(files.rig.mail.fail["attachments"]) == 1  # not tried again
