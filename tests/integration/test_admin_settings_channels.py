@@ -166,7 +166,7 @@ async def test_a_list_of_long_pairs_fits_the_channel(db_pool: Pool, tmp_path: Pa
 async def test_every_single_value_kind_fits_the_channel(
     db_pool: Pool, tmp_path: Path, channel: Channel, monkeypatch: pytest.MonkeyPatch
 ) -> None:
-    """R-A15, R-A17: percent, text, time and a long choice list, each card and question."""
+    """R-A15, R-A17: percent, text, time, day and a long choice list, each card and question."""
     accounts = tuple((f"ACC{n}", f"Cuenta {n} {_LONG}") for n in range(1, 11))
     monkeypatch.setattr("integration.test_admin_settings_kinds.ACCOUNTS", accounts)
     chat = await _shop_chat(db_pool, tmp_path, Trade(), channel, TRADE_YAML)
@@ -181,7 +181,7 @@ async def test_every_single_value_kind_fits_the_channel(
                 await _step(chat, question, "Más")
             seen += 1
 
-    assert seen == 5
+    assert seen == 6
 
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])

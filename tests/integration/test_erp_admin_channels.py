@@ -282,12 +282,13 @@ async def test_admin_command_shows_the_menu(chats: _Chats) -> None:
 
 @pytest.mark.parametrize("catalog_enabled", [True])
 async def test_menu_with_the_catalog_has_its_row(chats: _Chats) -> None:
-    """R-C3, R-K16: with the catalog enabled AD-001 has five rows, the fourth opening the catalog."""
+    """R-C3, R-K16, R-A2: the catalog adds "Ajustes" for its setting and its own row."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Catálogo", "Salir"]
-    assert reply.buttons[3].id == "cat_open"
+    titles = [b.title for b in reply.buttons]
+    assert titles == ["Personas", "Permisos", "Mensajes", "Ajustes", "Catálogo", "Salir"]
+    assert reply.buttons[4].id == "cat_open"
 
 
 @pytest.mark.parametrize("catalog_enabled", [True])
