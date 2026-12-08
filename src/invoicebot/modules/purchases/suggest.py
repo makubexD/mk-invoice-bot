@@ -44,7 +44,8 @@ async def to_buy(
         product = await catalog_api.get_product(conn, areas, product_id)
         if product is None or product.id in asked:
             continue
-        bought = quantity * product.factor
+        # Shown to the person before anything is saved, so a capped number is seen.
+        bought = min(quantity * product.factor, records.QUANTITY_MAX)
         lines.append(records.Line(product.id, product.id, bought, product.purchase_unit))
     return lines
 

@@ -28,6 +28,7 @@ from integration.purchases_chat import (  # noqa: F401  clean_purchases is autou
 from integration.test_catalog_api import NOW, SEEDED_GROUPS, _product, _supplier
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.kernel import store
+from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.context import context_for
 from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import api as catalog_api
@@ -285,3 +286,16 @@ async def test_a_person_without_compras_is_refused(db_pool: Pool, tmp_path: Path
 
     assert not started
     assert list(replies) == []
+
+
+async def test_a_sale_quantity_too_big_for_the_request_is_capped(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q52: the factor can take a quantity past its column; the person sees the capped number."""
+    (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
+    await _price(db_pool, soda, alfa, date(2027, 1, 14))
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_products SET factor = 12 WHERE id = %s", (soda,))
+    chat = purchases_chat(db_pool, tmp_path, "telegram")
+
+    _, replies = await _ask(db_pool, chat, [(soda, records.QUANTITY_MAX)])
+
+    assert plain(records.QUANTITY_MAX) in replies[-1].text
