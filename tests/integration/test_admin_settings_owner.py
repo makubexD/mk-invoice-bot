@@ -22,7 +22,11 @@ async def chats(db_pool: Pool, tmp_path: Path) -> AsyncIterator[tuple[Chat, Chat
     """The owner's chat and the chat of a person who was granted the admin area."""
     owner = await start(db_pool, tmp_path, Shop(), yaml_text="enabled: [admin]\n")
     yield owner, await _granted(db_pool, owner)
-    async with db_pool.connection() as conn:
+    await _forget_windows(db_pool)
+
+
+async def _forget_windows(pool: Pool) -> None:
+    async with pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient IN (%s, 'ana')", (OWNER,))
 
 
@@ -75,14 +79,33 @@ async def test_the_owner_switches_paying_on_and_another_admin_off(chats: tuple[C
     assert await _stored(owner.pool) == {}
 
 
-async def test_another_admin_cannot_restore_a_paying_original(db_pool: Pool, tmp_path: Path) -> None:
-    """E-D226: when the host file pays, "Original" would switch paying on again."""
+async def test_save_checks_who_presses_it(chats: tuple[Chat, Chat]) -> None:
+    """E-D226: a preview already open does not outlive the owner's role."""
+    owner, _ana = chats
+    preview = await _choose(owner, "Pagar plantillas")
+    owner.role = "admin"
+
+    [answer] = await owner.press(preview, "Guardar")
+
+    assert answer.rule_id == "AD-154"
+    assert await _stored(owner.pool) == {}
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def paying_host(db_pool: Pool, tmp_path: Path) -> AsyncIterator[tuple[Chat, Chat]]:
+    """As ``chats``, with a host file that pays."""
     owner = await start(db_pool, tmp_path, Shop(), yaml_text=HOST_PAYS)
-    ana = await _granted(db_pool, owner)
+    yield owner, await _granted(db_pool, owner)
+    await _forget_windows(db_pool)
+
+
+async def test_another_admin_cannot_restore_a_paying_original(paying_host: tuple[Chat, Chat]) -> None:
+    """E-D226: when the host file pays, "Original" would switch paying on again."""
+    owner, ana = paying_host
     await owner.press(await _choose(owner, "No pagar"), "Guardar")
 
     [question] = await ana.press(await _card(ana), "Original")
     [answer] = await ana.press(question, "Sí, volver")
 
     assert answer.rule_id == "AD-154"
-    assert await _stored(db_pool) == {"admin.whatsapp_paid_templates": "off"}
+    assert await _stored(owner.pool) == {"admin.whatsapp_paid_templates": "off"}
