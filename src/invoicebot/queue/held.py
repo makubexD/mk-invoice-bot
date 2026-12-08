@@ -6,7 +6,7 @@ leaves an entry already marked released, so it can come back if that channel nev
 function here commits: the caller owns the transaction.
 """
 
-from collections.abc import Awaitable, Callable, Container, Mapping
+from collections.abc import Awaitable, Callable, Container, Mapping, Sequence
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta
 from typing import Any
@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 from invoicebot.config.models import HeldNotices
 
 OVERFLOWED = "held limit reached"
+AREA_LOST = "area no longer held"
 #: WhatsApp dates a message in whole seconds on its own clock, so one written while a send was
 #: deciding to hold can read as slightly older than the hold.
 _CLOCK_SLACK = timedelta(minutes=1)
@@ -73,6 +74,15 @@ _OVERFLOW_SQL = """
         RETURNING outbox_id
     )
     UPDATE outbox SET state = 'dead', last_error = %(overflowed)s
+    WHERE id IN (SELECT outbox_id FROM given_up)
+"""
+_GIVE_UP_SQL = """
+    WITH given_up AS (
+        UPDATE k_held_messages SET released_at = now()
+        WHERE profile_id = %(to)s AND released_at IS NULL AND rule_id ^@ ANY(%(prefixes)s::text[])
+        RETURNING outbox_id
+    )
+    UPDATE outbox SET state = 'dead', last_error = %(reason)s
     WHERE id IN (SELECT outbox_id FROM given_up)
 """
 _RELEASE_SQL = """
@@ -161,6 +171,11 @@ async def _give_up_oldest(conn: AsyncConnection[Any], recipient: str, policy: Ho
         {"overflowed": OVERFLOWED, "to": recipient, "keep": policy.limits.max_per_person},
     )
     return cur.rowcount > 0
+
+
+async def give_up(conn: AsyncConnection[Any], recipient: str, prefixes: Sequence[str], reason: str) -> None:
+    """Drop what is held for ``recipient`` under one of these rule id ``prefixes``, never to be sent."""
+    await conn.execute(_GIVE_UP_SQL, {"to": recipient, "prefixes": list(prefixes), "reason": reason})
 
 
 async def release(conn: AsyncConnection[Any], limits: HeldNotices, recipient: str | None = None) -> None:

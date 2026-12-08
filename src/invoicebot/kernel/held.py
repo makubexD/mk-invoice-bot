@@ -5,7 +5,7 @@ What is held, and where, is :mod:`invoicebot.queue.held`'s job.
 
 from __future__ import annotations
 
-from collections.abc import Container
+from collections.abc import Container, Sequence
 from typing import Any, Final
 
 from psycopg import AsyncConnection
@@ -59,14 +59,18 @@ class HeldNotice:
             )
 
 
-async def release(conn: AsyncConnection[Any], message: InboundMessage, limits: HeldNotices) -> None:
+async def release(
+    conn: AsyncConnection[Any], message: InboundMessage, limits: HeldNotices, refused: Sequence[str]
+) -> None:
     """On a WhatsApp message, open the person's window and queue what was held, oldest first (R-Q8).
 
     One transaction of its own, before the message is handled, so the held messages go out first.
+    What is held under a ``refused`` text id prefix is for an area the person lost: it is dropped.
     """
     if message.channel != _CHANNEL:
         return
     async with conn.transaction():
         await touch_window(conn, _CHANNEL, message.profile_id, message.received_at)
         if await window_open(conn, _CHANNEL, message.profile_id):  # not a late redelivery
+            await held.give_up(conn, message.profile_id, refused, held.AREA_LOST)
             await held.release(conn, limits, message.profile_id)
