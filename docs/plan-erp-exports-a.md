@@ -233,3 +233,14 @@ Files: `tests/integration/test_exports_flow.py`, `docs/architecture.md`, `docs/r
 - Full gate of `CLAUDE.md`, then `py-code-reviewer` and `py-security-auditor` on the whole diff (R-E5, uploaded files,
   pasted text).
 - Test: `uv run pytest -q tests/integration/test_exports_flow.py`.
+
+## Step 20: who sees the amount collected `[inline: owner decision added at the finish]`
+
+Files: `modules/exports/settings.py`, `module.py`, `rights.py`, `screens_card.py`, `texts_es.py`,
+`tests/integration/test_exports_card.py`.
+
+- E-D419 (owner, 2026-12-08): the setting `exports.collected_visible_to`, `admin` (default) or `embarques`, edited in
+  /admin "Ajustes" (label EM-525, choices EM-526 and EM-527). Nothing about who sees it stays fixed in code.
+- Cases: by default a person with only `embarques` sees no amount and the admin does; set to `embarques`, both see it;
+  the choice made in Ajustes applies without a restart.
+- Test: `uv run pytest -q tests/integration/test_exports_card.py`.
