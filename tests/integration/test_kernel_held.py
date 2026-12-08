@@ -13,17 +13,18 @@ import pytest
 import pytest_asyncio
 from code_key import CODE_KEY
 
-from invoicebot.channels.base import Button, ChannelName, InboundMessage, OutboundMessage
+from invoicebot.channels.base import Button, ChannelName, InboundMessage, OutboundMessage, SenderRole
 from invoicebot.channels.whatsapp.client import WhatsAppClient
 from invoicebot.channels.whatsapp.transport import PaidTemplates, address_book, make_transport
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
+from invoicebot.kernel import store
 from invoicebot.kernel.config import NoticeTemplate
 from invoicebot.kernel.context import DEFAULT_CHANNEL, KernelServices
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import NOTICES_PRESS, HeldNotice
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import Registry
+from invoicebot.kernel.registry import Module, ModuleContext, Registry
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.queue.outbox import OutboxSender, Transport, add
 from invoicebot.store.db import Pool
@@ -35,6 +36,7 @@ PERSON = "p-held"
 NUMBER = "51999999999"
 BEARER = "synthetic-bearer-value"
 TEXT_ID = "AD-901"
+EXPENSE_ID = "GA-901"
 TEMPLATE = NoticeTemplate(name="example_notices", language="es")
 CHANNEL = WhatsAppChannel(
     kind="whatsapp_cloud",
@@ -94,7 +96,7 @@ def _transport(
 
 
 def _notice(pool: Pool) -> HeldNotice:
-    return HeldNotice(pool, {TEXT_ID}, TEMPLATE)
+    return HeldNotice(pool, {TEXT_ID, EXPENSE_ID}, TEMPLATE)
 
 
 async def _queue(pool: Pool, text: str, *, rule_id: str = TEXT_ID, buttons: tuple[Button, ...] = ()) -> None:
@@ -141,17 +143,27 @@ def _door() -> FrontDoor:
         DbSenders(), lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", MenuSlot(), code_key=CODE_KEY
     )
     texts = LiveTexts([Catalog("AD-", {TEXT_ID: "Hola."})])
-    return FrontDoor(Registry.build((), frozenset()), timedelta(minutes=120), texts, services)
+    expenses = Module("expenses", "gastos", "Gastos", (), "ga_", _unused, Catalog("GA-", {}))
+    return FrontDoor(Registry.build((expenses,), frozenset()), timedelta(minutes=120), texts, services)
+
+
+async def _unused(_ctx: ModuleContext, _message: InboundMessage) -> None:
+    raise AssertionError("no message of these tests is the module's")
 
 
 async def _writes(
-    pool: Pool, *, channel: ChannelName = "whatsapp", text: str = "hola", button_id: str | None = None
+    pool: Pool,
+    *,
+    channel: ChannelName = "whatsapp",
+    text: str = "hola",
+    button_id: str | None = None,
+    role: SenderRole = "owner",
 ) -> bool:
     message = InboundMessage(
         channel=channel,
         external_id=f"held-{next(_ids)}",
         profile_id=PERSON,
-        sender_role="owner",
+        sender_role=role,
         text=text,
         button_id=button_id,
         received_at=datetime.now(UTC),
@@ -164,6 +176,7 @@ async def _writes(
 async def clean(db_pool: Pool) -> AsyncIterator[None]:
     """Start each test with nothing held, queued or received for the test person."""
     async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (PERSON,))
         await conn.execute("DELETE FROM k_held_messages")
         await conn.execute("DELETE FROM k_held_template")
         await conn.execute("DELETE FROM outbox")
@@ -364,3 +377,51 @@ async def test_without_a_notice_template_a_module_message_is_held(db_pool: Pool)
 
     assert await _held(db_pool) == ["uno"]
     assert meta.sent == []
+
+
+async def _hold_both(pool: Pool) -> None:
+    await _queue(pool, "gasto", rule_id=EXPENSE_ID)
+    await _queue(pool, "cobertura", rule_id=TEXT_ID)
+    await _deliver(pool, _transport(pool, Meta(), _notice(pool)))
+
+
+async def test_a_lost_area_drops_its_held_messages_and_keeps_the_rest(db_pool: Pool) -> None:
+    """R-Q8: a revoked grant's message is dead, an ``admin`` text still goes out."""
+    await _hold_both(db_pool)
+
+    await _writes(db_pool, role="sender")
+
+    assert [message["text"] for message in await _queued(db_pool)] == ["cobertura"]
+    async with db_pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT o.state, o.last_error, h.released_at IS NOT NULL FROM k_held_messages h "
+            "JOIN outbox o ON o.id = h.outbox_id WHERE h.rule_id = %s",
+            (EXPENSE_ID,),
+        )
+        assert await cur.fetchall() == [("dead", "area no longer held", True)]
+
+
+@pytest.mark.parametrize("covering", [False, True], ids=["own grant", "cover grant"])
+async def test_a_held_area_releases_its_messages(db_pool: Pool, covering: bool) -> None:
+    """R-Q8, R-K11: an own grant and a cover both count, oldest first."""
+    async with db_pool.connection() as conn:
+        now = datetime.now(UTC) - timedelta(minutes=1)
+        if covering:
+            cover = store.Cover(PERSON, "p-away", frozenset({"gastos"}), now + timedelta(days=1))
+            await store.add_cover(conn, cover, "p-owner", now)
+        else:
+            await store.grant(conn, PERSON, "gastos", "p-owner", now)
+    await _hold_both(db_pool)
+
+    await _writes(db_pool, role="sender")
+
+    assert [message["text"] for message in await _queued(db_pool)] == ["gasto", "cobertura"]
+
+
+async def test_the_owner_gets_every_held_message_without_grants(db_pool: Pool) -> None:
+    """R-Q8: the owner holds every area."""
+    await _hold_both(db_pool)
+
+    await _writes(db_pool)
+
+    assert [message["text"] for message in await _queued(db_pool)] == ["gasto", "cobertura"]

@@ -10,6 +10,23 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import SheetTab
 
 NAME = "receipts"
+#: Row 1 of the tab: the sheet sink's key column and its columns, in order (R-U2, R-U5). Typed again
+#: here because a module may not import capture; ``test_wiring_receipts`` keeps the two equal.
+HEADER = (
+    "Clave",
+    "Persona",
+    "Fecha",
+    "RUC",
+    "Razón social",
+    "Tipo",
+    "Serie-Número",
+    "Base",
+    "IGV",
+    "Total",
+    "Estado SUNAT",
+    "Foto",
+    "PDF",
+)
 #: A Drive or Sheets id, as capture's sinks accept it.
 _GOOGLE_ID = r"^[A-Za-z0-9_-]{10,200}$"
 

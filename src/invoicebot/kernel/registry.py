@@ -332,6 +332,8 @@ class Module:
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
+    #: What must run before capture files a row for this module's people (receipts spec R-U2).
+    before_filing: Callable[[], Awaitable[None]] | None = None
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

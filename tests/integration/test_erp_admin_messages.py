@@ -514,3 +514,18 @@ async def test_a_catalog_label_is_found_changed_and_restored(
     assert [asked.rule_id, saved.rule_id, done.rule_id] == ["AD-049", "AD-051", "AD-053"]
     if channel == "whatsapp":
         assert await _send_on_whatsapp(db_pool, tmp_path, chat.fake.sent) == len(chat.fake.sent)
+
+
+async def test_an_old_guardar_shows_the_card_and_the_newer_one_still_saves(db_pool: Pool, chat: Chat) -> None:
+    """R-A5: "Guardar" stores only the wording it was shown with; an unmarked one is old too."""
+    await _ask_to_change(chat, "AD-039")
+    [first] = await chat.send("Hola A")
+    [second] = await chat.send("Hola B")
+
+    for old in (next(b.id for b in first.buttons if b.title == "Guardar"), "ad_m_save_AD-039"):
+        await chat.send(button_id=old)
+        assert await _stored(db_pool) == {}
+
+    await chat.press(second, "Guardar")
+
+    assert await _stored(db_pool) == {"AD-039": "Hola B"}
