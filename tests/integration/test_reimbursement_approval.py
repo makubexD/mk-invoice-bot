@@ -18,6 +18,7 @@ from integration.catalog_chat import (
     DB_PERSON,
     OWNER,
     CatalogChat,
+    Channel,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
@@ -49,7 +50,9 @@ async def clean_money(db_pool: Pool) -> AsyncIterator[None]:
 class _World:
     """The fakes one test's approval writes into, and the chat that presses."""
 
-    def __init__(self, pool: Pool, tmp_path: Path, sender: str = OWNER) -> None:
+    def __init__(
+        self, pool: Pool, tmp_path: Path, sender: str = OWNER, channel: Channel = "telegram"
+    ) -> None:
         self.pool = pool
         self.tmp_path = tmp_path
         self.folders = FakeFolders()
@@ -66,8 +69,20 @@ class _World:
             receipt_release=self._release,
         )
         factories = {name: AVAILABLE[name] for name in ("catalog", "expenses", "receipts")}
-        self.chat = CatalogChat(pool, tmp_path, "telegram", factories=factories, deps=deps, sender=sender)
-        self.chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": BANK}
+        self._factories = factories
+        self._deps = deps
+        self.chat = self._chat(channel, sender)
+
+    def _chat(self, channel: Channel, sender: str) -> CatalogChat:
+        chat = CatalogChat(
+            self.pool, self.tmp_path, channel, factories=self._factories, deps=self._deps, sender=sender
+        )
+        chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": BANK}
+        return chat
+
+    def owner_chat(self, channel: Channel) -> CatalogChat:
+        """A second chat, the owner's, over the same fakes."""
+        return self._chat(channel, OWNER)
 
     async def _release(self, conn: Any, invoice_id: int) -> None:
         self.released.append(invoice_id)
