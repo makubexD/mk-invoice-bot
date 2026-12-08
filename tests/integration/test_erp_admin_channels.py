@@ -386,7 +386,14 @@ async def test_an_invite_neither_offers_catalogo_nor_takes_a_forged_choice(chats
     assert asked.rule_id == "AD-008"
     choices = await chats.send(OWNER, text="Eva Ejemplo")
     assert choices.rule_id == "AD-009"
-    assert [b.title for b in choices.buttons] == ["Ventas", "Compras", "Embarques", "Gastos", "Listo"]
+    assert [b.title for b in choices.buttons] == [
+        "Ventas",
+        "Compras",
+        "Embarques",
+        "Gastos",
+        "Recibos",
+        "Listo",
+    ]
 
     forged = await chats.send(OWNER, button_id="ad_choose_catalogo")
 
@@ -465,3 +472,13 @@ async def test_personas_with_many_people_fits_the_text_limit(chats: _Chats) -> N
     assert reply.rule_id == "AD-002"
     assert len(reply.text) <= TEXT_WITH_BUTTONS_MAX_CHARS
     assert "más." in reply.text
+
+
+async def test_every_area_and_its_rows_fit_one_whatsapp_list(chats: _Chats) -> None:
+    """R-U1, R-K16: the person screen offers Recibos and still has at most 10 rows."""
+    person = await chats.open_person("Yo")
+
+    titles = [button.title for button in person.buttons]
+
+    assert "Quitar Recibos" in titles
+    assert len(titles) <= 10

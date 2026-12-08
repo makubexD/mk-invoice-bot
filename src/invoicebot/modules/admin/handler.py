@@ -30,7 +30,7 @@ from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     AREAS,
-    BUSINESS_AREAS,
+    COVER_AREAS,
     INVITE_AREAS,
     ModuleContext,
     area_list,
@@ -442,14 +442,14 @@ class AdminHandler:
             await _covered_page(ctx, 0)
             return
         # Own areas only, so covers never chain; admin is never left in charge.
-        areas = await self._held(ctx, person.profile_id) - {"admin"}
+        areas = await self._held(ctx, person.profile_id) & set(COVER_AREAS)
         if not areas:
             await ctx.reply("AD-024", name=person.display_name)
             return
         state = {
             "covered": person.profile_id,
             "name": person.display_name,
-            "areas": [area for area in BUSINESS_AREAS if area in areas],
+            "areas": [area for area in COVER_AREAS if area in areas],
         }
         await self._holder_page(ctx, state, 0)
 

@@ -3,6 +3,9 @@
 from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
+#: R-U2, R-U8: a receipt user's help, and the answer while receipts are off.
+RECEIPTS_HELP = "K-018"
+RECEIPTS_OFF = "K-019"
 #: R-G26: what the file question calls the file, and its answer buttons.
 BUTTON_ATTACH_HERE = "K-112"
 BUTTON_IS_INVOICE = "K-113"
@@ -63,6 +66,8 @@ KERNEL = Catalog(
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
         "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
+        RECEIPTS_HELP: "Envíame la foto o el PDF de tu comprobante a nombre de la empresa.",
+        RECEIPTS_OFF: "Los recibos todavía no están listos. Avísale a quien te invitó.",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
         BUTTON_IS_INVOICE: "Es una factura",
         BUTTON_ATTACH: "Adjuntar",

@@ -978,6 +978,28 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 - **Monthly check (R-G34).** It gets one line per active account: the book's money in and out equals the statement's,
   or it differs and by how much, or the statement is missing, or its totals could not be read.
 
+### Recibos (receipts spec R-U1 to R-U8)
+
+People added in the bot send the company's receipts. A person with the area `recibos` sends a photo or PDF of a
+factura or boleta to the company's RUC; it is filed in one Drive folder, under `<name> (<id>)/<year>/<month>`, with a
+row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused. It is off until you turn it on.
+
+- **Turn it on.**
+  1. Make the Drive folder and the spreadsheet tab. Type this header in row 1 of the tab, one cell each; nothing
+     writes it: `Clave`, `Persona`, `Fecha`, `RUC`, `Razón social`, `Tipo`, `Serie-Número`, `Base`, `IGV`, `Total`,
+     `Estado SUNAT`, `Foto`, `PDF`.
+  2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
+     `config/erp.example.yaml`.
+  3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.
+  4. Check the file with `scripts/check_erp_config.py` and restart.
+- **Who may send.** Give "Recibos" in "Permisos", in an invite, or when you approve a request to join. Removing it
+  stops new receipts at once; receipts already accepted are still filed.
+- **Do not share the sheet or the folder with senders.** Each sender's confirmation carries the row and folder
+  links, and the tab holds everyone's receipts: never set it to "anyone with the link".
+- **Read "Estado SUNAT" before you pay one back:** a sender can file a receipt SUNAT does not confirm.
+- **Later changes.** "Ajustes" changes the folder and the sheet. A new tab needs the header too.
+- **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
+
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses

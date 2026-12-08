@@ -63,8 +63,10 @@ from invoicebot.erp_seams import (
     SeamInputs,
     bank_drive_account,
     expenses_settings,
+    receipts_settings,
     with_bank,
     with_expenses,
+    with_receipts,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
 from invoicebot.fetchers.base import Fetcher, FetchInvoice
@@ -157,6 +159,7 @@ from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import OutboxSender, Transport
 from invoicebot.queue.worker import HEAVY, Handler, Worker
 from invoicebot.reload import reload_config
+from invoicebot.routing.router import compile_rules
 from invoicebot.rules.messages_es import BACKUP_REASON_DESC, MESSAGES
 from invoicebot.runtime_config import ConfigRejected, RuntimeConfig, load_runtime_config
 from invoicebot.sandbox import (
@@ -189,6 +192,7 @@ from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
+from invoicebot.wiring import receipts as receipt_wiring
 from invoicebot.wiring.channels import (
     SENDER_HASH_KEY,
     ChannelBuilder,
@@ -465,20 +469,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
         handlers = {
             **_media_handlers(cfg, sources, settings, pool),
             **_portal_handlers(pool, probe_http, _probe_deps(pool, cfg, settings, prefixes)),
-            EXTRACT_STEP: make_extract_handler(
-                pool,
-                ExtractInputs(
-                    cfg.extraction,
-                    cfg.limits.media,
-                    settings.parsing_rules_path,
-                    frozenset({cfg.owner.ruc, cfg.work.ruc}),
-                    cfg.routing,
-                    cfg.owner.ruc,
-                    flows_by_profile(cfg.profiles),
-                ),
-                GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
-                helper_prefix=prefixes.image,
-            ),
+            EXTRACT_STEP: _extract_handler(pool, cfg, settings, prefixes),
             ROUTE_STEP: make_route_handler(pool, cfg, directory, rules),
             FETCH_STEP: make_fetch_handler(
                 pool,
@@ -508,10 +499,19 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             CAPTCHA_TIMEOUT_STEP: make_captcha_timeout_handler(pool, settings.data_dir),
             FETCH_KEY_STEP: _key_fetch_handler(pool, cfg, sunat_port, settings.data_dir),
         }
-        handlers.update(_validation_handlers(cfg, pool, http, sunat_secrets))
+        handlers |= _validation_handlers(cfg, pool, http, sunat_secrets)
         deliver = _deliver_handlers(settings, cfg, directory, graph_http, pool, store)
         handlers.update(_deliver_registry(cfg, deliver, http, pool, google_tokens, settings.data_dir))
-        worker = Worker(pool, handlers, on_dead=partial(notify_dead, profiles=cfg.profiles))
+        worker = Worker(
+            pool,
+            _for_receipt_users(
+                erp,
+                cfg,
+                _ViewSteps(pool, settings, prefixes, directory, http, sunat_secrets, sources, google_tokens),
+                handlers,
+            ),
+            on_dead=partial(notify_dead, profiles=cfg.profiles),
+        )
         github_app = _github_app(cfg, store, http)
         transports: dict[str, Transport] = {
             **{wiring.name: wiring.transport for wiring in wirings},
@@ -556,7 +556,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
 def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> ModuleDeps:
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
-    return with_bank(with_expenses(bare, seams), seams, unlocker)
+    return with_receipts(with_bank(with_expenses(bare, seams), seams, unlocker), seams)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
@@ -694,7 +694,12 @@ async def _erp_for(
     if not shared.enabled:
         return None
     return await erp_wiring(
-        pool, config_dir, cfg, AVAILABLE_MODULES, code_key=shared.get(SENDER_HASH_KEY), deps=deps
+        pool,
+        config_dir,
+        cfg,
+        AVAILABLE_MODULES,
+        code_key=shared.get(SENDER_HASH_KEY),
+        deps=replace(deps, receipt_intake=partial(receipt_wiring.intake, cfg)),
     )
 
 
@@ -791,6 +796,64 @@ def _validation_secrets(cfg: Config, store: SecretStore) -> Secrets | None:
     if not cfg.sunat.validez_api.enabled:
         return None
     return store.scoped(sunat.ADAPTER, set(sunat.SECRETS))
+
+
+def _extract_handler(pool: Pool, cfg: Config, settings: Settings, prefixes: HelperPrefixes) -> Handler:
+    """Build the ``extract`` handler for ``cfg`` (S3.11)."""
+    return make_extract_handler(
+        pool,
+        ExtractInputs(
+            cfg.extraction,
+            cfg.limits.media,
+            settings.parsing_rules_path,
+            frozenset({cfg.owner.ruc, cfg.work.ruc}),
+            cfg.routing,
+            cfg.owner.ruc,
+            flows_by_profile(cfg.profiles),
+        ),
+        GapContext(profiles=cfg.profiles, gaps_cfg=cfg.gaps),
+        helper_prefix=prefixes.image,
+    )
+
+
+@dataclass(frozen=True)
+class _ViewSteps:
+    """The process-wide parts of the handlers a receipt user's jobs are built with (R-U4)."""
+
+    pool: Pool
+    settings: Settings
+    prefixes: HelperPrefixes
+    directory: StoreDirectory
+    http: httpx.AsyncClient
+    sunat_secrets: Secrets | None
+    sources: Mapping[str, MediaSource]
+    google_tokens: Mapping[str, GoogleTokens]
+
+
+def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
+    """Build the config-reading handlers for one receipt user's ``view`` (R-U4, R-U5).
+
+    Their flow fetches nothing and files only to Google, so there are no fetchers and no OneDrive.
+    """
+    pool, data_dir = steps.pool, steps.settings.data_dir
+    return {
+        EXTRACT_STEP: _extract_handler(pool, view, steps.settings, steps.prefixes),
+        ROUTE_STEP: make_route_handler(pool, view, steps.directory, compile_rules(view.routing)),
+        FETCH_STEP: make_fetch_handler(pool, view, steps.directory, {}, data_dir),
+        ATTACH_STEP: make_attach_handler(pool, view, steps.sources, data_dir, view.limits.media),
+        **_validation_handlers(view, pool, steps.http, steps.sunat_secrets),
+        **_deliver_registry(view, None, steps.http, pool, steps.google_tokens, data_dir),
+    }
+
+
+def _for_receipt_users(
+    erp: ErpWiring | None, cfg: Config, steps: _ViewSteps, handlers: Mapping[str, Handler]
+) -> dict[str, Handler]:
+    """Return ``handlers`` with receipt users' jobs run on their own view, when ERP is on (R-U4)."""
+    if erp is None:
+        return dict(handlers)
+    jobs = receipt_wiring.PersonJobs(steps.pool, cfg, erp.services.db_senders, partial(_view_handlers, steps))
+    return receipt_wiring.per_person(jobs, erp.front_door.registry, handlers)
 
 
 def _validation_handlers(
@@ -1062,7 +1125,9 @@ def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
     expenses = expenses_settings(settings.config_path.parent)
     bank = bank_drive_account(settings.config_path.parent)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    return accounts if bank is None or bank in accounts else (*accounts, bank)
+    receipt = receipts_settings(settings.config_path.parent)
+    extra = (bank, None if receipt is None else receipt.account)
+    return (*accounts, *(account for account in extra if account is not None and account not in accounts))
 
 
 def _google_deliver_handler(

@@ -52,4 +52,5 @@ def test_gastos_is_a_business_area_everyone_in_charge_holds() -> None:
         "compras",
         "embarques",
         "gastos",
+        "recibos",
     ]

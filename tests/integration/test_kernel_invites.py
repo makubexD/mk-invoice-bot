@@ -68,7 +68,11 @@ def _production_registry() -> Registry:
     erp, roles = ErpConfig(enabled=tuple(AVAILABLE)), Roles(CREATOR, frozenset())
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
     return Registry.build(
-        (build(erp, roles, deps) for name, build in AVAILABLE.items() if name not in ("bank", "expenses")),
+        (
+            build(erp, roles, deps)
+            for name, build in AVAILABLE.items()
+            if name not in ("bank", "expenses", "receipts")
+        ),
         frozenset(COMMANDS),
     )
 
