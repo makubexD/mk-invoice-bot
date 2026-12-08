@@ -7,6 +7,7 @@ from functools import partial
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import (
     EXPORTS,
     ChoiceKind,
@@ -26,7 +27,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, handler, ids, reminders, screens, screens_files
+from invoicebot.modules.exports import gate, handler, ids, images, reminders, screens, screens_files
 from invoicebot.modules.exports.settings import ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
@@ -37,7 +38,7 @@ def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
     return (("admin", words["EM-526"]), (ids.AREA, words["EM-527"]))
 
 
-def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
+def _live(erp: ErpConfig, media: Media, slots: SlowSlots) -> LiveSection[ExportsSettings]:
     time, word = TimeKind(), TextKind()
     items = (
         Setting("exports.load_hour", EXPORTS, "EM-184", time),
@@ -51,6 +52,9 @@ def _live(erp: ErpConfig) -> LiveSection[ExportsSettings]:
         Setting("exports.bl_from", EXPORTS, "EM-192", time),
         Setting("exports.bl_until", EXPORTS, "EM-193", time),
         Setting("exports.collected_visible_to", EXPORTS, "EM-525", ChoiceKind(_collected_choices)),
+        Setting("exports.logo", EXPORTS, "EM-530", images.kind("logo", media, slots)),
+        Setting("exports.header", EXPORTS, "EM-531", images.kind("header", media, slots)),
+        Setting("exports.signature", EXPORTS, "EM-532", images.kind("signature", media, slots)),
     )
     follows = catalog_api.ANEXOS_KEY
     return LiveSection(exports_section(erp), ExportsSettings.model_validate, items, follows=follows)
@@ -69,7 +73,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("Drive is not wired")
     if deps.media is None:
         raise ModuleOff("the channels' files are not wired")
-    settings = _live(erp)
+    settings = _live(erp, deps.media, deps.slots)
     seams = screens.Seams(
         roles, settings, deps.folders, erp.operations_folder_id, deps.media, deps.slots, deps.reader
     )

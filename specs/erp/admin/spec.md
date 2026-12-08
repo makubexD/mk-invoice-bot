@@ -213,23 +213,27 @@ Texts of A4, e-mail per person (R-A22):
 Texts of A6 (R-A25 to R-A28). Chat texts of this spec go on from `AD-601`: `AD-039` to `AD-099` are nearly full. The
 account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' are `CA-369` and `CA-370` (mvp2a).
 
-| Id     | Text                                                                                                     |
-| ------ | -------------------------------------------------------------------------------------------------------- |
-| AD-160 | Empresa                                                                                                  |
-| AD-161 | Cuentas                                                                                                  |
-| AD-162 | Correos                                                                                                  |
-| AD-163 | Hojas                                                                                                    |
-| AD-164 | Nombre                                                                                                   |
-| AD-165 | Código del libro                                                                                         |
-| AD-166 | Activar                                                                                                  |
-| AD-167 | Desactivar                                                                                               |
-| AD-510 | activa                                                                                                   |
-| AD-511 | inactiva                                                                                                 |
-| AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.             |
-| AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene. |
-| AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                            |
-| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} letras.                                 |
-| AD-605 | Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}                                           |
+| Id     | Text                                                                                                                    |
+| ------ | ----------------------------------------------------------------------------------------------------------------------- |
+| AD-160 | Empresa                                                                                                                 |
+| AD-161 | Cuentas                                                                                                                 |
+| AD-162 | Correos                                                                                                                 |
+| AD-163 | Hojas                                                                                                                   |
+| AD-164 | Nombre                                                                                                                  |
+| AD-165 | Código del libro                                                                                                        |
+| AD-166 | Activar                                                                                                                 |
+| AD-167 | Desactivar                                                                                                              |
+| AD-510 | activa                                                                                                                  |
+| AD-511 | inactiva                                                                                                                |
+| AD-601 | Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                            |
+| AD-602 | Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, vale desde el mes que viene.                |
+| AD-603 | Escribe el código del anexo: 4 números, como en la Ficha RUC.                                                           |
+| AD-604 | Escribe la dirección del anexo, en una sola línea de hasta {max} letras.                                                |
+| AD-605 | Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}                                                          |
+| AD-606 | Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. Si tiene fondo transparente, envíala como archivo. |
+| AD-607 | Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.                                         |
+| AD-608 | sin imagen                                                                                                              |
+| AD-609 | imagen guardada                                                                                                         |
 
 ## 5. Decisions
 

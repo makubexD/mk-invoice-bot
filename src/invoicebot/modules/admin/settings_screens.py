@@ -24,6 +24,7 @@ from invoicebot.kernel.live_settings import (
     ChoiceKind,
     DayKind,
     FolderKind,
+    ImageKind,
     LiveSection,
     NumberKind,
     PairsKind,
@@ -207,6 +208,13 @@ async def home(ctx: ModuleContext) -> None:
     await ctx.reply("AD-064", buttons=(*rows, back(ctx, _TO_MENU)))
 
 
+async def _picture(ctx: ModuleContext, kind: ImageKind) -> tuple[str, str]:
+    """Whether there is a picture, and where it came from (R-E39)."""
+    if (stored := await kind.stored(ctx.conn)) is None:
+        return ctx.texts["AD-608"], ctx.texts["AD-501"]
+    return ctx.texts["AD-609"], await origin(ctx, *stored)
+
+
 async def group_screen(ctx: ModuleContext, group: str) -> None:
     """List a group's settings, each with its current value (AD-065, R-A19)."""
     await ctx.set_focus(VIEW_STEP, {})
@@ -214,7 +222,10 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
     for setting in ctx.settings.items():
         if setting.group != group or (section := ctx.settings.section(setting.key)) is None:
             continue
-        short = _SHOWN[type(setting.kind)](ctx, setting.kind, section.value(setting.key))[0]
+        if isinstance(setting.kind, ImageKind):
+            short = (await _picture(ctx, setting.kind))[0]
+        else:
+            short = _SHOWN[type(setting.kind)](ctx, setting.kind, section.value(setting.key))[0]
         rows.append(
             Button(
                 id=f"{CARD}{setting.key}",
@@ -233,14 +244,17 @@ async def card(ctx: ModuleContext, key: str, page: int = 0) -> None:
     section, setting = pair
     await ctx.set_focus(VIEW_STEP, {})
     change = section.change(key)
-    if isinstance(setting.kind, PairsKind):
+    state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
+    if isinstance(setting.kind, ImageKind):
+        value, state = await _picture(ctx, setting.kind)
+        buttons = _change_buttons(ctx, setting, None)
+    elif isinstance(setting.kind, PairsKind):
         value, buttons = await _pairs_page(ctx, setting, setting.kind, section.value(key), page)
     else:
         value = shown(ctx, setting, section.value(key))
         buttons = _change_buttons(ctx, setting, section.value(key))
     if change is not None:
         buttons.append(Button(id=f"{PREFIX}orig_{key}", title=ctx.texts["AD-111"]))
-    state = ctx.texts["AD-501"] if change is None else await origin(ctx, change.changed_by, change.changed_at)
     await ctx.reply(
         "AD-066",
         buttons=(*buttons, back(ctx, f"{_GROUP}{setting.group}")),

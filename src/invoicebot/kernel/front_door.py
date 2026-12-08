@@ -99,7 +99,9 @@ def _file_decision(
     module = next((m for m in registry.modules if m.name == focus.module), None)
     if module is None or module.files is None:
         return PassAndCloseFocus()
-    return Claim(module, "focus" if focus.step in module.files.steps else "file_question")
+    if focus.step in module.files.steps:
+        return Claim(module, "focus")
+    return Claim(module, "file_question") if module.files.ask_elsewhere else PassAndCloseFocus()
 
 
 def _button_decision(

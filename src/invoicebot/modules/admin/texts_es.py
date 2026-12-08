@@ -136,6 +136,11 @@ ADMIN_CATALOG = Catalog(
         "AD-077": "Listo: cambié {setting}. Se usa desde ahora.",
         "AD-078": "¿Vuelvo al original de {setting}?",
         "AD-079": "Listo: {setting} vuelve al original. Se usa desde ahora.",
+        "AD-606": "Envía la imagen en PNG o JPG, de hasta 3 MB y 4000 píxeles por lado. "
+        "Si tiene fondo transparente, envíala como archivo.",
+        "AD-607": "Esa no sirve. Envía una imagen PNG o JPG de hasta 3 MB y 4000 píxeles por lado.",
+        "AD-608": "sin imagen",
+        "AD-609": "imagen guardada",
         "AD-033": "{who} guardó tu correo para las copias: {email}.",
         "AD-034": "{who} quitó tu correo para las copias ({email}).",
         "AD-036": '¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo.',

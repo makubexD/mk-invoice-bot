@@ -191,6 +191,9 @@ EXPORTS = Catalog(
         "EM-527": "Todo Embarques",
         "EM-528": "y {n} más",
         "EM-529": "unidad",
+        "EM-530": "Logo del packing",
+        "EM-531": "Cabecera del packing",
+        "EM-532": "Firma del packing",
     },
     kinds={
         **dict.fromkeys(
@@ -269,6 +272,9 @@ EXPORTS = Catalog(
                 "EM-525",
                 "EM-526",
                 "EM-527",
+                "EM-530",
+                "EM-531",
+                "EM-532",
             ),
             LABEL,
         ),

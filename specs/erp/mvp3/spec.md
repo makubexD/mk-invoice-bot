@@ -383,6 +383,9 @@ Added in the E6a review: EM-528 "y {n} más", after the nine changed lines EM-03
 
 Added in E6b step 4: EM-529 "unidad", the unit EM-043 names for a line that has none.
 
+Added in E6b step 9, the picture settings of R-E39: EM-530 "Logo del packing", EM-531 "Cabecera del packing" and
+EM-532 "Firma del packing".
+
 Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-038 "Aún no hay archivos.".
 
 ## 6. Decisions
