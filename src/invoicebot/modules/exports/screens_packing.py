@@ -1,4 +1,4 @@
-"""The net weights of the packing list's lines: who holds each, and asking what is missing (R-E22).
+"""The packing list in the chat: asking each line's net weight, then making the list (R-E22, R-E23).
 
 A line sold in its product's export unit uses the catalog's weight; any other keeps it on the operation.
 """
@@ -10,14 +10,20 @@ from decimal import Decimal
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import plain
+from invoicebot.kernel.drive_links import file_url, spreadsheet_url
+from invoicebot.kernel.files import MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import documents, packing, records
+from invoicebot.modules.exports import documents, packing, packing_data, packing_file, records
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
+
+#: EM-045 shows this many lines, each cut short, so the message stays under P1's 1024 characters.
+_SHOWN_LINES, _SHOWN_CHARS = 6, 30
 
 
 @dataclass(frozen=True, slots=True)
@@ -76,7 +82,88 @@ async def _advance(
         values = {"net": plain(net), "gross": plain(ticket_kg)}
         await ctx.reply("EM-044", record=operation.number, buttons=buttons, **values)
         return
-    # shortcut: the list itself (R-E23) is a later step of this phase; until then the card answers.
+    await _print(ctx, seams, operation, _weighed(lines, ticket_kg))
+
+
+def _weighed(lines: list[_Line], ticket_kg: Decimal) -> list[packing_data.Line]:
+    """The list's lines, each with its share of the ticket's weight (R-E23)."""
+    nets = [(line.sold.quantity, line.net_kg) for line in lines if line.net_kg is not None]
+    gross = packing.spread([quantity * net for quantity, net in nets], ticket_kg)
+    return [
+        packing_data.Line(line.sold.quantity, packing_file.description(line.sold.text), net, share)
+        for line, (_, net), share in zip(lines, nets, gross, strict=True)
+    ]
+
+
+async def _print(
+    ctx: ModuleContext,
+    seams: Seams,
+    operation: records.Operation,
+    lines: list[packing_data.Line] | None,
+) -> None:
+    """Make the files and show EM-045, or say why not (EM-083, EM-064)."""
+    again = button("repdf", ctx.texts["EM-533"], operation.id)
+    try:
+        async with seams.slots.hold():
+            made = await packing_file.make(ctx, seams, operation, lines)
+    except packing_data.PackingListError as error:
+        await ctx.reply(
+            "EM-083", record=operation.number, buttons=(again,), cell=error.cell, field=error.name
+        )
+        return
+    except (MediaUnavailable, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number, buttons=(again,))
+        return
+    buttons = (
+        button("packok", ctx.texts["EM-123"], operation.id),
+        again,
+        button("reweigh", ctx.texts["EM-124"], operation.id),
+    )
+    await ctx.reply("EM-045", record=operation.number, buttons=buttons, **_summary(ctx, made))
+
+
+def _summary(ctx: ModuleContext, made: packing_file.Made) -> dict[str, str]:
+    """What EM-045 says of the printed list; the typed gross total wins and is warned about (EM-084)."""
+    data = made.data
+    shown = [
+        f"{plain(line.quantity)} {line.description[:_SHOWN_CHARS]}: "
+        f"{plain(line.quantity * line.net_kg)} / {plain(line.gross_kg)} kg"
+        for line in data.lines[:_SHOWN_LINES]
+    ]
+    if len(data.lines) > _SHOWN_LINES:
+        shown.append(ctx.texts["EM-528"].format(n=len(data.lines) - _SHOWN_LINES))
+    links = f"{spreadsheet_url(made.sheet_id)}\n{file_url(made.pdf_id)}"
+    if (added := packing_data.gross_difference(data)) is not None:
+        warning = ctx.texts["EM-084"].format(total=plain(data.gross_total_kg), sum=plain(added))
+        links = f"{links}\n{warning}"
+    return {
+        "pallets": "-" if data.pallets is None else plain(data.pallets),
+        "lines": "\n".join(shown),
+        "cases": plain(sum((line.quantity for line in data.lines), Decimal(0))),
+        "net": plain(sum((line.quantity * line.net_kg for line in data.lines), Decimal(0))),
+        "gross": plain(data.gross_total_kg),
+        "links": links,
+    }
+
+
+@screen("repdf")
+async def _again(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Nuevo PDF": the Sheet as it is now. With no Sheet yet, the list is made from the weights."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    if (await documents.get(ctx.conn, operation.id)).packing_sheet_id is None:
+        await _advance(ctx, seams, operation)
+        return
+    await _print(ctx, seams, operation, None)
+
+
+@screen("packok")
+async def _confirmed(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Correcto": the list is the one to send."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    by = By(ctx.person, ctx.now)
+    await documents.save(ctx.conn, by, operation, {"packing_list_at": ctx.now})
     await card(ctx, seams, operation.id)
 
 

@@ -278,6 +278,14 @@ class FakeSheet:
         self.hidden.append((spreadsheet_id, tab, row))
 
 
+class NewFileSheets(FakeSheet):
+    """A ``FakeSheet`` where a spreadsheet nobody wrote yet has its one empty tab, as Sheets makes it."""
+
+    async def tabs(self, spreadsheet_id: str) -> list[str]:
+        """Return the tabs, or the one a new file has."""
+        return await super().tabs(spreadsheet_id) or ["Hoja 1"]
+
+
 class FakeMedia:
     """A ``Media`` that returns the files put by ``media_ref``, and fails on demand."""
 

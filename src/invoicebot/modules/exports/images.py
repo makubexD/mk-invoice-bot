@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel.files import Media, MediaRefused, SlowSlots
 from invoicebot.kernel.live_settings import IMAGE_MAX_BYTES, IMAGE_MAX_SIDE, ImageKind
+from invoicebot.modules.exports.packing_pdf import Images
 
 _FORMATS = ("PNG", "JPEG")
 _MIMES = frozenset({"image/png", "image/jpeg"})
@@ -63,6 +64,12 @@ async def _stored(slot: str, conn: AsyncConnection[Any]) -> tuple[str, datetime]
     found = await conn.execute("SELECT changed_by, changed_at FROM exports_images WHERE slot = %s", (slot,))
     row = await found.fetchone()
     return None if row is None else (row[0], row[1])
+
+
+async def pictures(conn: AsyncConnection[Any]) -> Images:
+    """The pictures set now, for a page (R-E38)."""
+    found = await conn.execute("SELECT slot, data FROM exports_images")
+    return Images(**{slot: bytes(data) for slot, data in await found.fetchall()})
 
 
 def kind(slot: str, media: Media, slots: SlowSlots) -> ImageKind:

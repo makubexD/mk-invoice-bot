@@ -14,7 +14,7 @@ from integration.catalog_chat import (
     Sent,
     clean_catalog_chat,  # noqa: F401  autouse once imported
 )
-from integration.expenses_fakes import FakeReader
+from integration.expenses_fakes import FakeReader, NewFileSheets
 from integration.exports_chat import (
     accepted_quote,
     add_branch,
@@ -56,7 +56,7 @@ def _one(replies: Replies, text_id: str) -> Sent:
 
 def _chat(pool: Pool, tmp_path: Path, channel: Channel = "telegram", text: str = "") -> CatalogChat:
     reader = FakeReader({_PDF: FileText(text)})
-    deps = replace(with_data_dir(sales_deps(), tmp_path), reader=reader)
+    deps = replace(with_data_dir(sales_deps(sheet=NewFileSheets()), tmp_path), reader=reader)
     return exports_chat(pool, tmp_path, channel, deps=deps)
 
 

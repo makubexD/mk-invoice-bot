@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.drive_links import file_url
 from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
@@ -44,7 +45,7 @@ async def show_files(ctx: ModuleContext, operation: records.Operation) -> None:
     if not filed:
         await ctx.reply("EM-038", record=operation.number, buttons=buttons)
         return
-    lines = "\n".join(f"{file.name}\nhttps://drive.google.com/file/d/{file.file_id}/view" for file in filed)
+    lines = "\n".join(f"{file.name}\n{file_url(file.file_id)}" for file in filed)
     await ctx.reply("EM-037", record=operation.number, buttons=buttons, files=lines)
 
 

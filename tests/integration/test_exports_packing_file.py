@@ -1,0 +1,208 @@
+"""R-E23, R-E37: the packing list made in the chat, its data Sheet and its PDF."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from pathlib import Path
+
+import pypdfium2 as pdfium
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (
+    CatalogChat,
+    Replies,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.expenses_fakes import FakeFolders, NewFileSheets
+from integration.exports_chat import clean_exports, exports_chat  # noqa: F401  autouse once imported
+from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
+from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
+from integration.test_exports_guide import _one, _operation
+from invoicebot.kernel import store
+from invoicebot.kernel.storage import Cell
+from invoicebot.kernel.text_store import StoredText, delete_text, save_text
+from invoicebot.modules.exports import documents, records
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_TAB = "Hoja 1"
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def seller(db_pool: Pool) -> AsyncIterator[None]:
+    """P4: the seller is filled; the other tests of the session see the default again."""
+    async with db_pool.connection() as conn:
+        await save_text(conn, StoredText("EM-304", "Empresa Ejemplo SAC", "o", await store.db_now(conn)))
+    yield
+    async with db_pool.connection() as conn:
+        await delete_text(conn, "EM-304")
+
+
+class _List:
+    """An operation with a ticket, and the fakes that hold its files."""
+
+    def __init__(self, pool: Pool, tmp_path: Path) -> None:
+        self.pool = pool
+        self.folders = FakeFolders(OPERATIONS)
+        self.sheets = NewFileSheets()
+        deps = with_data_dir(sales_deps(self.folders, self.sheets), tmp_path)
+        self.chat: CatalogChat = exports_chat(pool, tmp_path, "telegram", deps=deps)
+        self.id = 0
+
+    async def start(self) -> Replies:
+        """Weigh the one line: the list is made."""
+        self.id = await _operation(self.pool, self.chat, {"container": "ABCU1234567", "pallets": "20"})
+        async with self.pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO exports_documents (operation_id, ticket_kg) VALUES (%s, 22100)", (self.id,)
+            )
+            await conn.execute("UPDATE sales_lines SET quantity = 1000")
+        await self.chat.press(f"emb_packing_{self.id}")
+        return await self.chat.send("7.5")
+
+    async def press(self, name: str) -> Replies:
+        return await self.chat.press(f"emb_{name}_{self.id}")
+
+    def made(self, method: str) -> list[tuple[object, ...]]:
+        return [args for called, args in self.folders.calls if called == method]
+
+    def files(self) -> dict[str, bytes]:
+        [(folder_id, _)] = self.made("create_spreadsheet")
+        return self.folders.files_in(str(folder_id))
+
+    def printed(self, name: str = "COT-2027-001_Packing_list.pdf") -> str:
+        return pdfium.PdfDocument(self.files()[name])[0].get_textpage().get_text_bounded()
+
+    def row(self, name: str) -> list[Cell]:
+        [rows] = self.sheets.grid.values()
+        return next(row for row in rows.values() if row and row[0] == name)
+
+    async def names(self) -> list[str]:
+        async with self.pool.connection() as conn:
+            return [file.name for file in await records.files_of(conn, self.id)]
+
+
+async def test_the_first_list_makes_one_sheet_and_one_pdf(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E23: both files in 4_Documentos, and EM-045 with their links."""
+    packing = _List(db_pool, tmp_path)
+
+    shown = _one(await packing.start(), "EM-045")
+
+    assert sorted(packing.files()) == ["COT-2027-001_Packing_list", "COT-2027-001_Packing_list.pdf"]
+    assert "Packing list (20 pallets)" in shown.text
+    assert "bruto 22,100" in shown.text
+    assert "https://docs.google.com/spreadsheets/d/" in shown.text
+    assert "https://drive.google.com/file/d/" in shown.text
+    assert "⚠" not in shown.text
+    assert [b.title for b in shown.buttons] == ["Correcto", "Nuevo PDF", "Corregir"]
+    assert "Empresa Ejemplo SAC" in packing.printed()
+    assert "ABCU1234567" in packing.printed()
+
+
+async def test_nuevo_pdf_prints_an_edit_made_in_the_sheet(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E37: the Sheet is read again, and the same PDF replaced."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.row("Observaciones")[1] = "Carga revisada"
+
+    _one(await packing.press("repdf"), "EM-045")
+
+    assert "Carga revisada" in packing.printed()
+    assert await packing.names() == ["COT-2027-001_Packing_list.pdf"]
+
+
+async def test_a_bad_cell_keeps_the_old_pdf(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E37: EM-083 names the cell and nothing is drawn."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    before = packing.files()
+    packing.row("Línea")[1] = "muchas"
+
+    refused = _one(await packing.press("repdf"), "EM-083")
+
+    assert "Línea: Cantidad" in refused.text
+    assert packing.files() == before
+
+
+async def test_a_typed_total_that_differs_is_warned_and_printed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E37: EM-084."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.row("Peso bruto total (kg)")[1] = Decimal(23000)
+
+    shown = _one(await packing.press("repdf"), "EM-045")
+
+    assert "El bruto total (23,000 kg) no es la suma de las líneas (22,100 kg)" in shown.text
+    assert "bruto 23,000" in shown.text
+
+
+@pytest.mark.parametrize("method", ["create_spreadsheet", "ensure_folder", "put_file"])
+async def test_a_retry_after_drive_failed_makes_no_second_file(
+    db_pool: Pool, tmp_path: Path, method: str
+) -> None:
+    """R-E23: EM-064, then "Nuevo PDF" makes the one Sheet and the one PDF."""
+    packing = _List(db_pool, tmp_path)
+    packing.folders.fail(method)
+
+    _one(await packing.start(), "EM-064")
+    _one(await packing.press("repdf"), "EM-045")
+
+    assert await packing.names() == ["COT-2027-001_Packing_list.pdf"]
+    assert len(set(packing.made("create_spreadsheet"))) == 1
+
+
+async def test_a_sent_list_is_kept_and_the_next_is_numbered(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E23: what was sent stays as it was."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    sent = packing.files()["COT-2027-001_Packing_list.pdf"]
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE exports_documents SET sent_at = now()")
+    packing.row("Observaciones")[1] = "Otra"
+
+    await packing.press("repdf")
+    await packing.press("repdf")
+
+    assert await packing.names() == ["COT-2027-001_Packing_list.pdf", "COT-2027-001_Packing_list_2.pdf"]
+    assert packing.files()["COT-2027-001_Packing_list.pdf"] == sent
+
+
+async def test_corregir_keeps_an_edited_word(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E37: only the lines and the gross total are written again."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+    packing.row("Título")[1] = "Lista de empaque"
+
+    await packing.press("reweigh")
+    _one(await packing.chat.send("8"), "EM-045")
+
+    assert packing.row("Título")[1] == "Lista de empaque"
+    assert packing.row("Línea")[3] == Decimal(8)
+    assert "Lista de empaque" in packing.printed()
+
+
+async def test_correcto_records_the_list(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E23: the person's yes is kept."""
+    packing = _List(db_pool, tmp_path)
+    await packing.start()
+
+    _one(await packing.press("packok"), "EM-011")
+
+    async with db_pool.connection() as conn:
+        assert (await documents.get(conn, packing.id)).packing_list_at is not None
+
+
+async def test_without_the_seller_the_sheet_is_made_and_the_pdf_waits(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E37, P4: the seller may not be "-"."""
+    async with db_pool.connection() as conn:
+        await delete_text(conn, "EM-304")
+    packing = _List(db_pool, tmp_path)
+
+    refused = _one(await packing.start(), "EM-083")
+
+    assert "Vendedor" in refused.text
+    packing.row("Vendedor")[1] = "Empresa Ejemplo SAC"
+    _one(await packing.press("repdf"), "EM-045")

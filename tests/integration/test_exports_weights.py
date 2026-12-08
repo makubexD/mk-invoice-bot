@@ -14,11 +14,12 @@ from integration.catalog_chat import (
 from integration.exports_chat import clean_exports  # noqa: F401  autouse once imported
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.test_exports_guide import _chat, _one, _operation
+from integration.test_exports_packing_file import seller  # noqa: F401  used by name
 from invoicebot.modules.catalog import products
 from invoicebot.modules.exports import documents
 from invoicebot.store.db import Pool
 
-pytestmark = pytest.mark.asyncio(loop_scope="session")
+pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("seller")]
 
 
 async def _setup(pool: Pool, tmp_path: Path, ticket_kg: str = "22100") -> tuple[CatalogChat, int]:
@@ -75,10 +76,10 @@ async def test_a_line_without_product_is_asked_and_kept_on_the_operation(
     asked = _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
     assert asked.text.endswith('Peso neto por unidad de "Agua Ejemplo" (kg):')
     _one(await chat.send("mucho"), "EM-043")
-    _one(await chat.send("7.5"), "EM-011")
+    _one(await chat.send("7.5"), "EM-045")
 
     assert await _kept(db_pool, operation_id) == {1: Decimal("7.5")}
-    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-011")
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-045")
 
 
 async def test_a_catalog_line_is_asked_once_ever(db_pool: Pool, tmp_path: Path) -> None:
@@ -89,11 +90,11 @@ async def test_a_catalog_line_is_asked_once_ever(db_pool: Pool, tmp_path: Path) 
 
     asked = _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
     assert "por caja" in asked.text
-    _one(await chat.send("7.2"), "EM-011")
+    _one(await chat.send("7.2"), "EM-045")
 
     assert await _catalog(db_pool, product_id) == Decimal("7.2")
     assert await _kept(db_pool, operation_id) == {}
-    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-011")
+    _one(await chat.press(f"emb_packing_{operation_id}"), "EM-045")
 
 
 async def test_a_line_in_another_unit_is_not_saved_in_the_catalog(db_pool: Pool, tmp_path: Path) -> None:
@@ -103,7 +104,7 @@ async def test_a_line_in_another_unit_is_not_saved_in_the_catalog(db_pool: Pool,
     await _line(db_pool, product_id, "pallet", quantity=10)
 
     _one(await chat.press(f"emb_packing_{operation_id}"), "EM-043")
-    _one(await chat.send("700"), "EM-011")
+    _one(await chat.send("700"), "EM-045")
 
     assert await _catalog(db_pool, product_id) is None
     assert await _kept(db_pool, operation_id) == {1: Decimal("700")}
@@ -121,7 +122,7 @@ async def test_more_net_than_the_ticket_is_refused_and_corregir_asks_again(
     assert "(6,000 kg) supera el del ticket (5,000 kg)" in refused.text
 
     _one(await chat.press(refused.buttons[0].id), "EM-043")
-    _one(await chat.send("5"), "EM-011")
+    _one(await chat.send("5"), "EM-045")
 
     assert await _kept(db_pool, operation_id) == {1: Decimal("5")}
 
@@ -136,11 +137,11 @@ async def test_corregir_asks_every_line_in_order(db_pool: Pool, tmp_path: Path) 
         )
     await chat.press(f"emb_packing_{operation_id}")
     await chat.send("1")
-    _one(await chat.send("2"), "EM-011")
+    _one(await chat.send("2"), "EM-045")
 
     assert "Agua" in _one(await chat.press(f"emb_reweigh_{operation_id}"), "EM-043").text
     assert "Jugo" in _one(await chat.send("3"), "EM-043").text
-    _one(await chat.send("4"), "EM-011")
+    _one(await chat.send("4"), "EM-045")
 
     assert await _kept(db_pool, operation_id) == {1: Decimal("3"), 2: Decimal("4")}
 

@@ -53,6 +53,10 @@ EXPORTS = Catalog(
         "EM-042": "⚠ Precinto distinto: ticket {found}, anotado {expected}.",
         "EM-043": 'Peso neto por {unit} de "{product}" (kg):',
         "EM-044": "El peso neto total ({net} kg) supera el del ticket ({gross} kg). Revisa los pesos.",
+        "EM-045": "Packing list ({pallets} pallets)\n{lines}\n"
+        "Total: {cases} cajas · neto {net} · bruto {gross} kg\n{links}",
+        "EM-083": "No hice el PDF. Revisa en la hoja {cell}: {field}.",
+        "EM-084": "⚠ El bruto total ({total} kg) no es la suma de las líneas ({sum} kg).",
         "EM-064": "No pude leer o guardar el archivo. Envíalo otra vez.",
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
@@ -194,6 +198,7 @@ EXPORTS = Catalog(
         "EM-530": "Logo del packing",
         "EM-531": "Cabecera del packing",
         "EM-532": "Firma del packing",
+        "EM-533": "Nuevo PDF",
     },
     kinds={
         **dict.fromkeys(
@@ -275,6 +280,7 @@ EXPORTS = Catalog(
                 "EM-530",
                 "EM-531",
                 "EM-532",
+                "EM-533",
             ),
             LABEL,
         ),
@@ -351,6 +357,11 @@ EXPORTS = Catalog(
         ),
     },
     samples={
+        "lines": ("las líneas", "1200 Producto: 21,600 / 22,100 kg"),
+        "cell": ("la celda de la hoja", "B2"),
+        "links": ("los enlaces", "https://drive.google.com/file/d/abc/view"),
+        "pallets": ("cuántos pallets", "20"),
+        "sum": ("la suma de las líneas", "22,000"),
         "booking": ("el booking", "90000002"),
         "branch": ("el local", "Almacén Lurín"),
         "cases": ("cuántas cajas", "1200"),

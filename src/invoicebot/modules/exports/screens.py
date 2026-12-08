@@ -10,7 +10,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.modules.exports import ids, records
 from invoicebot.modules.exports.settings import ExportsSettings
 
@@ -22,6 +22,7 @@ class Seams:
     roles: Roles
     settings: LiveSection[ExportsSettings]
     folders: Folders
+    sheets: SheetValues
     operations_folder_id: str
     media: Media
     slots: SlowSlots
