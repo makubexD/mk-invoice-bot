@@ -43,16 +43,17 @@ async def _answered(
     *files: str,
     snippet: str = "Le escribo mañana",
     sent: bool = False,
+    sender: str = "ventas@example.com",
 ) -> list[OutboundMessage]:
     """One more message in the thread; what the bot queued about it."""
     thread = next(m.thread_id for m in mail.messages.values() if m.sent)
     labels = ("SENT",) if sent else ()
-    mail.add(thread, *labels, attachment_names=files, snippet=snippet)
+    mail.add(thread, *labels, sender=sender, attachment_names=files, snippet=snippet)
     await mail_tick(chat)
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
         queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
-    return [message for message in queued if message.rule_id in ("CP-019", "CP-020")]
+    return [message for message in queued if message.rule_id in ("CP-019", "CP-020", "CP-193")]
 
 
 async def _events(pool: Pool) -> list[tuple[Any, ...]]:
@@ -169,6 +170,37 @@ async def test_two_people_answer_the_same_reply(db_pool: Pool, tmp_path: Path) -
     assert [s.rule_id for s in await chat.press(f"com_ignore_{request}")] == ["CP-031"]
     assert [s.rule_id for s in await creator.press(f"com_ignore_{request}")] == ["CP-031"]
     assert await state_of(db_pool, request) == "sent"
+
+
+@pytest.mark.parametrize(
+    ("quote_email", "sender", "said"),
+    [
+        ("ventas@example.com", "ventas@example.com", "CP-019"),
+        ("ventas@example.com", "cobranza@example.com", "CP-019"),
+        ("alfa@gmail.com", "alfa@gmail.com", "CP-019"),
+        ("alfa@gmail.com", "otro@gmail.com", "CP-193"),
+        ("ventas@example.com", "ventas@otro.example", "CP-193"),
+        ("ventas@example.com", "ventas@mail.example.com", "CP-193"),
+        ("ventas@example.com", "", "CP-193"),
+    ],
+)
+async def test_only_the_suppliers_address_speaks_for_it(
+    db_pool: Pool, tmp_path: Path, quote_email: str, sender: str, said: str
+) -> None:
+    """E-D374: another address is named, with no button, and nothing of its mail is kept."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET quote_email = %s", (quote_email,))
+
+    told = await _answered(db_pool, chat, mail, "a.pdf", sender=sender)
+
+    suppliers = said == "CP-019"
+    assert [message.rule_id for message in told] == [said, said]
+    assert [bool(message.buttons) for message in told] == [suppliers, suppliers]
+    assert await _events(db_pool) == ([("reply", ["a.pdf"])] if suppliers else [])
+    if not suppliers:
+        assert (sender or "una dirección que no pude leer") in told[0].text
+        assert "respondió" not in told[0].text
 
 
 async def test_a_mail_sent_from_gmail_is_only_recorded(db_pool: Pool, tmp_path: Path) -> None:
