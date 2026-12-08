@@ -58,7 +58,8 @@ Test: `uv run pytest -q tests/integration/test_kernel_menu.py tests/integration/
 ## Step 8: Runbook `[inline: docs]`
 
 Files: the ERP runbook and `docs/architecture.md`: how to turn receipts on (module in `erp.yaml`, folder and sheet in
-"Ajustes").
+"Ajustes"). The receipts tab needs its header in row 1, which nothing writes: `Clave`, then the columns of
+`wiring/receipts.py`.
 
 Test: `uv run pytest -q tests/unit`
 

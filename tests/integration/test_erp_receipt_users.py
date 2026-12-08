@@ -6,6 +6,7 @@ checks, real Postgres. ``p-1`` is the database person on Telegram id 7.
 
 from __future__ import annotations
 
+import hashlib
 import json
 from collections.abc import AsyncIterator
 from dataclasses import dataclass
@@ -14,8 +15,11 @@ from functools import partial
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
+import cv2
 import httpx
+import numpy as np
 import pytest
 import pytest_asyncio
 from code_key import CODE_KEY
@@ -23,17 +27,26 @@ from fastapi import FastAPI
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.telegram_webhook import TelegramWebhookDeps, make_router
+from invoicebot.app import _for_receipt_users, _ViewSteps
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config, MediaMaxBytes
+from invoicebot.config.models import Config, MediaMaxBytes, StoreDirectory
 from invoicebot.kernel import store
-from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
-from invoicebot.pipeline.handlers import MEGABYTE
+from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.handlers import EXTRACT_STEP, MEGABYTE
 from invoicebot.pipeline.intake import NO_ROLES, IntakeSettings
+from invoicebot.pipeline.steps import DELIVER_STEP, FETCH_STEP
+from invoicebot.pipeline.validate import VALIDATE_STEP
+from invoicebot.queue.jobs import Job, enqueue
+from invoicebot.queue.worker import Handler
 from invoicebot.rules.messages_es import PENDING_NONE
+from invoicebot.sandbox import HelperPrefixes
+from invoicebot.settings import Settings
 from invoicebot.store.db import Pool
+from invoicebot.store.invoices import FileRecord, add_file
 from invoicebot.wiring import receipts
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -72,6 +85,8 @@ class _App:
     client: httpx.AsyncClient
     pool: Pool
     start: datetime
+    cfg: Config
+    erp: ErpWiring
     update_id: int = 1
 
     async def send(self, *, text: str | None = None, photo: bool = False) -> None:
@@ -122,10 +137,11 @@ async def _clean(pool: Pool) -> None:
     async with pool.connection() as conn:
         for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
-        await conn.execute(
-            "DELETE FROM jobs WHERE invoice_id IN (SELECT id FROM invoices WHERE profile_id = %s)",
-            (PERSON_ID,),
-        )
+        for table in ("jobs", "files", "events", "fetch_attempts", "pending_actions"):
+            await conn.execute(
+                f"DELETE FROM {table} WHERE invoice_id IN (SELECT id FROM invoices WHERE profile_id = %s)",  # noqa: S608
+                (PERSON_ID,),
+            )
         for table in ("messages", "invoices"):
             await conn.execute(f"DELETE FROM {table} WHERE profile_id = %s", (PERSON_ID,))  # noqa: S608
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (PERSON_ID,))
@@ -175,7 +191,7 @@ async def _build(pool: Pool, tmp_path: Path, erp_yaml: str, area: str | None) ->
         async with httpx.AsyncClient(
             transport=httpx.ASGITransport(app=app), base_url="http://test"
         ) as client:
-            yield _App(client, pool, datetime.now(UTC) - timedelta(minutes=1))
+            yield _App(client, pool, datetime.now(UTC) - timedelta(minutes=1), cfg, erp)
     await _clean(pool)
 
 
@@ -237,3 +253,159 @@ async def test_with_the_module_off_a_receipt_user_is_told(db_pool: Pool, tmp_pat
 
         assert [rule for rule, _ in await app.replies()] == ["K-019"]
         assert await app.invoices() == 0
+
+
+PARSING_RULES = Path(__file__).resolve().parents[2] / "config" / "parsing_rules.yaml"
+#: From tests/synthetic_rucs.txt; no real RUC may appear here.
+ISSUER_RUC = "20000000001"
+SHEET = "/v4/spreadsheets/1ExampleReceiptsSheetId0000"
+FOLDER = "Ana Ejemplo (p-1)"
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "synthetic-bearer-value"
+
+
+class _Backend:
+    """Drive and Sheets over ``httpx.MockTransport``: the folders made and the rows appended."""
+
+    def __init__(self) -> None:
+        self.requests = 0
+        self.folders: list[str] = []
+        self.rows: list[list[str]] = []
+
+    def handler(self, request: httpx.Request) -> httpx.Response:
+        self.requests += 1
+        path = request.url.path
+        if path == "/drive/v3/files" and request.method == "GET":
+            return httpx.Response(200, json={"files": []})
+        if path == "/drive/v3/files":
+            self.folders.append(json.loads(request.content)["name"])
+            return httpx.Response(200, json={"id": f"folder_{len(self.folders):012d}"})
+        if path == "/upload/drive/v3/files":
+            link = "https://drive.google.com/file/d/file_1/view"
+            return httpx.Response(200, json={"id": "file_000000000001", "webViewLink": link})
+        return self._sheets(request, path)
+
+    def _sheets(self, request: httpx.Request, path: str) -> httpx.Response:
+        if path == SHEET:
+            return httpx.Response(200, json={"sheets": [{"properties": {"sheetId": 1, "title": "Recibos"}}]})
+        if "/values/" not in path:
+            return httpx.Response(404)
+        if request.method == "GET":
+            return httpx.Response(200, json={"values": [["Clave"], *self.rows]})
+        self.rows.append(json.loads(request.content)["values"][0])
+        row = len(self.rows) + 1
+        return httpx.Response(200, json={"updates": {"updatedRange": f"Recibos!A{row}:L{row}"}})
+
+
+async def _read_receipt(app: _App, tmp_path: Path, buyer: str) -> int:
+    """Send a photo as ``p-1``, then store the download: a picture whose QR names ``buyer``."""
+    await app.send(photo=True)
+    today = datetime.now(ZoneInfo(app.cfg.owner.timezone)).date().isoformat()
+    code = cv2.QRCodeEncoder.create().encode(f"{ISSUER_RUC}|01|F001|91001|7.61|49.90|{today}|6|{buyer}")
+    code = cv2.resize(code, None, fx=6, fy=6, interpolation=cv2.INTER_NEAREST)
+    canvas = np.full((800, 800), 255, dtype=np.uint8)
+    canvas[100 : 100 + code.shape[0], 100 : 100 + code.shape[1]] = code
+    data = cv2.imencode(".png", canvas)[1].tobytes()
+    photo = tmp_path / "receipt.png"
+    photo.write_bytes(data)
+    async with app.pool.connection() as conn, conn.transaction():
+        cur = await conn.execute("SELECT id FROM invoices WHERE profile_id = %s", (PERSON_ID,))
+        row = await cur.fetchone()
+        assert row is not None
+        invoice_id = int(row[0])
+        digest = hashlib.sha256(data).hexdigest()
+        await add_file(conn, invoice_id, FileRecord("photo", str(photo), "ref", digest, len(data)))
+        await enqueue(conn, invoice_id, EXTRACT_STEP)
+    return invoice_id
+
+
+async def _run(app: _App, handlers: dict[str, Handler], invoice_id: int, step: str) -> tuple[str, str | None]:
+    """Run the invoice's newest ``step`` job and return its ``(state, rule_id)``."""
+    async with app.pool.connection() as conn:
+        cur = await conn.execute(
+            "SELECT max(id) FROM jobs WHERE invoice_id = %s AND step = %s", (invoice_id, step)
+        )
+        found = await cur.fetchone()
+    assert found is not None
+    assert found[0] is not None
+    await handlers[step](Job(int(found[0]), invoice_id, step, 0, 0, datetime.now(UTC)))
+    async with app.pool.connection() as conn:
+        cur = await conn.execute("SELECT state, rule_id FROM invoices WHERE id = %s", (invoice_id,))
+        row = await cur.fetchone()
+    assert row is not None
+    return str(row[0]), row[1]
+
+
+def _handlers(app: _App, tmp_path: Path, http: httpx.AsyncClient, ran: list[int]) -> dict[str, Handler]:
+    """The app's own wrapping, over owner handlers that only record the jobs they get."""
+
+    async def owners(job: Job) -> None:
+        ran.append(job.invoice_id)
+
+    steps = _ViewSteps(
+        app.pool,
+        Settings(data_dir=tmp_path, parsing_rules_path=PARSING_RULES),
+        HelperPrefixes(image=(), browser=()),
+        StoreDirectory(stores={}, portals={}),
+        http,
+        None,
+        {},
+        {"owner": _Tokens()},
+    )
+    base = dict.fromkeys((EXTRACT_STEP, ROUTE_STEP, VALIDATE_STEP, FETCH_STEP, DELIVER_STEP), owners)
+    return _for_receipt_users(app.erp, app.cfg, steps, base)
+
+
+async def test_receipt_of_a_database_person_is_filed_in_their_folder_and_row(
+    app: _App, tmp_path: Path
+) -> None:
+    """R-U4, R-U5: read, routed, filed under their folder and written with their name."""
+    google, ran = _Backend(), []
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.owner.ruc)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(google.handler)) as http:
+        handlers = _handlers(app, tmp_path, http, ran)
+        for step in (EXTRACT_STEP, ROUTE_STEP, VALIDATE_STEP, FETCH_STEP, DELIVER_STEP):
+            state, _ = await _run(app, handlers, invoice_id, step)
+
+    assert state == "DONE"
+    assert google.folders[0] == FOLDER
+    assert google.rows[0][1] == FOLDER  # after the key column comes "Persona"
+    assert ran == []
+
+
+async def test_receipt_to_another_buyer_is_refused(app: _App, tmp_path: Path) -> None:
+    """R-U4: only the company's RUC is accepted; nothing is filed."""
+    google, ran = _Backend(), []
+    invoice_id = await _read_receipt(app, tmp_path, app.cfg.work.ruc)
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(google.handler)) as http:
+        handlers = _handlers(app, tmp_path, http, ran)
+        await _run(app, handlers, invoice_id, EXTRACT_STEP)
+        state, _ = await _run(app, handlers, invoice_id, ROUTE_STEP)
+
+    assert state == "CANCELLED"
+    assert google.requests == 0
+    assert ran == []
+
+
+async def test_job_of_a_config_profile_reaches_the_owners_handler(app: _App, tmp_path: Path) -> None:
+    """R-U4: everyone else's jobs run as before."""
+    ran: list[int] = []
+    async with app.pool.connection() as conn:
+        cur = await conn.execute(
+            "INSERT INTO invoices (profile_id, origin_channel, state) VALUES (%s, 'telegram', 'ROUTING')"
+            " RETURNING id",
+            (app.cfg.owner.profile,),
+        )
+        row = await cur.fetchone()
+    assert row is not None
+
+    async with httpx.AsyncClient() as http:
+        handlers = _handlers(app, tmp_path, http, ran)
+        await handlers[ROUTE_STEP](Job(1, int(row[0]), ROUTE_STEP, 0, 0, datetime.now(UTC)))
+
+    assert ran == [int(row[0])]

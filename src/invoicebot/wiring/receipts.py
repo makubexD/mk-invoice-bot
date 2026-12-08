@@ -7,7 +7,7 @@ it that holds them and nothing of the owner's flows.
 
 from __future__ import annotations
 
-from collections.abc import Callable
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from typing import Any
 
@@ -28,17 +28,37 @@ from invoicebot.kernel.people import DbSenders
 from invoicebot.kernel.registry import RECEIPTS_AREA, Registry
 from invoicebot.kernel.store import DbPerson
 from invoicebot.pipeline.commands import parse_command
+from invoicebot.pipeline.extract import ROUTE_STEP
+from invoicebot.pipeline.handlers import EXTRACT_STEP
 from invoicebot.pipeline.intake import handle_inbound
 from invoicebot.pipeline.intake_config import intake_settings
+from invoicebot.pipeline.steps import ATTACH_STEP, DELIVER_STEP, FETCH_STEP, SUNAT_RECHECK_STEP
+from invoicebot.pipeline.validate import VALIDATE_STEP
+from invoicebot.queue.jobs import Job
+from invoicebot.queue.worker import Handler
+from invoicebot.store.db import Pool
+from invoicebot.store.invoices import load_invoice_head
 from invoicebot.sunat.key_text import parse_key_text
 
 FLOW = "recibos"
 _FLOW_LABEL = "Recibos"
 _NAME_MAX = 40
+#: The catalogued routing rule "the buyer is the company's RUC": capture refuses any other id.
+_COMPANY_RULE = "BR-R01"
 #: What a folder name may hold besides letters and digits: no ``/`` and no template braces (R-U5).
 _NAME_PUNCTUATION = frozenset(" ._-")
 #: The capture commands a receipt user may run: their own receipts only (R-U3, R-U6).
 COMMANDS = ("estado", "pendientes", "cancelar", "reprocesar")
+#: The job steps that read the config, so they run with the person's view of it (R-U4).
+VIEW_STEPS = (
+    EXTRACT_STEP,
+    ROUTE_STEP,
+    VALIDATE_STEP,
+    SUNAT_RECHECK_STEP,
+    FETCH_STEP,
+    ATTACH_STEP,
+    DELIVER_STEP,
+)
 
 
 @dataclass(frozen=True)
@@ -117,7 +137,7 @@ def view(cfg: Config, person: DbPerson, target: ReceiptTarget) -> Config:
         telegram_user_id=person.telegram_user_id,
         flows=[FLOW],
     )
-    rule = RoutingRule(id=FLOW, when={"num_doc_adq": [cfg.owner.ruc]}, flow=FLOW)
+    rule = RoutingRule(id=_COMPANY_RULE, when={"num_doc_adq": [cfg.owner.ruc]}, flow=FLOW)
     return cfg.model_copy(
         update={
             "profiles": {**cfg.profiles, person.profile_id: profile},
@@ -181,3 +201,36 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
         return True
 
     return take
+
+
+@dataclass(frozen=True)
+class PersonJobs:
+    """What running a receipt user's job needs; ``build`` makes the handlers for one config."""
+
+    pool: Pool
+    cfg: Config
+    senders: DbSenders
+    build: Callable[[Config], Mapping[str, Handler]]
+
+
+def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Handler]) -> dict[str, Handler]:
+    """Return ``handlers`` with a receipt user's jobs run on their view of the config (R-U4, R-U5).
+
+    Any other job runs as before. While the module is off, or once the person is gone, their job also
+    reaches the owner's handler, which does not know them and fails it: nothing of theirs is ever
+    processed with the owner's flows.
+    """
+    target = target_of(registry)
+    if target is None:
+        return dict(handlers)
+
+    async def run(job: Job) -> None:
+        async with jobs.pool.connection() as conn:
+            head = await load_invoice_head(conn, job.invoice_id)
+        person = None if head is None else jobs.senders.get(head.profile_id)
+        if person is None:
+            await handlers[job.step](job)
+            return
+        await jobs.build(view(jobs.cfg, person, target()))[job.step](job)
+
+    return {**handlers, **{step: run for step in VIEW_STEPS if step in handlers}}
