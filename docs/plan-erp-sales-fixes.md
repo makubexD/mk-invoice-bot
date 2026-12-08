@@ -9,7 +9,7 @@ migration. The owner decided the three questions on 2026-12-08 (E-D340 to E-D342
 Files: `modules/sales/lapse.py`, `payments.py`, `screens_card.py`, `tests/integration/test_sales_lapse.py`,
 `specs/erp/mvp2b/spec.md`.
 
-- `lapse` skips a quotation that has a row in `sales_shares`.
+- `lapse` takes only a quotation whose pay state is still "Pendiente" (no money received), read on the row it locks.
 - A payment (or a correction) that gives money to a "Vencida" one puts it back to "Enviada": `lapse.revive`, called
   from `payments._add_shares`, clears `lapsed_at` and audits `unlapse`. It stops reading VE-053 and leaves VE-403 /
   VE-404. A correction that takes all its money away leaves it "Enviada", so the next pass may lapse it.

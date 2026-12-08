@@ -14,7 +14,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.sales import records
+from invoicebot.modules.sales import lapse, records
 from invoicebot.modules.sales.audit import By, audit_change
 
 _RECEIVED_SQL = """
@@ -130,13 +130,14 @@ async def _evidence_name(conn: AsyncConnection[Any], quote_ids: list[int], ext: 
 async def _add_shares(
     conn: AsyncConnection[Any], by: By, action: str, receipt_id: int, new: NewReceipt
 ) -> None:
-    """The favour, the shares, their pay states and their audit rows."""
+    """The favour, the shares, their pay states and their audit rows; none stays "Vencida"."""
     extra = new.amount - sum((share.amount for share in new.shares), Decimal(0))
     if extra > 0:
         await records.add_favor(conn, new.shares[0].quote.id, extra)
     for share in new.shares:
         await conn.execute(_INSERT_SHARE_SQL, (receipt_id, share.quote.id, share.amount))
         await _settle(conn, by, action, receipt_id, share.quote, share.amount, new.income.account.code)
+        await lapse.revive(conn, by, share.quote.id)
 
 
 async def _settle(  # noqa: PLR0913  # one quotation's new pay state and what its audit row says

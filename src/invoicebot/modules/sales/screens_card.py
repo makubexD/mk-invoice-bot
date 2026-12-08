@@ -60,8 +60,8 @@ async def customer_name(ctx: ModuleContext, quote: records.Quote) -> str:
 
 
 async def _until(ctx: ModuleContext, quote: records.Quote) -> str:
-    """VE-521 while sent, else nothing."""
-    if quote.state != "sent":
+    """VE-521 while sent and unpaid, so it may still lapse; else nothing."""
+    if quote.state != "sent" or quote.pay_state != "pending":
         return ""
     version = await records.current_version(ctx.conn, quote)
     if version.valid_until is None:
