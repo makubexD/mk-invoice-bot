@@ -1,4 +1,4 @@
-"""The periodic retry of what a message's own job could not finish (R-G9, R-G15 to R-G18).
+"""The periodic retry of what a message's own job could not finish (R-G9, R-G15 to R-G18, R-G37).
 
 Each function it calls commits step by step and skips what is already done, so a run writes nothing twice.
 """
@@ -11,7 +11,16 @@ from contextlib import contextmanager
 
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
-from invoicebot.modules.expenses import after, book, book_owner, copy, drive, expenses, rights
+from invoicebot.modules.expenses import (
+    after,
+    book,
+    book_owner,
+    copy,
+    drive,
+    expenses,
+    generated,
+    rights,
+)
 from invoicebot.modules.expenses.records import BookRow, Expense, ExpensesEnv
 
 logger = logging.getLogger(__name__)
@@ -43,6 +52,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> None:
             await _sync_book(env, task)
             await _rewrite_stale(env, task)
             await _copy_book(env, task)
+            await _generate_book(env, task)
         except StorageUnavailable:
             logger.warning("expenses sync: Drive or the sheet is unavailable; left for the next run")
         await after.report_gone(task)
@@ -76,6 +86,13 @@ async def _copy_book(env: ExpensesEnv, task: TaskContext) -> None:
         await copy.refresh(
             task.transaction, env.sheets, env.settings.book, env.settings.accountants_copy, task.now()
         )
+
+
+async def _generate_book(env: ExpensesEnv, task: TaskContext) -> None:
+    if env.settings.generated_book is None:
+        return
+    with _skipping_refused("the generated book"):
+        await generated.refresh(task.transaction, env.sheets, env.settings.generated_book, task.now())
 
 
 async def _stale(task: TaskContext) -> list[Expense]:

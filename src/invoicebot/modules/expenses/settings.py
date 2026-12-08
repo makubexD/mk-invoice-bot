@@ -4,9 +4,9 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from datetime import time
-from typing import Any, Literal, Self
+from typing import Annotated, Any, Literal, Self
 
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from invoicebot.kernel.config import ErpConfig, FolderId, GoogleId, TimeOfDay
 from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
@@ -15,6 +15,10 @@ from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
 FIRST_BOOK_ROW = 7
 #: Cash: a fixed account with no statement, so no bank account may take its code (R-Q17).
 CASH_CODE = "CASH"
+
+
+#: A cell above the book's first data row, such as ``D3``.
+HeaderCell = Annotated[str, StringConstraints(pattern=rf"^[A-Z]{{1,2}}[1-{FIRST_BOOK_ROW - 1}]$")]
 
 
 class BookSettings(BaseModel):
@@ -34,6 +38,17 @@ class CopySettings(BaseModel):
 
     spreadsheet_id: GoogleId
     tab: str
+
+
+class TotalCells(BaseModel):
+    """Where the book's own header keeps one bank's totals in a currency (R-G36, E-D261)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    sheet_code: str = Field(min_length=1)
+    currency: Literal["PEN", "USD"]
+    money_in: HeaderCell
+    money_out: HeaderCell
 
 
 class Account(BaseModel):
@@ -79,6 +94,9 @@ class ExpenseSettings(BaseModel):
     account: str
     mailbox_account: str
     accountants_copy: CopySettings
+    book_totals: tuple[TotalCells, ...] = ()
+    #: The file of the book the bot builds from the database; none, none is built (R-G37).
+    generated_book: GoogleId | None = None
     daily_at: TimeOfDay = time(8, 0)
     month_check_day: int = Field(3, ge=1, le=DAY_OF_MONTH_MAX)
     copy_delay_minutes: int = Field(5, ge=1, le=1440)
@@ -93,6 +111,13 @@ class ExpenseSettings(BaseModel):
         # The copy replaces a whole tab, and the book's file also holds years the bot never wrote.
         if self.accountants_copy.spreadsheet_id == self.book.spreadsheet_id:
             raise ValueError("accountants_copy must not be the book's own spreadsheet")
+        return self
+
+    @model_validator(mode="after")
+    def _generated_is_its_own_file(self) -> Self:
+        # Its year tabs would replace rows people typed (E-D264).
+        if self.generated_book in (self.book.spreadsheet_id, self.accountants_copy.spreadsheet_id):
+            raise ValueError("generated_book must be neither the book's file nor the accountants' copy's")
         return self
 
     @model_validator(mode="after")

@@ -281,3 +281,20 @@ async def test_named_range_calls_map_a_failure(method: str, status: int, error: 
             await sheet.rows.write_named("s", "lines", [["c"]])
 
     assert type(raised.value) is error
+
+
+async def test_add_tab_sends_one_add_sheet_request() -> None:
+    """R-G37: a missing tab is added with one ``addSheet``."""
+    sheet = _Sheet()
+
+    await sheet.rows.add_tab("s", "Todos")
+
+    assert sheet.changes == [("POST", {"requests": [{"addSheet": {"properties": {"title": "Todos"}}}]})]
+
+
+async def test_add_tab_refused_raises_the_ports_error() -> None:
+    """R-G37: a refusal is not reported as done."""
+    sheet = _Sheet(status=400)
+
+    with pytest.raises(StorageRefused):
+        await sheet.rows.add_tab("s", "Todos")

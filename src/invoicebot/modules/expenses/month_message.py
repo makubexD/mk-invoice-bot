@@ -4,8 +4,10 @@ from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
-from datetime import timedelta
+from datetime import date, timedelta
+from typing import Any
 
+from psycopg import AsyncConnection
 from psycopg.types.json import Jsonb
 
 from invoicebot.channels.base import Button
@@ -14,7 +16,7 @@ from invoicebot.kernel.context import heading
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import month_check, rights, screens
+from invoicebot.modules.expenses import books_check, month_check, rights, screens
 from invoicebot.modules.expenses.format import cut
 from invoicebot.modules.expenses.records import ExpensesEnv
 from invoicebot.modules.expenses.texts_es import PIECES
@@ -42,19 +44,24 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
     last = today.replace(day=1) - timedelta(days=1)
     try:
         async with task.transaction() as conn:
-            done = await conn.execute(
-                "SELECT 1 FROM expenses_checks WHERE year = %s AND month = %s", (last.year, last.month)
-            )
-            if await done.fetchone() is not None:
+            if await _is_checked(conn, last):
+                return
+        # Outside a transaction: it waits for the book's lock.
+        books = await books_check.compare(task.transaction, env, last.year, last.month)
+        async with task.transaction() as conn:
+            if await _is_checked(conn, last):
                 return
             found = await month_check.run(
                 conn, erp, env.settings.facturas_folder_id, env.folders.children, last.year, last.month
             )
             items = item_lines(found, task.texts)
+            result: dict[str, object] = {"items": items}
+            if books is not None:
+                result["books"] = {"match": books.match}
             saved = await conn.execute(
                 "INSERT INTO expenses_checks (year, month, ran_at, result) "
                 "VALUES (%s, %s, now(), %s) RETURNING id",
-                (last.year, last.month, Jsonb({"items": items})),
+                (last.year, last.month, Jsonb(result)),
             )
             [(check_id,)] = await saved.fetchall()
             buttons: tuple[Button, ...] = ()
@@ -62,11 +69,19 @@ async def run(env: ExpensesEnv, erp: ErpConfig, task: TaskContext) -> None:
                 title = task.texts[PIECES["see_all"]].format(n=len(items))
                 buttons = (screens.button(f"check_{check_id}_0", title),)
             record = _record(last.month, task.texts)
-            values = text_values(found, record, task.texts)
+            books_line = "" if books is None else books.render(task.texts)
+            values = text_values(found, record, task.texts, books_line)
             for person in await task.holders(conn, rights.AREA):
                 await task.notify(conn, person, "GA-023", record=record, buttons=buttons, **values)
     except StorageUnavailable:
-        logger.warning("expenses month check: Drive could not be listed")
+        logger.warning("expenses month check: Drive or the book could not be read")
+
+
+async def _is_checked(conn: AsyncConnection[Any], month: date) -> bool:
+    cur = await conn.execute(
+        "SELECT 1 FROM expenses_checks WHERE year = %s AND month = %s", (month.year, month.month)
+    )
+    return await cur.fetchone() is not None
 
 
 async def show(ctx: ModuleContext, check_id: int, offset: int) -> None:
@@ -108,14 +123,19 @@ def _other_findings(found: month_check.Findings, texts: Mapping[str, str]) -> li
     return shared + pending + [texts[PIECES["overpaid"]].format(number=number) for number in found.overpaid]
 
 
-def text_values(found: month_check.Findings, record: str, texts: Mapping[str, str]) -> dict[str, str]:
-    """Return what fills the GA-023 of ``texts``; other findings give way to its length."""
+def text_values(
+    found: month_check.Findings, record: str, texts: Mapping[str, str], books_line: str = ""
+) -> dict[str, str]:
+    """Return what fills the GA-023 of ``texts``; other findings give way to its length.
+
+    ``books_line`` is GA-030, which closes the bank lines (E-D265).
+    """
     values = {
         "ok": texts[PIECES["ok_one" if found.ok == 1 else "ok_many"]].format(n=found.ok),
         "count_lines": _counted(texts, "unpaid", len(found.unpaid))
         + _counted(texts, "no_folder", len(found.rows_without_folder))
         + _counted(texts, "invoices", len(found.missing_invoices), vendors=_vendors(found, texts)),
-        "bank_lines": "".join(line.render(texts) for line in found.bank),
+        "bank_lines": "".join(line.render(texts) for line in found.bank) + books_line,
     }
     bare = texts["GA-023"].format(other_lines="", **values)
     room = _MESSAGE_MAX - len(f"{heading(rights.AREA, record)}\n{bare}")

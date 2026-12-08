@@ -109,6 +109,11 @@ def sheet_id_of(body: Mapping[str, object], tab: str) -> int:
     raise GoogleError()
 
 
+def add_tab_request(title: str) -> dict[str, object]:
+    """Return the ``batchUpdate`` body that adds one empty tab."""
+    return {"requests": [{"addSheet": {"properties": {"title": title}}}]}
+
+
 def tab_titles(body: Mapping[str, object]) -> list[str]:
     """Return every tab's title, refusing a body that is not shaped like one (D145)."""
     sheets = body.get("sheets")
@@ -338,7 +343,7 @@ class GoogleSheets:
         """Add an empty tab to the spreadsheet (D145)."""
         response = await self._http.post(
             f"{SHEETS_URL}/{spreadsheet_id}:batchUpdate",
-            json={"requests": [{"addSheet": {"properties": {"title": tab}}}]},
+            json=add_tab_request(tab),
             headers=await self._headers(),
             timeout=self._timeout_s,
         )

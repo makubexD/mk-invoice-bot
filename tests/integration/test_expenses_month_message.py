@@ -4,8 +4,10 @@ from __future__ import annotations
 
 from collections.abc import AsyncIterator
 from datetime import UTC, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
+from uuid import uuid4
 
 import pytest
 import pytest_asyncio
@@ -62,13 +64,18 @@ class _OnDay:
 
 
 def _chat(
-    pool: Pool, tmp_path: Path, channel: Channel, folders: FakeFolders, sender: str = OWNER
+    pool: Pool,
+    tmp_path: Path,
+    channel: Channel,
+    folders: FakeFolders,
+    sender: str = OWNER,
+    sheet: FakeSheet | None = None,
 ) -> CatalogChat:
     deps = ModuleDeps(
         sunat=catalog_fake_sunat(),
         company_ruc=COMPANY_RUC,
         folders=folders,
-        sheets=FakeSheet(),
+        sheets=sheet or FakeSheet(),
         reader=FakeReader({}),
         media=FakeMedia(),
         data_dir=tmp_path,
@@ -246,3 +253,90 @@ def test_a_changed_bank_line_shows_in_the_month_message() -> None:
     values = month_message.text_values(_findings(bank=(line,)), "cierre de noviembre", changed)
 
     assert values["bank_lines"] == "\n✗ Banco A · PEN: sin estado."
+
+
+_BOOK = SETTINGS["book"]["spreadsheet_id"]
+
+
+async def _book_row(pool: Pool, sheet: FakeSheet, tab: str, out: str) -> None:
+    """A November payment of ``out`` soles held in the database and written in ``tab`` of the old book."""
+    sheet.seed(_BOOK, tab, 7, ["BCA", "20/11/2026", "Peaje", None, Decimal(out)])
+    async with pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO expenses_book_rows (origin, idem_key, sheet_code, row_date, date_text, concept, "
+            "out_pen, state, sheet_row, spreadsheet_id, tab) "
+            "VALUES ('owner', %s, 'BCA', '2026-11-20', '20/11/2026', 'Peaje', %s, 'present', 7, %s, %s)",
+            (uuid4().hex, Decimal(out), _BOOK, tab),
+        )
+
+
+async def _books(pool: Pool, tmp_path: Path, sheet: FakeSheet, **settings: Any) -> tuple[str, Any]:
+    """Run the check and return the message and what was saved of the two books."""
+    chat = _chat(pool, tmp_path, "telegram", FakeFolders(_ROOT), sheet=sheet)
+    bank = settings.pop("bank", None)
+    chat.erp_modules = {"expenses": SETTINGS | settings} | ({"bank": bank} if bank else {})
+    [sent] = await _daily(chat, 3)
+    async with pool.connection() as conn:
+        row = await (await conn.execute("SELECT result FROM expenses_checks")).fetchone()
+    assert row is not None
+    return sent.text, row[0].get("books")
+
+
+@pytest.mark.parametrize("tab", ["2026", "2025"])
+async def test_matching_books_are_said_and_saved(db_pool: Pool, tmp_path: Path, tab: str) -> None:
+    """R-G38, E-D265: a month held in a tab the book has moved on from still matches."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, tab, "10.00")
+
+    text, books = await _books(db_pool, tmp_path, sheet, generated_book="generated-file")
+
+    assert text.endswith("\nLibro antiguo y libro nuevo: coinciden en todos los bancos y monedas")
+    assert books == {"match": True}
+
+
+async def test_a_formula_cells_float_noise_is_no_difference(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G38: the old book's amounts are rounded as the database stores them."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "300.30")
+    sheet.seed(_BOOK, "2025", 7, ["BCA", "20/11/2026", "Peaje", None, Decimal("300.29999999999995")])
+
+    _, books = await _books(db_pool, tmp_path, sheet, generated_book="generated-file")
+
+    assert books == {"match": True}
+
+
+async def test_a_differing_pair_is_named_with_the_amount(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G38, E-D265: an older tab is read fresh, so a row changed there by hand shows."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "10.00")
+    sheet.seed(_BOOK, "2025", 7, ["BCA", "20/11/2026", "Peaje", None, Decimal("22.50")])
+
+    text, books = await _books(db_pool, tmp_path, sheet, generated_book="generated-file")
+
+    assert text.endswith("\nLibro antiguo y libro nuevo: difieren en BCA · PEN (S/ 12.50)")
+    assert books == {"match": False}
+
+
+async def test_a_differing_pair_of_an_account_is_named_by_its_title(db_pool: Pool, tmp_path: Path) -> None:
+    """R-G38: GA-030 names a configured account as the bank lines do."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2025", "10.00")
+    sheet.seed(_BOOK, "2025", 7, ["BCA", "20/11/2026", "Peaje", None, Decimal("22.50")])
+    account = {"code": "a", "name": "Banco A", "currency": "PEN", "sheet_code": "BCA"}
+
+    text, _ = await _books(
+        db_pool, tmp_path, sheet, generated_book="generated-file", bank={"accounts": [account]}
+    )
+
+    assert "Libro antiguo y libro nuevo: difieren en Banco A · PEN (S/ 12.50)" in text
+
+
+async def test_without_a_generated_book_there_is_no_line(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D265: nothing is compared or saved before the generated book is set up."""
+    sheet = FakeSheet()
+    await _book_row(db_pool, sheet, "2026", "10.00")
+
+    text, books = await _books(db_pool, tmp_path, sheet)
+
+    assert "Libro antiguo" not in text
+    assert books is None

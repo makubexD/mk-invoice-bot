@@ -9,7 +9,7 @@ from typing import Any
 
 from invoicebot.channels.base import Attachment, ChannelName
 from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
-from invoicebot.kernel.storage import Cell, DriveItem, FileFacts, StorageUnavailable
+from invoicebot.kernel.storage import Cell, DriveItem, FileFacts, StorageRefused, StorageUnavailable
 
 ALPHABET_SIZE = 26
 #: The ``modules.expenses`` section every expenses test uses; its Drive root is ``FakeFolders("root")``.
@@ -179,9 +179,16 @@ class FakeSheet:
         self.grid.setdefault((spreadsheet_id, tab), {})[row] = list(values)
 
     async def tabs(self, spreadsheet_id: str) -> list[str]:
-        """Return the tabs of the spreadsheet that hold something here."""
+        """Return the tabs seeded, written or added here."""
         self._failures.check("tabs")
         return [tab for sheet, tab in self.grid if sheet == spreadsheet_id]
+
+    async def add_tab(self, spreadsheet_id: str, tab: str) -> None:
+        """Add an empty grid; a title already there is refused, whatever its case, as Sheets does."""
+        self._failures.check("add_tab")
+        if any(s == spreadsheet_id and t.casefold() == tab.casefold() for s, t in self.grid):
+            raise StorageRefused
+        self.grid[(spreadsheet_id, tab)] = {}
 
     async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
         """Return whether no cell of the tab holds anything."""

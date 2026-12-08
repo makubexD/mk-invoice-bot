@@ -24,7 +24,14 @@ from invoicebot.sinks.google_api import (
     json_object,
     raise_google_error,
 )
-from invoicebot.sinks.google_sheets import RAW, SHEETS_URL, a1_range, sheet_id_of, tab_titles
+from invoicebot.sinks.google_sheets import (
+    RAW,
+    SHEETS_URL,
+    a1_range,
+    add_tab_request,
+    sheet_id_of,
+    tab_titles,
+)
 
 #: Numbers as numbers; a real date cell still comes back as the text the sheet shows.
 _READ_PARAMS = {"valueRenderOption": "UNFORMATTED_VALUE", "dateTimeRenderOption": "FORMATTED_STRING"}
@@ -148,6 +155,12 @@ class GoogleSheetRows:
                 "GET", f"{SHEETS_URL}/{spreadsheet_id}", params={"fields": "sheets.properties"}
             )
             return tab_titles(json_object(found))
+
+    async def add_tab(self, spreadsheet_id: str, tab: str) -> None:
+        """Add an empty tab; Google refuses a title the spreadsheet already has."""
+        async with storage_errors():
+            url = f"{SHEETS_URL}/{spreadsheet_id}:batchUpdate"
+            await self._send("POST", url, body=add_tab_request(tab))
 
     async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
         """Return whether no cell of the whole tab holds a value or a formula."""
