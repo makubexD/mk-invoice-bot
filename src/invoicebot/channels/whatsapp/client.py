@@ -18,6 +18,7 @@ from typing import Any
 import httpx
 
 from invoicebot.channels.base import ChannelName
+from invoicebot.net.http import json_or_none
 from invoicebot.secrets import Secrets, SecretStore
 
 GRAPH_API_BASE_URL = "https://graph.facebook.com"
@@ -66,17 +67,9 @@ def _error_message(status: int, code: int | None, message: str | None) -> str:
     return ": ".join(parts)
 
 
-def json_body(response: httpx.Response) -> object:
-    """Return the decoded JSON body, or None when the body is not JSON."""
-    try:
-        return response.json()
-    except ValueError:
-        return None
-
-
 def meta_error(response: httpx.Response) -> tuple[int | None, str | None]:
     """Read ``error.code`` and ``error.message`` from a JSON body, when both are usable."""
-    body = json_body(response)
+    body = json_or_none(response)
     if not isinstance(body, dict):
         return None, None
     error = body.get("error")
@@ -187,7 +180,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        return _sent_message_id(json_body(response))
+        return _sent_message_id(json_or_none(response))
 
     async def upload_media(self, data: bytes, filename: str, mime: str) -> str:
         """Upload a file as multipart and return Meta's media id (D194, R-3.2).
@@ -204,7 +197,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        body = json_body(response)
+        body = json_or_none(response)
         media_id = body.get("id") if isinstance(body, dict) else None
         if not isinstance(media_id, str) or not media_id:
             raise WhatsAppError(status=response.status_code, message="media upload answer has no id")
@@ -225,7 +218,7 @@ class WhatsAppClient:
         )
         if not response.is_success:
             raise _error_for(response)
-        info = _media_info(json_body(response))
+        info = _media_info(json_or_none(response))
         if info is None:
             raise WhatsAppError(status=response.status_code)
         return info

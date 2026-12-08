@@ -17,6 +17,7 @@ from typing import Any
 import httpx
 
 from invoicebot.channels.base import ChannelName
+from invoicebot.net.http import json_or_none
 from invoicebot.secrets import Secrets, SecretStore
 
 API_BASE_URL = "https://api.telegram.org"
@@ -78,14 +79,6 @@ def _error_message(status: int, code: int | None, message: str | None) -> str:
     return ": ".join(parts)
 
 
-def _json_body(response: httpx.Response) -> object:
-    """Return the decoded JSON body, or None when the body is not JSON."""
-    try:
-        return response.json()
-    except ValueError:
-        return None
-
-
 def _positive_int(value: object) -> int | None:
     """Return ``value`` when it is a positive int that is not a bool."""
     if isinstance(value, int) and not isinstance(value, bool) and value > 0:
@@ -93,7 +86,7 @@ def _positive_int(value: object) -> int | None:
     return None
 
 
-def _int_field(value: object) -> int | None:
+def int_value(value: object) -> int | None:
     """Return ``value`` when it is an int that is not a bool."""
     if isinstance(value, int) and not isinstance(value, bool):
         return value
@@ -108,8 +101,8 @@ def _message_ids(result: object, method: str) -> tuple[int, int]:
     """
     if isinstance(result, dict):
         chat = result.get("chat")
-        message_id = _int_field(result.get("message_id"))
-        chat_id = _int_field(chat.get("id")) if isinstance(chat, dict) else None
+        message_id = int_value(result.get("message_id"))
+        chat_id = int_value(chat.get("id")) if isinstance(chat, dict) else None
         if chat_id is not None and message_id is not None:
             return chat_id, message_id
     raise TelegramError(status=OK_STATUS, message=f"{method} result has no chat id or message id")
@@ -130,7 +123,7 @@ def _error_for(response: httpx.Response, body: object) -> TelegramError:
     description = None
     retry_after = None
     if isinstance(body, dict):
-        code = _int_field(body.get("error_code"))
+        code = int_value(body.get("error_code"))
         raw_description = body.get("description")
         description = raw_description if isinstance(raw_description, str) else None
         message = description
@@ -146,7 +139,7 @@ def _error_for(response: httpx.Response, body: object) -> TelegramError:
 
 def _result_of(response: httpx.Response) -> object:
     """Return the ``result`` of an ``ok: true`` answer, or raise ``TelegramError``."""
-    body = _json_body(response)
+    body = json_or_none(response)
     if response.is_success and isinstance(body, dict) and body.get("ok") is True:
         return body.get("result")
     raise _error_for(response, body)
@@ -168,7 +161,7 @@ def _file_info(result: object) -> FileInfo:
     file_path = result.get("file_path")
     if not isinstance(file_path, str) or not _is_safe_file_path(file_path):
         raise TelegramError(status=OK_STATUS, message="getFile result has an unusable file_path")
-    return FileInfo(file_path=file_path, size=_int_field(result.get("file_size")))
+    return FileInfo(file_path=file_path, size=int_value(result.get("file_size")))
 
 
 def telegram_secrets(store: SecretStore) -> Secrets:

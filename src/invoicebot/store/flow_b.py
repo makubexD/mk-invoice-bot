@@ -49,6 +49,14 @@ async def merge_flow_data(conn: AsyncConnection[Any], invoice_id: int, patch: Ma
     )
 
 
+def stored_overrides(flow_data: Mapping[str, Any]) -> dict[str, str]:
+    """Return the sender's stored overrides as text, or nothing when absent (R-7.4)."""
+    raw = flow_data.get("overrides")
+    if not isinstance(raw, dict):
+        return {}
+    return {str(key): str(value) for key, value in raw.items()}
+
+
 async def claim_seq(
     conn: AsyncConnection[Any],
     flow_id: str,
