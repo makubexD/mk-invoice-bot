@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import time
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
@@ -61,12 +62,13 @@ class BankAccount(BaseModel):
 
 
 class BankSettings(BaseModel):
-    """The ``modules.bank`` section: the Drive folder, the reminder day and the accounts."""
+    """The ``modules.bank`` section: the Drive folder, when to remind and the accounts."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     statements_folder_id: str = Field(min_length=1)
     reminder_day: int = Field(1, ge=1, le=_REMINDER_DAY_MAX)
+    reminder_at: time = time(9, 0)
     accounts: tuple[BankAccount, ...] = Field(min_length=1)
 
     @model_validator(mode="after")
