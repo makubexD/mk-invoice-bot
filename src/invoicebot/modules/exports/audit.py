@@ -7,8 +7,8 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.kernel import store
+from invoicebot.kernel.store import By
 from invoicebot.modules.exports import ids
-from invoicebot.modules.sales.api import By
 
 __all__ = ["By", "audit_change"]
 
