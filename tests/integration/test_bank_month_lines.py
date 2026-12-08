@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from datetime import UTC, datetime
 from decimal import Decimal
 from typing import Any
 
@@ -13,6 +14,7 @@ from psycopg_pool import AsyncConnectionPool
 
 from integration.expenses_db import clear_expenses
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.texts import merge
 from invoicebot.kernel.texts_es import KERNEL
 from invoicebot.modules.bank import store
@@ -157,3 +159,15 @@ async def test_inactive_or_not_yet_started_accounts_give_no_line(conn: Conn) -> 
 async def test_without_a_bank_section_there_are_no_lines(conn: Conn) -> None:
     """R-G34: no ``modules.bank`` gives ``()``."""
     assert await month_lines(conn, ErpConfig(), 2026, 11, {}) == ()
+
+
+async def test_the_month_check_uses_the_accounts_as_admin_changed_them(conn: Conn) -> None:
+    """R-A27, E-D253: the stored name and book code are the ones compared and shown."""
+    await _file(conn, "BA-PEN", "1200.00", "800.00")
+    change = {"name": "Banco Z", "sheet_code": "NEW", "active": True}
+    await save_setting(conn, StoredSetting("bank.accounts.BA-PEN", change, "ana", datetime.now(UTC)))
+
+    line = await _only(conn, _erp(PEN), {("NEW", "PEN"): BOOK[("BCA", "PEN")]})
+
+    assert line.ok
+    assert line.values["title"] == "Banco Z · PEN"

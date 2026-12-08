@@ -29,6 +29,7 @@ from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeRea
 from invoicebot.kernel import store
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.files import FileText
+from invoicebot.kernel.setting_store import StoredSetting, save_setting
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.expenses import drive, expenses
@@ -53,6 +54,7 @@ async def _no_expenses(db_pool: Pool) -> AsyncIterator[None]:
     yield
     async with db_pool.connection() as conn:
         await clear_expenses(conn)
+        await conn.execute("DELETE FROM k_settings")  # the account changes some tests store
 
 
 @dataclass(frozen=True)
@@ -370,6 +372,46 @@ async def test_two_accounts_are_asked(db_pool: Pool, tmp_path: Path, channel: Ch
 
     assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco B · PEN"]
     assert [r.rule_id for r in picked] == ["GA-003"]
+
+
+async def _store_account(pool: Pool, code: str, sheet_code: str, *, active: bool) -> None:
+    async with pool.connection() as conn:
+        value = {"name": f"Banco {code[1]}", "sheet_code": sheet_code, "active": active}
+        row = StoredSetting(f"bank.accounts.{code}", value, OWNER, await store.db_now(conn))
+        await save_setting(conn, row)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_a_payment_takes_the_stored_book_code(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A27: a book code changed in /admin is the one the payment's book row gets."""
+    await _known_payee(db_pool)
+    await _store_account(db_pool, "BA-PEN", "NUEVO", active=True)
+    chat = _chat(db_pool, tmp_path, channel)
+
+    await chat.press(_button(await _send_proof(chat), "Combustible"))
+
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT sheet_code FROM expenses_book_rows")
+        assert await cur.fetchall() == [("NUEVO",)]
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_an_account_turned_off_mid_draft_is_asked_again(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-A27: the category press does not book to an account turned off after it was picked."""
+    await _known_payee(db_pool)
+    setup = _Setup(accounts=("BA", "BB", "BC"))
+    chat = _chat(db_pool, tmp_path, channel, setup)
+    picked = await chat.press(_button(await _send_proof(chat), "Banco B · PEN"))
+    fuel = _button(picked, "Combustible")
+    await _store_account(db_pool, "BB-PEN", "BB S/", active=False)
+    again = _chat(db_pool, tmp_path, channel, setup)  # a new process reads the stored change
+
+    asked = await again.press(fuel)
+
+    assert [b.title for b in asked[-1].buttons] == ["Banco A · PEN", "Banco C · PEN"]
+    assert await _count(db_pool, "expenses_book_rows") == 0
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

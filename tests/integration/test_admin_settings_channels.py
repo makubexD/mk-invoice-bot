@@ -16,6 +16,7 @@ from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
 from integration.settings_shop import Shop, start
+from integration.test_admin_records import BANK_YAML, bank_module, company_module
 from integration.test_admin_settings_kinds import TRADE_YAML, Trade
 from integration.test_admin_settings_pairs import Pairs
 from invoicebot.channels.base import (
@@ -184,7 +185,7 @@ async def test_every_single_value_kind_fits_the_channel(
                 await _step(chat, question, "Más")
             seen += 1
 
-    assert seen == 6
+    assert seen == 7
 
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
@@ -204,3 +205,22 @@ async def test_a_persons_screen_fits_with_a_cover(db_pool: Pool, tmp_path: Path,
 
     assert person.rule_id == "AD-004"
     assert {"Correo", "Terminar encargo"} <= set(titles(person))
+
+
+@pytest.mark.usefixtures("empty_settings")
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_the_accounts_and_anexos_screens_fit_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-A15, R-A26, R-A27: an account's card and preview, and eight long anexos."""
+    chat = await _shop_chat(db_pool, tmp_path, bank_module(), channel, BANK_YAML)
+    home = await _step(chat, await _step(chat, "/admin"), "Ajustes")
+    card = await _step(chat, await _step(chat, home, "Cuentas"), 0)
+    await _step(chat, await _step(chat, card, "Desactivar"), "Cancelar")
+
+    anexos = "".join(f'      - {{code: "000{n}", address: "{"y" * 120}"}}\n' for n in range(1, 9))
+    yaml_text = f"enabled: [admin, shop]\nmodules:\n  shop:\n    company_anexos:\n{anexos}"
+    chat = await _shop_chat(db_pool, tmp_path, company_module(), channel, yaml_text)
+    home = await _step(chat, await _step(chat, "/admin"), "Ajustes")
+    card = await _step(chat, await _step(chat, home, "Empresa"), 0)
+    await _step(chat, await _step(chat, card, "Quitar"), 0)

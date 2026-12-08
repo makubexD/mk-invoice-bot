@@ -205,6 +205,11 @@ async def _picked_account(ctx: ModuleContext, seams: Seams, msg: InboundMessage,
     await FLOWS[draft["flow"]].account_done(ctx, seams, {**draft, "account": value})
 
 
+def account_off(seams: Seams, draft: Draft) -> bool:
+    """Whether the draft's account was turned off after it was picked (R-A27)."""
+    return draft["account"] not in {a.code for a in _accounts(seams, draft["currency"])}
+
+
 def account_of(seams: Seams, code: str) -> Account:
     """Return the configured account with this code."""
     return next(account for account in seams.settings.accounts if account.code == code)

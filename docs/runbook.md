@@ -603,6 +603,11 @@ Horarios holds the time of the daily expense tasks, of the statements reminder a
 the month of the reminder and of the month check. Gastos holds how many days before an expense its invoice is looked
 for. The values in `erp.yaml` are only the defaults (admin spec R-A25).
 
+Empresa holds the company's own anexos, added and removed one at a time (admin spec R-A26). Cuentas, shown with `bank`
+on, changes an account's name, book code and whether it is on (R-A27); rows already in the book keep their old code, so
+the check of a past month compares the new code with them. A new account, and every other field of one, is added in
+`erp.yaml` (E-D252). A changed account is stored as `bank.accounts.<code>` and Gastos reads it even with `bank` off.
+
 ### A person's e-mail (admin spec R-A22)
 
 `/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in

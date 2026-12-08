@@ -9,7 +9,7 @@ from integration.catalog_db import catalog_fake_sunat
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.live_settings import SCHEDULES
+from invoicebot.kernel.live_settings import SCHEDULES, LiveSettings
 from invoicebot.kernel.registry import Module
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.wiring import ModuleDeps
@@ -113,3 +113,22 @@ def test_daily_time_near_midnight_is_refused(tmp_path: Path, name: str, key: str
 
     with pytest.raises(ValueError, match="less than or equal"):
         live.candidate((), key, "23:51")
+
+
+def test_gastos_follows_the_accounts_and_both_check_a_change(tmp_path: Path) -> None:
+    """R-A27, E-D253: Gastos holds the new book code, and cash's own code is refused."""
+    built = _build(tmp_path)
+    bank_section, expense_section = built["bank"].settings, built["expenses"].settings
+    assert bank_section is not None
+    assert expense_section is not None
+    settings = LiveSettings((bank_section, expense_section))
+    key = "bank.accounts.BA-PEN"
+    change = {"name": "Banco Z", "sheet_code": "NEW", "active": False}
+
+    settings.put(key, StoredSetting(key, change, "ana", datetime.now(UTC)))
+
+    [account] = expense_section.current.model_dump()["accounts"]
+    assert (account["name"], account["sheet_code"], account["active"]) == ("Banco Z", "NEW", False)
+    assert bank_section.value(key) == change
+    with pytest.raises(ValueError, match="cash"):
+        settings.candidate((), key, {**change, "sheet_code": "efectivo"})

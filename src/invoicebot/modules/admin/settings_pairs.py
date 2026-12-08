@@ -78,14 +78,8 @@ async def typed(ctx: ModuleContext, text: str) -> None:
 
 async def _rows_now(ctx: ModuleContext, key: str) -> tuple[list[StoredSetting], list[list[str]]]:
     """Every stored setting, and the list of ``key`` as the database holds it now."""
-    section, _setting = step.of(ctx, key)
-    stored = await stored_settings(ctx.conn)
-    mine = next((row.value for row in stored if row.key == key), None)
-    try:
-        settings = section.candidate(stored, key, mine)
-    except ValueError:  # a stored list the model no longer takes is not used (E-D203)
-        settings = section.candidate(stored, key, None)
-    return stored, section.value(key, settings) or []  # a model's list may be None
+    stored, rows = await step.current(ctx, key)
+    return stored, rows or []  # a model's list may be None
 
 
 async def _fits(ctx: ModuleContext, kind: PairsKind, key: str, pair: list[str]) -> list[list[str]] | None:
@@ -122,7 +116,7 @@ async def _hit(ctx: ModuleContext, kind: PairsKind, state: dict[str, Any], picke
     await ctx.set_focus(_ADD_STEP, preview)
     save = Button(id=step.marked(f"{screens.PREFIX}keep_{key}", preview), title=ctx.texts["AD-112"])
     buttons = (save, step.cancel(ctx, key))
-    await ctx.reply("AD-076", buttons=buttons, setting=ctx.texts[setting.label], value=line)
+    await ctx.reply("AD-076", buttons=buttons, setting=screens.title(ctx, setting), value=line)
 
 
 async def _write(ctx: ModuleContext, key: str, rows: list[list[str]], detail: dict[str, Any]) -> None:

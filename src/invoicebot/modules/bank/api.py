@@ -13,8 +13,10 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import (
+    ACCOUNTS,
     FILES,
     SCHEDULES,
+    AccountKind,
     DayKind,
     FolderKind,
     LiveSection,
@@ -22,6 +24,7 @@ from invoicebot.kernel.live_settings import (
     TimeKind,
 )
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
+from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import ids, intake, store
 from invoicebot.modules.bank.checks import BankLine, BookTotals, month_check
@@ -32,6 +35,7 @@ from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.bank.texts_es import BANK, STATEMENTS
 
 __all__ = [
+    "ACCOUNT_KEYS",
     "NAME",
     "OPEN_BUTTON_ID",
     "BankLine",
@@ -44,6 +48,8 @@ __all__ = [
 
 NAME = ids.NAME
 OPEN_BUTTON_ID = ids.OPEN
+#: The prefix of the accounts' settings; a module that reads the accounts follows it (E-D253).
+ACCOUNT_KEYS = "bank.accounts."
 
 
 def open_statements(areas: frozenset[str]) -> Button | None:
@@ -56,6 +62,14 @@ def _no_record(focus: Focus) -> str | None:  # noqa: ARG001  # FileSteps.record
     return None
 
 
+def _account_settings(settings: BankSettings) -> tuple[Setting, ...]:
+    """One setting per account of the host file: what of it /admin changes (R-A27)."""
+    return tuple(
+        Setting(f"{ACCOUNT_KEYS}{a.code}", ACCOUNTS, "BA-015", AccountKind(), "BA-016", code=a.code)
+        for a in settings.accounts
+    )
+
+
 def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
     """Return the bank module: no command, one file step and the daily reminder (R-G29, R-G32).
 
@@ -64,11 +78,11 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     """
     if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
         raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
-    BankSettings.from_erp(erp)  # says so when the section is missing
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
         Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
+        *_account_settings(BankSettings.from_erp(erp)),
     )
     settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, items)
     return Module(
@@ -100,5 +114,7 @@ async def month_lines(
     """
     if "bank" not in erp.modules:
         return ()
-    settings = BankSettings.from_erp(erp)
-    return month_check(settings, await store.statements_of_month(conn, year, month), book, year, month)
+    host = BankSettings.from_erp(erp)
+    live = LiveSection(erp.modules["bank"], BankSettings.model_validate, _account_settings(host))
+    live.load(await stored_settings(conn))
+    return month_check(live.current, await store.statements_of_month(conn, year, month), book, year, month)

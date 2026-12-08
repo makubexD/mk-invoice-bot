@@ -54,6 +54,7 @@ modules: {}
   #   recheck_at: "07:00"
   #   # R-C9: the company's own anexos (branches). Put the real codes and addresses in the live
   #   # erp.yaml only, never in the repo. Empty or missing: branches are saved without an anexo.
+  #   # /admin changes the list (R-A26).
   #   company_anexos:
   #     - code: "0001"
   #       address: "AV. EJEMPLO 100, LIMA"
@@ -103,6 +104,7 @@ modules: {}
   #   # Time of day of that reminder. /admin changes both (R-A25).
   #   reminder_at: "09:00"
   #   # E-D047: Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this same list.
+  #   # /admin changes `name`, `sheet_code` and `active`; a new account is added here (R-A27, E-D252).
   #   accounts:
   #     - code: BA-PEN
   #       name: Banco A

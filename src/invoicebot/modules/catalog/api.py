@@ -18,7 +18,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
-from invoicebot.kernel.live_settings import SCHEDULES, LiveSection, Setting, TimeKind
+from invoicebot.kernel.live_settings import COMPANY, SCHEDULES, AnexoKind, LiveSection, Setting, TimeKind
 from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.text_store import StoredText
@@ -78,7 +78,7 @@ from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
 from invoicebot.modules.catalog.ruc import RucProblem
 from invoicebot.modules.catalog.search import Hit, HitKind
-from invoicebot.modules.catalog.settings import CatalogSettings, LoadSource
+from invoicebot.modules.catalog.settings import ANEXO_ADDRESS_MAX, CatalogSettings, LoadSource
 from invoicebot.modules.catalog.suppliers import (
     Existing,
     Found,
@@ -91,6 +91,8 @@ from invoicebot.modules.catalog.suppliers import (
     verification_for,
 )
 from invoicebot.modules.catalog.texts_es import (
+    ANEXOS_LABEL,
+    ANEXOS_REFUSAL,
     CATALOG,
     LATER,
     LOAD_REVIEW,
@@ -164,8 +166,11 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
     if deps is None:
         raise ValueError("catalog needs the SUNAT port")
     recheck = Setting("catalog.recheck_at", SCHEDULES, RECHECK_AT_LABEL, TimeKind())
-    live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck,))
-    settings = live.current  # only recheck_at changes while the app runs
+    anexos = Setting(
+        "catalog.company_anexos", COMPANY, ANEXOS_LABEL, AnexoKind(ANEXO_ADDRESS_MAX), ANEXOS_REFUSAL
+    )
+    live = LiveSection(erp.modules.get("catalog", {}), CatalogSettings.model_validate, (recheck, anexos))
+    settings = live.current  # the dictionary is the host's
     try:
         dictionary = load_dictionary(settings.dictionary)
     except OSError as err:
@@ -180,7 +185,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         title=AREA_TITLES[ids.AREA],
         commands=(MenuEntry(ids.COMMAND, PIECES["menu_title"]),),
         button_prefix=ids.PREFIX,
-        handle=CatalogHandler(deps, settings, dictionary, roles),
+        handle=CatalogHandler(deps, live, dictionary, roles),
         catalog=CATALOG,
         daily=(recheck_task(deps.sunat, lambda: live.current.recheck_at),),
         settings=live,

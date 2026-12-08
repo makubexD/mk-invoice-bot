@@ -2,7 +2,7 @@
 
 A module declares its settings and holds one :class:`LiveSection`: the host file's section with
 the stored changes on top, checked by the module's own model. A change is one value at a dotted
-path of that section (E-D203).
+path of that section (E-D203); a part of the path may name the item of a list by its ``code``.
 """
 
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
@@ -22,8 +22,11 @@ DAY_OF_MONTH_MAX = 28
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 
-#: The groups Ajustes lists (R-A19): files and folders, times of day, and each module's own.
+#: The groups Ajustes lists (R-A19): files and folders, times of day, the company, its bank
+#: accounts, and each module's own.
 FILES = "files"
+COMPANY = "company"
+ACCOUNTS = "accounts"
 SCHEDULES = "schedules"
 SALES = "sales"
 PURCHASES = "purchases"
@@ -65,7 +68,12 @@ class NumberKind:
 
 @dataclass(frozen=True)
 class DayKind:
-    """A day of the month every month has; the module's model holds the range."""
+    """A day of the month every month has; the module's model holds the range.
+
+    ``monthly``: its task runs once a month, so a change may wait for the next one (E-D250).
+    """
+
+    monthly: bool = False
 
 
 @dataclass(frozen=True)
@@ -108,8 +116,34 @@ class PairsKind:
     names: Callable[[AsyncConnection[Any], Sequence[str]], Awaitable[Mapping[str, str]]]
 
 
+@dataclass(frozen=True)
+class AccountKind:
+    """One bank account's :data:`ACCOUNT_FIELDS`; its other keys are the host's (R-A27, E-D252)."""
+
+
+#: What of an account /admin changes.
+ACCOUNT_FIELDS = ("name", "sheet_code", "active")
+
+
+@dataclass(frozen=True)
+class AnexoKind:
+    """The company's anexos, a list of ``{code, address}`` stored whole (R-A26)."""
+
+    address_max: int
+
+
 type SettingKind = (
-    FolderKind | SheetKind | NumberKind | DayKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+    FolderKind
+    | SheetKind
+    | NumberKind
+    | DayKind
+    | PercentKind
+    | TextKind
+    | TimeKind
+    | ChoiceKind
+    | PairsKind
+    | AccountKind
+    | AnexoKind
 )
 
 
@@ -118,8 +152,9 @@ class Setting:
     """One setting the admin can change.
 
     ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
-    that says what the module's model expects (R-A17). ``owner_value`` is the value only the owner
-    may switch to (E-D226).
+    that says what the module's model expects (R-A17). ``code`` fills ``{code}`` of the label when
+    a module declares one setting per item. ``owner_value`` is the value only the owner may switch
+    to (E-D226).
     """
 
     key: str
@@ -127,17 +162,34 @@ class Setting:
     label: str
     kind: SettingKind
     refusal: str | None = None
+    code: str = ""
     owner_value: str | None = None
 
 
-def _applied(data: Mapping[str, Any], path: Sequence[str], value: Any) -> dict[str, Any]:  # JSON
-    """Return a copy of ``data`` with ``value`` at ``path``; a mapping value merges into the one there."""
+def _at(data: Any, part: str) -> Any:  # JSON
+    """The value at ``part``: a key of a mapping, or the item of a list with that ``code``."""
+    if isinstance(data, Mapping):
+        return data.get(part)
+    return next((item for item in data if item.get("code") == part), None)
+
+
+def _applied(data: Any, path: Sequence[str], value: Any) -> Any:  # JSON
+    """Return a copy of ``data`` with ``value`` at ``path``; a mapping value merges into the one there.
+
+    A list with no item of that ``code`` stays as it is.
+    """
     head, *rest = path
+    old = _at(data, head)
     if rest:
-        value = _applied(data.get(head) or {}, rest, value)
+        value = _applied(old or {}, rest, value)
     elif isinstance(value, Mapping):
-        value = {**(data.get(head) or {}), **value}
-    return {**data, head: value}
+        if not isinstance(data, Mapping):
+            # A list item is an account: a stored row never reaches its other fields (E-D252).
+            value = {name: value[name] for name in ACCOUNT_FIELDS if name in value}
+        value = {**(old or {}), **value}
+    if isinstance(data, Mapping):
+        return {**data, head: value}
+    return [value if item is old else item for item in data]
 
 
 def _path(key: str) -> list[str]:
@@ -156,8 +208,11 @@ class LiveSection[M: BaseModel]:
         section: Mapping[str, Any],
         parse: Callable[[Mapping[str, Any]], M],
         items: Sequence[Setting],
+        follows: str | None = None,
     ) -> None:
         """Start from the host file's ``section``; ``parse`` is the module's own check of it.
+
+        ``follows`` is the prefix of another module's keys whose values this section holds too.
 
         Raises:
             ValueError: the host section does not pass ``parse``.
@@ -165,12 +220,17 @@ class LiveSection[M: BaseModel]:
         self.items = {item.key: item for item in items}
         self._host = dict(section)
         self._parse = parse
+        self._follows = follows
         self._changes: dict[str, StoredSetting] = {}
         self.current = parse(self._host)
 
+    def reads(self, key: str) -> bool:
+        """Whether a row of ``key`` changes this section, declared here or followed."""
+        return key in self.items or (self._follows is not None and key.startswith(self._follows))
+
     def load(self, rows: Iterable[StoredSetting]) -> list[str]:
-        """Use the rows of this section's settings; return the keys the model no longer accepts."""
-        self._changes = {row.key: row for row in rows if row.key in self.items}
+        """Use the rows this section reads; return the keys the model no longer accepts."""
+        self._changes = {row.key: row for row in rows if self.reads(row.key)}
         data, used = self._usable(self._changes.values())
         self.current = self._parse(data)
         return [key for key in self._changes if key not in used]
@@ -195,7 +255,7 @@ class LiveSection[M: BaseModel]:
         Raises:
             ValueError: the module's model refuses them.
         """
-        own = [row for row in stored if row.key in self.items]
+        own = [row for row in stored if self.reads(row.key)]
         wanted = self._usable(own)[1] - {key}
         after = [row for row in own if row.key != key]
         if value is not None:
@@ -210,7 +270,9 @@ class LiveSection[M: BaseModel]:
         """Return the value of ``key`` in ``settings``, by default the ones in use, as JSON."""
         found: Any = (self.current if settings is None else settings).model_dump(mode="json")
         for part in _path(key):
-            found = found[part]
+            found = _at(found, part)
+        if (item := self.items.get(key)) is not None and isinstance(item.kind, AccountKind):
+            return {name: found[name] for name in ACCOUNT_FIELDS}  # nothing else is shown or audited
         return found
 
     def _usable(self, rows: Iterable[StoredSetting]) -> tuple[dict[str, Any], set[str]]:
@@ -254,7 +316,8 @@ class LiveSettings:
 
     def __init__(self, sections: Iterable[LiveSection[Any]]) -> None:
         """Gather ``sections`` in module order."""
-        self._sections = {key: section for section in sections for key in section.items}
+        self._all = tuple(sections)
+        self._sections = {key: section for section in self._all for key in section.items}
 
     def items(self) -> tuple[Setting, ...]:
         """Return every setting in the order the modules declare them."""
@@ -266,12 +329,27 @@ class LiveSettings:
 
     def load(self, rows: Sequence[StoredSetting]) -> list[str]:
         """Use ``rows``; return the keys not in use: refused by a model or declared by no module."""
-        skipped = [row.key for row in rows if row.key not in self._sections]
-        for section in dict.fromkeys(self._sections.values()):
+        skipped = [row.key for row in rows if not any(section.reads(row.key) for section in self._all)]
+        for section in self._all:
             skipped += section.load(rows)
         return skipped
 
     def put(self, key: str, row: StoredSetting | None) -> None:
         """Use ``row`` for ``key`` (None: the host file's value)."""
-        if (section := self._sections.get(key)) is not None:
-            section.put(key, row)
+        for section in self._all:
+            if section.reads(key):
+                section.put(key, row)
+
+    def candidate(self, stored: Sequence[StoredSetting], key: str, value: Any) -> BaseModel:  # JSON
+        """Return the declaring section's settings with ``value`` for ``key``, as every reader accepts it.
+
+        Raises:
+            ValueError: the declaring module or a follower refuses it.
+            KeyError: no module declares ``key``.
+        """
+        owner = self._sections[key]
+        for section in self._all:
+            if section is not owner and section.reads(key):
+                section.candidate(stored, key, value)
+        settings: BaseModel = owner.candidate(stored, key, value)
+        return settings

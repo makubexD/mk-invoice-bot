@@ -33,6 +33,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import (
     copy,
     daily,
@@ -80,7 +81,7 @@ def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...
         Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
         Setting("expenses.cash_sheet_code", live_settings.EXPENSES, "GA-543", TextKind(), "GA-544"),
         Setting("expenses.daily_at", SCHEDULES, "GA-545", TimeKind()),
-        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind()),
+        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind(monthly=True)),
         Setting("expenses.invoice_days_before", live_settings.EXPENSES, "GA-547", NumberKind(), "GA-548"),
     )
 
@@ -100,7 +101,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     ):
         raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
     items = _settings_items(deps.folders, deps.sheets)
-    live = LiveSection(ExpenseSettings.section(erp), ExpenseSettings.model_validate, items)
+    live = LiveSection(
+        ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
+    )
     seams = screens.Seams(
         deps.folders,
         deps.sheets,

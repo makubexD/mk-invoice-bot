@@ -16,6 +16,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import Focus, ModuleContext
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.kernel.wiring import ModuleDeps
@@ -91,9 +92,14 @@ class CatalogHandler:
     """The catalog's entry point (R-C22), holding what its screens need beyond the kernel."""
 
     deps: ModuleDeps
-    settings: CatalogSettings
+    live: LiveSection[CatalogSettings]
     dictionary: Dictionary
     roles: Roles
+
+    @property
+    def settings(self) -> CatalogSettings:
+        """The settings as /admin has them now (R-A26)."""
+        return self.live.current
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
         """Open the pressed screen, or give the typed text to the focus step; else open the home."""
