@@ -122,7 +122,14 @@ async def test_the_dam_closes_and_a_closed_operation_only_takes_files(db_pool: P
             (operation_id,),
         )
 
-    closed = _one(await _upload(chat, operation_id, "dam"), "EM-061")
+    older = _one(await _upload(chat, operation_id, "dam"), "EM-069")
+    asked = _one(await _upload(chat, operation_id, "dam"), "EM-069")
+    assert [b.title for b in asked.buttons] == ["Cerrar operación", "Volver"]
+    _one(await chat.press(older.buttons[0].id), "EM-011")
+    assert (await _state(db_pool, operation_id))[0] == "open"
+
+    closed = _one(await chat.press(asked.buttons[0].id), "EM-061")
+    assert "EM-061" not in [r.rule_id for r in await chat.press(asked.buttons[0].id)]
 
     assert "Cobrado" in closed.text
     assert await _state(db_pool, operation_id) == ("closed", 0)

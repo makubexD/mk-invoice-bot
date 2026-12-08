@@ -68,7 +68,8 @@ async def _documents_to_closed(chat: CatalogChat, pool: Pool, op: int, files: di
     _one(await chat.press(f"emb_sail_{op}"), "EM-060")
     await chat.send("14/01\nNave Ejemplo\n02/02")
     _one(await chat.press(f"emb_kind_{op}_dam"), "EM-017")
-    _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-061")
+    asked = _one(await chat.send_file("dam.pdf", "application/pdf", _DAM), "EM-069")
+    _one(await chat.press(asked.buttons[0].id), "EM-061")
 
 
 @pytest.mark.parametrize("channel", ["telegram", "whatsapp"])

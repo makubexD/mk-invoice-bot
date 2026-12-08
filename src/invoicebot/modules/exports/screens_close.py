@@ -117,12 +117,35 @@ async def _sailed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: s
     await card(ctx, seams, operation.id)
 
 
-async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, _upload: Upload) -> None:
-    """After "Zarpó" the regularised DAM closes the operation (EM-061); it is not compared (E-D410).
+async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, upload: Upload) -> None:
+    """After "Zarpó" the regularised DAM asks whether to close (EM-069); it is not compared (E-D410).
 
     Before that the file is only kept: the numbered DAM exists from loading day.
     """
     if (await documents.get(ctx.conn, operation.id)).sailed_on is None:
+        await card(ctx, seams, operation.id)
+        return
+    await ctx.close_focus()
+    buttons = (
+        button("close", ctx.texts["EM-536"], f"{operation.id}_{upload.file.id}"),
+        button("open", ctx.texts["EM-117"], operation.id),
+    )
+    await ctx.reply("EM-069", record=operation.number, buttons=buttons)
+
+
+FILED["dam"] = _dam
+
+
+@screen("close")
+async def _close(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Cerrar operación", for the newest DAM; a closed operation cannot be reopened (R-E30)."""
+    operation_arg, _, file_arg = arg.partition("_")
+    if (operation := await workable(ctx, operation_arg)) is None:
+        return
+    filed = await records.files_of(ctx.conn, operation.id)
+    newest = next((f.id for f in reversed(filed) if f.kind == "dam"), None)
+    sailed = (await documents.get(ctx.conn, operation.id)).sailed_on is not None
+    if not sailed or str(newest) != file_arg:
         await card(ctx, seams, operation.id)
         return
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
@@ -136,6 +159,3 @@ async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, _
     back = (button("open", ctx.texts["EM-117"], operation.id),)
     paid = await collected(ctx, seams, sale)
     await ctx.reply("EM-061", record=operation.number, buttons=back, paid=paid)
-
-
-FILED["dam"] = _dam
