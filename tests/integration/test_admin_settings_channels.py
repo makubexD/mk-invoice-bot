@@ -1,18 +1,30 @@
-"""R-A15: the Ajustes screens over the real expenses and bank settings fit both channels (R-K16)."""
+"""R-A15: the Ajustes screens and a person's screen fit both channels (R-K16).
 
+The real expenses and bank settings cover the file kinds; made-up modules cover the others.
+"""
+
+from collections.abc import Mapping, Sequence
+from datetime import UTC, datetime, timedelta
 from pathlib import Path
+from typing import Any
 
 import pytest
+from psycopg import AsyncConnection
 
-from integration.admin_chat import OWNER, Channel, Chat, Pool
+from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_fakes import FakeFolders, FakeMedia, FakeSheet
+from integration.settings_shop import Shop, start
+from integration.test_admin_settings_kinds import TRADE_YAML, Trade
+from integration.test_admin_settings_pairs import Pairs
 from invoicebot.channels.base import (
     BUTTON_DESCRIPTION_MAX,
     BUTTONS_LABEL_MAX_CHARS,
+    INTERACTIVE_BODY_MAX_CHARS,
     OutboundMessage,
 )
 from invoicebot.config.loader import load_config
+from invoicebot.kernel import store
 from invoicebot.kernel.wiring import ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -61,6 +73,7 @@ async def _chat(pool: Pool, tmp_path: Path, channel: Channel) -> Chat:
 
 def _fits(reply: OutboundMessage) -> None:
     assert len(reply.buttons) <= _LIST_ROWS_MAX, reply.rule_id
+    assert len(reply.text) <= INTERACTIVE_BODY_MAX_CHARS, reply.rule_id
     for button in reply.buttons:
         assert len(button.title) <= BUTTONS_LABEL_MAX_CHARS, button.title
         assert len(button.description or "") <= BUTTON_DESCRIPTION_MAX, button.description
@@ -86,3 +99,105 @@ async def test_every_ajustes_screen_fits_the_channel(db_pool: Pool, tmp_path: Pa
         [menu] = await chat.send("/admin")
         [home] = await chat.press(menu, "Ajustes")
         [group] = await chat.press(home, "Archivos")
+
+
+_LONG = "con un nombre muy largo " * 8
+_LONG_SERVICES = {f"S{n}": f"Armado {n} {_LONG}" for n in range(1, 11)}
+_LONG_PRODUCTS = {f"P{n}": f"Caja {n} {_LONG}" for n in range(1, 11)}
+_TEN_PAIRS_YAML = f"""
+enabled: [admin, shop]
+modules:
+  shop:
+    assembly: [{", ".join(f"[S{n}, P{n}]" for n in range(2, 11))}]
+"""
+
+
+class _LongPairs(Pairs):
+    """The pairs module over a catalog of very long names."""
+
+    async def search(self, conn: AsyncConnection[Any], side: int, words: str) -> Sequence[tuple[str, str]]:
+        return list((_LONG_SERVICES if side == 0 else _LONG_PRODUCTS).items())
+
+    async def names(self, conn: AsyncConnection[Any], ids: Sequence[str]) -> Mapping[str, str]:
+        known = {**_LONG_SERVICES, **_LONG_PRODUCTS}
+        return {i: known[i] for i in ids if i in known}
+
+
+async def _shop_chat(pool: Pool, tmp_path: Path, shop: Shop, channel: Channel, yaml_text: str) -> Chat:
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
+    return await start(pool, tmp_path, shop, channel, yaml_text)
+
+
+async def _step(chat: Chat, reply: OutboundMessage | str, title: str | int | None = None) -> OutboundMessage:
+    """Type ``reply``, or press its button called ``title`` or at that position; check what answers."""
+    if isinstance(reply, str):
+        [answer] = await chat.send(reply)
+    else:
+        name = reply.buttons[title].title if isinstance(title, int) else str(title)
+        [answer] = await chat.press(reply, name)
+    _fits(answer)
+    return answer
+
+
+@pytest.mark.usefixtures("empty_settings")
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_a_list_of_long_pairs_fits_the_channel(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A15, R-A21: the card, its next page, both searches and every question fit."""
+    chat = await _shop_chat(db_pool, tmp_path, _LongPairs(), channel, _TEN_PAIRS_YAML)
+    home = await _step(chat, await _step(chat, "/admin"), "Ajustes")
+    group = await _step(chat, home, "Compras")
+    card = await _step(chat, group, 0)
+    second_page = await _step(chat, card, "Más")
+
+    which = await _step(chat, second_page, "Quitar")
+    confirm = await _step(chat, await _step(chat, which, "Más"), 0)
+    card = await _step(chat, confirm, "Cancelar")
+
+    await _step(chat, card, "Agregar")
+    second = await _step(chat, await _step(chat, "Armado"), 0)
+    preview = await _step(chat, await _step(chat, "Caja"), 1)
+    assert second.rule_id == "AD-086"
+    assert preview.rule_id == "AD-076"
+
+
+@pytest.mark.usefixtures("empty_settings")
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_every_single_value_kind_fits_the_channel(
+    db_pool: Pool, tmp_path: Path, channel: Channel, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    """R-A15, R-A17: percent, text, time and a long choice list, each card and question."""
+    accounts = tuple((f"ACC{n}", f"Cuenta {n} {_LONG}") for n in range(1, 11))
+    monkeypatch.setattr("integration.test_admin_settings_kinds.ACCOUNTS", accounts)
+    chat = await _shop_chat(db_pool, tmp_path, Trade(), channel, TRADE_YAML)
+
+    seen = 0
+    for group_name in ("Horarios", "Ventas", "Compras", "Gastos"):
+        home = await _step(chat, await _step(chat, "/admin"), "Ajustes")
+        group = await _step(chat, home, group_name)
+        for position in range(len(group.buttons) - 1):
+            question = await _step(chat, await _step(chat, group, position), "Cambiar")
+            if question.rule_id == "AD-083":
+                await _step(chat, question, "Más")
+            seen += 1
+
+    assert seen == 5
+
+
+@pytest.mark.parametrize("channel", ["telegram", "whatsapp"])
+async def test_a_persons_screen_fits_with_a_cover(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-A15, R-A22: every area, "Correo" and "Terminar encargo" are within a list."""
+    chat = await _chat(db_pool, tmp_path, channel)
+    ends = datetime.now(UTC) + timedelta(days=7)
+    profiles = list(load_config(_EXAMPLE_CONFIG).profiles)
+    async with db_pool.connection() as conn:
+        for holder in profiles:
+            covered = next(other for other in profiles if other != holder)
+            cover = store.Cover(holder, covered, frozenset({"ventas"}), ends)
+            await store.add_cover(conn, cover, holder, datetime.now(UTC))
+    people = await _step(chat, await _step(chat, await _step(chat, "/admin"), "Permisos"), "Ver permisos")
+
+    person = await _step(chat, people, 0)
+
+    assert person.rule_id == "AD-004"
+    assert {"Correo", "Terminar encargo"} <= set(titles(person))

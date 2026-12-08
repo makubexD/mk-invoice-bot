@@ -233,6 +233,11 @@ async def sync_config_people(conn: AsyncConnection[Any], people: Mapping[str, st
     await conn.execute(DEACTIVATE_CONFIG_PEOPLE_SQL, (list(people),))
 
 
+async def set_email(conn: AsyncConnection[Any], profile_id: str, email: str | None) -> None:
+    """Set or remove (None) the person's e-mail (admin spec R-A22). Does not commit."""
+    await conn.execute("UPDATE k_people SET email = %s WHERE profile_id = %s", (email, profile_id))
+
+
 async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
     """Return the active people ordered by display name (R-K2). Does not commit."""
     cur = await conn.execute(LIST_PEOPLE_SQL)

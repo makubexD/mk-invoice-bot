@@ -10,6 +10,7 @@ from dataclasses import dataclass
 from datetime import UTC, datetime
 from typing import Any
 
+from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.kernel.setting_store import StoredSetting
@@ -17,8 +18,12 @@ from invoicebot.kernel.setting_store import StoredSetting
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 
-#: The group of the settings that point at files and folders (R-A19).
+#: The groups Ajustes lists (R-A19): files and folders, times of day, and each module's own.
 FILES = "files"
+SCHEDULES = "schedules"
+SALES = "sales"
+PURCHASES = "purchases"
+EXPENSES = "expenses"
 
 
 @dataclass(frozen=True)
@@ -40,7 +45,49 @@ class NumberKind:
     """A whole number."""
 
 
-type SettingKind = FolderKind | SheetKind | NumberKind
+@dataclass(frozen=True)
+class PercentKind:
+    """A percent, stored as text such as ``"12.5"`` (E-D207)."""
+
+
+@dataclass(frozen=True)
+class TextKind:
+    """A short line of text."""
+
+
+@dataclass(frozen=True)
+class TimeKind:
+    """A time of day, stored as ``"HH:MM"``."""
+
+
+@dataclass(frozen=True)
+class ChoiceKind:
+    """One of a few values, an account among them (E-D206).
+
+    ``options`` returns ``(value, title)`` pairs; it gets the texts in use, for titles that are texts.
+    """
+
+    options: Callable[[Mapping[str, str]], Sequence[tuple[str, str]]]
+
+
+@dataclass(frozen=True)
+class PairsKind:
+    """A list of ``[first id, second id]`` pairs, changed one pair at a time (R-A21, E-D209).
+
+    ``first`` and ``second`` are the text ids that name the sides. ``search`` returns the
+    ``(id, title)`` matches of side 0 or 1, and ``names`` the title of each id it still knows.
+    Both only read through the caller's connection.
+    """
+
+    first: str
+    second: str
+    search: Callable[[AsyncConnection[Any], int, str], Awaitable[Sequence[tuple[str, str]]]]
+    names: Callable[[AsyncConnection[Any], Sequence[str]], Awaitable[Mapping[str, str]]]
+
+
+type SettingKind = (
+    FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+)
 
 
 @dataclass(frozen=True)

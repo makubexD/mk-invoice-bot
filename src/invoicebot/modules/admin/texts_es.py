@@ -25,6 +25,14 @@ MORE = "AD-109"
 #: The "Ajustes" row and its group "Archivos" (R-A19).
 SETTINGS = "AD-127"
 FILES_GROUP = "AD-128"
+SCHEDULES_GROUP = "AD-129"
+SALES_GROUP = "AD-130"
+PURCHASES_GROUP = "AD-131"
+EXPENSES_GROUP = "AD-132"
+ADD = "AD-133"
+REMOVE = "AD-134"
+YES_REMOVE = "AD-135"
+EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
 TELEGRAM = "Telegram"
@@ -105,6 +113,23 @@ ADMIN_CATALOG = Catalog(
         "AD-077": "Listo: cambié {setting}. Se usa desde ahora.",
         "AD-078": "¿Vuelvo al original de {setting}?",
         "AD-079": "Listo: {setting} vuelve al original. Se usa desde ahora.",
+        "AD-036": '¿Correo de {name}? Lo uso solo para ponerle en copia. Escribe "-" para quitarlo.',
+        "AD-037": '"{text}" no parece un correo. Escríbelo de nuevo.',
+        "AD-038": "Listo: guardé el correo de {name}.",
+        "AD-060": "Listo: quité el correo de {name}.",
+        "AD-080": "Escribe el porcentaje. Ejemplo: 10 o 12.5.",
+        "AD-081": "Escribe el texto en una sola línea, de hasta {max} letras.",
+        "AD-082": "Escribe la hora, de 00:00 a 23:59. Ejemplo: 08:00.",
+        "AD-083": "Toca una opción o escribe su nombre.",
+        "AD-084": "Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.",
+        "AD-085": "Listo: {setting} vuelve al original. Si hoy ya se cumplió, vale desde mañana.",
+        "AD-086": "Busca {side}: escribe parte de su nombre o código.",
+        "AD-087": "Toca {side}, o escribe otra palabra.",
+        "AD-088": "No puedo agregarlo: ya está en la lista o no es válido.",
+        "AD-089": "¿Cuál quito?",
+        "AD-090": "¿Quito este?\n{row}",
+        "AD-091": "Listo: agregué {row}. Se usa desde ahora.",
+        "AD-092": "Listo: quité {row}. Se usa desde ahora.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -137,6 +162,15 @@ ADMIN_CATALOG = Catalog(
         FILES_GROUP: "Archivos",
         "AD-507": "Pestaña «{tab}»",
         "AD-508": "Carpeta …{end}",
+        "AD-509": "ninguno",
+        EMAIL: "Correo",
+        SCHEDULES_GROUP: "Horarios",
+        SALES_GROUP: "Ventas",
+        PURCHASES_GROUP: "Compras",
+        EXPENSES_GROUP: "Gastos",
+        ADD: "Agregar",
+        REMOVE: "Quitar",
+        YES_REMOVE: "Sí, quitar",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -171,6 +205,14 @@ ADMIN_CATALOG = Catalog(
                 END_COVER,
                 SETTINGS,
                 FILES_GROUP,
+                EMAIL,
+                SCHEDULES_GROUP,
+                SALES_GROUP,
+                PURCHASES_GROUP,
+                EXPENSES_GROUP,
+                ADD,
+                REMOVE,
+                YES_REMOVE,
             ),
             LABEL,
         ),
@@ -205,6 +247,10 @@ ADMIN_CATALOG = Catalog(
         "setting": ("el ajuste", "Carpeta Facturas"),
         "tab": ("la pestaña", "2027"),
         "value": ("lo que vale ahora", "Pestaña «2027»"),
+        "side": ("lo que se busca", "el servicio"),
+        "row": ("el par de la lista", "Armado de caja → Caja armada"),
+        "AD-037.text": ("lo que escribiste", "ana@ejemplo"),
+        "AD-081.max": ("el máximo de letras", "40"),
         "AD-046.area": ("el área de los mensajes", "Gastos"),
         "AD-047.area": ("el área del mensaje", "Gastos"),
         "AD-052.text": ("el texto original", "Listo: {name} ya está en el bot."),

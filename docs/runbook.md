@@ -567,7 +567,7 @@ Buttons, list rows, the words the messages are filled with and the descriptions 
 there too, except those of Estados de cuenta and Catálogo (still fixed). A changed Menú description is published
 again at once.
 
-### Ajustes (admin spec R-A16 to R-A20)
+### Ajustes (admin spec R-A16 to R-A21)
 
 The Gastos book, its first row, the accountants' copy, the `Facturas` folder and the statements folder are changed in
 `/admin` → Ajustes → Archivos: send the file's or folder's address, and for a spreadsheet pick the tab. The Google
@@ -580,6 +580,15 @@ replaces that whole tab.
 
 A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file does not move a changed setting. After
 a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.
+
+Ajustes also edits percentages, short texts, times, choices (an account among them) and lists of pairs, in the groups
+Horarios, Ventas, Compras and Gastos. No module declares one yet, so those groups stay hidden until E5. A time changed
+after today's run applies from tomorrow. A list of pairs is added to and removed from one pair at a time.
+
+### A person's e-mail (admin spec R-A22)
+
+`/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in
+`k_people.email`; the audit row says the field changed and never holds the address. Nothing sends mail to it yet.
 
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 

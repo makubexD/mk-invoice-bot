@@ -30,6 +30,7 @@ from invoicebot.kernel.store import (
     person_by_telegram,
     refuse_invite_once,
     revoke,
+    set_email,
     set_focus,
     set_invite_user,
     sync_config_people,
@@ -360,3 +361,18 @@ async def test_add_cover_again_moves_the_end(
         await add_cover(conn, Cover("h", "c", frozenset({"ventas", "embarques"}), later), "admin", NOW)
 
         assert [c.ends_at for c in await covers_of(conn, "h", NOW)] == [later]
+
+
+async def test_an_email_is_set_kept_by_the_config_sync_and_removed(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-A22: one optional address per person, kept when the config people sync again."""
+    async with db_pool.connection() as conn:
+        await sync_config_people(conn, TWO_PEOPLE, NOW)
+        await set_email(conn, "a", "ana@example.com")
+        await sync_config_people(conn, TWO_PEOPLE, NOW)
+        cur = await conn.execute("SELECT profile_id, email FROM k_people ORDER BY profile_id")
+        assert await cur.fetchall() == [("a", "ana@example.com"), ("b", None)]
+
+        await set_email(conn, "a", None)
+        assert await _count(conn, "SELECT count(*) FROM k_people WHERE email IS NOT NULL") == 0

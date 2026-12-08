@@ -15,6 +15,7 @@ from typing import Any, Final
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.modules.catalog import ids, parties, prices, texts_es
 from invoicebot.modules.catalog.choices import choice_id, choice_of, stamped
 from invoicebot.modules.catalog.format import CURRENCY_CODES, currency_word, day, month, row_title
@@ -45,9 +46,7 @@ _CATEGORY_ROWS: Final = 8
 _RUC_ROWS: Final = 9
 #: With "Más" and "Volver" a page of a supplier's products fills the list's 10 rows.
 _PRODUCT_ROWS: Final = 8
-_EMAIL: Final = re.compile(r"[^@\s]+@[^@\s]+\.[^@\s]+")
 # The longest answer each typed field takes; a longer one is asked again.
-_EMAIL_MAX: Final = 254
 _TERMS_MAX: Final = 200
 _BANK_NAME_MAX: Final = 40
 _ACCOUNT_MAX: Final = 34
@@ -617,7 +616,7 @@ _asks("supbank", "edit_bank", "sup_bank_name", "CA-126")
 
 def email_of(text: str) -> str | None:
     """Return ``text`` when it looks like one email address, else None."""
-    return text if len(text) <= _EMAIL_MAX and _EMAIL.fullmatch(text) else None
+    return text if is_mail_address(text) else None
 
 
 @step("sup_edit_name", "edit_supplier")

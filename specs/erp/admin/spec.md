@@ -59,7 +59,7 @@ definitions; backups, retention, size and rate limits and other operations setti
 | R-A19 | Ajustes groups settings by what they are about (Archivos, Horarios, Facturas, Empresa, Correos, Cuentas, and Ventas, Compras and Gastos for those modules' own). Each row shows the current value.                                                                                                                                                                                                                     |
 | R-A20 | A setting that points to a file is checked before it is saved: the admin pastes a Drive link, the bot takes only the file id from a Drive address (it never fetches the pasted URL), confirms it can open it and that the tab exists. A3 covers the Gastos book (sheet, yearly tab, first row), the accountants' copy, and the Facturas and bank statement folders.                                                    |
 | R-A21 | A list setting (A4; first use: `purchases.assembly` of mvp2b R-Q69, pairs of catalog products, service and assembled product) shows its rows, paged, with "Agregar" and "Quitar". Each side of a pair is picked by searching the catalog, never typed as an id. The owning module checks each row and refuses a repeated or unknown one. Adding and removing lock the setting's row and are audited one row at a time. |
-| R-A22 | Personas holds an optional e-mail per person (A4), used only as the copy address of the company mail (mvp2b R-Q9, R-Q14). A person's screen gains the row "Correo" (`AD-103`), which asks `AD-036`. An answer not of the form `x@y.z` gets `AD-037`; a valid one is saved (`AD-038`); "-" removes it (`AD-060`). The audit row names the field, never the address.                                                     |
+| R-A22 | Personas holds an optional e-mail per person (A4), used only as the copy address of the company mail (mvp2b R-Q9, R-Q14). A person's screen gains the row "Correo" (`AD-103`), which asks `AD-036`. An answer not of the form `x@y.z`, in plain ASCII, gets `AD-037`; a valid one is saved (`AD-038`); "-" removes it (`AD-060`). The audit row names the field, never the address.                                    |
 
 Other value kinds (day of month, amount, e-mail list, account record) get their screen with the first setting of that
 kind.
@@ -159,6 +159,32 @@ Texts of A3, Ajustes (R-A16 to R-A20):
 | AD-507 | Pestaña «{tab}»                                                                        |
 | AD-508 | Carpeta …{end}                                                                         |
 
+Texts of A4, the value kinds (R-A19, R-A21):
+
+| Id     | Text                                                                          |
+| ------ | ----------------------------------------------------------------------------- |
+| AD-080 | Escribe el porcentaje. Ejemplo: 10 o 12.5.                                    |
+| AD-081 | Escribe el texto en una sola línea, de hasta {max} letras.                    |
+| AD-082 | Escribe la hora, de 00:00 a 23:59. Ejemplo: 08:00.                            |
+| AD-083 | Toca una opción o escribe su nombre.                                          |
+| AD-084 | Listo: cambié {setting}. Si hoy ya se cumplió, vale desde mañana.             |
+| AD-085 | Listo: {setting} vuelve al original. Si hoy ya se cumplió, vale desde mañana. |
+| AD-086 | Busca {side}: escribe parte de su nombre o código.                            |
+| AD-087 | Toca {side}, o escribe otra palabra.                                          |
+| AD-088 | No puedo agregarlo: ya está en la lista o no es válido.                       |
+| AD-089 | ¿Cuál quito?                                                                  |
+| AD-090 | ¿Quito este?\n{row}                                                           |
+| AD-091 | Listo: agregué {row}. Se usa desde ahora.                                     |
+| AD-092 | Listo: quité {row}. Se usa desde ahora.                                       |
+| AD-129 | Horarios                                                                      |
+| AD-130 | Ventas                                                                        |
+| AD-131 | Compras                                                                       |
+| AD-132 | Gastos                                                                        |
+| AD-133 | Agregar                                                                       |
+| AD-134 | Quitar                                                                        |
+| AD-135 | Sí, quitar                                                                    |
+| AD-509 | ninguno                                                                       |
+
 Texts of A4, e-mail per person (R-A22):
 
 | Id     | Text                                                                             |
@@ -190,6 +216,10 @@ Texts of A4, e-mail per person (R-A22):
 | E-D203 | 2026-12-07. A setting key is `<module>.<path>` under `modules`. A sheet setting is the file and the tab together, picked from the file's own tabs, so a new file and its new tab change in one step. A stored value that no longer passes the model is not used and its key is logged (as R-A7). |
 | E-D204 | 2026-12-07. A3's settings apply from now. A message or task keeps the values it started with.                                                                                                                                                                                                    |
 | E-D205 | 2026-12-07. Only the file id is taken from an https Drive or Docs address; the file is checked after the message commits.                                                                                                                                                                        |
+| E-D206 | 2026-12-07. An account choice is the choice kind, its options given by the declaring module. A choice with no value shows "ninguno".                                                                                                                                                             |
+| E-D207 | 2026-12-07. A percent takes up to two decimals, with `.` or `,` and an optional `%`; the module's model sets the range.                                                                                                                                                                          |
+| E-D208 | 2026-12-07. A time's confirmation says it applies from tomorrow when today's run already happened; every other A4 kind applies from now.                                                                                                                                                         |
+| E-D209 | 2026-12-07. A list of pairs is stored whole, as `[[first id, second id], ...]`, in the setting's one row.                                                                                                                                                                                        |
 | E-D210 | 2026-12-07. A format with no Spanish word, a month name and a date phrase built from month names are not texts.                                                                                                                                                                                  |
 
 ## 6. Capture (A7)
