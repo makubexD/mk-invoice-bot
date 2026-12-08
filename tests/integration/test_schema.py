@@ -84,6 +84,13 @@ EXPECTED_TABLES = {
     "portal_probes",
     "taught_links",
     "upload_rejections",
+    "sales_events",
+    "sales_lines",
+    "sales_mail_requests",
+    "sales_quotes",
+    "sales_receipts",
+    "sales_shares",
+    "sales_versions",
 }
 
 INSERT_MESSAGE = """
@@ -509,4 +516,48 @@ async def test_a_record_has_one_live_send(db_pool: AsyncConnectionPool[AsyncConn
         await conn.execute(send, ("b@example.invalid", "sending"))
         with pytest.raises(UniqueViolation):
             await conn.execute(send, ("c@example.invalid", "sending"))
+        await conn.rollback()
+
+
+async def test_sales_tables_have_their_added_columns(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q31, R-Q37, E-D267: the columns §4 gains for E5b exist."""
+    assert {"file_digest", "send_started_at"} <= await _columns(db_pool, "sales_versions")
+    assert {"accepted_at", "lapsed_at"} <= await _columns(db_pool, "sales_quotes")
+    assert "attachments" in await _columns(db_pool, "sales_events")
+    assert "asked_to" in await _columns(db_pool, "sales_mail_requests")
+
+
+async def test_sales_refuses_a_second_number_version_or_share(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q22, R-Q36, R-Q42: one quote per number, one version per number, one share per receipt."""
+    quote = (
+        "INSERT INTO sales_quotes (number, customer_id, currency, created_by) "
+        "VALUES (%s, 1, 'USD', 'tester') RETURNING id"
+    )
+    version = (
+        "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days) "
+        "VALUES (%s, 1, 'es', 'invented', 2)"
+    )
+    receipt = (
+        "INSERT INTO sales_receipts (customer_id, arrived_on, account_code, currency, amount, "
+        "account_amount, created_by) VALUES (1, '2027-01-14', 'CASH', 'USD', 1, 1, 'tester') "
+        "RETURNING id"
+    )
+    share = "INSERT INTO sales_shares (receipt_id, quote_id, amount) VALUES (%s, %s, 1)"
+    async with db_pool.connection() as conn:
+        quote_id = (await (await conn.execute(quote, ("COT-2027-007",))).fetchone())[0]
+        receipt_id = (await (await conn.execute(receipt)).fetchone())[0]
+        await conn.execute(version, (quote_id,))
+        await conn.execute(share, (receipt_id, quote_id))
+        for statement, args in (
+            (quote, ("COT-2027-007",)),
+            (version, (quote_id,)),
+            (share, (receipt_id, quote_id)),
+        ):
+            with pytest.raises(UniqueViolation):
+                async with conn.transaction():
+                    await conn.execute(statement, args)
         await conn.rollback()
