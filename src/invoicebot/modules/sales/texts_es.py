@@ -144,6 +144,10 @@ SALES = Catalog(
             "Pago registrado: {paid} de {total} · faltan {owed}. Aún no pude guardar {file} en Drive; "
             "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
         ),
+        "VE-096": (
+            "Pago registrado: {total} completo; quedan {extra} a favor del cliente en {number}. Aún no "
+            "pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
+        ),
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",
