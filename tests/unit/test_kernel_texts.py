@@ -45,9 +45,11 @@ def test_merge_reserved_br_prefix_raises() -> None:
 
 
 def test_spec_rows_kernel_matches_catalog() -> None:
-    """R-K5, R-Q1: the spec tables of mvp0 and mvp2b and the kernel catalog are the same."""
-    rows = spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-") | spec_rows(
-        ROOT / "specs/erp/mvp2b/spec.md", "K-"
+    """R-K5, R-Q1, R-U8: the spec tables of mvp0, mvp2b and receipts and the kernel catalog are the same."""
+    rows = (
+        spec_rows(ROOT / "specs/erp/mvp0/spec.md", "K-")
+        | spec_rows(ROOT / "specs/erp/mvp2b/spec.md", "K-")
+        | spec_rows(ROOT / "specs/erp/receipts/spec.md", "K-")
     )
     assert rows == dict(KERNEL.entries)
 

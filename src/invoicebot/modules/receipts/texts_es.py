@@ -11,4 +11,5 @@ RECEIPTS = Catalog(
         FOLDER_LABEL: "Carpeta de recibos",
         SHEET_LABEL: "Hoja de recibos",
     },
+    title="Recibos",
 )
