@@ -123,6 +123,15 @@ class WaitingFile:
 
 
 @dataclass(frozen=True, slots=True)
+class UnfiledQuote:
+    """A final version's saved PDF that its request's expense does not hold yet."""
+
+    version_id: int
+    expense_id: int
+    file_id: str
+
+
+@dataclass(frozen=True, slots=True)
 class Payment:
     """One payment to the supplier: ``amount`` in the request's currency, the account's in its own."""
 
@@ -732,3 +741,24 @@ async def set_version_file(conn: AsyncConnection[Any], version_id: int, file_id:
 async def drop_file(conn: AsyncConnection[Any], version_id: int) -> None:
     """The mail holds no PDF to save: stop looking."""
     await conn.execute("UPDATE purchases_versions SET source_message_id = NULL WHERE id = %s", (version_id,))
+
+
+_UNFILED_QUOTES_SQL = """
+    SELECT v.id AS version_id, r.expense_id, v.file_id
+    FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    WHERE r.expense_id IS NOT NULL AND v.file_id IS NOT NULL AND v.expense_filed_at IS NULL
+    ORDER BY v.id
+"""
+
+
+async def unfiled_quotes(conn: AsyncConnection[Any]) -> list[UnfiledQuote]:
+    """The quotations still to be filed in their expense, oldest first (R-Q65)."""
+    async with conn.cursor(row_factory=class_row(UnfiledQuote)) as cursor:
+        await cursor.execute(_UNFILED_QUOTES_SQL)
+        return await cursor.fetchall()
+
+
+async def set_quote_filed(conn: AsyncConnection[Any], version_id: int) -> None:
+    """The version's PDF is in the expense, or never will be: stop looking."""
+    await conn.execute("UPDATE purchases_versions SET expense_filed_at = now() WHERE id = %s", (version_id,))

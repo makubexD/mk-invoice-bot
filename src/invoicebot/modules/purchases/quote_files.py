@@ -1,4 +1,4 @@
-"""The supplier's PDF, from the mail to the request's folder (R-Q58), E-D380."""
+"""The supplier's PDF: from the mail to the request's folder and into its expense (R-Q58, R-Q65)."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import Seams
@@ -21,6 +22,10 @@ _SUPPLIER_FOLDER = "Proveedores"
 _PDF_MIME = "application/pdf"
 _PDF_START = b"%PDF-"
 _AREAS = frozenset({ids.AREA})
+#: Filing the quotation is the system's own write, made with the owner's rights (E-D381).
+_OWNER_AREAS = frozenset({"admin"})
+#: A person can replace the file on Drive, so it is read no further than this.
+_MAX_BYTES = 20 * 1024 * 1024
 
 
 async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool = True) -> None:
@@ -41,14 +46,60 @@ async def save(task: TaskContext, seams: Seams, version_id: int, *, tell: bool =
             if tell:
                 async with task.transaction() as conn:
                     await _say(task, conn, waiting, "CP-196")
+    await file_in_expenses(task, seams)
+
+
+async def file_in_expenses(task: TaskContext, seams: Seams) -> None:
+    """File each final quotation its expense does not hold yet, once (R-Q65).
+
+    Whichever comes last, the saved PDF or the expense, calls this. What Drive does not take now
+    waits for the module's task.
+    """
+    if seams.expenses.held is None:
+        return
+    env = expenses_api.env_from(seams.expenses, task.timezone)
+    async with seams.filing:
+        async with task.transaction() as conn:
+            pending = await records.unfiled_quotes(conn)
+        for quote in pending:
+            try:
+                await _file_in_expense(task, seams, env, quote)
+            except StorageUnavailable as err:
+                logger.warning("a quotation was not filed", extra={"error_type": type(err).__name__})
+
+
+async def _file_in_expense(
+    task: TaskContext, seams: Seams, env: expenses_api.ExpensesEnv, quote: records.UnfiledQuote
+) -> None:
+    data = await seams.folders.read_file(quote.file_id, _MAX_BYTES)
+    async with env.lock, task.transaction() as conn:
+        if (await expenses_api.shown(conn, quote.expense_id)).cancelled:
+            return
+        if len(data) <= _MAX_BYTES and data.startswith(_PDF_START):
+            await expenses_api.file_document(
+                conn,
+                _OWNER_AREAS,
+                env,
+                person=task.owner,
+                expense_id=quote.expense_id,
+                kind="quote",
+                label=None,
+                data=data,
+                ext="pdf",
+                mime=_PDF_MIME,
+                invoice=None,
+                now=task.now(),
+            )
+        await records.set_quote_filed(conn, quote.version_id)
 
 
 async def save_waiting(seams: Seams, task: TaskContext) -> None:
-    """The module's task: try again every PDF not saved yet, without saying it again."""
+    """The module's task: try again every PDF not saved or not filed yet, without saying it again."""
     async with task.transaction() as conn:
         pending = await records.waiting_files(conn)
     for version_id in pending:
         await save(task, seams, version_id, tell=False)
+    await file_in_expenses(task, seams)
 
 
 async def _file(task: TaskContext, seams: Seams, waiting: records.WaitingFile) -> None:

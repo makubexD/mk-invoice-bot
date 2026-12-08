@@ -17,10 +17,13 @@ from integration.expenses_fakes import FakeFolders
 from integration.mail_rig import FakeMail
 from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
     OPERATIONS,
+    Paying,
+    clean_paying,
     clean_purchases,
     mail_tick,
 )
 from integration.test_purchases_order import _queued
+from integration.test_purchases_payments import ordered, pay
 from integration.test_purchases_prices import _rows
 from integration.test_purchases_send import asking
 from integration.test_purchases_supplier import _press
@@ -127,3 +130,49 @@ async def test_drive_down_is_said_once_and_saved_later(db_pool: Pool, tmp_path: 
     assert len(await _queued(db_pool, "CP-196")) == 1
     assert await _rows(db_pool, _SAVED) == [("P-15", True)]
     assert len(await _names(folders)) == 1
+
+
+_FILED = "SELECT count(*) FROM expenses_documents WHERE kind = 'quote'"
+_MARKED = "SELECT count(*) FROM purchases_versions WHERE expense_filed_at IS NOT NULL"
+
+
+async def _keep_pdf(pool: Pool, folders: FakeFolders) -> None:
+    """The ordered version's PDF is on Drive, as the retry leaves it."""
+    file_id = await folders.put_file(folders.root_id, "cotizacion.pdf", _PDF, "application/pdf")
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE purchases_versions SET file_id = %s WHERE version = 1", (file_id,))
+
+
+@pytest.mark.usefixtures("clean_paying")
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_paying_after_the_pdf_files_it_once(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-Q65: the first payment files the quotation; the second and the retry add none."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat(channel)
+    request = await ordered(chat, db_pool)
+    await _keep_pdf(db_pool, world.folders)
+
+    await pay(chat, request, "5")
+    assert await _rows(db_pool, _FILED) == [(1,)]
+
+    await pay(chat, request, "18.60")
+    await _tick(chat)
+
+    assert await _rows(db_pool, _FILED) == [(1,)]
+    assert await _rows(db_pool, _MARKED) == [(1,)]
+
+
+@pytest.mark.usefixtures("clean_paying")
+async def test_a_pdf_that_arrives_after_paying_is_filed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q65: with the expense already open, the module's task files the PDF once."""
+    world = Paying(db_pool, tmp_path)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await pay(chat, request, "5")
+    assert await _rows(db_pool, _FILED) == [(0,)]
+    await _keep_pdf(db_pool, world.folders)
+
+    await _tick(chat)
+    await _tick(chat)
+
+    assert await _rows(db_pool, _FILED) == [(1,)]

@@ -9,11 +9,11 @@ from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMes
 from invoicebot.kernel import notices, typed_lines
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.files import MediaUnavailable
-from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
-from invoicebot.modules.purchases import payments, records
+from invoicebot.modules.purchases import payments, quote_files, records
 from invoicebot.modules.purchases.screens import (
     ROWS,
     SCREENS,
@@ -289,6 +289,11 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, paid
         return
     await ctx.close_focus()
     await _tell(ctx, seams, request, paid, said, first=not earlier)
+
+    async def keep_quote(task: TaskContext) -> None:
+        await quote_files.file_in_expenses(task, seams)
+
+    ctx.after_commit(keep_quote)  # after the expense's own job, which was queued first
 
 
 async def _tell(  # the payment as it was saved, said to two audiences
