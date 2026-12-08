@@ -7,8 +7,9 @@ import pytest
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.config.loader import load_config
-from invoicebot.config.models import Config, GoogleDriveSink, GoogleSheetsSink
+from invoicebot.config.models import SHEETS_KEY_COLUMN, Config, GoogleDriveSink, GoogleSheetsSink
 from invoicebot.kernel.store import DbPerson
+from invoicebot.modules.receipts.settings import HEADER
 from invoicebot.wiring import receipts
 
 _TARGET = receipts.ReceiptTarget(
@@ -101,3 +102,13 @@ def test_takes_button_passes_only_the_listed_commands(button_id: str, taken: boo
     )
 
     assert receipts.takes(msg) is taken
+
+
+def test_the_header_is_the_sheet_sink_columns() -> None:
+    """R-U2, R-U5: the header the module writes can never drift from the rows capture writes."""
+    person = DbPerson("p-1", "Ana", None, None)
+    target = receipts.ReceiptTarget("owner", "1ExampleFolderId0000", "1ExampleSheetId00000", "Recibos")
+
+    [sink] = [s for s in receipts._flow(person, target).sinks if isinstance(s, GoogleSheetsSink)]
+
+    assert (SHEETS_KEY_COLUMN, *sink.columns) == HEADER
