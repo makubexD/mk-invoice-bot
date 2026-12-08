@@ -13,7 +13,14 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
-from invoicebot.kernel.files import Media, MediaFile, MediaRefused, MediaUnavailable, SlowSlots
+from invoicebot.kernel.files import (
+    FileReader,
+    Media,
+    MediaFile,
+    MediaRefused,
+    MediaUnavailable,
+    SlowSlots,
+)
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
@@ -22,6 +29,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records, rights
 from invoicebot.modules.purchases.settings import PurchasesSettings
+from invoicebot.sunat.port import SunatPort
 
 #: No list is longer, its fixed rows included (R-Q19).
 ROWS = 10
@@ -49,6 +57,8 @@ class Seams:
     media: Media
     slots: SlowSlots
     expenses: SeamSlot
+    sunat: SunatPort
+    reader: FileReader | None
 
     def expenses_env(self, ctx: ModuleContext) -> expenses_api.ExpensesEnv:
         """What ``expenses`` writes with; ask :func:`may_pay` first."""

@@ -11,8 +11,10 @@ from typing import Any
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
+from psycopg.types.json import Jsonb
 
 from invoicebot.kernel import numbers, store
+from invoicebot.kernel.files import InvoiceLine
 from invoicebot.modules.purchases import money
 from invoicebot.modules.purchases.audit import By, audit_change
 
@@ -109,6 +111,27 @@ class Payment:
     account_code: str
     account_amount: Decimal
     expense_payment_id: int | None
+
+
+@dataclass(frozen=True, slots=True)
+class Invoice:
+    """The supplier's invoice as the purchase records it; lines come only from an XML."""
+
+    doc: str
+    total: Decimal
+    currency: str
+    lines: tuple[InvoiceLine, ...] = ()
+
+
+@dataclass(frozen=True, slots=True)
+class Merma:
+    """A difference someone registered: of a product's quantity, or with none, of the totals."""
+
+    product_id: int | None
+    bought: Decimal
+    invoiced: Decimal
+    assembled: Decimal | None = None
+    note: str | None = None
 
 
 _INSERT_REQUEST_SQL = """
@@ -226,6 +249,19 @@ _INSERT_PAYMENT_SQL = """
          expense_payment_id, created_by)
     VALUES (%(request_id)s, 'out', %(amount)s, %(currency)s, %(paid_on)s, %(account_code)s,
             %(account_amount)s, %(expense_payment_id)s, %(created_by)s)
+"""
+_INVOICE_SQL = (
+    "SELECT invoice_doc, invoice_total, invoice_lines FROM purchases_requests"
+    " WHERE id = %s AND invoice_doc IS NOT NULL"
+)
+_SET_INVOICE_SQL = """
+    UPDATE purchases_requests SET invoice_doc = %s, invoice_total = %s, invoice_lines = %s WHERE id = %s
+"""
+_HAS_MERMA_SQL = "SELECT EXISTS (SELECT 1 FROM purchases_merma WHERE request_id = %s)"
+_INSERT_MERMA_SQL = """
+    INSERT INTO purchases_merma (request_id, product_id, bought, assembled, invoiced, note, created_by)
+    VALUES (%(request_id)s, %(product_id)s, %(bought)s, %(assembled)s, %(invoiced)s, %(note)s,
+            %(created_by)s)
 """
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
@@ -480,3 +516,54 @@ async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, paym
     await conn.execute(_INSERT_PAYMENT_SQL, {**params, "created_by": by.actor})
     detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
     await audit_change(conn, by, "payment", request.number, detail)
+
+
+async def invoice_of(conn: AsyncConnection[Any], request_id: int) -> Invoice | None:
+    """The invoice recorded on the request, or None."""
+    async with conn.cursor() as cur:
+        await cur.execute(_INVOICE_SQL, (request_id,))
+        row = await cur.fetchone()
+    if row is None:
+        return None
+    doc, total, kept = row
+    lines = tuple(
+        InvoiceLine(
+            line["description"],
+            Decimal(line["quantity"]),
+            None if line["amount"] is None else Decimal(line["amount"]),
+        )
+        for line in kept["lines"]
+    )
+    return Invoice(doc, total, kept["currency"], lines)
+
+
+async def set_invoice(conn: AsyncConnection[Any], by: By, request: Request, invoice: Invoice) -> None:
+    """Record the supplier's invoice on the request; the caller holds its lock."""
+    lines = [
+        {
+            "description": line.description,
+            "quantity": str(line.quantity),
+            "amount": None if line.amount is None else str(line.amount),
+        }
+        for line in invoice.lines
+    ]
+    kept = Jsonb({"currency": invoice.currency, "lines": lines})
+    await conn.execute(_SET_INVOICE_SQL, (invoice.doc, invoice.total, kept, request.id))
+    detail = {"request": request.id, "doc": invoice.doc, "total": str(invoice.total)}
+    await audit_change(conn, by, "invoice", request.number, detail)
+
+
+async def has_merma(conn: AsyncConnection[Any], request_id: int) -> bool:
+    """Whether a difference of the request is registered already."""
+    async with conn.cursor() as cur:
+        await cur.execute(_HAS_MERMA_SQL, (request_id,))
+        row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
+async def add_merma(conn: AsyncConnection[Any], by: By, request: Request, merma: Merma) -> None:
+    """Register one difference with who and when (R-Q68)."""
+    params = {**asdict(merma), "request_id": request.id, "created_by": by.actor}
+    await conn.execute(_INSERT_MERMA_SQL, params)
+    detail = {"request": request.id, "product": merma.product_id, "invoiced": str(merma.invoiced)}
+    await audit_change(conn, by, "merma", request.number, detail)

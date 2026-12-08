@@ -12,7 +12,7 @@ from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import handler, ids, screens, screens_pay
+from invoicebot.modules.purchases import handler, ids, screens, screens_invoice, screens_pay
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
@@ -57,6 +57,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         deps.media,
         deps.slots,
         deps.expenses_seams,
+        deps.sunat,
+        deps.reader,
     )
     return Module(
         name=NAME,
@@ -66,7 +68,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         button_prefix=ids.PREFIX,
         handle=handler.PurchasesHandler(seams),
         text_steps=frozenset(screens.STEPS),
-        files=FileSteps(screens_pay.FILE_STEPS, lambda _focus: None, "payproof"),
+        files=FileSteps(screens_pay.FILE_STEPS | screens_invoice.FILE_STEPS, lambda _focus: None, "invfile"),
         catalog=CATALOG,
         settings=settings,
         reads_igv=True,

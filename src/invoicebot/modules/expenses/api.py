@@ -35,11 +35,13 @@ from invoicebot.modules.expenses.door import (
     PaymentShown,
     Standing,
     env_from,
+    file_extension,
     proof_extension,
     settle,
     short_name,
     shown,
     standings,
+    sync,
 )
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.records import (
@@ -82,6 +84,7 @@ __all__ = [
     "create_expense",
     "env_from",
     "file_document",
+    "file_extension",
     "get_expense",
     "load_book",
     "open_expense",
@@ -91,6 +94,7 @@ __all__ = [
     "short_name",
     "shown",
     "standings",
+    "sync",
 ]
 
 

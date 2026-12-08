@@ -230,6 +230,10 @@ PURCHASES = Catalog(
         "CP-172": "El gasto de esta compra está anulado: no guardé nada.",
         "CP-173": "No puedes cambiar el gasto de esta compra: no guardé nada.",
         "CP-174": "No pude leer Drive y no guardé nada. Envíame el archivo otra vez en un rato.",
+        "CP-175": "¿Cuál es el total de la factura, con IGV ({currency})?",
+        "CP-176": "el total",
+        "CP-178": "Ese XML no es una factura de {supplier} que pueda leer. Envíame otro archivo.",
+        "CP-179": "Esta compra ya tiene su factura.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

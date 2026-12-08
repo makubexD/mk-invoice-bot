@@ -1,0 +1,387 @@
+"""The supplier's invoice in the chat: a file or SUNAT, the check against the quotation, and merma."""
+
+from __future__ import annotations
+
+import logging
+import re
+from dataclasses import replace
+from decimal import Decimal
+from typing import Any
+
+from invoicebot.channels.base import Attachment, Button, InboundMessage
+from invoicebot.kernel import notices
+from invoicebot.kernel.amounts import money, plain
+from invoicebot.kernel.drive_links import folder_url
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.igv import igv_pct
+from invoicebot.kernel.registry import ModuleContext, TaskContext
+from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.expenses import api as expenses_api
+from invoicebot.modules.purchases import check, invoice, payments, records
+from invoicebot.modules.purchases import money as purchase_money
+from invoicebot.modules.purchases.audit import By
+from invoicebot.modules.purchases.screens import (
+    SCREENS,
+    Seams,
+    button,
+    may_pay,
+    product_name,
+    screen,
+    sent_file,
+    state_at,
+    step,
+    supplier_name,
+    visible_request,
+)
+from invoicebot.modules.purchases.screens_pay import typed_amount
+from invoicebot.sunat.port import (
+    DocKey,
+    SunatBlocked,
+    SunatInvalid,
+    SunatNotDownloadable,
+    SunatNotFound,
+    SunatUnavailable,
+)
+
+logger = logging.getLogger(__name__)
+
+_FILE, _DOC, _TOTAL, _SUNAT, _NOTE = "invfile", "invdoc", "invtotal", "invsunat", "mermanote"
+#: The focus steps that take the invoice's file.
+FILE_STEPS = frozenset({_FILE})
+_DOC_NUMBER = re.compile(r"([A-Z0-9]{4})-0*([0-9]{1,8})")
+_NO_NOTE = "-"
+_NOTE_CHARS = 200
+#: SUNAT's type of a factura.
+_FACTURA = "01"
+
+
+async def _record(ctx: ModuleContext, request: records.Request) -> str:
+    return f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
+
+
+async def _fileable(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str, *, lock: bool = False
+) -> records.Request | None:
+    """The request ``arg`` names if this person may file its invoice now; otherwise its card is shown."""
+    request = await visible_request(ctx, arg, lock=lock)
+    if request is None or request.state != "accepted" or not may_pay(ctx):
+        await ctx.close_focus()
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return None
+    if await records.invoice_of(ctx.conn, request.id) is not None:
+        await ctx.close_focus()
+        await ctx.reply("CP-179", record=await _record(ctx, request))
+        return None
+    return request
+
+
+async def _at(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, name: str, *, lock: bool = False
+) -> tuple[dict[str, Any], records.Request] | None:
+    if (state := state_at(ctx, name)) is None:
+        return None
+    request = await _fileable(ctx, seams, msg, str(state["request"]), lock=lock)
+    return None if request is None else (state, request)
+
+
+@screen("invhave")
+async def _have(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Ya la tengo": CP-075 asks for the file."""
+    if (request := await _fileable(ctx, seams, msg, arg)) is None:
+        return
+    await ctx.set_focus(_FILE, {"request": request.id})
+    await ctx.reply("CP-075", record=await _record(ctx, request))
+
+
+async def _supplier_ruc(ctx: ModuleContext, request: records.Request) -> str | None:
+    supplier = await catalog_api.get_supplier(ctx.conn, ctx.areas, request.supplier_id)
+    return None if supplier is None else supplier.ruc
+
+
+async def _read_xml(
+    ctx: ModuleContext, seams: Seams, request: records.Request, file: MediaFile
+) -> invoice.Found | None:
+    """What the XML says, when it is a factura the supplier issued; a total it lacks is zero."""
+    if seams.reader is None:
+        return None
+    async with seams.slots.hold():
+        read = await seams.reader.read(file)
+    ruc = await _supplier_ruc(ctx, request)
+    if read.kind != "factura" or read.doc is None or ruc is None or read.issuer != ruc:
+        return None
+    total, currency = read.total or Decimal(0), read.currency or request.currency
+    return invoice.Found(read.doc, total, currency, file.data, "application/xml", "xml", read.lines)
+
+
+@step(_FILE)
+async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: str) -> None:
+    """A XML says what it is; for a photo or a PDF the number and the total are typed (E-D297)."""
+    if (found := await _at(ctx, seams, msg, _FILE, lock=True)) is None:
+        return
+    state, request = found
+    file = await sent_file(seams, msg)
+    if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
+        await ctx.reply("CP-075", record=await _record(ctx, request))
+        return
+    if ext != "xml":
+        kept = {"channel": msg.channel, "attachment": msg.attachments[0].model_dump(mode="json")}
+        await ctx.set_focus(_DOC, {**state, **kept})
+        await ctx.reply("CP-076", record=await _record(ctx, request))
+        return
+    read = await _read_xml(ctx, seams, request, file)
+    if read is None or not read.total:
+        supplier = await supplier_name(ctx, request.supplier_id)
+        await ctx.reply("CP-178", record=await _record(ctx, request), supplier=supplier)
+        return
+    await _file(ctx, seams, request, read)
+
+
+def _doc_number(text: str) -> tuple[str, int] | None:
+    found = _DOC_NUMBER.fullmatch(text.strip().upper())
+    return None if found is None else (found[1], int(found[2]))
+
+
+async def _ask_total(ctx: ModuleContext, request: records.Request) -> None:
+    await ctx.reply("CP-175", record=await _record(ctx, request), currency=request.currency)
+
+
+@step(_DOC)
+async def _typed_doc(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    if (found := await _at(ctx, seams, msg, _DOC)) is None:
+        return
+    state, request = found
+    if (number := _doc_number(text)) is None:
+        await ctx.reply("CP-076", record=await _record(ctx, request))
+        return
+    await ctx.set_focus(_TOTAL, {**state, "doc": f"{number[0]}-{number[1]}"})
+    await _ask_total(ctx, request)
+
+
+@step(_TOTAL)
+async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    if (found := await _at(ctx, seams, msg, _TOTAL, lock=True)) is None:
+        return
+    state, request = found
+    if (total := typed_amount(text)) is None:
+        await _ask_total(ctx, request)
+        return
+    attachment = Attachment.model_validate(state["attachment"])
+    kept = msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
+    file = await sent_file(seams, kept)
+    if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
+        await ctx.set_focus(_FILE, {"request": request.id})
+        await ctx.reply("CP-075", record=await _record(ctx, request))
+        return
+    typed = invoice.Found(state["doc"], total, request.currency, file.data, file.mime, ext)
+    await _file(ctx, seams, request, typed)
+
+
+async def _file(ctx: ModuleContext, seams: Seams, request: records.Request, found: invoice.Found) -> None:
+    """File it from a message, and sync the expense after the commit."""
+    env = seams.expenses_env(ctx)
+    if (said := await _filed(ctx, seams, env, request, found)) is not None:
+        ctx.after_commit(expenses_api.sync(env, said.expense_id, person=ctx.person))
+
+
+async def _filed(
+    ctx: ModuleContext,
+    seams: Seams,
+    env: expenses_api.ExpensesEnv,
+    request: records.Request,
+    found: invoice.Found,
+) -> expenses_api.PaymentShown | None:
+    """File it and say how it compares; None, with the reason said, when nothing was filed."""
+    record = await _record(ctx, request)
+    try:
+        said = await invoice.file(ctx, env, request, found)
+    except expenses_api.StorageUnavailable:
+        await ctx.reply("CP-174", record=record)
+        return None
+    except invoice.AlreadyFiled:
+        refused = "CP-179"
+    except payments.ExpenseCancelled:
+        refused = "CP-172"
+    except expenses_api.ExpensesDenied:
+        refused = "CP-173"
+    else:
+        await ctx.close_focus()
+        await _compare(ctx, seams, request, found, said)
+        return said
+    await ctx.close_focus()
+    await ctx.reply(refused, record=record)
+    return None
+
+
+async def _worded(ctx: ModuleContext, request: records.Request, gap: check.Gap) -> tuple[str, str]:
+    """A difference as its amount and what it is of."""
+    if gap.product_id is None:
+        return money(gap.invoiced - gap.bought, request.currency), ctx.texts["CP-176"]
+    return f"{plain(gap.bought)} → {plain(gap.invoiced)}", await product_name(ctx, gap.product_id)
+
+
+async def _difference(ctx: ModuleContext, request: records.Request, gaps: tuple[check.Gap, ...]) -> str:
+    amount, of = await _worded(ctx, request, gaps[0])
+    rest = len(gaps) - 1
+    return f"{amount} · {of}" + (f" y {rest} más" if rest else "")
+
+
+def _buttons(ctx: ModuleContext, request: records.Request) -> tuple[Button, ...]:
+    return (
+        button("merma", ctx.texts["CP-144"], request.id),
+        button("docs", ctx.texts["CP-145"], request.id),
+    )
+
+
+async def _compare(
+    ctx: ModuleContext,
+    seams: Seams,
+    request: records.Request,
+    found: invoice.Found,
+    said: expenses_api.PaymentShown,
+) -> None:
+    """CP-060 when it agrees; otherwise CP-061 with its rows and the ``merma`` notice (R-Q68)."""
+    supplier = await supplier_name(ctx, request.supplier_id)
+    record = await _record(ctx, request)
+    gross = money(found.total, found.currency)
+    gaps = await check.of_request(ctx, seams.matching, request)
+    if not gaps:
+        with_igv = purchase_money.totals_of(found.total, igv_pct(ctx.settings))
+        version = await records.shown_version(ctx.conn, request)
+        quoted = found.total if version is None or version.total_gross is None else version.total_gross
+        await ctx.reply(
+            "CP-060",
+            record=record,
+            supplier=supplier,
+            doc=found.doc,
+            net=money(with_igv.net, found.currency),
+            gross=gross,
+            quoted=money(quoted, request.currency),
+            invoiced=gross,
+            folder=said.folder,
+        )
+        return
+    diff = await _difference(ctx, request, gaps)
+    await ctx.reply(
+        "CP-061",
+        record=record,
+        buttons=_buttons(ctx, request),
+        supplier=supplier,
+        doc=found.doc,
+        gross=gross,
+        diff=diff,
+        folder=said.folder,
+    )
+    who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
+
+    async def tell(profile_id: str) -> None:
+        await ctx.notify(profile_id, "CP-088", record=record, who=who, number=request.number, diff=diff)
+
+    admins = notices.admins(seams.roles.owner_profile, seams.roles.admin_profiles)
+    await notices.send_notice(ctx.settings, "merma", admins, tell, actor=ctx.person)
+
+
+@screen("invsunat")
+async def _sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Buscar en SUNAT" asks the series and number; a supplier with no RUC is not offered it."""
+    if (request := await _fileable(ctx, seams, msg, arg)) is None:
+        return
+    if await _supplier_ruc(ctx, request) is None:
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    await ctx.set_focus(_SUNAT, {"request": request.id})
+    await ctx.reply("CP-076", record=await _record(ctx, request))
+
+
+@step(_SUNAT)
+async def _asked_sunat(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """SUNAT is asked after the commit, so no transaction waits for it (E-D063)."""
+    if (found := await _at(ctx, seams, msg, _SUNAT)) is None:
+        return
+    _, request = found
+    number, ruc = _doc_number(text), await _supplier_ruc(ctx, request)
+    if number is None or ruc is None:
+        await ctx.reply("CP-076", record=await _record(ctx, request))
+        return
+    await ctx.close_focus()
+    key = DocKey(ruc, _FACTURA, number[0], number[1], "recibido")
+    ctx.after_commit(lambda task: _fetch(seams, task, msg, request.id, key))
+
+
+async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_id: int, key: DocKey) -> None:
+    doc = f"{key.serie}-{key.numero}"
+    failed = None
+    try:
+        async with seams.slots.hold():
+            fetched = await seams.sunat.fetch_document(key, frozenset({"pdf", "xml"}))
+    except (SunatNotFound, SunatNotDownloadable, SunatInvalid):
+        failed = "CP-077"
+    except (SunatUnavailable, SunatBlocked) as err:
+        logger.warning("purchases: SUNAT could not be asked: %s", type(err).__name__)
+        failed = "CP-078"
+    env, said, person = None, None, ""
+    async with task.transaction() as conn:
+        ctx = await task.message_context(conn, msg)
+        request = await records.get_request(conn, request_id, lock=True)
+        if request is None or not may_pay(ctx):
+            return
+        record = await _record(ctx, request)
+        if failed is not None:
+            supplier = await supplier_name(ctx, request.supplier_id)
+            await ctx.reply(failed, record=record, doc=doc, supplier=supplier)
+            return
+        files = {file.kind: file for file in fetched.files}
+        xml = MediaFile(files["xml"].content, "application/xml", files["xml"].filename)
+        if (read := await _read_xml(ctx, seams, request, xml)) is None or not read.total:
+            supplier = await supplier_name(ctx, request.supplier_id)
+            await ctx.reply("CP-077", record=record, doc=doc, supplier=supplier)
+            return
+        # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
+        found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")
+        env, person = seams.expenses_env(ctx), ctx.person
+        said = await _filed(ctx, seams, env, request, found)
+    if said is not None and env is not None:
+        await expenses_api.sync(env, said.expense_id, person=person)(task)
+
+
+@screen("merma")
+async def _merma(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Registrar merma" asks for a note; a difference already registered shows the card."""
+    request = await visible_request(ctx, arg)
+    if request is None or await records.has_merma(ctx.conn, request.id):
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    await ctx.set_focus(_NOTE, {"request": request.id})
+    await ctx.reply("CP-065", record=await _record(ctx, request))
+
+
+@step(_NOTE)
+async def _noted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    """Write the differences with who and when; no invoice, payment or row changes (R-Q68)."""
+    if (state := state_at(ctx, _NOTE)) is None:
+        return
+    request = await visible_request(ctx, str(state["request"]), lock=True)
+    if request is None or await records.has_merma(ctx.conn, request.id):
+        await ctx.close_focus()
+        await SCREENS["card"](ctx, seams, msg, str(state["request"]))
+        return
+    note = None if text == _NO_NOTE else text[:_NOTE_CHARS]
+    who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
+    await ctx.close_focus()
+    for gap in await check.of_request(ctx, seams.matching, request):
+        merma = records.Merma(gap.product_id, gap.bought, gap.invoiced, note=note)
+        await records.add_merma(ctx.conn, By(ctx.person, ctx.now), request, merma)
+        amount, of = await _worded(ctx, request, gap)
+        await ctx.reply("CP-066", record=await _record(ctx, request), gap=amount, product=of, who=who)
+
+
+@screen("docs")
+async def _documents(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """CP-067: the expense's folder, for who may open expenses."""
+    request = await visible_request(ctx, arg)
+    folder = None
+    if request is not None and request.expense_id is not None and may_pay(ctx):
+        folder = (await expenses_api.shown(ctx.conn, request.expense_id)).folder_id
+    if request is None or folder is None:
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    await ctx.reply("CP-067", record=await _record(ctx, request), links=folder_url(folder))

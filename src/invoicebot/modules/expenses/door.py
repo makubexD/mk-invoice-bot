@@ -33,6 +33,7 @@ class PaymentShown:
     cancelled: bool
     expense_id: int
     payment_id: int | None
+    folder_id: str | None
 
 
 @dataclass(frozen=True)
@@ -63,6 +64,16 @@ def short_name(name: str) -> str:
 def proof_extension(mime: str) -> str | None:
     """The extension a proof of this type is filed with, or None when it is no photo or PDF."""
     return next((ext for ext, known in drive.EXTENSIONS.items() if known == mime and ext != "xml"), None)
+
+
+def file_extension(mime: str) -> str | None:
+    """The extension a document of this type is filed with, or None when expenses files none like it."""
+    return next((ext for ext, known in drive.EXTENSIONS.items() if known == mime), None)
+
+
+def sync(env: ExpensesEnv, expense_id: int, *, person: str) -> after.Job:
+    """The job that brings an expense's folder and book rows up to date once its invoice is filed (R-G16)."""
+    return after.after_message(env, expense_id, person=person, rewrite=True)
 
 
 async def settle(ctx: ModuleContext, env: ExpensesEnv, expense_id: int, staged: StagedFile | None) -> None:
@@ -96,6 +107,7 @@ async def shown(conn: Conn, expense_id: int, payment: Payment | None = None) -> 
         expense.state == "cancelled",
         expense_id,
         None if payment is None else payment.id,
+        expense.folder_id,
     )
 
 
