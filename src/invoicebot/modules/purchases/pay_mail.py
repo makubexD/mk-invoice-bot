@@ -69,5 +69,5 @@ async def _send(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     draft = await thread_mail.compose(ctx, thread, "CP-205", amount=state["amount"])
     proof = MediaFile(file.data, file.mime, state["name"])
-    if await thread_mail.post(ctx, seams, thread, thread_mail.PAYMENT, replace(draft, files=(proof,))):
-        await ctx.reply("CP-064", record=thread.heading, supplier=thread.supplier.short_name)
+    # CP-064 is said once the mail has left.
+    await thread_mail.post(ctx, seams, thread, thread_mail.PAYMENT, replace(draft, files=(proof,)))

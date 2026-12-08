@@ -67,6 +67,8 @@ async def test_enviar_mails_the_proof_once(db_pool: Pool, tmp_path: Path, channe
     (mail,) = world.mail.sent[before:]
     assert "S/ 5.00" in mail.body
     assert [(file.name, file.data) for file in mail.files] == [("Pago_01.jpg", b"proof")]
+    said = "SELECT count(*) FROM outbox WHERE payload_json->>'rule_id' = 'CP-064'"
+    assert await _rows(db_pool, said) == [(1,)]
 
 
 async def test_solo_guardar_keeps_the_payment_and_sends_nothing(db_pool: Pool, tmp_path: Path) -> None:
