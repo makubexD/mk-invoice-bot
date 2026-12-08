@@ -325,6 +325,9 @@ async def _tell_assembly(
     """CP-062 for each product bought and not assembled, with its notice (R-Q69)."""
     for gap in short:
         bought_from = [await supplier_name(ctx, party) for party in gap.supplier_ids]
+        # No money means some of the purchases are not this person's, so say there were more.
+        if bought_from and not gap.values:
+            bought_from.append(ctx.texts["CP-184"])
         warehouse = await supplier_name(ctx, request.supplier_id)
         await ctx.reply(
             "CP-062",
