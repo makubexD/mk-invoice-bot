@@ -96,9 +96,40 @@ async def payable(ctx: ModuleContext, quote: records.Quote, *, fixing: int | Non
 
 @screen("open")
 async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
-    """VE-051 with what fits the quotation's state (R-Q48)."""
+    """VE-051 with what fits the quotation's state (R-Q48); a lapsed one asks first (R-Q37)."""
     if (quote := await visible_quote(ctx, arg)) is None:
         return
+    if quote.state == "lapsed":
+        await _lapsed(ctx, quote)
+        return
+    await _card(ctx, quote)
+
+
+@screen("lapsed")
+async def _leave_lapsed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Dejar vencida": nothing changes, and the card gives the rest of what fits it."""
+    if (quote := await visible_quote(ctx, arg)) is not None:
+        await _card(ctx, quote)
+
+
+async def _lapsed(ctx: ModuleContext, quote: records.Quote) -> None:
+    """VE-053 with "Nueva versión" and "Dejar vencida"."""
+    version = await records.current_version(ctx.conn, quote)
+    await ctx.close_focus()
+    await ctx.reply(
+        "VE-053",
+        record=quote.number,
+        buttons=(
+            button("newver", ctx.texts["VE-147"], quote.id),
+            button("lapsed", ctx.texts["VE-156"], quote.id),
+        ),
+        valid_until="" if version.valid_until is None else f"{version.valid_until:%d/%m/%Y}",
+        customer=await customer_name(ctx, quote),
+        total=drafts.money(quote.currency, version.total),
+    )
+
+
+async def _card(ctx: ModuleContext, quote: records.Quote) -> None:
     version = await records.current_version(ctx.conn, quote)
     until = await _until(ctx, quote)
     await ctx.close_focus()

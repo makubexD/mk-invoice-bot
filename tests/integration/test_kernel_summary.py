@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator, Sequence
+from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from itertools import count
 from typing import Any
@@ -274,3 +275,22 @@ async def test_ver_pendientes_of_someone_without_the_area_lists_nothing(db_pool:
     answer = await _press(db_pool, registry, WORKER, "sender")
 
     assert answer["rule_id"] == "K-016"
+
+
+async def test_modules_are_brought_up_to_date_before_the_summary(db_pool: Pool) -> None:
+    """R-Q37, E-D150: after the hour, before anyone's lines, and one failure stops no summary."""
+    seen: list[datetime] = []
+
+    async def note(conn: AsyncConnection[Any], local: datetime) -> None:
+        seen.append(local)
+        raise RuntimeError("synthetic")
+
+    registry = _registry(Expenses(a=OWNER))
+    registry = Registry.build((replace(registry.modules[0], before_summary=note),), frozenset())
+
+    await _summary(db_pool, registry, hour=7).tick()
+    assert seen == []
+    await _summary(db_pool, registry).tick()
+
+    assert len(seen) == 1
+    assert len(await _sent(db_pool, OWNER)) == 1
