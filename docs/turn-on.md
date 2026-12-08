@@ -190,13 +190,13 @@ signature (VE-204).
 **First check:** this uses real data (a quotation number, a catalog customer). `/ventas` → "Nueva cotización" to a test
 customer with a throwaway address of yours → "Ver PDF" → "Enviar" → reply to the mail → "Aceptó, sin pago". Also send
 one with "Enviar" to an address that does not exist and see that the bounce is reported (a bounce of a mail sent from
-Gmail itself is not seen). Afterwards "Anular" the test quotations and remove the test address: later mail from it
-counts as that customer's.
+Gmail itself is not seen). Afterwards "Anular" the test quotations and hide the test customer ("Ocultar cliente" in
+Catálogo; an address cannot be removed): otherwise later mail from it counts as that customer's.
 
 **Decide before turning on:**
 
 1. Money in favour applied to a send stays applied if that mail bounces. Keep it?
-2. "Corregir correo" adds the new address. Should it replace the old one?
+2. "Corregir correo" adds the new address. Should it replace the old one? (The chat cannot remove an address.)
 3. Confirm what happens when only some recipients bounce (VE-108).
 4. A customer's reply is trusted by its sender address alone. Accept?
 
