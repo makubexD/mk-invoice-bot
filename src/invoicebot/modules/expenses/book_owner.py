@@ -91,6 +91,28 @@ async def _read_sheet(sheets: SheetValues, book: BookSettings) -> list[_SheetRow
     return found
 
 
+@dataclass(frozen=True)
+class SheetMoney:
+    """A sheet row's bank, date and amounts, read as the sync would store them."""
+
+    sheet_code: str
+    row_date: date | None
+    in_pen: Decimal | None
+    out_pen: Decimal | None
+    in_usd: Decimal | None
+    out_usd: Decimal | None
+
+
+async def read_money(sheets: SheetValues, book: BookSettings) -> list[SheetMoney]:
+    """Return the money of every row of the tab, storing nothing (R-G38)."""
+    found = []
+    for row in await _read_sheet(sheets, book):
+        in_pen, out_pen, in_usd, out_usd = (_amount(cell) for cell in row.cells[3:_BOT_COLUMNS])
+        row_date = names.parse_date_text(_plain(row.cells[1]))
+        found.append(SheetMoney(_plain(row.cells[0]), row_date, in_pen, out_pen, in_usd, out_usd))
+    return found
+
+
 async def _append_unresolved(tx: Tx) -> bool:
     """Tell whether a bot row waits on its append; a held row (written, then changed) does not block."""
     async with tx() as conn:

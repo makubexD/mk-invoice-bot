@@ -225,6 +225,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-546 | Día revisión mensual                                                                                                                                                               |
 | GA-547 | Buscar factura: días                                                                                                                                                               |
 | GA-548 | Escribe los días, de 0 a 90.                                                                                                                                                       |
+| GA-549 | coinciden en todos los bancos y monedas                                                                                                                                            |
+| GA-550 | difieren en {pairs}                                                                                                                                                                |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |

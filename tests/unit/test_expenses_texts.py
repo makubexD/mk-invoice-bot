@@ -18,7 +18,7 @@ from invoicebot.modules.expenses.settings import Account
 from invoicebot.modules.expenses.texts_es import EXPENSES, PIECES, TITLES
 
 SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp4a" / "spec.md"
-PART_IDS = [f"GA-{n:03d}" for n in (*range(1, 25), 25, 28, 29, 33, 34, 35, 36, 37, 38)]
+PART_IDS = [f"GA-{n:03d}" for n in (*range(1, 25), 25, 28, 29, 30, 33, 34, 35, 36, 37, 38)]
 #: E5a's summary lines, written in the quotations spec.
 SUMMARY_SPEC = SPEC.parents[1] / "mvp2b" / "spec.md"
 SUMMARY_IDS = ["GA-039", "GA-040"]
@@ -26,7 +26,7 @@ NOW = datetime(2026, 11, 14, 15, 0, tzinfo=UTC)
 
 
 def test_the_catalog_holds_this_parts_texts() -> None:
-    """R-K5: GA-001 to GA-025, GA-028, GA-029, GA-033 to GA-038 and the summary's two."""
+    """R-K5: GA-001 to GA-025, GA-028 to GA-030, GA-033 to GA-038 and the summary's two."""
     assert sorted(text_id for text_id in EXPENSES.entries if text_id < "GA-100") == PART_IDS + SUMMARY_IDS
 
 
