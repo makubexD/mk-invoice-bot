@@ -126,12 +126,19 @@ EXPENSES = Catalog(
         "GA-535": "sin asunto",
         "GA-549": "coinciden en todos los bancos y monedas",
         "GA-550": "difieren en {pairs}",
+        "GA-551": "Categorías de embarque",
+        "GA-041": "¿De qué embarque es?",
+        "GA-042": "Listo: es del embarque {number}.",
+        "GA-043": "Listo: queda sin embarque.",
+        "GA-123": "De ninguno",
     },
     title=AREA_TITLES["gastos"],
     kinds={
         "GA-501": MENU_DESCRIPTION,
         "GA-101": LABEL,
         "GA-543": LABEL,
+        "GA-123": LABEL,
+        "GA-551": LABEL,
         "GA-102": LABEL,
         "GA-103": LABEL,
         "GA-104": LABEL,
@@ -284,4 +291,5 @@ PIECES = {
     # GA-030's {state}.
     "books_match": "GA-549",
     "books_differ": "GA-550",
+    "no_container": "GA-123",
 }

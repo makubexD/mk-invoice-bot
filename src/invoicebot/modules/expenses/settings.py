@@ -105,6 +105,8 @@ class ExpenseSettings(BaseModel):
     #: How the book and the screens name cash.
     cash_sheet_code: str = Field("Efectivo", min_length=1)
     accounts: tuple[Account, ...] = ()
+    #: Category ids that are a container's costs; none, the starting ones (R-W5).
+    container_categories: tuple[int, ...] | None = None
 
     @model_validator(mode="after")
     def _copy_is_not_the_book(self) -> Self:

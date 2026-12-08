@@ -137,3 +137,21 @@ async def count_without_invoice(conn: Conn) -> int:
     )
     row = await cur.fetchone()
     return int(row[0]) if row else 0
+
+
+#: The categories that are container costs until the owner picks in /admin (R-W5).
+_DEFAULT_NAMES = ("Transporte", "Pallets", "Fumigación", "Agencia de carga")
+
+
+async def category_options(conn: Conn) -> list[tuple[int, str]]:
+    """Every expense category in use, by name, for the setting."""
+    cur = await conn.execute(
+        "SELECT c.id, c.name FROM catalog_categories c JOIN catalog_groups g ON g.id = c.group_id "
+        "WHERE g.purpose = 'expenses' AND c.hidden_at IS NULL ORDER BY c.name"
+    )
+    return [(row[0], row[1]) for row in await cur.fetchall()]
+
+
+async def default_categories(conn: Conn) -> list[int]:
+    """The ids of the starting container categories that are still there."""
+    return [found for found, name in await category_options(conn) if name in _DEFAULT_NAMES]

@@ -227,6 +227,11 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | GA-548 | Escribe los días, de 0 a 90.                                                                                                                                                       |
 | GA-549 | coinciden en todos los bancos y monedas                                                                                                                                            |
 | GA-550 | difieren en {pairs}                                                                                                                                                                |
+| GA-551 | Categorías de embarque                                                                                                                                                             |
+| GA-041 | ¿De qué embarque es?                                                                                                                                                               |
+| GA-042 | Listo: es del embarque {number}.                                                                                                                                                   |
+| GA-043 | Listo: queda sin embarque.                                                                                                                                                         |
+| GA-123 | De ninguno                                                                                                                                                                         |
 | BA-001 | Faltan {n}:\n{lines}\nEnvíamelos como PDF, en cualquier orden.                                                                                                                     |
 | BA-002 | {account} · {month} {year}. {action} {name}.\nFaltan {n}.                                                                                                                          |
 | BA-003 | Faltan {n} estados de cuenta anteriores además de {month}:\n{lines}                                                                                                                |

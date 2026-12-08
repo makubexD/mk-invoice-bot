@@ -19,7 +19,7 @@ AVAILABLE: Mapping[str, ModuleFactory] = {
     admin.NAME: admin.build,
     bank.NAME: bank.build,
     catalog.NAME: catalog.build,
-    expenses.NAME: expenses.build,
+    expenses.NAME: partial(expenses.build, containers=sales_api.containers),
     exports.NAME: exports.build,
     purchases.NAME: partial(purchases.build, sale_cancelled=sales_api.is_cancelled),
     receipts.NAME: receipts.build,

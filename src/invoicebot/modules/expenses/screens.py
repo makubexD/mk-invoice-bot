@@ -3,9 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
 from pathlib import Path
+from typing import Any
 from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel import screens as kernel_screens
@@ -35,6 +39,8 @@ class Seams:
     lock: asyncio.Lock
     search_lock: asyncio.Lock
     mail: MailSearch | None = None
+    #: The containers a gasto may belong to, as (id, number), newest first (R-W6).
+    containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None
 
     @property
     def settings(self) -> ExpenseSettings:

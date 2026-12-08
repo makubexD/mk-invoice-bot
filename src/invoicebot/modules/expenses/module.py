@@ -3,8 +3,12 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable, Sequence
 from datetime import timedelta
 from functools import partial
+from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
@@ -54,8 +58,14 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
         await month_message.run(env, erp, task)
 
 
-def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # noqa: ARG001  # ModuleFactory
-    """Return the expenses module (R-G1).
+def build(
+    erp: ErpConfig,
+    roles: Roles,  # noqa: ARG001  # ModuleFactory
+    deps: ModuleDeps | None,
+    *,
+    containers: Callable[[AsyncConnection[Any]], Awaitable[Sequence[tuple[int, str]]]] | None = None,
+) -> Module:
+    """Return the expenses module (R-G1); ``containers`` lists what a gasto may belong to (R-W6).
 
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.expenses`` is missing or bad.
@@ -81,6 +91,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         asyncio.Lock(),
         asyncio.Lock(),
         deps.mail,
+        containers,
     )
     deps.expenses_seams.held = seams  # the payer's door (R-Q65)
     every = timedelta(minutes=settings.current.copy_delay_minutes)

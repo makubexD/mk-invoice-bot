@@ -1,0 +1,65 @@
+"""Gastos asks which container a gasto belongs to (R-W6, E-D460).
+
+The question is Gastos' own, so a person with Gastos only answers it. It shows container numbers,
+never amounts. Its buttons name the gasto and the container, so no focus is needed.
+"""
+
+from __future__ import annotations
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.modules.expenses import api, containers
+from invoicebot.modules.expenses.records import Expense
+from invoicebot.modules.expenses.screens import Seams, button, screen
+from invoicebot.modules.expenses.screens_proof import stale
+from invoicebot.modules.expenses.texts_es import PIECES
+
+#: The modules without which there is nothing to ask.
+_NEEDED = ("results", "sales")
+_OFFERED = 8
+_NONE = 0
+
+
+async def _offered(ctx: ModuleContext, seams: Seams, category_id: int) -> list[tuple[int, str]]:
+    """The containers to offer for a gasto of that category; empty when nothing is asked."""
+    if seams.containers is None or not all(ctx.module_on(name) for name in _NEEDED):
+        return []
+    picked = seams.settings.container_categories
+    if picked is None:
+        picked = tuple(await containers.default_categories(ctx.conn))
+    if category_id not in picked:
+        return []
+    return list(await seams.containers(ctx.conn))[:_OFFERED]
+
+
+async def ask(ctx: ModuleContext, seams: Seams, expense: Expense) -> None:
+    """GA-041: one more question after a gasto of a container category."""
+    found = await _offered(ctx, seams, expense.category_id)
+    if not found:
+        return
+    rows = [button("box", number, f"{expense.id}-{quote_id}") for quote_id, number in found]
+    rows.append(button("box", ctx.texts[PIECES["no_container"]], f"{expense.id}-{_NONE}"))
+    await ctx.reply("GA-041", buttons=tuple(rows), record=expense.number)
+
+
+@screen("box")
+async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    left, _, right = arg.partition("-")
+    expense = None
+    if left.isdecimal() and right.isdecimal():
+        expense = await api.get_expense(ctx.conn, ctx.areas, person=ctx.person, expense_id=int(left))
+    if expense is None:
+        await stale(ctx, seams, msg)
+        return
+    offered = dict(await _offered(ctx, seams, expense.category_id))
+    quote_id = int(right)
+    if quote_id == _NONE and offered:
+        await ctx.reply("GA-043", record=expense.number)
+        return
+    number = offered.get(quote_id)
+    if number is None or not await containers.link(
+        ctx.conn, expense.id, quote_id, number, actor=ctx.person, now=ctx.now
+    ):
+        await stale(ctx, seams, msg)
+        return
+    await ctx.reply("GA-042", record=expense.number, number=number)

@@ -69,6 +69,11 @@ async def release(conn: AsyncConnection[Any], by: By, quote_id: int) -> None:
         await payments.apply_favor(conn, by, quote_id)
 
 
+async def containers(conn: AsyncConnection[Any]) -> list[tuple[int, str]]:
+    """The accepted quotations as (id, number), newest first: what a gasto may belong to (R-W6)."""
+    return [(found.id, found.number) for found in reversed(await records.accepted_sales(conn))]
+
+
 async def is_cancelled(conn: AsyncConnection[Any], number: str) -> bool:
     """Whether the sale ``number`` is cancelled, keeping that true until the transaction ends.
 
