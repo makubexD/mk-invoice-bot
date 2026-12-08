@@ -83,3 +83,21 @@ Files: `kernel/store.py`, `kernel/mail_send.py`, `modules/sales/records.py`, `mo
 "Who did it" reads every person's name, active or not. A removed person's e-mail gets no more copies.
 
 Test: `uv run pytest -q tests/integration/test_erp_removal.py`
+
+## Notes for the session that continues (from the exploration, 2026-12-08)
+
+- Brief: `../brief-remove-person.md`: reviewer and security auditor, full suite, PR, merge on `pr-ready` 0. Say in
+  the PR that the doubled question is by design (live outbox rows: one per press).
+- Step 3: copy `person_added` (`kernel/context.py`, the protocol and the task stub in `kernel/registry.py`). In
+  `front_door.__call__` drop removed people after `_refresh_menus`, so their Menú is republished first;
+  `_undo_after_commit_work` clears the list.
+- Step 4: `key_of` is `sender_hash(services.code_key, address)`; the module context needs a method for it. Rows on
+  `_show_person` are 7 areas, e-mail, link, "Terminar encargo", then the new one: WhatsApp lists stop at 10.
+  "Cancelar" is `AD-113`, "Más" `AD-109`, the cover-ended notice `AD-029`. The confirm press needs the open confirm
+  step for that same person. Test helpers: `integration/admin_chat.py`, `settings_shop.start`.
+- Step 5: Telegram `_parse_callback` returns `_unknown_sender` and never acks; `answerCallbackQuery` text is at most
+  200 characters (`show_alert`). WhatsApp: types `interactive` and `button` from an unknown sender now file a request
+  to join; they must not. Gate both like `join_requests.request` (admin module on). Webhook tests:
+  `test_erp_join_requests.py`.
+- Step 6: "has written on WhatsApp" is a `channel_windows` row (`whatsapp`, profile id).
+- Integration tests use this worktree's `TEST_DATABASE_URL` (already set).
