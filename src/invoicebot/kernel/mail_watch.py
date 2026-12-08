@@ -122,7 +122,9 @@ class MailWatch:
 
     async def _route(self, message_id: str) -> None:
         mail = await self._mail.read(message_id)
-        if mail is None or "DRAFT" in mail.labels:
+        # Received spam is not a reply, and a forged delivery report is filed there.
+        junk = mail is not None and not mail.sent and mail.labels & {"SPAM", "TRASH"}
+        if mail is None or "DRAFT" in mail.labels or junk:
             return
         bounced = ""
         if mail.bounced_id:

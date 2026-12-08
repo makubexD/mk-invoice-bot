@@ -221,3 +221,36 @@ async def test_sent_reported_twice_tells_the_module_once(rig: Rig) -> None:
         await rig.sender.mark_sent({"sales": rig.task}, conn, send_id, found)
 
     assert rig.handler.calls == [("sent", "C-1", SELLER)]
+
+
+async def test_an_old_send_that_never_drafted_is_not_searched_for(rig: Rig) -> None:
+    """E-D180: without a draft nothing can have left, so it never holds the next send back."""
+    rig.mail.fail["save_draft"] = [ValueError("address")]
+    await rig.send()
+
+    await rig.send()
+
+    assert rig.mail.searches == []
+    assert await rig.states() == ["failed", "sent"]
+
+
+async def test_a_drafted_send_is_not_dropped_for_an_older_one(rig: Rig) -> None:
+    """E-D180, R-Q9: once a send has its draft it is looked up as itself and kept."""
+    rig.mail.fail["send_draft"] = [StorageRefused()]
+    first = await rig.send()
+    rig.mail.lose_answer = [StorageUnavailable()]
+    second = await rig.send()
+    rig.mail.add("t-late", "SENT", send_id=first)  # the older one turns up in Sent afterwards
+
+    await rig.sweep()
+
+    rows = await rig.execute("SELECT rfc_message_id, state FROM k_mail_sends ORDER BY created_at")
+    assert rows == [(first, "failed"), (second, "sent")]
+
+
+async def test_a_module_without_a_mail_handler_cannot_send(rig: Rig) -> None:
+    """R-Q9: its row could never be settled, and would block the record."""
+    with pytest.raises(ValueError, match="no mail handler"):
+        await rig.sender.send(rig.task, "other", "C-1", DRAFT, SELLER, CREATOR)
+
+    assert (await rig.states(), rig.mail.sent) == ([], [])

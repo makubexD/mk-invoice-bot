@@ -8,13 +8,15 @@ from __future__ import annotations
 
 import base64
 import json
+import logging
 import re
+import unicodedata
 from collections.abc import AsyncIterator, Mapping
 from dataclasses import dataclass
 from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage, Message
-from email.policy import default
+from email.policy import Policy, default
 from email.utils import parseaddr
 from typing import Any
 
@@ -35,6 +37,8 @@ from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.sinks.base import TokenSource
 from invoicebot.sinks.google_api import GoogleError, auth_headers, raise_google_error
 
+logger = logging.getLogger(__name__)
+
 API = "https://gmail.googleapis.com/gmail/v1/users/me"
 SEND_HEADER = "X-Invoicebot-Send"
 #: Who writes the delivery report of a mail Gmail could not deliver (E-D352).
@@ -45,6 +49,10 @@ _METADATA = ("From", "Subject", "Message-ID", SEND_HEADER)
 _ERROR_MAX_BYTES = 64 * 1024
 #: Pages of 100 read from one listing; a longer one is not read to its end.
 _MAX_PAGES = 5
+#: More for the catch-up after an outage: what it leaves out is never read.
+_CATCH_UP_PAGES = 50
+#: MIME parts read from one message. The parsing cost grows with them, not with the bytes.
+_MAX_PARTS = 200
 _PAGE_SIZE = "100"
 _MAX_NAMES = 20
 _MAX_REFERENCES = 20
@@ -116,8 +124,23 @@ def _meta(body: Mapping[str, Any]) -> _Meta:
 
 
 def _line(value: object) -> str:
-    """Return a header as one line of bounded length."""
-    return " ".join(str(value or "").split())[:_MAX_TEXT_CHARS]
+    """Return a header as one line of bounded length, without control or direction characters."""
+    words = " ".join(str(value or "").split())
+    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
+
+
+def _bounded_parse(raw: bytes) -> Message:
+    """Parse the message, giving up at the first part past :data:`_MAX_PARTS`."""
+    parts = 0
+
+    def new_part(policy: Policy) -> EmailMessage:
+        nonlocal parts
+        parts += 1
+        if parts > _MAX_PARTS:
+            raise _TooLarge()
+        return EmailMessage(policy=policy)
+
+    return message_from_bytes(raw, policy=default.clone(message_factory=new_part))
 
 
 def _failed(message: Message) -> bool:
@@ -134,7 +157,7 @@ def _failed(message: Message) -> bool:
 
 
 def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
-    message = message_from_bytes(raw, policy=default)
+    message = _bounded_parse(raw)
     sender = parseaddr(_line(message.get("From")))[1].lower()
     report = message.get_content_type() == "multipart/report" and (
         str(message.get_param("report-type", "")).lower() == "delivery-status"
@@ -233,7 +256,7 @@ class GmailCompanyMail:
                 raise
             return SentMail(_text(body.get("id")), _text(body.get("threadId")))
 
-    async def find_sent(self, send_id: str, since: datetime, thread_id: str | None) -> SentMail | None:
+    async def find_sent(self, send_id: str, since: datetime | None, thread_id: str | None) -> SentMail | None:
         """Look for the bot's header among the sent messages (E-D352).
 
         Raises:
@@ -243,6 +266,8 @@ class GmailCompanyMail:
             for meta in [] if thread_id is None else await self._thread(thread_id):
                 if meta.sent and meta.headers.get(SEND_HEADER.lower()) == send_id:
                     return SentMail(meta.id, meta.thread_id)
+            if since is None:
+                return None
             query = f"in:sent after:{int((since - _CLOCK_SLACK).timestamp())}"
             async for message_id in self._listed(query, strict=True):
                 found = await self._metadata(message_id)
@@ -259,21 +284,20 @@ class GmailCompanyMail:
             return ""
 
     async def read(self, message_id: str) -> ReadMail | None:
-        """Return one message; one over the byte cap comes with its headers only."""
+        """Return one message; one over the byte or part cap comes with its headers only."""
         async with storage_errors():
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return _parsed(_meta(body), raw)
             except _TooLarge:
                 return await self._headers_only(message_id)
+            except ValueError as err:
+                raise GoogleError() from err
             except GoogleError as err:
                 if err.status == httpx.codes.NOT_FOUND:
                     return None
                 raise
-            try:
-                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-            except ValueError as err:
-                raise GoogleError() from err
-            return _parsed(_meta(body), raw)
 
     async def cursor_now(self) -> str:
         """Return the mailbox's history id."""
@@ -313,12 +337,13 @@ class GmailCompanyMail:
         async with storage_errors():
             # Gmail's ``after:`` counts days in the mailbox's own zone: start one day earlier.
             query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d}"
-            return tuple(reversed([message_id async for message_id in self._listed(query, strict=False)]))
+            listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
+            return tuple(reversed([message_id async for message_id in listed]))
 
-    async def _listed(self, query: str, *, strict: bool) -> AsyncIterator[str]:
+    async def _listed(self, query: str, *, strict: bool, pages: int = _MAX_PAGES) -> AsyncIterator[str]:
         """Yield the ids a search finds, newest first; ``strict`` refuses to stop short."""
         params: dict[str, Any] = {"q": query, "maxResults": _PAGE_SIZE}
-        for _ in range(_MAX_PAGES):
+        for _ in range(pages):
             body = await self._request("GET", "messages", params)
             for item in _items(body, "messages"):
                 yield _text(item.get("id"))
@@ -327,6 +352,7 @@ class GmailCompanyMail:
             params["pageToken"] = token
         if strict:
             raise StorageUnavailable("too many messages to check")
+        logger.warning("mail search cut at %s pages: older messages are left unread", pages)
 
     async def _headers_only(self, message_id: str) -> ReadMail | None:
         meta = await self._metadata(message_id)

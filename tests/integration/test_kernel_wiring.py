@@ -2,6 +2,7 @@
 
 import logging
 from collections.abc import AsyncIterator
+from dataclasses import replace
 from datetime import time
 from pathlib import Path
 from typing import Any
@@ -9,6 +10,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 from code_key import CODE_KEY
+from mail_rig import FakeMail, Records
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -309,3 +311,23 @@ async def test_wiring_uses_a_stored_daily_time_from_the_first_look(
     [task] = erp.daily_tasks
     assert callable(task.at)
     assert task.at() == time(6, 15)
+
+
+@pytest.mark.parametrize(("sends_mail", "loops"), [(True, 1), (False, 0)])
+async def test_the_mail_is_watched_only_for_a_module_that_has_a_handler(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], tmp_path: Path, sends_mail: bool, loops: int
+) -> None:
+    """R-Q10: a mail section alone starts no watch."""
+    (tmp_path / "erp.yaml").write_text("enabled: [demo]\nmail: {account: company}\n", encoding="utf-8")
+
+    def module(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
+        return replace(_demo(erp, roles, deps), mail=Records() if sends_mail else None)
+
+    deps = ModuleDeps(FakeSunat({}, {}), "20999999990", company_mail=FakeMail())
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": module}, code_key=CODE_KEY, deps=deps
+    )
+
+    assert erp is not None
+    names = [getattr(loop, "args", ("",))[0] for loop in erp.periodic]
+    assert names.count("mail_watch") == loops

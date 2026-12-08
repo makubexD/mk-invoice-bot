@@ -51,6 +51,7 @@ _CLAIM_SQL = f"""
 """  # noqa: S608  # nosec B608  # a constant column list
 _FAILED_BEFORE_SQL = f"""
     SELECT {_COLUMNS} FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'failed'
+        AND draft_id IS NOT NULL
     ORDER BY created_at DESC
 """  # noqa: S608  # nosec B608  # a constant column list
 _DRAFTED_SQL = """
@@ -128,8 +129,14 @@ class MailSender:
         """Send ``draft`` for the module's record, with its creator in copy (R-Q14).
 
         Run it from ``after_commit``: it commits on its own. The outcome reaches the module's handler,
-        now or from the sweep. Returns the send's id, or None when one is already on its way.
+        now or from the sweep. Returns the send's id, or None when one is already on its way. When an
+        earlier send turns out to have left, this one is dropped and nothing more is sent (E-D180).
+
+        Raises:
+            ValueError: ``module`` has no mail handler, so its send could never be settled.
         """
+        if module not in self._handlers:
+            raise ValueError(f"{module} has no mail handler")
         send_id = uuid4().hex
         async with task.transaction() as conn:
             draft = await self._with_copy(conn, draft, creator)
@@ -215,20 +222,23 @@ class MailSender:
         await self._record(task, row, sent)
 
     async def _already_left(self, task: TaskContext, row: _Row) -> bool:
-        """Whether this mail is already in Sent: an earlier failed send of the record, or this one."""
+        """Whether this mail is already in Sent: this send, or before it drafts, an earlier failed one."""
+        if row.draft_id is not None:
+            if row.attempts > 1 and (sent := await self._find(row)):
+                await self._record(task, row, sent)
+                return True
+            return False
         async with task.transaction() as conn:
             cur = await conn.execute(_FAILED_BEFORE_SQL, (row.module, row.record))
             earlier = [_Row(*found) for found in await cur.fetchall()]
         for old in earlier:
-            # E-D180: it left after all, so this send is not needed.
-            if sent := await self._mail.find_sent(old.send_id, old.created_at, old.thread_id):
+            # E-D180: it left after all, so this send is not needed. A sent draft keeps its thread
+            # (E-D352), and the watch settles one that was moved out of it.
+            if sent := await self._mail.find_sent(old.send_id, None, old.thread_id):
                 async with task.transaction() as conn:
                     await conn.execute(_DROP_SQL, (row.send_id,))
                     await self.mark_sent({row.module: task}, conn, old.send_id, sent)
                 return True
-        if row.attempts > 1 and (sent := await self._find(row)):
-            await self._record(task, row, sent)
-            return True
         return False
 
     async def _find(self, row: _Row) -> SentMail | None:

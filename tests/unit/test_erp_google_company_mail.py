@@ -331,3 +331,37 @@ async def test_gmail_failures_become_the_port_errors(
         with pytest.raises(error) as caught:
             await mail.send_draft("r1")
     assert type(caught.value) is error
+
+
+async def test_a_message_of_too_many_parts_comes_with_its_headers_only(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q10: parsing costs by the part, so a mail of very many parts is not parsed to its end."""
+    text = 'From: a@example.com\nContent-Type: multipart/mixed; boundary="b"\n\n' + "--b\n\n" * 250
+    gmail.answers["GET messages/m1"] = raw(text + "--b--\n", ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta("m1", ["INBOX"], From="a@example.com", Subject="Partes")
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.subject, read.attachment_names) == ("Partes", ())
+
+
+async def test_direction_and_control_characters_are_dropped(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q10: a received subject cannot reorder or hide what the chat shows."""
+    gmail.answers["GET messages/m1"] = raw("From: a@example.com\nSubject: pago‮fdp.exe​\n\nx", [])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert read.subject == "pagofdp.exe"
+
+
+async def test_without_a_start_time_only_the_thread_is_searched(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """E-D180: an old failed send is looked for in its thread, never through all of Sent."""
+    gmail.answers["GET threads/t1"] = {"messages": []}
+
+    assert await mail.find_sent("send-1", None, "t1") is None
+    assert [request.url.path.rsplit("/", 2)[1] for request in gmail.requests] == ["threads"]

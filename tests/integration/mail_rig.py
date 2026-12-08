@@ -48,6 +48,7 @@ class FakeMail:
     #: A send that leaves and whose answer is lost.
     lose_answer: list[Exception] = field(default_factory=list)
     gone_cursor: bool = False
+    searches: list[tuple[str, datetime | None, str | None]] = field(default_factory=list)
 
     def _raise(self, method: str) -> None:
         if self.fail.get(method):
@@ -80,8 +81,9 @@ class FakeMail:
             raise self.lose_answer.pop(0)
         return SentMail(mail.id, thread_id)
 
-    async def find_sent(self, send_id: str, since: datetime, thread_id: str | None) -> SentMail | None:
+    async def find_sent(self, send_id: str, since: datetime | None, thread_id: str | None) -> SentMail | None:
         self._raise("find_sent")
+        self.searches.append((send_id, since, thread_id))
         for mail in self.messages.values():
             if mail.sent and mail.send_id == send_id:
                 return SentMail(mail.id, mail.thread_id)

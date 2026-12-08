@@ -288,6 +288,10 @@ Files: `src/invoicebot/modules/sales/mail_events.py`, `module.py`, `tests/integr
 - Only a current version still in "Borrador" counts: set `sent_at`, no `sent_by`, `valid_until` from that day
   (R-Q34), "Enviada" and locked. A later forward with the same PDF changes nothing. Case.
 
+- Before sales registers its mail handler (found in review, 2026-12-08): a bounce is trusted on its `From` header,
+  with received Spam and Trash ignored. Check a real Gmail report's `Authentication-Results` and require them.
+- The same change adds R-Q24's routing: a message with no registered thread is recorded as seen and never read again.
+
 Test: `uv run pytest -q tests/integration/test_sales_mail_events.py`
 
 ## Step 15: the card and the lists `[inline: screens, user-facing]`

@@ -174,3 +174,14 @@ async def test_a_draft_is_passed_over_and_its_send_routed_once(rig: Rig) -> None
 
     assert rig.handler.calls == [("message", "C-1", "gmail")]
     assert await rig.seen() == {sent.id: "sales"}
+
+
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+async def test_received_junk_is_not_routed(rig: Rig, label: str) -> None:
+    """R-Q10: neither a reply nor a delivery report is taken from Spam or Trash."""
+    await rig.thread("t1", "C-1")
+    rig.mail.add("t1", label, subject="oferta")
+
+    await rig.watch.tick()
+
+    assert (rig.handler.calls, await rig.seen()) == ([], {})

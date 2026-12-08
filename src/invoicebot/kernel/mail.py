@@ -134,8 +134,11 @@ class CompanyMail(Protocol):
         """
         ...
 
-    async def find_sent(self, send_id: str, since: datetime, thread_id: str | None) -> SentMail | None:
-        """Return the sent message carrying ``send_id``, looked for in the thread, then in Sent."""
+    async def find_sent(self, send_id: str, since: datetime | None, thread_id: str | None) -> SentMail | None:
+        """Return the sent message carrying ``send_id``, looked for in the thread, then in Sent.
+
+        Without ``since`` only the thread is looked at.
+        """
         ...
 
     async def send_id_of(self, thread_id: str, message_id_header: str) -> str:
