@@ -118,6 +118,8 @@ async def erp_wiring(
         _capture_for(cfg),
         registry.settings,
         code_key=code_key,
+        registry=registry,
+        join_limits=erp.join_requests,
     )
     focus_timeout = timedelta(minutes=erp.focus_timeout_minutes)
     settings = DailySettings(cfg.owner.profile, _utc_now, focus_timeout, admin_profiles(cfg))

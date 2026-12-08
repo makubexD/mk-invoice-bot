@@ -137,10 +137,10 @@ async def test_with_the_bot_number_both_codes_are_links(db_pool: Pool, tmp_path:
 
 async def test_a_linked_person_is_unlinked_before_a_new_code(owner: Owner) -> None:
     """R-K29: a code-linked person shows "Desvincular"; unlinking removes the link and its codes."""
-    [people] = await owner.say(button_id="ad_view")
+    await owner.say(button_id="ad_view")
     [person] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
     [first] = await owner.press(person, "Vincular WhatsApp")
-    [people] = await owner.say(button_id="ad_view")
+    await owner.say(button_id="ad_view")
     [person] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
     await owner.press(person, "Vincular WhatsApp")
     [(open_codes,)] = await _rows(
@@ -149,7 +149,7 @@ async def test_a_linked_person_is_unlinked_before_a_new_code(owner: Owner) -> No
     assert (first.rule_id, open_codes) == ("AD-095", 1)
     async with owner.chat.pool.connection() as conn:
         await bind(conn, Binding("PE.linked-owner", OWNER))
-    [people] = await owner.say(button_id="ad_view")
+    await owner.say(button_id="ad_view")
     [linked] = await owner.say(button_id=f"{PICK_PREFIX}{tag_of(OWNER)}")
     assert "Vincular WhatsApp" not in titles(linked)
 

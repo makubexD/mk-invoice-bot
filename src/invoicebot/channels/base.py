@@ -9,7 +9,7 @@ outbound message may also carry https links and one document (D194).
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime
 from pathlib import Path
 from typing import Any, Literal, NamedTuple, Protocol
@@ -25,6 +25,7 @@ from pydantic import (
 )
 
 from invoicebot.config.models import MediaLimits
+from invoicebot.text import replace_unsafe_chars
 
 type ChannelName = Literal["whatsapp", "telegram", "console"]
 type SenderRole = Literal["owner", "admin", "sender"]
@@ -238,3 +239,27 @@ class MediaSource(Protocol):
     ) -> DownloadedMedia:
         """Download ``media_ref`` into ``out_dir`` and return the file, its hash and size (R-1.4)."""
         ...
+
+
+#: The most of a channel profile name that is kept (R-K31).
+JOIN_NAME_MAX_CHARS = 40
+
+
+@dataclass(frozen=True)
+class JoinAsk:
+    """An unknown sender who wrote to the bot: who they are, never what they wrote (R-K31).
+
+    ``contact`` is what the owner can check them by: ``+<number>`` or ``@username``, or empty.
+    """
+
+    channel: ChannelName
+    telegram_user_id: int | None = field(default=None, repr=False)
+    whatsapp: str | None = field(default=None, repr=False)
+    user_id: str | None = field(default=None, repr=False)
+    name: str = field(default="", repr=False)
+    contact: str = field(default="", repr=False)
+
+
+def clean_name(raw: str) -> str:
+    """One safe line of a sender's chosen name, cut to what is kept (E-D225)."""
+    return " ".join(replace_unsafe_chars(raw).split())[:JOIN_NAME_MAX_CHARS]

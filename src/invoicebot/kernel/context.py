@@ -21,10 +21,19 @@ from invoicebot.channels.base import (
 from invoicebot.config.models import Config
 from invoicebot.kernel import store
 from invoicebot.kernel.access import areas_for
+from invoicebot.kernel.config import JoinLimits
 from invoicebot.kernel.live_settings import LiveSettings
 from invoicebot.kernel.menu import EVERYONE, MenuSlot
 from invoicebot.kernel.people import DbSenders, hash_code
-from invoicebot.kernel.registry import AREA_TITLES, K_FILE, PRESS_CAPTURE, Focus, Module, TaskContext
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    K_FILE,
+    PRESS_CAPTURE,
+    Focus,
+    Module,
+    Registry,
+    TaskContext,
+)
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
@@ -84,6 +93,9 @@ class KernelServices:
     settings: LiveSettings = field(default_factory=lambda: LiveSettings(()))
     #: ``sender_hash_key``: keys the stored codes and sender digests (E-D222).
     code_key: str = field(kw_only=True, repr=False)
+    #: The enabled modules and their texts, for a message built outside a module (R-K30, R-K33).
+    registry: Registry = field(kw_only=True, default_factory=lambda: Registry.build([], frozenset()))
+    join_limits: JoinLimits = field(kw_only=True, default_factory=JoinLimits)
 
 
 def recipient_channel_for(cfg: Config, db_senders: DbSenders) -> Callable[[str], ChannelName]:

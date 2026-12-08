@@ -57,7 +57,7 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K28 | A sender with 5 failed codes in 24 hours has further codes ignored, on both channels. |
 | R-K29 | A person with a WhatsApp linked by code shows "Desvincular WhatsApp" in place of "Vincular WhatsApp"; pressing it removes the link and ends their open link codes. A new link code ends the person's earlier unused ones. Who may unlink is who may link (E-D215). |
 | R-K30 | Request to join (admin module on): a private message from an unknown sender that is not a code gets one short answer (K-017), and the owner gets AD-140 with "Aprobar" and "Rechazar". Further messages from that sender get nothing. |
-| R-K31 | A request keeps the channel, a keyed digest of the sender, the address needed to answer, the channel profile name (at most 40 characters) and its times. Never the message, a file or its caption. |
+| R-K31 | A request keeps the channel, a keyed digest of the sender, the address needed to answer, the channel profile name (at most 40 characters), the contact the owner can check (WhatsApp number or Telegram @username) and its times. Never the message, a file or its caption. |
 | R-K32 | Requests are bounded (`join_requests` in `erp.yaml`): at most 10 waiting, at most 20 new in 24 hours, a waiting one expires after 7 days. Over a limit the sender is ignored. |
 | R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). |
 
@@ -114,6 +114,7 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-009 | Aún no hay comandos para {areas}. |
 | K-010 | Estás en {area}. ¿Qué hago con {file}? |
 | K-011 | ¿Adjunto {file} a {record}? |
+| K-017 | Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré. |
 | K-112 | Adjuntar aquí |
 | K-113 | Es una factura |
 | K-114 | Adjuntar |
@@ -139,11 +140,12 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-137 | Vincular WhatsApp |
 | AD-138 | Desvincular WhatsApp |
 | AD-139 | Listo: {name} ya no puede escribir desde ese WhatsApp. |
-| AD-140 | {name} quiere usar el bot por {channel}. |
+| AD-140 | {name} quiere usar el bot por {channel} ({contact}). Aprueba solo si sabes quién es. |
 | AD-141 | Listo: no se te preguntará de nuevo por esa persona. |
 | AD-142 | Esa solicitud ya fue respondida o venció. |
 | AD-143 | Aprobar |
 | AD-144 | Rechazar |
+| AD-145 | sin número ni usuario |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
@@ -187,4 +189,4 @@ name cut to 20 characters.
 | E-D222 | Codes are stored as HMAC-SHA256 of `code:<code>` with `sender_hash_key`, replacing E-D012's plain SHA-256, which is cheap to reverse for 40 bits. No new secret. Codes open at the deploy stop working. |
 | E-D223 | Failed codes are counted per keyed sender digest (R-K28). No limit across senders: a stranger could use it to block real invites. A failed code is never a join request. |
 | E-D224 | The answer K-017 goes straight through the channel client after the commit, as K-003 does (E-D011): the sender has no profile for an outbox row. It is free, since their message just opened the window. The owner's notice goes through the outbox, so it follows the free-notices rule (E-D220). |
-| E-D225 | The channel profile name is untrusted: unsafe characters are replaced, it is cut to 40, never logged, and erased when the request is decided or expires. The owner needs it to know who asks. |
+| E-D225 | The channel profile name is untrusted and anyone can choose it, so the notice also shows the number or @username. The name: unsafe characters are replaced, it is cut to 40, never logged, and erased when the request is decided or expires. The owner needs it to know who asks. |

@@ -28,6 +28,7 @@ def upgrade() -> None:
             whatsapp text,
             user_id text,
             name text,
+            contact text,
             created_at timestamptz NOT NULL DEFAULT now(),
             rejected_at timestamptz,
             decided_by text

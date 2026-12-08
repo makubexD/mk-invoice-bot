@@ -1,7 +1,7 @@
 """The admin module's Spanish texts: its ``AD-`` catalog and its button labels (R-K5, R-K18)."""
 
 from invoicebot.kernel.registry import AREA_TITLES
-from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 
 #: What the Menú says beside ``/admin``.
@@ -36,6 +36,10 @@ YES_REMOVE = "AD-135"
 NO_NUMBER = "AD-136"
 LINK_WHATSAPP = "AD-137"
 UNLINK_WHATSAPP = "AD-138"
+#: The answers of a request to join (R-K30).
+APPROVE = "AD-143"
+REJECT = "AD-144"
+NO_CONTACT = "AD-145"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
@@ -143,6 +147,9 @@ ADMIN_CATALOG = Catalog(
         "en 24 h:\n{invite}",
         "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",
         "AD-139": "Listo: {name} ya no puede escribir desde ese WhatsApp.",
+        "AD-140": "{name} quiere usar el bot por {channel} ({contact}). Aprueba solo si sabes quién es.",
+        "AD-141": "Listo: no se te preguntará de nuevo por esa persona.",
+        "AD-142": "Esa solicitud ya fue respondida o venció.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -187,6 +194,9 @@ ADMIN_CATALOG = Catalog(
         NO_NUMBER: "No tengo el número",
         LINK_WHATSAPP: "Vincular WhatsApp",
         UNLINK_WHATSAPP: "Desvincular WhatsApp",
+        APPROVE: "Aprobar",
+        REJECT: "Rechazar",
+        NO_CONTACT: "sin número ni usuario",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -232,9 +242,12 @@ ADMIN_CATALOG = Catalog(
                 NO_NUMBER,
                 LINK_WHATSAPP,
                 UNLINK_WHATSAPP,
+                APPROVE,
+                REJECT,
             ),
             LABEL,
         ),
+        NO_CONTACT: VALUE_WORD,
         MENU_TITLE: MENU_DESCRIPTION,
     },
     samples={
@@ -258,6 +271,8 @@ ADMIN_CATALOG = Catalog(
         "date": ("la fecha en que termina", "20/12"),
         "holder": ("quien queda a cargo", "Luis"),
         "lines": ("la lista de personas", "Ana, Luis"),
+        "channel": ("por dónde escribió", "WhatsApp"),
+        "contact": ("su número o usuario", "+51987654321"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
         "invite": ("el texto que debe enviar", "inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),

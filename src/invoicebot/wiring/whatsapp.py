@@ -7,6 +7,7 @@ secret views are complete (R-1.7, R-9.10, D174).
 
 from __future__ import annotations
 
+import asyncio
 import logging
 import re
 from collections.abc import Callable, Mapping
@@ -18,16 +19,20 @@ import httpx
 
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.webhook import WebhookDeps, make_router
+from invoicebot.channels.base import JoinAsk
 from invoicebot.channels.profiles import ProfileIndex, SenderFallback
 from invoicebot.channels.whatsapp.client import (
     WHATSAPP_ADAPTER,
     WhatsAppClient,
+    WhatsAppError,
     whatsapp_secrets,
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
 from invoicebot.channels.whatsapp.parse import CodeStart
+from invoicebot.channels.whatsapp.payloads import text_payload
 from invoicebot.channels.whatsapp.transport import AddressOf, address_book, make_transport
 from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
+from invoicebot.kernel import join_requests
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.invites import Linked, Redeemed, redeem_whatsapp
 from invoicebot.kernel.wiring import ErpWiring
@@ -44,6 +49,8 @@ from invoicebot.wiring.channels import (
 )
 
 logger = logging.getLogger(__name__)
+#: The most the webhook waits to send the one answer to a sender asking to join.
+_JOIN_ANSWER_SECONDS = 5.0
 
 
 class WhatsAppBuilder:
@@ -105,7 +112,11 @@ class WhatsAppBuilder:
         deps = _webhook_deps(index, cfg, secrets, shared, intake_deps)
         if self._erp is not None:
             roles = Roles(cfg.owner.profile, admin_profiles(cfg))
-            deps = replace(deps, on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles))
+            deps = replace(
+                deps,
+                on_code=partial(_redeem_code, intake_deps.pool, self._erp, roles),
+                on_join=partial(_ask_to_join, intake_deps.pool, self._erp, cfg.owner.profile, client),
+            )
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
             transport=_transport(
@@ -148,6 +159,20 @@ async def _redeem_code(pool: Pool, erp: ErpWiring, roles: Roles, start: CodeStar
             erp.services.db_senders.remove(outcome.person.profile_id)
         raise
     return outcome is not None
+
+
+async def _ask_to_join(pool: Pool, erp: ErpWiring, owner: str, client: WhatsAppClient, ask: JoinAsk) -> None:
+    """File the request in its own transaction, then give the sender the one answer (R-K30, E-D224)."""
+    async with pool.connection() as conn, conn.transaction():
+        answer = await join_requests.request(conn, ask, services=erp.services, owner=owner)
+    to = ask.whatsapp or ask.user_id
+    if answer is None or to is None:
+        return
+    try:
+        async with asyncio.timeout(_JOIN_ANSWER_SECONDS):
+            await client.send(text_payload(to, answer))
+    except (WhatsAppError, httpx.HTTPError, TimeoutError) as exc:
+        logger.warning("join answer not sent", extra={"error_type": type(exc).__name__})
 
 
 def _numbers(cfg: Config, extra_addresses: Mapping[str, str] | None) -> Mapping[str, str]:

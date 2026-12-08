@@ -1,0 +1,281 @@
+"""Requests to join through the real webhooks of both channels (R-K30 to R-K33)."""
+
+import hashlib
+import hmac
+import itertools
+import json
+from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
+from datetime import UTC, datetime
+from pathlib import Path
+from typing import Any
+
+import httpx
+import pytest
+import pytest_asyncio
+from code_key import CODE_KEY
+from fastapi import FastAPI
+from psycopg import AsyncConnection
+from psycopg_pool import AsyncConnectionPool
+
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from invoicebot.api.intake_route import IntakeDeps
+from invoicebot.api.telegram_webhook import WEBHOOK_HEADER
+from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
+from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
+from invoicebot.config.loader import load_config
+from invoicebot.config.models import Config, TelegramChannel
+from invoicebot.kernel.people import INVITE_PATTERN, WHATSAPP_CODE_PATTERN
+from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
+from invoicebot.modules import AVAILABLE
+from invoicebot.pipeline.intake_config import intake_settings
+from invoicebot.secrets import SecretStore
+from invoicebot.wiring.channels import CHANNEL_SECRETS
+from invoicebot.wiring.telegram import TelegramBuilder
+from invoicebot.wiring.whatsapp import WhatsAppBuilder
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+type Pool = AsyncConnectionPool[AsyncConnection[Any]]
+
+EXAMPLE_CONFIG = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
+OWNER = "yo"
+OWNER_TELEGRAM = 100000001
+STRANGER = 100000077
+STRANGER_NUMBER = "51900000077"
+SECRET = "synthetic-value-0123456789abcdef0123456789"  # noqa: S105 - a made-up value for every fake secret
+MESSAGE = "mensaje privado que no se guarda"
+_IDS = itertools.count(8_000_000)
+
+
+def _config() -> Config:
+    cfg = load_config(EXAMPLE_CONFIG)
+    owner = cfg.profiles[OWNER].model_copy(
+        update={"telegram_user_id": OWNER_TELEGRAM, "preferred_channel": "telegram"}
+    )
+    channels = [
+        channel.model_copy(update={"enabled": True}) if isinstance(channel, TelegramChannel) else channel
+        for channel in cfg.channels
+    ]
+    return cfg.model_copy(update={"profiles": {**cfg.profiles, OWNER: owner}, "channels": channels})
+
+
+@dataclass
+class _Bot:
+    """Both webhooks of one wired bot, what it sends directly and what it queues."""
+
+    pool: Pool
+    erp: ErpWiring
+    web: httpx.AsyncClient
+    sent: list[dict[str, Any]] = field(default_factory=list)
+
+    async def telegram(self, sender: int = STRANGER, *, text: str = MESSAGE, **who: Any) -> None:
+        """Deliver one private Telegram message."""
+        number = next(_IDS)
+        person = {"id": sender, "is_bot": False, "first_name": "Eva", "username": "eva_ejemplo", **who}
+        message = {
+            "message_id": number,
+            "date": int(datetime.now(UTC).timestamp()),
+            "chat": {"id": sender, "type": "private"},
+            "from": person,
+            "text": text,
+        }
+        await self._telegram_update({"update_id": number, "message": message})
+
+    async def press(self, button_id: str) -> None:
+        """The owner presses a button on Telegram."""
+        number = next(_IDS)
+        chat = {"id": OWNER_TELEGRAM, "type": "private"}
+        query = {
+            "id": f"q{number}",
+            "from": {"id": OWNER_TELEGRAM},
+            "data": button_id,
+            "message": {"message_id": number, "chat": chat},
+        }
+        await self._telegram_update({"update_id": number, "callback_query": query})
+
+    async def whatsapp(
+        self,
+        *,
+        number: str | None = STRANGER_NUMBER,
+        user_id: str | None = None,
+        kind: str = "text",
+        name: str = "Eva Ejemplo",
+    ) -> None:
+        """Deliver one WhatsApp message."""
+        sender = {"from": number, "from_user_id": user_id}
+        message = {
+            "id": f"wamid.join{next(_IDS)}",
+            "timestamp": str(int(datetime.now(UTC).timestamp())),
+            "type": kind,
+            "text": {"body": MESSAGE},
+            **{key: value for key, value in sender.items() if value is not None},
+        }
+        contact = {"profile": {"name": name}, "wa_id": number, "user_id": user_id}
+        value = {"contacts": [contact], "messages": [message]}
+        body = json.dumps({"entry": [{"changes": [{"field": "messages", "value": value}]}]}).encode()
+        signature = "sha256=" + hmac.new(SECRET.encode(), body, hashlib.sha256).hexdigest()
+        reply = await self.web.post(
+            "/webhook/whatsapp", content=body, headers={"x-hub-signature-256": signature}
+        )
+        assert reply.status_code == 200
+
+    async def _telegram_update(self, update: dict[str, Any]) -> None:
+        reply = await self.web.post("/webhook/telegram", json=update, headers={WEBHOOK_HEADER: SECRET})
+        assert reply.status_code == 200
+
+    async def rows(self, query: str, *args: object) -> list[Any]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(query, args)
+            return await cur.fetchall()
+
+    async def queued(self, to: str = OWNER) -> list[dict[str, Any]]:
+        """The payloads queued for ``to``, oldest first."""
+        return [
+            row[0]
+            for row in await self.rows('SELECT payload_json FROM outbox WHERE "to" = %s ORDER BY id', to)
+        ]
+
+    def answers(self) -> list[dict[str, Any]]:
+        """The messages sent straight to a sender, not through the outbox."""
+        return [body for body in self.sent if "text" in body]
+
+
+async def _forget(pool: Pool) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM whatsapp_user_ids WHERE profile_id ~ '^p-[0-9]+$'")
+        await conn.execute("DELETE FROM messages WHERE profile_id ~ '^p-[0-9]+$'")
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = %s OR recipient ~ '^p-'", (OWNER,))
+        for table in ("outbox", "k_join_requests", "k_grants", "k_audit", "k_focus", "k_people"):
+            await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
+
+
+@pytest.fixture
+def erp_yaml(request: pytest.FixtureRequest) -> str:
+    return str(getattr(request, "param", "enabled: [admin]\n"))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def bot(db_pool: Pool, tmp_path: Path, erp_yaml: str) -> AsyncIterator[_Bot]:
+    await _forget(db_pool)
+    cfg = _config()
+    (tmp_path / "erp.yaml").write_text(erp_yaml, encoding="utf-8")
+    erp = await erp_wiring(
+        db_pool,
+        tmp_path,
+        cfg,
+        AVAILABLE,
+        code_key=CODE_KEY,
+        deps=ModuleDeps(catalog_fake_sunat(), COMPANY_RUC),
+    )
+    assert erp is not None
+    sent: list[dict[str, Any]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append(json.loads(request.content or b"{}"))
+        return httpx.Response(200, json={"ok": True, "result": True, "messages": [{"id": "wamid.out"}]})
+
+    secrets = SecretStore(dict.fromkeys(TELEGRAM_SECRETS | WHATSAPP_SECRETS | CHANNEL_SECRETS, SECRET))
+    deps = IntakeDeps(pool=db_pool, intake=intake_settings(cfg), front_door=erp.front_door)
+    senders = erp.services.db_senders
+    app = FastAPI()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(respond)) as out:
+        for builder in (
+            TelegramBuilder(
+                tmp_path, sender_fallback=senders.resolve, invite_pattern=INVITE_PATTERN, erp=erp
+            ),
+            WhatsAppBuilder(
+                tmp_path,
+                sender_fallback=senders.resolve,
+                person_exists=senders.is_db,
+                invite_pattern=WHATSAPP_CODE_PATTERN,
+                erp=erp,
+            ),
+        ):
+            wiring = builder(cfg, secrets, out, deps)
+            assert wiring is not None
+            app.include_router(wiring.router)
+        async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://bot") as web:
+            yield _Bot(db_pool, erp, web, sent)
+    await _forget(db_pool)
+
+
+async def test_a_telegram_stranger_gets_one_answer_and_the_owner_one_notice(bot: _Bot) -> None:
+    """R-K30, R-K31: one K-017, one AD-140 with both buttons, nothing of the message kept."""
+    await bot.telegram()
+    await bot.telegram()
+
+    [answer] = bot.answers()
+    assert answer["chat_id"] == STRANGER
+    assert answer["text"] == bot.erp.services.registry.texts["K-017"]
+    [notice] = await bot.queued()
+    assert notice["rule_id"] == "AD-140"
+    assert "Eva quiere usar el bot por Telegram (@eva_ejemplo)" in notice["text"]
+    assert [b["title"] for b in notice["buttons"]] == ["Aprobar", "Rechazar"]
+    [(stored,)] = await bot.rows("SELECT row_to_json(r)::text FROM k_join_requests r")
+    assert MESSAGE not in stored
+    assert await bot.rows("SELECT 1 FROM messages WHERE payload_json::text LIKE %s", f"%{MESSAGE}%") == []
+
+
+@pytest.mark.parametrize(
+    ("number", "user_id", "to", "contact"),
+    [
+        (STRANGER_NUMBER, None, ("to", STRANGER_NUMBER), f"+{STRANGER_NUMBER}"),
+        (None, "PE.stranger77", ("recipient", "PE.stranger77"), "sin número ni usuario"),
+    ],
+    ids=["number", "user-id-only"],
+)
+async def test_a_whatsapp_stranger_is_answered_and_the_owner_told(
+    bot: _Bot, number: str | None, user_id: str | None, to: tuple[str, str], contact: str
+) -> None:
+    """R-K30, E-D224: the answer goes to the number, or to the user id when there is none."""
+    await bot.whatsapp(number=number, user_id=user_id)
+    await bot.whatsapp(number=number, user_id=user_id)
+
+    [answer] = [body for body in bot.sent if body.get("type") == "text"]
+    assert answer[to[0]] == to[1]
+    [notice] = await bot.queued()
+    assert f"Eva Ejemplo quiere usar el bot por WhatsApp ({contact})" in notice["text"]
+
+
+async def test_reactions_and_bots_are_not_requests(bot: _Bot) -> None:
+    """R-K30: only a person writing asks to join."""
+    await bot.whatsapp(kind="reaction")
+    await bot.telegram(is_bot=True)
+
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []
+    assert bot.sent == []
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [admin]\njoin_requests: {max_pending: 1}\n"], indirect=True)
+async def test_over_the_pending_limit_a_stranger_is_ignored_until_one_expires(bot: _Bot) -> None:
+    """R-K32: no answer and no notice over the limit; an expired request makes room."""
+    await bot.telegram()
+    await bot.telegram(STRANGER + 1)
+    assert (len(bot.answers()), len(await bot.queued())) == (1, 1)
+
+    async with bot.pool.connection() as conn:
+        await conn.execute("UPDATE k_join_requests SET created_at = now() - interval '8 days'")
+    await bot.telegram(STRANGER + 1)
+
+    assert (len(bot.answers()), len(await bot.queued())) == (2, 2)
+    assert len(await bot.rows("SELECT 1 FROM k_join_requests")) == 1
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [admin]\njoin_requests: {max_per_day: 1}\n"], indirect=True)
+async def test_over_the_daily_limit_a_stranger_is_ignored(bot: _Bot) -> None:
+    """R-K32."""
+    await bot.telegram()
+    await bot.telegram(STRANGER + 1)
+
+    assert len(bot.answers()) == 1
+
+
+@pytest.mark.parametrize("erp_yaml", ["enabled: [catalog]\n"], indirect=True)
+async def test_without_the_admin_module_a_stranger_is_ignored(bot: _Bot) -> None:
+    """R-K30: nobody could decide, so nothing is answered or stored."""
+    await bot.telegram()
+    await bot.whatsapp()
+
+    assert bot.sent == []
+    assert await bot.rows("SELECT 1 FROM k_join_requests") == []

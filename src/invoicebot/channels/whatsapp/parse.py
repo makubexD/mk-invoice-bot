@@ -16,7 +16,13 @@ from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Any
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage
+from invoicebot.channels.base import (
+    INBOUND_TEXT_MAX_CHARS,
+    Attachment,
+    InboundMessage,
+    JoinAsk,
+    clean_name,
+)
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
@@ -53,6 +59,7 @@ class ParsedWebhook:
     unreadable: list[str | None] = field(default_factory=list)
     learned: list[Binding] = field(default_factory=list)
     code_starts: list[CodeStart] = field(default_factory=list)
+    join_asks: list[JoinAsk] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -73,7 +80,13 @@ class _Senders:
     admin_profiles: frozenset[str]
     sender_hash_key: str
     bindings: dict[str, Binding]
+    #: Contact profile names by number and user id, read only for a request to join.
+    names: Mapping[str, str]
 
+
+#: Events that are no one writing to the bot.
+_NOT_AN_ASK = frozenset({"reaction", "system", "unsupported"})
+_PHONE = re.compile(r"[1-9][0-9]{7,14}")
 
 type _Builder = Callable[[dict[str, Any]], _Content | None]
 
@@ -88,7 +101,9 @@ def parse_webhook(
     bindings: Mapping[str, Binding] | None = None,
 ) -> ParsedWebhook:
     """Return the canonical messages of one webhook call, counting malformed items (R-1.2, R-1.9)."""
-    senders = _Senders(index, owner_profile, admin_profiles, sender_hash_key, dict(bindings or {}))
+    senders = _Senders(
+        index, owner_profile, admin_profiles, sender_hash_key, dict(bindings or {}), _profile_names(payload)
+    )
     parsed = ParsedWebhook()
     for raw in _raw_messages(payload):
         if isinstance(raw, dict):
@@ -129,6 +144,8 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
         code = _code(raw, senders.index)
         if code is None:
             parsed.unknown_senders.append(digest)
+            if senders.index.invite_pattern is not None and message_type not in _NOT_AN_ASK:
+                parsed.join_asks.append(_join_ask(number, user_id, senders.names))
         else:
             start = CodeStart(code, user_id, number, external_id, received_at, digest)
             parsed.code_starts.append(start)
@@ -150,6 +167,33 @@ def _parse_message(raw: dict[str, Any], senders: _Senders, parsed: ParsedWebhook
             received_at=received_at,
         )
     )
+
+
+def _join_ask(number: str | None, user_id: str | None, names: Mapping[str, str]) -> JoinAsk:
+    """Return who an unknown sender is (R-K30)."""
+    if number is not None and _PHONE.fullmatch(number) is None:
+        number = None
+    return JoinAsk(
+        "whatsapp",
+        whatsapp=number,
+        user_id=user_id,
+        name=clean_name(names.get(number or "") or names.get(user_id or "") or ""),
+        contact="" if number is None else f"+{number}",
+    )
+
+
+def _profile_names(payload: dict[str, Any]) -> dict[str, str]:
+    """Return each contact's profile name by its number and by its user id."""
+    names: dict[str, str] = {}
+    for entry in _items(payload, "entry"):
+        for change in _items(entry, "changes"):
+            value = change.get("value") if isinstance(change, dict) else None
+            for contact in _items(value, "contacts"):
+                name = _str_field(contact.get("profile") if isinstance(contact, dict) else None, "name")
+                for key in (_str_field(contact, "wa_id"), _str_field(contact, "user_id")):
+                    if name and key:
+                        names[key] = name
+    return names
 
 
 def _user_id(raw: dict[str, Any]) -> str | None:
