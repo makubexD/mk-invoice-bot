@@ -43,6 +43,8 @@ _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
 _YEARS_AHEAD = 8
 #: The states that take prices; without mail a request only reaches "Borrador".
 OPEN_STATES = ("draft", "sent")
+#: A request in one of these has nothing left to cancel.
+CLOSED_STATES = ("cancelled", "rejected")
 
 
 @dataclass(frozen=True)

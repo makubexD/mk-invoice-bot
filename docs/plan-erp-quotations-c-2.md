@@ -33,6 +33,10 @@ later versions (R-Q62, R-Q63). This overrides the first paragraph above for this
   where another lane is working).
 - `purchases` stays out of the host config. This partial set is reviewed and merged without `Plan-Done`.
 
+**Amendment, 2026-12-08 (coordinator), after #172.** Step 12 is built now, with the stale "Pedir a proveedor" press
+left open by #173 (it opens the sale's card). `modules/sales` changes only where cancelling needs it; another lane is
+fixing sales payments. Reviewed and merged without `Plan-Done`.
+
 ## Step 1: what a payer needs from `expenses` `[inline: money rows, cross-module]`
 
 Files: `src/invoicebot/modules/expenses/api.py`, `screens.py`, `module.py`,

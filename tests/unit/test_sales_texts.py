@@ -9,8 +9,6 @@ from invoicebot.kernel.texts import merge, spec_rows
 from invoicebot.modules.sales.texts_es import SALES
 
 SPEC = Path(__file__).parents[2] / "specs" / "erp" / "mvp2b" / "spec.md"
-#: They have no caller until E5c.
-LATER = {"VE-085", "VE-171", "VE-172"}
 
 
 def _filled(text_id: str) -> str:
@@ -21,9 +19,9 @@ def _filled(text_id: str) -> str:
     return SALES.text(text_id, **values)
 
 
-def test_the_catalog_is_the_specs_table_without_the_e5c_texts() -> None:
+def test_the_catalog_is_the_specs_table() -> None:
     """R-Q1: the spec is the source of every id and text."""
-    wanted = {text_id: text for text_id, text in spec_rows(SPEC, "VE-").items() if text_id not in LATER}
+    wanted = spec_rows(SPEC, "VE-")
 
     assert dict(SALES.entries) == wanted
     assert merge([SALES]) == wanted

@@ -28,6 +28,7 @@ from invoicebot.modules.expenses import (
     rights,
     screens,
 )
+from invoicebot.modules.expenses.audit import audit_change
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
@@ -83,6 +84,7 @@ __all__ = [
     "account_of",
     "account_of_erp",
     "add_income",
+    "add_note",
     "add_payment",
     "add_refund",
     "correct_income",
@@ -339,6 +341,19 @@ async def file_document(  # noqa: PLR0913  # the plan fixes this signature (R-G2
     await changes.file_invoice(conn, expense.id, filed, actor=person, now=now)
     documents = await expenses.documents(conn, expense.id)
     return next(d for d in documents if d.kind == "invoice" and d.file_id == file_id)
+
+
+async def add_note(conn: Conn, now: datetime, person: str, expense_id: int, note: str) -> str:
+    """Keep ``note`` in the expense's history, in the caller's transaction (R-Q75).
+
+    No money, state or row changes, so it asks no right of its own. Returns the expense's number.
+
+    Raises:
+        LookupError: there is no such expense.
+    """
+    number = (await shown(conn, expense_id)).number
+    await audit_change(conn, now, person, "note", number, {"note": note})
+    return number
 
 
 async def get_expense(conn: Conn, areas: Collection[str], *, person: str, expense_id: int) -> Expense | None:

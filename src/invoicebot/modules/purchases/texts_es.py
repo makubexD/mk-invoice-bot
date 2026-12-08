@@ -240,6 +240,7 @@ PURCHASES = Catalog(
         "CP-183": "{supplier} ya no está disponible: no le pedí precios.",
         "CP-184": "otras compras",
         "CP-185": "Un proveedor",
+        "CP-186": "Escribe la nota.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
