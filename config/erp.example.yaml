@@ -130,6 +130,14 @@ modules: {}
   #   accountants_copy:
   #     spreadsheet_id: "example-copy-id"
   #     tab: "2026"
+  #   # R-G36: where the book's own header keeps its totals, so the first load can compare them (E-D261).
+  #   book_totals:
+  #     - sheet_code: BBD
+  #       currency: PEN
+  #       money_in: D2
+  #       money_out: E2
+  #   # R-G37: the "Libro de bancos" file the bot builds; never the book's file or the copy's.
+  #   generated_book: "example-generated-book-id"
   #   # E-D049: the Google account whose Drive and Sheets the bot uses, and the mailbox it searches.
   #   account: "example-google-account"
   #   mailbox_account: "example-mailbox-account"
