@@ -12,7 +12,7 @@ from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import ids, money, records, rights, screens_supplier
+from invoicebot.modules.purchases import figures, ids, money, records, rights, screens_supplier
 from invoicebot.modules.purchases.screens import CLOSED_STATES, button
 
 __all__ = [
@@ -21,6 +21,7 @@ __all__ = [
     "cancel_button",
     "cancellable",
     "costs",
+    "figures",
     "open_request",
     "requests_of",
     "start_request",

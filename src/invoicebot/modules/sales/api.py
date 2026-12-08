@@ -11,7 +11,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button
-from invoicebot.modules.sales import ids, mail_records, payments, records, rights
+from invoicebot.modules.sales import figures, ids, mail_records, payments, records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.drive import pdf_link
 from invoicebot.modules.sales.records import (
@@ -39,7 +39,9 @@ __all__ = [
     "adopt",
     "card_button",
     "close_versions",
+    "containers",
     "discard",
+    "figures",
     "hold",
     "is_cancelled",
     "may_change",
