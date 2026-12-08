@@ -284,7 +284,7 @@ async def test_every_refusal_of_a_setting_reaches_a_person_with_only_admin() -> 
     roots = Path(invoicebot.modules.__file__).parent
     source = "".join(path.read_text() for path in roots.rglob("*.py"))
 
-    declared = set(re.findall(r'Setting\(.*, "((?:CA|GA)-\d{3})"\),', source))
-    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|GA)-\d{3})"', source))
+    declared = set(re.findall(r'Setting\(.*, "((?:CA|GA|VE)-\d{3})"\),', source))
+    declared |= set(re.findall(r'_REFUSAL(?:: Final)? = "((?:CA|GA|VE)-\d{3})"', source))
 
     assert declared == ADMIN_ANSWERS - {"GA-542"}  # copy.tab_refusal returns that one
