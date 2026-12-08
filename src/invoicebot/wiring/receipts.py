@@ -2,13 +2,17 @@
 
 Capture reads who a sender is, what flows they have and where files go from its ``Config``. A person
 added in the bot is not in ``config.yaml``, so for their messages and jobs capture is given a copy of
-it that holds them and nothing of the owner's flows.
+it that holds them and nothing of the owner's flows. Where capture would file their document, the
+receipts module takes it as a claim instead (R-U9).
 """
 
 from __future__ import annotations
 
-from collections.abc import Callable, Mapping
+import asyncio
+import hashlib
+from collections.abc import Awaitable, Callable, Mapping
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -21,10 +25,18 @@ from invoicebot.config.models import (
     Routing,
     RoutingRule,
 )
+from invoicebot.extract.fields import ISSUER_NAME
+from invoicebot.extract.ubl import invoice_currency
 from invoicebot.kernel.context import ReceiptIntake
 from invoicebot.kernel.menu import RECEIPT_COMMANDS
 from invoicebot.kernel.people import DbSenders
-from invoicebot.kernel.registry import RECEIPTS_AREA, Module, Registry
+from invoicebot.kernel.registry import (
+    RECEIPTS_AREA,
+    RECEIPTS_FOLDER,
+    Module,
+    ReadReceipt,
+    Registry,
+)
 from invoicebot.kernel.store import DbPerson
 from invoicebot.pipeline.commands import parse_command
 from invoicebot.pipeline.extract import ROUTE_STEP
@@ -35,13 +47,25 @@ from invoicebot.pipeline.steps import ATTACH_STEP, DELIVER_STEP, FETCH_STEP, SUN
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
+from invoicebot.states import DELIVERING, DONE, StateMoved
 from invoicebot.store.db import Pool
-from invoicebot.store.invoices import load_invoice_head
+from invoicebot.store.flow_b import take_photo_paths
+from invoicebot.store.invoices import (
+    FileKind,
+    get_file_path,
+    held_by_another,
+    load_invoice_head,
+    load_reading,
+    set_state,
+)
 from invoicebot.sunat.key_text import parse_key_text
 
 FLOW = "recibos"
 _FLOW_LABEL = "Recibos"
 _NAME_MAX = 40
+#: The file a claim keeps, best first: the photo when there is no PDF, the XML when there is neither.
+_KEPT_KINDS: tuple[FileKind, ...] = ("pdf", "photo", "xml")
+_MIMES = {".pdf": "application/pdf", ".xml": "application/xml", ".png": "image/png", ".jpg": "image/jpeg"}
 #: The catalogued routing rule "the buyer is the company's RUC": capture refuses any other id.
 _COMPANY_RULE = "BR-R01"
 #: What the profile's legal name may hold besides letters and digits: no ``/`` and no template braces.
@@ -148,6 +172,80 @@ def intake(cfg: Config, registry: Registry, senders: DbSenders) -> ReceiptIntake
     return take
 
 
+TakeClaim = Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]]
+
+
+def _keep(source: Path, folder: Path, invoice_id: int, kind: str) -> tuple[Path, str]:
+    """Copy ``source`` to the claim's own file and return it with the sha256 of its bytes."""
+    suffix = f".{kind}" if kind != "photo" else ".png" if source.suffix.lower() == ".png" else ".jpg"
+    data = source.read_bytes()
+    folder.mkdir(parents=True, exist_ok=True)
+    kept = folder / f"{invoice_id}{suffix}"
+    kept.write_bytes(data)
+    return kept, hashlib.sha256(data).hexdigest()
+
+
+async def _read(conn: AsyncConnection[Any], invoice_id: int, folder: Path) -> ReadReceipt:
+    """Copy the invoice's document and return what the claim records about it."""
+    head = await load_invoice_head(conn, invoice_id)
+    reading = await load_reading(conn, invoice_id)
+    paths = {kind: await get_file_path(conn, invoice_id, kind) for kind in _KEPT_KINDS}
+    kind = next((k for k in _KEPT_KINDS if paths[k] is not None), None)
+    total = None if reading is None else reading.amount("total")
+    if head is None or reading is None or total is None or kind is None:
+        raise ValueError(f"invoice {invoice_id} has no reading or file to claim")
+    kept, sha256 = await asyncio.to_thread(_keep, Path(str(paths[kind])), folder, invoice_id, kind)
+    # shortcut: capture reads no currency, so only an XML can say it is not soles; the admin sees
+    # the document itself before approving.
+    xml = paths["xml"]
+    currency = None if xml is None else invoice_currency(await asyncio.to_thread(Path(xml).read_bytes))
+    ruc = reading.value("ruc_emisor") or ""
+    return ReadReceipt(
+        invoice_id=invoice_id,
+        sender=head.profile_id,
+        ruc=ruc,
+        tipo=reading.value("tipo") or "",
+        serie=reading.value("serie") or "",
+        numero=reading.value("numero") or "",
+        vendor=reading.value("razon_social") or reading.value(ISSUER_NAME) or ruc,
+        total=total,
+        currency=currency or "PEN",
+        sha256=sha256,
+        file_name=kept.name,
+        mime=_MIMES[kept.suffix],
+        seen_in_capture=await held_by_another(conn, invoice_id),
+    )
+
+
+def claim_handler(pool: Pool, data_dir: Path, take_claim: TakeClaim) -> Handler:
+    """Build the filing step of a receipt user: a claim, and capture's invoice done (R-U9, E-D490).
+
+    A job whose invoice is no longer ``DELIVERING`` does nothing. The claim and ``DONE`` commit
+    together; capture's photo is deleted only after that.
+    """
+
+    async def handle(job: Job) -> None:
+        folder = data_dir / RECEIPTS_FOLDER
+        async with pool.connection() as conn:
+            head = await load_invoice_head(conn, job.invoice_id)
+            if head is None or head.state != DELIVERING:
+                return
+            receipt = await _read(conn, job.invoice_id, folder)
+        try:
+            async with pool.connection() as conn, conn.transaction():
+                await set_state(conn, job.invoice_id, DONE, expected=DELIVERING)
+                await take_claim(conn, receipt)
+                photos = await take_photo_paths(conn, job.invoice_id)
+        except StateMoved as moved:
+            if moved.actual != DONE:  # DONE: another run of this job owns the same kept file
+                await asyncio.to_thread((folder / receipt.file_name).unlink, missing_ok=True)
+            return
+        for photo in photos:
+            await asyncio.to_thread(photo.unlink, missing_ok=True)
+
+    return handle
+
+
 @dataclass(frozen=True)
 class PersonJobs:
     """What running a receipt user's job needs; ``build`` makes the handlers for one config."""
@@ -155,6 +253,7 @@ class PersonJobs:
     pool: Pool
     cfg: Config
     senders: DbSenders
+    data_dir: Path
     build: Callable[[Config], Mapping[str, Handler]]
 
 
@@ -165,8 +264,10 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
     reaches the owner's handler, which does not know them and fails it: nothing of theirs is ever
     processed with the owner's flows.
     """
-    if receipts_module(registry) is None:
+    module = receipts_module(registry)
+    if module is None or module.take_claim is None:
         return dict(handlers)
+    claim = claim_handler(jobs.pool, jobs.data_dir, module.take_claim)
 
     async def run(job: Job) -> None:
         async with jobs.pool.connection() as conn:
@@ -175,6 +276,10 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
         if person is None:
             await handlers[job.step](job)
             return
+        if job.step == DELIVER_STEP:
+            await claim(job)
+            return
         await jobs.build(view(jobs.cfg, person))[job.step](job)
 
-    return {**handlers, **{step: run for step in VIEW_STEPS if step in handlers}}
+    # The claim step exists even when no flow of the owner's registers a delivery.
+    return {**handlers, **{step: run for step in VIEW_STEPS if step in handlers or step == DELIVER_STEP}}

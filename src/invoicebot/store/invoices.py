@@ -318,6 +318,35 @@ async def file_holder(conn: AsyncConnection[Any], invoice_id: int, profile_id: s
     return Duplicate(invoice_id=int(row[0]), created_at=cast(datetime, row[1]))
 
 
+async def held_by_another(conn: AsyncConnection[Any], invoice_id: int) -> bool:
+    """Whether another profile's invoice holds the same document or the same photo or PDF (R-U17).
+
+    The document is its issuer, type, series and number. A ``FAILED`` or ``CANCELLED``
+    holder does not count. Does not commit.
+    """
+    cur = await conn.execute(
+        """
+        SELECT EXISTS (
+            SELECT 1
+            FROM invoices mine
+            JOIN invoices o ON o.profile_id <> mine.profile_id AND o.state NOT IN (%s, %s)
+            WHERE mine.id = %s
+              AND ((o.ruc_emisor, o.tipo, o.serie, o.numero)
+                    = (mine.ruc_emisor, mine.tipo, mine.serie, mine.numero)
+                OR EXISTS (
+                    SELECT 1
+                    FROM files held
+                    JOIN files own ON own.sha256 = held.sha256 AND own.invoice_id = mine.id
+                    WHERE held.invoice_id = o.id
+                      AND held.kind IN ('photo', 'pdf') AND own.kind IN ('photo', 'pdf')))
+        )
+        """,
+        (FAILED, CANCELLED, invoice_id),
+    )
+    row = await cur.fetchone()
+    return row is not None and bool(row[0])
+
+
 async def claim_natural_key(conn: AsyncConnection[Any], invoice_id: int, key: str) -> Duplicate | None:
     """Claim ``key`` for invoice_id and return the invoice still holding it (BR-E04, D93).
 

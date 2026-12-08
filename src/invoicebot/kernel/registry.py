@@ -284,6 +284,10 @@ class ModuleTask:
     run: Callable[[TaskContext], Awaitable[None]]
 
 
+#: The folder under the data directory that keeps the claimed files (R-U9).
+RECEIPTS_FOLDER = "receipts"
+
+
 @dataclass(frozen=True)
 class ReadReceipt:
     """What capture read from a receipt user's document, for the module that claims it (R-U9)."""
@@ -469,6 +473,8 @@ class Module:
     reads_igv: bool = False
     #: What holders of a guest area may use of it; None refuses them everything (R-E5).
     guest: GuestAccess | None = None
+    #: Records what capture read from a receipt user's document, in the caller's transaction (R-U9).
+    take_claim: Callable[[AsyncConnection[Any], ReadReceipt], Awaitable[None]] | None = None
 
 
 class ModuleOff(ValueError):

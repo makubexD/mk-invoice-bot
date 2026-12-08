@@ -512,7 +512,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             _for_receipt_users(
                 erp,
                 cfg,
-                _ViewSteps(pool, settings, prefixes, directory, http, sunat_secrets, sources, google_tokens),
+                _ViewSteps(pool, settings, prefixes, directory, http, sunat_secrets, sources),
                 handlers,
             ),
             on_dead=partial(notify_dead, profiles=cfg.profiles),
@@ -907,13 +907,12 @@ class _ViewSteps:
     http: httpx.AsyncClient
     sunat_secrets: Secrets | None
     sources: Mapping[str, MediaSource]
-    google_tokens: Mapping[str, GoogleTokens]
 
 
 def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
-    """Build the config-reading handlers for one receipt user's ``view`` (R-U4, R-U5).
+    """Build the config-reading handlers for one receipt user's ``view`` (R-U4).
 
-    Their flow fetches nothing and files only to Google, so there are no fetchers and no OneDrive.
+    Their flow fetches nothing and files nothing, so there are no fetchers and no delivery.
     """
     pool, data_dir = steps.pool, steps.settings.data_dir
     return {
@@ -922,7 +921,6 @@ def _view_handlers(steps: _ViewSteps, view: Config) -> dict[str, Handler]:
         FETCH_STEP: make_fetch_handler(pool, view, steps.directory, {}, data_dir),
         ATTACH_STEP: make_attach_handler(pool, view, steps.sources, data_dir, view.limits.media),
         **_validation_handlers(view, pool, steps.http, steps.sunat_secrets),
-        **_deliver_registry(view, None, steps.http, pool, steps.google_tokens, data_dir),
     }
 
 
@@ -932,7 +930,9 @@ def _for_receipt_users(
     """Return ``handlers`` with receipt users' jobs run on their own view, when ERP is on (R-U4)."""
     if erp is None:
         return dict(handlers)
-    jobs = receipt_wiring.PersonJobs(steps.pool, cfg, erp.services.db_senders, partial(_view_handlers, steps))
+    jobs = receipt_wiring.PersonJobs(
+        steps.pool, cfg, erp.services.db_senders, steps.settings.data_dir, partial(_view_handlers, steps)
+    )
     return receipt_wiring.per_person(jobs, erp.front_door.registry, handlers)
 
 

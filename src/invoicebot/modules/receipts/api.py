@@ -11,6 +11,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import AREA_TITLES, RECEIPTS_AREA, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.receipts import claims
 from invoicebot.modules.receipts.texts_es import RECEIPTS
 
 NAME = "receipts"
@@ -37,4 +38,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         button_prefix=PREFIX,
         handle=_handle,
         catalog=RECEIPTS,
+        take_claim=claims.add,
     )
