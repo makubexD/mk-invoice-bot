@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import asyncio
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass
 from datetime import timedelta
 from pathlib import Path
 from typing import Any
+
+from psycopg import AsyncConnection
 
 from invoicebot.channels.base import Button, Document, InboundMessage
 from invoicebot.kernel import screens as kernel_screens
@@ -14,8 +17,10 @@ from invoicebot.kernel import store
 from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import RECEIPTS_FOLDER, ModuleContext, TaskContext
 from invoicebot.kernel.texts import LiveTexts
+from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.receipts import claims
 from invoicebot.modules.receipts import texts_es as t
+from invoicebot.sunat.port import SunatPort
 
 PREFIX = "rc_"
 #: The focus step at which the next typed line is "¿Para qué fue?".
@@ -33,18 +38,25 @@ class Seams:
     data_dir: Path
     #: Who decides a claim: the owner and the config admins (E-D491).
     admins: tuple[str, ...]
+    sunat: SunatPort
+    #: Where ``expenses`` leaves what filing needs; read at run time, once it is built.
+    expenses: SeamSlot
+    #: Cancels capture's invoice of a rejected claim (E-D495).
+    release: Callable[[AsyncConnection[Any], int], Awaitable[None]]
 
 
 TABLE: kernel_screens.ScreenTable[Seams] = kernel_screens.ScreenTable(PREFIX)
 
 
-def _document(claim: claims.Claim) -> str:
+def document_of(claim: claims.Claim) -> str:
+    """Name the claim's document as the messages do."""
     return f"{_KINDS.get(claim.tipo, 'Comprobante')} {claim.serie}-{claim.numero}"
 
 
-def _values(claim: claims.Claim) -> dict[str, Any]:
+def values_of(claim: claims.Claim) -> dict[str, Any]:
+    """The text placeholders every message about a claim takes."""
     return {
-        "documento": _document(claim),
+        "documento": document_of(claim),
         "proveedor": claim.vendor,
         "total": money(claim.total, claim.currency),
     }
@@ -66,7 +78,7 @@ async def ask(ctx: TaskContext, *, wait: timedelta) -> None:
                 claim.sender,
                 t.ASK_PAID,
                 buttons=_paid_buttons(ctx.texts, claim.id),
-                **_values(claim),
+                **values_of(claim),
             )
             await claims.mark_asked(conn, claim.id)
 
@@ -153,5 +165,5 @@ async def _send_card(ctx: ModuleContext, seams: Seams, claim: claims.Claim, reas
             persona=names.get(claim.sender, claim.sender),
             motivo=reason,
             aviso=warning,
-            **_values(claim),
+            **values_of(claim),
         )

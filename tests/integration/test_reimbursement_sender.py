@@ -10,6 +10,7 @@ from dataclasses import replace
 from datetime import UTC, datetime
 from decimal import Decimal
 from pathlib import Path
+from typing import Any
 
 import pytest
 import pytest_asyncio
@@ -60,8 +61,12 @@ def _no_expenses(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Modul
     )
 
 
+async def _release(conn: Any, invoice_id: int) -> None:
+    raise AssertionError(invoice_id)
+
+
 async def _chat(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, str]:
-    deps = ModuleDeps(sunat=None, company_ruc="20000000001", data_dir=tmp_path)  # type: ignore[arg-type]
+    deps = ModuleDeps(sunat=None, company_ruc="20000000001", data_dir=tmp_path, receipt_release=_release)  # type: ignore[arg-type]
     factories = {"expenses": _no_expenses, api.NAME: api.build}
     chat = CatalogChat(pool, tmp_path, "telegram", factories=factories, deps=deps, sender=DB_CHATTER)
     chat.erp_modules = {"expenses": {}, api.NAME: {}}

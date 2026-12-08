@@ -1,0 +1,222 @@
+"""[Aprobar] and [Rechazar] on a pending claim, with the real catalog and expenses (R-U13, R-U14).
+
+The owner ``o`` decides; ``marta`` is the sender. Drive and the sheet are the expenses fakes.
+"""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+import pytest
+import pytest_asyncio
+
+from integration.catalog_chat import (
+    DB_CHATTER,
+    DB_PERSON,
+    OWNER,
+    CatalogChat,
+    clean_catalog_chat,  # noqa: F401  autouse once imported
+)
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.purchases_chat import BANK
+from invoicebot.kernel.registry import ReadReceipt
+from invoicebot.kernel.store import db_now, grant
+from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules import AVAILABLE
+from invoicebot.modules.receipts import claims
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+_RUC = "20000000001"
+
+
+@pytest_asyncio.fixture(loop_scope="session", autouse=True)
+async def clean_money(db_pool: Pool) -> AsyncIterator[None]:
+    """No claims or expenses before or after."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+
+
+class _World:
+    """The fakes one test's approval writes into, and the chat that presses."""
+
+    def __init__(self, pool: Pool, tmp_path: Path, sender: str = OWNER) -> None:
+        self.pool = pool
+        self.tmp_path = tmp_path
+        self.folders = FakeFolders()
+        self.sheet = FakeSheet()
+        self.released: list[int] = []
+        self.folders.add_top_folder(SETTINGS["facturas_folder_id"])
+        deps = ModuleDeps(
+            sunat=catalog_fake_sunat(),
+            company_ruc=COMPANY_RUC,
+            folders=self.folders,
+            sheets=self.sheet,
+            media=FakeMedia(),
+            data_dir=tmp_path,
+            receipt_release=self._release,
+        )
+        factories = {name: AVAILABLE[name] for name in ("catalog", "expenses", "receipts")}
+        self.chat = CatalogChat(pool, tmp_path, "telegram", factories=factories, deps=deps, sender=sender)
+        self.chat.erp_modules = {"expenses": SETTINGS, "receipts": {}, "bank": BANK}
+
+    async def _release(self, conn: Any, invoice_id: int) -> None:
+        self.released.append(invoice_id)
+
+    async def claim(self, invoice_id: int, *, numero: str = "1", paid: bool = True) -> int:
+        """A pending claim of ``marta`` with its kept file."""
+        name = f"{invoice_id}.jpg"
+        (self.tmp_path / "receipts").mkdir(exist_ok=True)
+        (self.tmp_path / "receipts" / name).write_bytes(b"synthetic")
+        receipt = ReadReceipt(
+            invoice_id=invoice_id,
+            sender=DB_PERSON,
+            ruc=_RUC,
+            tipo="01",
+            serie="F001",
+            numero=numero,
+            vendor="CAJAS EJEMPLO S.A.C.",
+            total=Decimal("45.00"),
+            currency="PEN",
+            sha256=f"digest-{invoice_id}",
+            file_name=name,
+            mime="image/jpeg",
+            seen_in_capture=False,
+        )
+        await self.chat.ready()
+        async with self.pool.connection() as conn:
+            await claims.add(conn, receipt)
+            cur = await conn.execute("SELECT id FROM receipts_claims WHERE invoice_id = %s", (invoice_id,))
+            row = await cur.fetchone()
+            assert row is not None
+            await claims.set_paid(conn, int(row[0]), paid)
+            await claims.submit(conn, int(row[0]), "Cinta")
+        return int(row[0])
+
+    async def approve(self, claim_id: int) -> list[str | None]:
+        """Press [Aprobar] and the first category; return the rule ids of the answers."""
+        replies = await self.chat.press(f"rc_ok_{claim_id}")
+        categories = [b.id for sent in replies for b in sent.buttons if b.id.startswith("rc_cat_")]
+        assert categories, [sent.rule_id for sent in replies]
+        return [sent.rule_id for sent in await self.chat.press(categories[0])]
+
+    async def rows(self, sql: str) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql)  # type: ignore[arg-type]  # fixed test queries
+            return await cur.fetchall()
+
+
+async def test_approval_makes_an_expense_with_the_document_and_no_payment(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-U13: folder, invoice file, history line; nothing paid and no book row; the sender is told."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+
+    answers = await world.approve(claim_id)
+
+    assert answers == ["RC-017", "RC-019"]
+    assert await world.rows("SELECT state, expense_id IS NOT NULL FROM receipts_claims") == [
+        ("approved", True)
+    ]
+    assert await world.rows("SELECT folder_id IS NOT NULL FROM expenses_expenses") == [(True,)]
+    assert await world.rows("SELECT kind FROM expenses_documents") == [("invoice",)]
+    assert await world.rows("SELECT count(*) FROM expenses_payments") == [(0,)]
+    assert await world.rows("SELECT count(*) FROM expenses_book_rows") == [(0,)]
+    [(history,)] = await world.rows(
+        "SELECT string_agg(detail::text, ' ') FROM k_audit WHERE module = 'expenses'"
+    )
+    assert "Por reembolsar a Marta" in history
+    again = await world.chat.press(f"rc_ok_{claim_id}")
+    assert [sent.rule_id for sent in again] == ["RC-008"]
+
+
+async def test_approval_of_a_claim_not_paid_by_the_sender_closes_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U18: an ordinary expense with no repayment mark."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1, paid=False)
+
+    assert await world.approve(claim_id) == ["RC-018", "RC-020"]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("closed",)]
+
+
+async def test_the_vendor_is_added_once_and_then_reused(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U13: one vendor per RUC."""
+    world = _World(db_pool, tmp_path)
+    first = await world.claim(1, numero="1")
+    second = await world.claim(2, numero="2")
+
+    await world.approve(first)
+    await world.approve(second)
+
+    assert await world.rows("SELECT count(DISTINCT party_id), count(*) FROM expenses_expenses") == [(1, 2)]
+    assert await world.rows("SELECT count(*) FROM catalog_parties WHERE ruc = '20000000001'") == [(1,)]
+
+
+async def test_a_document_already_on_an_expense_cannot_be_approved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U17: with the first claim gone, the expense itself still refuses it."""
+    world = _World(db_pool, tmp_path)
+    await world.approve(await world.claim(1))
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM receipts_claims")
+    second = await world.claim(2)
+
+    assert await world.approve(second) == ["RC-016"]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(1,)]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+
+
+async def test_a_storage_failure_leaves_the_claim_pending(db_pool: Pool, tmp_path: Path) -> None:
+    """R-U13: RC-031 and nothing recorded."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    world.folders.fail("put_file", times=3)
+
+    assert await world.approve(claim_id) == ["RC-031"]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("pending",)]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(0,)]
+
+
+async def test_a_database_admin_cannot_approve(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D491: only the owner and config admins decide."""
+    world = _World(db_pool, tmp_path, sender=DB_CHATTER)
+    claim_id = await world.claim(1)
+    person = await world.chat.ready()
+    async with db_pool.connection() as conn:
+        for area in ("admin", "recibos"):
+            await grant(conn, person, area, OWNER, await db_now(conn))
+
+    replies = await world.chat.press(f"rc_ok_{claim_id}")
+
+    assert [sent.rule_id for sent in replies] == ["RC-008"]
+
+
+@pytest.mark.parametrize(("typed", "told"), [("No es del trabajo", "No es del trabajo"), (None, "")])
+async def test_rejection_frees_the_document_and_tells_the_sender(
+    db_pool: Pool, tmp_path: Path, typed: str | None, told: str
+) -> None:
+    """R-U14: a short reason that may be skipped; nothing is filed."""
+    world = _World(db_pool, tmp_path)
+    claim_id = await world.claim(1)
+    asked = await world.chat.press(f"rc_no_{claim_id}")
+    assert [sent.rule_id for sent in asked] == ["RC-021"]
+
+    if typed is None:
+        replies = await world.chat.press(f"rc_noreason_{claim_id}")
+    else:
+        replies = await world.chat.send(typed)
+
+    assert [sent.rule_id for sent in replies] == ["RC-024", "RC-023"]
+    assert told in replies[1].text
+    assert world.released == [1]
+    assert await world.rows("SELECT state FROM receipts_claims") == [("rejected",)]
+    assert await world.rows("SELECT count(*) FROM expenses_expenses") == [(0,)]

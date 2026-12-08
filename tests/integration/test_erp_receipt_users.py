@@ -34,6 +34,7 @@ from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.telegram.client import TelegramClient
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, MediaMaxBytes, StoreDirectory
+from invoicebot.erp_seams import release_receipt
 from invoicebot.kernel import store
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
@@ -175,6 +176,7 @@ async def _build(pool: Pool, tmp_path: Path, erp_yaml: str, area: str | None) ->
         sunat=None,  # type: ignore[arg-type]  # no module here asks SUNAT
         company_ruc=cfg.owner.ruc,
         data_dir=tmp_path,
+        receipt_release=release_receipt,
         receipt_intake=partial(receipts.intake, cfg),
     )
     available = {**AVAILABLE, "expenses": _no_expenses}

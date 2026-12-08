@@ -80,6 +80,7 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-036 | Comprobantes por reembolsar                                                                                                  |
 | RC-037 | Por aprobar                                                                                                                  |
 | RC-038 | Registrar pago                                                                                                               |
+| RC-039 | Más categorías                                                                                                               |
 
 Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 

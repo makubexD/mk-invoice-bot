@@ -39,6 +39,7 @@ ROW_TO_REPAY = "RC-035"
 COMMAND_LIST = "RC-036"
 ROW_TO_APPROVE = "RC-037"
 BUTTON_PAY = "RC-038"
+BUTTON_MORE = "RC-039"
 
 _CARD_BODY = "{documento} de {proveedor}\nTotal: {total}\nPara: {motivo}{aviso}"
 
@@ -84,11 +85,21 @@ RECEIPTS = Catalog(
         COMMAND_LIST: "Comprobantes por reembolsar",
         ROW_TO_APPROVE: "Por aprobar",
         BUTTON_PAY: "Registrar pago",
+        BUTTON_MORE: "Más categorías",
     },
     title="Recibos",
     kinds={
         **dict.fromkeys(
-            (BUTTON_PAID, BUTTON_NOT_PAID, BUTTON_APPROVE, BUTTON_REJECT, BUTTON_NO_REASON, BUTTON_PAY), LABEL
+            (
+                BUTTON_PAID,
+                BUTTON_NOT_PAID,
+                BUTTON_APPROVE,
+                BUTTON_REJECT,
+                BUTTON_NO_REASON,
+                BUTTON_PAY,
+                BUTTON_MORE,
+            ),
+            LABEL,
         ),
         **dict.fromkeys((ROW_ASKING, ROW_PENDING, ROW_TO_REPAY, ROW_TO_APPROVE), ROW_DESCRIPTION),
         **dict.fromkeys((SUMMARY_TO_REPAY, SUMMARY_TO_APPROVE), SUMMARY_LINE),
