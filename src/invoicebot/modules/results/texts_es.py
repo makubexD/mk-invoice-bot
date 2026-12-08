@@ -31,6 +31,10 @@ COLLECTED_SHARE = "RS-521"
 CLOSED = "RS-522"
 NO_RATE = "RS-523"
 OTHER_CURRENCY = "RS-524"
+AS_OF = "RS-525"
+PROVISIONAL_ONES = "RS-526"
+LEFT_OUT = "RS-527"
+NOT_SUBTRACTED = "RS-528"
 
 RESULTS = Catalog(
     "RS-",
@@ -53,6 +57,14 @@ RESULTS = Catalog(
         "RS-014": "No hay gastos sin embarque.",
         "RS-015": "Este embarque no tiene gastos.",
         "RS-018": "Ese gasto ya cambió. No hice nada.",
+        "RS-020": (
+            "Embarques cargados: {loaded}{numbers}\nVentas: {sales}\n"
+            "Resultado de embarques: {result}{margin}\n− Gastos sin embarque: {gastos}\n"
+            "= Queda en el mes: {left}\nIGV por recuperar de estos embarques: {igv}{notes}\n\n"
+            "Hoy, de todos los meses:\nPor cobrar: {collect}\nPor pagar: {pay}\n"
+            "Gastos sin factura: {without}"
+        ),
+        "RS-021": "Gastos sin embarque\n{lines}\nTotal: {total}",
         "RS-101": "Qué dejó cada embarque",
         "RS-102": "Ver costos",
         "RS-103": "Añadir gasto",
@@ -60,6 +72,10 @@ RESULTS = Catalog(
         "RS-105": "Volver",
         "RS-106": "Más",
         "RS-107": "Otros embarques",
+        "RS-108": "Mes",
+        "RS-109": "Gastos sin embarque",
+        "RS-110": "Embarques",
+        "RS-111": "Mes anterior",
         "RS-501": "Resultados",
         "RS-502": "(proforma)",
         "RS-503": "(pedido)",
@@ -84,6 +100,10 @@ RESULTS = Catalog(
         "RS-522": "cerrado con nota",
         "RS-523": "falta el tipo de cambio",
         "RS-524": "montos en otra moneda",
+        "RS-525": "(al {day})",
+        "RS-526": "Provisionales: {numbers}",
+        "RS-527": "Sin resultado, fuera de los totales: {numbers}",
+        "RS-528": "En otra moneda, no restados: {gastos}",
     },
     title="Resultados",
     kinds={
@@ -94,6 +114,10 @@ RESULTS = Catalog(
         "RS-105": LABEL,
         "RS-106": LABEL,
         "RS-107": LABEL,
+        "RS-108": LABEL,
+        "RS-109": LABEL,
+        "RS-110": LABEL,
+        "RS-111": LABEL,
         "RS-501": VALUE_WORD,
         "RS-502": VALUE_WORD,
         "RS-503": VALUE_WORD,
@@ -118,8 +142,23 @@ RESULTS = Catalog(
         "RS-522": VALUE_WORD,
         "RS-523": VALUE_WORD,
         "RS-524": VALUE_WORD,
+        "RS-525": VALUE_WORD,
+        "RS-526": SUMMARY_LINE,
+        "RS-527": SUMMARY_LINE,
+        "RS-528": SUMMARY_LINE,
     },
     samples={
+        "loaded": ("cuántos embarques", "2"),
+        "numbers": ("los embarques", " (RK-2026-012, RK-2026-013)"),
+        "RS-020.sales": ("las ventas", "S/ 101,660.00"),
+        "RS-020.gastos": ("los gastos sin embarque", "S/ 2,190.00"),
+        "RS-528.gastos": ("los gastos", "Servicios USD 20.00"),
+        "left": ("lo que queda", "S/ 7,154.00"),
+        "collect": ("por cobrar", "USD 16,620.00"),
+        "pay": ("por pagar", "S/ 12,000.00"),
+        "without": ("gastos sin factura", "3"),
+        "total": ("el total", "S/ 2,190.00"),
+        "day": ("el día", "15/12"),
         "RS-004.goods": ("la mercadería", "Bebidas Ejemplo · factura F001-120"),
         "RS-004.gastos": ("los gastos", "G-2026-12-04 · Transporte · S/ 1,180.00"),
         "lines": ("la lista", "1. G-2026-12-02 · Fumigación · S/ 236.00"),

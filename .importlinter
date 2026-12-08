@@ -464,7 +464,7 @@ forbidden_modules =
     invoicebot.modules.exports
 
 [importlinter:contract:results-uses-module-apis]
-name = Results imports only the sales', purchases' and expenses' apis (R-K2)
+name = Results imports only the sales', purchases', expenses' and bank's apis (R-K2)
 type = forbidden
 allow_indirect_imports = True
 source_modules =
@@ -478,6 +478,7 @@ forbidden_modules =
     invoicebot.modules.purchases
     invoicebot.modules.sales
 ignore_imports =
+    invoicebot.modules.results.** -> invoicebot.modules.bank.api
     invoicebot.modules.results.** -> invoicebot.modules.expenses.api
     invoicebot.modules.results.** -> invoicebot.modules.purchases.api
     invoicebot.modules.results.** -> invoicebot.modules.sales.api

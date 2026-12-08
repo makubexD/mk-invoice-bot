@@ -44,6 +44,7 @@ async def _list(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     buttons = [screens.button("card", one.number.rsplit("-", 1)[-1], one.quote_id) for one in page]
     if len(sold) > offset + _PAGE:
         buttons.append(screens.button("list", ctx.texts["RS-106"], offset + _PAGE))
+    buttons.append(screens.button("month", ctx.texts["RS-108"], 0))
     await ctx.reply(
         "RS-010",
         record=f"{ctx.texts[texts_es.TITLE]} · {ctx.texts[texts_es.CONTAINERS]}",

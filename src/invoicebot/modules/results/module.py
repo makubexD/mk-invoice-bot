@@ -12,6 +12,7 @@ from invoicebot.modules.results import (
     screens,
     screens_costs,  # noqa: F401  registers its screens
     screens_list,  # noqa: F401  registers its screens
+    screens_month,  # noqa: F401  registers its screens
     texts_es,
 )
 

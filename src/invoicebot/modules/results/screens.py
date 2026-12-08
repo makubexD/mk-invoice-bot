@@ -47,12 +47,13 @@ async def show(ctx: ModuleContext, sold: sales_api.figures.Sold) -> None:
     outcome = amounts.container_result(container)
     record = f"{ctx.texts[texts_es.TITLE]} · {sold.number}"
     others = button("list", ctx.texts["RS-107"], 0)
+    month = button("month", ctx.texts["RS-108"], 0)
     if isinstance(outcome, amounts.RateNeeded):
         await ctx.set_focus(RATE_STEP, {"quote": sold.quote_id})
-        await ctx.reply("RS-003", record=record, buttons=(others,), currency=outcome.currency)
+        await ctx.reply("RS-003", record=record, buttons=(others, month), currency=outcome.currency)
         return
     await ctx.close_focus()
-    buttons = (button("costs", ctx.texts["RS-102"], sold.quote_id), others)
+    buttons = (button("costs", ctx.texts["RS-102"], sold.quote_id), others, month)
     if isinstance(outcome, amounts.Unconvertible):
         await ctx.reply("RS-008", record=record, buttons=buttons, currency=outcome.currency)
         return
