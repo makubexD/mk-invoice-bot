@@ -14,6 +14,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 import pypdfium2 as pdfium
 import pypdfium2.raw as raw
@@ -98,7 +99,7 @@ def _invoice_pdf(path: Path) -> bytes:
     lines = (
         f"RUC: {RUC}",
         "FACTURA ELECTRONICA E001-40",
-        f"Fecha de emision: {datetime.now(UTC):%d/%m/%Y}",
+        f"Fecha de emision: {datetime.now(ZoneInfo('America/Lima')):%d/%m/%Y}",
         "IMPORTE TOTAL S/ 118.00",
     )
     document = pdfium.PdfDocument.new()
