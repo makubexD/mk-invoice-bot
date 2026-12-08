@@ -602,6 +602,10 @@ remove them before rolling back to such an image.
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 
+Migration `0033` adds columns to the Gastos tables. An older image reads those rows whole and fails on the new
+columns, so before rolling back to one, take `expenses` out of `enabled`. Capture and the other modules are not
+affected.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command

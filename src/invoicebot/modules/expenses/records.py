@@ -47,6 +47,8 @@ class Expense:
     cancelled_at: datetime | None
     created_by: str
     created_at: datetime
+    #: E-D144: the bot itself created the folder with the FACTURA PENDIENTE suffix.
+    folder_suffixed: bool = False
 
 
 @dataclass(frozen=True)
@@ -62,6 +64,8 @@ class Payment:
     proof_document_id: int | None
     created_by: str
     created_at: datetime
+    #: R-Q16: ``in`` is money back, a refund.
+    direction: str = "out"
 
 
 @dataclass(frozen=True)
@@ -106,6 +110,9 @@ class BookRow:
     synced_at: datetime | None
     spreadsheet_id: str | None = None
     tab: str | None = None
+    #: R-Q16: ``income`` has no expense and no payment; ``ref`` is the receipt it belongs to.
+    kind: str = "expense"
+    ref: str | None = None
 
 
 @dataclass(frozen=True)
