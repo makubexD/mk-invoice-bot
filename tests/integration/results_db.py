@@ -14,16 +14,27 @@ Conn = AsyncConnection[Any]
 
 NOW = datetime(2026, 12, 15, 15, 0, tzinfo=UTC)
 # Children first. The exports and purchases tables reference only their own module's.
+#: Children before their parents: another module's tests may have left any of them.
 _TABLES = (
     "results_rates",
+    "exports_documents",
     "exports_files",
+    "exports_reminders",
+    "exports_units",
+    "exports_weights",
     "exports_operations",
     "purchases_credit_notes",
+    "purchases_events",
+    "purchases_merma",
     "purchases_payments",
+    "purchases_lines",
     "purchases_versions",
     "purchases_requests",
+    "sales_events",
+    "sales_mail_requests",
     "sales_shares",
     "sales_receipts",
+    "sales_lines",
     "sales_versions",
     "sales_quotes",
 )
@@ -153,12 +164,14 @@ async def embarque(
     )
 
 
-async def export_file(conn: Conn, operation_id: int, kind: str, total: str | None) -> None:
-    """One file of an embarque, with the amount read from it."""
+async def export_file(
+    conn: Conn, operation_id: int, kind: str, total: str | None, doc: str = "E001-1"
+) -> None:
+    """One file of an embarque, with the number and amount read from it."""
     await conn.execute(
-        "INSERT INTO exports_files (operation_id, kind, total, file_id, name, added_by) "
-        "VALUES (%s, %s, %s, 'f', 'f.pdf', 'yo')",
-        (operation_id, kind, None if total is None else Decimal(total)),
+        "INSERT INTO exports_files (operation_id, kind, doc, total, file_id, name, added_by) "
+        "VALUES (%s, %s, %s, %s, 'f', 'f.pdf', 'yo')",
+        (operation_id, kind, doc, None if total is None else Decimal(total)),
     )
 
 

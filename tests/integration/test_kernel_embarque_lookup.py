@@ -62,3 +62,14 @@ async def test_a_month_holds_the_containers_loaded_in_it(conn: Conn) -> None:
     assert await embarque_lookup.loaded_in(conn, 2026, 12) == [2, 1]
     assert await embarque_lookup.loaded_in(conn, 2027, 1) == [3]
     assert await embarque_lookup.shipped(conn, [4]) == {}
+
+
+async def test_a_document_filed_twice_counts_once(conn: Conn) -> None:
+    """R-W9, R-E25: the newest file of a number is the one counted, as Embarques counts it."""
+    operation = await embarque(conn, 1, "a", date(2026, 12, 1))
+    await export_file(conn, operation, "invoice", "100", "E001-00000012")
+    await export_file(conn, operation, "invoice", "90", "E001-12")
+
+    found = await embarque_lookup.shipped(conn, [1])
+
+    assert found[1].invoiced == Decimal(90)

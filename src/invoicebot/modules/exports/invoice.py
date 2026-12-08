@@ -6,7 +6,7 @@ An XML states each fact; a PDF or a photo only gives text, searched row by row.
 from __future__ import annotations
 
 import re
-from collections.abc import Iterable, Sequence
+from collections.abc import Sequence
 from dataclasses import dataclass
 from decimal import Decimal
 
@@ -168,20 +168,3 @@ def typed_total(text: str) -> Decimal | None:
         return None
     total = _number(text.strip())
     return total if 0 < total < _TOTAL_LIMIT else None
-
-
-def _key(doc: str) -> str:
-    """One number however its zeros are written: ``E001-00000012`` is ``E001-12``."""
-    serie, _, number = doc.partition("-")
-    return f"{serie}-{number.lstrip('0')}"
-
-
-def net_of(filed: Iterable[tuple[str, str, Decimal]]) -> Decimal:
-    """Invoices less credit notes (R-E25), from ``(kind, number, total)``, oldest first.
-
-    A document filed twice counts once, with what its newest file says.
-    """
-    newest = {(kind, _key(doc)): total for kind, doc, total in filed}
-    return sum(
-        (-total if kind == "credit_note" else total for (kind, _), total in newest.items()), Decimal(0)
-    )

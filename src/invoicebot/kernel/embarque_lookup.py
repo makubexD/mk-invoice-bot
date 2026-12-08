@@ -14,16 +14,16 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
-# shortcut: an export file has no currency and a document filed twice would count twice; the amounts
-# are taken as the quotation's until Embarques, which writes them, has an API (E-D463).
+from invoicebot.kernel import export_amounts
+
 _SHIPPED_SQL = """
-    SELECT o.quote_id, o.load_date,
-           sum(CASE f.kind WHEN 'invoice' THEN f.total WHEN 'credit_note' THEN -f.total END),
-           count(*) FILTER (WHERE f.kind = 'invoice') > 0
-               AND count(*) FILTER (WHERE f.kind IN ('invoice', 'credit_note') AND f.total IS NULL) = 0
-    FROM exports_operations o LEFT JOIN exports_files f ON f.operation_id = o.id
-    WHERE o.state <> 'cancelled' AND o.quote_id = ANY(%s)
-    GROUP BY o.id, o.quote_id, o.load_date ORDER BY o.id
+    SELECT id, quote_id, load_date FROM exports_operations
+    WHERE state <> 'cancelled' AND quote_id = ANY(%s) ORDER BY id
+"""
+# shortcut: an export file has no currency; its amount is taken as the quotation's (E-D463).
+_ISSUED_SQL = """
+    SELECT id, operation_id, kind, doc, total FROM exports_files
+    WHERE operation_id = ANY(%s) AND kind IN ('invoice', 'credit_note') ORDER BY id
 """
 _LOADED_SQL = """
     SELECT quote_id FROM exports_operations
@@ -36,20 +36,39 @@ _LOADED_SQL = """
 class Shipped:
     """One quotation's embarque.
 
-    ``invoiced`` is its export invoices less its credit notes, None until there is an invoice and
-    every one of those files has its amount.
+    ``invoiced`` is its export invoices less its credit notes, None until there is a numbered
+    invoice and every document has its amount.
     """
 
     load_date: date | None
     invoiced: Decimal | None
 
 
+@dataclass(frozen=True)
+class _File:
+    id: int
+    operation_id: int
+    kind: str
+    doc: str | None
+    total: Decimal | None
+
+
+def _invoiced(filed: list[_File]) -> Decimal | None:
+    documents = export_amounts.counted(filed)
+    if not any(f.kind == "invoice" for f in documents) or any(f.total is None for f in documents):
+        return None
+    return export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in documents)
+
+
 async def shipped(conn: AsyncConnection[Any], quote_ids: Sequence[int]) -> dict[int, Shipped]:
     """The embarque of each of ``quote_ids`` that has one, by quotation id."""
     cur = await conn.execute(_SHIPPED_SQL, (list(quote_ids),))
+    operations = await cur.fetchall()
+    cur = await conn.execute(_ISSUED_SQL, ([row[0] for row in operations],))
+    filed = [_File(*row) for row in await cur.fetchall()]
     return {
-        quote_id: Shipped(load_date, total if complete else None)
-        for quote_id, load_date, total, complete in await cur.fetchall()
+        quote_id: Shipped(load_date, _invoiced([f for f in filed if f.operation_id == operation_id]))
+        for operation_id, quote_id, load_date in operations
     }
 
 
