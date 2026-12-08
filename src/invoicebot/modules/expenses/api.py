@@ -8,12 +8,14 @@ from __future__ import annotations
 
 import re
 from collections.abc import Collection
+from dataclasses import replace
 from datetime import datetime
 from decimal import Decimal
 from typing import Any, Literal
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
@@ -23,6 +25,7 @@ from invoicebot.modules.expenses import (
     names,
     queries,
     rights,
+    screens,
 )
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.queries import PendingRow
@@ -49,10 +52,12 @@ __all__ = [
     "account_of",
     "add_income",
     "add_payment",
+    "add_refund",
     "correct_income",
     "create_expense",
     "file_document",
     "get_expense",
+    "open_expense",
     "open_expenses",
 ]
 
@@ -188,6 +193,29 @@ async def correct_income(  # noqa: PLR0913  # the same shape as the other door f
     return await book.correct_income(tx, env, row_id, income, actor=person, now=now)
 
 
+async def add_refund(  # noqa: PLR0913  # the same signature as add_payment (R-Q16)
+    conn: Conn,
+    areas: Collection[str],
+    env: ExpensesEnv,
+    *,
+    person: str,
+    expense_id: int,
+    payment: NewPayment,
+    proof: bytes | None,
+    now: datetime,
+) -> tuple[Payment, StagedFile | None]:
+    """Add money that came back on an expense: a payment in, with its own book row (R-Q16, E-D145)."""
+    refund = replace(payment, direction="in")
+    return await add_payment(
+        conn, areas, env, person=person, expense_id=expense_id, payment=refund, proof=proof, now=now
+    )
+
+
+def open_expense(expense_id: int, title: str) -> Button:
+    """Return the button, titled by the caller, that opens the expense's card (R-Q16)."""
+    return Button(id=f"{screens.PREFIX}card_{expense_id}", title=title)
+
+
 async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: str | None) -> str:
     """Name a non-invoice file after its place among its kind, never as a recorded one (R-G10).
 
@@ -196,7 +224,9 @@ async def _file_name(conn: Conn, expense_id: int, kind: str, ext: str, label: st
     await expenses.lock_for_naming(conn, expense_id)
     documents = await expenses.documents(conn, expense_id)
     used = {d.file_name for d in documents}
-    place = 1 if kind == "other" else 1 + sum(d.kind == kind and not d.expected for d in documents)
+    refunds = names.PROOF_PREFIXES["in"]  # numbered apart from the payments' proofs
+    same = [d for d in documents if d.kind == kind and not d.expected]
+    place = 1 if kind == "other" else 1 + sum(not (d.file_name or "").startswith(refunds) for d in same)
     while (name := drive.file_name_for(kind, ext=ext, n=place, label=label)) in used:
         place += 1
     return name

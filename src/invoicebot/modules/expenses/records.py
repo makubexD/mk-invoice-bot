@@ -124,6 +124,8 @@ class NewPayment:
     paid_on: date
     account: Account
     proof_ext: str | None
+    #: ``in`` is money back on the expense, a refund (R-Q16).
+    direction: str = "out"
 
 
 @dataclass(frozen=True)

@@ -213,9 +213,10 @@ async def missing(conn: Conn, expense_id: int) -> tuple[str, ...]:
 
 
 async def paid(conn: Conn, expense_id: int) -> dict[str, Decimal]:
-    """Return the sum of the expense's payments per currency."""
+    """Return what the expense has paid per currency; a refund counts as a negative payment (R-G14)."""
     cur = await conn.execute(
-        "SELECT currency, SUM(amount) FROM expenses_payments WHERE expense_id = %s GROUP BY currency",
+        "SELECT currency, SUM(CASE direction WHEN 'in' THEN -amount ELSE amount END) "
+        "FROM expenses_payments WHERE expense_id = %s GROUP BY currency",
         (expense_id,),
     )
     return dict(await cur.fetchall())

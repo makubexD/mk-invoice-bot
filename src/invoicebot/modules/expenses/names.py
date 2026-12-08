@@ -143,9 +143,13 @@ def invoice_file_name(kind: str, doc: str) -> str:
     return f"{kind}_{doc}.pdf"
 
 
-def proof_file_name(pp: int, ext: str) -> str:
-    """Return the file name of a payment proof, ``Pago_01.jpg`` (R-G14)."""
-    return f"Pago_{pp:02d}.{ext}"
+#: How a proof's file name starts, by the direction of its money.
+PROOF_PREFIXES = {"out": "Pago_", "in": "Devolucion_"}
+
+
+def proof_file_name(pp: int, ext: str, direction: str = "out") -> str:
+    """Return the file name of a proof, ``Pago_01.jpg`` or ``Devolucion_01.jpg`` (R-G14, R-Q16)."""
+    return f"{PROOF_PREFIXES[direction]}{pp:02d}.{ext}"
 
 
 def payment_state(paid: Decimal, currency: str, invoice_total: Decimal | None) -> str:
