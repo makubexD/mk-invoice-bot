@@ -12,6 +12,7 @@ from datetime import date
 from decimal import Decimal
 
 from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.kernel.typed_lines import LINE_ROWS
 from invoicebot.kernel.untrusted import has_unsafe_char
 from invoicebot.modules.sales.records import Line, line_amount, total_of
 
@@ -19,7 +20,6 @@ from invoicebot.modules.sales.records import Line, line_amount, total_of
 NUMBER, DATE, CUSTOMER, LINES = "quote_number", "quote_date", "customer", "lines"
 TOTAL, TERMS, VALID_UNTIL = "total", "terms", "valid_until"
 #: The height of ``lines``; its columns are quantity, unit, product, price and amount (E-D270).
-LINE_ROWS = 30
 _LINE_COLUMNS = 5
 
 _PRODUCT_MAX, _UNIT_MAX, _TERMS_MAX, _FOLDER_NAME_MAX = 200, 20, 500, 60

@@ -9,6 +9,7 @@ from typing import Annotated, Any, Self
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
 from invoicebot.kernel.config import ErpConfig, GoogleId
+from invoicebot.kernel.numbers import DEFAULT_PREFIX, Prefix
 from invoicebot.modules.bank import api as bank_api
 
 #: The language of the template every quotation can use (R-Q30).
@@ -25,7 +26,7 @@ class SalesSettings(BaseModel):
 
     proforma_templates: dict[Language, GoogleId]
     proforma_tab: str = Field(min_length=1, max_length=100)
-    number_prefix: str = Field("COT", pattern=r"^[A-Za-z0-9]{1,8}$")
+    number_prefix: Prefix = DEFAULT_PREFIX
     validity_days: int = Field(2, ge=1, le=VALIDITY_MAX)
     margin_pct: Decimal = Field(Decimal(10), ge=0, le=1000)
     default_account: str | None = None

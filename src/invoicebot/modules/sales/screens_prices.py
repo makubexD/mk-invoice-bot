@@ -15,10 +15,11 @@ from decimal import Decimal
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, lines, pricing, records, screens_send
+from invoicebot.modules.sales import drafts, pricing, records, screens_send
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, screen, step
 from invoicebot.sunat.port import SunatPortError
@@ -61,7 +62,7 @@ async def _adjusted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text:
     quote = await _focused(ctx)
     if quote is None:
         return
-    typed = [lines.number(part.rstrip("%")) for part in text.split()]
+    typed = [typed_lines.number(part.rstrip("%")) for part in text.split()]
     margin = typed[0] if typed else None
     rate = typed[1] if len(typed) == 2 else None
     bad_rate = len(typed) == 2 and not (rate and rate < _RATE_MAX)
@@ -122,7 +123,7 @@ async def _typed_all(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
     understood = True
     for written in msg.text_lines or (text,):
         found = _TYPED_PRICE.fullmatch(written)
-        price = lines.number(found.group(2)) if found else None
+        price = typed_lines.number(found.group(2)) if found else None
         named = _named(kept, found.group(1)) if found else None
         if not price or named is None:
             understood = False
@@ -140,7 +141,7 @@ async def _typed_one(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text
         return
     kept = await drafts.lines_of(ctx, quote)
     name = str(ctx.focus.state.get("line"))
-    price = lines.number(text)
+    price = typed_lines.number(text)
     if not price:
         await ctx.reply("VE-028", product=name, currency=quote.currency)
         return

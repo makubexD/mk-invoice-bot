@@ -15,6 +15,7 @@ from invoicebot.kernel.live_settings import (
     Setting,
     TextKind,
 )
+from invoicebot.kernel.numbers import PREFIX_KEY
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
@@ -33,7 +34,7 @@ def _live(erp: ErpConfig) -> LiveSection[SalesSettings]:
         return [(a.code, a.name) for a in live.current.accounts if a.active]
 
     items = (
-        Setting("sales.number_prefix", SALES, "VE-530", TextKind(), "VE-534"),
+        Setting(PREFIX_KEY, SALES, "VE-530", TextKind(), "VE-534"),
         Setting("sales.validity_days", SALES, "VE-531", NumberKind(), "VE-535"),
         Setting("sales.margin_pct", SALES, "VE-532", PercentKind(), "VE-536"),
         Setting("sales.default_account", SALES, "VE-533", ChoiceKind(accounts)),

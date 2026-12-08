@@ -2,9 +2,18 @@
 
 import re
 from collections.abc import Iterable
-from typing import Any
+from typing import Annotated, Any, Final
 
 from psycopg import AsyncConnection
+from pydantic import StringConstraints
+
+from invoicebot.kernel.config import ErpConfig
+
+# The series' prefix is a ``sales`` setting that a purchase with no sale reads too (R-Q51), so its
+# key, shape and default live here.
+PREFIX_KEY: Final = "sales.number_prefix"
+DEFAULT_PREFIX: Final = "COT"
+Prefix = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]{1,8}$")]
 
 # The statement locks the year's row until the caller's transaction ends, so two records never
 # take one number and a rolled-back one leaves no gap.
@@ -29,3 +38,8 @@ async def next_number(conn: AsyncConnection[Any], prefix: str, year: int, folder
     if row is None:
         raise RuntimeError("the number series returned no row")
     return f"{prefix}-{year}-{row[0]:03d}"
+
+
+def host_prefix(erp: ErpConfig) -> str:
+    """The prefix the host file gives, before any change from /admin."""
+    return str(erp.modules.get("sales", {}).get("number_prefix", DEFAULT_PREFIX))

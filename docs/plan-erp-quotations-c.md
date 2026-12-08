@@ -38,7 +38,7 @@ the open branches); this plan calls them by name.
 - Build now: steps 1, 3, 5, 6, 8 and 9 whole.
 - Build now without the mail parts:
   - 2: the parser, the `{lines}` text if shared, the number prefix; no `mail_files.py` (sales has no attachment check).
-  - 4: no `mail` requirement yet; add the module's line in `kernel/readers.py`.
+  - 4: add the module's line in `kernel/readers.py`.
   - 7: no `TaskContext` hand-over (only mail hooks call it).
   - 10: no "Ver correo" or "Enviar" on CP-009. A supplier with no quote e-mail gets CP-012 with "Precio a mano" only
     (from Step 11; no "Escribir correo", it leads to a send).

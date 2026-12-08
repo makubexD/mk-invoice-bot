@@ -10,9 +10,10 @@ from collections.abc import Sequence
 from dataclasses import replace
 
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, lines, proforma, records
+from invoicebot.modules.sales import drafts, records
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, screen, step
 from invoicebot.modules.sales.screens_new import LINES
@@ -28,10 +29,10 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     quote = await drafts.draft(ctx, int(str(ctx.focus.state["quote"]))) if ctx.focus else None
     if quote is None:
         return
-    typed = lines.parse("\n".join(msg.text_lines) or text)
+    typed = typed_lines.parse("\n".join(msg.text_lines) or text)
     kept = await drafts.lines_of(ctx, quote)
-    if typed.over or len(kept) + len(typed.lines) > proforma.LINE_ROWS:
-        await ctx.reply("VE-091", n=proforma.LINE_ROWS)
+    if typed.over or len(kept) + len(typed.lines) > typed_lines.LINE_ROWS:
+        await ctx.reply("VE-091", n=typed_lines.LINE_ROWS)
         return
     for line in typed.unread:
         await ctx.reply("VE-008", line=line)
@@ -40,7 +41,9 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     await save(ctx, seams, msg, quote, [*kept, *await matched(ctx, seams, typed.lines)])
 
 
-async def matched(ctx: ModuleContext, seams: Seams, typed: Sequence[lines.TypedLine]) -> list[records.Line]:
+async def matched(
+    ctx: ModuleContext, seams: Seams, typed: Sequence[typed_lines.TypedLine]
+) -> list[records.Line]:
     """The typed lines, each with its product when the catalog is sure of it (R-Q25)."""
     matches = await catalog_api.match_names(
         ctx.conn, ctx.areas, [line.product for line in typed], seams.matching

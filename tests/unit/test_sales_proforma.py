@@ -9,6 +9,7 @@ from decimal import Decimal
 
 import pytest
 
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.records import Line
@@ -82,7 +83,7 @@ def test_every_range_is_written_and_no_cost_is_in_any() -> None:
         "terms",
         "valid_until",
     }
-    assert len(sheets.named["lines"]) == proforma.LINE_ROWS
+    assert len(sheets.named["lines"]) == typed_lines.LINE_ROWS
     assert sheets.named["lines"][0] == [Decimal(100), "caja", "Gaseosa A", Decimal("1.5"), Decimal("150.00")]
     assert sheets.named["lines"][1] == [Decimal(2), None, "Gaseosa B", None, None]
     assert sheets.named["quote_date"] == [["14/01/2027"]]

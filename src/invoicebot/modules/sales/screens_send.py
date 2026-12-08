@@ -12,10 +12,11 @@ from datetime import date
 from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, lines, proforma, records, screens_lines
+from invoicebot.modules.sales import drafts, drive, records, screens_lines
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, files_of, screen, step
 from invoicebot.modules.sales.screens_new import LINES
@@ -150,9 +151,9 @@ async def _typed_lines(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     """Replace the lines; a product that stays keeps its price and cost."""
     if (quote := await _focused(ctx)) is None:
         return
-    typed = lines.parse("\n".join(msg.text_lines) or text)
+    typed = typed_lines.parse("\n".join(msg.text_lines) or text)
     if typed.over:
-        await ctx.reply("VE-091", n=proforma.LINE_ROWS)
+        await ctx.reply("VE-091", n=typed_lines.LINE_ROWS)
         return
     if typed.unread or not typed.lines:  # a partial list would silently drop the rest
         for line in typed.unread:
