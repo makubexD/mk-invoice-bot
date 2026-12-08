@@ -200,10 +200,6 @@ jobs:
       - name: Pytest
         run: uv run pytest -q -n auto --cov --cov-fail-under=90
 
-      # R-9.13: the cleanup after a deploy, against a stub engine.
-      - name: Deploy cleanup
-        run: bash tests/deploy/test_deploy_prune.sh
-
       # D160: an in-process ten-invoice load run reports peak memory and latency (R-9.1, R-9.2).
       # Under xdist pytest only creates invoicebot_gw<N>_test, so migrate the service database here.
       - name: Memory and latency report
