@@ -28,7 +28,7 @@ from invoicebot.kernel.setting_store import (
     lock_settings,
     stored_settings,
 )
-from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.kernel.storage import FileFacts, StorageRefused, StorageUnavailable
 from invoicebot.modules.admin import NAME
 from invoicebot.modules.admin import settings_pairs as pairs
 from invoicebot.modules.admin import settings_screens as screens
@@ -201,30 +201,41 @@ async def _check_later(ctx: ModuleContext, key: str, msg: InboundMessage, check:
     ctx.after_commit(job)
 
 
-def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
-    """Say the file could not be opened (AD-072), or not checked just now (AD-073)."""
-    text_id = "AD-072" if isinstance(error, StorageRefused) else "AD-073"
+def _ask_again(key: str, text_id: str, **fields: str) -> _Answer:
+    """Say why the file is not taken and wait for another address; nothing is saved."""
 
     async def answer(ctx: ModuleContext) -> None:
         await ctx.set_focus(_ASK_STEP, {"key": key})
-        await ctx.reply(text_id, buttons=(step.cancel(ctx, key),))
+        await ctx.reply(text_id, buttons=(step.cancel(ctx, key),), **fields)
 
     return answer
+
+
+def _cannot_open(key: str, error: StorageUnavailable) -> _Answer:
+    """Say the file could not be opened (AD-072), or not checked just now (AD-073)."""
+    return _ask_again(key, "AD-072" if isinstance(error, StorageRefused) else "AD-073")
+
+
+def _unusable(facts: FileFacts) -> str | None:
+    """The text that says why the bot may not use this file, or None (R-A20, E-D211)."""
+    if not facts.owned:
+        return "AD-093"
+    return None if facts.writable else "AD-094"
 
 
 async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, FolderKind)
     try:
-        name = await kind.name_of(new)
+        facts = await kind.look(new)
     except StorageUnavailable as error:
         return _cannot_open(key, error)
+    if facts is None or not facts.is_folder:
+        return _ask_again(key, "AD-070")
+    if refused := _unusable(facts):
+        return _ask_again(key, refused, name=facts.name)
 
     async def answer(ctx: ModuleContext) -> None:
-        if name is None:
-            await ctx.set_focus(_ASK_STEP, {"key": key})
-            await ctx.reply("AD-070", buttons=(step.cancel(ctx, key),))
-            return
-        await _confirm(ctx, key, new, f"{name}\n{folder_url(new)}")
+        await _confirm(ctx, key, new, f"{facts.name}\n{folder_url(new)}")
 
     return answer
 
@@ -232,12 +243,17 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
 async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, SheetKind)
     try:
+        facts = await kind.look(new)
+        if facts is None:
+            return _ask_again(key, "AD-071")
+        if refused := _unusable(facts):
+            return _ask_again(key, refused, name=facts.name)
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
-        await _show_options(ctx, {"key": key, "id": new, "titles": tabs, "page": 0})
+        await _show_options(ctx, {"key": key, "id": new, "name": facts.name, "titles": tabs, "page": 0})
 
     return answer
 
@@ -265,7 +281,9 @@ async def _take_option(ctx: ModuleContext, state: dict[str, Any], index: int) ->
     if "values" in state:
         await _confirm(ctx, key, state["values"][index])
         return
-    await _confirm(ctx, key, {"spreadsheet_id": state["id"], "tab": state["titles"][index]})
+    value = {"spreadsheet_id": state["id"], "tab": state["titles"][index]}
+    _section, setting = step.of(ctx, key)
+    await _confirm(ctx, key, value, f"{state['name']}\n{screens.shown(ctx, setting, value)}")
 
 
 async def _take_title(ctx: ModuleContext, state: dict[str, Any], name: str) -> None:

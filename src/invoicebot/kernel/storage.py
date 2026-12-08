@@ -72,10 +72,6 @@ class Folders(Protocol):
         """Return the facts of the folder or file, or None when it is in the bin; never write (R-A20)."""
         ...
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the name of the folder, or None when the id is no folder or it is in the bin (R-A20)."""
-        ...
-
 
 class SheetValues(Protocol):
     """Spreadsheet cells. Every failure a retry may fix raises ``StorageUnavailable``."""

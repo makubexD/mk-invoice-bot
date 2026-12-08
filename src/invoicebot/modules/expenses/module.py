@@ -65,12 +65,12 @@ async def _daily(seams: screens.Seams, erp: ErpConfig, task: TaskContext) -> Non
 
 def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...]:
     """The book, its first row, the accountants' copy and the Facturas folder (admin spec R-A16)."""
-    sheet = SheetKind(sheets.tabs)
+    sheet = SheetKind(sheets.tabs, folders.look)
     return (
         Setting("expenses.book", FILES, "GA-536", sheet, "GA-540"),
         Setting("expenses.book.first_row", FILES, "GA-537", NumberKind(), "GA-541"),
         Setting("expenses.accountants_copy", FILES, "GA-538", sheet, "GA-540"),
-        Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.folder_name)),
+        Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
     )
 
 

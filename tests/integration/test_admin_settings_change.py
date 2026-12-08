@@ -13,7 +13,7 @@ from integration.settings_shop import FOLDER_A, FOLDER_B, SHEET_A, SHEET_B, Shop
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
 from invoicebot.kernel.setting_store import stored_settings
-from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.kernel.storage import FileFacts, StorageUnavailable
 from invoicebot.queue.outbox import OutboxSender
 
 _SINCE = datetime(2026, 1, 1, tzinfo=UTC)
@@ -120,6 +120,49 @@ async def test_an_unreachable_drive_says_try_again(owner: Owner) -> None:
     assert answer.rule_id == "AD-073"
 
 
+def _facts(*, folder: bool, owned: bool = True, writable: bool = True) -> FileFacts:
+    return FileFacts("Ajena", is_folder=folder, owned=owned, writable=writable)
+
+
+@pytest.mark.parametrize(
+    ("key", "target", "link", "facts", "rule_id"),
+    [
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, _facts(folder=True, owned=False), "AD-093"),
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, _facts(folder=True, writable=False), "AD-094"),
+        ("shop.folder_id", FOLDER_B, FOLDER_LINK, None, "AD-070"),
+        ("shop.book", SHEET_B, SHEET_LINK, _facts(folder=False, owned=False), "AD-093"),
+        ("shop.book", SHEET_B, SHEET_LINK, _facts(folder=False, writable=False), "AD-094"),
+        ("shop.book", SHEET_B, SHEET_LINK, None, "AD-071"),
+        ("shop.book", SHEET_A, "-", _facts(folder=False, owned=False), "AD-093"),
+    ],
+    ids=[
+        "folder of another",
+        "folder read only",
+        "folder in the bin",
+        "sheet of another",
+        "sheet read only",
+        "sheet in the bin",
+        "the same sheet",
+    ],
+)
+async def test_a_file_the_bot_may_not_use_is_not_saved(
+    owner: Owner, key: str, target: str, link: str, facts: FileFacts | None, rule_id: str
+) -> None:
+    """R-A20, E-D211: only the account's own file that it can write in; the step stays."""
+    owner.shop.drive.facts[target] = facts
+    await owner.change(key)
+
+    [answer] = await owner.say(link)
+
+    assert answer.rule_id == rule_id
+    assert facts is None or "Ajena" in answer.text
+    assert titles(answer) == ["Cancelar"]
+    assert await owner.rows() == {}
+    owner.shop.drive.facts.clear()
+    [next_step] = await owner.say(link)
+    assert next_step.rule_id in {"AD-074", "AD-076"}
+
+
 async def test_a_new_sheet_asks_which_of_its_tabs(owner: Owner) -> None:
     """R-A20, E-D203: file and tab change together, the tab picked from the file's own."""
     await owner.change("shop.book")
@@ -129,6 +172,7 @@ async def test_a_new_sheet_asks_which_of_its_tabs(owner: Owner) -> None:
     assert titles(tabs) == ["2027", "Cancelar"]
     [preview] = await owner.press(tabs, "2027")
     assert "Pestaña «2027»" in preview.text
+    assert "Hoja ejemplo" in preview.text
     await owner.press(preview, "Guardar")
 
     assert (owner.shop.current.book.spreadsheet_id, owner.shop.current.book.tab) == (SHEET_B, "2027")

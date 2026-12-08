@@ -109,15 +109,6 @@ class FakeFolders:
         is_folder = name is not None or file_id in self._items
         return FileFacts(name or file_id, is_folder=is_folder, owned=True, writable=True)
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the name of the folder, or ``None`` when the id is no folder."""
-        self.calls.append(("folder_name", (folder_id,)))
-        self._failures.check("folder_name")
-        if folder_id == self.root_id:
-            return folder_id
-        folders = (item for items in self._items.values() for item in items if item.is_folder)
-        return next((item.name for item in folders if item.id == folder_id), None)
-
     async def child(self, parent_id: str, name: str) -> DriveItem | None:
         """Return the entry called ``name`` in ``parent_id``, or ``None``."""
         self.calls.append(("child", (parent_id, name)))

@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from pydantic import BaseModel
 
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.kernel.storage import FileFacts
 
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
@@ -28,16 +29,20 @@ EXPENSES = "expenses"
 
 @dataclass(frozen=True)
 class FolderKind:
-    """A Drive folder id; ``name_of`` returns the folder's name, None when it is no folder (R-A20)."""
+    """A Drive folder id; ``look`` returns its facts, None when it is in the bin (R-A20)."""
 
-    name_of: Callable[[str], Awaitable[str | None]]
+    look: Callable[[str], Awaitable[FileFacts | None]]
 
 
 @dataclass(frozen=True)
 class SheetKind:
-    """A spreadsheet and a tab, stored as ``spreadsheet_id`` and ``tab``; ``tabs_of`` lists its tabs."""
+    """A spreadsheet and a tab, stored as ``spreadsheet_id`` and ``tab``.
+
+    ``tabs_of`` lists its tabs and ``look`` returns the file's facts, None when it is in the bin (R-A20).
+    """
 
     tabs_of: Callable[[str], Awaitable[Sequence[str]]]
+    look: Callable[[str], Awaitable[FileFacts | None]]
 
 
 @dataclass(frozen=True)

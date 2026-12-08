@@ -89,23 +89,6 @@ class GoogleFolders:
             writable=isinstance(allowed, dict) and allowed.get(right) is True,
         )
 
-    async def folder_name(self, folder_id: str) -> str | None:
-        """Return the folder's name, or None when the id is no folder or it is in the bin."""
-        async with storage_errors():
-            response = await self._http.get(
-                f"{DRIVE_URL}/files/{quote(folder_id, safe='')}",
-                params={"fields": "name,mimeType,trashed"},
-                headers=auth_headers(await self._tokens.token()),
-                timeout=TIMEOUT_S,
-            )
-            raise_google_error(response, self._account)
-            body = json_object(response)
-            if body.get("mimeType") != FOLDER_MIME or body.get("trashed") is True:
-                return None
-            if not isinstance(name := body.get("name"), str):
-                raise GoogleError()
-            return name
-
     async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:
         params = {
             "q": f"'{escape_query(parent_id)}' in parents and trashed = false{condition}",
