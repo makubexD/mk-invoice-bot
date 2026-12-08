@@ -35,7 +35,9 @@ PURCHASES = Catalog(
         "CP-018": "Guardados {n} precios, escritos por {who}, sin cotización.",
         "CP-019": "{supplier} respondió con un archivo.\n{file}",
         "CP-020": '{supplier} respondió sin cotización: "{snippet}"',
+        "CP-021": 'No entendí "{line}". Escribe todas las líneas de nuevo, por ejemplo: 100 gaseosa 500 ml.',
         "CP-022": "¿Qué producto ofrece en lugar de {product}? Escribe parte del nombre.",
+        "CP-023": 'No tengo "{text}" en el catálogo. Escribe todas las líneas de nuevo.',
         "CP-024": "¿La cotización dice hasta cuándo vale?",
         "CP-025": "Escribe la fecha (dd/mm).",
         "CP-026": "{reference} · {net} sin IGV ({gross} con IGV). Precios al historial.",
@@ -154,6 +156,7 @@ PURCHASES = Catalog(
         "CP-097": "Proveedores de {category}:",
         "CP-098": "¿De cuál compra copio las líneas?",
         "CP-099": "Ya está pedido todo lo de esta venta que tiene producto.",
+        "CP-100": '¿Cuál es "{text}"?',
         "CP-101": "Mis compras ({n})",
         "CP-102": "Compras ({n})",
         "CP-103": "Por producto",
@@ -216,6 +219,8 @@ PURCHASES = Catalog(
         "CP-161": "Otra cosa",
         "CP-162": "Recordar",
         "CP-163": "Más",
+        "CP-164": "Son demasiadas líneas: escribe hasta {n}.",
+        "CP-165": "Aún no hay compras que copiar.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
@@ -412,6 +417,7 @@ PURCHASES = Catalog(
         **dict.fromkeys(("CP-530", "CP-531"), LABEL),
     },
     samples={
+        "line": ("la línea escrita", "gaseosas"),
         "name": ("nombre de la persona", "Daniel"),
         "n": ("cuántos", "3"),
         "lines": ("líneas de productos", "200 × Gaseosa A 500 ml"),

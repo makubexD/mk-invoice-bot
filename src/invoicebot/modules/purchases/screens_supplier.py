@@ -35,15 +35,20 @@ async def start(
     if not lines:
         await ctx.reply("CP-099", record=number)
         return
-    state = {"number": number, "folder_id": folder_id, "lines": [_stored(line) for line in lines]}
+    state = {"number": number, "folder_id": folder_id, "lines": stored(lines)}
     await _first(ctx, state)
+
+
+async def choose(ctx: ModuleContext, lines: Sequence[records.Line]) -> None:
+    """Choose whom to ask for ``lines`` that come from no sale (R-Q51)."""
+    await _first(ctx, {"number": "", "folder_id": None, "lines": stored(lines)})
 
 
 async def _first(ctx: ModuleContext, state: dict[str, Any]) -> None:
     """CP-002 with the usual supplier, or CP-003 with the sellers; nobody chosen yet."""
     state = {**state, "chosen": [], "adding": False, "view": "first", "text": ""}
     await ctx.set_focus(CHOOSE, state)
-    lines = _lines(state)
+    lines = read_lines(state["lines"])
     found = await suggest.usual(ctx.conn, ctx.areas, lines, ctx.timezone)
     if found is None:
         await _sellers_list(ctx, state, 0)
@@ -67,12 +72,12 @@ async def _first(ctx: ModuleContext, state: dict[str, Any]) -> None:
 
 async def _sellers_list(ctx: ModuleContext, state: dict[str, Any], offset: int) -> None:
     """CP-003: every seller of these products, and "Otro proveedor"."""
-    lines = _lines(state)
+    lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
     rows = [button("sup", s.party.short_name, s.party.id) for s in offered.values()]
     await ctx.reply(
         "CP-003",
-        buttons=_paged(ctx, rows, offset, [button("supother", ctx.texts["CP-111"])]),
+        buttons=paged(ctx, rows, offset, [button("supother", ctx.texts["CP-111"])]),
         record=state["number"],
         lines=await _listing(ctx, lines),
     )
@@ -82,7 +87,7 @@ async def _others(ctx: ModuleContext, state: dict[str, Any], offset: int) -> Non
     """CP-004: the other sellers with their latest price, then "Otro proveedor" and "Volver"."""
     state = {**state, "adding": True, "view": "others"}
     await ctx.set_focus(CHOOSE, state)
-    lines = _lines(state)
+    lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
     chosen = state["chosen"]
     kept = suggest.sold_by(lines, offered.get(chosen[0]))
@@ -101,7 +106,7 @@ async def _others(ctx: ModuleContext, state: dict[str, Any], offset: int) -> Non
     names = [await _name(ctx, party_id) for party_id in chosen]
     await ctx.reply(
         "CP-004",
-        buttons=_paged(ctx, rows, offset, fixed),
+        buttons=paged(ctx, rows, offset, fixed),
         record=state["number"],
         suppliers=", ".join(names),
     )
@@ -194,18 +199,24 @@ async def _back(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _arg: str
 
 async def _finish(ctx: ModuleContext, state: dict[str, Any]) -> None:
     """Keep the lines the first supplier sells for every chosen one (R-Q54) and ask the place."""
-    lines = _lines(state)
+    lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
-    first = state["chosen"][0]
-    kept = {
-        "number": state["number"],
-        "folder_id": state["folder_id"],
-        "lines": [_stored(line) for line in suggest.sold_by(lines, offered.get(first))],
-        "suppliers": state["chosen"],
-    }
+    kept = suggest.sold_by(lines, offered.get(state["chosen"][0]))
+    await ask_place(ctx, state["number"], state["folder_id"], kept, state["chosen"])
+
+
+async def ask_place(
+    ctx: ModuleContext,
+    number: str,
+    folder_id: str | None,
+    lines: Sequence[records.Line],
+    suppliers: list[int],
+) -> None:
+    """CP-006 for these lines and suppliers; ``number`` is empty with no sale."""
+    kept = {"number": number, "folder_id": folder_id, "lines": stored(lines), "suppliers": suppliers}
     await ctx.set_focus(PLACE, kept)
-    name = await _name(ctx, first)
-    record = f"{state['number']} · {name}" if state["number"] else name
+    name = await _name(ctx, suppliers[0])
+    record = f"{number} · {name}" if number else name
     await ctx.reply("CP-006", record=record, supplier=name)
 
 
@@ -220,24 +231,30 @@ async def _home(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
     await SCREENS["home"](ctx, seams, msg, "")
 
 
-def _stored(line: records.Line) -> dict[str, Any]:
-    return {"product_id": line.product_id, "quantity": str(line.quantity), "unit": line.unit}
-
-
-def _lines(state: dict[str, Any]) -> list[records.Line]:
+def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
+    """Lines as the focus state keeps them."""
     return [
-        records.Line(row["product_id"], row["product_id"], Decimal(row["quantity"]), row["unit"])
-        for row in state["lines"]
+        {"product_id": line.product_id, "quantity": str(line.quantity), "unit": line.unit} for line in lines
     ]
 
 
-def _paged(ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button]) -> tuple[Button, ...]:
-    """A page of ``rows`` under the fixed ones, counted first (R-Q19)."""
+def read_lines(rows: Sequence[dict[str, Any]]) -> list[records.Line]:
+    """The lines :func:`stored` kept."""
+    return [
+        records.Line(row["product_id"], row["product_id"], Decimal(row["quantity"]), row["unit"])
+        for row in rows
+    ]
+
+
+def paged(
+    ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
+) -> tuple[Button, ...]:
+    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
     room = _ROWS - len(fixed)
     shown = rows[offset:]
     if len(shown) > room:
         room -= 1
-        shown = [*shown[:room], button("supmore", ctx.texts["CP-163"], offset + room)]
+        shown = [*shown[:room], button(more, ctx.texts["CP-163"], offset + room)]
     return (*shown, *fixed)
 
 

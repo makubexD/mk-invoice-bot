@@ -167,6 +167,13 @@ _LAST_ORDERS_SQL = """
                   WHERE l.version_id = v.id AND l.product_id = ANY(%s::bigint[]))
     ORDER BY r.confirmed_at DESC, r.id DESC
 """
+_RECENT_SQL = """
+    SELECT id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
+              final_version, folder_id, created_by
+    FROM purchases_requests
+    WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
+    ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s
+"""
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
@@ -193,6 +200,16 @@ async def asked_products(conn: AsyncConnection[Any], number: str) -> set[int]:
 async def last_orders(conn: AsyncConnection[Any], products: Sequence[int]) -> list[tuple[int, datetime]]:
     """Supplier and date of each confirmed order holding any of ``products``, newest first."""
     return await (await conn.execute(_LAST_ORDERS_SQL, (list(products),))).fetchall()
+
+
+async def recent(
+    conn: AsyncConnection[Any], creators: AbstractSet[str] | None, *, offset: int, limit: int
+) -> list[Request]:
+    """A page of the requests of ``creators`` (None: everyone's), newest first."""
+    params = {"creators": None if creators is None else list(creators), "offset": offset, "limit": limit}
+    async with conn.cursor(row_factory=class_row(Request)) as cursor:
+        await cursor.execute(_RECENT_SQL, params)
+        return await cursor.fetchall()
 
 
 async def create_request(
