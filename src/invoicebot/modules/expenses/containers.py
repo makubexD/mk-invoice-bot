@@ -106,6 +106,18 @@ async def unlink(conn: Conn, expense_id: int, container_id: int, *, actor: str, 
     return True
 
 
+async def release(
+    conn: Conn, expense_id: int, dropped: Collection[int], *, actor: str, now: datetime
+) -> None:
+    """Take the gasto out of a container that is no longer one, so it can go to another (R-W7)."""
+    cur = await conn.execute(
+        "SELECT container_id FROM expenses_containers WHERE expense_id = %s AND container_id = ANY(%s)",
+        (expense_id, list(dropped)),
+    )
+    if row := await cur.fetchone():
+        await unlink(conn, expense_id, row[0], actor=actor, now=now)
+
+
 async def _gastos(conn: Conn, rest: str, params: tuple[object, ...]) -> list[Gasto]:
     cur = await conn.execute(_GASTOS + rest, params)
     found = []
@@ -121,12 +133,14 @@ async def of_container(conn: Conn, container_id: int, skip: Collection[int] = ()
     return await _gastos(conn, " AND b.container_id = %s ORDER BY e.id", (list(skip), container_id))
 
 
-async def unlinked(conn: Conn, *, offset: int, limit: int, skip: Collection[int] = ()) -> list[Gasto]:
-    """The gastos with no container, newest first."""
+async def unlinked(
+    conn: Conn, *, offset: int, limit: int, skip: Collection[int] = (), dropped: Collection[int] = ()
+) -> list[Gasto]:
+    """The gastos with no container, newest first; one of a container in ``dropped`` has none."""
     return await _gastos(
         conn,
-        " AND b.expense_id IS NULL ORDER BY e.id DESC OFFSET %s LIMIT %s",
-        (list(skip), offset, limit),
+        " AND (b.expense_id IS NULL OR b.container_id = ANY(%s)) ORDER BY e.id DESC OFFSET %s LIMIT %s",
+        (list(skip), list(dropped), offset, limit),
     )
 
 
