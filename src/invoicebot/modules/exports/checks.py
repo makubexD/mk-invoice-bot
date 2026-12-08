@@ -10,6 +10,8 @@ from typing import Literal
 from invoicebot.modules.exports.unit import code
 
 Mark = Literal["✓", "✗", "?"]
+#: A document's number as a person may type it.
+DOC_NUMBER = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
 _PLATE = r"(?=[0-9]{0,2}[A-Z])[A-Z0-9]{3}-[0-9]{3}"
 #: What another value of the same fact looks like in a document, by unit column.

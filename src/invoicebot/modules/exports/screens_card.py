@@ -33,6 +33,7 @@ _DOES = {
     "unit": ("unit", "EM-120"),
     "guide": ("guide", "EM-125"),
     "ticket": ("ticket", "EM-159"),
+    "packing": ("packing", "EM-130"),
 }
 
 
@@ -109,9 +110,11 @@ async def _buttons(
     if operation.state != "open":
         return (files,)
     does: tuple[Button, ...] = ()
-    if (
-        found := _DOES.get(steps.next_step(operation, unit, await documents.get(ctx.conn, operation.id)))
-    ) is not None:
+    noted = await documents.get(ctx.conn, operation.id)
+    found = _DOES.get(steps.next_step(operation, unit, noted))
+    if found == _DOES["packing"] and noted.packing_list_at is not None:
+        found = ("invoice", "EM-133")  # the list is done; the step still waits for the invoice
+    if found is not None:
         does = (button(found[0], ctx.texts[found[1]], operation.id),)
     if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)

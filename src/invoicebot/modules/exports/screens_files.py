@@ -4,13 +4,13 @@ from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.drive_links import file_url
-from invoicebot.kernel.files import MediaFile, MediaRefused, MediaUnavailable
+from invoicebot.kernel.files import FileText, MediaFile, MediaRefused, MediaUnavailable
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import drive, records, rights
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.sales import api as sales_api
@@ -31,6 +31,8 @@ KINDS = {
 }
 #: A photo or a PDF; anything else is refused before it is read.
 _EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
+#: An invoice may also be its XML (R-E24).
+_INVOICE_EXTENSIONS = _EXTENSIONS | {"application/xml": "xml", "text/xml": "xml"}
 _MAX_BYTES = 10 * 1024 * 1024
 # shortcut: the newest files only, so the message stays under P1's 1024 characters.
 _LISTED = 6
@@ -101,34 +103,38 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         await _ask(ctx, operation, kind)
         return
     sent = msg.attachments[0]
-    if sent.mime not in _EXTENSIONS or sent.size > _MAX_BYTES:
+    if sent.mime not in _extensions(kind) or sent.size > _MAX_BYTES:
         await ctx.reply("EM-064", record=operation.number)
         return
     try:
         async with seams.slots.hold():
             media = await seams.media.read(msg.channel, sent)
             file_id, name = await _save(ctx, seams, operation, kind, media)
-            text = await _read_text(seams, media) if kind in FILED else ""
+            read = await _read(seams, media) if kind in FILED else FileText("")
     except (MediaUnavailable, MediaRefused, StorageUnavailable):
         await ctx.reply("EM-064", record=operation.number)  # nothing is recorded; the step stays
         return
     new = records.NewFile(kind, file_id, name, source_message_id=msg.external_id)
-    await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
+    added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
     await ctx.close_focus()
     if (follow := FILED.get(kind)) is None:
         await show_files(ctx, operation)
         return
-    await follow(ctx, seams, operation, text)
+    await follow(ctx, seams, operation, Upload(added, read))
 
 
-async def _read_text(seams: Seams, media: MediaFile) -> str:
-    """The file's text; empty when it cannot be read, since the file is filed all the same (R-E16)."""
+def _extensions(kind: str) -> dict[str, str]:
+    return _INVOICE_EXTENSIONS if kind == "invoice" else _EXTENSIONS
+
+
+async def _read(seams: Seams, media: MediaFile) -> FileText:
+    """What the file says; empty when it cannot be read, since the file is filed all the same (R-E16)."""
     if seams.reader is None:
-        return ""
+        return FileText("")
     try:
-        return (await seams.reader.read(media)).text
+        return await seams.reader.read(media)
     except (MediaUnavailable, MediaRefused):
-        return ""
+        return FileText("")
 
 
 async def _save(
@@ -137,11 +143,11 @@ async def _save(
     """Put the file in Drive; its type is the one that was read, not the one announced.
 
     Raises:
-        MediaRefused: what was read is neither a photo nor a PDF.
+        MediaRefused: what was read is not a type this kind takes.
         StorageUnavailable: Drive cannot be used now.
     """
-    if (ext := _EXTENSIONS.get(media.mime)) is None:
-        raise MediaRefused("not a photo or a PDF")
+    if (ext := _extensions(kind).get(media.mime)) is None:
+        raise MediaRefused("not a type this kind of file takes")
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is None:
         raise RuntimeError("an operation without its quotation")

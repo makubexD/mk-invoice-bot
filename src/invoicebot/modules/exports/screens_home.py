@@ -76,7 +76,11 @@ async def _waiting(ctx: ModuleContext, operation: records.Operation) -> str:
     if sale is not None and sale.state == "cancelled":
         return "EM-511"
     unit = await records.get_unit(ctx.conn, operation.id)
-    return _WAITING[steps.next_step(operation, unit, await documents.get(ctx.conn, operation.id))]
+    noted = await documents.get(ctx.conn, operation.id)
+    waits = steps.next_step(operation, unit, noted)
+    if waits == "packing" and noted.packing_list_at is not None:
+        return "EM-507"  # the list is done; the step still waits for the invoice
+    return _WAITING[waits]
 
 
 @screen("list")

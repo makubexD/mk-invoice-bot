@@ -385,6 +385,14 @@ async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new
     return added
 
 
+async def set_read(conn: AsyncConnection[Any], file_id: int, doc: str | None, total: Decimal | None) -> None:
+    """Keep the number and total a filed document states; a None leaves what was there."""
+    await conn.execute(
+        "UPDATE exports_files SET doc = coalesce(%s, doc), total = coalesce(%s, total) WHERE id = %s",
+        (doc, total, file_id),
+    )
+
+
 async def files_of(conn: AsyncConnection[Any], operation_id: int) -> list[File]:
     """The operation's files, oldest first."""
     async with conn.cursor(row_factory=class_row(File)) as cur:

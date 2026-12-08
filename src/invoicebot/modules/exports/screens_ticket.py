@@ -15,7 +15,7 @@ from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import checks, documents, records, ticket, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_place import workable
 from invoicebot.modules.exports.screens_unit import note
@@ -82,8 +82,9 @@ def _rows(found: Sequence[checks.Check]) -> list[dict[str, str]]:
     return rows
 
 
-async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation, text: str) -> None:
+async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation, upload: Upload) -> None:
     """A new ticket replaces what an earlier one said."""
+    text = upload.read.text
     weight = ticket.net_weight(text)
     changes = {"ticket_kg": weight, "ticket_at": ctx.now}
     await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)

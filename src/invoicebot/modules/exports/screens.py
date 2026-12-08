@@ -7,7 +7,7 @@ from dataclasses import dataclass
 
 from invoicebot.kernel import screens as kernel_screens
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.files import FileReader, Media, SlowSlots
+from invoicebot.kernel.files import FileReader, FileText, Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
@@ -35,6 +35,14 @@ Screen = kernel_screens.Screen[Seams]
 screen, step, button = TABLE.screen, TABLE.step, TABLE.button
 
 
-#: What takes the text read from a filed document, by its kind, and answers in place of the file list.
-type Filed = Callable[[ModuleContext, Seams, records.Operation, str], Awaitable[None]]
+@dataclass(frozen=True, slots=True)
+class Upload:
+    """A document just filed and what was read from it; empty when nothing could be (R-E16)."""
+
+    file: records.File
+    read: FileText
+
+
+#: What takes a filed document, by its kind, and answers in place of the file list.
+type Filed = Callable[[ModuleContext, Seams, records.Operation, Upload], Awaitable[None]]
 FILED: dict[str, Filed] = {}

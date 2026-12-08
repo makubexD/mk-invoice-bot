@@ -388,6 +388,10 @@ EM-532 "Firma del packing".
 
 Added in E6b step 10: EM-533 "Nuevo PDF", the button of R-E23.
 
+Added in E6b step 11: EM-534 "{lines}", the message without buttons with the invoice lines past the ninth (R-E24).
+EM-134 has no text of its own: the "Nota de crédito" button reads EM-165, since two equal labels would refuse each
+other's restore (R-A6).
+
 Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-038 "Aún no hay archivos.".
 
 ## 6. Decisions

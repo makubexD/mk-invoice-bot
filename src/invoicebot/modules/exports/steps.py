@@ -45,7 +45,7 @@ def steps(
     noted = noted or Documents(operation.id)
     done += [
         ("ticket", noted.ticket_kg is not None),
-        ("packing", noted.packing_list_at is not None),
+        ("packing", noted.packing_list_at is not None and noted.invoice_ok_at is not None),
         ("bl", noted.bl_approved_at is not None),
         ("sailing", noted.sailed_on is not None),
     ]
