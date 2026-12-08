@@ -39,3 +39,18 @@ Test: `uv run pytest -q tests/integration/test_admin_modules.py`
 Files: `docs/turn-on.md`, `docs/runbook.md`.
 
 Test: `npx prettier --check docs/turn-on.md`
+
+## Notes for the steps (not steps)
+
+- Amend the admin spec explicitly: §1 keeps module switches and accounts on the host, E-D251 the mailbox, E-D252 new
+  bank accounts. Rows 3 and 4 change all of these; give each its decision.
+- Readers of `erp.yaml` that must use the effective config: `erp_seams` (`SeamInputs.erp()` and its `override`),
+  `app._erp_google_accounts`, `cli` sign-in scopes, `telegram commands` and catalog-load.
+- Restart through `app._start_config_reload` (single-flight, then SIGTERM; compose has `restart: always`).
+- A switch or a half-filled section never stops the app or `/admin`: test each module on with an empty and a broken one.
+- A half-filled section may be saved while off; the full model decides at switch-on. Prerequisites need no table:
+  rebuild with `build_modules` and compare `off`.
+- Sign-in scopes should also cover a module that has saved settings, so a file can be checked (R-A20) before the
+  switch. Without a token, say it needs the server sign-in.
+- A bank password secret is picked from the `bank_*` names, never typed.
+- `sales` and `purchases` also need `mail.account` and `operations_folder_id` among the settings.

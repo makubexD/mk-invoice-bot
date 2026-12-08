@@ -12,7 +12,7 @@ Files: `src/invoicebot/kernel/module_health.py` (new), `kernel/wiring.py`, `kern
 - A bad `mail`, `operations_folder_id`, `notices`, bot name or module section drops only that key. A bad `enabled`,
   unknown top-level key or unreadable file still turns every module off.
 
-Test: `uv run pytest -q tests/unit/test_module_health.py tests/unit/test_erp_wiring.py`
+Test: `uv run pytest -q tests/unit/test_module_health.py tests/integration/test_kernel_wiring.py`
 
 ## Step 2: The check script checks every module `[inline: shares step 1's build]`
 
