@@ -154,6 +154,9 @@ class ModuleContext(Protocol):
     def person_added(self, person: DbPerson) -> None:
         """Make a just-added database person known to the sender check at once."""
 
+    def person_removed(self, profile_id: str) -> None:
+        """Have the sender check forget a removed person after the commit (R-K34)."""
+
     @property
     def settings(self) -> LiveSettings:
         """Every enabled module's settings as they are now (admin spec R-A16)."""
