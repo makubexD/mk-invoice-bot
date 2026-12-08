@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from dataclasses import replace
 from decimal import Decimal
 from io import BytesIO
@@ -13,7 +14,7 @@ from PIL import Image
 
 from invoicebot.modules.exports import packing_pdf
 from invoicebot.modules.exports.packing_data import WORD_IDS, Line, PackingList
-from invoicebot.modules.exports.packing_pdf import FontMissing, Images, draw
+from invoicebot.modules.exports.packing_pdf import FontMissing, Images, draw, split
 from invoicebot.modules.exports.texts_es import EXPORTS
 
 
@@ -112,3 +113,37 @@ def test_draw_without_a_font_names_it(tmp_path: Path, monkeypatch: pytest.Monkey
 
     with pytest.raises(FontMissing, match=r"Carlito-Regular\.ttf"):
         draw(_list(), Images())
+
+
+@pytest.mark.parametrize(("count", "pages"), [(1, 1), (11, 1), (12, 2), (25, 2), (40, 2), (80, 4)])
+def test_draw_any_number_of_lines_closes_on_the_last_page_only(count: int, pages: int) -> None:
+    """R-E38: every line once and in order, the totals never alone, "Page i of n" past one page."""
+    lines = tuple(
+        Line(Decimal(1), f"Bebida Ejemplo {number:03}", Decimal(1), Decimal(1)) for number in range(count)
+    )
+    images = Images(logo=_png())
+
+    pdf = draw(_list(lines=lines, gross_total_kg=Decimal(count)), images)
+    texts = _pages(pdf)
+
+    assert len(texts) == pages
+    printed = [re.findall(r"Bebida Ejemplo (\d{3})", text) for text in texts]
+    assert [int(number) for page in printed for number in page] == list(range(count))
+    assert printed[-1]
+    assert ["Signature & Stamp" in text for text in texts] == [False] * (pages - 1) + [True]
+    assert ["Total of Packages" in text for text in texts] == [False] * (pages - 1) + [True]
+    assert ["(2) Buyer/Consignee" in text for text in texts] == [True] + [False] * (pages - 1)
+    assert all("Description of Goods" in text for text in texts)
+    for number, text in enumerate(texts, start=1):
+        assert (f"Page {number} of {pages}" in text) == (pages > 1)
+    document = pypdfium2.PdfDocument(pdf)
+    assert all(any(isinstance(item, pypdfium2.PdfImage) for item in page.get_objects()) for page in document)
+
+
+def test_split_keeps_every_line_and_never_leaves_the_closing_alone() -> None:
+    """R-E38: up to 500 lines."""
+    for count in range(1, 501):
+        pages = split(count)
+
+        assert sum(pages) == count
+        assert all(pages)

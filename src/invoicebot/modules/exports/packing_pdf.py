@@ -41,8 +41,14 @@ _LEFT, _MIDDLE, _RIGHT = 40.6, 354.1, 558.9
 _COLUMNS = (_LEFT, 78.0, _MIDDLE, 407.4, 454.4, 505.9, _RIGHT)
 #: The right edges of the four weight columns.
 _WEIGHTS = (402.2, 449.4, 501.2, 554.3)
-#: The lines one page takes with the parties above them and the closing block below.
-_ONE_PAGE = 11
+#: The lines a page takes: the first has the parties above them, and the last the closing block below.
+_FIRST_WITH_CLOSING, _FIRST = 11, 24
+_NEXT_WITH_CLOSING, _NEXT = 17, 34
+#: The fewest lines kept for the last page, so the closing block is never alone.
+_CARRIED = 3
+#: A later page starts its table this far above where the first page does.
+_LATER_SHIFT = 112 - 259.5
+_PITCH = 13.93
 
 
 @dataclass(frozen=True, slots=True)
@@ -170,9 +176,9 @@ def _parties(page: _Page, data: PackingList) -> None:
         page.down(x, 144.7, 260)
 
 
-def _titles(page: _Page, words: Mapping[str, str]) -> None:
+def _titles(page: _Page, words: Mapping[str, str], shift: float) -> None:
     """The column titles, wrapped to their columns and centred in the heading's height."""
-    top, bottom, pitch = 259.5, 303.9, 9.85
+    top, bottom, pitch = 259.5 + shift, 303.9 + shift, 9.85
     for number, (left, right) in enumerate(pairwise(_COLUMNS)):
         room, size = right - left - 3, _SMALL
         parts = simpleSplit(words[f"EM-{308 + number}"], _TEXT, size, room)
@@ -186,14 +192,17 @@ def _titles(page: _Page, words: Mapping[str, str]) -> None:
     page.across(bottom)
 
 
-def _table(page: _Page, data: PackingList, lines: Sequence[Line], bottom: float) -> None:
-    _titles(page, data.words)
+def _table(page: _Page, words: Mapping[str, str], lines: Sequence[Line], shift: float, bottom: float) -> None:
+    """The column titles ``shift`` from their first-page place, the lines and the frame down to ``bottom``."""
+    _titles(page, words, shift)
     for x in _COLUMNS:
-        page.down(x, 259.5, bottom)
-    count = len(lines)
-    pitch = 13.93 if count <= 7 else min(11.0 if count > 9 else 92.8 / (count - 1), 13.93)
+        page.down(x, 259.5 + shift, bottom)
+    # Eight to eleven lines close up to stay above the cases; only a page with the parties needs it.
+    pitch = _PITCH
+    if shift == 0 and 7 < len(lines) <= _FIRST_WITH_CLOSING:
+        pitch = 11.0 if len(lines) > 9 else min(92.8 / (len(lines) - 1), _PITCH)
     for index, line in enumerate(lines):
-        row = 314.2 + index * pitch
+        row = 314.2 + shift + index * pitch
         page.text(59.3, row, plain(line.quantity), align=0.5, fit=35)
         page.text(83.5, row, line.description, fit=268)
         weights = (line.net_kg, line.gross_kg / line.quantity, line.quantity * line.net_kg, line.gross_kg)
@@ -260,27 +269,54 @@ def _signature(page: _Page, data: PackingList, images: Images, shift: float) -> 
         page.text(166.6, 590 + shift + index * 10, part, fit=185)
 
 
+def split(count: int) -> list[int]:
+    """How many of ``count`` lines each page takes; the last also takes the closing block (R-E38)."""
+    if count <= _FIRST_WITH_CLOSING:
+        return [count]
+    pages: list[int] = []
+    left, room = count, _FIRST
+    while left > room:
+        pages.append(min(room, left - _CARRIED))
+        left -= pages[-1]
+        room = _NEXT
+    if left > (_NEXT_WITH_CLOSING if pages else _FIRST_WITH_CLOSING):  # the lines fit, the closing does not
+        pages.append(left - _CARRIED)
+        left = _CARRIED
+    return [*pages, left]
+
+
 def draw(data: PackingList, images: Images) -> bytes:
-    """The list as a PDF.
+    """The list as a PDF of as many letter pages as its lines need.
 
     Raises:
         FontMissing: a font of the page is not installed.
-        ValueError: more lines than one page takes.
     """
     _register(FONT_DIRS)
-    if len(data.lines) > _ONE_PAGE:
-        # shortcut: one page only; the page split (R-E38) is the next step of this phase.
-        raise ValueError(f"{len(data.lines)} lines do not fit one page")
     output = BytesIO()
     canvas = Canvas(output, pagesize=(_WIDTH, _HEIGHT), initialFontName=_TEXT)
     canvas.setTitle(data.words["EM-302"])
     page = _Page(canvas)
-    shift = max(0, len(data.lines) - 9) * 11.0
-    _letterhead(page, data, images)
-    _parties(page, data)
-    _table(page, data, data.lines, 443.5 + shift)
-    _totals(page, data, shift)
-    _signature(page, data, images, shift)
-    canvas.showPage()
+    counts = split(len(data.lines))
+    start = 0
+    for number, count in enumerate(counts, start=1):
+        first, last = number == 1, number == len(counts)
+        lines = data.lines[start : start + count]
+        start += count
+        _letterhead(page, data, images)
+        if first:
+            _parties(page, data)
+        shift = 0.0 if first else _LATER_SHIFT
+        if last:
+            # Only a first page that is also the last grows past nine lines.
+            grown = max(0, count - 9) * 11.0 if first else 0.0
+            _table(page, data.words, lines, shift, 443.5 + grown)
+            _totals(page, data, grown)
+            _signature(page, data, images, grown)
+        else:
+            _table(page, data.words, lines, shift, 314.2 + shift + count * _PITCH)
+        if len(counts) > 1:
+            label = data.words["EM-328"].replace("{page}", str(number)).replace("{pages}", str(len(counts)))
+            page.text(_RIGHT, 140 if first else 110, label, _Style(size=7), align=1)
+        canvas.showPage()
     canvas.save()
     return output.getvalue()
