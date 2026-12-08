@@ -56,7 +56,8 @@ HASH_KEY = "synthetic-hash-key"
 TITLE_MAX_CHARS = 20
 MAX_LIST_ROWS = 10
 TEXT_WITH_BUTTONS_MAX_CHARS = 1024
-_NEXT_UPDATE_ID = itertools.count(1)
+#: Its own range: the owner's messages stay stored, and a repeated id is dropped as a redelivery (R-K7).
+_NEXT_UPDATE_ID = itertools.count(7_000_000)
 #: The bank's section with one account whose first month is long closed, so its statement is missing.
 BANK_SETTINGS = """\
 modules:
