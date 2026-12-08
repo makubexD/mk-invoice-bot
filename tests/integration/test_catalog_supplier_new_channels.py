@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any
 
 import pytest
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -242,6 +243,7 @@ async def _recheck(pool: Pool, port: FakeSunat) -> None:
         address_taken_for(cfg, senders),
         cfg.owner.timezone,
         MenuSlot(),
+        code_key=CODE_KEY,
     )
     await task.run(
         KernelTaskContext(pool, module, services, merge([CATALOG]), OWNER, lambda: NOW, timedelta(minutes=30))

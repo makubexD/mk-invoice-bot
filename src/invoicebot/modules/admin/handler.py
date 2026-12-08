@@ -24,9 +24,9 @@ from zoneinfo import ZoneInfo
 from psycopg.errors import UniqueViolation
 
 from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel import store
+from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.access import Roles, areas_for, may_revoke
-from invoicebot.kernel.people import hash_code, new_invite_code, normalize_whatsapp
+from invoicebot.kernel.people import new_invite_code, normalize_whatsapp
 from invoicebot.kernel.registry import (
     AREA_TITLES,
     AREAS,
@@ -37,6 +37,7 @@ from invoicebot.kernel.registry import (
     command_word,
 )
 from invoicebot.modules.admin import (
+    join,
     messages,
     notices,
     person_email,
@@ -80,6 +81,7 @@ END_PREFIX = f"{PREFIX}end_"
 END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
 LINK_PREFIX = f"{PREFIX}wlink_"
+UNLINK_PREFIX = f"{PREFIX}wunlink_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -156,7 +158,8 @@ class AdminHandler:
     """Answers each admin message; it needs capture's roles to show and protect everyone's areas.
 
     ``bot_username`` is the bot's Telegram username for invite links, or None when invites go
-    by WhatsApp only (E-D012). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
+    by WhatsApp only (E-D012). With ``whatsapp_number``, WhatsApp codes are answered as links
+    (R-K27). ``catalog_enabled`` adds the "Catálogo" row to the menu (R-C3) and
     ``bank_enabled`` the "Estados de cuenta" row after it (R-G29). "Avisos" follows them when a
     module sends notices (R-Q6).
     """
@@ -166,11 +169,13 @@ class AdminHandler:
         roles: Roles,
         bot_username: str | None = None,
         *,
+        whatsapp_number: str | None = None,
         catalog_enabled: bool = False,
         bank_enabled: bool = False,
     ) -> None:
         self._roles = roles
         self._bot_username = bot_username
+        self._whatsapp_number = whatsapp_number
         self._catalog_enabled = catalog_enabled
         self._bank_enabled = bank_enabled
         self._screens: dict[str, _Screen] = {
@@ -183,7 +188,7 @@ class AdminHandler:
             DONE_BUTTON: self._areas_done,
             TELEGRAM_BUTTON: self._invite_by_telegram,
             WHATSAPP_BUTTON: partial(_ask_number, menu=self._menu),
-            NO_NUMBER_BUTTON: partial(_invite_by_code, menu=self._menu),
+            NO_NUMBER_BUTTON: partial(_invite_by_code, number=whatsapp_number, menu=self._menu),
             COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
@@ -201,6 +206,9 @@ class AdminHandler:
             (END_PAIR_PREFIX, self._end_pair),
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
+            (UNLINK_PREFIX, self._unlink_whatsapp),
+            (join_requests.APPROVE_PREFIX, _approve),
+            (join_requests.REJECT_PREFIX, join.reject),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -270,6 +278,9 @@ class AdminHandler:
         if not state["areas"]:
             await ctx.reply("AD-010", buttons=_area_choices(ctx.texts, state["areas"]))
             return
+        if "request" in state:  # they already wrote to the bot: no channel to ask (R-K33)
+            await join.admit(ctx, state)
+            return
         await ctx.set_focus(INVITE_CHANNEL_STEP, state)
         channels = [Button(id=WHATSAPP_BUTTON, title=texts.WHATSAPP)]
         if self._bot_username is not None:
@@ -321,12 +332,26 @@ class AdminHandler:
         if person is None or not self._may_link(ctx.person, person.profile_id):
             await self._pick(ctx, tag)
             return
+        if await store.whatsapp_linked(ctx.conn, person.profile_id):
+            await self._pick(ctx, tag)  # an old button: unlink first (R-K29)
+            return
         code = new_invite_code()
         link = store.LinkCode(person.profile_id, ctx.person)
-        await store.create_link_code(ctx.conn, hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
+        await store.create_link_code(ctx.conn, ctx.hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
         await ctx.audit("link_code_created", person.profile_id, {})
         await ctx.close_focus()
-        await ctx.reply("AD-095", name=person.display_name, invite=f"inv-{code}")
+        await _give_code(ctx, person.display_name, code, self._whatsapp_number)
+
+    async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
+        """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
+        person = await _person_by_tag(ctx, tag)
+        if person is None or not self._may_link(ctx.person, person.profile_id):
+            await self._pick(ctx, tag)
+            return
+        await store.unlink_whatsapp(ctx.conn, person.profile_id)
+        await ctx.audit("whatsapp_unlinked", person.profile_id, {})
+        await ctx.close_focus()
+        await ctx.reply("AD-139", name=person.display_name)
 
     def _may_link(self, actor: str, target: str) -> bool:
         """Whether ``actor`` may give ``target`` a link code (E-D215).
@@ -374,7 +399,11 @@ class AdminHandler:
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
         if self._may_link(ctx.person, person.profile_id):
-            rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
+            linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
+            prefix, title = (
+                (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
+            )
+            rows.append(Button(id=f"{prefix}{tag}", title=ctx.texts[title]))
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
@@ -689,8 +718,27 @@ async def _take_name(ctx: ModuleContext, text: str) -> None:
         await ctx.reply("AD-008")
         return
     state: dict[str, Any] = {"name": name, "areas": []}
+    asked = _step_state(ctx, INVITE_NAME_STEP)
+    if asked is not None and "request" in asked:
+        state["request"] = asked["request"]
+    await _ask_areas(ctx, state)
+
+
+async def _ask_areas(ctx: ModuleContext, state: dict[str, Any]) -> None:
+    """Ask the areas of the person being invited or let in (AD-009)."""
     await ctx.set_focus(INVITE_AREAS_STEP, state)
-    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, []), name=name)
+    await ctx.reply("AD-009", buttons=_area_choices(ctx.texts, state["areas"]), name=state["name"])
+
+
+async def _approve(ctx: ModuleContext, raw_id: str) -> None:
+    """Start letting in the request's sender: their areas, and their name when none came (R-K33)."""
+    if (asked := await join.open_request(ctx, raw_id)) is None:
+        return
+    if not asked.name:
+        await ctx.set_focus(INVITE_NAME_STEP, {"request": asked.id})
+        await ctx.reply("AD-008")
+        return
+    await _ask_areas(ctx, {"name": asked.name, "areas": [], "request": asked.id})
 
 
 async def _choose_area(ctx: ModuleContext, area: str, *, menu: _Screen) -> None:
@@ -720,21 +768,29 @@ async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str)
     """Store a one-use invite, close the focus and return its code; only the hash is kept (E-D012)."""
     code = new_invite_code()
     invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
-    await store.create_invite(ctx.conn, hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
+    await store.create_invite(ctx.conn, ctx.hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
     # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
     await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": channel})
     await ctx.close_focus()
     return code
 
 
-async def _invite_by_code(ctx: ModuleContext, *, menu: _Screen) -> None:
+async def _give_code(ctx: ModuleContext, name: str, code: str, number: str | None) -> None:
+    """Answer a WhatsApp code: the ``wa.me`` link that types it (AD-012, R-K27), else the code (AD-095)."""
+    if number is None:
+        await ctx.reply("AD-095", name=name, invite=f"inv-{code}")
+        return
+    await ctx.reply("AD-012", name=name, link=f"https://wa.me/{number}?text=inv-{code}")
+
+
+async def _invite_by_code(ctx: ModuleContext, *, number: str | None, menu: _Screen) -> None:
     """Invite a person whose number the admin cannot use: answer the code they send (AD-095, R-K26)."""
     state = _step_state(ctx, INVITE_NUMBER_STEP)
     if state is None:
         await menu(ctx)
         return
     code = await _store_invite(ctx, state, "whatsapp")
-    await ctx.reply("AD-095", name=state["name"], invite=f"inv-{code}")
+    await _give_code(ctx, state["name"], code, number)
 
 
 async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:

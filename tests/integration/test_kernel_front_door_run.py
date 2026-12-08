@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection, errors
 from psycopg.pq import TransactionStatus
 from psycopg_pool import AsyncConnectionPool
@@ -70,7 +71,12 @@ def _module(name: str, area: str, prefix: str, handler: "RecordingHandler | Text
 
 def _services(senders: DbSenders | None = None, slot: MenuSlot | None = None) -> KernelServices:
     return KernelServices(
-        senders or DbSenders(), lambda _id: DEFAULT_CHANNEL, lambda _c, _s: False, "UTC", slot or MenuSlot()
+        senders or DbSenders(),
+        lambda _id: DEFAULT_CHANNEL,
+        lambda _c, _s: False,
+        "UTC",
+        slot or MenuSlot(),
+        code_key=CODE_KEY,
     )
 
 

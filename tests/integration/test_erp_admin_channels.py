@@ -17,6 +17,7 @@ from uuid import uuid4
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -56,7 +57,8 @@ HASH_KEY = "synthetic-hash-key"
 TITLE_MAX_CHARS = 20
 MAX_LIST_ROWS = 10
 TEXT_WITH_BUTTONS_MAX_CHARS = 1024
-_NEXT_UPDATE_ID = itertools.count(1)
+#: Its own range: the owner's messages stay stored, and a repeated id is dropped as a redelivery (R-K7).
+_NEXT_UPDATE_ID = itertools.count(7_000_000)
 #: The bank's section with one account whose first month is long closed, so its statement is missing.
 BANK_SETTINGS = """\
 modules:
@@ -227,7 +229,7 @@ async def chats(
     """Build the front door over clean kernel tables, with admin and, if asked, catalog and bank."""
     async with db_pool.connection() as conn:
         await clear_expenses(conn)  # the bank reads its filed statements
-        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people"):
+        for table in ("outbox", "k_grants", "k_audit", "k_focus", "k_people", "k_invites"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - fixed table names
     cfg = _config()
     modules = {"admin": True, "catalog": catalog_enabled, "bank": bank_enabled}
@@ -241,7 +243,7 @@ async def chats(
         media=FakeMedia(),
         pdf_unlocker=_Unlocker(),
     )
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps)
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, deps=deps, code_key=CODE_KEY)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES

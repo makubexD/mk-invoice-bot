@@ -53,6 +53,13 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K24 | (E1b) After a grant, a removal, a cover or a used invite, the affected person's Telegram Menú is published again once the change is committed. A failed publish is logged and never undoes the change. A cover reaching its date does not republish (no background job before E2); a stale Menú entry answers `K-002`. |
 | R-K25 | (E1b) Telling another person (cover started or ended, invite used) goes through the outbox to that person: a database person's only channel; else the config profile's preferred channel; else its only channel with an id; else Telegram. On WhatsApp outside the 24-hour window such a notice fails like any message without a template; the change it reports still stands. |
 | R-K26 | (E1b) A WhatsApp user with a username may reach the bot without a phone number. The admin can invite them without a number ("No tengo el número"), or link their WhatsApp to a person already in the bot ("Vincular WhatsApp"). Both answer a one-time code, `inv-<code>`, valid for 24 hours, that the person sends to the bot from WhatsApp. |
+| R-K27 | WhatsApp invite by link: when `erp.yaml` has `whatsapp_bot_number`, the code answers of R-K26 are the link `https://wa.me/<number>?text=inv-<code>` (AD-012). Opening it writes the code; the person only presses send. Without the key the bot answers the code (AD-095). One use, 24 hours, only the keyed hash stored. |
+| R-K28 | A sender with 5 failed codes in 24 hours has further codes ignored, on both channels. |
+| R-K29 | A person with a WhatsApp linked by code shows "Desvincular WhatsApp" in place of "Vincular WhatsApp"; pressing it removes the link and ends their open link codes. A new link code ends the person's earlier unused ones. Who may unlink is who may link (E-D215). |
+| R-K30 | Request to join (admin module on): a private message from an unknown sender that is not a code gets one short answer (K-017), and the owner gets AD-140 with "Aprobar" and "Rechazar". Further messages from that sender get nothing, and a sender with no usable address is ignored. |
+| R-K31 | A request keeps the channel, a keyed digest of the sender, the address needed to answer, the channel profile name (at most 40 characters), the contact the owner can check (WhatsApp number or Telegram @username) and its times. Never the message, a file or its caption. |
+| R-K32 | Requests are bounded (`join_requests` in `erp.yaml`): at most 10 waiting, at most 20 new in 24 hours, a waiting one expires after 7 days. Over a limit the sender is ignored. |
+| R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -107,6 +114,7 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | K-009 | Aún no hay comandos para {areas}. |
 | K-010 | Estás en {area}. ¿Qué hago con {file}? |
 | K-011 | ¿Adjunto {file} a {record}? |
+| K-017 | Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré. |
 | K-112 | Adjuntar aquí |
 | K-113 | Es una factura |
 | K-114 | Adjuntar |
@@ -130,6 +138,14 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-096 | {name} ya puede escribir al bot desde su WhatsApp. |
 | AD-136 | No tengo el número |
 | AD-137 | Vincular WhatsApp |
+| AD-138 | Desvincular WhatsApp |
+| AD-139 | Listo: {name} ya no puede escribir desde ese WhatsApp. |
+| AD-140 | {name} quiere usar el bot por {channel} ({contact}). Aprueba solo si sabes quién es. |
+| AD-141 | Listo: no se te preguntará de nuevo por esa persona. |
+| AD-142 | Esa solicitud ya fue respondida o venció. |
+| AD-143 | Aprobar |
+| AD-144 | Rechazar |
+| AD-145 | sin número ni usuario |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |
@@ -169,3 +185,8 @@ name cut to 20 characters.
 | E-D014 | (E1b) Menú republishing happens after commit, through a `MenuRefresher` the Telegram wiring builds with its client. A handler only asks for it (`ctx.refresh_menu(profile_id)`); it never holds the client. |
 | E-D214 | WhatsApp identity: a phone number that names a profile wins, and the message then binds its `from_user_id` to that profile (one id per profile). Without a phone, a binding counts only while the number it was learned with still belongs to the profile, or, for a code-linked binding (no number), while the profile exists. Sends use the phone (`to`) when the profile has one, else the id (`recipient`). A changed user id is not followed: the admin links again. |
 | E-D215 | WhatsApp codes reuse E-D012. An unknown WhatsApp sender whose whole text is `inv-<code>` redeems an invite (`k_invites`) or a link code (`k_link_codes`). A used, expired or unknown code gets no answer: the bot has no profile to address. A new person keeps the phone number only when the webhook carried a free one. A code needs the sender's `from_user_id`. A link code lets its sender act as the person, so for the owner or a config admin only that person or the owner may make one. |
+| E-D221 | An invite code needs no WhatsApp user id when the sender's number is free: tapping a `wa.me` link from an ordinary account may carry only the number. A link code still needs the id, because the id is what it binds. |
+| E-D222 | Codes are stored as HMAC-SHA256 of `code:<code>` with `sender_hash_key`, replacing E-D012's plain SHA-256, which is cheap to reverse for 40 bits. No new secret. Codes open at the deploy stop working. |
+| E-D223 | Failed codes are counted per keyed sender digest (R-K28). No limit across senders: a stranger could use it to block real invites. A failed code is never a join request. |
+| E-D224 | The answer K-017 goes straight through the channel client after the commit, as K-003 does (E-D011): the sender has no profile for an outbox row. It is free, since their message just opened the window. The owner's notice goes through the outbox, so outside the owner's window it is held and announced as any module message (R-Q8), when `notices.whatsapp_template` is set. Without the template, a notice to a closed window, or the welcome of a request approved over 24 hours after it came, is not delivered. |
+| E-D225 | The channel profile name is untrusted and anyone can choose it, so the notice also shows the number or @username. The name: unsafe characters are replaced, it is cut to 40, never logged, and erased from the request when it is decided, or by the next request or the daily task once it expires. The owner's notice already queued keeps name and contact as long as any sent message. The owner needs it to know who asks. |

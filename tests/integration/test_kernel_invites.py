@@ -7,6 +7,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -80,6 +81,7 @@ def _services() -> KernelServices:
         lambda channel, sender_id: (channel, sender_id) == ("telegram", str(CONFIG_USER)),
         "UTC",
         MenuSlot(),
+        code_key=CODE_KEY,
     )
 
 
@@ -98,7 +100,9 @@ async def _open_invite(
 ) -> None:
     invite = store.Invite("Ana", areas, CREATOR)
     async with db_pool.connection() as conn:
-        await store.create_invite(conn, hash_code(code), invite, NOW, expires_at or NOW + timedelta(hours=24))
+        await store.create_invite(
+            conn, hash_code(CODE_KEY, code), invite, NOW, expires_at or NOW + timedelta(hours=24)
+        )
 
 
 async def _redeem(
@@ -144,7 +148,7 @@ async def _invite_state(
     [(used, refused)] = await _rows(
         db_pool,
         "SELECT used_at IS NOT NULL, refused_at IS NOT NULL FROM k_invites WHERE code_hash = %s",
-        hash_code(code),
+        hash_code(CODE_KEY, code),
     )
     return used, refused
 
@@ -153,7 +157,7 @@ async def _invite_state(
 async def clean(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
     """Start each test with no people, invites, grants or audit rows and none of the new people's messages."""
     async with db_pool.connection() as conn:
-        for table in ("k_people", "k_grants", "k_audit", "k_invites"):
+        for table in ("k_people", "k_grants", "k_audit", "k_invites", "k_code_failures"):
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608 - table names are the constants above
         await conn.execute("ALTER SEQUENCE k_person_seq RESTART")
         await conn.execute('DELETE FROM outbox WHERE "to" ~ %s OR "to" = %s', (NEW_PEOPLE, CREATOR))
@@ -178,7 +182,7 @@ async def test_fresh_invite_creates_the_person_with_areas_audit_inbound_and_both
     async with db_pool.connection() as conn:
         assert await store.db_people(conn) == [person]
         assert await store.granted_areas(conn, person.profile_id, NOW) == AREAS
-        assert await store.invite_used_by(conn, hash_code(CODE)) == person.profile_id
+        assert await store.invite_used_by(conn, hash_code(CODE_KEY, CODE)) == person.profile_id
     granted_by = await _rows(db_pool, "SELECT DISTINCT granted_by FROM k_grants")
     assert granted_by == [(CREATOR,)]
     audits = await _rows(db_pool, "SELECT actor_profile_id, module, action, subject, detail FROM k_audit")
@@ -393,3 +397,21 @@ async def test_invite_messages_use_the_changed_texts(
     assert "Hola, Ana. Escribe: " in queued["K-007"]
     assert queued["AD-017"].endswith("Ya entró Ana.")
     assert refused == Refused("Ese enlace ya no sirve.")
+
+
+async def test_after_five_wrong_codes_even_the_right_one_is_ignored_for_a_day(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K28 the sixth try is not looked up; a day later the same sender can join."""
+    await _open_invite(db_pool)
+    services = _services()
+    for wrong in range(5):
+        await _redeem(db_pool, _start(code="WRONGCDE", external_id=f"tg-wrong-{wrong}"), services)
+
+    blocked = await _redeem(db_pool, _start(), services)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE k_code_failures SET failed_at = failed_at - interval '25 hours'")
+    later = await _redeem(db_pool, _start(external_id="tg-later"), services)
+
+    assert blocked is None
+    assert isinstance(later, Redeemed)

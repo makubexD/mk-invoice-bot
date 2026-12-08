@@ -62,6 +62,7 @@ KERNEL = Catalog(
         "K-009": "Aún no hay comandos para {areas}.",
         "K-010": "Estás en {area}. ¿Qué hago con {file}?",
         "K-011": "¿Adjunto {file} a {record}?",
+        "K-017": "Gracias. Pedí permiso al administrador; si lo aprueba, te escribiré.",
         BUTTON_ATTACH_HERE: "Adjuntar aquí",
         BUTTON_IS_INVOICE: "Es una factura",
         BUTTON_ATTACH: "Adjuntar",

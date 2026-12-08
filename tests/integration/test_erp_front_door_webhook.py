@@ -19,6 +19,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from fastapi import FastAPI
 
 from invoicebot.api.intake_route import IntakeDeps
@@ -189,7 +190,7 @@ async def _door(pool: Pool, tmp_path: Path, factories: Mapping[str, ModuleFactor
     (tmp_path / "erp.yaml").write_text(
         f"enabled: [admin]\nfocus_timeout_minutes: {FOCUS_TIMEOUT_MINUTES}\n", encoding="utf-8"
     )
-    erp = await erp_wiring(pool, tmp_path, cfg, factories)
+    erp = await erp_wiring(pool, tmp_path, cfg, factories, code_key=CODE_KEY)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES

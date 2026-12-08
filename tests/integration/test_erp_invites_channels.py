@@ -19,6 +19,7 @@ from typing import Any, Literal
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from fastapi import FastAPI
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
@@ -245,7 +246,7 @@ async def world(
     cfg = _config()
     username_line = "" if bot_username is None else f"telegram_bot_username: {bot_username}\n"
     (tmp_path / "erp.yaml").write_text(f"enabled: [admin]\n{username_line}", encoding="utf-8")
-    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE)
+    erp = await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY)
     assert erp is not None
     settings = IntakeSettings(
         max_queued_per_sender=MAX_QUEUED, media_max_bytes=MEDIA_MAX_BYTES, timezone=TIMEZONE, roles=NO_ROLES

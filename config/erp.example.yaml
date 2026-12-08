@@ -10,6 +10,17 @@ enabled:
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
 
+# The bot's own WhatsApp number, digits with the country code, no `+` (R-K27). With it, a WhatsApp
+# invite or link code is answered as a wa.me link; without it, as a code to type. Invented number.
+# Add it only once the image that knows it runs: an older one rejects the file.
+# whatsapp_bot_number: "51999999999"
+
+# Limits of requests to join from unknown senders (R-K32); these are the defaults.
+# join_requests:
+#   max_pending: 10
+#   max_per_day: 20
+#   expire_days: 7
+
 # The company mailbox (R-Q2). Without it the bot asks no mail scope and watches no mailbox.
 # `account` is a Google account of config.yaml's `google.accounts`, signed in with `auth-google`.
 # mail:

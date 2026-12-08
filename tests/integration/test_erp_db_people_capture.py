@@ -19,6 +19,7 @@ from uuid import uuid4
 import httpx
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from fastapi import FastAPI
 
 from invoicebot.api.intake_route import IntakeDeps
@@ -205,7 +206,9 @@ async def _build_app(
     front_door = None
     if erp_on:
         (tmp_path / "erp.yaml").write_text("enabled: [ventas]\n", encoding="utf-8")
-        erp = await erp_wiring(pool, tmp_path, cfg, {"ventas": _ventas_factory(_Recorder())})
+        erp = await erp_wiring(
+            pool, tmp_path, cfg, {"ventas": _ventas_factory(_Recorder())}, code_key=CODE_KEY
+        )
         assert erp is not None
         front_door = erp.front_door
         index = ProfileIndex.from_config(cfg, fallback=erp.services.db_senders.resolve)

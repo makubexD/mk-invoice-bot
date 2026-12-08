@@ -31,10 +31,11 @@ import psycopg_pool
 from fastapi import APIRouter, Request, Response
 
 from invoicebot.api.intake_route import IntakeDeps, intake, parse_json, read_body
+from invoicebot.channels.base import JoinAsk
 from invoicebot.channels.profiles import ProfileIndex
 from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.telegram.client import TelegramClient, TelegramError
-from invoicebot.channels.telegram.parse import InviteStart, SettledKeyboard, parse_update
+from invoicebot.channels.telegram.parse import InviteStart, ParsedUpdate, SettledKeyboard, parse_update
 from invoicebot.kernel.invites import Redeemed, Refused
 
 logger = logging.getLogger(__name__)
@@ -46,6 +47,7 @@ ANSWER_TIMEOUT_SECONDS = 5.0
 #: Telegram's description of an edit that would leave the keyboard as it is (D228).
 NOT_MODIFIED = "message is not modified"
 #: Redeems one invite start in its own transaction (E-D011); set only with ERP on.
+type JoinHandler = Callable[[JoinAsk], Awaitable[None]]
 type InviteHandler = Callable[[InviteStart], Awaitable[Redeemed | Refused | None]]
 
 
@@ -60,6 +62,7 @@ class TelegramWebhookDeps:
     sender_hash_key: str
     client: TelegramClient
     on_invite_start: InviteHandler | None = None
+    on_join: JoinHandler | None = None
 
 
 def _secret_matches(header: str | None, secret: str) -> bool:
@@ -95,8 +98,8 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
         for digest in dict.fromkeys(parsed.unknown_senders):
             logger.info("ignored sender %s", digest)
         response = await intake(deps.intake_deps, parsed.messages)
-        if response.status_code == 200 and deps.on_invite_start is not None and parsed.invite_starts:
-            response = await _invite_starts(deps, deps.on_invite_start, parsed.invite_starts, response)
+        if response.status_code == 200:
+            response = await _unknown_arrivals(deps, parsed, response)
         if response.status_code == 200:
             deadline = asyncio.get_running_loop().time() + ANSWER_TIMEOUT_SECONDS
             for query_id in parsed.callback_query_ids:
@@ -106,6 +109,27 @@ def make_router(deps: TelegramWebhookDeps) -> APIRouter:
         return response
 
     return router
+
+
+async def _unknown_arrivals(deps: TelegramWebhookDeps, parsed: ParsedUpdate, stored: Response) -> Response:
+    """Redeem the invite links of unknown senders, then file their requests to join."""
+    response = stored
+    if deps.on_invite_start is not None and parsed.invite_starts:
+        response = await _invite_starts(deps, deps.on_invite_start, parsed.invite_starts, response)
+    if response.status_code != 200 or deps.on_join is None:
+        return response
+    return await _join_asks(deps.on_join, parsed.join_asks, response)
+
+
+async def _join_asks(handler: JoinHandler, asks: list[JoinAsk], stored: Response) -> Response:
+    """File each request to join; a database error asks Telegram to redeliver (R-K30)."""
+    for ask in asks:
+        try:
+            await handler(ask)
+        except (psycopg.Error, psycopg_pool.PoolTimeout, psycopg_pool.PoolClosed) as exc:
+            logger.error("join request database error", extra={"error_type": type(exc).__name__})
+            return Response(status_code=503)
+    return stored
 
 
 async def _invite_starts(

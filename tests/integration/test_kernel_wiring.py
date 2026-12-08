@@ -8,6 +8,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -61,7 +62,7 @@ async def _people(pool: AsyncConnectionPool[AsyncConnection[Any]]) -> dict[str, 
 
 
 async def _wire(pool: AsyncConnectionPool[AsyncConnection[Any]], config_dir: Path) -> ErpWiring | None:
-    return await erp_wiring(pool, config_dir, load_config(EXAMPLE_CONFIG), AVAILABLE)
+    return await erp_wiring(pool, config_dir, load_config(EXAMPLE_CONFIG), AVAILABLE, code_key=CODE_KEY)
 
 
 async def test_missing_erp_yaml_turns_erp_off(
@@ -141,7 +142,9 @@ async def test_factory_receives_the_callers_deps(
         return _demo(erp, roles, received)
 
     kwargs = {} if deps is None else {"deps": deps}
-    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": recording}, **kwargs)
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": recording}, **kwargs, code_key=CODE_KEY
+    )
 
     assert erp is not None
     assert len(seen) == 1
@@ -160,7 +163,9 @@ async def test_factory_rejecting_missing_deps_turns_erp_off_with_an_error(
         return _demo(erp, roles, deps)
 
     with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
-        erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": needy})
+        erp = await erp_wiring(
+            db_pool, tmp_path, load_config(EXAMPLE_CONFIG), {"demo": needy}, code_key=CODE_KEY
+        )
 
     assert erp is None
     assert any(
@@ -192,7 +197,7 @@ async def test_a_database_address_a_config_profile_holds_is_logged(
         person = await add_db_person(conn, "Ana Demo", now=now, **{field: address})
 
     with caplog.at_level(logging.DEBUG):
-        assert await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE) is not None
+        assert await erp_wiring(db_pool, tmp_path, cfg, AVAILABLE, code_key=CODE_KEY) is not None
 
     errors = [r for r in caplog.records if r.levelno >= logging.ERROR]
     expected = [(SHADOWED_MESSAGE, person.profile_id, owner_id, channel)] if shared else []
@@ -215,7 +220,9 @@ async def test_enabled_catalog_gives_its_recheck_as_a_daily_task(
     (tmp_path / "erp.yaml").write_text(f"enabled: [catalog]\n{section}", encoding="utf-8")
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
 
-    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps, code_key=CODE_KEY
+    )
 
     assert erp is not None
     assert [(task.key, task.at) for task in erp.daily_tasks] == [("erp_catalog_recheck", at)]
@@ -228,7 +235,9 @@ async def test_without_expenses_or_a_notice_template_nothing_of_the_notices_is_o
     (tmp_path / "erp.yaml").write_text("enabled: [admin]\n", encoding="utf-8")
     deps = ModuleDeps(FakeSunat({}, {}), "20999999990")
 
-    erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps)
+    erp = await erp_wiring(
+        db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, deps=deps, code_key=CODE_KEY
+    )
 
     assert erp is not None
     assert (erp.holder, erp.periodic) == (None, ())
@@ -242,7 +251,9 @@ async def test_enabled_catalog_without_deps_turns_erp_off(
     (tmp_path / "erp.yaml").write_text("enabled: [catalog]\n", encoding="utf-8")
 
     with caplog.at_level(logging.ERROR, logger="invoicebot.kernel.wiring"):
-        erp = await erp_wiring(db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES)
+        erp = await erp_wiring(
+            db_pool, tmp_path, load_config(EXAMPLE_CONFIG), SHIPPED_MODULES, code_key=CODE_KEY
+        )
 
     assert erp is None
     assert any("catalog needs the SUNAT port" in r.getMessage() for r in caplog.records)

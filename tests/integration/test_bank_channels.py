@@ -9,6 +9,7 @@ from typing import Any
 
 import pytest
 import pytest_asyncio
+from code_key import CODE_KEY
 from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
@@ -111,7 +112,12 @@ class _Owner:
         await self.chat.ready()
         senders = DbSenders()
         services = KernelServices(
-            senders, lambda _: self.channel, lambda _c, _s: False, "America/Lima", MenuSlot()
+            senders,
+            lambda _: self.channel,
+            lambda _c, _s: False,
+            "America/Lima",
+            MenuSlot(),
+            code_key=CODE_KEY,
         )
         module = Module("bank", "admin", "Admin", (), ids.PREFIX, _unused, BANK)
         context = KernelTaskContext(

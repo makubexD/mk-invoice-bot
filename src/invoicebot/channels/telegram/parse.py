@@ -12,13 +12,20 @@ ingress can settle the keyboard (D195); a rejected or malformed one reports none
 from __future__ import annotations
 
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import UTC, datetime
 from typing import Any
 
 from pydantic import ValidationError
 
-from invoicebot.channels.base import INBOUND_TEXT_MAX_CHARS, Attachment, InboundMessage, Link
+from invoicebot.channels.base import (
+    INBOUND_TEXT_MAX_CHARS,
+    Attachment,
+    InboundMessage,
+    JoinAsk,
+    Link,
+    clean_name,
+)
 from invoicebot.channels.media_limits import document_kind
 from invoicebot.channels.profiles import ProfileIndex, sender_role
 from invoicebot.channels.sender_hash import sender_hash
@@ -68,6 +75,7 @@ class ParsedUpdate:
     callback_query_ids: list[str]
     settled: list[SettledKeyboard]
     invite_starts: list[InviteStart] = field(default_factory=list)
+    join_asks: list[JoinAsk] = field(default_factory=list)
 
 
 @dataclass(frozen=True)
@@ -140,7 +148,9 @@ def _parse_message(
             return ParsedUpdate(
                 messages=[], unknown_senders=[], callback_query_ids=[], settled=[], invite_starts=[invite]
             )
-        return _unknown_sender(sender_hash_key, sender_id)
+        unknown = _unknown_sender(sender_hash_key, sender_id)
+        ask = _join_ask(message, index, sender_id)
+        return unknown if ask is None else replace(unknown, join_asks=[ask])
     content = _content(message)
     if content is None:
         return _empty()
@@ -365,6 +375,24 @@ def _invite_start(
     if match is None:
         return None
     return InviteStart(external_id, sender_id, match.group(1), received_at)
+
+
+_USERNAME = re.compile(r"[A-Za-z0-9_]{4,32}")
+
+
+def _join_ask(message: dict[str, Any], index: ProfileIndex, sender_id: int) -> JoinAsk | None:
+    """Return who an unknown person is, when this bot takes join requests (R-K30)."""
+    sender = message.get("from")
+    if index.invite_pattern is None or not isinstance(sender, dict) or sender.get("is_bot") is True:
+        return None
+    names = (_str_field(sender, "first_name"), _str_field(sender, "last_name"))
+    username = _str_field(sender, "username") or ""
+    return JoinAsk(
+        "telegram",
+        telegram_user_id=sender_id,
+        name=clean_name(" ".join(part for part in names if part)),
+        contact=f"@{username}" if _USERNAME.fullmatch(username) else "",
+    )
 
 
 def _unknown_sender(sender_hash_key: str, sender_id: int) -> ParsedUpdate:
