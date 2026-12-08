@@ -1,9 +1,9 @@
-"""The mailbox search an ERP module uses to find an invoice's files (R-G2)."""
+"""The kernel's mail ports: the invoice search of a module (R-G2) and the company mailbox (R-Q9, R-Q10)."""
 
 from __future__ import annotations
 
 from dataclasses import dataclass
-from datetime import date
+from datetime import date, datetime
 from typing import Protocol
 
 from invoicebot.kernel.files import MediaFile
@@ -33,4 +33,134 @@ class MailSearch(Protocol):
         Raises:
             StorageUnavailable: the mailbox could not be read.
         """
+        ...
+
+
+class DraftGone(Exception):
+    """The draft is no longer there: it was sent or deleted."""
+
+
+class HistoryGone(Exception):
+    """The mailbox no longer accepts the stored cursor, so the caller searches instead."""
+
+
+@dataclass(frozen=True)
+class MailDraft:
+    """A mail to write: a new thread under ``subject``, or a reply in ``thread_id``.
+
+    A reply takes its subject from the thread.
+    """
+
+    to: tuple[str, ...]
+    body: str
+    subject: str = ""
+    cc: tuple[str, ...] = ()
+    files: tuple[MediaFile, ...] = ()
+    thread_id: str | None = None
+
+
+@dataclass(frozen=True)
+class SavedDraft:
+    """A draft in the mailbox and the thread it belongs to."""
+
+    id: str
+    thread_id: str
+
+
+@dataclass(frozen=True)
+class SentMail:
+    """A sent message: its own id, which is not the draft's, and its thread."""
+
+    message_id: str
+    thread_id: str
+
+
+@dataclass(frozen=True)
+class ReadMail:
+    """One message of the mailbox; every field but ``id``, ``thread_id`` and ``labels`` is untrusted.
+
+    ``send_id`` is what the bot wrote on its own sends, and proves one only on a :attr:`sent` message,
+    since anyone can write it on a mail to us. ``report`` is a delivery report of any kind, and
+    ``bounced_id`` is the original's ``Message-ID`` when the mail system says delivery failed.
+    """
+
+    id: str
+    thread_id: str
+    labels: frozenset[str]
+    received: datetime
+    sender: str = ""
+    subject: str = ""
+    attachment_names: tuple[str, ...] = ()
+    send_id: str = ""
+    report: bool = False
+    bounced_id: str = ""
+
+    @property
+    def sent(self) -> bool:
+        """Whether the message left from this mailbox."""
+        return "SENT" in self.labels and "DRAFT" not in self.labels
+
+
+@dataclass(frozen=True)
+class NewMail:
+    """The messages that arrived or left since a cursor, oldest first, and the cursor after them."""
+
+    ids: tuple[str, ...]
+    cursor: str
+
+
+class CompanyMail(Protocol):
+    """The company mailbox (R-Q9, R-Q10).
+
+    A mail leaves only through :meth:`send_draft`, and a draft sends once. The ``send_id`` a draft is
+    saved with stays on the sent message. Every method raises ``StorageUnavailable`` when a retry may
+    help and ``StorageRefused`` when it cannot.
+    """
+
+    async def save_draft(self, draft: MailDraft, send_id: str, draft_id: str | None = None) -> SavedDraft:
+        """Create a draft, or replace ``draft_id``.
+
+        Raises:
+            DraftGone: ``draft_id`` no longer exists.
+            ValueError: an address or a header value is not one.
+        """
+        ...
+
+    async def send_draft(self, draft_id: str) -> SentMail:
+        """Send a saved draft.
+
+        Raises:
+            DraftGone: it was already sent or deleted.
+        """
+        ...
+
+    async def find_sent(self, send_id: str, since: datetime | None, thread_id: str | None) -> SentMail | None:
+        """Return the sent message carrying ``send_id``, looked for in the thread, then in Sent.
+
+        Without ``since`` only the thread is looked at.
+        """
+        ...
+
+    async def send_id_of(self, thread_id: str, message_id_header: str) -> str:
+        """Return the ``send_id`` of the thread's sent message with that ``Message-ID``, or ``""``."""
+        ...
+
+    async def read(self, message_id: str) -> ReadMail | None:
+        """Return one message, or None when it is gone."""
+        ...
+
+    async def cursor_now(self) -> str:
+        """Return the cursor of this moment."""
+        ...
+
+    async def new_since(self, cursor: str) -> NewMail:
+        """Return what is new since ``cursor``.
+
+        Raises:
+            HistoryGone: the mailbox no longer accepts ``cursor``.
+        """
+        ...
+
+    async def search_since(self, day: date) -> tuple[str, ...]:
+        """Return the ids of the messages of ``day`` and later, drafts left out, oldest first."""
         ...

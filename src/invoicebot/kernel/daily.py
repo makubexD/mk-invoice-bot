@@ -139,7 +139,7 @@ def module_daily_tasks(
     """
     tasks: list[DailyTask] = []
     for module in registry.modules:
-        context = _context(module, pool, services, texts, settings)
+        context = task_context(module, pool, services, texts, settings)
         tasks.extend(
             DailyTask(f"erp_{module.name}_{task.key}", task.at, partial(task.run, context))
             for task in module.daily
@@ -156,19 +156,20 @@ def module_periodic_loops(
 ) -> tuple[Callable[[], Awaitable[None]], ...]:
     """Return one forever-loop per periodic module task, for the app to run and cancel (E-D050)."""
     return tuple(
-        partial(_forever, module.name, task, _context(module, pool, services, texts, settings))
+        partial(_forever, module.name, task, task_context(module, pool, services, texts, settings))
         for module in registry.modules
         for task in module.periodic
     )
 
 
-def _context(
+def task_context(
     module: Module,
     pool: Pool,
     services: KernelServices,
     texts: LiveTexts,
     settings: DailySettings,
 ) -> KernelTaskContext:
+    """Return ``module``'s task context."""
     s = settings
     return KernelTaskContext(pool, module, services, texts, s.owner, s.clock, s.focus_timeout, s.admins)
 

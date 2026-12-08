@@ -154,6 +154,10 @@ SALES = Catalog(
         ),
         "VE-097": "{number} tiene compras abiertas ({n}). Pide a quien compra que las revise.",
         "VE-099": "{number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.",
+        "VE-100": (
+            "Pagado {total} completo. Aún no pude guardar {file} en Drive; "
+            "lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}"
+        ),
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",

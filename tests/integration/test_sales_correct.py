@@ -251,3 +251,45 @@ async def test_the_favor_of_two_payments_is_used_in_their_order(db_pool: Pool, t
     assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", Decimal(150))]
     moved = "SELECT detail->>'amount' FROM k_audit WHERE action = 'favor_applied' ORDER BY id"
     assert await rows(db_pool, moved) == [("200.00",), ("50.00",)]
+
+
+async def _move(pool: Pool, receipt_id: int, to_quote: int, amount: str, part: str) -> None:
+    """Correct a receipt so that ``to_quote`` is its only share."""
+    account = expenses_api.Account(code="usd", name="USD", currency="USD", sheet_code="BANCOB")
+    async with pool.connection() as conn:
+        old = await payments.get_receipt(conn, receipt_id, lock=True)
+        quote = await records.get_quote(conn, to_quote, lock=True)
+        assert old is not None
+        assert quote is not None
+        income = expenses_api.NewIncome(account, old.arrived_on, Decimal(amount), "USD", "pago")
+        shares = (payments.Share(quote, Decimal(part)),)
+        new = payments.NewReceipt(Decimal(amount), "jpg", income, shares)
+        await payments.rewrite(conn, By(old.created_by, datetime.now(UTC)), old, new)
+
+
+async def test_a_removed_quotation_loses_its_favor(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, R-Q42: the favour leaves with the payment; the quotation that takes it keeps the extra."""
+    chat = _chat(db_pool, tmp_path)
+    customer = await add_customer(db_pool)
+    first = await add_quote(db_pool, "COT-2027-001", customer_id=customer)
+    second = await add_quote(db_pool, "COT-2027-002", "600", customer_id=customer)
+    over = await _confirm(chat, await ask_payment(chat, first, "1200"))
+    await chat.press(_button(over, "Queda a favor"))
+    [(receipt_id,)] = await rows(db_pool, "SELECT id FROM sales_receipts")
+    await _move(db_pool, receipt_id, second, "1200", "600")
+    assert await rows(db_pool, _SHARES) == [(second, Decimal(600))]
+    assert await rows(db_pool, _QUOTE, (first,)) == [("pending", None)]
+    assert await rows(db_pool, _QUOTE, (second,)) == [("paid", Decimal(600))]
+
+
+async def test_a_removed_quotation_loses_a_partly_moved_favor(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D343: favour already moved into the removed share leaves with it, and so does the rest."""
+    chat = _chat(db_pool, tmp_path)
+    first, fix = await _two_with_favor(db_pool, chat)
+    await _confirm(chat, await _again(chat, fix, "500"))  # 100 of the 200 moves into the second share
+    second = await add_quote(db_pool, "COT-2027-002", "500", customer_id=await add_customer(db_pool, "Dos"))
+    [(receipt_id,)] = await rows(db_pool, "SELECT max(id) FROM sales_receipts")
+    await _move(db_pool, receipt_id, second, "600", "500")
+    assert await rows(db_pool, _SHARES) == [(first, Decimal(500)), (second, Decimal(500))]
+    assert await rows(db_pool, _QUOTE, (first,)) == [("partial", None)]
+    assert await rows(db_pool, _QUOTE, (second,)) == [("paid", Decimal(100))]
