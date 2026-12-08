@@ -30,12 +30,27 @@ type Written = Literal["written", "edited", "failed"]
 
 
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
-    """The quotation, locked, when it is a draft this person may change (R-Q49)."""
+    """The quotation, locked, when this person may change its draft version (R-Q49, R-E20)."""
     quote = await records.get_quote(ctx.conn, quote_id, lock=True)
-    if quote is None or quote.state != "draft":
+    if quote is None:
         return None
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    return quote if rights.allowed(visible, quote.created_by) else None
+    if not rights.allowed(visible, quote.created_by):
+        return None
+    if await records.editable(ctx.conn, quote.id):
+        return quote
+    await refused_closed(ctx, quote)
+    return None
+
+
+async def refused_closed(ctx: ModuleContext, quote: records.Quote) -> bool:
+    """VE-098 when the packing list closed the quotation's versions; False otherwise (R-E20)."""
+    sale = await records.sale(ctx.conn, quote.id)
+    if sale is None or not sale.versions_closed or quote.state != "accepted":
+        return False
+    await ctx.close_focus()
+    await ctx.reply("VE-098", record=quote.number)
+    return True
 
 
 def token(line: records.Line) -> int:

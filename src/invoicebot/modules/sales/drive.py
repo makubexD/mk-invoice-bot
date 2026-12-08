@@ -67,7 +67,7 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
     """Bring the draft's file up to date with its record, creating folder and file when missing.
 
     A file edited by hand is not written over: the record takes what it says, and that is returned.
-    A quotation that is no longer a draft is left alone.
+    A version that may no longer be edited is left alone.
 
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
@@ -87,7 +87,7 @@ async def _bring_up_to_date(
 ) -> proforma.HandEdit | None:
     async with files.transaction() as conn:
         record = await _record(conn, quote_id)
-        if record.quote.state != "draft":
+        if not await records.editable(conn, quote_id):
             return None
         earlier = await records.earlier_file(conn, record.quote, record.version)
     quote, version = record.quote, record.version
@@ -115,6 +115,8 @@ async def _bring_up_to_date(
 async def save_pdf(files: Files, quote_id: int) -> str:
     """Export the customer tab beside the file, replacing the version's one PDF; returns its id.
 
+    A frozen version keeps the PDF it has (R-E20).
+
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
         LookupError: the version has no file yet (:func:`write_file` makes it).
@@ -123,6 +125,8 @@ async def save_pdf(files: Files, quote_id: int) -> str:
         async with files.transaction() as conn:
             record = await _record(conn, quote_id)
         quote, version = record.quote, record.version
+        if version.frozen and version.pdf_file_id is not None:
+            return version.pdf_file_id
         if quote.folder_id is None or version.file_id is None:
             raise LookupError(f"{quote.number} has no proforma file")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)

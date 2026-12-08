@@ -56,6 +56,7 @@ class Version:
     file_id: str | None
     file_digest: str | None
     pdf_file_id: str | None
+    frozen: bool
 
 
 @dataclass(frozen=True, slots=True)
@@ -146,7 +147,7 @@ _LIST_SQL = """
 """
 _VERSION_SQL = """
     SELECT id, version, language, terms, validity_days, valid_until, margin_pct, rate, total,
-           file_id, file_digest, pdf_file_id
+           file_id, file_digest, pdf_file_id, frozen_at IS NOT NULL AS frozen
     FROM sales_versions WHERE quote_id = %s AND version = %s
 """
 _LINES_SQL = """
@@ -190,6 +191,16 @@ _COPY_LINES_SQL = """
     FROM sales_lines WHERE version_id = %s
 """
 # A held quotation stays "Aceptada" while its new version is a draft (R-E20).
+# The one rule for what Ventas may edit: a "Borrador", or a held quotation's version after the agreed
+# one while the versions are open (``agreed_version`` is NULL unless held). Never a frozen one (R-E20).
+_EDITABLE_SQL = """
+    SELECT 1 FROM sales_quotes q
+    JOIN sales_versions v ON v.quote_id = q.id AND v.version = q.current_version
+    WHERE q.id = %s AND v.frozen_at IS NULL
+      AND (q.state = 'draft'
+           OR (q.state = 'accepted' AND q.current_version > q.agreed_version
+               AND q.versions_closed_at IS NULL))
+"""
 _REOPEN_SQL = """
     UPDATE sales_quotes
     SET current_version = %s, state = CASE WHEN held_at IS NULL THEN 'draft' ELSE state END
@@ -506,6 +517,12 @@ async def list_quotes(
     async with conn.cursor(row_factory=class_row(Quote)) as cursor:
         await cursor.execute(_LIST_SQL, params)
         return await cursor.fetchall()
+
+
+async def editable(conn: AsyncConnection[Any], quote_id: int) -> bool:
+    """Whether the version the chat works on may still be changed (R-Q36, R-E20)."""
+    row = await (await conn.execute(_EDITABLE_SQL, (quote_id,))).fetchone()
+    return row is not None
 
 
 async def current_version(conn: AsyncConnection[Any], quote: Quote) -> Version:

@@ -8,7 +8,12 @@ from pathlib import Path
 
 import pytest
 
-from integration.catalog_chat import clean_catalog_chat  # noqa: F401  autouse once imported
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
 from integration.expenses_fakes import FakeFolders, FakeSheet
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.sales_chat import sales_deps
@@ -187,3 +192,87 @@ async def test_an_unheld_quotation_behaves_as_before(db_pool: Pool) -> None:
 
     assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("draft", "partial", 2)]
     assert await _owed(db_pool, quote_id) == Decimal("1000")
+
+
+def _drive() -> FakeFolders:
+    folders = FakeFolders("root")
+    folders.add_top_folder("example-operations-folder-id")
+    return folders
+
+
+def _buttons(replies: Replies) -> list[str]:
+    return [button.id.split("_")[1] for button in replies[-1].buttons]
+
+
+async def _close(pool: Pool, quote_id: int) -> None:
+    async with pool.connection() as conn:
+        await records.close_versions(conn, _BY, quote_id)
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_drafts_card_edits_it_and_offers_no_second_one(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-E20: the held quotation's draft is edited with the Ventas screens, its money unchanged."""
+    chat = pay_chat(db_pool, tmp_path, channel, deps=sales_deps(_drive(), FakeSheet()))
+    quote_id = await _held(db_pool)
+    await _new_version(db_pool, quote_id, price="2000")
+
+    card = await chat.press(f"ven_open_{quote_id}")
+    await chat.press(f"ven_newver_{quote_id}")
+
+    assert {"resume", "pdf", "pay"} <= set(_buttons(card))
+    assert "newver" not in _buttons(card)
+    assert "1,000.00" in card[-1].text
+    assert await rows(db_pool, _VERSIONS_SQL, (quote_id,)) == [(1, False), (2, False)]
+
+
+async def test_the_drafts_pdf_is_made_while_it_stays_accepted(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E20: "Nueva versión" writes the file and "PDF" exports it."""
+    sheet = FakeSheet()
+    folders = _drive()
+    chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(folders, sheet))
+    quote_id = await _held(db_pool)
+
+    await chat.press(f"ven_newver_{quote_id}")
+    shown = await chat.press(f"ven_pdf_{quote_id}")
+
+    assert shown[-1].rule_id == "VE-043"
+    made = "SELECT pdf_file_id IS NOT NULL FROM sales_versions WHERE quote_id = %s AND version = 2"
+    assert await rows(db_pool, made, (quote_id,)) == [(True,)]
+    assert await rows(db_pool, _STATE_SQL, (quote_id,)) == [("accepted", "pending", 2)]
+
+
+@pytest.mark.parametrize("press", ["newver", "edit", "pdf"])
+async def test_closed_versions_answer_ve098(db_pool: Pool, tmp_path: Path, press: str) -> None:
+    """R-E20: from the card's "Nueva versión" and from a button of the discarded draft."""
+    chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(_drive(), FakeSheet()))
+    quote_id = await _held(db_pool)
+    await _new_version(db_pool, quote_id)
+    await _close(db_pool, quote_id)
+
+    said = await chat.press(f"ven_{press}_{quote_id}")
+
+    assert [reply.rule_id for reply in said] == ["VE-098"]
+    assert await rows(db_pool, _VERSIONS_SQL, (quote_id,)) == [(1, False), (2, True)]
+
+
+async def test_a_frozen_version_is_not_edited(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E20: an adopted version refuses edits, and "Nueva versión" starts the next one."""
+    chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(_drive(), FakeSheet()))
+    quote_id = await _held(db_pool)
+    await _new_version(db_pool, quote_id)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE sales_versions SET pdf_file_id = 'pdf-2' WHERE quote_id = %s AND version = 2",
+            (quote_id,),
+        )
+        assert await records.adopt(conn, _BY, quote_id, 2)
+        assert not await records.editable(conn, quote_id)
+
+    said = await chat.press(f"ven_pdf_{quote_id}")
+    card = await chat.press(f"ven_open_{quote_id}")
+
+    assert said == []
+    assert "newver" in _buttons(card)
+    assert "edit" not in _buttons(card)
