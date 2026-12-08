@@ -1,0 +1,151 @@
+"""The daily summary and its "Ver pendientes" list, built from the modules' summary sources (R-Q5, R-Q7)."""
+
+from __future__ import annotations
+
+import logging
+from collections.abc import Iterator, Mapping
+from dataclasses import dataclass
+from datetime import date, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import store, texts_es
+from invoicebot.kernel.access import Roles, areas_for
+from invoicebot.kernel.capture_lookup import delivered_count
+from invoicebot.kernel.context import KernelServices, fit, fit_buttons
+from invoicebot.kernel.daily import DailySettings, holders_of, repeat
+from invoicebot.kernel.notices import notice_settings
+from invoicebot.kernel.registry import AREA_TITLES, NOTICE_AREAS, Registry, SummaryScope, SummarySource
+from invoicebot.kernel.texts import LiveTexts
+from invoicebot.pipeline.outgoing import Addressee, queue_message
+from invoicebot.store.db import Pool
+
+#: The id of "Ver pendientes"; the front door answers it, no module owns it.
+PENDING_PRESS = "k_pend"
+#: The first line of the list, as an area's title is for a module (R-K10).
+_HEADING = "Resumen"
+#: R-Q19: no list shows more records than this.
+_MAX_ROWS = 9
+_EVERY = timedelta(minutes=1)
+_WEEKDAYS = tuple(texts_es.WEEKDAYS)
+_ADMIN_ROLES = ("owner", "admin")
+
+logger = logging.getLogger(__name__)
+
+
+def _sources(registry: Registry, areas: frozenset[str]) -> Iterator[tuple[str, SummarySource]]:
+    """The summary sources of the modules in ``areas``, each with its area, in the summary's order."""
+    for area in NOTICE_AREAS:
+        for module in registry.modules:
+            if module.area == area and area in areas and module.summary is not None:
+                yield area, module.summary
+
+
+async def _area_lines(
+    conn: AsyncConnection[Any],
+    registry: Registry,
+    texts: Mapping[str, str],
+    scope: SummaryScope,
+    areas: frozenset[str],
+) -> list[str]:
+    """One K-013 line per area that has something to say."""
+    parts: dict[str, list[str]] = {}
+    for area, source in _sources(registry, areas):
+        for line in await source.lines(conn, scope):
+            parts.setdefault(area, []).append(texts[line.text_id].format(**line.values))
+    return [
+        texts[texts_es.SUMMARY_AREA_LINE].format(area=AREA_TITLES[area], parts=" ".join(said))
+        for area, said in parts.items()
+    ]
+
+
+@dataclass(frozen=True)
+class Summary:
+    """The kernel's summary: a tick for the daily message and the answer to its button."""
+
+    registry: Registry
+    pool: Pool
+    texts: LiveTexts
+    services: KernelServices
+    settings: DailySettings
+
+    async def run(self) -> None:
+        """Tick until cancelled."""
+        await repeat("kernel_summary", _EVERY, self.tick)
+
+    async def tick(self) -> None:
+        """After ``notices.summary_at``, send today's summary to whoever has not been decided yet.
+
+        The hour is read each time, so a change applies without a restart. Only today is considered.
+        """
+        local = self.settings.clock().astimezone(ZoneInfo(self.services.timezone))
+        if local.time() < notice_settings(self.services.settings).summary_at:
+            return
+        for person, areas in (await self._holders()).items():
+            try:
+                await self._decide(person, areas, local.date())
+            # The job runner's boundary: one person's failure must not leave the rest without theirs.
+            except Exception as err:
+                logger.error("daily summary failed: %s", type(err).__name__, extra={"profile_id": person})
+
+    async def _holders(self) -> dict[str, frozenset[str]]:
+        """Each person who holds an area of the summary, with those areas."""
+        roles = Roles(self.settings.owner, self.settings.admins)
+        held: dict[str, set[str]] = {}
+        async with self.pool.connection() as conn:
+            for area in NOTICE_AREAS:
+                for person in await holders_of(conn, roles, area):
+                    held.setdefault(person, set()).add(area)
+        return {person: frozenset(areas) for person, areas in held.items()}
+
+    async def _decide(self, person: str, areas: frozenset[str], day: date) -> None:
+        """Decide the person's day once: mark it, and queue the message when there is a line (R-Q7)."""
+        admin = Roles(self.settings.owner, self.settings.admins).of(person) in _ADMIN_ROLES
+        scope = SummaryScope(person, admin, self.services.settings)
+        async with self.pool.connection() as conn, conn.transaction():
+            cur = await conn.execute(
+                "INSERT INTO k_notice_sent (profile_id, day) VALUES (%s, %s) ON CONFLICT DO NOTHING",
+                (person, day),
+            )
+            if cur.rowcount == 0:
+                return
+            lines = await _area_lines(conn, self.registry, self.texts, scope, areas)
+            if admin:
+                saved = await delivered_count(conn, day - timedelta(days=1), self.services.timezone)
+                if saved:
+                    lines.append(self.texts[texts_es.SUMMARY_INVOICES].format(n=saved))
+            if not lines:
+                return
+            body = self.texts[texts_es.SUMMARY_TEXT].format(
+                weekday=self.texts[_WEEKDAYS[day.weekday()]],
+                date=f"{day:%d/%m}",
+                lines="\n".join(lines),
+            )
+            buttons = fit_buttons((Button(id=PENDING_PRESS, title=self.texts[texts_es.BUTTON_PENDING]),))
+            to = Addressee(self.services.recipient_channel(person), person)
+            await queue_message(conn, to, fit(body, buttons), rule_id=texts_es.SUMMARY_TEXT, buttons=buttons)
+
+
+async def answer_pending(
+    conn: AsyncConnection[Any],
+    msg: InboundMessage,
+    registry: Registry,
+    texts: Mapping[str, str],
+    services: KernelServices,
+) -> None:
+    """Queue the open items as they are now, each row opening its record, or K-016 (R-Q5)."""
+    granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
+    areas = areas_for(msg.sender_role, granted)
+    scope = SummaryScope(msg.profile_id, msg.sender_role in _ADMIN_ROLES, services.settings)
+    rows: list[Button] = []
+    for _, source in _sources(registry, areas):
+        items = await source.pending(conn, scope)
+        rows.extend(Button(id=item.button_id, title=item.title) for item in items)
+    text_id = texts_es.PENDING_LIST if rows else texts_es.NOTHING_PENDING
+    buttons = fit_buttons(tuple(rows[:_MAX_ROWS]))
+    body = fit(f"{_HEADING}\n{texts[text_id]}", buttons)
+    to = Addressee(msg.channel, msg.profile_id)
+    await queue_message(conn, to, body, rule_id=text_id, buttons=buttons)

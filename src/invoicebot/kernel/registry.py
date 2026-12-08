@@ -5,7 +5,7 @@ from __future__ import annotations
 import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import datetime, time, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
@@ -262,6 +262,47 @@ class FileSteps:
 
 
 @dataclass(frozen=True)
+class SummaryScope:
+    """Whose summary is being built; ``everyone`` is True for an admin, who sees every record (R-Q5)."""
+
+    person: str
+    everyone: bool
+    settings: LiveSettings
+
+
+@dataclass(frozen=True)
+class SummaryLine:
+    """One sentence of a module's summary: a text of its catalog and that text's values."""
+
+    text_id: str
+    values: Mapping[str, object] = field(default_factory=dict)
+
+
+@dataclass(frozen=True)
+class PendingItem:
+    """One open record: the row's title and the module's button that opens it."""
+
+    title: str
+    button_id: str
+
+
+class SummarySource(Protocol):
+    """What a module has open, for the daily summary and "Ver pendientes" (R-Q5).
+
+    Both read only, in the caller's transaction, and cover only ``scope.person``'s records unless
+    ``scope.everyone``. A settled record is in neither.
+    """
+
+    async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
+        """Return the module's sentences for the summary; none when it has nothing open."""
+        ...
+
+    async def pending(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[PendingItem]:
+        """Return the open records as they are now."""
+        ...
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -278,6 +319,7 @@ class Module:
     periodic: tuple[PeriodicTask, ...] = ()
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
+    summary: SummarySource | None = None
 
 
 def _check_prefixes(modules: Iterable[Module]) -> None:

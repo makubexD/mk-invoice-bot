@@ -32,6 +32,7 @@ from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
+from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
@@ -127,6 +128,8 @@ async def erp_wiring(
     front_door = FrontDoor(registry, focus_timeout, texts, services, after)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     periodic = module_periodic_loops(registry, pool, services, texts, settings)
+    if any(module.summary is not None for module in registry.modules):
+        periodic = (*periodic, Summary(registry, pool, texts, services, settings).run)
     template = erp.notices.whatsapp_template
     holder = None if template is None else HeldMessages(pool, texts, template)
     return ErpWiring(front_door, services, daily_tasks, periodic, holder)

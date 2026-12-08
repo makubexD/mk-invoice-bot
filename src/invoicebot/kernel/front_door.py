@@ -37,6 +37,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
+from invoicebot.kernel.summary import PENDING_PRESS, answer_pending
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -79,7 +80,12 @@ class Swallow:
     """The kernel stores the message and sends nothing: a file-question answer nobody waits for (D3)."""
 
 
-type Decision = Pass | PassAndCloseFocus | Claim | Swallow
+@dataclass(frozen=True)
+class ShowPending:
+    """Answer the daily summary's "Ver pendientes" (R-Q5)."""
+
+
+type Decision = Pass | PassAndCloseFocus | Claim | Swallow | ShowPending
 
 
 def _file_decision(
@@ -99,6 +105,8 @@ def _button_decision(
 ) -> Decision:
     """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
     button = msg.button_id or ""
+    if button == PENDING_PRESS:
+        return ShowPending()
     if button == NOTICES_PRESS:
         return Swallow()  # R-Q8: the release before this decision was all it asked for
     if not button.startswith(PRESS_PREFIX):
@@ -202,8 +210,8 @@ class FrontDoor:
             return await self._capture_or_db_person(
                 conn, msg, close_focus=isinstance(decision, PassAndCloseFocus)
             )
-        if isinstance(decision, Swallow):
-            return await self._swallow(conn, msg)
+        if isinstance(decision, Swallow | ShowPending):
+            return await self._own_press(conn, msg, show_pending=isinstance(decision, ShowPending))
         ctx: KernelContext | None = None
         try:
             async with conn.transaction():
@@ -221,11 +229,15 @@ class FrontDoor:
             self._start_after_commit(ctx)
         return True
 
-    async def _swallow(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
-        """Store ``msg`` once under the person's lock and answer nothing (D3)."""
+    async def _own_press(
+        self, conn: AsyncConnection[Any], msg: InboundMessage, *, show_pending: bool
+    ) -> bool:
+        """Store a press of the kernel's once under the person's lock; answer only "Ver pendientes"."""
         async with conn.transaction():
             await conn.execute(store.LOCK_SQL, (LOCK_PREFIX + msg.profile_id,))
-            await store_inbound(conn, msg)
+            if await store_inbound(conn, msg) and show_pending:
+                await touch_window(conn, msg.channel, msg.profile_id, msg.received_at)
+                await answer_pending(conn, msg, self.registry, self.texts, self.services)
         return True
 
     def _start_after_commit(self, ctx: KernelContext) -> None:
