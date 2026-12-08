@@ -110,6 +110,8 @@ class ReadMail:
     verified: bool = False
     #: The start of the text, as one line.
     snippet: str = ""
+    #: Too big to read: only the headers are known, so it has no text and no file names (E-D481).
+    oversized: bool = False
 
     @property
     def sent(self) -> bool:
@@ -163,6 +165,14 @@ class CompanyMail(Protocol):
 
     async def thread_messages(self, thread_id: str) -> tuple[str, ...]:
         """Return the ids of the thread's messages, drafts left out, oldest first; none when it is gone."""
+        ...
+
+    async def thread_headers(self, thread_id: str) -> tuple[ReadMail, ...]:
+        """Return what :meth:`thread_messages` names, as their headers alone say it.
+
+        No message is downloaded: each has its id, labels, time, sender, recipients, whether it is a
+        delivery report and whether it is verified, and no subject, text or files.
+        """
         ...
 
     async def read(self, message_id: str) -> ReadMail | None:

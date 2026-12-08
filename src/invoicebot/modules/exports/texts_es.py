@@ -100,6 +100,12 @@ EXPORTS = Catalog(
         "EM-081": "⚠ No pude verificar el remitente.",
         "EM-082": "Llegó {file}. ¿Es el {kind}?",
         "EM-086": "{text}",
+        "EM-087": "El correo de {sender} es muy grande y no lo pude leer. Ábrelo en Gmail.",
+        "EM-088": "No pude guardar todos los archivos de un correo del hilo. Ábrelo en Gmail.",
+        "EM-089": (
+            "Hay {count} preguntas sin verificar de {sender}. No preguntaré más por ese "
+            "remitente: respóndelas y revisa Gmail."
+        ),
         "EM-101": "Confirmar",
         "EM-102": "Aún no",
         "EM-103": "Quién confirma",
@@ -482,6 +488,7 @@ EXPORTS = Catalog(
         "sender": ("quién lo envió", "booking@agencia.example"),
         "branch": ("el local", "Almacén Lurín"),
         "cases": ("cuántas cajas", "1200"),
+        "count": ("cuántas preguntas", "3"),
         "changes": ("las líneas que cambian", "+ Agua Ejemplo 600 ml: 100"),
         "checks": ("lo comparado", "✓ Placa ABC-123"),
         "contact": ("el contacto", "Luis"),

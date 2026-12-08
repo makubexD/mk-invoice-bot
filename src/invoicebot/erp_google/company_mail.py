@@ -56,7 +56,16 @@ _MAIL_DOMAIN = _MAIL_SYSTEM.rpartition("@")[2]
 _COMMENT_OR_QUOTE = re.compile(r'"(?:[^"\\]|\\.)*"|\([^()]*\)')
 _ID = re.compile(r"[A-Za-z0-9_-]+")
 _MESSAGE_ID = re.compile(r"<[^<>\s]+>")
-_METADATA = ("From", "To", "Cc", "Subject", "Message-ID", SEND_HEADER)
+_METADATA = (
+    "From",
+    "To",
+    "Cc",
+    "Subject",
+    "Message-ID",
+    SEND_HEADER,
+    "Content-Type",
+    "Authentication-Results",
+)
 _ERROR_MAX_BYTES = 64 * 1024
 #: Pages of 100 read from one listing; a longer one is not read to its end.
 _MAX_PAGES = 5
@@ -85,13 +94,17 @@ class _TooLarge(GoogleError):
 
 @dataclass(frozen=True)
 class _Meta:
-    """A message's id, labels and the headers asked for, with lower-case names."""
+    """A message's id, labels and the headers asked for.
+
+    ``headers`` is one value a lower-case name; ``lines`` keeps every one, in the message's order.
+    """
 
     id: str
     thread_id: str
     labels: frozenset[str]
     received: datetime
     headers: Mapping[str, str]
+    lines: tuple[tuple[str, str], ...]
 
     @property
     def sent(self) -> bool:
@@ -132,12 +145,14 @@ def _meta(body: Mapping[str, Any]) -> _Meta:
         received = datetime.fromtimestamp(int(body.get("internalDate", "0")) / 1000, UTC)
     except (TypeError, ValueError, OverflowError) as err:
         raise GoogleError() from err
+    lines = tuple((str(h.get("name", "")), str(h.get("value", ""))) for h in headers)
     return _Meta(
         _text(body.get("id")),
         _text(body.get("threadId")),
         frozenset(str(label) for label in labels),
         received,
-        {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in headers},
+        {name.lower(): value for name, value in lines},
+        lines,
     )
 
 
@@ -305,12 +320,38 @@ def _attached(raw: bytes) -> tuple[MediaFile, ...]:
     return tuple(_file(part) for part in _files(_bounded_parse(raw)))
 
 
+def _is_report(message: Message) -> bool:
+    return message.get_content_type() == "multipart/report" and (
+        str(message.get_param("report-type", "")).lower() == "delivery-status"
+    )
+
+
+def _addressed_to(message: Message) -> tuple[str, ...]:
+    return _addresses(_raw_headers(message, "to") + _raw_headers(message, "cc"))
+
+
+def _of_headers(meta: _Meta) -> ReadMail:
+    """What a message's headers say about who is in it, read as :func:`_parsed` reads them."""
+    message = Message()
+    for name, value in meta.lines:
+        message.set_raw(name, value)  # appended: the topmost verdict stays first
+    sender = _sender(_raw_headers(message, "from"))
+    return ReadMail(
+        meta.id,
+        meta.thread_id,
+        meta.labels,
+        meta.received,
+        sender=sender,
+        report=_is_report(message),
+        recipients=_addressed_to(message),
+        verified=not meta.sent and _verified(message, sender),
+    )
+
+
 def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
     message = _bounded_parse(raw)
     sender = _sender(_raw_headers(message, "from"))
-    report = message.get_content_type() == "multipart/report" and (
-        str(message.get_param("report-type", "")).lower() == "delivery-status"
-    )
+    report = _is_report(message)
     bounced = ""
     ours = sender == _MAIL_SYSTEM and not meta.sent and _dmarc_pass(_verdict(message), _MAIL_DOMAIN)
     failures = _failures(message) if report and ours else []
@@ -334,7 +375,7 @@ def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
         failed_to=failed_to,
         body=_body(message),
         html_text=_html_text(message),
-        recipients=_addresses(_raw_headers(message, "to") + _raw_headers(message, "cc")),
+        recipients=_addressed_to(message),
         verified=not meta.sent and _verified(message, sender),
     )
 
@@ -449,6 +490,12 @@ class GmailCompanyMail:
         async with storage_errors():
             return tuple(m.id for m in await self._thread(thread_id) if "DRAFT" not in m.labels)
 
+    async def thread_headers(self, thread_id: str) -> tuple[ReadMail, ...]:
+        """Return the thread's messages, drafts left out, from one request of their headers."""
+        async with storage_errors():
+            found = await self._thread(thread_id)
+            return tuple(_of_headers(m) for m in found if "DRAFT" not in m.labels)
+
     async def read(self, message_id: str) -> ReadMail | None:
         """Return one message; one over the byte or part cap comes with its headers only."""
         async with storage_errors():
@@ -542,15 +589,11 @@ class GmailCompanyMail:
         meta = await self._metadata(message_id)
         if meta is None:
             return None
-        return ReadMail(
-            meta.id,
-            meta.thread_id,
-            meta.labels,
-            meta.received,
-            sender=_sender([meta.headers.get("from", "")]),
+        return replace(
+            _of_headers(meta),
             subject=_line(meta.headers.get("subject")),
             send_id=_line(meta.headers.get(SEND_HEADER.lower())),
-            recipients=_addresses([meta.headers.get("to", ""), meta.headers.get("cc", "")]),
+            oversized=True,
         )
 
     async def _metadata(self, message_id: str) -> _Meta | None:
