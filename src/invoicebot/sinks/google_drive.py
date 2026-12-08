@@ -162,6 +162,17 @@ class GoogleDrive:
         raise_google_error(response, self._account)
         return read_id(json_object(response))
 
+    async def replace_content(self, file_id: str, data: bytes, mime: str) -> None:
+        """Replace the bytes of the file ``file_id``, keeping its id and name (R-Q30)."""
+        response = await self._http.patch(
+            f"{UPLOAD_URL}/{quote(file_id, safe='')}",
+            params={"uploadType": "media", "fields": "id"},
+            content=data,
+            headers={**await self._headers(), "Content-Type": mime},
+            timeout=self._timeout_s,
+        )
+        raise_google_error(response, self._account)
+
     async def rename(self, file_id: str, name: str) -> None:
         """Give the folder or file ``file_id`` the name ``name`` (R-Q13)."""
         response = await self._http.patch(

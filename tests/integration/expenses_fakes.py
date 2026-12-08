@@ -148,6 +148,12 @@ class FakeFolders:
         self._failures.check("ensure_folder")
         return self._folder(parent_id, name)
 
+    async def replace_file(self, file_id: str, data: bytes, mime: str) -> None:
+        """Give the file other bytes under the same id."""
+        self.calls.append(("replace_file", (file_id, data, mime)))
+        self._failures.check("replace_file")
+        self._data[file_id] = data
+
     async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
         """Create a file in ``folder_id`` and return its id."""
         self.calls.append(("put_file", (folder_id, name, data, mime)))

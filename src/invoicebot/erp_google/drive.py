@@ -81,6 +81,11 @@ class GoogleFolders:
         async with storage_errors():
             return await self._drive.copy_file(file_id, folder_id, name)
 
+    async def replace_file(self, file_id: str, data: bytes, mime: str) -> None:
+        """Replace the content. The caller passes only a file the bot created (R-G10, R-Q30)."""
+        async with storage_errors():
+            await self._drive.replace_content(file_id, data, mime)
+
     async def rename_folder(self, folder_id: str, name: str) -> None:
         """Rename a folder. The caller passes only a folder the bot created (R-G10, R-Q13)."""
         async with storage_errors():

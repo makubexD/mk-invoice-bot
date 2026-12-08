@@ -276,3 +276,16 @@ async def test_new_drive_calls_map_a_failure(method: str, status: int, error: ty
             await folders.rename_folder("synthetic-folder", "01_grifo")
 
     assert type(raised.value) is error
+
+
+async def test_replace_file_sends_the_new_bytes_to_the_same_id() -> None:
+    """R-Q30: one media upload onto the file, no second file."""
+    sent: list[tuple[str, str, str, bytes]] = []
+
+    def respond(request: httpx.Request) -> httpx.Response:
+        sent.append((request.method, request.url.path, request.headers["content-type"], request.content))
+        return httpx.Response(200, json={"id": "synthetic-pdf"})
+
+    await _folders(respond).replace_file("synthetic-pdf", b"%PDF-new", "application/pdf")
+
+    assert sent == [("PATCH", "/upload/drive/v3/files/synthetic-pdf", "application/pdf", b"%PDF-new")]

@@ -75,6 +75,10 @@ class Folders(Protocol):
         """Create the file ``name`` in ``folder_id`` and return its id."""
         ...
 
+    async def replace_file(self, file_id: str, data: bytes, mime: str) -> None:
+        """Give the file new content under the same id (R-Q30). Pass only a file the bot created (R-G10)."""
+        ...
+
     async def look(self, file_id: str) -> FileFacts | None:
         """Return the facts of the folder or file, or None when it is in the bin; never write (R-A20)."""
         ...

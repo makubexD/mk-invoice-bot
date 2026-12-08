@@ -1005,6 +1005,24 @@ row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused
 - **Later changes.** "Ajustes" changes the folder and the sheet. A new tab needs the header too.
 - **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
 
+### Quotations: the proforma template (R-Q30, P5, E-D270)
+
+The template is the owner's own Google Sheet, shared with the bot's Google account. It needs these named ranges
+(Data, Named ranges). The bot writes plain values into them; it never writes a cost, a margin or an exchange rate.
+
+| Named range    | Size        | Holds                                                     |
+| -------------- | ----------- | --------------------------------------------------------- |
+| `quote_number` | 1 cell      | the number, such as `COT-2027-007`                        |
+| `quote_date`   | 1 cell      | the day it was written, `dd/mm/yyyy`                      |
+| `customer`     | 1 cell      | the customer's name                                       |
+| `lines`        | 30 rows × 5 | quantity, unit, product, price, amount; unused rows empty |
+| `total`        | 1 cell      | the total                                                 |
+| `terms`        | 1 cell      | the payment terms                                         |
+| `valid_until`  | 1 cell      | the last day it is valid, `dd/mm/yyyy`                    |
+
+`modules.sales.proforma_tab` names the one tab the PDF is made from. Do not put formulas inside these ranges: the bot
+overwrites them. A person may edit `lines`, `total` and `terms` by hand; the bot then takes what the file says.
+
 ## 20. Perunio (R-S6, R-S7, E-D018)
 
 The `perunio` fetcher downloads an invoice's PDF and XML from SUNAT through the Perunio provider. Each download uses

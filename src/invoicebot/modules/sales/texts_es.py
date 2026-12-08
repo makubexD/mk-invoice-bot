@@ -133,6 +133,7 @@ SALES = Catalog(
         "VE-090": (
             "El archivo se editó a mano. Tomé lo que dice:\n{lines}\nTotal {total}\nHaz tu cambio otra vez."
         ),
+        "VE-091": "La proforma admite hasta {n} líneas. Quita algunas.",
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",
@@ -410,6 +411,7 @@ SALES = Catalog(
     },
     samples={
         "name": ("nombre de la persona", "Daniel"),
+        "VE-091.n": ("cuántas caben", "30"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
         "n": ("cuántas", "3"),
         "customer": ("cliente", "Cliente Uno SL"),

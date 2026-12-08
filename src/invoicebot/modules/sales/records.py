@@ -30,6 +30,7 @@ class Quote:
     pay_state: str
     current_version: int
     created_by: str
+    folder_id: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -45,6 +46,8 @@ class Version:
     margin_pct: Decimal | None
     rate: Decimal | None
     total: Decimal
+    file_id: str | None
+    file_digest: str | None
 
 
 @dataclass(frozen=True, slots=True)
@@ -85,19 +88,20 @@ class Series:
 _INSERT_QUOTE_SQL = """
     INSERT INTO sales_quotes (number, customer_id, currency, created_by)
     VALUES (%s, %s, %s, %s)
-    RETURNING id, number, customer_id, currency, state, pay_state, current_version, created_by
+    RETURNING id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
 """
 _INSERT_VERSION_SQL = """
     INSERT INTO sales_versions (quote_id, version, language, terms, validity_days)
     VALUES (%s, 1, %s, %s, %s)
 """
 _QUOTE_SQL = """
-    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by
+    SELECT id, number, customer_id, currency, state, pay_state, current_version, created_by, folder_id
     FROM sales_quotes WHERE id = %s
 """
 _LOCK_QUOTE_SQL = _QUOTE_SQL + " FOR UPDATE"
 _VERSION_SQL = """
-    SELECT id, version, language, terms, validity_days, valid_until, margin_pct, rate, total
+    SELECT id, version, language, terms, validity_days, valid_until, margin_pct, rate, total,
+           file_id, file_digest
     FROM sales_versions WHERE quote_id = %s AND version = %s
 """
 _LINES_SQL = """
@@ -110,6 +114,13 @@ _INSERT_LINE_SQL = """
     VALUES (%(version_id)s, %(position)s, %(text)s, %(quantity)s, %(product_id)s, %(unit)s,
             %(price)s, %(cost_pen)s)
 """
+_SET_FOLDER_SQL = "UPDATE sales_quotes SET folder_id = %s WHERE id = %s"
+_SET_FILE_SQL = (
+    "UPDATE sales_versions SET file_id = %s, file_digest = %s WHERE quote_id = %s AND version = %s"
+)
+_SET_PDF_SQL = (
+    "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s WHERE quote_id = %s AND version = %s"
+)
 _SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s WHERE id = %s"
 _SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
 _SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
@@ -187,8 +198,12 @@ async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Lin
         return await cursor.fetchall()
 
 
-async def replace_lines(conn: AsyncConnection[Any], by: By, quote: Quote, lines: Sequence[Line]) -> Decimal:
+async def replace_lines(
+    conn: AsyncConnection[Any], by: By, quote: Quote, lines: Sequence[Line], total: Decimal | None = None
+) -> Decimal:
     """Replace the current version's lines and total; returns the total.
+
+    ``total`` is a hand-edited file's own (R-Q31); without it the lines are summed.
 
     The caller holds the quotation's lock.
     """
@@ -197,7 +212,7 @@ async def replace_lines(conn: AsyncConnection[Any], by: By, quote: Quote, lines:
     for position, line in enumerate(lines, start=1):
         row = {**asdict(line), "version_id": version.id, "position": position}
         await conn.execute(_INSERT_LINE_SQL, row)
-    total = total_of(lines)
+    total = total_of(lines) if total is None else total
     await conn.execute(_SET_TOTAL_SQL, (total, version.id))
     detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
     await audit_change(conn, by, "lines", quote.number, detail)
@@ -223,6 +238,19 @@ async def set_pricing(
     await conn.execute(_SET_PRICING_SQL, (margin_pct, rate, quote.id, quote.current_version))
     detail = _plain({"margin_pct": margin_pct, "rate": rate})
     await audit_change(conn, by, "pricing", quote.number, detail)
+
+
+async def set_file(
+    conn: AsyncConnection[Any], quote: Quote, folder_id: str, file_id: str, digest: str
+) -> None:
+    """Remember where the current version's proforma is and what was last written in it."""
+    await conn.execute(_SET_FOLDER_SQL, (folder_id, quote.id))
+    await conn.execute(_SET_FILE_SQL, (file_id, digest, quote.id, quote.current_version))
+
+
+async def set_pdf(conn: AsyncConnection[Any], quote: Quote, file_id: str, name: str) -> None:
+    """Remember the current version's exported PDF."""
+    await conn.execute(_SET_PDF_SQL, (file_id, name, quote.id, quote.current_version))
 
 
 def _plain(values: dict[str, Any]) -> dict[str, Any]:  # an audit detail is JSON
