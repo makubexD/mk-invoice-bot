@@ -387,6 +387,7 @@ The template of R-Q8 is not a text of this table (E-D131).
 | VE-097 | {number} tiene compras abiertas ({n}). Pide a quien compra que las revise.                                                                          |
 | VE-098 | Aún no pude guardar {file} de la respuesta en Drive; lo vuelvo a intentar.                                                                          |
 | VE-178 | El packing list ya se envió: la proforma no cambia.                                                                                                 |
+| VE-179 | ❗ No se pudo entregar a {to}: {reason}. La cotización sigue Aceptada.                                                                               |
 | VE-099 | {number} tiene además otras compras abiertas ({n}). Pide a quien compra que las revise.                                                             |
 | VE-100 | Pagado {total} completo. Aún no pude guardar {file} en Drive; lo vuelvo a intentar.\nFila en Gastos › {tab}:\n{row}                                 |
 | VE-101 | Nueva cotización                                                                                                                                    |
@@ -521,7 +522,7 @@ Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's c
 short name. VE-018 `{prices}` is `Gaseosa A 1.00 · Gaseosa B 2.00 USD`. VE-051 `{valid}` is ` · vence {date}` while
 sent, else empty; `{state}` VE-501 to VE-503, VE-505 or VE-506; `{pay}` VE-507 to VE-510. VE-065 `{split}` is `USD 600.00 a
 COT-2027-009 y USD 400.00 a COT-2027-007`. VE-048 `{what}` is VE-516 to VE-518. VE-044 `{files}` is VE-523 per file, each on a new line, or
-empty. VE-078 `{kind}` is VE-525 or VE-526. VE-086 `{reason}` is VE-512 or VE-513. VE-083 `{note}` is VE-514, VE-515 or
+empty. VE-078 `{kind}` is VE-525 or VE-526. VE-086 and VE-179 `{reason}` is VE-512 or VE-513. VE-083 `{note}` is VE-514, VE-515 or
 the typed note. VE-301 and VE-302 `{numbers}` join the numbers with `, `. VE-405 `{items}` is VE-519 entries joined by
 `, `. VE-406 is left out when the three counts are 0. A book row in VE-061, VE-062, VE-067 and VE-076 is shown as
 `{code} · {date} · {concept} · Ingresos {currency} {amount}`, for example `BANCOA · 14/01/2027 · Transferencia de

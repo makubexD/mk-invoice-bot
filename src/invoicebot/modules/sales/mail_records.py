@@ -45,15 +45,25 @@ _SENT_VERSION_SQL = """
     UPDATE sales_versions
     SET sent_at = now(), sent_by = %s, send_started_at = NULL, draft_id = NULL, bounced_at = NULL
     WHERE quote_id = %s AND version = %s
-    RETURNING pdf_name, reply_subject
+    RETURNING pdf_name, reply_subject, (
+        SELECT max(e.version) FROM sales_versions e
+        WHERE e.quote_id = sales_versions.quote_id AND e.version < sales_versions.version
+            AND e.discarded_at IS NULL
+    ) AS previous
 """
 _SENT_QUOTE_SQL = """
     UPDATE sales_quotes SET state = 'sent' WHERE id = %s AND current_version = %s AND state = 'draft'
 """
-# Only while the bounced version is the one waiting for an answer (R-Q46).
+# Only while the bounced version is the one waiting for an answer (R-Q46). A held quotation stays
+# "Aceptada", and a version it adopted no longer waits (R-E20).
 _UNSEND_SQL = """
-    UPDATE sales_quotes SET state = 'draft' WHERE id = %s AND current_version = %s AND state = 'sent'
-    RETURNING id
+    UPDATE sales_quotes q SET state = CASE q.state WHEN 'sent' THEN 'draft' ELSE q.state END
+    FROM sales_versions v
+    WHERE q.id = %s AND q.current_version = %s AND v.quote_id = q.id AND v.version = q.current_version
+        AND (q.state = 'sent'
+             OR (q.state = 'accepted' AND v.sent_at IS NOT NULL AND q.current_version > q.agreed_version
+                 AND q.versions_closed_at IS NULL))
+    RETURNING q.id
 """
 _BOUNCED_SQL = """
     UPDATE sales_versions
@@ -81,6 +91,8 @@ class SentVersion:
     pdf_name: str | None
     #: The subject of the customer's thread it was sent in; None for a thread of its own.
     reply_subject: str | None
+    #: The version it replaces, discarded ones skipped; None for the first.
+    previous: int | None
 
 
 def record_of(quote_id: int, version: int) -> str:
@@ -134,7 +146,10 @@ async def set_sent(conn: AsyncConnection[Any], quote_id: int, version: int, sent
 
 
 async def set_bounced(conn: AsyncConnection[Any], quote_id: int, version: int) -> bool:
-    """Put an "Enviada" version back to "Borrador"; False when it no longer waits for an answer."""
+    """Unsend a version; False when it no longer waits for an answer.
+
+    An "Enviada" quotation goes back to "Borrador"; a held one stays "Aceptada".
+    """
     if await (await conn.execute(_UNSEND_SQL, (quote_id, version))).fetchone() is None:
         return False
     await conn.execute(_BOUNCED_SQL, (quote_id, version))

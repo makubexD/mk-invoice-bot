@@ -64,8 +64,8 @@ class SalesMail:
         name = "" if customer is None else customer.short_name
         names = await records.people_names(conn)
         who = names.get(send.sent_by, send.sent_by)
-        if version > 1:
-            await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=version - 1)
+        if done.previous is not None:
+            await task.notify(conn, send.sent_by, "VE-042", file=done.pdf_name or "", prev=done.previous)
         else:
             own = task.texts["VE-201"].format(number=quote.number, customer=name)
             subject = own if done.reply_subject is None else done.reply_subject[:_SUBJECT_MAX]
@@ -106,7 +106,7 @@ class SalesMail:
             await replies.arrived(task, conn, self._admins(), quote_id, mail)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Back to "Borrador", and the sender and the creator told with the way to fix it (R-Q46).
+        """Unsend the version, and tell the sender and the creator the way to fix it (R-Q46).
 
         A report of only our own copy is not the customer's bounce. While another of the customer's
         addresses may have it, the version stays "Enviada" and the same people are told. Once a send
@@ -142,11 +142,13 @@ class SalesMail:
         )
         known = "" if customer is None else ", ".join(customer.emails)
         to = ", ".join(failed) or known
+        # A held quotation did not go back to "Borrador" (R-E20).
+        text_id = "VE-179" if quote.state == "accepted" else "VE-086"
         for person in dict.fromkeys((send.sent_by, quote.created_by)):
             await task.notify(
                 conn,
                 person,
-                "VE-086",
+                text_id,
                 record=quote.number,
                 buttons=buttons,
                 to=to,

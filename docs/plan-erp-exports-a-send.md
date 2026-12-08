@@ -21,13 +21,13 @@ Files: `src/invoicebot/modules/sales/mail_records.py`, `drafts.py`, `mail_events
 
 ## Step 2: a bounce of a held version, and two small findings `[inline: state rules]`
 
-Files: `src/invoicebot/modules/sales/mail_records.py`, `mail_events.py`, `drive.py`,
-`tests/integration/test_sales_held.py`.
+Files: `src/invoicebot/modules/sales/mail_records.py`, `mail_events.py`, `drive.py`, `texts_es.py`, both specs,
+`tests/integration/test_sales_held.py`, `tests/integration/test_sales_mail_events.py`.
 
-- A bounce of a held version's mail unsends that version and sends VE-086 as R-Q46 does; the quotation stays
+- A bounce of a held version's mail unsends that version and sends VE-179 (VE-086 says "Borrador") as R-Q46 does; the quotation stays
   `accepted` (`_UNSEND_SQL` matches only `sent` today).
 - VE-042 names as history the highest earlier version that is not discarded, not `version - 1`.
 - `save_pdf` of a frozen version must not hand a fresh export to a send as if it were the stored PDF: refuse it.
 - Rename `test_closed_versions_answer_ve098` to `..._ve178`.
-- Cases: bounce of held v2 gives VE-086, state `accepted`; after v2 is discarded, sending v3 names v1.
+- Cases: bounce of held v2 gives VE-179, state `accepted`; after v2 is discarded, sending v3 names v1.
 - Test: `uv run pytest -q tests/integration/test_sales_held.py tests/integration/test_sales_mail_events.py`.

@@ -248,7 +248,7 @@ async def test_the_drafts_pdf_is_made_while_it_stays_accepted(db_pool: Pool, tmp
 
 
 @pytest.mark.parametrize("press", ["newver", "edit", "pdf"])
-async def test_closed_versions_answer_ve098(db_pool: Pool, tmp_path: Path, press: str) -> None:
+async def test_closed_versions_answer_ve178(db_pool: Pool, tmp_path: Path, press: str) -> None:
     """R-E20: from the card's "Nueva versión" and from a button of the discarded draft."""
     chat = pay_chat(db_pool, tmp_path, "telegram", deps=sales_deps(_drive(), FakeSheet()))
     quote_id = await _held(db_pool)

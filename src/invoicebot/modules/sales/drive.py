@@ -124,11 +124,10 @@ class Pdf:
 async def save_pdf(files: Files, quote_id: int) -> Pdf:
     """Export the customer tab beside the file, replacing the version's one PDF.
 
-    A frozen version keeps the PDF it has (R-E20).
-
     Raises:
         StorageUnavailable: Drive or Sheets failed; calling again is safe.
-        LookupError: the version has no file yet (:func:`write_file` makes it).
+        LookupError: the version has no file yet (:func:`write_file` makes it), or it is frozen and
+            keeps the PDF it has (R-E20).
     """
     async with files.turns.of(quote_id):
         async with files.transaction() as conn:
@@ -136,10 +135,10 @@ async def save_pdf(files: Files, quote_id: int) -> Pdf:
         quote, version = record.quote, record.version
         if quote.folder_id is None or version.file_id is None:
             raise LookupError(f"{quote.number} has no proforma file")
+        if version.frozen and version.pdf_file_id is not None:
+            raise LookupError(f"{quote.number} v{version.version} is frozen")
         data = await files.sheets.export_tab_pdf(version.file_id, files.settings.proforma_tab)
         name = f"{proforma.file_name(quote.number, version.version)}.pdf"
-        if version.frozen and version.pdf_file_id is not None:
-            return Pdf(version.pdf_file_id, name, data)
         folder_id = await files.folders.ensure_folder(quote.folder_id, QUOTE_FOLDER)
         # Found by id, never by name: a person's upload of that name is kept (R-G10).
         if version.pdf_file_id and await _still_there(files.folders, version.pdf_file_id):
