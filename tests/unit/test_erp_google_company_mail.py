@@ -1,0 +1,333 @@
+"""The company mailbox over Gmail, with Gmail faked at the transport."""
+
+import base64
+import json
+from collections.abc import AsyncIterator
+from datetime import UTC, date, datetime
+from email import message_from_bytes
+from email.message import EmailMessage
+from email.policy import default
+from typing import Any
+
+import httpx
+import pytest
+
+from invoicebot.erp_google.company_mail import GmailCompanyMail
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.mail import DraftGone, HistoryGone, MailDraft, NewMail, SavedDraft, SentMail
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+
+SINCE = datetime(2026, 12, 8, 10, 0, tzinfo=UTC)
+CAP = 20_000
+
+
+class _Tokens:
+    async def token(self) -> str:
+        return "token"
+
+
+class FakeGmail:
+    """Answers by ``METHOD path``; a value that is a status int is an error."""
+
+    def __init__(self) -> None:
+        self.answers: dict[str, Any] = {}
+        self.requests: list[httpx.Request] = []
+
+    def handle(self, request: httpx.Request) -> httpx.Response:
+        self.requests.append(request)
+        path = request.url.path.removeprefix("/gmail/v1/users/me/")
+        key = f"{request.method} {path}"
+        if key == "GET messages/m1" and request.url.params.get("format") == "metadata":
+            key += " metadata"
+        answer = self.answers.get(key, 404)
+        if isinstance(answer, int):
+            return httpx.Response(answer, json={"error": {}})
+        return httpx.Response(200, json=answer)
+
+    def raw_of(self, index: int = -1) -> EmailMessage:
+        body = json.loads(self.requests[index].content)
+        return message_from_bytes(base64.urlsafe_b64decode(body["message"]["raw"]), policy=default)
+
+
+@pytest.fixture
+def gmail() -> FakeGmail:
+    return FakeGmail()
+
+
+@pytest.fixture
+async def mail(gmail: FakeGmail) -> AsyncIterator[GmailCompanyMail]:
+    async with httpx.AsyncClient(transport=httpx.MockTransport(gmail.handle)) as http:
+        yield GmailCompanyMail(http, _Tokens(), "company", timeout_s=5, max_message_bytes=CAP)
+
+
+def meta(message_id: str, labels: list[str], **headers: str) -> dict[str, Any]:
+    named = [{"name": name.replace("_", "-"), "value": value} for name, value in headers.items()]
+    return {
+        "id": message_id,
+        "threadId": "t1",
+        "labelIds": labels,
+        "internalDate": "1796724000000",
+        "payload": {"headers": named},
+    }
+
+
+def raw(text: str, labels: list[str]) -> dict[str, Any]:
+    data = base64.urlsafe_b64encode(text.replace("\n", "\r\n").encode()).decode()
+    return {"id": "m1", "threadId": "t1", "labelIds": labels, "internalDate": "1796724000000", "raw": data}
+
+
+def report(sender: str, action: str) -> str:
+    return (
+        f"From: Mail Delivery Subsystem <{sender}>\n"
+        "In-Reply-To: <abc@mail.example.com>\n"
+        'Content-Type: multipart/report; report-type=delivery-status; boundary="b"\n\n'
+        "--b\nContent-Type: text/plain\n\nNo llego.\n"
+        "--b\nContent-Type: message/delivery-status\n\n"
+        "Reporting-MTA: dns; example.com\n\n"
+        f"Final-Recipient: rfc822; nobody@example.invalid\nAction: {action}\n\n"
+        "--b--\n"
+    )
+
+
+async def test_new_draft_carries_the_send_header_and_its_files(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q9: a new draft holds the addresses, the subject, the files and the bot's send id."""
+    gmail.answers["POST drafts"] = {"id": "r1", "message": {"id": "m9", "threadId": "t1"}}
+    draft = MailDraft(
+        ("buyer@example.com",),
+        "Hola",
+        subject="Cotizacion 1",
+        cc=("seller@example.com",),
+        files=(MediaFile(b"%PDF", "application/pdf", "COT-1.pdf"),),
+    )
+
+    assert await mail.save_draft(draft, "send-1") == SavedDraft("r1", "t1")
+
+    sent = gmail.raw_of()
+    assert (sent["To"], sent["Cc"], sent["Subject"]) == (
+        "buyer@example.com",
+        "seller@example.com",
+        "Cotizacion 1",
+    )
+    assert sent["X-Invoicebot-Send"] == "send-1"
+    assert [part.get_filename() for part in sent.iter_attachments()] == ["COT-1.pdf"]
+
+
+async def test_reply_answers_the_threads_last_real_message_id(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q9: a reply takes In-Reply-To and References from the Message-IDs Gmail holds, drafts left out."""
+    gmail.answers["GET threads/t1"] = {
+        "messages": [
+            meta("a", ["INBOX"], Message_ID="<one@example.com>", Subject="Pedido"),
+            meta("b", ["SENT"], Message_ID="<two@mail.example.com>", Subject="Re: Pedido"),
+            meta("c", ["DRAFT"], Message_ID="<draft@example.com>"),
+        ]
+    }
+    gmail.answers["PUT drafts/r1"] = {"id": "r1", "message": {"threadId": "t1"}}
+    draft = MailDraft(("buyer@example.com",), "Va", thread_id="t1")
+
+    await mail.save_draft(draft, "send-2", "r1")
+
+    sent = gmail.raw_of()
+    assert sent["Subject"] == "Re: Pedido"
+    assert sent["In-Reply-To"] == "<two@mail.example.com>"
+    assert sent["References"] == "<one@example.com> <two@mail.example.com>"
+    assert json.loads(gmail.requests[-1].content)["message"]["threadId"] == "t1"
+
+
+@pytest.mark.parametrize(
+    "draft",
+    [
+        MailDraft(("a@example.com\nBcc: x@example.com",), "b", subject="s"),
+        MailDraft(("a@example.com,x@example.com",), "b", subject="s"),
+        MailDraft((), "b", subject="s"),
+        MailDraft(("a@example.com",), "b", subject="s\r\nBcc: x@example.com"),
+        MailDraft(("a@example.com",), "b", files=(MediaFile(b"x", "text/plain", "a\nb"),)),
+    ],
+)
+async def test_header_injection_is_refused_before_any_call(
+    gmail: FakeGmail, mail: GmailCompanyMail, draft: MailDraft
+) -> None:
+    """R-Q9: no line break or second address reaches a header."""
+    with pytest.raises(ValueError, match=r"plain mail addresses|line break"):
+        await mail.save_draft(draft, "send-1")
+    assert gmail.requests == []
+
+
+async def test_send_and_a_draft_that_is_gone(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q9: sending gives the sent message's id; a missing draft is its own error."""
+    gmail.answers["POST drafts/send"] = {"id": "m2", "threadId": "t1"}
+    assert await mail.send_draft("r1") == SentMail("m2", "t1")
+
+    del gmail.answers["POST drafts/send"]
+    with pytest.raises(DraftGone):
+        await mail.send_draft("r1")
+    with pytest.raises(DraftGone):
+        await mail.save_draft(MailDraft(("a@example.com",), "b", subject="s"), "send-1", "r1")
+
+
+async def test_find_sent_looks_in_the_thread_then_in_sent(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q9, E-D352: a send is found by its header, first in its thread."""
+    gmail.answers["GET threads/t1"] = {"messages": [meta("a", ["SENT"], X_Invoicebot_Send="send-1")]}
+    assert await mail.find_sent("send-1", SINCE, "t1") == SentMail("a", "t1")
+
+    gmail.answers["GET messages"] = {"messages": [{"id": "m1"}]}
+    gmail.answers["GET messages/m1 metadata"] = meta("m1", ["SENT"], X_Invoicebot_Send="send-2")
+    assert await mail.find_sent("send-2", SINCE, None) == SentMail("m1", "t1")
+    assert gmail.requests[-2].url.params["q"].startswith("in:sent after:")
+    assert await mail.find_sent("send-3", SINCE, None) is None
+
+
+async def test_a_saved_draft_or_a_copied_header_is_not_a_send(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """E-D352: only a message labelled SENT counts."""
+    gmail.answers["GET threads/t1"] = {
+        "messages": [
+            meta("d", ["DRAFT"], X_Invoicebot_Send="send-1"),
+            meta("i", ["INBOX"], X_Invoicebot_Send="send-1"),
+        ]
+    }
+    gmail.answers["GET messages"] = {}
+
+    assert await mail.find_sent("send-1", SINCE, "t1") is None
+
+
+async def test_find_sent_never_says_no_after_reading_only_part(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q9: a Sent list too long to check is not "not there", so nothing is sent again."""
+    gmail.answers["GET messages"] = {"nextPageToken": "more"}
+
+    with pytest.raises(StorageUnavailable):
+        await mail.find_sent("send-1", SINCE, None)
+
+
+async def test_send_id_of_the_message_a_report_names(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q10: the report's Message-ID leads to the bot's send id, in the thread."""
+    gmail.answers["GET threads/t1"] = {
+        "messages": [meta("a", ["SENT"], Message_Id="<abc@mail.example.com>", X_Invoicebot_Send="send-1")]
+    }
+
+    assert await mail.send_id_of("t1", "<abc@mail.example.com>") == "send-1"
+    assert await mail.send_id_of("t1", "<other@mail.example.com>") == ""
+
+
+async def test_read_a_customer_mail(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q10: sender, subject, labels and attachment names of one message."""
+    text = (
+        "From: Buyer <Buyer@Example.com>\nSubject: Re: Pedido\n"
+        'Content-Type: multipart/mixed; boundary="b"\n\n'
+        "--b\nContent-Type: text/plain\n\nSi\n"
+        '--b\nContent-Type: application/pdf\nContent-Disposition: attachment; filename="pago.pdf"\n\nx\n'
+        "--b--\n"
+    )
+    gmail.answers["GET messages/m1"] = raw(text, ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.sender, read.subject, read.attachment_names) == (
+        "buyer@example.com",
+        "Re: Pedido",
+        ("pago.pdf",),
+    )
+    assert (read.sent, read.report, read.bounced_id, read.send_id) == (False, False, "", "")
+
+
+@pytest.mark.parametrize(
+    ("sender", "action", "bounced"),
+    [
+        ("mailer-daemon@googlemail.com", "failed", "<abc@mail.example.com>"),
+        ("mailer-daemon@googlemail.com", "delayed", ""),
+        ("mailer-daemon@example.com", "failed", ""),
+    ],
+)
+async def test_only_gmails_failed_report_is_a_bounce(
+    gmail: FakeGmail, mail: GmailCompanyMail, sender: str, action: str, bounced: str
+) -> None:
+    """R-Q10, E-D352: a delayed report or one from elsewhere is a report but not a bounce."""
+    gmail.answers["GET messages/m1"] = raw(report(sender, action), ["INBOX"])
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.report, read.bounced_id) == (True, bounced)
+
+
+async def test_a_message_over_the_cap_comes_with_its_headers_only(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q10: a large mail is still routed by its thread, without reading its body."""
+    gmail.answers["GET messages/m1"] = raw("From: a@example.com\n\n" + "x" * CAP, ["INBOX"])
+    gmail.answers["GET messages/m1 metadata"] = meta("m1", ["INBOX"], From="a@example.com", Subject="Fotos")
+
+    read = await mail.read("m1")
+
+    assert read is not None
+    assert (read.sender, read.subject, read.attachment_names) == ("a@example.com", "Fotos", ())
+
+
+async def test_a_deleted_message_reads_as_none(mail: GmailCompanyMail) -> None:
+    """R-Q10: a draft that history named and that is gone is nothing."""
+    assert await mail.read("m1") is None
+
+
+async def test_new_since_reports_added_and_newly_sent(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q10: added messages and messages that gain SENT, each once."""
+    gmail.answers["GET history"] = {
+        "historyId": "9",
+        "history": [
+            {"id": "7", "messagesAdded": [{"message": {"id": "a"}}]},
+            {"id": "8", "labelsAdded": [{"message": {"id": "b"}, "labelIds": ["SENT"]}]},
+            {"id": "9", "labelsAdded": [{"message": {"id": "c"}, "labelIds": ["IMPORTANT"]}]},
+        ],
+    }
+
+    assert await mail.new_since("5") == NewMail(("a", "b"), "9")
+
+
+async def test_new_since_stops_at_its_page_limit_after_the_last_record(
+    gmail: FakeGmail, mail: GmailCompanyMail
+) -> None:
+    """R-Q10: what is left is read at the next check."""
+    gmail.answers["GET history"] = {"historyId": "99", "history": [{"id": "7"}], "nextPageToken": "n"}
+
+    assert await mail.new_since("5") == NewMail((), "7")
+
+
+async def test_history_gone_and_the_search_that_replaces_it(gmail: FakeGmail, mail: GmailCompanyMail) -> None:
+    """R-Q10: a refused cursor is its own error; the search leaves drafts out, oldest first."""
+    with pytest.raises(HistoryGone):
+        await mail.new_since("1")
+
+    gmail.answers["GET messages"] = {"messages": [{"id": "new"}, {"id": "old"}]}
+    gmail.answers["GET profile"] = {"historyId": "12"}
+    assert await mail.search_since(date(2026, 12, 8)) == ("old", "new")
+    assert gmail.requests[-1].url.params["q"] == "-in:draft after:2026/12/07"
+    assert await mail.cursor_now() == "12"
+
+
+@pytest.mark.parametrize(
+    ("status", "reason", "error"),
+    [
+        (403, "forbidden", StorageRefused),
+        (403, "rateLimitExceeded", StorageUnavailable),
+        (503, "backendError", StorageUnavailable),
+    ],
+)
+async def test_gmail_failures_become_the_port_errors(
+    status: int, reason: str, error: type[Exception]
+) -> None:
+    """R-Q9: a refusal and a failure worth retrying are told apart."""
+
+    def handle(_: httpx.Request) -> httpx.Response:
+        return httpx.Response(status, json={"error": {"errors": [{"reason": reason}]}})
+
+    async with httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http:
+        mail = GmailCompanyMail(http, _Tokens(), "company", timeout_s=5, max_message_bytes=CAP)
+        with pytest.raises(error) as caught:
+            await mail.send_draft("r1")
+    assert type(caught.value) is error
