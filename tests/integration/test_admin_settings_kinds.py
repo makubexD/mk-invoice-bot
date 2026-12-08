@@ -221,6 +221,18 @@ async def test_an_older_guardar_does_not_save_a_newer_value(owner: Owner) -> Non
     assert await owner.rows() == {}
 
 
+async def test_an_older_option_does_not_pick_from_another_list(owner: Owner) -> None:
+    """R-A17: an option of a list no longer open only shows the card."""
+    [card] = await owner.say(button_id="ad_s_card_shop.account")
+    [options] = await owner.press(card, "Cambiar")
+    await owner.change("shop.prefix")
+
+    [shown] = await owner.say(button_id=options.buttons[0].id)
+
+    assert shown.rule_id == "AD-066"
+    assert await owner.rows() == {}
+
+
 async def test_a_choice_is_picked_by_its_typed_name(owner: Owner) -> None:
     """R-A17: a typed title picks the option; an unknown one keeps the step."""
     await owner.change("shop.account")

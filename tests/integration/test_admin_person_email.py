@@ -131,6 +131,12 @@ async def _add_ana(owner: Owner) -> str:
     return person.profile_id
 
 
+async def _name_of(owner: Owner, profile_id: str) -> str:
+    async with owner.chat.pool.connection() as conn:
+        people = await store.list_people(conn)
+    return next(person.display_name for person in people if person.profile_id == profile_id)
+
+
 async def _type_for(owner: Owner, name: str, typed: str) -> list[OutboundMessage]:
     """Type ``typed`` as the e-mail of the person listed as ``name``."""
     [people] = await owner.say(button_id="ad_view")
@@ -148,6 +154,7 @@ async def test_someone_else_saving_or_removing_it_tells_that_person(owner: Owner
     assert ADDRESS not in reply.text
     assert (notice.profile_id, notice.rule_id) == (ana, "AD-033")
     assert ADDRESS in notice.text
+    assert f"{await _name_of(owner, OWNER)} guardó" in notice.text
 
     reply, notice = sorted(await _type_for(owner, "Ana Ejemplo", "-"), key=lambda m: m.profile_id == ana)
     assert (reply.profile_id, reply.rule_id) == (OWNER, "AD-060")
