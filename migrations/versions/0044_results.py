@@ -4,7 +4,7 @@ Expand-only: two new tables and seeded categories. No foreign key to another
 module's table. The previous image never reads or writes the new tables.
 
 Revision ID: 0044
-Revises: 0042
+Revises: 0043
 """
 
 from alembic import op
