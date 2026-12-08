@@ -76,7 +76,7 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
                 await records.set_file(conn, quote, folder_id, file_id, proforma.digest(found))
                 return edit
         today = by.at.astimezone(ZoneInfo(files.timezone)).date()
-        heading = proforma.Heading(quote.number, customer.name, today, _valid_until(version, today))
+        heading = proforma.Heading(quote.number, customer.name, today, valid_until(version, today))
         await proforma.write(files.sheets, file_id, heading, content)
         await records.set_file(conn, quote, folder_id, file_id, proforma.digest(content))
     return None
@@ -119,10 +119,18 @@ async def _copy_template(files: Files, folder_id: str, quote: records.Quote, ver
     templates = files.settings.proforma_templates
     template = templates.get(version.language) or templates[DEFAULT_LANGUAGE]
     inside = await files.folders.ensure_folder(folder_id, QUOTE_FOLDER)
-    return await files.folders.copy_file(template, inside, proforma.file_name(quote.number, version.version))
+    name = proforma.file_name(quote.number, version.version)
+    if version.language != DEFAULT_LANGUAGE:  # a copy of its own: same-named files are kept (E-D278)
+        name = f"{name}_{version.language}"
+    return await files.folders.copy_file(template, inside, name)
 
 
-def _valid_until(version: records.Version, today: date) -> date:
+def pdf_link(file_id: str) -> str:
+    """Where a person opens the exported PDF."""
+    return f"https://drive.google.com/file/d/{file_id}/view"
+
+
+def valid_until(version: records.Version, today: date) -> date:
     """The stored day, or for an unsent draft the one it would get if sent today."""
     return version.valid_until or today + timedelta(days=version.validity_days)
 

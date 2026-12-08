@@ -126,6 +126,10 @@ _SET_PDF_SQL = (
 _SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s WHERE id = %s"
 _SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
 _SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
+_SET_LANGUAGE_SQL = """
+    UPDATE sales_versions SET language = %s, file_id = NULL, file_digest = NULL
+    WHERE quote_id = %s AND version = %s
+"""
 _SET_PRICING_SQL = "UPDATE sales_versions SET margin_pct = %s, rate = %s WHERE quote_id = %s AND version = %s"
 
 # R-Q45: owed is unpaid, and either accepted or, unless cancelled, with money already received.
@@ -231,6 +235,12 @@ async def set_validity(conn: AsyncConnection[Any], by: By, quote: Quote, days: i
     """Set how many days the current version is valid."""
     await conn.execute(_SET_VALIDITY_SQL, (days, quote.id, quote.current_version))
     await audit_change(conn, by, "validity", quote.number, {"validity_days": days})
+
+
+async def set_language(conn: AsyncConnection[Any], by: By, quote: Quote, language: str) -> None:
+    """Set the current version's language; the next write copies that template."""
+    await conn.execute(_SET_LANGUAGE_SQL, (language, quote.id, quote.current_version))
+    await audit_change(conn, by, "language", quote.number, {"language": language})
 
 
 async def set_pricing(

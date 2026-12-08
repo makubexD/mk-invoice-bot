@@ -13,6 +13,8 @@ from invoicebot.modules.bank import api as bank_api
 
 #: The language of the template every quotation can use (R-Q30).
 DEFAULT_LANGUAGE = "es"
+#: The most days a quotation may be valid (R-Q34).
+VALIDITY_MAX = 90
 Language = Annotated[str, StringConstraints(pattern=r"^[a-z]{2}$")]
 
 
@@ -24,7 +26,7 @@ class SalesSettings(BaseModel):
     proforma_templates: dict[Language, GoogleId]
     proforma_tab: str = Field(min_length=1, max_length=100)
     number_prefix: str = Field("COT", pattern=r"^[A-Za-z0-9]{1,8}$")
-    validity_days: int = Field(2, ge=1, le=90)
+    validity_days: int = Field(2, ge=1, le=VALIDITY_MAX)
     margin_pct: Decimal = Field(Decimal(10), ge=0, le=1000)
     default_account: str | None = None
     accounts: tuple[bank_api.AccountFacts, ...] = ()

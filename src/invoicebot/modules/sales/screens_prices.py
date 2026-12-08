@@ -18,7 +18,7 @@ from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, lines, pricing, records
+from invoicebot.modules.sales import drafts, lines, pricing, records, screens_send
 from invoicebot.modules.sales.audit import By
 from invoicebot.modules.sales.screens import Seams, button, screen, step
 from invoicebot.sunat.port import SunatPortError
@@ -86,6 +86,23 @@ async def _use_suggested(ctx: ModuleContext, seams: Seams, msg: InboundMessage, 
         for line in await records.version_lines(ctx.conn, version.id)
     ]
     await _save(ctx, seams, msg, quote, priced)
+
+
+@screen("one")
+async def _type_one(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Escribir precio" of the line ``<quote>_<token>`` names (R-Q29)."""
+    quote_id, _, token = arg.partition("_")
+    if (quote := await _draft(ctx, quote_id)) is None:
+        return
+    for line in await drafts.lines_of(ctx, quote):
+        if str(drafts.token(line)) == token:
+            await _ask_price(ctx, quote, line.text)
+            return
+
+
+async def _ask_price(ctx: ModuleContext, quote: records.Quote, product: str) -> None:
+    await ctx.set_focus(ONE, {"quote": quote.id, "line": product})
+    await ctx.reply("VE-028", product=product, currency=quote.currency)
 
 
 @screen("typed")
@@ -169,9 +186,15 @@ async def _priced(ctx: ModuleContext, quote: records.Quote) -> None:
     kept = await records.version_lines(ctx.conn, version.id)
     missing = next((line for line in kept if line.price is None), None)
     if missing is not None:
-        await ctx.set_focus(ONE, {"quote": quote.id, "line": missing.text})
-        await ctx.reply("VE-028", product=missing.text, currency=quote.currency)
+        await _ask_price(ctx, quote, missing.text)
         return
+    await _compared(ctx, quote, version, kept)
+    await screens_send.ask_terms(ctx, quote)
+
+
+async def _compared(
+    ctx: ModuleContext, quote: records.Quote, version: records.Version, kept: Sequence[records.Line]
+) -> None:
     total = drafts.money(quote.currency, version.total)
     result = pricing.summary(kept, version.rate)
     comparable = quote.currency == _SOLES or version.rate is not None

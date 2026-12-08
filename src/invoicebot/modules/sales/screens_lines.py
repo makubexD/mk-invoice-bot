@@ -6,7 +6,6 @@ timed out. Each question's buttons name the draft and the line, so a late press 
 
 from __future__ import annotations
 
-import zlib
 from collections.abc import Sequence
 from dataclasses import replace
 
@@ -38,16 +37,20 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         await ctx.reply("VE-008", line=line)
     if not typed.lines:
         return
+    await save(ctx, seams, msg, quote, [*kept, *await matched(ctx, seams, typed.lines)])
+
+
+async def matched(ctx: ModuleContext, seams: Seams, typed: Sequence[lines.TypedLine]) -> list[records.Line]:
+    """The typed lines, each with its product when the catalog is sure of it (R-Q25)."""
     matches = await catalog_api.match_names(
-        ctx.conn, ctx.areas, [line.product for line in typed.lines], seams.matching
+        ctx.conn, ctx.areas, [line.product for line in typed], seams.matching
     )
-    added = [
+    return [
         records.Line(line.product, line.quantity)
         if found.product is None
         else _with_product(records.Line(line.product, line.quantity), found.product)
-        for line, found in zip(typed.lines, matches, strict=True)
+        for line, found in zip(typed, matches, strict=True)
     ]
-    await _save(ctx, seams, msg, quote, [*kept, *added])
 
 
 @screen("prod")
@@ -61,7 +64,7 @@ async def _chosen(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     if product is None:
         await _ask_next(ctx, seams, quote)
         return
-    await _save(ctx, seams, msg, quote, _settled(kept, index, product))
+    await save(ctx, seams, msg, quote, _settled(kept, index, product))
 
 
 @screen("drop")
@@ -69,7 +72,7 @@ async def _drop(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
     if (target := await _target(ctx, seams, arg)) is None:
         return
     quote, kept, index = target
-    await _save(ctx, seams, msg, quote, [*kept[:index], *kept[index + 1 :]])
+    await save(ctx, seams, msg, quote, [*kept[:index], *kept[index + 1 :]])
 
 
 @screen("near")
@@ -86,7 +89,7 @@ async def _make(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
     if (target := await _target(ctx, seams, arg)) is None:
         return
     quote, kept, index = target
-    await ctx.set_focus(NAME, {"quote": quote.id, "line": _token(kept[index])})
+    await ctx.set_focus(NAME, {"quote": quote.id, "line": drafts.token(kept[index])})
     await ctx.reply("VE-010")
 
 
@@ -132,7 +135,7 @@ async def _create(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: st
     if found.kind == "new":
         await ctx.reply("VE-012")
     await ctx.set_focus(LINES, {"quote": quote.id})
-    await _save(ctx, seams, msg, quote, _settled(kept, index, product))
+    await save(ctx, seams, msg, quote, _settled(kept, index, product))
 
 
 async def _categories(ctx: ModuleContext, offset: int) -> None:
@@ -162,15 +165,10 @@ async def _target(
         return None
     kept = await drafts.lines_of(ctx, quote)
     for index, line in enumerate(kept):
-        if line.product_id is None and _token(line) == int(token):
+        if line.product_id is None and drafts.token(line) == int(token):
             return quote, kept, index
     await _ask_next(ctx, seams, quote)
     return None
-
-
-def _token(line: records.Line) -> int:
-    """What names a line in a button; positions move when a line is removed."""
-    return zlib.crc32(f"{line.quantity.normalize()} {line.text}".encode())
 
 
 def _with_product(line: records.Line, product: catalog_api.Product) -> records.Line:
@@ -186,7 +184,7 @@ def _settled(kept: Sequence[records.Line], index: int, product: catalog_api.Prod
     ]
 
 
-async def _save(
+async def save(
     ctx: ModuleContext,
     seams: Seams,
     msg: InboundMessage,
@@ -212,7 +210,7 @@ async def _ask_next(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> N
         if candidates:
             await _offer(ctx, quote, open_line, candidates)
             return
-        arg = f"{quote.id}_{_token(open_line)}"
+        arg = f"{quote.id}_{drafts.token(open_line)}"
         buttons = (
             button("make", ctx.texts["VE-115"], arg),
             button("near", ctx.texts["VE-116"], arg),
@@ -237,7 +235,7 @@ async def _offer(
     candidates: Sequence[catalog_api.Product],
 ) -> None:
     """VE-013: the products the line may be, with "Crear producto" and "Quitar línea"."""
-    arg = f"{quote.id}_{_token(line)}"
+    arg = f"{quote.id}_{drafts.token(line)}"
     rows: list[Button] = [
         button("prod", found.name[:BUTTONS_LABEL_MAX_CHARS], f"{arg}_{found.id}", found.name)
         for found in candidates

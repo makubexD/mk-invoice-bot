@@ -3,8 +3,10 @@
 from __future__ import annotations
 
 import logging
+import zlib
 from collections.abc import Awaitable, Callable, Sequence
 from decimal import Decimal
+from typing import Literal
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.registry import ModuleContext, TaskContext
@@ -21,6 +23,8 @@ _LISTING_MAX = 700
 
 #: What a screen asks or shows once the file is written.
 type Then = Callable[[ModuleContext, records.Quote], Awaitable[None]]
+#: What writing came to: written, a hand edit taken instead, or Drive failing.
+type Written = Literal["written", "edited", "failed"]
 
 
 async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
@@ -30,6 +34,11 @@ async def draft(ctx: ModuleContext, quote_id: int) -> records.Quote | None:
         return None
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     return quote if rights.allowed(visible, quote.created_by) else None
+
+
+def token(line: records.Line) -> int:
+    """What names a line in a button; positions move when a line is removed."""
+    return zlib.crc32(f"{line.quantity.normalize()} {line.text}".encode())
 
 
 async def lines_of(ctx: ModuleContext, quote: records.Quote) -> list[records.Line]:
@@ -47,21 +56,26 @@ def write_then(
     A Drive failure is logged and the chat goes on: the next write makes what is missing.
     """
 
-    async def write(task: TaskContext) -> None:
-        await _write(task, seams, msg, quote, then)
+    async def go_on(task: TaskContext) -> None:
+        if await write(task, seams, msg, quote) is None:
+            return
+        async with task.transaction() as conn:
+            await then(await task.message_context(conn, msg), quote)
 
-    ctx.after_commit(write)
+    ctx.after_commit(go_on)
 
 
-async def _write(
-    task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote, then: Then
-) -> None:
+async def write(task: TaskContext, seams: Seams, msg: InboundMessage, quote: records.Quote) -> Written | None:
+    """Bring the file up to date, outside any transaction, saying VE-090 or VE-093 when due.
+
+    None means stop: the file cannot be read, or the customer is gone.
+    """
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         customer = await catalog_api.get_customer(conn, ctx.areas, quote.customer_id)
         by = By(ctx.person, ctx.now)
     if customer is None:
-        return
+        return None
     names = drive.Customer(customer.short_name, customer.legal_name or customer.short_name)
     edit = None
     try:
@@ -70,15 +84,17 @@ async def _write(
         async with task.transaction() as conn:
             ctx = await task.message_context(conn, msg)
             await ctx.reply("VE-093")
-        return
+        return None
     except StorageUnavailable as err:
         logger.warning("the proforma was not written", extra={"error_type": type(err).__name__})
+        return "failed"
+    if edit is None:
+        return "written"
     async with task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
-        if edit is not None:
-            total = money(quote.currency, edit.total)
-            await ctx.reply("VE-090", lines=listing(edit.lines), total=total)
-        await then(ctx, quote)
+        total = money(quote.currency, edit.total)
+        await ctx.reply("VE-090", lines=listing(edit.lines), total=total)
+    return "edited"
 
 
 def number(value: Decimal) -> str:
@@ -111,8 +127,9 @@ def listing(shown: Sequence[records.Line]) -> str:
     )
 
 
-def cut(text: str) -> str:
-    """``text`` cut at a line break to what a message with buttons takes."""
-    if len(text) <= _LISTING_MAX:
+def cut(text: str, limit: int = _LISTING_MAX) -> str:
+    """``text`` cut, at a line break when there is one, to what a message with buttons takes."""
+    if len(text) <= limit:
         return text
-    return text[:_LISTING_MAX].rpartition("\n")[0] + "\n…"
+    head = text[:limit]
+    return (head.rpartition("\n")[0] or head) + "\n…"

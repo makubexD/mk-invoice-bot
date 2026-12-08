@@ -106,7 +106,7 @@ async def test_soles_are_suggested_from_cost_and_margin(
 
     replies = await chat.press(_button(replies, "Usar sugerido"))
 
-    assert replies[-1].rule_id == "VE-025"
+    assert [r.rule_id for r in replies] == ["VE-025", "VE-029"]
     margin, rate, total = await _version(db_pool)
     assert rate is None
     assert total == (Decimal(100) * (100 + margin) / 100).quantize(Decimal("0.01"))
@@ -146,7 +146,7 @@ async def test_dollars_use_the_sunat_rate_and_a_line_without_cost_is_typed(
     assert "Agua Ejemplo 1 L" in replies[-1].text
     replies = await chat.send("2.50")
 
-    assert replies[-1].rule_id == "VE-024"
+    assert [r.rule_id for r in replies] == ["VE-024", "VE-029"]
     _, rate, _ = await _version(db_pool)
     assert rate is not None
 
@@ -195,7 +195,7 @@ async def test_typed_prices_are_matched_by_name(db_pool: Pool, tmp_path: Path, c
     assert replies[-1].rule_id == "VE-028"
     replies = await chat.send("2")
 
-    assert replies[-1].rule_id == "VE-025"
+    assert [r.rule_id for r in replies] == ["VE-025", "VE-029"]
     assert (await _version(db_pool))[2] == Decimal("130.00")
 
 
@@ -204,7 +204,7 @@ async def test_a_product_never_bought_is_priced_directly(db_pool: Pool, tmp_path
     chat, replies = await _quoted(db_pool, tmp_path, CHANNELS[0], "PEN", "5 agua ejemplo 1 l", FakeSheet())
     assert replies[-1].rule_id == "VE-028"
 
-    assert (await chat.send("2"))[-1].rule_id == "VE-026"
+    assert [r.rule_id for r in await chat.send("2")] == ["VE-026", "VE-029"]
 
 
 @pytest.mark.parametrize("covering", [False, True])
