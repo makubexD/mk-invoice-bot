@@ -71,6 +71,13 @@ class Folders(Protocol):
         """Return the id of the folder ``name`` in ``parent_id``, creating it when missing."""
         ...
 
+    async def create_spreadsheet(self, folder_id: str, name: str) -> str:
+        """Create the empty spreadsheet ``name`` in ``folder_id`` and return its id (R-E37).
+
+        An entry of that name already there is returned, so a retried call makes no second file.
+        """
+        ...
+
     async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
         """Create the file ``name`` in ``folder_id`` and return its id."""
         ...

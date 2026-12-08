@@ -148,6 +148,18 @@ class FakeFolders:
         self._failures.check("ensure_folder")
         return self._folder(parent_id, name)
 
+    async def create_spreadsheet(self, folder_id: str, name: str) -> str:
+        """Add an empty spreadsheet; an entry of that name already there is returned."""
+        self.calls.append(("create_spreadsheet", (folder_id, name)))
+        self._failures.check("create_spreadsheet")
+        existing = self._find(folder_id, name)
+        if existing is not None:
+            return existing.id
+        file_id = self._new_id()
+        self._items[folder_id].append(DriveItem(file_id, name, is_folder=False))
+        self._data[file_id] = b""
+        return file_id
+
     async def replace_file(self, file_id: str, data: bytes, mime: str) -> None:
         """Give the file other bytes under the same id."""
         self.calls.append(("replace_file", (file_id, data, mime)))
