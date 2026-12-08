@@ -5,7 +5,7 @@ can, and the owner has the items it lists. No step before the last one may reach
 owner present.
 
 Spec: `specs/erp/mvp3/spec.md` R-E36 and R-E40 to R-E48, with "What `mk-sunat-api` lacks" (L1 to L9), "What the owner
-must provide" (O1 to O6) and E-D600 to E-D608. Roadmap: `docs/plan-erp.md`, E6.
+must provide" (O1 to O6) and E-D600 to E-D609. Roadmap: `docs/plan-erp.md`, E6.
 
 Rules for every step: tests use the fake issuer only; no certificate, credential, real RUC or real XML enters the
 repository; the CLAUDE.md "Done means" commands pass. A step that adds an import contract adds it in `.importlinter`.
@@ -40,10 +40,11 @@ Add `invoicebot.modules.exports.** -> invoicebot.sunat.issue_port` to the seams 
 - `Guide`: series, number, issued_at, origin address and anexo, terminal name, RUC and address, DAM, container, seals,
   gross kg, pallets, cases, carrier name, RUC and MTC, plates with TUC, driver name, DNI and licence.
 - `Prepared`: doc (`F001-12`), kind, environment, xml bytes (`repr=False`), sha256.
-- `Answer`: state (`accepted`, `rejected`, `pending`, `absent`), code, message, notes, cdr, pdf, ticket.
+- `Answer`: state (`accepted`, `rejected`, `pending`, `absent`), code, message, notes, cdr, pdf, ticket, and `matches` (whether SUNAT's record is the XML asked about; none when it cannot tell).
 
 Errors: `IssueNotSent(reason)` with reason `unavailable`, `access` or `data` (nothing left), and
-`IssueUnclear(ticket)` (it may have left, or SUNAT says the number is already registered). `Issuer` Protocol: `kinds() -> frozenset[str]`,
+`IssueUnclear(ticket)` (it may have left, or SUNAT says the number is already registered:
+`duplicate=True`). `Issuer` Protocol: `kinds() -> frozenset[str]`,
 `prepare(document) -> Prepared`, `send(prepared) -> Answer`, `status(prepared, ticket) -> Answer`; `status` raises
 `IssueNotSent("unavailable")` when SUNAT cannot be asked. The Protocol's docstring says a `send` of the same
 `Prepared` twice never registers two documents (shown by the fake; the real one depends on L9), and that `send` and
@@ -87,7 +88,7 @@ Test: `uv run pytest -q tests/integration/test_exports_issues.py`.
 
 Files: `src/invoicebot/modules/exports/texts_es.py`, `tests/unit/test_text_samples.py`.
 
-Add EM-090 to EM-099, EM-543 to EM-551 with the spec's exact words, their kinds and their samples (R-A14).
+Add EM-090 to EM-099, EM-543 to EM-555 with the spec's exact words, their kinds and their samples (R-A14).
 
 Test: `uv run pytest -q tests/unit/test_text_samples.py`.
 
@@ -111,12 +112,13 @@ Test: `uv run pytest -q tests/unit/test_exports_issue_data.py`.
 Files: `src/invoicebot/modules/exports/issue_rules.py`, `tests/unit/test_exports_issue_rules.py`.
 
 One pure function per kind over the operation's state, the filed documents, the switch, the issuer's `kinds()` and the
-person's role. The counted-invoice sum is `kernel/export_amounts`, not a second one.
+person's role. No sums: R-E41 looks only at who issued each filed document.
 
 Tests, each "not offered": not an admin; kind not listed; issuer lacks the kind; closed, cancelled or sale cancelled;
-guide done, "Va al puerto" or a guide file filed; an invoice that stands, unchecked included; terms "Crédito 30 días"; a credit note for an invoice made in
-SOL, of another environment, or already reversed; an unresolved attempt. "Offered": invoice again after an accepted credit note reversed the
-first.
+guide done, "Va al puerto" or a guide file filed; an invoice made in SOL filed, even with a SOL note for all or part of it; a credit note made in SOL filed (no
+credit note either); an attempt of that kind given up 23 hours ago; terms "Crédito 30 días"; a credit note for an invoice made in
+SOL, of another environment, or already reversed; an unresolved attempt. "Offered": invoice again after the bot's accepted credit note reversed its first, and any kind 25 hours after a given-up
+attempt.
 
 Test: `uv run pytest -q tests/unit/test_exports_issue_rules.py`.
 
@@ -178,8 +180,11 @@ Tests: an attempt left `sent` past the call's time-out becomes `unclear`; asked 
 `accepted` on asking is filed with no second `send`; an "already registered" answer is `unclear`, never
 `rejected`; a ticket is asked each run and is `unclear` after 30 minutes; `absent` before 15 minutes shows nothing new; after 15 minutes
 EM-096 once; unanswerable for 30 minutes, EM-096 once; "Reintentar" sends the same sha256 and number; "Reintentar" after a change of environment is refused;
-"La haré en SOL" asks first, files an accepted one, else ends `abandoned` and the upload works again; an abandoned
-one that appears within 24 hours is filed and the admin told, after 24 hours it is not asked; retry and giving up
+a ticket still processing 30 minutes after `unclear` gets
+EM-096; after "already registered", an accepted answer that does not match or cannot be compared files nothing and
+tells EM-555; "La haré en SOL" only stores `giving_up`; the next run files an accepted one, shows EM-093 for a
+rejected one, else ends `abandoned` (EM-551 after absent, EM-552 when unanswerable or still processing) and the upload
+works again; a restart while `giving_up` is picked up; an abandoned one that appears within 24 hours is filed with EM-553, after 24 hours it is not asked; retry and giving up
 write audit rows; without a tap, `send` is never called a second time. Move time by
 editing the rows, not the clock.
 
@@ -193,7 +198,7 @@ Files: `src/invoicebot/modules/exports/screens_files.py`, `screens_guide.py`, `s
 One guard in `screens_issue.py`, called by each entry, the mail's "Usar" included.
 
 Tests: each action of R-E46, with an attempt in each unresolved state, answers EM-098 and changes nothing; a booking
-upload still works; no loading reminder is sent while a guide attempt is unresolved; a sale cancelled meanwhile files an accepted document and tells the admin.
+upload still works; no loading reminder is sent while a guide attempt is unresolved; a sale cancelled meanwhile files an accepted document and tells EM-554.
 
 Test: `uv run pytest -q tests/integration/test_exports_issue_blocks.py`.
 
@@ -219,7 +224,8 @@ Pin the tag of the gate record (`py-add-package`). Map the port to the library a
 `IssueUnclear`; anything not proven unsent is unclear. Secrets through a scoped view of its own.
 
 Tests, against `httpx.MockTransport`: each library error maps as the gate record says; a time-out after the request
-left is `IssueUnclear`, and so is "already registered"; `environment` picks the matching host; no secret or XML in a log record, an error's text or a
+left is `IssueUnclear`, and so is "already registered", with `duplicate`; a status
+whose record differs from the XML has `matches` false; `environment` picks the matching host; no secret or XML in a log record, an error's text or a
 `repr`.
 
 Test: `uv run pytest -q tests/unit/test_mk_issuer.py tests/unit/test_sunat_mk_adapter.py tests/unit/test_sunat_factory.py`.
@@ -230,11 +236,13 @@ Files: `src/invoicebot/kernel/wiring.py` (`ModuleDeps`), the composition root, `
 `tests/integration/test_exports_issue_wiring.py`.
 
 Build the issuer whenever the `issuing` key is present, even with no kinds, so earlier attempts are still asked about;
-a host without the key starts as today. A missing secret, or `production` without `env: production`, leaves issuing
+a host without the key builds none, and the task still
+runs for unresolved rows, which are unanswerable (R-E45). A missing secret, or `production` without `env: production`, leaves issuing
 off and tells the admin; the module still runs and R-E45 offers EM-096 for what is unresolved. The fake issuer is
 refused with `env: production`.
 
-Tests: no key, no issuer; empty `kinds` still asks about an unresolved attempt; a missing secret and `production` in
+Tests: no key, no issuer; empty `kinds` still asks about an unresolved attempt; the key removed, or the environment moved,
+with an unresolved attempt gives EM-096; a missing secret and `production` in
 development each offer nothing and tell the admin; the fake in production is refused.
 
 Test: `uv run pytest -q tests/integration/test_exports_issue_wiring.py`.
