@@ -6,13 +6,20 @@ from collections.abc import Mapping, Sequence
 
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.live_settings import PURCHASES, ChoiceKind, LiveSection, NumberKind, Setting
+from invoicebot.kernel.live_settings import (
+    PURCHASES,
+    ChoiceKind,
+    LiveSection,
+    NumberKind,
+    PairsKind,
+    Setting,
+)
 from invoicebot.kernel.numbers import PREFIX_KEY
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, MenuEntry, Module, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import handler, ids, screens, screens_invoice, screens_pay
+from invoicebot.modules.purchases import assembly, handler, ids, screens, screens_invoice, screens_pay
 from invoicebot.modules.purchases.settings import PurchasesSettings, missing_keys, purchases_section
 from invoicebot.modules.purchases.texts_es import PURCHASES as CATALOG
 
@@ -28,6 +35,12 @@ def _live(erp: ErpConfig) -> LiveSection[PurchasesSettings]:
     items = (
         Setting("purchases.default_account", PURCHASES, "CP-530", ChoiceKind(accounts)),
         Setting("purchases.unanswered_hours", PURCHASES, "CP-531", NumberKind(), "CP-532"),
+        Setting(
+            "purchases.assembly",
+            PURCHASES,
+            "CP-533",
+            PairsKind("CP-534", "CP-535", assembly.search, assembly.names),
+        ),
     )
     follows = (bank_api.ACCOUNT_KEYS, PREFIX_KEY)
     live = LiveSection(purchases_section(erp), PurchasesSettings.model_validate, items, follows=follows)

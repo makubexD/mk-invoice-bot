@@ -299,6 +299,9 @@ PURCHASES = Catalog(
         "CP-530": "Cuenta habitual",
         "CP-531": "Horas sin respuesta",
         "CP-532": "Las horas van de 1 a 168.",
+        "CP-533": "Armado (servicio y producto)",
+        "CP-534": "Servicio de armado",
+        "CP-535": "Producto armado",
     },
     title="Compras",
     kinds={

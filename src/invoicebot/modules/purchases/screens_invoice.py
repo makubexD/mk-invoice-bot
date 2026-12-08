@@ -17,7 +17,7 @@ from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
-from invoicebot.modules.purchases import check, invoice, payments, records
+from invoicebot.modules.purchases import assembly, check, invoice, payments, records
 from invoicebot.modules.purchases import money as purchase_money
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
@@ -244,6 +244,7 @@ async def _compare(
     record = await _record(ctx, request)
     gross = money(found.total, found.currency)
     gaps = await check.of_request(ctx, seams.matching, request)
+    short = await _shortfalls(ctx, seams, request)
     if not gaps:
         with_igv = purchase_money.totals_of(found.total, igv_pct(ctx.settings))
         version = await records.shown_version(ctx.conn, request)
@@ -259,6 +260,7 @@ async def _compare(
             invoiced=gross,
             folder=said.folder,
         )
+        await _tell_assembly(ctx, seams, request, found.doc, short)
         return
     diff = await _difference(ctx, request, gaps)
     await ctx.reply(
@@ -271,6 +273,47 @@ async def _compare(
         diff=diff,
         folder=said.folder,
     )
+    await _notice(ctx, seams, request, diff)
+    await _tell_assembly(ctx, seams, request, found.doc, short)
+
+
+async def _shortfalls(
+    ctx: ModuleContext, seams: Seams, request: records.Request
+) -> tuple[assembly.Shortfall, ...]:
+    pairs = seams.settings.current.assembly
+    return await assembly.shortfalls(ctx, seams.matching, request, pairs)
+
+
+async def _tell_assembly(
+    ctx: ModuleContext,
+    seams: Seams,
+    request: records.Request,
+    doc: str,
+    short: tuple[assembly.Shortfall, ...],
+) -> None:
+    """CP-062 for each product bought and not assembled, with its notice (R-Q69)."""
+    for gap in short:
+        bought_from = [await supplier_name(ctx, party) for party in gap.supplier_ids]
+        warehouse = await supplier_name(ctx, request.supplier_id)
+        await ctx.reply(
+            "CP-062",
+            record=await _record(ctx, request),
+            buttons=_buttons(ctx, request),
+            warehouse=warehouse,
+            doc=doc,
+            bought=plain(gap.bought),
+            suppliers=", ".join(bought_from),
+            assembled=plain(gap.assembled),
+            gap=plain(gap.bought - gap.assembled),
+            value=money(gap.value, gap.currency),
+        )
+        name = await product_name(ctx, gap.product_id)
+        await _notice(ctx, seams, request, f"{plain(gap.bought)} → {plain(gap.assembled)} · {name}")
+
+
+async def _notice(ctx: ModuleContext, seams: Seams, request: records.Request, diff: str) -> None:
+    """The ``merma`` notice (CP-088) to the admins."""
+    record = await _record(ctx, request)
     who = (await records.people_names(ctx.conn)).get(ctx.person, ctx.person)
 
     async def tell(profile_id: str) -> None:
@@ -372,6 +415,18 @@ async def _noted(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
         await records.add_merma(ctx.conn, By(ctx.person, ctx.now), request, merma)
         amount, of = await _worded(ctx, request, gap)
         await ctx.reply("CP-066", record=await _record(ctx, request), gap=amount, product=of, who=who)
+    for short in await _shortfalls(ctx, seams, request):
+        merma = records.Merma(
+            short.product_id, short.bought, short.assembled, assembled=short.assembled, note=note
+        )
+        await records.add_merma(ctx.conn, By(ctx.person, ctx.now), request, merma)
+        await ctx.reply(
+            "CP-066",
+            record=await _record(ctx, request),
+            gap=plain(short.bought - short.assembled),
+            product=await product_name(ctx, short.product_id),
+            who=who,
+        )
 
 
 @screen("docs")
