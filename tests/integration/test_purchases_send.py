@@ -224,3 +224,21 @@ async def test_a_claim_that_lost_its_request_is_not_current(db_pool: Pool, tmp_p
         assert await mail_records.stamp_is_current(conn, request, stamped)
         await conn.execute("UPDATE purchases_requests SET state = 'cancelled' WHERE id = %s", (request,))
         assert not await mail_records.stamp_is_current(conn, request, stamped)
+
+
+async def test_a_mail_found_late_on_a_closed_request_announces_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q56: a request that moved on keeps its state, and nobody is told it is "Enviada"."""
+    chat, mail, request, _ = await asking(db_pool, tmp_path)
+    mail.fail["save_draft"] = [StorageUnavailable()]
+    await chat.press(f"com_send_{request}")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'cancelled' WHERE id = %s", (request,))
+        await conn.execute("UPDATE k_mail_sends SET next_try_at = now()")
+
+    await mail_tick(chat)
+
+    assert len(mail.sent) == 1
+    assert await state_of(db_pool, request) == "cancelled"
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT 1 FROM outbox WHERE payload_json->>'rule_id' = 'CP-011'")
+        assert await cur.fetchone() is None

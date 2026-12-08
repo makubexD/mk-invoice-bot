@@ -66,7 +66,9 @@ async def _cancellable(
         await SCREENS["card"](ctx, seams, msg, arg)
         return None
     if lock and await mail_records.on_its_way(ctx.conn, request.id):
-        await ctx.reply("CP-191", record=request.number)
+        await ctx.close_focus()
+        name = await supplier_name(ctx, request.supplier_id) or ctx.texts["CP-185"]
+        await ctx.reply("CP-191", record=f"{request.number} · {name}")
         return None
     return request
 

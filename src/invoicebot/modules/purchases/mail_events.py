@@ -198,7 +198,8 @@ class PurchasesMail:
         if (about := await _about(task, conn, send.record)) is None:
             return
         request = about.request
-        failed = [a for a in send.failed_to if a not in await store.people_emails(conn)]
+        ours = await store.people_emails(conn)
+        failed = [address for address in send.failed_to if address not in ours]
         copy_only = bool(send.failed_to) and not failed
         if copy_only or await mail_records.has_bounced(conn, send.send_id):
             return

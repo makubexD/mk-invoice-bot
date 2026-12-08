@@ -92,7 +92,8 @@ async def _confirm(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: s
     # Neither the chosen request nor a rival changes while its mail may still leave.
     for waiting in (request, *asked):
         if await mail_records.on_its_way(ctx.conn, waiting.id):
-            await ctx.reply("CP-191", record=waiting.number)
+            name = await supplier_name(ctx, waiting.supplier_id) or ctx.texts["CP-185"]
+            await ctx.reply("CP-191", record=f"{waiting.number} · {name}")
             return
     by = By(ctx.person, ctx.now)
     await records.set_final(ctx.conn, by, request, version.version)
