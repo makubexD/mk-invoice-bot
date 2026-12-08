@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import UTC, datetime
+from decimal import Decimal
 
 import pytest
 
@@ -16,7 +17,7 @@ from integration.test_catalog_api import (  # noqa: F401  conn and category_id a
     conn,
 )
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.catalog import api, parties
+from invoicebot.modules.catalog import api, parties, products, rights
 from invoicebot.modules.catalog.rights import CatalogDenied
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -119,3 +120,79 @@ async def test_embarques_reads_no_payee(conn: Conn) -> None:
 
     with pytest.raises(CatalogDenied):
         await api.get_supplier(conn, _SHIPPER, vendor.id)
+
+
+async def _weight(conn: Conn, product_id: int) -> Decimal | None:
+    found = await api.get_product(conn, _SHIPPER, product_id)
+    assert found is not None
+    return found.net_weight_kg
+
+
+async def _set(conn: Conn, product_id: int, kg: str) -> None:
+    await api.set_net_weight(conn, _SHIPPER, product_id, Decimal(kg), actor="ana", now=_NOW)
+
+
+async def test_embarques_sets_and_reads_the_net_weight(conn: Conn, category_id: int) -> None:
+    """R-E22: the weight is a field of the product, and setting it is audited."""
+    product = await _product(conn, category_id, "Aceite")
+
+    await _set(conn, product, "12.5")
+
+    assert await _weight(conn, product) == Decimal("12.500")
+    cur = await conn.execute(
+        "SELECT count(*) FROM k_audit WHERE detail -> 'fields' ->> 'net_weight_kg' = '12.5'"
+    )
+    assert await cur.fetchone() == (1,)
+
+
+@pytest.mark.parametrize("kg", ["0", "-1", "1000"])
+async def test_a_net_weight_out_of_range_is_refused(conn: Conn, category_id: int, kg: str) -> None:
+    """R-E22: above 0 and under 1,000 kg."""
+    product = await _product(conn, category_id, "Aceite")
+
+    with pytest.raises(ValueError, match="above 0 and under"):
+        await _set(conn, product, kg)
+
+    assert await _weight(conn, product) is None
+
+
+@pytest.mark.parametrize("area", ["ventas", "compras", "recibos"])
+async def test_other_areas_may_not_set_the_net_weight(conn: Conn, category_id: int, area: str) -> None:
+    """R-E22: only who ships (or tends the catalog) sets it."""
+    product = await _product(conn, category_id, "Aceite")
+
+    with pytest.raises(CatalogDenied):
+        await api.set_net_weight(conn, {area}, product, Decimal("1"), actor="ana", now=_NOW)
+
+
+async def test_embarques_may_set_nothing_else_of_a_product(conn: Conn, category_id: int) -> None:
+    """R-E22: the new right is the weight alone."""
+    assert not rights.allowed(_SHIPPER, "edit_product")
+
+
+@pytest.mark.parametrize(("kept_kg", "expected"), [("10", "10"), (None, "7")])
+async def test_a_merge_keeps_the_survivors_weight_else_takes_the_others(
+    conn: Conn, category_id: int, kept_kg: str | None, expected: str
+) -> None:
+    """R-E22: a merge loses no weight."""
+    kept = await _product(conn, category_id, "Aceite")
+    other = await _product(conn, category_id, "Vinagre")
+    if kept_kg is not None:
+        await _set(conn, kept, kept_kg)
+    await _set(conn, other, "7")
+
+    await products.merge_products(conn, kept, other, actor="ana", now=_NOW)
+
+    assert await _weight(conn, kept) == Decimal(expected)
+
+
+async def test_another_export_unit_forgets_the_weight(conn: Conn, category_id: int) -> None:
+    """R-E22: a weight per box says nothing about a pallet."""
+    product = await _product(conn, category_id, "Aceite")
+    await _set(conn, product, "7")
+
+    await products.update_product(conn, product, {"export_unit": "caja"}, actor="ana", now=_NOW)
+    assert await _weight(conn, product) == Decimal("7")
+
+    await products.update_product(conn, product, {"export_unit": "pallet"}, actor="ana", now=_NOW)
+    assert await _weight(conn, product) is None

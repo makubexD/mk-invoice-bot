@@ -104,6 +104,9 @@ from invoicebot.modules.catalog.texts_es import (
 )
 from invoicebot.sunat.port import SunatPort
 
+#: A heavier export unit is a typing mistake (R-E22).
+_NET_WEIGHT_LIMIT_KG = 1000
+
 __all__ = [
     "ANEXOS_KEY",
     "CANDIDATES_MAX",
@@ -157,6 +160,7 @@ __all__ = [
     "product_categories",
     "report_message",
     "search",
+    "set_net_weight",
     "similar_products",
     "suppliers_for_product",
 ]
@@ -585,6 +589,31 @@ async def get_product(conn: AsyncConnection[Any], areas: AbstractSet[str], produ
     """
     require(areas, "view_products")
     return await products.live_product(conn, product_id)
+
+
+async def set_net_weight(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    product_id: int,
+    net_weight_kg: Decimal,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Set the net weight of one export unit of the product ``product_id`` stands for (R-E22).
+
+    Raises:
+        CatalogDenied: the areas may not set it.
+        LookupError: there is no such product.
+        ValueError: the weight is not above 0 and under 1,000 kg.
+    """
+    require(areas, "set_net_weight")
+    if not 0 < net_weight_kg < _NET_WEIGHT_LIMIT_KG:
+        raise ValueError("a net weight is above 0 and under 1,000 kg")
+    product = await products.live_product(conn, product_id)
+    if product is None:
+        raise LookupError(f"no product {product_id}")
+    await products.set_net_weight(conn, product.id, net_weight_kg, actor=actor, now=now)
 
 
 async def suppliers_for_product(
