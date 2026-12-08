@@ -46,7 +46,6 @@ logger = logging.getLogger(__name__)
 Conn = AsyncConnection[Any]
 
 #: An invoice may be dated this long before its expense was opened.
-_DAYS_BEFORE = 15
 #: Document rows of one GA-020 page; "Más" and "Ninguno" follow, 10 rows in all (R-K16).
 _PAGE = 8
 #: Fewer when some came by mail: each of those adds its sender and subject to the message (E-D191).
@@ -84,7 +83,7 @@ class _Waiting:
     short_name: str
 
     def since(self, env: ExpensesEnv) -> date:
-        return self.created_at.astimezone(env.tz).date() - timedelta(days=_DAYS_BEFORE)
+        return self.created_at.astimezone(env.tz).date() - timedelta(days=env.settings.invoice_days_before)
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> None:

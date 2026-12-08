@@ -81,6 +81,8 @@ class ExpenseSettings(BaseModel):
     daily_at: time = time(8, 0)
     month_check_day: int = Field(3, ge=1, le=28)
     copy_delay_minutes: int = Field(5, ge=1, le=1440)
+    #: A supplier invoice is looked for from this many days before its expense was opened (R-G20).
+    invoice_days_before: int = Field(15, ge=0, le=90)
     #: How the book and the screens name cash.
     cash_sheet_code: str = Field("Efectivo", min_length=1)
     accounts: tuple[Account, ...] = ()
