@@ -9,7 +9,8 @@ from __future__ import annotations
 import hashlib
 from collections.abc import Callable, Mapping
 from dataclasses import replace
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
+from decimal import Decimal
 from pathlib import Path
 from typing import Any, cast
 
@@ -33,6 +34,8 @@ from invoicebot.sunat.port import (
 
 _DEFAULT_CREDITS = 100
 _SOURCE = "fake"
+#: The rate the fake answers for every day.
+FAKE_RATE = Decimal("3.750")
 
 
 def _text(entry: Mapping[str, Any], field: str) -> str:
@@ -236,6 +239,14 @@ class FakeSunat:
         if taxpayer is None:
             raise SunatNotFound(f"unknown ruc {ruc}")
         return replace(taxpayer, fetched_at=datetime.now(UTC))
+
+    async def exchange_rate(self, day: date) -> Decimal:
+        """Return ``FAKE_RATE``; ``fail`` on the day's ISO text makes it raise."""
+        target = day.isoformat()
+        self.calls.append(("rate", target))
+        if target in self._failures:
+            raise self._failures[target].with_traceback(None)
+        return FAKE_RATE
 
 
 def _doc_file(key_text: str, kind: str, content: bytes) -> DocFile:

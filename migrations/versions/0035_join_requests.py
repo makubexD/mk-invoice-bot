@@ -1,7 +1,7 @@
 """Add join requests and the failed codes of unknown senders (R-K28, R-K30, R-K31).
 
 Revision ID: 0035
-Revises: 0034
+Revises: 0033
 Create Date: 2026-12-07
 
 Two new tables are expand-only: the previous image never reads them.
@@ -11,7 +11,7 @@ from alembic import op
 
 # revision identifiers, used by Alembic.
 revision: str = "0035"
-down_revision: str | None = "0034"
+down_revision: str | None = "0033"
 branch_labels: str | None = None
 depends_on: str | None = None
 

@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import hashlib
 from collections.abc import Callable, Sequence
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any
 
 from invoicebot.channels.base import Attachment, ChannelName
@@ -98,6 +98,27 @@ class FakeFolders:
             item.name: self._data[item.id] for item in self._items.get(folder_id, []) if not item.is_folder
         }
 
+    async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Copy a file into ``folder_id``; one of that name already there is kept."""
+        self.calls.append(("copy_file", (file_id, folder_id, name)))
+        self._failures.check("copy_file")
+        existing = self._find(folder_id, name)
+        if existing is not None:
+            return existing.id
+        copy_id = self._new_id()
+        self._items[folder_id].append(DriveItem(copy_id, name, is_folder=False))
+        self._data[copy_id] = self._data.get(file_id, b"")
+        return copy_id
+
+    async def rename_folder(self, folder_id: str, name: str) -> None:
+        """Give the folder another name, where it is."""
+        self.calls.append(("rename_folder", (folder_id, name)))
+        self._failures.check("rename_folder")
+        for items in self._items.values():
+            for index, item in enumerate(items):
+                if item.id == folder_id:
+                    items[index] = replace(item, name=name)
+
     async def look(self, file_id: str) -> FileFacts | None:
         """Return the facts of a seeded folder, or of any other id as a file; ``facts`` overrides."""
         self.calls.append(("look", (file_id,)))
@@ -146,6 +167,7 @@ class FakeSheet:
         self.writes: list[tuple[str, str, int, str, tuple[Cell, ...]]] = []
         self.after_write: Callable[[], None] | None = None
         self.hidden: list[tuple[str, str, int]] = []
+        self.named: dict[tuple[str, str], list[list[Cell]]] = {}
         self._failures = _Failures()
 
     def fail(self, method: str, times: int = 1) -> None:
@@ -204,6 +226,21 @@ class FakeSheet:
         self.writes.append((spreadsheet_id, tab, row, first_col, tuple(values)))
         if self.after_write is not None:
             self.after_write()
+
+    async def export_tab_pdf(self, spreadsheet_id: str, tab: str) -> bytes:
+        """Return a stand-in PDF that names the tab."""
+        self._failures.check("export_tab_pdf")
+        return f"%PDF-{spreadsheet_id}/{tab}".encode()
+
+    async def read_named(self, spreadsheet_id: str, name: str) -> list[list[Cell]]:
+        """Return what ``write_named`` last put in the range."""
+        self._failures.check("read_named")
+        return [list(row) for row in self.named.get((spreadsheet_id, name), [])]
+
+    async def write_named(self, spreadsheet_id: str, name: str, rows: Sequence[Sequence[Cell]]) -> None:
+        """Make ``rows`` all the named range holds."""
+        self._failures.check("write_named")
+        self.named[(spreadsheet_id, name)] = [list(row) for row in rows]
 
     async def replace_tab(self, spreadsheet_id: str, tab: str, rows: Sequence[Sequence[Cell]]) -> None:
         """Make ``rows``, from row 1, all the tab holds."""

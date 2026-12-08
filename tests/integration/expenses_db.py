@@ -6,6 +6,7 @@ from typing import Any
 from psycopg import AsyncConnection
 
 from integration.catalog_chat import CatalogChat
+from invoicebot.kernel.setting_store import StoredSetting, delete_setting, save_setting
 from invoicebot.kernel.text_check import MESSAGE, check_edit
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.modules.expenses.texts_es import EXPENSES
@@ -66,3 +67,12 @@ async def category_id(conn: AsyncConnection[Any], name: str) -> int:
     row = await cur.fetchone()
     assert row is not None, f"no seeded expense category {name!r}"
     return int(row[0])
+
+
+async def set_missing_route(conn: AsyncConnection[Any], route: str | None) -> None:
+    """Choose how "Gastos pendientes" goes out (R-Q3); None returns to the default."""
+    key = "notices.expenses_missing"
+    if route is None:
+        await delete_setting(conn, key)
+        return
+    await save_setting(conn, StoredSetting(key, route, "owner", datetime.now(UTC)))

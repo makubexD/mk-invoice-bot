@@ -10,6 +10,33 @@ enabled:
 # Minutes of inactivity before a person's module focus ends (1 to 1440).
 focus_timeout_minutes: 120
 
+# The bot's own WhatsApp number, digits with the country code, no `+` (R-K27). With it, a WhatsApp
+# invite or link code is answered as a wa.me link; without it, as a code to type. Invented number.
+# Add it only once the image that knows it runs: an older one rejects the file.
+# whatsapp_bot_number: "51999999999"
+
+# Limits of requests to join from unknown senders (R-K32); these are the defaults.
+# join_requests:
+#   max_pending: 10
+#   max_per_day: 20
+#   expire_days: 7
+
+# The company mailbox (R-Q2). Without it the bot asks no mail scope and watches no mailbox.
+# `account` is a Google account of config.yaml's `google.accounts`, signed in with `auth-google`.
+# mail:
+#   account: example-google-account
+#   poll_minutes: 5  # how often the mailbox is read; at least 1
+
+# The Drive folder holding one folder per quotation and purchase (R-Q2). Invented id.
+# operations_folder_id: "example-operations-folder-id"
+
+# The WhatsApp template Meta approved for "you have notices" (R-Q8). Without it, a module
+# message outside WhatsApp's 24-hour window fails as before.
+# notices:
+#   whatsapp_template:
+#     name: example_notices
+#     language: es
+
 # Per-module sections, keyed by module name.
 # To set one, delete the `{}` and uncomment its block.
 modules: {}

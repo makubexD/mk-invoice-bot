@@ -28,12 +28,41 @@ class JoinLimits(BaseModel):
     expire_days: int = Field(default=7, ge=1, le=30)
 
 
+class MailConfig(BaseModel):
+    """The company mailbox (R-Q2): the Google account the bot holds a token for, and how often it looks.
+
+    ``account`` is pinned in ``google.accounts`` (P4, E-D091).
+    """
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    account: str = Field(min_length=1)
+    poll_minutes: int = Field(default=5, ge=1)
+
+
+class NoticeTemplate(BaseModel):
+    """The WhatsApp template Meta registered for "you have notices" (R-Q8, P7)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    name: str = Field(pattern=r"^[a-z0-9_]{1,512}$")
+    language: str = Field(pattern=r"^[a-z]{2}(_[A-Z]{2})?$")
+
+
+class NoticesConfig(BaseModel):
+    """Host settings of the notices; their routes and hour are /admin settings (R-Q2)."""
+
+    model_config = ConfigDict(extra="forbid", frozen=True)
+
+    whatsapp_template: NoticeTemplate | None = None
+
+
 class ErpConfig(BaseModel):
     """Enabled modules, the focus timeout, the bot's Telegram username and per-module sections.
 
     ``telegram_bot_username`` builds invite links (E-D012); without it the admin cannot invite
     by Telegram. ``whatsapp_bot_number`` (digits with country code) turns WhatsApp codes into
-    ``wa.me`` links (R-K27).
+    ``wa.me`` links (R-K27). Without ``mail`` the bot asks no mail scope and watches no mailbox.
     """
 
     model_config = ConfigDict(extra="forbid", frozen=True)
@@ -44,6 +73,10 @@ class ErpConfig(BaseModel):
     whatsapp_bot_number: str | None = Field(default=None, pattern=r"^[1-9][0-9]{7,14}$")
     join_requests: JoinLimits = Field(default_factory=JoinLimits)
     modules: dict[str, dict[str, Any]] = Field(default_factory=dict)
+    mail: MailConfig | None = None
+    #: The Drive folder that holds one folder per quotation and purchase (R-Q2, R-Q22).
+    operations_folder_id: FolderId | None = None
+    notices: NoticesConfig = Field(default_factory=NoticesConfig)
 
 
 def read_erp_config(path: Path) -> ErpConfig:

@@ -16,7 +16,7 @@ from integration.test_bank_month_lines import PEN, _file
 from integration.test_expenses_after import Pool
 from integration.test_expenses_channels import _expense
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.modules.expenses import changes, month_check
+from invoicebot.modules.expenses import changes, month_check, names
 from invoicebot.modules.expenses.records import Expense
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -122,6 +122,17 @@ async def test_a_pending_folder_holding_a_pdf_is_reported(db_pool: Pool, folders
 
     assert found.pending_with_pdf == ("14_Taller PENDIENTE",)
     assert found.ok == 1
+
+
+async def test_a_pdf_proof_in_a_pending_folder_is_not_an_invoice(db_pool: Pool, folders: FakeFolders) -> None:
+    """R-G19, E-D144: a payment or refund proof in PDF is not reported."""
+    folder = folders.mkdir(f"{_MONTH}/14_Taller -- FACTURA PENDIENTE")
+    for name in (names.proof_file_name(1, "pdf"), names.proof_file_name(1, "pdf", "in")):
+        await folders.put_file(folder, name, b"x", "application/pdf")
+
+    found = await _check(db_pool, folders)
+
+    assert found.pending_with_pdf == ()
 
 
 async def test_a_payment_above_the_invoice_is_reported(db_pool: Pool, folders: FakeFolders) -> None:

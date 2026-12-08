@@ -13,6 +13,7 @@ from __future__ import annotations
 import json
 import secrets
 from collections.abc import Mapping
+from urllib.parse import quote
 
 import httpx
 
@@ -141,6 +142,36 @@ class GoogleDrive:
         )
         raise_google_error(response, self._account)
         return _read_file(json_object(response))
+
+    async def copy_file(self, file_id: str, folder_id: str, name: str) -> str:
+        """Copy ``file_id`` into ``folder_id`` as ``name`` and return the copy's id (R-Q13).
+
+        A file with that name is reused and nothing is copied, as ``put_file`` does.
+        """
+        query = f"'{folder_id}' in parents and name = '{escape_query(name)}' and trashed = false"
+        found = await self._find(query)
+        if found is not None:
+            return read_id(found)
+        response = await self._http.post(
+            f"{DRIVE_URL}/files/{quote(file_id, safe='')}/copy",
+            params={"fields": "id"},
+            json={"name": name, "parents": [folder_id]},
+            headers=await self._headers(),
+            timeout=self._timeout_s,
+        )
+        raise_google_error(response, self._account)
+        return read_id(json_object(response))
+
+    async def rename(self, file_id: str, name: str) -> None:
+        """Give the folder or file ``file_id`` the name ``name`` (R-Q13)."""
+        response = await self._http.patch(
+            f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
+            params={"fields": "id"},
+            json={"name": name},
+            headers=await self._headers(),
+            timeout=self._timeout_s,
+        )
+        raise_google_error(response, self._account)
 
     def folder_link(self, folder_id: str) -> str:
         """Return the browser link of a Drive folder (R-6.1)."""

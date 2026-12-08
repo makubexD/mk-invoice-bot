@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import re
+from datetime import date
 from pathlib import Path
 
 import pytest
 
-from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.fake import FAKE_RATE, FakeSunat
 from invoicebot.sunat.port import (
     DocKey,
     SunatBlocked,
@@ -194,3 +195,12 @@ async def test_fail_reraise_does_not_grow_traceback(fake: FakeSunat) -> None:
             depth, tb = depth + 1, tb.tb_next
         depths.append(depth)
     assert depths[1] <= depths[0]
+
+
+async def test_the_fake_answers_one_rate_and_can_be_told_to_fail(fake: FakeSunat) -> None:
+    """R-Q15: a fixed rate, or the unavailable error a test asks for."""
+    day = date(2027, 1, 4)
+    assert await fake.exchange_rate(day) == FAKE_RATE
+    fake.fail("2027-01-04", SunatUnavailable(None))
+    with pytest.raises(SunatUnavailable):
+        await fake.exchange_rate(day)

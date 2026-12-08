@@ -14,6 +14,7 @@ from psycopg import AsyncConnection
 from pydantic import ValidationError
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.whatsapp.transport import Holder
 from invoicebot.config.models import Config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.after import AfterCommit
@@ -22,6 +23,7 @@ from invoicebot.kernel.context import KernelServices, address_taken_for, recipie
 from invoicebot.kernel.daily import DailySettings, module_daily_tasks, module_periodic_loops
 from invoicebot.kernel.files import FileReader, Media, SlowSlots
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.held import HeldMessages
 from invoicebot.kernel.mail import MailSearch
 from invoicebot.kernel.menu import MenuSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
@@ -30,6 +32,7 @@ from invoicebot.kernel.registry import Module, Registry
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.store import DbPerson, db_now, db_people, sync_config_people
+from invoicebot.kernel.summary import Summary
 from invoicebot.kernel.text_store import stored_texts
 from invoicebot.ops.daily import DailyTask
 from invoicebot.pipeline.commands import COMMANDS
@@ -72,6 +75,8 @@ class ErpWiring:
     services: KernelServices
     daily_tasks: tuple[DailyTask, ...] = ()
     periodic: tuple[Callable[[], Awaitable[None]], ...] = ()
+    #: Keeps module messages WhatsApp cannot take yet; None without a notice template (R-Q8).
+    holder: Holder | None = None
 
 
 async def erp_wiring(
@@ -127,7 +132,11 @@ async def erp_wiring(
     front_door = FrontDoor(registry, focus_timeout, texts, services, after)
     daily_tasks = module_daily_tasks(registry, pool, services, texts, settings)
     periodic = module_periodic_loops(registry, pool, services, texts, settings)
-    return ErpWiring(front_door, services, daily_tasks, periodic)
+    if any(module.summary is not None for module in registry.modules):
+        periodic = (*periodic, Summary(registry, pool, texts, services, settings).run)
+    template = erp.notices.whatsapp_template
+    holder = None if template is None else HeldMessages(pool, texts, template)
+    return ErpWiring(front_door, services, daily_tasks, periodic, holder)
 
 
 def _capture_for(cfg: Config) -> Callable[[AsyncConnection[Any], InboundMessage], Awaitable[object]]:

@@ -599,6 +599,31 @@ after today's run applies from tomorrow. A list of pairs is added to and removed
 `k_people.email`; the audit row says the field changed and never holds the address. When you change someone else's, the bot tells them
 who did it and the address (`AD-033`, `AD-034`). Nothing sends mail to it yet.
 
+### Cotizaciones: host settings (mvp2b spec R-Q2)
+
+Three optional keys of `erp.yaml`, shown in `config/erp.example.yaml`. Add them only once the image that knows them
+is running: an older image refuses an unknown key and starts with **every** ERP module off. For the same reason,
+remove them before rolling back to such an image.
+
+- `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
+  add the key, then sign the account in again (§1) so the stored token gets the scopes to read, draft and send.
+  `mail.poll_minutes` defaults to 5. If it is also the account of Gastos or the statements, that one stored token
+  can read and send the company's mail as well as use Drive and Sheets. Nothing sends mail yet, so add the key
+  only when you need it.
+- `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
+- `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
+
+To register that template in Meta (P7): category utility, a body with **no variables**, and exactly one quick-reply
+button, for example "Ver avisos". The bot sends the button's payload itself, so a template without the button is
+refused. `language` must be the code Meta approved. With the key set, an ERP message to someone who has not written
+for 24 hours is kept, the template is sent once, and everything kept goes out when they write or press the button.
+Without the key nothing is kept. A refused template shows as a failed outbox send; the kept message stays in
+`k_held_messages` and still goes out when the person next writes.
+
+Migration `0033` adds columns to the Gastos tables. An older image reads those rows whole and fails on the new
+columns, so before rolling back to one, take `expenses` out of `enabled`. Capture and the other modules are not
+affected.
+
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 
 Suppliers, customers, categories, products and prices, under **Admin → Catálogo** or the Menú command

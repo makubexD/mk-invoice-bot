@@ -21,12 +21,18 @@ def cut(text: str, limit: int = _TITLE_MAX) -> str:
     return text[:limit].rstrip()
 
 
+#: Marks money that came back among the payments (R-Q16).
+_BACK = "−"
+
+
 def payments_text(payments: Sequence[Payment], state: str, texts: Mapping[str, str]) -> str:
     """Return GA-009's ``{payments}``: each amount and day, then the payment state, or ``ninguno``."""
     if not payments:
         return texts[PIECES["no_payments"]]
     entries = ", ".join(
-        f"{names.money(p.amount, p.currency)} · {names.date_text(p.paid_on)}" for p in payments
+        f"{_BACK if p.direction == 'in' else ''}{names.money(p.amount, p.currency)}"
+        f" · {names.date_text(p.paid_on)}"
+        for p in payments
     )
     return texts[PIECES["payments_state"]].format(payments=entries, state=state)
 

@@ -18,6 +18,7 @@ from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.context import heading
+from invoicebot.kernel.mail_address import is_mail_address
 from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import LiveTexts
@@ -193,6 +194,7 @@ class PriceLine:
     priced_on: date
     source: str
     source_ref: str | None
+    includes_igv: bool
 
 
 @dataclass(frozen=True)
@@ -331,6 +333,7 @@ async def latest_prices(
                 priced_on=price.priced_on,
                 source=price.source,
                 source_ref=price.source_ref,
+                includes_igv=price.includes_igv,
             )
         )
     return lines
@@ -396,6 +399,54 @@ async def add_price(
         corrects_id=request.corrects_id,
     )
     return await prices.add_price(conn, price, actor=actor, now=now)
+
+
+async def set_quote_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Set or replace the address a supplier is asked for quotes at (R-Q18).
+
+    Raises:
+        CatalogDenied: the areas may not edit suppliers.
+        ValueError: ``email`` is not one address, or ``party_id`` is not a supplier.
+    """
+    require(areas, "edit_supplier")
+    _require_address(email)
+    await _require_supplier(conn, party_id)
+    await parties.update_party(conn, party_id, {"quote_email": email.lower()}, actor=actor, now=now)
+
+
+async def add_customer_email(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    party_id: int,
+    email: str,
+    *,
+    actor: str,
+    now: datetime,
+) -> None:
+    """Add an address to a customer's, keeping the others (R-Q18).
+
+    Raises:
+        CatalogDenied: the areas may not edit customers.
+        ValueError: ``email`` is not one address, or ``party_id`` is not a customer.
+    """
+    require(areas, "edit_customer")
+    _require_address(email)
+    if await _party_of_kind(conn, party_id, "customer") is None:
+        raise ValueError(f"party {party_id} is not a customer")
+    await parties.add_email(conn, party_id, email, actor=actor, now=now)
+
+
+def _require_address(email: str) -> None:
+    if not is_mail_address(email):
+        raise ValueError("not an email address")
 
 
 @dataclass(frozen=True)

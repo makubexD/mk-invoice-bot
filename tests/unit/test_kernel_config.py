@@ -151,3 +151,91 @@ def test_script_skips_the_section_of_an_off_bank(tmp_path: Path) -> None:
     off.write_text("enabled: [admin]\nmodules:\n  bank:\n    reminder_day: 99\n")
 
     assert check_erp_config.main([str(off)]) == 0
+
+
+def test_mail_is_read_with_its_default_poll(tmp_path: Path) -> None:
+    """R-Q2: the company mailbox is named in host config and polled every 5 minutes by default."""
+    (tmp_path / "erp.yaml").write_text("mail:\n  account: company\n")
+
+    mail = load_erp_config(tmp_path).mail
+
+    assert mail is not None
+    assert (mail.account, mail.poll_minutes) == ("company", 5)
+
+
+def test_no_mail_section_means_no_mailbox(tmp_path: Path) -> None:
+    """R-Q2: ``mail`` is optional."""
+    (tmp_path / "erp.yaml").write_text("enabled: []\n")
+
+    assert load_erp_config(tmp_path).mail is None
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "mail: {}\n",
+        "mail:\n  account: ''\n",
+        "mail:\n  account: company\n  poll_minutes: 0\n",
+        "mail:\n  account: company\n  address: a@example.com\n",
+    ],
+)
+def test_a_bad_mail_section_is_invalid(tmp_path: Path, body: str) -> None:
+    """R-Q2: no account, a poll under a minute or an unknown key fails validation."""
+    (tmp_path / "erp.yaml").write_text(body)
+
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)
+
+
+def test_operations_folder_and_notice_template_are_read(tmp_path: Path) -> None:
+    """R-Q2: the operations folder and the WhatsApp notice template are host settings."""
+    (tmp_path / "erp.yaml").write_text(
+        "operations_folder_id: example-operations-folder-id\n"
+        "notices:\n  whatsapp_template:\n    name: example_notices\n    language: es_PE\n"
+    )
+
+    cfg = load_erp_config(tmp_path)
+
+    assert cfg.operations_folder_id == "example-operations-folder-id"
+    template = cfg.notices.whatsapp_template
+    assert template is not None
+    assert (template.name, template.language) == ("example_notices", "es_PE")
+
+
+def test_the_new_host_keys_are_optional(tmp_path: Path) -> None:
+    """R-Q2: without them there is no operations folder and no notice template."""
+    cfg = load_erp_config(tmp_path)
+
+    assert (cfg.operations_folder_id, cfg.notices.whatsapp_template) == (None, None)
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        "operations_folder_id: https://drive.google.com/drive/folders/x\n",
+        "notices:\n  summary_at: '08:00'\n",
+        "notices:\n  whatsapp_template:\n    name: example_notices\n",
+        "notices:\n  whatsapp_template:\n    name: Bad Name\n    language: es\n",
+    ],
+)
+def test_a_bad_notice_or_folder_setting_is_invalid(tmp_path: Path, body: str) -> None:
+    """R-Q2: a pasted link, an unknown key or a template Meta could not hold fails validation."""
+    (tmp_path / "erp.yaml").write_text(body)
+
+    with pytest.raises(ValidationError):
+        load_erp_config(tmp_path)
+
+
+def test_the_example_with_the_new_keys_uncommented_loads(tmp_path: Path) -> None:
+    """R-Q2: the commented examples are valid once uncommented."""
+    text = (EXAMPLE_DIR / "erp.example.yaml").read_text(encoding="utf-8")
+    start, end = text.index("# mail:"), text.index("# Per-module sections")
+    block = [line for line in text[start:end].splitlines() if re.match(r"# (\w|  )", line)]
+    keys = [line for line in block if re.match(r"# ( +)?[a-z_]+:", line)]
+    (tmp_path / "erp.yaml").write_text("\n".join(line.removeprefix("# ") for line in keys) + "\n")
+
+    cfg = load_erp_config(tmp_path)
+
+    assert cfg.mail is not None
+    assert cfg.operations_folder_id is not None
+    assert cfg.notices.whatsapp_template is not None

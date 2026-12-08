@@ -10,7 +10,8 @@ validez API's, caught by ``pipeline/validate.py``). Port code imports
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Literal, Protocol, get_args
 
 FileKind = Literal["pdf", "xml", "cdr"]
@@ -213,6 +214,14 @@ class SunatPort(Protocol):
             SunatNotFound: SUNAT has no such RUC.
             SunatUnavailable: the provider is down; retry later.
             SunatBlocked: the provider refuses (quota, auth or a changed page).
+        """
+        ...
+
+    async def exchange_rate(self, day: date) -> Decimal:
+        """Return SUNAT's USD selling rate in soles for ``day``, else the last one before it (R-Q15).
+
+        Raises:
+            SunatUnavailable: no rate can be read.
         """
         ...
 
