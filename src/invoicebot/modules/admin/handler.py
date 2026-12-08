@@ -194,6 +194,7 @@ class AdminHandler:
             COVERED_MORE_BUTTON: self._next_covered_page,
             HOLDER_MORE_BUTTON: self._next_holder_page,
             CONFIRM_BUTTON: partial(_start_cover, menu=self._menu),
+            join.LIST_BUTTON: join.show_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
@@ -209,6 +210,7 @@ class AdminHandler:
             (UNLINK_PREFIX, self._unlink_whatsapp),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
+            (join.ROW_PREFIX, join.show_card),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -308,7 +310,10 @@ class AdminHandler:
                 lines.append("\n" + ctx.texts[texts.MORE_PEOPLE].format(count=len(people) - len(lines)))
                 break
             lines.append(line)
-        await ctx.reply("AD-002", buttons=_named(ctx, _PEOPLE_BUTTONS), lines="".join(lines))
+        invite, leave = _named(ctx, _PEOPLE_BUTTONS)
+        asked = await join.list_button(ctx)
+        buttons = (invite, leave) if asked is None else (invite, asked, leave)
+        await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
     async def _pick(self, ctx: ModuleContext, tag: str) -> None:
         """Select the person the row was for and show their areas (AD-004)."""

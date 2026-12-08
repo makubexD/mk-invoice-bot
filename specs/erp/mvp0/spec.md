@@ -59,7 +59,7 @@ Out of scope. Each item moves to the first MVP that calls it, because the repo f
 | R-K30 | Request to join (admin module on): a private message from an unknown sender that is not a code gets one short answer (K-017), and the owner gets AD-140 with "Aprobar" and "Rechazar". Further messages from that sender get nothing, and a sender with no usable address is ignored. |
 | R-K31 | A request keeps the channel, a keyed digest of the sender, the address needed to answer, the channel profile name (at most 40 characters), the contact the owner can check (WhatsApp number or Telegram @username) and its times. Never the message, a file or its caption. |
 | R-K32 | Requests are bounded (`join_requests` in `erp.yaml`): at most 10 waiting, at most 20 new in 24 hours, a waiting one expires after 7 days. Over a limit the sender is ignored. A held owner notice is dropped with its request, decided or expired. |
-| R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). |
+| R-K33 | "Aprobar" asks the areas (business only, as R-K22; the name only when the channel gave none), adds the person and welcomes them (K-007 or K-008). "Rechazar" erases name and address, keeps the digest and never asks about that sender again; the sender is told nothing. The buttons need no open conversation; a press on a request already answered or expired says so (AD-142). While one waits, "Personas" shows "Solicitudes", which lists them oldest first for any admin to open and decide. |
 
 R-K9 (the question for a file during focus) is reserved for the first module that accepts files.
 
@@ -146,6 +146,8 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-143 | Aprobar |
 | AD-144 | Rechazar |
 | AD-145 | sin número ni usuario |
+| AD-168 | Solicitudes ({n}) |
+| AD-169 | Solicitudes para entrar. Toca una para decidir:{more} |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |

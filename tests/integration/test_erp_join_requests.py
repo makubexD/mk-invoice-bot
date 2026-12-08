@@ -93,13 +93,13 @@ class _Bot:
         }
         await self._telegram_update({"update_id": number, "message": message})
 
-    async def press(self, button_id: str) -> None:
-        """The owner presses a button on Telegram."""
+    async def press(self, button_id: str, sender: int = OWNER_TELEGRAM) -> None:
+        """The owner, or ``sender``, presses a button on Telegram."""
         number = next(_IDS)
-        chat = {"id": OWNER_TELEGRAM, "type": "private"}
+        chat = {"id": sender, "type": "private"}
         query = {
             "id": f"q{number}",
-            "from": {"id": OWNER_TELEGRAM},
+            "from": {"id": sender},
             "data": button_id,
             "message": {"message_id": number, "chat": chat},
         }
@@ -498,3 +498,110 @@ async def test_a_held_notice_goes_with_its_request(bot: _Bot, decision: str) -> 
             await join_requests.purge_expired(conn)
 
     assert await bot.rows("SELECT 1 FROM k_held_messages") == []
+
+
+HELPER = 100000055
+
+
+async def _wait(bot: _Bot, count: int) -> None:
+    """``count`` open requests, "Persona 1" the oldest."""
+    async with bot.pool.connection() as conn:
+        for number in range(1, count + 1):
+            await conn.execute(
+                "INSERT INTO k_join_requests "
+                "(channel, sender_keys, telegram_user_id, name, contact, created_at, expires_at) "
+                "VALUES ('telegram', %s, %s, %s, '', now() - make_interval(mins => %s), "
+                "now() + interval '1 day')",
+                ([f"key-{number}"], STRANGER + number, f"Persona {number}", count - number + 1),
+            )
+
+
+async def _person(bot: _Bot, *areas: str) -> str:
+    """A database person on Telegram holding ``areas``."""
+    async with bot.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Ayuda", telegram_user_id=HELPER, now=datetime.now(UTC))
+        for area in areas:
+            await store.grant(conn, person.profile_id, area, OWNER, datetime.now(UTC))
+    bot.erp.services.db_senders.add(person)
+    return person.profile_id
+
+
+async def _last(bot: _Bot, to: str = OWNER) -> dict[str, Any]:
+    return (await bot.queued(to))[-1]
+
+
+def _titles(message: dict[str, Any]) -> list[str]:
+    return [button["title"] for button in message["buttons"]]
+
+
+async def test_personas_offers_the_requests_only_while_one_waits(bot: _Bot) -> None:
+    """R-K33: no button with nobody waiting; with two, it says 2 and lists the oldest first."""
+    await bot.press("ad_people")
+    assert _titles(await _last(bot)) == ["Invitar", "Salir"]
+
+    await _wait(bot, 2)
+    await bot.press("ad_people")
+    assert _titles(await _last(bot)) == ["Invitar", "Solicitudes (2)", "Salir"]
+
+    await bot.press("ad_jlist")
+    listed = await _last(bot)
+    assert listed["rule_id"] == "AD-169"
+    assert _titles(listed) == ["Persona 1", "Persona 2"]
+
+
+async def test_a_listed_request_opens_its_card_and_can_be_approved(bot: _Bot) -> None:
+    """R-K33: the row sends the notice's card, and "Aprobar" lets the person in."""
+    await bot.telegram()
+    await bot.press("ad_jlist")
+    [row] = (await _last(bot))["buttons"]
+
+    await bot.press(row["id"])
+    card = await _last(bot)
+    assert card["rule_id"] == "AD-140"
+    assert _titles(card) == ["Aprobar", "Rechazar"]
+    await bot.press(card["buttons"][0]["id"])
+    await bot.press("ad_choose_ventas")
+    await bot.press("ad_done")
+
+    assert await bot.rows("SELECT 1 FROM k_people WHERE telegram_user_id = %s", STRANGER) != []
+
+
+async def test_a_row_of_an_answered_request_says_so(bot: _Bot) -> None:
+    """R-K33: rejected after the list was shown, so its row answers AD-142."""
+    await bot.telegram()
+    buttons = await _buttons(bot)
+    await bot.press("ad_jlist")
+    [row] = (await _last(bot))["buttons"]
+    await bot.press(buttons["Rechazar"])
+
+    await bot.press(row["id"])
+
+    assert (await _last(bot))["rule_id"] == "AD-142"
+
+
+async def test_a_long_list_shows_nine_and_counts_the_rest(bot: _Bot) -> None:
+    """R-K16, R-K33: 12 requests are 9 rows and "y 3 más"."""
+    await _wait(bot, 12)
+
+    await bot.press("ad_jlist")
+
+    listed = await _last(bot)
+    assert _titles(listed) == [f"Persona {number}" for number in range(1, 10)]
+    assert "y 3 más" in listed["text"]
+
+
+@pytest.mark.parametrize("areas", [("admin",), ("ventas",)], ids=["admin", "no-admin"])
+async def test_only_an_admin_sees_and_decides_the_requests(bot: _Bot, areas: tuple[str, ...]) -> None:
+    """R-K33: an admin who is not the owner does both; anyone else gets neither."""
+    await bot.telegram()
+    request = (await _buttons(bot))["Rechazar"]
+    helper = await _person(bot, *areas)
+
+    await bot.press("ad_jlist", HELPER)
+    listed = [message["rule_id"] for message in await bot.queued(helper)]
+    await bot.press(request, HELPER)
+
+    allowed = "admin" in areas
+    assert ("AD-169" in listed) is allowed
+    rejected = await bot.rows("SELECT 1 FROM k_join_requests WHERE rejected_at IS NOT NULL")
+    assert (rejected != []) is allowed
