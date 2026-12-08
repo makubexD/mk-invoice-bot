@@ -13,8 +13,8 @@ nothing, and a cleanup that fails only logs a warning: the deploy still succeeds
   older tags of that repository are removed. Other repositories are never touched,
   and an image a container still uses is kept (`rmi` without `-f`).
 - **Dumps:** the 10 newest `pre-<tag>.sql.gz` files in `BACKUP_DIR` stay, by
-  modification time; older ones are deleted. No other file there is touched. Copy a
-  dump you want to keep to another name or directory.
+  modification time; older ones are deleted. No other file there is touched. To
+  keep a dump, rename it so it does not start with `pre-`, or move it elsewhere.
 
 The engine's build cache and untagged images are not cleaned up here.
 

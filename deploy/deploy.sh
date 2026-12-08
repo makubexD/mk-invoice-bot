@@ -199,7 +199,7 @@ prune_images() {
     local running="$1" listing running_id created repo tag id others=0 failed=0
     local -A kept=()
     listing="$("$ENGINE" images --format '{{.CreatedAt}}|{{.Repository}}|{{.Tag}}|{{.ID}}')" || return 1
-    listing="$(sort -r <<<"$listing")" || return 1
+    listing="$(LC_ALL=C sort -r <<<"$listing")" || return 1
     running_id="$(awk -F'|' -v r="$APP_IMAGE_REPO" -v t="$running" \
         '$2 == r && $3 == t { print $4; exit }' <<<"$listing")"
     # Without the running image in the list, "the others" cannot be told apart.
@@ -224,7 +224,7 @@ prune_images() {
 prune_dumps() {
     local listing _mtime name tag seen=0 failed=0
     listing="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'pre-*.sql.gz' -printf '%T@|%f\n')" || return 1
-    listing="$(sort -t'|' -k1,1nr <<<"$listing")" || return 1
+    listing="$(LC_ALL=C sort -t'|' -k1,1nr <<<"$listing")" || return 1
     while IFS='|' read -r _mtime name; do
         # Only names this script writes: pre-<tag>.sql.gz.
         tag="${name#pre-}"

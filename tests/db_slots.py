@@ -24,6 +24,19 @@ def slot_count(max_connections: int) -> int:
     return max(1, max_connections // CONNECTIONS_PER_WORKER)
 
 
+def wanted_workers(numprocesses: int | str | None, cpu_count: int) -> int:
+    """Return how many slots a run asks for, from xdist's ``-n`` value."""
+    if isinstance(numprocesses, str):  # "auto" or "logical"
+        return cpu_count
+    return numprocesses or 1
+
+
+def server_key(host: str, port: str) -> str:
+    """Name a server's lock files; both loopback spellings are one server."""
+    name = "localhost" if host == "127.0.0.1" else host.replace("/", "_")
+    return f"{name}-{port}"
+
+
 def _try_lock(path: Path) -> IO[str] | None:
     """Return the open, locked file, or None when another process holds it."""
     handle = path.open("a")
