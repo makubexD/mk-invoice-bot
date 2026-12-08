@@ -126,6 +126,10 @@ E1b texts. AD-004 becomes `{name} tiene: {areas}.{covers}`, where `{covers}` is 
 | AD-015 | Ese número ya está en el bot. |
 | AD-016 | Listo: {name} ya puede escribir al bot desde {number}. |
 | AD-017 | {name} ya está en el bot. |
+| AD-095 | Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence en 24 h:\n{code} |
+| AD-096 | {name} ya puede escribir al bot desde su WhatsApp. |
+| AD-136 | No tengo el número |
+| AD-137 | Vincular WhatsApp |
 | AD-018 | ¿Qué quieres hacer con los permisos? |
 | AD-019 | ¿El trabajo de quién? |
 | AD-020 | ¿Quién queda a cargo del trabajo de {name}? |

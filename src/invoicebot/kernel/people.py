@@ -13,6 +13,8 @@ from invoicebot.kernel.store import DbPerson
 INVITE_ALPHABET = "ABCDEFGHJKMNPQRSTUVWXYZ23456789"
 INVITE_CODE_LENGTH = 8
 INVITE_PATTERN = re.compile(rf"/start inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})")
+#: On WhatsApp the person sends the code itself, as their whole message (E-D215).
+WHATSAPP_CODE_PATTERN = re.compile(rf"inv-([{INVITE_ALPHABET}]{{{INVITE_CODE_LENGTH}}})", re.IGNORECASE)
 WHATSAPP_NUMBER = re.compile(r"[1-9][0-9]{7,14}")
 _WHATSAPP_NOISE = " -()"
 #: A Peruvian mobile typed without the country code 51, which would bind a number that is not theirs.
