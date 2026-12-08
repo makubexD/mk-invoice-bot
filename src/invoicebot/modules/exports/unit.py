@@ -144,3 +144,13 @@ def parse(text: str) -> dict[str, Value]:
             continue
         found[name] = read(name, value)
     return found
+
+
+def read_seals(text: str) -> dict[str, Value]:
+    """Typed seals: customs, line and perhaps a third, apart by spaces, "/", "," or "y"; else empty."""
+    parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() != "y"]
+    names = ("seal_customs", "seal_line", "seal_extra")
+    if not 2 <= len(parts) <= len(names):
+        return {}
+    found = {name: read(name, part) for name, part in zip(names, parts, strict=False)}
+    return {} if None in found.values() else found

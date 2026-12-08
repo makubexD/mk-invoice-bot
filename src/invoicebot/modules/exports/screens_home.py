@@ -6,8 +6,9 @@ from collections.abc import Sequence
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.screens import HOME
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, records, rights, steps
+from invoicebot.modules.exports import documents, gate, records, rights, steps
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.sales import api as sales_api
 
@@ -44,6 +45,11 @@ async def home(ctx: ModuleContext, offset: int = 0) -> None:
     await ctx.reply("EM-001", buttons=rows)
 
 
+@screen(HOME)
+async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
+    await home(ctx)
+
+
 async def _rows(ctx: ModuleContext, found: Sequence[Record], offset: int, more: str) -> tuple[Button, ...]:
     """One page of ``found``, and "Ver más" while the screen ``more`` has another."""
     rows = [await _row(ctx, record) for record in found[offset : offset + _PAGE]]
@@ -69,7 +75,14 @@ async def _waiting(ctx: ModuleContext, operation: records.Operation) -> str:
     sale = await sales_api.sale(ctx.conn, operation.quote_id)
     if sale is not None and sale.state == "cancelled":
         return "EM-511"
-    return _WAITING[steps.next_step(operation, await records.get_unit(ctx.conn, operation.id))]
+    unit = await records.get_unit(ctx.conn, operation.id)
+    noted = await documents.get(ctx.conn, operation.id)
+    waits = steps.next_step(operation, unit, noted)
+    if waits == "packing" and noted.packing_list_at is not None:
+        return "EM-507"  # the list is done; the step still waits for the invoice
+    if waits == "bl" and noted.unsent:
+        return "EM-524"
+    return _WAITING[waits]
 
 
 @screen("list")

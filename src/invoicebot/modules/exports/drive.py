@@ -25,6 +25,18 @@ class Filing:
     mime: str
 
 
+async def _subfolders(folders: Folders, root_id: str, sale: sales_api.Sale, customer: str) -> dict[str, str]:
+    parent = sale.folder_id or await folders.ensure_folder(
+        root_id, numbers.folder_name(sale.number, customer)
+    )
+    return {name: await folders.ensure_folder(parent, name) for name in (_LOADING, _DOCUMENTS, _MAIL)}
+
+
+async def documents_folder(folders: Folders, root_id: str, sale: sales_api.Sale, customer: str) -> str:
+    """The id of the quotation's ``4_Documentos``, made with its sibling folders when missing."""
+    return (await _subfolders(folders, root_id, sale, customer))[_DOCUMENTS]
+
+
 async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> tuple[str, str]:
     """Save ``data`` under the quotation's folder and return its file id and name.
 
@@ -34,10 +46,7 @@ async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> t
         StorageUnavailable: Drive cannot be used now.
     """
     number = filing.sale.number
-    parent = filing.sale.folder_id or await folders.ensure_folder(
-        root_id, numbers.folder_name(number, filing.customer)
-    )
-    made = {name: await folders.ensure_folder(parent, name) for name in (_LOADING, _DOCUMENTS, _MAIL)}
+    made = await _subfolders(folders, root_id, filing.sale, filing.customer)
     folder_id = made[_LOADING if filing.kind in _OF_LOADING else _DOCUMENTS]
     taken = {item.name for item in await folders.children(folder_id)}
     stem = f"{number}_{filing.word.replace(' ', '_')}"

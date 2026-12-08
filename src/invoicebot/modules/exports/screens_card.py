@@ -10,7 +10,7 @@ from invoicebot.kernel.amounts import money
 from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import ids, records, rights, steps
+from invoicebot.modules.exports import documents, ids, records, rights, steps
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
@@ -27,8 +27,16 @@ _LINES = {
     "bl": "EM-518",
     "sailing": "EM-519",
 }
-#: The button that does the next step: its screen and label. The later steps have none yet (E6b).
-_DOES = {"load": ("load", "EM-119"), "unit": ("unit", "EM-120"), "guide": ("guide", "EM-125")}
+#: The button that does the next step: its screen and label.
+_DOES = {
+    "load": ("load", "EM-119"),
+    "unit": ("unit", "EM-120"),
+    "guide": ("guide", "EM-125"),
+    "ticket": ("ticket", "EM-159"),
+    "packing": ("packing", "EM-130"),
+    "bl": ("bl", "EM-138"),
+    "sailing": ("sail", "EM-115"),
+}
 
 
 #: "Posponer 2 h".
@@ -47,16 +55,17 @@ async def card(ctx: ModuleContext, seams: Seams, operation_id: int) -> None:
         await ctx.reply("EM-033", record=operation.number, buttons=_cancel_button(ctx, operation))
         return
     unit = await records.get_unit(ctx.conn, operation.id)
+    noted = await documents.get(ctx.conn, operation.id)
     customer = await catalog_api.get_customer(ctx.conn, ctx.areas, operation.customer_id)
     lines = [
         f"{step.mark} {ctx.texts[_LINES[step.name]].format(version=sale.agreed_version)}"
-        for step in steps.steps(operation, unit)
+        for step in steps.steps(operation, unit, noted)
     ]
     values = {
         "customer": "" if customer is None else customer.short_name,
         "booking": operation.booking or "—",
         "steps": "\n".join(lines),
-        "paid": await _collected(ctx, seams, sale),
+        "paid": await collected(ctx, seams, sale),
     }
     buttons = await _buttons(ctx, operation, unit, sale)
     await ctx.reply("EM-011", record=operation.number, buttons=buttons, **values)
@@ -75,7 +84,7 @@ async def _found(
     return None if sale is None else (operation, sale)
 
 
-async def _collected(ctx: ModuleContext, seams: Seams, sale: sales_api.Sale) -> str:
+async def collected(ctx: ModuleContext, seams: Seams, sale: sales_api.Sale) -> str:
     """EM-520 for who may see it, else nothing (E-D419)."""
     if not rights.sees_collected(ctx.areas, seams.settings.current.collected_visible_to):
         return ""
@@ -103,8 +112,19 @@ async def _buttons(
     if operation.state != "open":
         return (files,)
     does: tuple[Button, ...] = ()
-    if (found := _DOES.get(steps.next_step(operation, unit))) is not None:
-        does = (button(found[0], ctx.texts[found[1]], operation.id),)
+    noted = await documents.get(ctx.conn, operation.id)
+    found = _DOES.get(steps.next_step(operation, unit, noted))
+    if found == _DOES["packing"] and noted.packing_list_at is not None:
+        found = ("invoice", "EM-133")  # the list is done; the step still waits for the invoice
+    if found == _DOES["bl"] and noted.bl_checks is not None:
+        found = ("blsee", "EM-177")
+    arg = str(operation.id)
+    if noted.sailed_on is not None:
+        found, arg = ("kind", "EM-144"), f"{operation.id}_dam"  # sailed: the DAM closes it
+    if noted.invoice_ok_at is not None and noted.packing_list_at is not None and noted.unsent:
+        found, arg = ("send", "EM-145"), str(operation.id)
+    if found is not None:
+        does = (button(found[0], ctx.texts[found[1]], arg),)
     if (newer := await waiting_version(ctx, sale)) is not None and await may_change_versions(ctx, sale):
         does = (button("use", ctx.texts["EM-129"].format(version=newer), operation.id),)
     return (*does, files, button("more", ctx.texts["EM-109"], operation.id))
@@ -157,9 +177,26 @@ async def _more(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
             rows.append(button("change", ctx.texts["EM-110"], operation.id))
     rows.append(button("reload", ctx.texts["EM-111"], operation.id))
     rows.append(button("boss", ctx.texts["EM-112"], operation.id))
+    if any(f.kind == "invoice" for f in await records.files_of(ctx.conn, operation.id)):
+        rows.append(button("correct", ctx.texts["EM-113"], operation.id))
+    rows += await _late_rows(ctx, operation)
     rows += _cancel_button(ctx, operation)
     rows.append(button("open", ctx.texts["EM-117"], operation.id))
     await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
+
+
+async def _late_rows(ctx: ModuleContext, operation: records.Operation) -> list[Button]:
+    """ "Cambió precinto" once a seal is noted and "Zarpó" once weighed, both until it sails."""
+    noted = await documents.get(ctx.conn, operation.id)
+    if noted.sailed_on is not None:
+        return []
+    rows = []
+    unit = await records.get_unit(ctx.conn, operation.id)
+    if unit is not None and (unit.seal_customs or unit.seal_line):
+        rows.append(button("seal", ctx.texts["EM-114"], operation.id))
+    if noted.ticket_at is not None:
+        rows.append(button("sail", ctx.texts["EM-115"], operation.id))
+    return rows
 
 
 async def _cancellable(ctx: ModuleContext, arg: str) -> records.Operation | None:

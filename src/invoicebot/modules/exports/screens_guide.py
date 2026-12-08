@@ -5,7 +5,6 @@ The guide lists no products. Its line labels are copied into SOL, so they are no
 
 from __future__ import annotations
 
-import re
 from decimal import Decimal
 
 from invoicebot.channels.base import Button, InboundMessage
@@ -14,7 +13,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.exports import checks, records, unit
 from invoicebot.modules.exports.audit import By
-from invoicebot.modules.exports.screens import FILED, Seams, button, screen, step
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import show_files
 from invoicebot.modules.exports.screens_place import refuse_origin, workable
@@ -34,7 +33,6 @@ _CHECKED = ("dam", "container", "plate_tractor", "plate_trailer", "driver_licenc
 _PALLETS_MAX = 99
 _QUESTIONS = {"seals": "EM-022", "pallets": "EM-023"}
 _GROSS_MAX = 100_000
-_DOC = re.compile(r"[A-Z0-9][A-Z0-9 -]{2,19}")
 
 
 async def _ask(ctx: ModuleContext, operation: records.Operation, wanted: str) -> None:
@@ -138,12 +136,9 @@ async def _guide(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
 def _answered(field: str, text: str) -> dict[str, unit.Value]:
     """The typed ``text`` as the facts ``field`` asked for; empty when it is not them."""
     if field == "seals":
-        parts = [part for part in re.split(r"[,/;\s]+", text) if part and part.lower() != "y"]
-        if len(parts) != len(_SEALS):
-            return {}
-        read = {name: unit.read(name, part) for name, part in zip(_SEALS, parts, strict=True)}
-    else:
-        read = {field: unit.read(field, " ".join(text.split()))}
+        seals = unit.read_seals(text)
+        return seals if len(seals) == len(_SEALS) else {}
+    read = {field: unit.read(field, " ".join(text.split()))}
     return {} if None in read.values() or not text else read
 
 
@@ -206,13 +201,14 @@ def _line(ctx: ModuleContext, check: checks.Check) -> str:
     return f"{check.mark} {unit.label(check.field)}: {check.expected}{unread}"
 
 
-async def _filed(ctx: ModuleContext, seams: Seams, operation: records.Operation, text: str) -> None:
+async def _filed(ctx: ModuleContext, seams: Seams, operation: records.Operation, upload: Upload) -> None:
     """The check of an uploaded guide: done, or the differences and what to do with them."""
     if operation.load_mode == "port":
         await show_files(ctx, operation)
         return
     if await _blocked(ctx, seams, operation):  # the file is kept, the step stays open
         return
+    text = upload.read.text
     noted = await records.get_unit(ctx.conn, operation.id)
     expected = {name: value for name in _CHECKED if (value := getattr(noted, name, None))}
     checked = checks.compare(text, expected)
@@ -261,7 +257,7 @@ async def _done(ctx: ModuleContext, operation: records.Operation, doc: str | Non
 async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: str) -> None:
     if (operation := await _focused(ctx)) is None or ctx.focus is None:
         return
-    if _DOC.fullmatch(doc := text.upper()) is None:
+    if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
     await _saved(ctx, operation, doc, str(ctx.focus.state.get("checks", "")))

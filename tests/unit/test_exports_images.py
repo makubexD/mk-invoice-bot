@@ -1,0 +1,48 @@
+"""R-E39: what the bot keeps of an uploaded picture."""
+
+from io import BytesIO
+
+import pytest
+from PIL import Image
+
+from invoicebot.kernel.live_settings import IMAGE_MAX_BYTES
+from invoicebot.modules.exports import images
+
+
+def _picture(kind: str, size: tuple[int, int] = (3, 2)) -> bytes:
+    out = BytesIO()
+    Image.new("RGB", size, "red").save(out, format=kind, comment=b"synthetic")
+    return out.getvalue()
+
+
+@pytest.mark.parametrize("kind", ["PNG", "JPEG"])
+def test_as_png_writes_a_png_or_jpeg_again_without_its_notes(kind: str) -> None:
+    """R-E39: the kept picture is a PNG of the same pixels, with nothing else of the upload."""
+    kept = images.as_png(_picture(kind))
+
+    assert kept is not None
+    with Image.open(BytesIO(kept)) as found:
+        assert (found.format, found.size, found.info) == ("PNG", (3, 2), {})
+
+
+def test_as_png_takes_the_longest_side_allowed() -> None:
+    """R-E39: 4000 pixels pass."""
+    assert images.as_png(_picture("PNG", (4000, 1))) is not None
+
+
+@pytest.mark.parametrize(
+    "data",
+    [
+        b"%PDF-1.4 synthetic",
+        _picture("GIF"),
+        _picture("PNG") + bytes(IMAGE_MAX_BYTES),
+        _picture("PNG", (4001, 1)),
+        _picture("PNG", (1, 4001)),
+        _picture("PNG")[:40],
+        b"",
+    ],
+    ids=["pdf", "gif", "over 3 MB", "too wide", "too tall", "broken", "empty"],
+)
+def test_as_png_refuses_anything_else(data: bytes) -> None:
+    """R-E39: refused, never a crash."""
+    assert images.as_png(data) is None

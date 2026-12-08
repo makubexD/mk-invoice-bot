@@ -17,6 +17,7 @@ from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, e
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
+_SPREADSHEET_MIME = "application/vnd.google-apps.spreadsheet"
 _FACT_FIELDS = (
     "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
     "contentRestrictions(readOnly)"
@@ -70,6 +71,21 @@ class GoogleFolders:
         """Return the id of the folder ``name`` in ``parent_id``, creating it when missing."""
         async with storage_errors():
             return await self._drive.ensure_folder(parent_id, name)
+
+    async def create_spreadsheet(self, folder_id: str, name: str) -> str:
+        """Create the empty spreadsheet ``name``; an entry of that name is returned (R-E37)."""
+        if (found := await self.child(folder_id, name)) is not None:
+            return found.id
+        async with storage_errors():
+            response = await self._http.post(
+                f"{DRIVE_URL}/files",
+                params={"fields": "id"},
+                json={"name": name, "parents": [folder_id], "mimeType": _SPREADSHEET_MIME},
+                headers=auth_headers(await self._tokens.token()),
+                timeout=TIMEOUT_S,
+            )
+            raise_google_error(response, self._account)
+            return read_id(json_object(response))
 
     async def put_file(self, folder_id: str, name: str, data: bytes, mime: str) -> str:
         """Create the file ``name`` in ``folder_id`` and return its id; one already there is kept."""

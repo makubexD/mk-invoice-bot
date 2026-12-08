@@ -9,6 +9,7 @@ every product merged into it, at any depth.
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass
 from datetime import datetime
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection, sql
@@ -26,7 +27,7 @@ _SUBJECT_KIND = "product"
 
 _SELECT_PRODUCT = sql.SQL(
     "SELECT id, name, category_id, purchase_unit, export_unit, factor, merged_into, "
-    "created_by, created_at, hidden_at FROM catalog_products "
+    "created_by, created_at, hidden_at, net_weight_kg FROM catalog_products "
 )
 # UNION, not UNION ALL: the walk ends even if the rows ever formed a cycle.
 _FAMILY = sql.SQL(
@@ -52,6 +53,8 @@ class Product:
     created_by: str | None
     created_at: datetime
     hidden_at: datetime | None
+    #: Kilograms of one export unit (R-E22).
+    net_weight_kg: Decimal | None = None
 
 
 @dataclass(frozen=True)
@@ -321,10 +324,33 @@ async def update_product(
     if refused or not fields:
         raise ValueError(f"cannot edit product fields: {sorted(refused) or 'none given'}")
     assignments = sql.SQL(", ").join(sql.SQL("{} = %s").format(sql.Identifier(name)) for name in fields)
+    values = list(fields.values())
+    if "export_unit" in fields:
+        # The net weight is per export unit, so another unit makes it unknown (R-E22).
+        assignments += sql.SQL(
+            ", net_weight_kg = CASE WHEN export_unit IS NOT DISTINCT FROM %s THEN net_weight_kg END"
+        )
+        values.append(fields["export_unit"])
     query = sql.SQL("UPDATE catalog_products SET {} WHERE id = %s").format(assignments)
-    cur = await conn.execute(query, (*fields.values(), product_id))
+    cur = await conn.execute(query, (*values, product_id))
     _require_product(cur.rowcount, product_id)
     await _audit(conn, now, actor, "product_edited", product_id, fields)
+
+
+async def set_net_weight(
+    conn: AsyncConnection[Any], product_id: int, net_weight_kg: Decimal, *, actor: str, now: datetime
+) -> None:
+    """Set the kilograms of one export unit of the product (R-E22).
+
+    Raises:
+        LookupError: there is no such product.
+        psycopg.errors.CheckViolation: the weight is not above 0 and under 1,000 kg.
+    """
+    cur = await conn.execute(
+        "UPDATE catalog_products SET net_weight_kg = %s WHERE id = %s", (net_weight_kg, product_id)
+    )
+    _require_product(cur.rowcount, product_id)
+    await _audit(conn, now, actor, "product_edited", product_id, {"net_weight_kg": str(net_weight_kg)})
 
 
 async def hide_product(
@@ -363,6 +389,13 @@ async def merge_products(
         raise ValueError(f"cannot merge product {kept} into itself")
     await _lock_unmerged(conn, (kept, other))
     await conn.execute("UPDATE catalog_products SET merged_into = %s WHERE id = %s", (kept, other))
+    # The kept product's weight stands; else it takes the other's, if both count the same unit (R-E22).
+    await conn.execute(
+        "UPDATE catalog_products k SET net_weight_kg = o.net_weight_kg FROM catalog_products o "
+        "WHERE k.id = %s AND o.id = %s AND k.net_weight_kg IS NULL "
+        "AND k.export_unit IS NOT DISTINCT FROM o.export_unit",
+        (kept, other),
+    )
     await conn.execute(
         "INSERT INTO catalog_aliases (product_id, raw, merge_key, source, party_id, created_at) "
         "SELECT %s, raw, merge_key, 'merge', party_id, %s FROM catalog_aliases "

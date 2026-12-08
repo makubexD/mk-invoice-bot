@@ -66,6 +66,10 @@ class FileText:
     issuer: str | None = None
     kind: str | None = None
     lines: tuple[InvoiceLine, ...] = ()
+    #: From an XML only: the buyer's document number, and the total and currency in any currency.
+    buyer: str | None = None
+    stated_total: Decimal | None = None
+    stated_currency: str | None = None
 
 
 class MediaUnavailable(Exception):

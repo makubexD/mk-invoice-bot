@@ -49,3 +49,8 @@ def folder_url(folder: str) -> str:
 def spreadsheet_url(spreadsheet: str) -> str:
     """Return the address that opens the spreadsheet with this id."""
     return f"https://docs.google.com/spreadsheets/d/{spreadsheet}"
+
+
+def file_url(file: str) -> str:
+    """Return the address that opens the Drive file with this id."""
+    return f"https://drive.google.com/file/d/{file}/view"

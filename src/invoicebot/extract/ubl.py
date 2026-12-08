@@ -41,6 +41,7 @@ INVOICE_ROOT = "Invoice"
 #: The most lines read from an invoice, and characters of each description (R-Q68).
 MAX_INVOICE_LINES = 500
 MAX_DESCRIPTION_CHARS = 200
+MAX_BUYER_CHARS = 40
 # The repair reads only this much of a document: enough for an XML declaration and the root
 # start tag, and small enough that a crafted prefix cannot stall the scan.
 ROOT_TAG_SCAN_BYTES = 16 * 1024
@@ -103,6 +104,16 @@ def invoice_currency(data: bytes) -> str | None:
         XmlRejected: as :func:`parse_invoice_xml` does.
     """
     return _text(_child(_invoice_root(data), "DocumentCurrencyCode"))
+
+
+def invoice_buyer(data: bytes) -> str | None:
+    """Return the buyer's document number as written: a foreign one has no fixed shape.
+
+    Raises:
+        XmlRejected: as :func:`parse_invoice_xml` does.
+    """
+    found = _text(_party_id(_child(_invoice_root(data), "AccountingCustomerParty")))
+    return None if found is None else found[:MAX_BUYER_CHARS]
 
 
 class XmlLine(NamedTuple):

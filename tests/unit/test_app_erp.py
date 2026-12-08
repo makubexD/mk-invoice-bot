@@ -14,7 +14,7 @@ import pytest
 import pytest_asyncio
 import yaml
 
-from integration.expenses_fakes import SETTINGS, FakeFolders
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeSheet
 from invoicebot import app as app_module
 from invoicebot import cli
 from invoicebot.auth.msal_cache import AuthRequired
@@ -190,7 +190,9 @@ async def test_exports_needs_sales_and_drive(
     """R-E1, R-K17: without either only exports stays off, and the app still starts."""
     document = {"enabled": ["admin", *enabled], "operations_folder_id": "example-operations-folder-id"}
     (tmp_path / "erp.yaml").write_text(json.dumps(document), encoding="utf-8")
-    deps = replace(_deps(tmp_path), folders=FakeFolders("root") if drive else None)
+    deps = replace(
+        _deps(tmp_path), folders=FakeFolders("root") if drive else None, sheets=FakeSheet() if drive else None
+    )
 
     built = erp_registry(tmp_path, cfg, AVAILABLE, deps=deps)
 

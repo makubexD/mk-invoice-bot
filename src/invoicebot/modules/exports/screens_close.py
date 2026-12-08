@@ -1,0 +1,141 @@
+"""The end of an operation: a seal changed at the port, the sailing and the DAM (R-E29, R-E30)."""
+
+from __future__ import annotations
+
+from datetime import date
+from zoneinfo import ZoneInfo
+
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.modules.exports import documents, packing_data, records, unit
+from invoicebot.modules.exports.audit import By
+from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen, step
+from invoicebot.modules.exports.screens_card import card, collected
+from invoicebot.modules.exports.screens_load import load_day
+from invoicebot.modules.exports.screens_packing import SEALS, change_seals
+from invoicebot.modules.exports.screens_place import workable
+from invoicebot.modules.sales import api as sales_api
+
+#: The seals a port inspection replaces.
+_VESSEL_MAX = 60
+#: Date, vessel and arrival date.
+_SAILING_LINES = 3
+
+
+@screen("seal")
+async def _seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Cambió precinto": which one."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    noted = await records.get_unit(ctx.conn, operation.id)
+    rows = tuple(
+        button("sealof", unit.label(name), f"{operation.id}_{name}")
+        for name in SEALS
+        if getattr(noted, name, None)
+    )
+    if not rows:
+        await card(ctx, seams, operation.id)
+        return
+    back = button("open", ctx.texts["EM-117"], operation.id)
+    await ctx.reply("EM-062", record=operation.number, buttons=(*rows, back))
+
+
+@screen("sealof")
+async def _seal_of(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    operation_arg, _, column = arg.partition("_")
+    if column not in SEALS or (operation := await workable(ctx, operation_arg)) is None:
+        return
+    await ctx.set_focus("new_seal", {"operation": operation.id, "column": column})
+    await ctx.reply("EM-062", record=operation.number)
+
+
+@step("new_seal")
+async def _new_seal(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, text: str) -> None:
+    """The Sheet first: when it cannot be written, nothing changes and the step stays."""
+    state = ctx.focus.state if ctx.focus is not None else {}
+    column = str(state.get("column"))
+    operation = await workable(ctx, str(state.get("operation", "")))
+    if operation is None or column not in SEALS:
+        await ctx.close_focus()
+        return
+    noted = await records.get_unit(ctx.conn, operation.id)
+    new = str(unit.read(column, text.strip()) or "")
+    if noted is None or not new:
+        await ctx.reply("EM-062", record=operation.number)
+        return
+    try:
+        await change_seals(ctx, seams, operation, {column: new})
+    except (packing_data.PackingListError, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number)
+        return
+    await records.save_unit(ctx.conn, By(ctx.person, ctx.now), operation, {column: new})
+    await ctx.close_focus()
+    if (await documents.get(ctx.conn, operation.id)).packing_sheet_id is None:
+        await card(ctx, seams, operation.id)
+        return
+    again = (button("repdf", ctx.texts["EM-533"], operation.id),)
+    await ctx.reply("EM-063", record=operation.number, buttons=again)
+
+
+@screen("sail")
+async def _sail(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Zarpó"."""
+    if (operation := await workable(ctx, arg)) is None:
+        return
+    if (await documents.get(ctx.conn, operation.id)).sailed_on is not None:
+        await card(ctx, seams, operation.id)
+        return
+    await ctx.set_focus("sailing", {"operation": operation.id})
+    await ctx.reply("EM-060", record=operation.number)
+
+
+def _sailing(text: str, today: date) -> dict[str, object] | None:
+    """The date, vessel and arrival date, one per line, or None."""
+    lines = [line.strip() for line in text.splitlines() if line.strip()]
+    if len(lines) != _SAILING_LINES or len(lines[1]) > _VESSEL_MAX:
+        return None
+    sailed, arrives = load_day(lines[0], today), load_day(lines[2], today)
+    if sailed is None or arrives is None or arrives < sailed:
+        return None
+    return {"sailed_on": sailed, "vessel": lines[1], "arrives_on": arrives}
+
+
+@step("sailing")
+async def _sailed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: str) -> None:
+    state = ctx.focus.state if ctx.focus is not None else {}
+    if (operation := await workable(ctx, str(state.get("operation", "")))) is None:
+        await ctx.close_focus()
+        return
+    changes = _sailing("\n".join(msg.text_lines) or text, ctx.now.astimezone(ZoneInfo(ctx.timezone)).date())
+    if changes is None:
+        await ctx.reply("EM-060", record=operation.number)
+        return
+    await documents.save(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await records.drop_reminder(ctx.conn, operation.id, "bl")
+    await ctx.close_focus()
+    await card(ctx, seams, operation.id)
+
+
+async def _dam(ctx: ModuleContext, seams: Seams, operation: records.Operation, _upload: Upload) -> None:
+    """After "Zarpó" the regularised DAM closes the operation (EM-061); it is not compared (E-D410).
+
+    Before that the file is only kept: the numbered DAM exists from loading day.
+    """
+    if (await documents.get(ctx.conn, operation.id)).sailed_on is None:
+        await card(ctx, seams, operation.id)
+        return
+    sale = await sales_api.sale(ctx.conn, operation.quote_id)
+    if sale is None:
+        raise RuntimeError("an operation without its quotation")
+    by = By(ctx.person, ctx.now)
+    await documents.save(ctx.conn, by, operation, {"closed_at": ctx.now})
+    await records.close_operation(ctx.conn, by, operation)
+    for kind in ("guide", "documents", "bl"):
+        await records.drop_reminder(ctx.conn, operation.id, kind)
+    back = (button("open", ctx.texts["EM-117"], operation.id),)
+    paid = await collected(ctx, seams, sale)
+    await ctx.reply("EM-061", record=operation.number, buttons=back, paid=paid)
+
+
+FILED["dam"] = _dam
