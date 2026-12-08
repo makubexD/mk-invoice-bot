@@ -15,7 +15,7 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import drive, records
+from invoicebot.modules.purchases import drive, records, suggest
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     SCREENS,
@@ -160,7 +160,10 @@ async def _save(
 async def _create(
     ctx: ModuleContext, by: By, state: dict[str, Any], day: date, series: numbers.Series
 ) -> list[tuple[records.Request, str]]:
-    """One draft a supplier, each paired with its short name; CP-099 when all was asked meanwhile."""
+    """One draft a supplier, each paired with its short name; CP-099 when all was asked meanwhile.
+
+    A supplier hidden or gone since it was chosen gets CP-183 and no draft.
+    """
     lines = tuple(read_lines(state["lines"]))
     if state["number"]:
         asked = await records.claim_asked(ctx.conn, state["number"])
@@ -171,8 +174,9 @@ async def _create(
     made: list[tuple[records.Request, str]] = []
     number: str | numbers.Series | records.Request = state["number"] or series
     for supplier_id in state["suppliers"]:
-        party = await catalog_api.get_supplier(ctx.conn, ctx.areas, supplier_id)
+        party = await suggest.supplier(ctx.conn, ctx.areas, supplier_id)
         if party is None:
+            await ctx.reply("CP-183", supplier=await supplier_name(ctx, supplier_id))
             continue
         new = records.NewRequest(party.id, party.currency, lines, state["place"], day, state["folder_id"])
         request = await records.create_request(ctx.conn, by, new, number)

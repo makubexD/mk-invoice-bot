@@ -237,6 +237,7 @@ PURCHASES = Catalog(
         "CP-180": "Ahora no pude guardar y no guardé nada. Escribe el total otra vez en un rato.",
         "CP-181": "No pude leer Drive y no guardé nada. Busca la factura en SUNAT otra vez en un rato.",
         "CP-182": "No hay una cuenta activa para pagar.",
+        "CP-183": "{supplier} ya no está disponible: no le pedí precios.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"
