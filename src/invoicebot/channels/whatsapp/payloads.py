@@ -7,6 +7,7 @@ Reply ids come from the shared codec in ``invoicebot.channels.buttons``.
 
 from __future__ import annotations
 
+import re
 from collections.abc import Sequence
 from typing import Any
 
@@ -26,6 +27,15 @@ LIST_ROW_TITLE_MAX_CHARS = 24
 DOCUMENT_CAPTION_MAX_CHARS = 1024
 
 _MIN_LENGTH = 1
+
+
+#: A business-scoped user id: country code, a period, up to 128 alphanumerics (E-D214).
+USER_ID_PATTERN = r"[A-Z]{2}\.[A-Za-z0-9]{1,128}"
+
+
+def _address(to: str) -> dict[str, str]:
+    """Address a user id with ``recipient`` and a phone number with ``to``, never both (E-D214)."""
+    return {"recipient" if re.fullmatch(USER_ID_PATTERN, to) else "to": to}
 
 
 def _check_chars(value: str, *, maximum: int, field: str) -> None:
@@ -51,7 +61,7 @@ def text_payload(to: str, body: str) -> dict[str, Any]:
     _check_chars(body, maximum=TEXT_MAX_CHARS, field="body")
     return {
         "messaging_product": PRODUCT,
-        "to": to,
+        **_address(to),
         "type": "text",
         "text": {"body": body},
     }
@@ -67,7 +77,7 @@ def buttons_payload(to: str, body: str, buttons: Sequence[Button]) -> dict[str, 
     _check_unique_ids(buttons, field="button")
     return {
         "messaging_product": PRODUCT,
-        "to": to,
+        **_address(to),
         "type": "interactive",
         "interactive": {
             "type": "button",
@@ -100,7 +110,7 @@ def list_payload(to: str, body: str, button_label: str, rows: Sequence[Button]) 
     _check_unique_ids(rows, field="row")
     return {
         "messaging_product": PRODUCT,
-        "to": to,
+        **_address(to),
         "type": "interactive",
         "interactive": {
             "type": "list",
@@ -119,7 +129,7 @@ def document_payload(to: str, media_id: str, filename: str, caption: str) -> dic
     return {
         "messaging_product": PRODUCT,
         "recipient_type": "individual",
-        "to": to,
+        **_address(to),
         "type": "document",
         "document": {"id": media_id, "filename": filename, "caption": caption},
     }
@@ -137,7 +147,7 @@ def template_payload(to: str, name: str, language: str, body_params: Sequence[st
         ]
     return {
         "messaging_product": PRODUCT,
-        "to": to,
+        **_address(to),
         "type": "template",
         "template": template,
     }

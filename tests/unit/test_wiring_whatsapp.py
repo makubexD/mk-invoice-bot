@@ -153,14 +153,18 @@ def _captured(monkeypatch: pytest.MonkeyPatch) -> dict[str, Any]:
     """Replace the transport and router factories with recorders of what they were given."""
     seen: dict[str, Any] = {}
 
+    def fake_book(pool: object, numbers: object, exists: object) -> Any:
+        seen["numbers"] = numbers
+        return cast(Any, None)
+
     def fake_transport(client: object, pool: object, **kwargs: Any) -> Any:
-        seen["numbers"] = kwargs["numbers"]
         return cast(Any, None)
 
     def fake_router(deps: Any) -> APIRouter:
         seen["deps"] = deps
         return APIRouter()
 
+    monkeypatch.setattr("invoicebot.wiring.whatsapp.address_book", fake_book)
     monkeypatch.setattr("invoicebot.wiring.whatsapp.make_transport", fake_transport)
     monkeypatch.setattr("invoicebot.wiring.whatsapp.make_router", fake_router)
     return seen

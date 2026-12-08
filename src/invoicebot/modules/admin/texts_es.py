@@ -32,6 +32,9 @@ EXPENSES_GROUP = "AD-132"
 ADD = "AD-133"
 REMOVE = "AD-134"
 YES_REMOVE = "AD-135"
+#: The WhatsApp code buttons (R-K26).
+NO_NUMBER = "AD-136"
+LINK_WHATSAPP = "AD-137"
 EMAIL = "AD-103"
 CHANGE = "AD-110"
 #: Channel names, which are not texts (E-D201).
@@ -135,6 +138,9 @@ ADMIN_CATALOG = Catalog(
         "AD-093": "«{name}» no es de la cuenta Google del dueño. Usa una carpeta u hoja creada con esa "
         "cuenta y pega su enlace.",
         "AD-094": "No puedo escribir en «{name}». Quita su bloqueo en Drive y pega el enlace otra vez.",
+        "AD-095": "Pide a {name} que envíe este texto al bot desde su WhatsApp. Sirve una vez y vence "
+        "en 24 h:\n{invite}",
+        "AD-096": "{name} ya puede escribir al bot desde su WhatsApp.",
         "AD-104": "Volver",
         "AD-105": "Mensajes",
         "AD-106": "Cambiados",
@@ -176,6 +182,8 @@ ADMIN_CATALOG = Catalog(
         ADD: "Agregar",
         REMOVE: "Quitar",
         YES_REMOVE: "Sí, quitar",
+        NO_NUMBER: "No tengo el número",
+        LINK_WHATSAPP: "Vincular WhatsApp",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -218,6 +226,8 @@ ADMIN_CATALOG = Catalog(
                 ADD,
                 REMOVE,
                 YES_REMOVE,
+                NO_NUMBER,
+                LINK_WHATSAPP,
             ),
             LABEL,
         ),
@@ -245,6 +255,7 @@ ADMIN_CATALOG = Catalog(
         "holder": ("quien queda a cargo", "Luis"),
         "lines": ("la lista de personas", "Ana, Luis"),
         "link": ("el enlace de invitación", "https://t.me/ejemplo_bot?start=inv-ABCD2345"),
+        "invite": ("el texto que debe enviar", "inv-ABCD2345"),
         "name": ("el nombre de la persona", "Ana"),
         "who": ("quien lo cambió", "Luis"),
         "email": ("tu correo", "ana@ejemplo.com"),
