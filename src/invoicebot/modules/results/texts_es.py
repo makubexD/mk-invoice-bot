@@ -1,6 +1,6 @@
 """The results module's Spanish texts: its ``RS-`` catalog (specs/erp/results, section 3)."""
 
-from invoicebot.kernel.text_check import MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
+from invoicebot.kernel.text_check import LABEL, MENU_DESCRIPTION, SUMMARY_LINE, VALUE_WORD
 from invoicebot.kernel.texts import Catalog
 from invoicebot.modules.results.amounts import Missing
 
@@ -21,6 +21,11 @@ MISSING = {
     Missing.GASTOS: "RS-513",
 }
 PROVISIONAL = "RS-514"
+INVOICED = "RS-515"
+ORDERED = "RS-516"
+NOT_ORDERED = "RS-517"
+GASTO_NO_INVOICE = "RS-518"
+NOTHING = "RS-519"
 
 RESULTS = Catalog(
     "RS-",
@@ -30,13 +35,24 @@ RESULTS = Catalog(
             "− Gastos del embarque ({n}): {gastos}\n= Resultado: {result}{margin}{notes}"
         ),
         "RS-003": "La cotización no tiene tipo de cambio.\nEscríbelo (soles por 1 {currency}):",
+        "RS-004": "Mercadería\n{goods}\nGastos\n{gastos}",
+        "RS-005": "Gastos recientes sin embarque:\n{lines}",
         "RS-008": "No puedo calcularlo: hay montos en {currency} y el tipo de cambio es de otra moneda.",
         "RS-009": "Solo el dueño ve los resultados.",
         "RS-011": "Todavía no hay cotizaciones aceptadas.",
         "RS-012": (
             "Escribe un número mayor que 0 y menor que 100, con hasta 4 decimales (soles por 1 {currency})."
         ),
+        "RS-013": "¿Qué gasto quito de este embarque?\n{lines}",
+        "RS-014": "No hay gastos sin embarque.",
+        "RS-015": "Este embarque no tiene gastos.",
+        "RS-018": "Ese gasto ya cambió. No hice nada.",
         "RS-101": "Qué dejó cada embarque",
+        "RS-102": "Ver costos",
+        "RS-103": "Añadir gasto",
+        "RS-104": "Quitar gasto",
+        "RS-105": "Volver",
+        "RS-106": "Más",
         "RS-501": "Resultados",
         "RS-502": "(proforma)",
         "RS-503": "(pedido)",
@@ -51,10 +67,20 @@ RESULTS = Catalog(
         "RS-512": "compra",
         "RS-513": "gastos",
         "RS-514": "provisional",
+        "RS-515": "{supplier} · factura {doc} · {net} + IGV {igv}",
+        "RS-516": "{supplier} · pedido · {net} + IGV {igv}",
+        "RS-517": "{supplier} · sin pedido confirmado",
+        "RS-518": "sin factura",
+        "RS-519": "(nada)",
     },
     title="Resultados",
     kinds={
         "RS-101": MENU_DESCRIPTION,
+        "RS-102": LABEL,
+        "RS-103": LABEL,
+        "RS-104": LABEL,
+        "RS-105": LABEL,
+        "RS-106": LABEL,
         "RS-501": VALUE_WORD,
         "RS-502": VALUE_WORD,
         "RS-503": VALUE_WORD,
@@ -69,8 +95,20 @@ RESULTS = Catalog(
         "RS-512": VALUE_WORD,
         "RS-513": VALUE_WORD,
         "RS-514": VALUE_WORD,
+        "RS-515": SUMMARY_LINE,
+        "RS-516": SUMMARY_LINE,
+        "RS-517": SUMMARY_LINE,
+        "RS-518": VALUE_WORD,
+        "RS-519": VALUE_WORD,
     },
     samples={
+        "RS-004.goods": ("la mercadería", "Bebidas Ejemplo · factura F001-120"),
+        "RS-004.gastos": ("los gastos", "G-2026-12-04 · Transporte · S/ 1,180.00"),
+        "lines": ("la lista", "1. G-2026-12-02 · Fumigación · S/ 236.00"),
+        "supplier": ("el proveedor", "Bebidas Ejemplo"),
+        "doc": ("el número de la factura", "F001-120"),
+        "net": ("el monto sin IGV", "S/ 44,000.00"),
+        "igv": ("el IGV", "S/ 7,920.00"),
         "detail": ("moneda y tipo de cambio de la venta", " USD 15,400.00 (T.C. 3.40)"),
         "RS-001.sale": ("la venta en soles", "S/ 52,360.00"),
         "RS-506.sale": ("la venta", "USD 15,400.00"),

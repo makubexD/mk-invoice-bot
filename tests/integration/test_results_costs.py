@@ -1,0 +1,94 @@
+"""R-W7, R-W8: a container's costs, and adding and taking off a gasto."""
+
+from pathlib import Path
+
+import pytest
+
+from integration import results_db
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    CHANNELS,
+    CatalogChat,
+    Channel,
+    Replies,
+    clean_catalog_chat,
+)
+from integration.results_chat import Pool, _no_results, chat_for, rs001  # noqa: F401  autouse
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+def _button(replies: Replies, title: str) -> str:
+    return next(b.id for reply in replies for b in reply.buttons if b.title == title)
+
+
+async def _costs(chat: CatalogChat) -> Replies:
+    card = await chat.send("/resultados")
+    return await chat.press(_button(card, "Ver costos"))
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_the_costs_list_goods_and_gastos(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
+    """R-W7: RS-004 with dollar gastos also in soles and the missing invoice named."""
+    await rs001(db_pool)
+
+    [text] = (await _costs(chat_for(db_pool, tmp_path, channel))).texts_with("RS-004")
+
+    assert "Bebidas Ejemplo · factura F001-120 · S/ 44,000.00 + IGV S/ 7,920.00" in text
+    assert "G-2026-12-09 · Proveedor 9 · Transporte · USD 350.00 = S/ 1,190.00" in text
+    assert "S/ 590.00 · sin factura" in text
+
+
+@pytest.mark.parametrize("channel", CHANNELS)
+async def test_adding_and_taking_off_change_the_result(
+    db_pool: Pool, tmp_path: Path, channel: Channel
+) -> None:
+    """R-W7, R-W8: the supplier's gasto is never offered; a press twice changes nothing."""
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        await results_db.gasto(conn, 2, "236", paid=results_db.Paid(category="Fumigación"))
+        goods = await results_db.gasto(conn, 3, "100")
+        await conn.execute("UPDATE purchases_requests SET expense_id = %s", (goods,))
+    chat = chat_for(db_pool, tmp_path, channel)
+
+    offered = await chat.press(_button(await _costs(chat), "Añadir gasto"))
+    [listed] = offered.texts_with("RS-005")
+    assert "G-2026-12-02" in listed
+    assert "G-2026-12-03" not in listed
+
+    link = _button(offered, "1")
+    added = await chat.press(link)
+    assert "G-2026-12-02" in added.texts_with("RS-004")[0]
+    card = await chat.press(_button(added, "Volver"))
+    assert "= Resultado: S/ 5,164.00" in card.texts_with("RS-001")[0]
+
+    again = await chat.press(link)
+    assert again.texts_with("RS-018")
+
+    dropping = await chat.press(_button(added, "Quitar gasto"))
+    unlink = next(b.id for r in dropping for b in r.buttons if b.title == "4")
+    removed = await chat.press(unlink)
+    assert "G-2026-12-02" not in removed.texts_with("RS-004")[0]
+    assert (await chat.press(unlink)).texts_with("RS-018")
+    async with db_pool.connection() as conn:
+        cur = await conn.execute("SELECT action FROM k_audit WHERE action LIKE 'container%%' ORDER BY id")
+        assert [row[0] for row in await cur.fetchall()] == ["container_linked", "container_unlinked"]
+
+
+async def test_the_lists_page_and_say_when_empty(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W7: six at a time with "Más"; nothing to add or take off is said."""
+    async with db_pool.connection() as conn:
+        await results_db.sale(conn, "RK-2026-014", "100")
+    chat = chat_for(db_pool, tmp_path, CHANNELS[0])
+    costs = await _costs(chat)
+    assert (await chat.press(_button(costs, "Quitar gasto"))).texts_with("RS-015")
+    assert (await chat.press(_button(costs, "Añadir gasto"))).texts_with("RS-014")
+
+    async with db_pool.connection() as conn:
+        for nn in range(1, 9):
+            await results_db.gasto(conn, nn, "10")
+    first = await chat.press(_button(costs, "Añadir gasto"))
+    second = await chat.press(_button(first, "Más"))
+
+    assert "G-2026-12-08" in first.texts_with("RS-005")[0]
+    assert "G-2026-12-01" in second.texts_with("RS-005")[0]
+    assert "G-2026-12-08" not in second.texts_with("RS-005")[0]

@@ -7,7 +7,12 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import MenuEntry, Module, ModuleContext, ModuleOff
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.results import ids, screens, texts_es
+from invoicebot.modules.results import (
+    ids,
+    screens,
+    screens_costs,  # noqa: F401  registers its screens
+    texts_es,
+)
 
 NAME = ids.NAME
 

@@ -6,11 +6,11 @@ from collections.abc import Awaitable, Callable
 from decimal import Decimal
 from typing import Any
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.results import amounts, gather, rates, texts_es
+from invoicebot.modules.results import amounts, gather, ids, rates, texts_es
 from invoicebot.modules.sales import api as sales_api
 
 type Screen = Callable[[ModuleContext, InboundMessage, str], Awaitable[None]]
@@ -24,6 +24,11 @@ _CENTS = Decimal("0.01")
 SCREENS: dict[str, Screen] = {}
 #: What takes a typed answer, by the focus step that asked for it.
 STEPS: dict[str, Screen] = {}
+
+
+def button(name: str, title: str, arg: object) -> Button:
+    """A ``res_`` button; ``arg`` reaches the screen as text."""
+    return Button(id=f"{ids.PREFIX}{name}_{arg}", title=title)
 
 
 async def home(ctx: ModuleContext) -> None:
@@ -46,13 +51,14 @@ async def show(ctx: ModuleContext, sold: sales_api.figures.Sold) -> None:
         await ctx.reply("RS-003", record=record, currency=outcome.currency)
         return
     await ctx.close_focus()
+    buttons = (button("costs", ctx.texts["RS-102"], sold.quote_id),)
     if isinstance(outcome, amounts.Unconvertible):
-        await ctx.reply("RS-008", record=record, currency=outcome.currency)
+        await ctx.reply("RS-008", record=record, buttons=buttons, currency=outcome.currency)
         return
     record = f"{record} · {sold.customer}"
     if outcome.missing:
         record = f"{record} · {ctx.texts[texts_es.PROVISIONAL]}"
-    await ctx.reply("RS-001", record=record, **_card(ctx, container, outcome))
+    await ctx.reply("RS-001", record=record, buttons=buttons, **_card(ctx, container, outcome))
 
 
 def _rate_shown(rate: Decimal) -> str:
