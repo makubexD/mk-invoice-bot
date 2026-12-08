@@ -15,6 +15,7 @@ from invoicebot.channels.sender_hash import sender_hash
 from invoicebot.channels.whatsapp.parse import ParsedWebhook, parse_webhook
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config
+from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN
 from invoicebot.store.whatsapp_ids import Binding
 
 EXAMPLE = Path(__file__).resolve().parents[2] / "config" / "example.yaml"
@@ -473,3 +474,19 @@ def test_a_code_from_a_numbered_sender_without_a_user_id_is_a_code_start(cfg: Co
 
     [start] = parsed.code_starts
     assert (start.code, start.user_id, start.number) == ("ABCD2345", None, "51900000000")
+
+
+@pytest.mark.parametrize(
+    ("message_type", "stale", "asks"),
+    [("interactive", 1, 0), ("button", 1, 0), ("text", 0, 1), ("reaction", 0, 0)],
+)
+def test_unknown_sender_press_never_asks_to_join(
+    cfg: Config, message_type: str, stale: int, asks: int
+) -> None:
+    """R-K30, R-K35: a press is reported to be answered, a message asks to join."""
+    erp_index = ProfileIndex.from_config(cfg, invite_pattern=WHATSAPP_CODE_PATTERN)
+    message = _message(sender="51900000999", message_type=message_type, text={"body": "hola"})
+
+    parsed = _parse(_payload(message), erp_index)
+
+    assert (len(parsed.stale_presses), len(parsed.join_asks)) == (stale, asks)
