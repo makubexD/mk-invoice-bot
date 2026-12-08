@@ -458,6 +458,8 @@ class Module:
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
+    #: The area whose holders read ``summary``, when it is not the module's own (E-D496).
+    summary_area: str | None = None
     #: What the module does about its records' mail, when it sends any (R-Q10).
     mail: MailHandler | None = None
     #: Brings the records up to date before the day's summaries are written, given the owner's
