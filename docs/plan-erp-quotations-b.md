@@ -263,6 +263,11 @@ Files: `src/invoicebot/modules/sales/send.py`, `module.py`, `tests/integration/t
   2 on); `quote_sent` (VE-088) to the admin when someone else sent. The printed validity date stands even when a
   retry sends it the next day: record in §6 as "the printed date wins".
 - No e-mail: VE-039. Export or send failure: stays "Borrador", VE-041.
+- Money in favour (R-Q33, E-D355): the `sent` hook, with the quotation locked and in its own transaction, calls
+  `payments._apply_favor` (make it public); Step 14 does the same for a send made in Gmail. Nothing moves while the
+  draft is edited. Cases: a higher total takes the favour (share grows, `favor_applied` audit row); an equal or lower
+  total moves nothing; a favour larger than the increase keeps the rest; a draft raised and lowered again before
+  sending moves nothing.
 - Cases: new thread and reply; version 2; no e-mail; export fails; refused by Gmail; two presses one mail; hand edit
   both ways; crash after the stamp; the creator in cc, also when the admin sends; notice not sent to the admin who sent it.
 - Case: a slow first job and a second "Enviar" after the stamp went stale → one mail.
@@ -282,6 +287,10 @@ Files: `src/invoicebot/modules/sales/mail_events.py`, `module.py`, `tests/integr
   of a cancelled quote changes no state.
 - Only a current version still in "Borrador" counts: set `sent_at`, no `sent_by`, `valid_until` from that day
   (R-Q34), "Enviada" and locked. A later forward with the same PDF changes nothing. Case.
+
+- Before sales registers its mail handler (found in review, 2026-12-08): a bounce is trusted on its `From` header,
+  with received Spam and Trash ignored. Check a real Gmail report's `Authentication-Results` and require them.
+- The same change adds R-Q24's routing: a message with no registered thread is recorded as seen and never read again.
 
 Test: `uv run pytest -q tests/integration/test_sales_mail_events.py`
 

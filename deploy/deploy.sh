@@ -2,7 +2,8 @@
 # Deploy the invoice bot (R-9.13, D46).
 #
 #   deploy.sh <image_tag>              back up, migrate, switch image, health-check,
-#                                      roll back to the previous image on failure
+#                                      roll back to the previous image on failure;
+#                                      after success, remove old images and dumps
 #   deploy.sh --config <candidate>     validate a config file, install it and SIGHUP
 #
 # All container calls go through CONTAINER_ENGINE (default: podman if on PATH,
@@ -18,6 +19,10 @@ set -euo pipefail
 COMPOSE_PROJECT="${COMPOSE_PROJECT:-invoicebot}"
 COMPOSE_OVERRIDE="${COMPOSE_OVERRIDE:-}"
 TAG_RE='^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$'
+# What a successful deploy keeps: the running image plus this many others of its
+# repository, and this many pre-<tag>.sql.gz dumps.
+KEEP_OTHER_IMAGES=4
+KEEP_DUMPS=10
 
 # --- engine ------------------------------------------------------------------
 ENGINE="${CONTAINER_ENGINE:-}"
@@ -188,6 +193,50 @@ start_app() {
     APP_IMAGE="$image" compose up -d --no-build --force-recreate app >&2
 }
 
+# Remove old app images: only tags of APP_IMAGE_REPO, never by id and never with
+# -f, so another repository's tag and an image in use survive.
+prune_images() {
+    local running="$1" listing running_id created repo tag id others=0 failed=0
+    local -A kept=()
+    listing="$("$ENGINE" images --format '{{.CreatedAt}}|{{.Repository}}|{{.Tag}}|{{.ID}}')" || return 1
+    listing="$(LC_ALL=C sort -r <<<"$listing")" || return 1
+    running_id="$(awk -F'|' -v r="$APP_IMAGE_REPO" -v t="$running" \
+        '$2 == r && $3 == t { print $4; exit }' <<<"$listing")"
+    # Without the running image in the list, "the others" cannot be told apart.
+    [[ -n "$running_id" ]] || return 1
+    kept[$running_id]=1
+
+    while IFS='|' read -r created repo tag id; do
+        [[ "$repo" == "$APP_IMAGE_REPO" && "$tag" != "<none>" ]] || continue
+        [[ -z "${kept[$id]:-}" ]] || continue
+        if ((others < KEEP_OTHER_IMAGES)); then
+            kept[$id]=1
+            others=$((others + 1))
+            continue
+        fi
+        log "removing old image $repo:$tag (created $created)"
+        "$ENGINE" rmi "$repo:$tag" </dev/null >/dev/null || failed=1
+    done <<<"$listing"
+    return "$failed"
+}
+
+# Remove old pre-deploy dumps, newest kept. Other files in BACKUP_DIR stay.
+prune_dumps() {
+    local listing _mtime name tag seen=0 failed=0
+    listing="$(find "$BACKUP_DIR" -maxdepth 1 -type f -name 'pre-*.sql.gz' -printf '%T@|%f\n')" || return 1
+    listing="$(LC_ALL=C sort -t'|' -k1,1nr <<<"$listing")" || return 1
+    while IFS='|' read -r _mtime name; do
+        # Only names this script writes: pre-<tag>.sql.gz.
+        tag="${name#pre-}"
+        [[ "${tag%.sql.gz}" =~ $TAG_RE ]] || continue
+        seen=$((seen + 1))
+        ((seen > KEEP_DUMPS)) || continue
+        log "removing old dump $name"
+        rm -f -- "$BACKUP_DIR/$name" || failed=1
+    done <<<"$listing"
+    return "$failed"
+}
+
 deploy_tag() {
     local tag="$1"
     if [[ ! "$tag" =~ $TAG_RE ]]; then
@@ -230,6 +279,9 @@ deploy_tag() {
     if ((healthy)); then
         write_current_tag "$tag"
         log "deploy succeeded: $tag"
+        # Cleanup never changes the result of a deploy that succeeded.
+        prune_images "$tag" || log "warning: could not clean up old images"
+        prune_dumps || log "warning: could not clean up old dumps"
         exit 0
     fi
 

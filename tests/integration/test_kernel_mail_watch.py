@@ -1,0 +1,187 @@
+"""R-Q10: new mail reaches its thread's module once, against real Postgres and a mailbox in memory."""
+
+from __future__ import annotations
+
+from collections.abc import AsyncIterator
+from typing import Any
+
+import pytest
+import pytest_asyncio
+from mail_rig import FakeMail, Records, clear_mail_tables, sales_task
+
+from invoicebot.kernel.mail_send import MailSender
+from invoicebot.kernel.mail_watch import MAX_ROUTE_ATTEMPTS, MailWatch
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+class Rig:
+    def __init__(self, pool: Pool) -> None:
+        self.pool = pool
+        self.mail = FakeMail()
+        self.handler = Records()
+        self.task = sales_task(pool, self.handler)
+        handlers = {"sales": self.handler}
+        self.sender = MailSender(self.mail, handlers)
+        self.watch = MailWatch(self.mail, self.sender, "company", {"sales": self.task}, handlers)
+
+    async def execute(self, sql: str, *values: object) -> list[tuple[Any, ...]]:
+        async with self.pool.connection() as conn:
+            cur = await conn.execute(sql, values)
+            return await cur.fetchall() if cur.description else []
+
+    async def thread(self, thread_id: str, record: str) -> None:
+        await self.execute(
+            "INSERT INTO k_mail_threads (thread_id, module, record) VALUES (%s, 'sales', %s)",
+            thread_id,
+            record,
+        )
+
+    async def cursor(self) -> str:
+        return str((await self.execute("SELECT history_id FROM k_mail_cursor"))[0][0])
+
+    async def seen(self) -> dict[str, str | None]:
+        return dict(await self.execute("SELECT message_id, routed_to FROM k_mail_seen"))
+
+
+@pytest_asyncio.fixture(loop_scope="session")
+async def rig(db_pool: Pool) -> AsyncIterator[Rig]:
+    await clear_mail_tables(db_pool)
+    rig = Rig(db_pool)
+    await rig.watch.tick()  # the first look
+    yield rig
+    await clear_mail_tables(db_pool)
+
+
+async def test_the_first_look_handles_nothing_older(db_pool: Pool) -> None:
+    """R-Q10: with no cursor, the current one is stored and nothing is routed."""
+    await clear_mail_tables(db_pool)
+    rig = Rig(db_pool)
+    rig.mail.add("t1", subject="old")
+    await rig.thread("t1", "C-1")
+
+    await rig.watch.tick()
+    await rig.watch.tick()
+
+    assert (rig.handler.calls, await rig.cursor()) == ([], "1")
+    await clear_mail_tables(db_pool)
+
+
+async def test_a_threaded_message_is_routed_once(rig: Rig) -> None:
+    """R-Q10: routed to its module and recorded, even when the cursor is read again."""
+    await rig.thread("t1", "C-1")
+    reply = rig.mail.add("t1", subject="si")
+
+    await rig.watch.tick()
+    await rig.execute("UPDATE k_mail_cursor SET history_id = '0'")
+    await rig.watch.tick()
+
+    assert rig.handler.calls == [("message", "C-1", "si")]
+    assert await rig.seen() == {reply.id: "sales"}
+
+
+async def test_a_mail_in_no_registered_thread_is_left(rig: Rig) -> None:
+    """R-Q10: anything else is recorded as seen and left."""
+    other = rig.mail.add("t9", subject="hola")
+
+    await rig.watch.tick()
+
+    assert (rig.handler.calls, await rig.seen()) == ([], {other.id: None})
+
+
+async def test_a_failing_handler_holds_the_cursor_then_is_given_up(rig: Rig) -> None:
+    """R-Q10: not seen and retried; after the limit it is recorded, and the others went through at once."""
+    await rig.thread("t1", "C-1")
+    rig.handler.raises.add("bad")
+    before = await rig.cursor()
+    bad = rig.mail.add("t1", subject="bad")
+    good = rig.mail.add("t1", subject="good")
+
+    await rig.watch.tick()
+
+    assert rig.handler.calls == [("message", "C-1", "good")]
+    assert (await rig.seen(), await rig.cursor()) == ({good.id: "sales"}, before)
+
+    for _ in range(MAX_ROUTE_ATTEMPTS - 1):
+        await rig.watch.tick()
+
+    assert await rig.seen() == {good.id: "sales", bad.id: None}
+    assert await rig.cursor() == "2"
+
+
+async def test_gmail_down_is_never_given_up(rig: Rig) -> None:
+    """R-Q10: a mail that cannot be read now waits for the mailbox, however long."""
+    await rig.thread("t1", "C-1")
+    rig.mail.add("t1", subject="si")
+    rig.mail.fail["read"] = [StorageUnavailable()] * (MAX_ROUTE_ATTEMPTS + 1)
+
+    for _ in range(MAX_ROUTE_ATTEMPTS + 2):
+        await rig.watch.tick()
+
+    assert rig.handler.calls == [("message", "C-1", "si")]
+
+
+async def test_a_refused_mail_is_given_up(rig: Rig) -> None:
+    """R-Q10: one the mailbox will not give does not hold the cursor forever."""
+    rig.mail.add("t1", subject="si")
+    rig.mail.fail["read"] = [StorageRefused()] * MAX_ROUTE_ATTEMPTS
+
+    for _ in range(MAX_ROUTE_ATTEMPTS):
+        await rig.watch.tick()
+
+    assert await rig.cursor() == "1"
+
+
+async def test_a_listing_that_fails_waits_for_the_next_tick(rig: Rig) -> None:
+    """R-Q10: nothing moves when the mailbox cannot be listed."""
+    await rig.thread("t1", "C-1")
+    rig.mail.add("t1", subject="si")
+    rig.mail.fail["new_since"] = [StorageUnavailable()]
+
+    with pytest.raises(StorageUnavailable):
+        await rig.watch.tick()
+    await rig.watch.tick()
+
+    assert rig.handler.calls == [("message", "C-1", "si")]
+
+
+async def test_an_expired_cursor_searches_instead(rig: Rig) -> None:
+    """R-Q10: the search covers what history cannot, and what was routed is skipped."""
+    await rig.thread("t1", "C-1")
+    rig.mail.add("t1", subject="uno")
+    await rig.watch.tick()
+    rig.mail.add("t1", subject="dos")
+    rig.mail.gone_cursor = True
+
+    await rig.watch.tick()
+
+    assert [call[2] for call in rig.handler.calls] == ["uno", "dos"]
+    assert await rig.cursor() == "2"
+
+
+async def test_a_draft_is_passed_over_and_its_send_routed_once(rig: Rig) -> None:
+    """R-Q10, R-Q11: a draft saved on one check and sent from Gmail on the next is one send."""
+    await rig.thread("t1", "C-1")
+    draft = rig.mail.add("t1", "DRAFT")
+
+    await rig.watch.tick()
+    assert (await rig.seen(), await rig.cursor()) == ({}, "1")
+    del rig.mail.messages[draft.id]
+    sent = rig.mail.add("t1", "SENT")
+    await rig.watch.tick()
+
+    assert rig.handler.calls == [("message", "C-1", "gmail")]
+    assert await rig.seen() == {sent.id: "sales"}
+
+
+@pytest.mark.parametrize("label", ["SPAM", "TRASH"])
+async def test_received_junk_is_not_routed(rig: Rig, label: str) -> None:
+    """R-Q10: neither a reply nor a delivery report is taken from Spam or Trash."""
+    await rig.thread("t1", "C-1")
+    rig.mail.add("t1", label, subject="oferta")
+
+    await rig.watch.tick()
+
+    assert (rig.handler.calls, await rig.seen()) == ([], {})

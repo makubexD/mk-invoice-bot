@@ -5,13 +5,13 @@ to another module's table. The previous image never reads or writes any of them.
 branch not yet merged; whichever of the two merges second re-points its ``down_revision``.
 
 Revision ID: 0040
-Revises: 0038
+Revises: 0039
 """
 
 from alembic import op
 
 revision = "0040"
-down_revision = "0038"
+down_revision = "0039"
 branch_labels = None
 depends_on = None
 

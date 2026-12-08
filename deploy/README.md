@@ -4,6 +4,20 @@
 health check, rolls back to the previous image when the new one does not become
 healthy, and installs config-only changes with a `SIGHUP` (R-9.13, D46).
 
+## Cleanup after a deploy
+
+A successful deploy frees disk space. A failed or rolled back deploy removes
+nothing, and a cleanup that fails only logs a warning: the deploy still succeeds.
+
+- **Images:** the running image and the 4 newest others of `APP_IMAGE_REPO` stay;
+  older tags of that repository are removed. Other repositories are never touched,
+  and an image a container still uses is kept (`rmi` without `-f`).
+- **Dumps:** the 10 newest `pre-<tag>.sql.gz` files in `BACKUP_DIR` stay, by
+  modification time; older ones are deleted. No other file there is touched. To
+  keep a dump, rename it so it does not start with `pre-`, or move it elsewhere.
+
+The engine's build cache and untagged images are not cleaned up here.
+
 Day-to-day procedures on the live host (re-auth, portals, secrets, gaps, restore,
 outages, the padrón) are in the [runbook](../docs/runbook.md).
 
@@ -95,6 +109,7 @@ so there is no separate Compose command to remember.
 
 ```sh
 bash tests/deploy/test_deploy.sh     # good deploy, rollback, invalid and valid config
+bash tests/deploy/test_deploy_prune.sh  # cleanup after a deploy, with a stub engine
 ```
 
 The test builds throwaway tags from the same Dockerfile and leaves postgres and
@@ -132,7 +147,7 @@ Everything lives under `LIVE_ROOT`, `$HOME/.local/share/invoicebot` by default
 | Directory        | Default              | Holds                                            |
 | ---------------- | -------------------- | ------------------------------------------------ |
 | `CONFIG_DIR`     | `$LIVE_ROOT/config`  | `config.yaml`, `secrets.age`, `age-identity.txt` |
-| `BACKUP_DIR`     | `$LIVE_ROOT/backups` | `pre-<tag>.sql.gz` dumps                         |
+| `BACKUP_DIR`     | `$LIVE_ROOT/backups` | the 10 newest `pre-<tag>.sql.gz` dumps           |
 | `STATE_DIR`      | `$LIVE_ROOT/deploy`  | `current_tag`, the last healthy tag              |
 | `DB_SECRETS_DIR` | `$LIVE_ROOT/db`      | `postgres-password` and `pgpass`                 |
 

@@ -155,7 +155,7 @@ async def test_drive_down_keeps_the_receipt_and_files_it_later(db_pool: Pool, tm
     quote = await add_quote(db_pool, "COT-2027-007")
     folders = _drive()
     chat = _chat(db_pool, tmp_path, folders)
-    shown = await ask_payment(chat, quote)
+    shown = await ask_payment(chat, quote, "600")
     folders.fail("put_file")
 
     replies = await chat.press(_confirm(shown))
@@ -170,6 +170,21 @@ async def test_drive_down_keeps_the_receipt_and_files_it_later(db_pool: Pool, tm
     assert await _saved(folders) == {"COT-2027-007_pago_01.jpg": PHOTO}
     assert (await rows(db_pool, "SELECT file_id FROM sales_shares"))[0][0] is not None
     assert not _staged(tmp_path)
+
+
+async def test_drive_down_on_a_settling_payment_says_nothing_is_owed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q41, E-D356: VE-100, never "faltan 0.00", with "Corregir monto" alone."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    folders = _drive()
+    chat = _chat(db_pool, tmp_path, folders)
+    shown = await ask_payment(chat, quote, "1000")
+    folders.fail("put_file")
+
+    replies = await chat.press(_confirm(shown))
+
+    assert replies[-1].rule_id == "VE-100"
+    assert "faltan" not in replies[-1].text
+    assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
 
 
 async def test_drive_down_with_money_in_favour_names_it(db_pool: Pool, tmp_path: Path) -> None:

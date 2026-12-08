@@ -1,0 +1,270 @@
+"""Send a module's mail once (R-Q9, E-D180): the row first, then the draft, then the send.
+
+A retry looks the send up before anything else, and only ever sends the draft it already saved or one
+it saves because none was, so a mail never leaves twice. ``next_try_at`` is a lease: whoever tries a
+row holds it, and the sweep takes it only when the lease has run out.
+"""
+
+from __future__ import annotations
+
+import asyncio
+import base64
+import logging
+from collections.abc import Mapping
+from dataclasses import asdict, dataclass, replace
+from datetime import datetime
+from typing import Any
+from uuid import uuid4
+
+from psycopg import AsyncConnection
+from psycopg.types.json import Jsonb
+
+from invoicebot.kernel.files import MediaFile
+from invoicebot.kernel.mail import CompanyMail, DraftGone, MailDraft, SentMail
+from invoicebot.kernel.registry import MailHandler, MailSend, TaskContext
+from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
+from invoicebot.queue.retry import backoff_minutes
+
+logger = logging.getLogger(__name__)
+
+#: Attempts before a send is given up: with the queue's delays, about half an hour of them.
+MAX_ATTEMPTS = 5
+#: One attempt's deadline, well inside the lease, so two attempts of a row never overlap.
+_DEADLINE_S = 120.0
+_LEASE_MINUTES = 5
+
+_INSERT_SQL = """
+    INSERT INTO k_mail_sends (rfc_message_id, module, record, sent_by, thread_id, mail, attempts, next_try_at)
+    VALUES (%s, %s, %s, %s, %s, %s, 1, now() + make_interval(mins => %s))
+    ON CONFLICT (module, record) WHERE state = 'sending' DO NOTHING
+    RETURNING created_at
+"""
+_COLUMNS = "rfc_message_id, module, record, sent_by, draft_id, thread_id, attempts, created_at, mail"
+_CLAIM_SQL = f"""
+    UPDATE k_mail_sends SET attempts = attempts + 1, next_try_at = now() + make_interval(mins => %s)
+    WHERE rfc_message_id = (
+        SELECT rfc_message_id FROM k_mail_sends
+        WHERE state = 'sending' AND next_try_at <= now() AND module = ANY(%s)
+        ORDER BY next_try_at LIMIT 1 FOR UPDATE SKIP LOCKED
+    )
+    RETURNING {_COLUMNS}
+"""  # noqa: S608  # nosec B608  # a constant column list
+_FAILED_BEFORE_SQL = f"""
+    SELECT {_COLUMNS} FROM k_mail_sends WHERE module = %s AND record = %s AND state = 'failed'
+        AND draft_id IS NOT NULL
+    ORDER BY created_at DESC
+"""  # noqa: S608  # nosec B608  # a constant column list
+_DRAFTED_SQL = """
+    UPDATE k_mail_sends SET draft_id = %s, thread_id = %s
+    WHERE rfc_message_id = %s AND draft_id IS NULL AND state = 'sending'
+"""
+_SENT_SQL = """
+    UPDATE k_mail_sends SET state = 'sent', message_id = %s, thread_id = %s, mail = NULL
+    WHERE rfc_message_id = %s AND state <> 'sent' AND module = ANY(%s)
+    RETURNING module, record, sent_by
+"""
+_THREAD_SQL = """
+    INSERT INTO k_mail_threads (thread_id, module, record) VALUES (%s, %s, %s)
+    ON CONFLICT (thread_id) DO NOTHING
+"""
+_GIVE_UP_SQL = """
+    UPDATE k_mail_sends SET state = 'failed', mail = NULL WHERE rfc_message_id = %s AND state = 'sending'
+    RETURNING module, record, sent_by
+"""
+_LATER_SQL = """
+    UPDATE k_mail_sends SET next_try_at = now() + make_interval(mins => %s)
+    WHERE rfc_message_id = %s AND state = 'sending'
+"""
+_DROP_SQL = "DELETE FROM k_mail_sends WHERE rfc_message_id = %s AND state = 'sending'"
+
+
+@dataclass(frozen=True)
+class _Row:
+    send_id: str
+    module: str
+    record: str
+    sent_by: str
+    draft_id: str | None
+    thread_id: str | None
+    attempts: int
+    created_at: datetime
+    mail: dict[str, Any] | None
+
+
+def _stored(draft: MailDraft) -> dict[str, Any]:
+    files = [{**asdict(f), "data": base64.b64encode(f.data).decode()} for f in draft.files]
+    return {**asdict(replace(draft, files=())), "files": files}
+
+
+def _draft(stored: Mapping[str, Any]) -> MailDraft:
+    files = tuple(
+        MediaFile(base64.b64decode(f["data"]), f["mime"], f["name"]) for f in stored.get("files", ())
+    )
+    return MailDraft(
+        tuple(stored["to"]),
+        stored["body"],
+        stored["subject"],
+        tuple(stored["cc"]),
+        files,
+        stored["thread_id"],
+    )
+
+
+class MailSender:
+    """The one way a module's mail leaves. Long-lived: the mailbox and each module's mail handler."""
+
+    def __init__(self, mail: CompanyMail, handlers: Mapping[str, MailHandler]) -> None:
+        self._mail = mail
+        self._handlers = handlers
+
+    async def send(
+        self,
+        task: TaskContext,
+        module: str,
+        record: str,
+        draft: MailDraft,
+        sent_by: str,
+        creator: str,
+    ) -> str | None:
+        """Send ``draft`` for the module's record, with its creator in copy (R-Q14).
+
+        Run it from ``after_commit``: it commits on its own. The outcome reaches the module's handler,
+        now or from the sweep. Returns the send's id, or None when one is already on its way. When an
+        earlier send turns out to have left, this one is dropped and nothing more is sent (E-D180).
+
+        Raises:
+            ValueError: ``module`` has no mail handler, so its send could never be settled.
+        """
+        if module not in self._handlers:
+            raise ValueError(f"{module} has no mail handler")
+        send_id = uuid4().hex
+        async with task.transaction() as conn:
+            draft = await self._with_copy(conn, draft, creator)
+            values = (
+                send_id,
+                module,
+                record,
+                sent_by,
+                draft.thread_id,
+                Jsonb(_stored(draft)),
+                _LEASE_MINUTES,
+            )
+            inserted = await (await conn.execute(_INSERT_SQL, values)).fetchone()
+        if inserted is None:
+            return None
+        row = _Row(send_id, module, record, sent_by, None, draft.thread_id, 1, inserted[0], _stored(draft))
+        await self._attempt(task, row)
+        return send_id
+
+    async def sweep(self, tasks: Mapping[str, TaskContext]) -> None:
+        """Try again every send whose lease ran out; ``tasks`` is each module's task context."""
+        modules = sorted(self._handlers.keys() & tasks.keys())
+        if not modules:
+            return
+        while True:
+            async with tasks[modules[0]].transaction() as conn:
+                claimed = await (await conn.execute(_CLAIM_SQL, (_LEASE_MINUTES, modules))).fetchone()
+            if claimed is None:
+                return
+            row = _Row(*claimed)
+            try:
+                await self._attempt(tasks[row.module], row)
+            # The job runner's boundary: one send's failure must not leave the others waiting.
+            except Exception as err:
+                logger.error("mail send %s failed: %s", row.send_id, type(err).__name__)
+
+    async def mark_sent(
+        self, tasks: Mapping[str, TaskContext], conn: AsyncConnection[Any], send_id: str, sent: SentMail
+    ) -> None:
+        """Record that a send left and tell its module, once; the one way a row becomes ``sent``."""
+        modules = sorted(self._handlers.keys() & tasks.keys())
+        values = (sent.message_id, sent.thread_id, send_id, modules)
+        row = await (await conn.execute(_SENT_SQL, values)).fetchone()
+        if row is None:
+            return
+        module, record, sent_by = row
+        await conn.execute(_THREAD_SQL, (sent.thread_id, module, record))
+        await self._handlers[module].sent(tasks[module], conn, MailSend(send_id, record, sent_by))
+
+    async def _with_copy(self, conn: AsyncConnection[Any], draft: MailDraft, creator: str) -> MailDraft:
+        cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s", (creator,))
+        row = await cur.fetchone()
+        email = None if row is None else row[0]
+        if not email or email in (*draft.to, *draft.cc):
+            return draft
+        return replace(draft, cc=(*draft.cc, email))
+
+    async def _attempt(self, task: TaskContext, row: _Row) -> None:
+        try:
+            async with asyncio.timeout(_DEADLINE_S):
+                await self._deliver(task, row)
+        except (StorageRefused, ValueError) as err:
+            logger.warning("mail send %s refused: %s", row.send_id, type(err).__name__)
+            await self._give_up(task, row)
+        except (StorageUnavailable, DraftGone, TimeoutError) as err:
+            logger.warning("mail send %s did not go: %s", row.send_id, type(err).__name__)
+            await self._later(task, row)
+
+    async def _deliver(self, task: TaskContext, row: _Row) -> None:
+        if await self._already_left(task, row):
+            return
+        draft_id = row.draft_id
+        if draft_id is None:
+            if row.mail is None:
+                raise ValueError("a send without its mail")
+            saved = await self._mail.save_draft(_draft(row.mail), row.send_id)
+            async with task.transaction() as conn:
+                cur = await conn.execute(_DRAFTED_SQL, (saved.id, saved.thread_id, row.send_id))
+            if cur.rowcount == 0:
+                return
+            draft_id = saved.id
+        sent = await self._mail.send_draft(draft_id)
+        await self._record(task, row, sent)
+
+    async def _already_left(self, task: TaskContext, row: _Row) -> bool:
+        """Whether this mail is already in Sent: this send, or before it drafts, an earlier failed one."""
+        if row.draft_id is not None:
+            if row.attempts > 1 and (sent := await self._find(row)):
+                await self._record(task, row, sent)
+                return True
+            return False
+        async with task.transaction() as conn:
+            cur = await conn.execute(_FAILED_BEFORE_SQL, (row.module, row.record))
+            earlier = [_Row(*found) for found in await cur.fetchall()]
+        for old in earlier:
+            # E-D180: it left after all, so this send is not needed. A sent draft keeps its thread
+            # (E-D352), and the watch settles one that was moved out of it.
+            if sent := await self._mail.find_sent(old.send_id, None, old.thread_id):
+                async with task.transaction() as conn:
+                    await conn.execute(_DROP_SQL, (row.send_id,))
+                    await self.mark_sent({row.module: task}, conn, old.send_id, sent)
+                return True
+        return False
+
+    async def _find(self, row: _Row) -> SentMail | None:
+        return await self._mail.find_sent(row.send_id, row.created_at, row.thread_id)
+
+    async def _record(self, task: TaskContext, row: _Row, sent: SentMail) -> None:
+        async with task.transaction() as conn:
+            await self.mark_sent({row.module: task}, conn, row.send_id, sent)
+
+    async def _later(self, task: TaskContext, row: _Row) -> None:
+        if row.attempts < MAX_ATTEMPTS:
+            async with task.transaction() as conn:
+                await conn.execute(_LATER_SQL, (backoff_minutes(row.attempts), row.send_id))
+            return
+        try:
+            sent = await self._find(row)
+        except StorageUnavailable:
+            sent = None  # E-D180: the next "Enviar" looks again before it sends
+        if sent is None:
+            await self._give_up(task, row)
+        else:
+            await self._record(task, row, sent)
+
+    async def _give_up(self, task: TaskContext, row: _Row) -> None:
+        async with task.transaction() as conn:
+            given_up = await (await conn.execute(_GIVE_UP_SQL, (row.send_id,))).fetchone()
+            if given_up is not None:
+                send = MailSend(row.send_id, row.record, row.sent_by)
+                await self._handlers[row.module].failed(task, conn, send)

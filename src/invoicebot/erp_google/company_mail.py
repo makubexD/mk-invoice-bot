@@ -1,0 +1,428 @@
+"""The company mailbox over Gmail (R-Q9, R-Q10).
+
+Gmail gives a sent mail its own id and ``Message-ID`` and keeps the bot's header, so the bot's sends are
+recognised by :data:`SEND_HEADER` (E-D352). Everything read here is untrusted.
+"""
+
+from __future__ import annotations
+
+import base64
+import json
+import logging
+import re
+import unicodedata
+from collections.abc import AsyncIterator, Mapping
+from dataclasses import dataclass
+from datetime import UTC, date, datetime, timedelta
+from email import message_from_bytes
+from email.message import EmailMessage, Message
+from email.policy import Policy, default
+from email.utils import parseaddr
+from typing import Any
+
+import httpx
+
+from invoicebot.erp_google import storage_errors
+from invoicebot.kernel.mail import (
+    DraftGone,
+    HistoryGone,
+    MailDraft,
+    NewMail,
+    ReadMail,
+    SavedDraft,
+    SentMail,
+)
+from invoicebot.kernel.mail_address import is_mail_address
+from invoicebot.kernel.storage import StorageUnavailable
+from invoicebot.sinks.base import TokenSource
+from invoicebot.sinks.google_api import GoogleError, auth_headers, raise_google_error
+
+logger = logging.getLogger(__name__)
+
+API = "https://gmail.googleapis.com/gmail/v1/users/me"
+SEND_HEADER = "X-Invoicebot-Send"
+#: Who writes the delivery report of a mail Gmail could not deliver (E-D352).
+_MAIL_SYSTEM = "mailer-daemon@googlemail.com"
+_ID = re.compile(r"[A-Za-z0-9_-]+")
+_MESSAGE_ID = re.compile(r"<[^<>\s]+>")
+_METADATA = ("From", "Subject", "Message-ID", SEND_HEADER)
+_ERROR_MAX_BYTES = 64 * 1024
+#: Pages of 100 read from one listing; a longer one is not read to its end.
+_MAX_PAGES = 5
+#: More for the catch-up after an outage: what it leaves out is never read.
+_CATCH_UP_PAGES = 50
+#: MIME parts read from one message. The parsing cost grows with them, not with the bytes.
+_MAX_PARTS = 200
+_PAGE_SIZE = "100"
+_MAX_NAMES = 20
+_MAX_REFERENCES = 20
+_MAX_TEXT_CHARS = 500
+#: Search compares a send's time with Gmail's own, which may differ by a little.
+_CLOCK_SLACK = timedelta(minutes=1)
+
+
+class _TooLarge(GoogleError):
+    """A response passed the byte cap."""
+
+
+@dataclass(frozen=True)
+class _Meta:
+    """A message's id, labels and the headers asked for, with lower-case names."""
+
+    id: str
+    thread_id: str
+    labels: frozenset[str]
+    received: datetime
+    headers: Mapping[str, str]
+
+    @property
+    def sent(self) -> bool:
+        return "SENT" in self.labels and "DRAFT" not in self.labels
+
+
+def _text(value: object) -> str:
+    if not isinstance(value, str) or not value:
+        raise GoogleError()
+    return value
+
+
+def _path_id(value: str) -> str:
+    """Return ``value`` when it can be part of a URL path."""
+    if not _ID.fullmatch(value):
+        raise GoogleError()
+    return value
+
+
+def _items(body: Mapping[str, object], key: str) -> list[dict[str, Any]]:
+    value = body.get(key, [])
+    if not isinstance(value, list) or not all(isinstance(item, dict) for item in value):
+        raise GoogleError()
+    return value
+
+
+def _object(value: object) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        raise GoogleError()
+    return value
+
+
+def _meta(body: Mapping[str, Any]) -> _Meta:
+    payload = body.get("payload")
+    headers = _items(payload, "headers") if isinstance(payload, dict) else []
+    labels = body.get("labelIds", [])
+    try:
+        received = datetime.fromtimestamp(int(body.get("internalDate", "0")) / 1000, UTC)
+    except (TypeError, ValueError, OverflowError) as err:
+        raise GoogleError() from err
+    return _Meta(
+        _text(body.get("id")),
+        _text(body.get("threadId")),
+        frozenset(str(label) for label in labels),
+        received,
+        {str(h.get("name", "")).lower(): str(h.get("value", "")) for h in headers},
+    )
+
+
+def _line(value: object) -> str:
+    """Return a header as one line of bounded length, without control or direction characters."""
+    words = " ".join(str(value or "").split())
+    return "".join(c for c in words if unicodedata.category(c) not in {"Cc", "Cf"})[:_MAX_TEXT_CHARS]
+
+
+def _bounded_parse(raw: bytes) -> Message:
+    """Parse the message, giving up at the first part past :data:`_MAX_PARTS`."""
+    parts = 0
+
+    def new_part(policy: Policy) -> EmailMessage:
+        nonlocal parts
+        parts += 1
+        if parts > _MAX_PARTS:
+            raise _TooLarge()
+        return EmailMessage(policy=policy)
+
+    return message_from_bytes(raw, policy=default.clone(message_factory=new_part))
+
+
+def _failed(message: Message) -> bool:
+    """Whether a delivery report says that delivery failed, not only that it is delayed."""
+    for part in message.walk():
+        if part.get_content_type() != "message/delivery-status":
+            continue
+        blocks = part.get_payload()
+        if isinstance(blocks, list) and any(
+            isinstance(block, Message) and _line(block.get("Action")).lower() == "failed" for block in blocks
+        ):
+            return True
+    return False
+
+
+def _parsed(meta: _Meta, raw: bytes) -> ReadMail:
+    message = _bounded_parse(raw)
+    sender = parseaddr(_line(message.get("From")))[1].lower()
+    report = message.get_content_type() == "multipart/report" and (
+        str(message.get_param("report-type", "")).lower() == "delivery-status"
+    )
+    bounced = ""
+    if report and sender == _MAIL_SYSTEM and not meta.sent and _failed(message):
+        found = _MESSAGE_ID.search(str(message.get("In-Reply-To", "")))
+        bounced = found.group(0) if found else ""
+    names = (_line(part.get_filename()) for part in message.walk() if part.get_filename())
+    return ReadMail(
+        meta.id,
+        meta.thread_id,
+        meta.labels,
+        meta.received,
+        sender=sender,
+        subject=_line(message.get("Subject")),
+        attachment_names=tuple(names)[:_MAX_NAMES],
+        send_id=_line(message.get(SEND_HEADER)),
+        report=report,
+        bounced_id=bounced,
+    )
+
+
+def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
+    """Return the mail as MIME; ``thread`` is the messages a reply answers."""
+    addresses = (*draft.to, *draft.cc)
+    if not draft.to or not all(is_mail_address(address) for address in addresses):
+        raise ValueError("a draft needs plain mail addresses")
+    message = EmailMessage()
+    message["To"] = ", ".join(draft.to)
+    if draft.cc:
+        message["Cc"] = ", ".join(draft.cc)
+    subject = draft.subject
+    if draft.thread_id is not None:
+        ids = [m.group(0) for e in thread if (m := _MESSAGE_ID.search(e.headers.get("message-id", "")))]
+        first = _line(thread[0].headers.get("subject")) if thread else subject
+        subject = first if first.lower().startswith("re:") else f"Re: {first}"
+        if ids:
+            message["In-Reply-To"] = ids[-1]
+            message["References"] = " ".join(ids[-_MAX_REFERENCES:])
+    names = [file.name for file in draft.files]
+    if any("\r" in value or "\n" in value for value in (subject, send_id, *names)):
+        raise ValueError("a header value holds a line break")
+    message["Subject"] = subject
+    message[SEND_HEADER] = send_id
+    message.set_content(draft.body)
+    for file in draft.files:
+        maintype, _, subtype = file.mime.partition("/")
+        message.add_attachment(file.data, maintype=maintype, subtype=subtype, filename=file.name)
+    return message
+
+
+class GmailCompanyMail:
+    """One Google account's mailbox as the ``CompanyMail`` port. Long-lived."""
+
+    def __init__(
+        self,
+        http: httpx.AsyncClient,
+        tokens: TokenSource,
+        account: str,
+        *,
+        timeout_s: float,
+        max_message_bytes: int,
+    ) -> None:
+        self._http = http
+        self._tokens = tokens
+        self._account = account
+        self._timeout_s = timeout_s
+        self._max_bytes = max_message_bytes
+
+    async def save_draft(self, draft: MailDraft, send_id: str, draft_id: str | None = None) -> SavedDraft:
+        """Create or replace a draft (R-Q9)."""
+        async with storage_errors():
+            thread = [] if draft.thread_id is None else await self._thread(draft.thread_id)
+            mime = _mime(draft, send_id, [m for m in thread if "DRAFT" not in m.labels])
+            message: dict[str, str] = {"raw": base64.urlsafe_b64encode(mime.as_bytes()).decode()}
+            if draft.thread_id is not None:
+                message["threadId"] = draft.thread_id
+            method, path = ("POST", "drafts") if draft_id is None else ("PUT", f"drafts/{_path_id(draft_id)}")
+            try:
+                body = await self._request(method, path, json_body={"message": message})
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND and draft_id is not None:
+                    raise DraftGone() from err
+                raise
+            return SavedDraft(_text(body.get("id")), _text(_object(body.get("message")).get("threadId")))
+
+    async def send_draft(self, draft_id: str) -> SentMail:
+        """Send a saved draft (R-Q9)."""
+        async with storage_errors():
+            try:
+                body = await self._request("POST", "drafts/send", json_body={"id": draft_id})
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    raise DraftGone() from err
+                raise
+            return SentMail(_text(body.get("id")), _text(body.get("threadId")))
+
+    async def find_sent(self, send_id: str, since: datetime | None, thread_id: str | None) -> SentMail | None:
+        """Look for the bot's header among the sent messages (E-D352).
+
+        Raises:
+            StorageUnavailable: Sent holds more than can be checked, so "not there" cannot be said.
+        """
+        async with storage_errors():
+            for meta in [] if thread_id is None else await self._thread(thread_id):
+                if meta.sent and meta.headers.get(SEND_HEADER.lower()) == send_id:
+                    return SentMail(meta.id, meta.thread_id)
+            if since is None:
+                return None
+            query = f"in:sent after:{int((since - _CLOCK_SLACK).timestamp())}"
+            async for message_id in self._listed(query, strict=True):
+                found = await self._metadata(message_id)
+                if found is not None and found.sent and found.headers.get(SEND_HEADER.lower()) == send_id:
+                    return SentMail(found.id, found.thread_id)
+            return None
+
+    async def send_id_of(self, thread_id: str, message_id_header: str) -> str:
+        """Return the ``send_id`` of the sent message a delivery report names (R-Q10)."""
+        async with storage_errors():
+            for meta in await self._thread(thread_id):
+                if meta.sent and meta.headers.get("message-id", "").strip() == message_id_header:
+                    return meta.headers.get(SEND_HEADER.lower(), "")
+            return ""
+
+    async def read(self, message_id: str) -> ReadMail | None:
+        """Return one message; one over the byte or part cap comes with its headers only."""
+        async with storage_errors():
+            try:
+                body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
+                raw = base64.urlsafe_b64decode(_text(body.get("raw")))
+                return _parsed(_meta(body), raw)
+            except _TooLarge:
+                return await self._headers_only(message_id)
+            except ValueError as err:
+                raise GoogleError() from err
+            except GoogleError as err:
+                if err.status == httpx.codes.NOT_FOUND:
+                    return None
+                raise
+
+    async def cursor_now(self) -> str:
+        """Return the mailbox's history id."""
+        async with storage_errors():
+            return _text((await self._request("GET", "profile")).get("historyId"))
+
+    async def new_since(self, cursor: str) -> NewMail:
+        """Return the messages added, or given the ``SENT`` label, since ``cursor`` (R-Q10)."""
+        async with storage_errors():
+            params: dict[str, Any] = {
+                "startHistoryId": cursor,
+                "historyTypes": ["messageAdded", "labelAdded"],
+                "maxResults": _PAGE_SIZE,
+            }
+            ids: dict[str, None] = {}
+            after = cursor
+            for _ in range(_MAX_PAGES):
+                try:
+                    body = await self._request("GET", "history", params)
+                except GoogleError as err:
+                    if err.status == httpx.codes.NOT_FOUND:
+                        raise HistoryGone() from err
+                    raise
+                for record in _items(body, "history"):
+                    after = _text(record.get("id"))
+                    sent = [e for e in _items(record, "labelsAdded") if "SENT" in e.get("labelIds", [])]
+                    for entry in (*_items(record, "messagesAdded"), *sent):
+                        ids[_text(_object(entry.get("message")).get("id"))] = None
+                if not (token := body.get("nextPageToken")):
+                    return NewMail(tuple(ids), _text(body.get("historyId")))
+                params["pageToken"] = token
+            # More is waiting: the next call starts after the last record read.
+            return NewMail(tuple(ids), after)
+
+    async def search_since(self, day: date) -> tuple[str, ...]:
+        """Return the messages from ``day``, oldest first, for a cursor that is gone (R-Q10)."""
+        async with storage_errors():
+            # Gmail's ``after:`` counts days in the mailbox's own zone: start one day earlier.
+            query = f"-in:draft after:{day - timedelta(days=1):%Y/%m/%d}"
+            listed = self._listed(query, strict=False, pages=_CATCH_UP_PAGES)
+            return tuple(reversed([message_id async for message_id in listed]))
+
+    async def _listed(self, query: str, *, strict: bool, pages: int = _MAX_PAGES) -> AsyncIterator[str]:
+        """Yield the ids a search finds, newest first; ``strict`` refuses to stop short."""
+        params: dict[str, Any] = {"q": query, "maxResults": _PAGE_SIZE}
+        for _ in range(pages):
+            body = await self._request("GET", "messages", params)
+            for item in _items(body, "messages"):
+                yield _text(item.get("id"))
+            if not (token := body.get("nextPageToken")):
+                return
+            params["pageToken"] = token
+        if strict:
+            raise StorageUnavailable("too many messages to check")
+        logger.warning("mail search cut at %s pages: older messages are left unread", pages)
+
+    async def _headers_only(self, message_id: str) -> ReadMail | None:
+        meta = await self._metadata(message_id)
+        if meta is None:
+            return None
+        return ReadMail(
+            meta.id,
+            meta.thread_id,
+            meta.labels,
+            meta.received,
+            sender=parseaddr(_line(meta.headers.get("from")))[1].lower(),
+            subject=_line(meta.headers.get("subject")),
+            send_id=_line(meta.headers.get(SEND_HEADER.lower())),
+        )
+
+    async def _metadata(self, message_id: str) -> _Meta | None:
+        params = {"format": "metadata", "metadataHeaders": list(_METADATA)}
+        try:
+            return _meta(await self._request("GET", f"messages/{_path_id(message_id)}", params))
+        except GoogleError as err:
+            if err.status == httpx.codes.NOT_FOUND:
+                return None
+            raise
+
+    async def _thread(self, thread_id: str) -> list[_Meta]:
+        """Return the thread's messages, oldest first; none when it is gone."""
+        params = {"format": "metadata", "metadataHeaders": list(_METADATA)}
+        try:
+            body = await self._request("GET", f"threads/{_path_id(thread_id)}", params)
+        except GoogleError as err:
+            if err.status == httpx.codes.NOT_FOUND:
+                return []
+            raise
+        return [_meta(item) for item in _items(body, "messages")]
+
+    async def _request(
+        self,
+        method: str,
+        path: str,
+        params: Mapping[str, Any] | None = None,
+        *,
+        json_body: Mapping[str, object] | None = None,
+    ) -> dict[str, Any]:
+        """Return the answer's JSON object, reading no more than the byte cap.
+
+        Raises:
+            GoogleError: Gmail answers with an error or a malformed body.
+            _TooLarge: the body passed the cap.
+        """
+        headers = auth_headers(await self._tokens.token())
+        async with self._http.stream(
+            method,
+            f"{API}/{path}",
+            params=params,
+            json=json_body,
+            headers=headers,
+            timeout=self._timeout_s,
+        ) as response:
+            cap = self._max_bytes if response.is_success else _ERROR_MAX_BYTES
+            data = bytearray()
+            async for chunk in response.aiter_bytes():
+                data += chunk
+                if len(data) > cap:
+                    if response.is_success:
+                        raise _TooLarge()
+                    break
+            if not response.is_success:
+                # Read, so a 403 that names a rate limit is told apart from a refusal.
+                raise_google_error(httpx.Response(response.status_code, content=bytes(data)), self._account)
+        try:
+            return _object(json.loads(bytes(data)))
+        except ValueError as err:
+            raise GoogleError() from err

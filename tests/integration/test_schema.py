@@ -480,6 +480,7 @@ async def test_padron_has_the_address_columns(
         ("k_held_messages", "outbox_id"),
         ("k_mail_sends", "next_try_at"),
         ("k_mail_sends", "thread_id"),
+        ("k_mail_sends", "mail"),
     ],
 )
 async def test_the_quotations_seams_add_their_columns(

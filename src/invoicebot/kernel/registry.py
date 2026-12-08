@@ -15,6 +15,7 @@ from psycopg import AsyncConnection
 from invoicebot.channels.base import Button, ChannelName, InboundMessage, SenderRole
 from invoicebot.kernel.igv import igv_section
 from invoicebot.kernel.live_settings import LiveSection, LiveSettings
+from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.notices import notice_section
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
@@ -356,6 +357,41 @@ class GuestAccess:
 
 
 @dataclass(frozen=True)
+class MailSend:
+    """One mail the bot sends for a module's record; ``sent_by`` is who pressed send."""
+
+    send_id: str
+    record: str
+    sent_by: str
+
+
+class MailHandler(Protocol):
+    """What a module does about its record's mail (R-Q9 to R-Q11).
+
+    Every method writes in the caller's transaction and never commits; ``task`` is the module's own,
+    for its notices. A raised error rolls the whole of it back and the kernel calls again later.
+    """
+
+    async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """The mail left. Called once for each send."""
+        ...
+
+    async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """The mail did not leave and will not be tried again: leave the record as it was and say so."""
+        ...
+
+    async def message(
+        self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
+    ) -> None:
+        """A new message of the record's thread: a reply, or one :attr:`~ReadMail.sent` from Gmail."""
+        ...
+
+    async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
+        """A mail that left could not be delivered."""
+        ...
+
+
+@dataclass(frozen=True)
 class Module:
     """An ERP module as the kernel sees it: identity, area, Menú, button prefix, handler, texts, tasks."""
 
@@ -373,6 +409,8 @@ class Module:
     #: Steps where typed text is an answer even when it starts like a command (admin spec R-A23).
     text_steps: frozenset[str] = frozenset()
     summary: SummarySource | None = None
+    #: What the module does about its records' mail, when it sends any (R-Q10).
+    mail: MailHandler | None = None
     #: Brings the records up to date before the day's summaries are written, given the owner's
     #: local time (E-D150). It runs on every pass after the summary hour: a repeat changes nothing.
     before_summary: Callable[[AsyncConnection[Any], datetime], Awaitable[None]] | None = None
