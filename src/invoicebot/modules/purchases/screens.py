@@ -67,7 +67,8 @@ class Seams:
 
 def may_pay(ctx: ModuleContext) -> bool:
     """Whether this person may write the expense a payment or an invoice goes into (R-Q64, R-Q77)."""
-    return "gastos" in ctx.areas and ctx.module_on("expenses")
+    # Which requests the person sees is checked where one is read; here only the areas count.
+    return ctx.module_on("expenses") and rights.may_pay(None, ctx.areas, ctx.person)
 
 
 async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:

@@ -135,6 +135,37 @@ class Merma:
     note: str | None = None
 
 
+@dataclass(frozen=True, slots=True)
+class Order:
+    """A confirmed request with its money so far, in its currency."""
+
+    id: int
+    number: str
+    supplier_id: int
+    currency: str
+    expense_id: int | None
+    invoiced: bool
+    gross: Decimal
+    paid: Decimal
+    refunded: Decimal
+    noted: Decimal
+    paid_on: date | None
+
+
+_ORDERS_SQL = """
+    SELECT r.id, r.number, r.supplier_id, r.currency, r.expense_id,
+           r.invoice_doc IS NOT NULL AS invoiced, v.total_gross AS gross,
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'out'), 0) AS paid,
+           coalesce(sum(p.amount) FILTER (WHERE p.direction = 'in'), 0) AS refunded,
+           r.money_back AS noted, max(p.paid_on) FILTER (WHERE p.direction = 'out') AS paid_on
+    FROM purchases_requests r
+    JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
+    LEFT JOIN purchases_payments p ON p.request_id = r.id
+    WHERE r.state = 'accepted'
+      AND (%(creators)s::text[] IS NULL OR r.created_by = ANY(%(creators)s::text[]))
+    GROUP BY r.id, v.id
+    ORDER BY r.confirmed_at, r.id
+"""
 _INSERT_REQUEST_SQL = """
     INSERT INTO purchases_requests
         (number, from_sale, supplier_id, currency, place_branch_id, deliver_on, folder_id, created_by)
@@ -265,7 +296,7 @@ _INSERT_MERMA_SQL = """
             %(created_by)s)
 """
 _COUNT_SQL = """
-    SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
+    SELECT count(*) FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
 """
 
@@ -469,11 +500,19 @@ async def set_final(conn: AsyncConnection[Any], by: By, request: Request, versio
     await audit_change(conn, by, "confirm", request.number, detail)
 
 
-async def counts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> tuple[int, int]:
-    """How many requests of ``creators`` (None: everyone) there are, and how many are to pay."""
+async def count(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> int:
+    """How many requests of ``creators`` (None: everyone) there are."""
     params = {"creators": None if creators is None else sorted(creators)}
     row = await (await conn.execute(_COUNT_SQL, params)).fetchone()
-    return (0, 0) if row is None else (int(row[0]), int(row[1]))
+    return 0 if row is None else int(row[0])
+
+
+async def orders(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> list[Order]:
+    """The confirmed requests of ``creators`` (None: everyone), oldest order first."""
+    params = {"creators": None if creators is None else sorted(creators)}
+    async with conn.cursor(row_factory=class_row(Order)) as cursor:
+        await cursor.execute(_ORDERS_SQL, params)
+        return await cursor.fetchall()
 
 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:

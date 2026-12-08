@@ -10,12 +10,14 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import (
     ids,
     order,  # noqa: F401  registers its screens
+    owing,
     records,
     replace,  # noqa: F401  registers its screens
     rights,
     screens_card,  # noqa: F401  registers its screens
     screens_invoice,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
+    screens_owed,  # noqa: F401  registers its screens
     screens_pay,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens
     screens_prices,  # noqa: F401  registers its screens
@@ -51,7 +53,8 @@ class PurchasesHandler:
 async def _home(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, _arg: str) -> None:
     """CP-001 with its list; a row whose screen is not built yet opens this again (R-Q51)."""
     visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
-    total, to_pay = await records.counts(ctx.conn, visible)
+    total = await records.count(ctx.conn, visible)
+    to_pay = len(await owing.listing(ctx.conn, visible))
     name = (await records.people_names(ctx.conn)).get(ctx.person, "")
     buttons = [
         button("list", ctx.texts["CP-102" if "admin" in ctx.areas else "CP-101"].format(n=total)),
