@@ -86,3 +86,23 @@ async def test_pedir_cambios_of_a_comparison_asks_whom(db_pool: Pool, tmp_path: 
     assert _titles(whom) == ["Bebidas Alfa"]
     assert (await chat.press(_press(whom, "Bebidas Alfa")))[-1].rule_id == "CP-039"
     assert request != other
+
+
+async def test_pedir_cambio_for_a_changed_sale_mails_the_quantities(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q66: CP-048, then CP-207 in the thread only on "Enviar"."""
+    chat, mail, request, _ = await asked_and_priced(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'accepted', final_version = 1")
+        await conn.execute(
+            "UPDATE purchases_requests SET sale_wanted = (SELECT jsonb_object_agg(l.asked_product_id, '99')"
+            " FROM purchases_lines l JOIN purchases_versions v ON v.id = l.version_id AND v.version = 1)"
+        )
+
+    asked = await chat.press(f"com_salechange_{request}")
+    sent_before = len(mail.sent)
+    await chat.press(_press(asked, "Enviar"))
+
+    assert asked[-1].rule_id == "CP-048"
+    assert "99 ×" in asked[-1].text
+    assert sent_before == 1
+    assert "por favor cambiar el pedido: 99 ×" in mail.sent[-1].body

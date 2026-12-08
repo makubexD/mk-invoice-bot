@@ -12,6 +12,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     CatalogChat,
     Channel,
     Replies,
+    Sent,
     clean_catalog_chat,
 )
 from integration.expenses_fakes import FakeFolders, FakeSheet
@@ -24,6 +25,8 @@ from integration.test_catalog_api import NOW
 from integration.test_purchases_prices import _rows
 from integration.test_purchases_supplier import _press, _titles
 from integration.test_sales_prices import _catalog, _quoted
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.kernel.registry import MailSend
 from invoicebot.modules.catalog import products
 from invoicebot.modules.purchases import records
 from invoicebot.modules.purchases.audit import By
@@ -131,3 +134,94 @@ async def test_a_merged_product_keeps_its_ordered_cost(
 
     factor = dict(await _rows(db_pool, "SELECT id, factor FROM catalog_products"))[old]
     assert await _costs(db_pool) == [Decimal(7) * factor]
+
+
+async def _send_version(pool: Pool, chat: CatalogChat, quantity: int | None, version: int = 2) -> Replies:
+    """Report the sale's ``version`` sent and return the CP-047 notices that queued.
+
+    ``quantity`` is what the new version asks of the product; None leaves the product out.
+    """
+    ((quote, creator),) = await _rows(pool, "SELECT id, created_by FROM sales_quotes")
+    if version > 1:
+        async with pool.connection() as conn:
+            await conn.execute(
+                "INSERT INTO sales_versions (quote_id, version, language, terms, validity_days)"
+                " SELECT quote_id, %s, language, terms, validity_days"
+                " FROM sales_versions WHERE quote_id = %s AND version = 1",
+                (version, quote),
+            )
+            await conn.execute("UPDATE sales_quotes SET current_version = %s", (version,))
+            await conn.execute(
+                "INSERT INTO sales_lines (version_id, position, text, quantity, product_id)"
+                " SELECT v.id, 1, 'gaseosa', %s, p.id FROM sales_versions v, catalog_products p"
+                " WHERE v.quote_id = %s AND v.version = %s AND p.name = 'Gaseosa Ejemplo 500 ml'"
+                " AND %s::numeric IS NOT NULL",
+                (quantity, quote, version, quantity),
+            )
+    (tick,) = [loop.args[2] for loop in chat.periodic if getattr(loop, "args", ())[:1] == ("mail_watch",)]
+    watch = tick.__self__
+    task = watch._tasks["sales"]
+    async with task.transaction() as conn:
+        await watch._handlers["sales"].sent(task, conn, MailSend("s-1", f"{quote}:{version}", creator))
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+        queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+    return Replies(Sent(m.text, tuple(m.buttons), m.rule_id) for m in queued if m.rule_id == "CP-047")
+
+
+async def _ordered_sale(pool: Pool, tmp_path: Path) -> CatalogChat:
+    """A sale of ten with a confirmed purchase of ten, on a chat with Compras and the mail on."""
+    await _quoted(pool, tmp_path, "telegram", "PEN", "10 gaseosa ejemplo 500 ml", FakeSheet())
+    await _order(pool, "7")
+    chat = purchases_chat(pool, tmp_path, "telegram")
+    await chat.ready()
+    return chat
+
+
+@pytest.mark.parametrize(("quantity", "shown"), [(12, "12 ×"), (8, "8 ×"), (None, "0 ×")])
+async def test_a_changed_sale_tells_the_buyer_once_it_is_sent(
+    db_pool: Pool, tmp_path: Path, quantity: int | None, shown: str
+) -> None:
+    """R-Q66: CP-047 under Compras with the new and the ordered quantity; nothing goes to the supplier."""
+    chat = await _ordered_sale(db_pool, tmp_path)
+    ((factor,),) = await _rows(
+        db_pool, "SELECT factor FROM catalog_products WHERE name = 'Gaseosa Ejemplo 500 ml'"
+    )
+
+    (notice,) = await _send_version(db_pool, chat, quantity)
+
+    assert factor == 1
+    assert notice.text.startswith("Compras")
+    assert "v2" in notice.text
+    assert shown in notice.text
+    assert "10 ×" in notice.text
+    assert [button.title for button in notice.buttons] == ["Pedir cambio", "Más tarde"]
+
+
+@pytest.mark.parametrize(("quantity", "version"), [(10, 2), (None, 1)], ids=["equal", "first-version"])
+async def test_an_unchanged_or_first_version_says_nothing(
+    db_pool: Pool, tmp_path: Path, quantity: int | None, version: int
+) -> None:
+    """R-Q66: only a later version whose quantities differ."""
+    chat = await _ordered_sale(db_pool, tmp_path)
+
+    assert await _send_version(db_pool, chat, quantity, version) == []
+
+
+async def test_a_purchase_not_confirmed_says_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q66: a request still waiting for prices has nothing ordered to change."""
+    chat = await _ordered_sale(db_pool, tmp_path)
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = 'sent', final_version = NULL")
+
+    assert await _send_version(db_pool, chat, 12) == []
+
+
+async def test_pedir_cambio_without_a_thread_shows_the_card(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q66: a purchase with no mail thread has nowhere to ask; the card is shown."""
+    chat = await _ordered_sale(db_pool, tmp_path)
+    (notice,) = await _send_version(db_pool, chat, 12)
+
+    replies = await chat.press(notice.buttons[0].id)
+
+    assert replies[-1].rule_id == "CP-093"

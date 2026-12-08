@@ -234,6 +234,9 @@ class TaskContext(Protocol):
     def now(self) -> datetime:
         """The current time, aware."""
 
+    def as_module(self, name: str) -> TaskContext | None:
+        """This task's context as the module ``name``, for its notices; None while it is off (E-D292)."""
+
     async def notify(
         self,
         conn: AsyncConnection[Any],

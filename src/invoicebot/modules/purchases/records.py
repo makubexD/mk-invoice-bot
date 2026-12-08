@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Mapping, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import asdict, dataclass, replace
 from datetime import date, datetime
@@ -329,6 +329,12 @@ _INSERT_NOTE_SQL = """
     VALUES (%s, %s, %s, %s, %s)
 """
 _MONEY_BACK_SQL = "UPDATE purchases_requests SET money_back = money_back + %s WHERE id = %s"
+_ORDERED_OF_SQL = """
+    SELECT id FROM purchases_requests
+    WHERE number = %s AND from_sale AND state = 'accepted' ORDER BY id FOR UPDATE
+"""
+_SET_WANTED_SQL = "UPDATE purchases_requests SET sale_wanted = %s WHERE id = %s"
+_WANTED_SQL = "SELECT sale_wanted FROM purchases_requests WHERE id = %s"
 _INSERT_PAYMENT_SQL = """
     INSERT INTO purchases_payments
         (request_id, direction, amount, currency, paid_on, account_code, account_amount,
@@ -680,6 +686,29 @@ async def add_payment(conn: AsyncConnection[Any], by: By, request: Request, paym
     detail = {"request": request.id, "amount": str(payment.amount), "account": payment.account_code}
     action = "refund" if payment.direction == "in" else "payment"
     await audit_change(conn, by, action, request.number, detail)
+
+
+async def ordered_of(conn: AsyncConnection[Any], number: str) -> list[int]:
+    """The sale's confirmed purchases, locked."""
+    async with conn.cursor() as cur:
+        await cur.execute(_ORDERED_OF_SQL, (number,))
+        return [row[0] for row in await cur.fetchall()]
+
+
+async def set_sale_wanted(conn: AsyncConnection[Any], request_id: int, wanted: Mapping[int, Decimal]) -> None:
+    """Keep what the sale asks now, by product, in purchase units (R-Q66)."""
+    kept = {str(product): str(quantity) for product, quantity in wanted.items()}
+    await conn.execute(_SET_WANTED_SQL, (Jsonb(kept), request_id))
+
+
+async def sale_wanted(conn: AsyncConnection[Any], request_id: int) -> dict[int, Decimal] | None:
+    """What the sale asked at its last new version; None while it sent none."""
+    async with conn.cursor() as cur:
+        await cur.execute(_WANTED_SQL, (request_id,))
+        row = await cur.fetchone()
+    if row is None or row[0] is None:
+        return None
+    return {int(product): Decimal(quantity) for product, quantity in row[0].items()}
 
 
 async def has_credit_note(conn: AsyncConnection[Any], request_id: int, doc: str) -> bool:

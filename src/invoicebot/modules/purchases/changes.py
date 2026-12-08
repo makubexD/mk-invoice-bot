@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.purchases import compare, confirm_send, records, thread_mail
+from invoicebot.modules.purchases import compare, confirm_send, records, sale_changes, thread_mail
 from invoicebot.modules.purchases.screens import (
     ROWS,
     SCREENS,
@@ -73,4 +73,22 @@ async def _typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, text: st
     buttons = (button("postmail", ctx.texts["CP-115"], held), button("seemail", ctx.texts["CP-114"], held))
     await ctx.reply(
         "CP-040", record=thread.heading, supplier=thread.supplier.short_name, text=line, buttons=buttons
+    )
+
+
+@screen("salechange")
+async def _from_sale(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    """ "Pedir cambio" on CP-047: CP-048, and CP-207 goes only on "Enviar" (R-Q66)."""
+    request = await visible_request(ctx, arg)
+    thread = None if request is None else await _askable(ctx, request)
+    found = None if request is None else await sale_changes.difference(ctx.conn, request)
+    if thread is None or found is None:
+        await SCREENS["card"](ctx, seams, msg, arg)
+        return
+    changes, ordered = found
+    values = {"changes": changes, "ordered": ordered}
+    held = await confirm_send.hold(ctx, thread, confirm_send.Proposed(thread_mail.CHANGE, "CP-207", values))
+    buttons = (button("postmail", ctx.texts["CP-115"], held), button("seemail", ctx.texts["CP-114"], held))
+    await ctx.reply(
+        "CP-048", record=thread.heading, supplier=thread.supplier.short_name, buttons=buttons, **values
     )

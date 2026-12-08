@@ -15,6 +15,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import sent_by_bot
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.purchases import api as purchases_api
 from invoicebot.modules.sales import drafts, mail_records, payments, records, replies, requests
 from invoicebot.modules.sales.audit import By, audit_change
 from invoicebot.modules.sales.screens import button
@@ -63,6 +64,8 @@ class SalesMail:
         # Not for a late "it left after all" of a version that is no longer the draft.
         if quote.state == "draft" and quote.current_version == version:
             await payments.apply_favor(conn, by, quote_id)
+        if quote.current_version == version:
+            await _tell_purchases(task, conn, quote)
         customer = await catalog_api.get_customer(conn, _AREAS, quote.customer_id)
         name = "" if customer is None else customer.short_name
         names = await records.people_names(conn)
@@ -142,6 +145,17 @@ class SalesMail:
         await _undelivered(task, conn, quote, send, ", ".join(failed) or known, editable=unsent)
 
 
+async def _tell_purchases(task: TaskContext, conn: AsyncConnection[Any], quote: records.Quote) -> None:
+    """Tell Compras the lines of a version after the first, while it is on (R-Q66)."""
+    if quote.current_version < 2 or quote.state == "cancelled":
+        return
+    if (compras := task.as_module("purchases")) is None:
+        return
+    version = await records.current_version(conn, quote)
+    sold = [(line.product_id, line.quantity) for line in await records.version_lines(conn, version.id)]
+    await purchases_api.sale_changed(compras, conn, quote.number, quote.current_version, sold)
+
+
 async def _agreed(conn: AsyncConnection[Any], quote: records.Quote, version: int) -> bool:
     """Whether the operation already uses ``version``: it is not unsent, but the bounce is told."""
     sale = await records.sale(conn, quote.id)
@@ -201,6 +215,7 @@ async def sent_from_gmail(
     # A held quotation's money stays that of the agreed version (R-E20).
     if quote.state == "draft":
         await payments.apply_favor(conn, by, quote_id)
+    await _tell_purchases(task, conn, quote)
     return True
 
 
