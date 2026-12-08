@@ -222,7 +222,9 @@ ADMIN_CATALOG = Catalog(
         TURN_OFF: "Desactivar",
         "AD-510": "activa",
         "AD-511": "inactiva",
-        "AD-601": "Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.",
+        "AD-601": (
+            "Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene."
+        ),
         "AD-602": (
             "Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, "
             "vale desde el mes que viene."

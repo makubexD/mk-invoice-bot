@@ -132,7 +132,17 @@ class AnexoKind:
 
 
 type SettingKind = (
-    FolderKind | SheetKind | NumberKind | DayKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+    FolderKind
+    | SheetKind
+    | NumberKind
+    | DayKind
+    | PercentKind
+    | TextKind
+    | TimeKind
+    | ChoiceKind
+    | PairsKind
+    | AccountKind
+    | AnexoKind
 )
 
 

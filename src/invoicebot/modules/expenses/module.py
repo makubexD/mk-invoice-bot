@@ -33,6 +33,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.storage import Folders, SheetValues
 from invoicebot.kernel.wiring import ModuleDeps
+from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.expenses import (
     copy,
     daily,
@@ -100,7 +101,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     ):
         raise ValueError("expenses needs Drive folders, the book sheet, the media seam and a data folder")
     items = _settings_items(deps.folders, deps.sheets)
-    live = LiveSection(ExpenseSettings.section(erp), ExpenseSettings.model_validate, items)
+    live = LiveSection(
+        ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
+    )
     seams = screens.Seams(
         deps.folders,
         deps.sheets,
