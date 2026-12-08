@@ -20,6 +20,7 @@ _BIND_SQL = """
 _ONE_SQL = "SELECT user_id, profile_id, number FROM whatsapp_user_ids WHERE user_id = %s"
 _UNLINK_SQL = "DELETE FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
 _UNNUMBERED_SQL = "SELECT user_id FROM whatsapp_user_ids WHERE profile_id = %s AND number IS NULL"
+_FORGET_SQL = "DELETE FROM whatsapp_user_ids WHERE profile_id = %s RETURNING user_id"
 
 
 @dataclass(frozen=True)
@@ -71,3 +72,12 @@ async def unlink(conn: AsyncConnection[Any], profile_id: str) -> None:
     would learn it again.
     """
     await conn.execute(_UNLINK_SQL, (profile_id,))
+
+
+async def forget(conn: AsyncConnection[Any], profile_id: str) -> list[str]:
+    """Delete every binding of ``profile_id``, learned ones too, and return their user ids (R-K34).
+
+    Does not commit.
+    """
+    cur = await conn.execute(_FORGET_SQL, (profile_id,))
+    return [str(row[0]) for row in await cur.fetchall()]
