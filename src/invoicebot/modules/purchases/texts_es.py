@@ -232,6 +232,7 @@ PURCHASES = Catalog(
         "CP-174": "Ahora no pude guardar y no guardé nada. Envíame el archivo otra vez en un rato.",
         "CP-175": "¿Cuál es el total de la factura, con IGV ({currency})?",
         "CP-176": "el total",
+        "CP-177": "Ahora no pude leer la constancia. Toca Enviar otra vez en un rato.",
         "CP-178": "Ese XML no es una factura de {supplier} que pueda leer. Envíame otro archivo.",
         "CP-179": "Esta compra ya tiene su factura.",
         "CP-180": "Ahora no pude guardar y no guardé nada. Escribe el total otra vez en un rato.",
@@ -254,6 +255,7 @@ PURCHASES = Catalog(
         "CP-197": "{file} no es un PDF que pueda guardar. Los precios quedan.",
         "CP-198": 'Ahora no pude guardar y no guardé nada. Toca "Es la factura" otra vez en un rato.',
         "CP-199": "{file} no es un PDF que pueda guardar. No guardé nada.",
+        "CP-200": "Ya no puedo leer la constancia: no envié nada. El pago está guardado.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

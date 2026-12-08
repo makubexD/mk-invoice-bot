@@ -13,7 +13,7 @@ from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import money as purchase_money
-from invoicebot.modules.purchases import payments, quote_files, records
+from invoicebot.modules.purchases import pay_mail, payments, quote_files, records, thread_mail
 from invoicebot.modules.purchases.screens import (
     ROWS,
     SCREENS,
@@ -254,7 +254,7 @@ async def _proof(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: s
         await _refuse(ctx, request, msg, state)
         return
     paid = payments.Paid(Decimal(state["amount"]), account, Decimal(state["account_amount"]), file.data, ext)
-    await _save(ctx, seams, request, paid)
+    await _save(ctx, seams, msg, request, paid)
 
 
 async def _refuse(
@@ -270,7 +270,9 @@ async def _refuse(
     await ctx.reply("CP-059", record=await _record(ctx, request), kind=ctx.texts["CP-518"])
 
 
-async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, paid: payments.Paid) -> None:
+async def _save(
+    ctx: ModuleContext, seams: Seams, msg: InboundMessage, request: records.Request, paid: payments.Paid
+) -> None:
     env = seams.expenses_env(ctx)
     earlier = (await records.moved(ctx.conn, request.id))[0]
     try:
@@ -288,12 +290,40 @@ async def _save(ctx: ModuleContext, seams: Seams, request: records.Request, paid
         await ctx.reply("CP-173", record=await _record(ctx, request))
         return
     await ctx.close_focus()
+    await _confirm(ctx, msg, request, paid, said)
     await _tell(ctx, seams, request, paid, said, first=not earlier)
 
     async def keep_quote(task: TaskContext) -> None:
         await quote_files.file_in_expenses(task, seams)
 
     ctx.after_commit(keep_quote)  # after the expense's own job, which was queued first
+
+
+async def _confirm(
+    ctx: ModuleContext,
+    msg: InboundMessage,
+    request: records.Request,
+    paid: payments.Paid,
+    said: expenses_api.PaymentShown,
+) -> None:
+    """With a thread, ask to mail the proof (CP-053, CP-054); else only say the payment (E-D296)."""
+    record = await _record(ctx, request)
+    amount = money(paid.amount, request.currency)
+    left = await owed_on(ctx, request)
+    owed = money(left, request.currency)
+    if (thread := await thread_mail.of(ctx, request)) is None:
+        text_id = "CP-170" if left else "CP-171"
+        await ctx.reply(text_id, record=record, amount=amount, account=paid.account.name, owed=owed)
+        return
+    await ctx.reply(
+        "CP-053" if left else "CP-054",
+        record=record,
+        buttons=await pay_mail.hold(ctx, msg, request.id, said.payment_id, amount, said.proof or ""),
+        supplier=thread.supplier.short_name,
+        amount=amount,
+        account=paid.account.name,
+        owed=owed,
+    )
 
 
 async def _tell(  # the payment as it was saved, said to two audiences
@@ -305,17 +335,9 @@ async def _tell(  # the payment as it was saved, said to two audiences
     *,
     first: bool,
 ) -> None:
-    """CP-170 or CP-171, the expense (CP-055 or CP-056) and the ``payment`` notice (CP-087)."""
+    """The expense (CP-055 or CP-056) and the ``payment`` notice (CP-087)."""
     record = await _record(ctx, request)
     amount = money(paid.amount, request.currency)
-    owed = await owed_on(ctx, request)
-    await ctx.reply(
-        "CP-170" if owed else "CP-171",
-        record=record,
-        amount=amount,
-        account=paid.account.name,
-        owed=money(owed, request.currency),
-    )
     buttons = (
         expenses_api.open_expense(request.expense_id or said.expense_id, ctx.texts["CP-141"]),
         button("card", ctx.texts["CP-149"], request.id),
