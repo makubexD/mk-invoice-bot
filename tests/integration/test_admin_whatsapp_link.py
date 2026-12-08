@@ -15,13 +15,18 @@ from invoicebot.kernel.people import WHATSAPP_CODE_PATTERN, hash_code
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 
+async def _forget_codes(pool: Pool) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("DELETE FROM k_invites")
+        await conn.execute("DELETE FROM k_link_codes")
+
+
 @pytest_asyncio.fixture(loop_scope="session")
 async def owner(db_pool: Pool, tmp_path: Path) -> AsyncIterator[Owner]:
     shop = Shop()
-    async with db_pool.connection() as conn:
-        await conn.execute("DELETE FROM k_invites")
-        await conn.execute("DELETE FROM k_link_codes")
+    await _forget_codes(db_pool)
     yield Owner(await start(db_pool, tmp_path, shop), shop)
+    await _forget_codes(db_pool)
     async with db_pool.connection() as conn:
         await conn.execute("DELETE FROM channel_windows WHERE recipient = %s", (OWNER,))
 
