@@ -14,7 +14,7 @@ from invoicebot.kernel.setting_store import stored_settings
 pytestmark = [pytest.mark.asyncio(loop_scope="session"), pytest.mark.usefixtures("empty_settings")]
 
 PAID = "Pago de WhatsApp"
-HOST_PAYS = "enabled: [admin]\nmodules:\n  admin:\n    whatsapp_paid_templates: \"on\"\n"
+HOST_PAYS = 'enabled: [admin]\nmodules:\n  admin:\n    whatsapp_paid_templates: "on"\n'
 
 
 @pytest_asyncio.fixture(loop_scope="session")
@@ -28,7 +28,9 @@ async def chats(db_pool: Pool, tmp_path: Path) -> AsyncIterator[tuple[Chat, Chat
 
 async def _granted(pool: Pool, owner: Chat) -> Chat:
     async with pool.connection() as conn:
-        await conn.execute("INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('ana', 'admin', 'yo')")
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('ana', 'admin', 'yo')"
+        )
     return Chat(pool, owner.front_door, "telegram", person="ana")
 
 
