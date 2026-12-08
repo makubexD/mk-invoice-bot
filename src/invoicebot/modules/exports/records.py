@@ -204,8 +204,8 @@ _REMEMBERED_SQL = "SELECT value FROM exports_remembered WHERE kind = %s AND key 
 
 
 _ADD_MAIL_SQL = """
-INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking)
-VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
+INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking, unverified)
+VALUES (%s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
 """
 _WAITING_MAIL_SQL = """
 SELECT message_id, thread_id, kind, operation_id FROM exports_mail
@@ -221,6 +221,9 @@ SELECT thread_id FROM exports_mail WHERE operation_id = %s AND kind <> 'receipt'
 ORDER BY length(message_id), message_id LIMIT 1
 """
 _THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
+_UNVERIFIED_ASKS_SQL = """
+SELECT count(*) FROM exports_mail WHERE unverified AND kind = 'ask' AND answered_at IS NULL
+"""
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
 WHERE message_id = %s AND kind = 'ask' AND answered_at IS NULL FOR UPDATE
@@ -248,11 +251,13 @@ class MailRow:
     kind: Literal["linked", "ask", "files", "receipt", "unread"]
     operation_id: int | None = None
     booking: str | None = None
+    #: A question about a sender the mailbox does not vouch for (E-D485).
+    unverified: bool = False
 
 
 async def add_mail(conn: AsyncConnection[Any], mail: MailRow) -> None:
     """Record a mail; one already recorded stays as it is."""
-    values = (mail.message_id, mail.thread_id, mail.kind, mail.operation_id, mail.booking)
+    values = (mail.message_id, mail.thread_id, mail.kind, mail.operation_id, mail.booking, mail.unverified)
     await conn.execute(_ADD_MAIL_SQL, values)
 
 
@@ -283,6 +288,12 @@ async def booking_thread(conn: AsyncConnection[Any], operation_id: int) -> str |
 async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:
     """Whether this thread was already asked about, answered or not."""
     return await (await conn.execute(_THREAD_ASKED_SQL, (thread_id,))).fetchone() is not None
+
+
+async def unverified_asks(conn: AsyncConnection[Any]) -> int:
+    """How many questions about unverified senders wait for an answer."""
+    row = await (await conn.execute(_UNVERIFIED_ASKS_SQL)).fetchone()
+    return 0 if row is None else int(row[0])
 
 
 async def asked_mail(conn: AsyncConnection[Any], message_id: str) -> MailRow | None:

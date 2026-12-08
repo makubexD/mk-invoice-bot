@@ -38,6 +38,8 @@ _NAMED_DIGITS = 4
 _LINKABLE_CHARS = 5
 #: A WhatsApp list holds ten rows, and one is "Ninguna".
 _ROWS_MAX = 9
+#: The unanswered questions about unverified senders: anyone can write a forwarder's address.
+_UNVERIFIED_MAX = 3
 _SUBJECT_MAX = 60
 #: A loading day and hour as a button carries them.
 DAY_ARG = "%Y%m%d"
@@ -236,7 +238,11 @@ async def _ask(
     mail: ReadMail,
     waiting: Sequence[records.Operation],
 ) -> None:
-    """EM-070 with the operations, or EM-071 to the admin with the quotations that have none."""
+    """EM-070 with the operations, or EM-071 to the admin with the quotations that have none.
+
+    An unverified sender past the limit is not asked about nor recorded, so a later mail of the
+    thread may be (E-D485).
+    """
     booking = _booking_in(_written(mail))
     shown = booking or mail.subject[:_SUBJECT_MAX]
     values: dict[str, Any] = {"booking": shown}
@@ -251,9 +257,16 @@ async def _ask(
         rows = [button("mnew", s.number, f"{mail.id}_{s.id}") for s in sales[:_ROWS_MAX]]
     if not rows:
         return
-    await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, "ask", booking=booking))
+    open_ones = 0 if mail.verified else await records.unverified_asks(conn)
+    if open_ones >= _UNVERIFIED_MAX:
+        return
+    asked = records.MailRow(mail.id, mail.thread_id, "ask", booking=booking, unverified=not mail.verified)
+    await records.add_mail(conn, asked)
+    last = not mail.verified and open_ones + 1 == _UNVERIFIED_MAX
     buttons = (*rows, button("mnone", task.texts["EM-148"], mail.id))
     for person in sorted(await task.holders(conn, area)):
         if not mail.verified:
             await task.notify(conn, person, "EM-081")
         await task.notify(conn, person, text_id, buttons=buttons, **values)
+        if last:
+            await task.notify(conn, person, "EM-089", count=_UNVERIFIED_MAX)
