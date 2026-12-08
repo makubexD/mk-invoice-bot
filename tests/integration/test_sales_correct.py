@@ -231,3 +231,23 @@ async def test_a_correction_that_waited_reads_the_moved_favor(db_pool: Pool, tmp
         new = payments.NewReceipt(Decimal(600), "jpg", income, (payments.Share(quote, Decimal(600)),))
         await payments.rewrite(conn, By(stale.created_by, datetime.now(UTC)), stale, new)
     assert await rows(db_pool, _QUOTE, (quote_id,)) == [("partial", None)]
+
+
+async def test_the_favor_of_two_payments_is_used_in_their_order(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D343: the first registered gives first, no more than is owed; the money is unchanged."""
+    chat = _chat(db_pool, tmp_path)
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    first = await _paid(chat, quote_id, "300")
+    second = await _paid(chat, quote_id, "300")
+    over = await _confirm(chat, await ask_payment(chat, quote_id, "600"))
+    await chat.press(_button(over, "Queda a favor"))
+    raised = await _confirm(chat, await _again(chat, second, "500"))
+    await chat.press(_button(raised, "Queda a favor"))
+    await _confirm(chat, await _again(chat, first, "50"))
+    amounts = "SELECT amount FROM sales_receipts ORDER BY id"
+    assert await rows(db_pool, amounts) == [(Decimal(50),), (Decimal(500),), (Decimal(600),)]
+    shares = "SELECT amount FROM sales_shares ORDER BY receipt_id"
+    assert await rows(db_pool, shares) == [(Decimal(50),), (Decimal(500),), (Decimal(450),)]
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", Decimal(150))]
+    moved = "SELECT detail->>'amount' FROM k_audit WHERE action = 'favor_applied' ORDER BY id"
+    assert await rows(db_pool, moved) == [("200.00",), ("50.00",)]

@@ -43,7 +43,8 @@ _UPDATE_RECEIPT_SQL = """
     WHERE id = %s
 """
 _INSERT_SHARE_SQL = "INSERT INTO sales_shares (receipt_id, quote_id, amount) VALUES (%s, %s, %s)"
-# The receipts that left money in favour on a quotation: above the sum of their shares, oldest first.
+# The receipts that left money in favour on a quotation: above the sum of their shares, in the order
+# they were registered. Only an unshared payment can be above it (a split's parts add up, R-Q42).
 _EXTRA_SQL = """
     SELECT r.id, r.amount - t.shared, r.account_code
     FROM sales_receipts r
