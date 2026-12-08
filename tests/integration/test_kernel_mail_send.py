@@ -86,6 +86,21 @@ async def test_the_creator_is_in_copy_when_they_have_an_email(rig: Rig, email: s
     assert rig.mail.sent[0].cc == ((email,) if email else ())
 
 
+async def test_a_removed_creator_gets_no_more_copies(rig: Rig) -> None:
+    """R-K34, E-D441: their e-mail stays on the row but is not copied."""
+    await rig.execute(
+        "INSERT INTO k_people (profile_id, display_name, source, email, active, created_at) "
+        "VALUES (%s, 'Creator', 'db', 'creator@example.com', false, now()) "
+        "ON CONFLICT (profile_id) DO UPDATE SET email = EXCLUDED.email, active = false",
+        CREATOR,
+    )
+
+    await rig.send()
+
+    assert rig.mail.sent[0].cc == ()
+    await rig.execute("DELETE FROM k_people WHERE profile_id = %s", CREATOR)
+
+
 async def test_gmail_down_before_the_draft_is_retried_with_the_same_mail(rig: Rig) -> None:
     """R-Q9: the sweep saves and sends once, files included; a lease keeps it off until it is due."""
     rig.mail.fail["save_draft"] = [StorageUnavailable()]

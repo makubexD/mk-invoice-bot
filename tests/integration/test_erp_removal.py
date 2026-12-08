@@ -109,3 +109,15 @@ async def test_a_config_person_and_a_removed_one_are_not_removable(
     for pid in ("yo", person.profile_id):
         assert not await removal.removable(conn, pid)
         assert await removal.remove(conn, pid, _NOW, _key) is None
+
+
+async def test_a_removed_persons_name_is_still_read_but_they_are_not_listed(
+    conn: AsyncConnection[Any],
+) -> None:
+    """R-K34: records say who did them."""
+    person = await store.add_db_person(conn, "Dora Ejemplo", telegram_user_id=900030, now=_NOW)
+
+    await removal.remove(conn, person.profile_id, _NOW, _key)
+
+    assert (await store.person_names(conn))[person.profile_id] == "Dora Ejemplo"
+    assert person.profile_id not in {p.profile_id for p in await store.list_people(conn)}

@@ -14,7 +14,7 @@ from zoneinfo import ZoneInfo
 
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.context import heading
-from invoicebot.kernel.store import list_people
+from invoicebot.kernel.store import person_names
 from invoicebot.modules.catalog import ids, parties, prices, products, texts_es
 from invoicebot.modules.catalog import search as catalog_search
 from invoicebot.modules.catalog.format import currency_word, day, money, month, numbered, row_title, strike
@@ -386,7 +386,7 @@ async def _product(ctx: CatalogContext, product_id: int | None) -> products.Prod
 
 
 async def _names(ctx: CatalogContext) -> dict[str, str]:
-    return {person.profile_id: person.display_name for person in await list_people(ctx.conn)}
+    return await person_names(ctx.conn)
 
 
 def _name(names: dict[str, str], profile_id: str | None) -> str:

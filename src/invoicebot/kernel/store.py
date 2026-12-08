@@ -286,6 +286,15 @@ async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
     return [Person(profile_id=row[0], display_name=row[1]) for row in await cur.fetchall()]
 
 
+async def person_names(conn: AsyncConnection[Any]) -> dict[str, str]:
+    """Return everyone's name, removed people too: their records stay theirs (R-K34).
+
+    For saying who did something; ``list_people`` is who is here now. Does not commit.
+    """
+    cur = await conn.execute("SELECT profile_id, display_name FROM k_people")
+    return {str(profile_id): str(name) for profile_id, name in await cur.fetchall()}
+
+
 async def people_emails(conn: AsyncConnection[Any]) -> frozenset[str]:
     """Return the e-mail of everyone who has one, lower-cased. Does not commit."""
     cur = await conn.execute("SELECT lower(email) FROM k_people WHERE email IS NOT NULL")
