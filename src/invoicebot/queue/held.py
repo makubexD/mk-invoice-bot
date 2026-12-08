@@ -105,6 +105,7 @@ _RELEASE_SQL = """
         JOIN channel_windows AS w ON w.channel = o.channel AND w.recipient = o."to"
         WHERE o.id = h.outbox_id AND h.released_at IS NULL
           AND CASE WHEN %(recipient)s::text IS NULL THEN w.last_inbound_at > h.created_at - %(slack)s
+                                                         AND h.rule_id <> ALL(%(unswept)s::text[])
                    ELSE h.profile_id = %(recipient)s::text END
         RETURNING h.id, o.channel, o."to", o.payload_json, o.template, o.invoice_id
     )
@@ -122,11 +123,14 @@ class HoldPolicy:
 
     ``reachable`` maps a channel with no send window to the people it can reach.
     ``on_overflow`` is awaited after a person's oldest held row was given up.
+    A held row under an ``unswept`` rule id waits for the person's own message, whose release
+    checks first what they may still read (E-D276).
     """
 
     reachable: Mapping[str, Container[str]] = field(default_factory=dict)
     limits: HeldNotices = field(default_factory=HeldNotices)
     on_overflow: Callable[[], Awaitable[None]] | None = None
+    unswept: tuple[str, ...] = ()
 
 
 async def park(
@@ -205,19 +209,27 @@ async def give_up_unless(
         for outbox_id, buttons in await cur.fetchall()
         if not keeps([button["id"] for button in buttons])
     ]
-    await conn.execute(_DROP_SQL, {"ids": refused, "reason": reason})
+    if refused:
+        await conn.execute(_DROP_SQL, {"ids": refused, "reason": reason})
 
 
-async def release(conn: AsyncConnection[Any], limits: HeldNotices, recipient: str | None = None) -> None:
+async def release(
+    conn: AsyncConnection[Any],
+    limits: HeldNotices,
+    recipient: str | None = None,
+    unswept: Sequence[str] = (),
+) -> None:
     """Queue again what is held for whoever wrote since, a batch at a time (R-Q8, E-D220).
 
     With ``recipient``, everything held for that person: the caller has just seen them write inside
     an open window, so their message's time (the channel's clock) is not compared with the hold's.
+    Without it (the sweep), a row under an ``unswept`` rule id stays held.
     """
     await conn.execute(
         _RELEASE_SQL,
         {
             "recipient": recipient,
+            "unswept": list(unswept),
             "slack": _CLOCK_SLACK,
             "batch": limits.release_batch,
             "spacing": timedelta(minutes=limits.release_spacing_min),

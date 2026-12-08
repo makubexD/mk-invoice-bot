@@ -32,7 +32,7 @@ _MAX_ROWS = 9
 _EVERY = timedelta(minutes=1)
 _WEEKDAYS = tuple(texts_es.WEEKDAYS)
 _ADMIN_ROLES = ("owner", "admin")
-#: What the button names for the saved-invoices line, which only the owner and an admin get.
+#: What the button names for an owner's or admin's summary: its lines count everyone's records.
 _ADMIN_MARK = "admin"
 
 logger = logging.getLogger(__name__)
@@ -132,12 +132,12 @@ class Summary:
             if cur.rowcount == 0:
                 return
             said = await _area_lines(conn, self.registry, self.texts, scope, areas)
-            named, lines = list(said), list(said.values())
+            named = [*said, _ADMIN_MARK] if admin else list(said)
+            lines = list(said.values())
             if admin:
                 saved = await delivered_count(conn, day - timedelta(days=1), self.services.timezone)
                 if saved:
                     lines.append(self.texts[texts_es.SUMMARY_INVOICES].format(n=saved))
-                    named.append(_ADMIN_MARK)
             if not lines:
                 return
             body = self.texts[texts_es.SUMMARY_TEXT].format(

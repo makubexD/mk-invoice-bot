@@ -437,9 +437,19 @@ async def test_the_owner_gets_every_held_message_without_grants(db_pool: Pool) -
         ("k_pend:ventas", "sender", ("ventas", "compras"), True),
         ("k_pend:ventas,admin", "admin", (), True),
         ("k_pend:admin", "sender", ("ventas",), False),
+        ("k_pend:ventas,admin", "sender", ("ventas",), False),
         ("k_pend", "owner", (), False),
     ],
-    ids=["area lost", "one of two lost", "kept", "one gained", "still admin", "no longer admin", "bare"],
+    ids=[
+        "area lost",
+        "one of two lost",
+        "kept",
+        "one gained",
+        "still admin",
+        "no longer admin",
+        "demoted, area kept",
+        "bare",
+    ],
 )
 async def test_a_held_summary_needs_what_it_speaks_of(
     db_pool: Pool, button_id: str, role: SenderRole, granted: tuple[str, ...], released: bool
