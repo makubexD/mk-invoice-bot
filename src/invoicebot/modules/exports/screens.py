@@ -12,6 +12,7 @@ from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.mail import CompanyMail
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders, SheetValues
+from invoicebot.kernel.wiring import MailSenderSlot
 from invoicebot.modules.exports import ids, records
 from invoicebot.modules.exports.settings import ExportsSettings
 
@@ -29,6 +30,8 @@ class Seams:
     slots: SlowSlots
     reader: FileReader | None
     mail: CompanyMail | None = None
+    mail_sender: MailSenderSlot | None = None
+    company_address: str = ""
 
 
 #: This module's buttons (``emb_<name>[_<arg>]``) and the typed answers its focus steps wait for.

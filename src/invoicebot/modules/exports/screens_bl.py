@@ -7,14 +7,13 @@ from typing import Any
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.exports import bl, checks, documents, records, rights, unit
+from invoicebot.modules.exports import bl, checks, documents, mail_out, records, rights, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import FILED, Seams, Upload, button, screen
 from invoicebot.modules.exports.screens_card import card
 from invoicebot.modules.exports.screens_files import ask_file
 from invoicebot.modules.exports.screens_invoice import agreed_proforma
 from invoicebot.modules.exports.screens_place import workable
-from invoicebot.modules.exports.screens_send import invoice_number
 
 _CODES = ("container", "seal_customs", "seal_line", "seal_extra")
 _LABELS = {
@@ -195,7 +194,7 @@ async def _answer(ctx: ModuleContext, operation: records.Operation, noted: docum
     buttons = [button("open", ctx.texts["EM-117"], operation.id)]
     text = ctx.texts["EM-204"]
     if done and noted.unsent:
-        doc = invoice_number(await records.files_of(ctx.conn, operation.id))
+        doc = mail_out.invoice_number(await records.files_of(ctx.conn, operation.id))
         text = ctx.texts["EM-205"].format(doc=doc)
         buttons.insert(0, button("sent", ctx.texts["EM-137"], operation.id))
     await ctx.reply("EM-058", record=operation.number, buttons=tuple(buttons), text=text)

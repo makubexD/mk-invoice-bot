@@ -211,6 +211,11 @@ SELECT message_id, thread_id, kind, operation_id FROM exports_mail
 WHERE kind IN ('files', 'receipt', 'unread') ORDER BY message_id
 """
 _SET_MAIL_KIND_SQL = "UPDATE exports_mail SET kind = %s WHERE message_id = %s"
+# Mail ids grow with time, so the lowest is the operation's first: its booking thread.
+_BOOKING_THREAD_SQL = """
+SELECT thread_id FROM exports_mail WHERE operation_id = %s AND kind <> 'receipt'
+ORDER BY length(message_id), message_id LIMIT 1
+"""
 _THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
@@ -252,6 +257,12 @@ async def set_mail_kind(
 ) -> None:
     """Mark what is left to do with a recorded mail."""
     await conn.execute(_SET_MAIL_KIND_SQL, (kind, message_id))
+
+
+async def booking_thread(conn: AsyncConnection[Any], operation_id: int) -> str | None:
+    """The mail thread of the operation's booking, or None while it has none."""
+    row = await (await conn.execute(_BOOKING_THREAD_SQL, (operation_id,))).fetchone()
+    return None if row is None else row[0]
 
 
 async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:

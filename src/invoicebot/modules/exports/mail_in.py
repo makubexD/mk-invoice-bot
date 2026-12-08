@@ -21,7 +21,7 @@ from invoicebot.kernel.mail import ReadMail
 from invoicebot.kernel.mail_send import register_thread
 from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import ids, mail_text, records, unit
+from invoicebot.modules.exports import ids, mail_out, mail_text, records, unit
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.exports.screens_load import load_day
@@ -185,7 +185,7 @@ class ExportsMail:
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
         """A message in an open operation's thread: the forwarder's or the customer's (R-E34, R-E35)."""
-        operation = await records.get_operation(conn, int(record))
+        operation = await records.get_operation(conn, mail_out.operation_of(record))
         if operation is None or operation.state != "open":
             return
         if mail.sender in self.settings.current.forwarders:
@@ -203,13 +203,16 @@ class ExportsMail:
         await offer(task, conn, operation, mail)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Exports sends no mail yet."""
+        """A reply left (R-E32)."""
+        await mail_out.sent(task, conn, send)
 
     async def failed(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Exports sends no mail yet."""
+        """A reply did not leave (R-E32)."""
+        await mail_out.not_delivered(task, conn, send)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """Exports sends no mail yet."""
+        """A reply came back (R-E32)."""
+        await mail_out.not_delivered(task, conn, send)
 
 
 async def _is_customers(conn: AsyncConnection[Any], operation: records.Operation, sender: str) -> bool:

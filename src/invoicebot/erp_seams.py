@@ -198,7 +198,7 @@ def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
         timeout_s=google.timeout_s,
         max_message_bytes=google.max_message_bytes,
     )
-    return replace(deps, company_mail=mailbox)
+    return replace(deps, company_mail=mailbox, company_address=google.accounts.get(account, "").lower())
 
 
 def bank_drive_account(config_dir: Path) -> str | None:

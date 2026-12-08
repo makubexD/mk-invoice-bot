@@ -107,6 +107,8 @@ class ModuleDeps:
     mail: MailSearch | None = None
     #: The company mailbox, when ``erp.yaml`` has a ``mail`` section (R-Q9).
     company_mail: CompanyMail | None = None
+    #: That mailbox's own address, left out of a reply to everyone (R-E32).
+    company_address: str = ""
     mail_sender: MailSenderSlot = field(default_factory=MailSenderSlot)
     pdf_unlocker: PdfUnlocker | None = None
     invoices: InvoiceRegistrar | None = None
