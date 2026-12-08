@@ -1200,3 +1200,18 @@ It answers `{"success": true}`. The same command without `-X POST` lists the sub
 Do not add `purchases` to the host config yet. Still to build: the mail steps of E5a, E5b and E5c, later versions,
 refunds and credit notes, and cancelling. When they are done, turn it on after P1 to P8 of
 `specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
+
+### Embarques (`exports`)
+
+E6a covers the container up to the guide and the new proforma version. Packing list, invoice, BL and DAM are not
+built yet.
+
+- **Enable** it by adding `exports` under `enabled`, with `sales` also on and `operations_folder_id` set. Without
+  either, `exports` stays off and the other modules start. Check the file, restart and publish the Menú (steps 1
+  and 2 above). Its settings are changed in /admin.
+- **Area `contenedor`** is for a customer's representative: they may only confirm that customer's container. Add the
+  person in /admin with that area, then link them with "Quién confirma" on the question about the container. Staff
+  who run the operation hold `embarques`.
+- **Anexo codes:** a loading branch needs one of the company's `company_anexos` (see Catalog) to be the origin of a
+  guide. Without it the guide step stays blocked until the code is saved on the branch.
+
