@@ -239,6 +239,8 @@ Amounts are written as the mock-ups do: `S/ 1,200.00`, `USD 1,200.00`. Months in
 | BA-012 | Carpeta de estados                                                                                                                                                                 |
 | BA-013 | Aviso estados: día                                                                                                                                                                 |
 | BA-014 | Aviso estados: hora                                                                                                                                                                |
+| BA-015 | Cuenta {code}                                                                                                                                                                      |
+| BA-016 | Ese código del libro ya lo usa otra cuenta o el efectivo, o el texto no es válido.                                                                                                 |
 | BA-101 | Enviar estados                                                                                                                                                                     |
 | BA-102 | Recordarme mañana                                                                                                                                                                  |
 | BA-103 | Ver carpeta                                                                                                                                                                        |
