@@ -18,6 +18,7 @@ from lxml import etree
 
 from invoicebot.sinks.xlsx_formula import UnsupportedFormula, parse, range_refs
 from invoicebot.text import escape_formula
+from invoicebot.xml_parser import hardened_parser
 
 _MAX_ENTRIES = 200
 _MAX_UNCOMPRESSED_BYTES = 20 * 1024 * 1024
@@ -143,17 +144,7 @@ def _part_bytes(parts: list[tuple[zipfile.ZipInfo, bytes]], name: str) -> bytes:
 
 def _parse_xml(data: bytes) -> etree._Element:
     """Parse package XML with the hardened parser (no entities, DTD, network or huge trees)."""
-    return etree.fromstring(data, _hardened_parser())
-
-
-def _hardened_parser() -> etree.XMLParser:
-    """Return a parser that refuses entities, DTDs, network access and huge trees."""
-    return etree.XMLParser(
-        resolve_entities=False,
-        no_network=True,
-        load_dtd=False,
-        huge_tree=False,
-    )
+    return etree.fromstring(data, hardened_parser())
 
 
 def _serialize(root: etree._Element) -> bytes:
