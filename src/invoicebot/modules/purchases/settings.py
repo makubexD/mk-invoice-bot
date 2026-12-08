@@ -23,6 +23,8 @@ class PurchasesSettings(BaseModel):
     unanswered_hours: int = Field(24, ge=1, le=168)
     number_prefix: Prefix = DEFAULT_PREFIX
     accounts: tuple[bank_api.AccountFacts, ...] = ()
+    #: ``(assembly service, assembled product)`` catalog ids (R-Q69).
+    assembly: tuple[tuple[str, str], ...] = ()
 
 
 def missing_keys(erp: ErpConfig) -> list[str]:

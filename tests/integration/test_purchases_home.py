@@ -81,5 +81,5 @@ async def test_compras_rows_not_built_yet_answer_the_home_and_salir_leaves(
     chat = purchases_chat(db_pool, tmp_path, "telegram")
     await chat.send("/compras")
 
-    assert (await chat.press("com_owed"))[-1].rule_id == "CP-001"
+    assert (await chat.press("com_nothing"))[-1].rule_id == "CP-001"
     assert (await chat.press("com_exit"))[-1].rule_id == "K-004"

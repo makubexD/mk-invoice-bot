@@ -2,9 +2,10 @@
 
 from __future__ import annotations
 
+import asyncio
 import re
 from collections.abc import Awaitable, Callable, Sequence
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from datetime import date
 from decimal import Decimal
 from typing import Any
@@ -13,12 +14,22 @@ from zoneinfo import ZoneInfo
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.amounts import plain
+from invoicebot.kernel.files import (
+    FileReader,
+    Media,
+    MediaFile,
+    MediaRefused,
+    SlowSlots,
+)
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
+from invoicebot.kernel.wiring import SeamSlot
 from invoicebot.modules.catalog import api as catalog_api
+from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import ids, records, rights
 from invoicebot.modules.purchases.settings import PurchasesSettings
+from invoicebot.sunat.port import SunatPort
 
 #: No list is longer, its fixed rows included (R-Q19).
 ROWS = 10
@@ -43,6 +54,51 @@ class Seams:
     operations_folder_id: str
     matching: catalog_api.Matching
     roles: Roles
+    media: Media
+    slots: SlowSlots
+    expenses: SeamSlot
+    sunat: SunatPort
+    reader: FileReader | None
+    #: Fetched invoices are filed one at a time. They wait here holding no connection, and take
+    #: none of ``slots``, so a queue of them never makes another person's file wait.
+    filing: asyncio.Lock = field(default_factory=asyncio.Lock)
+
+    def expenses_env(self, ctx: ModuleContext) -> expenses_api.ExpensesEnv:
+        """What ``expenses`` writes with; ask :func:`may_pay` first."""
+        return expenses_api.env_from(self.expenses, ctx.timezone)
+
+
+def may_pay(ctx: ModuleContext) -> bool:
+    """Whether this person may write the expense a payment or an invoice goes into (R-Q64, R-Q77)."""
+    # Which requests the person sees is checked where one is read; here only the areas count.
+    return ctx.module_on("expenses") and rights.may_pay(None, ctx.areas, ctx.person)
+
+
+async def expense_closed(ctx: ModuleContext, request: records.Request) -> bool:
+    """Whether the request already has an expense this person may not add to; says so with CP-173."""
+    if request.expense_id is None or await expenses_api.may_change(
+        ctx.conn, ctx.areas, ctx.person, request.expense_id
+    ):
+        return False
+    await ctx.close_focus()
+    record = f"{request.number} · {await supplier_name(ctx, request.supplier_id)}"
+    await ctx.reply("CP-173", record=record)
+    return True
+
+
+async def sent_file(seams: Seams, msg: InboundMessage) -> MediaFile | None:
+    """The file of the message, or None when it brings none that can be read.
+
+    Raises:
+        MediaUnavailable: it cannot be read now, so the same file may work in a moment.
+    """
+    if not msg.attachments:
+        return None
+    try:
+        async with seams.slots.hold():
+            return await seams.media.read(msg.channel, msg.attachments[0])
+    except MediaRefused:
+        return None
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]

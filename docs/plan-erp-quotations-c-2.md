@@ -14,6 +14,25 @@ enabled).
 
 The rules for every step are those of part 1: read its "Preconditions" section first.
 
+**Amendment, 2026-12-08 (coordinator).** The mail work is not built (E5a steps 1 and 11 to 14), so part 1 left out
+later versions (R-Q62, R-Q63). This overrides the first paragraph above for this run:
+
+- Build now: steps 2 and 3 whole.
+- Build now without the mail parts:
+  - 1: no `Folders.read_file` and no proof `file_id` (only "Enviar" reads them). `expenses` hands its own seams, with
+    their settings and locks, to a door the composition root makes.
+  - 4: no "Enviar" or CP-205; a new text confirms the payment without the question. No version has a PDF, so none is
+    filed as `quote`.
+  - 6: invoice lines only; the credit note comes with step 7.
+  - 8: "Ya la tengo" and "Buscar en SUNAT"; no "Es la factura" and no XML in the thread (R-Q57).
+  - 9 and 10: no "Avisar en su hilo".
+  - 11: no "Recordar proveedor".
+  - 13: CP-402 to CP-405; no CP-401 or "Recordar".
+  - 14: typed prices instead of a reply; E5c is not marked done.
+- Leave for later: steps 5 and 7 (their only way in is CP-046, on a later version) and step 12 (it edits `sales`,
+  where another lane is working).
+- `purchases` stays out of the host config. This partial set is reviewed and merged without `Plan-Done`.
+
 ## Step 1: what a payer needs from `expenses` `[inline: money rows, cross-module]`
 
 Files: `src/invoicebot/modules/expenses/api.py`, `screens.py`, `module.py`,

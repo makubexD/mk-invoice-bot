@@ -13,6 +13,7 @@ from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is auto
     clean_catalog_chat,
 )
 from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    Paying,
     clean_purchases,
     purchases_chat,
 )
@@ -46,7 +47,7 @@ async def _request(
 async def test_the_card_of_each_state(db_pool: Pool, tmp_path: Path, channel: Channel) -> None:
     """R-Q74: what is known of the request, and the rows that fit it."""
     (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
-    chat = purchases_chat(db_pool, tmp_path, channel)
+    chat = Paying(db_pool, tmp_path).chat(channel)
     me = await chat.ready()
     draft = await _request(db_pool, me, alfa, soda, "COT-2027-001")
     priced = await _request(db_pool, me, alfa, soda, "COT-2027-002", "priced")
@@ -66,14 +67,14 @@ async def test_the_card_of_each_state(db_pool: Pool, tmp_path: Path, channel: Ch
     assert card[-1].rule_id == "CP-093"
     assert "Pagado S/ 0.00 · faltan S/ 23.60" in card[-1].text
     assert _titles(card) == ["Pagar", "Anular", "Volver"]
-    again = await chat.press(_press(card, "Pagar"))
-    assert again[-1].rule_id == "CP-093"
+    asked = await chat.press(_press(card, "Pagar"))
+    assert asked[-1].rule_id == "CP-049"
 
 
 async def test_paying_needs_gastos(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q77: a buyer without ``gastos`` sees no "Pagar"."""
     (alfa,), (soda,) = await _seed(db_pool, ["Bebidas Alfa"], ["Gaseosa A"])
-    chat = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    chat = Paying(db_pool, tmp_path).chat(sender="daniel")
     ordered = await _request(db_pool, await chat.ready(), alfa, soda, "COT-2027-001", "ordered")
 
     card = await chat.press(f"com_card_{ordered}")

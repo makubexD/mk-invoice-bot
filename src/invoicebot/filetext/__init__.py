@@ -14,9 +14,9 @@ from dataclasses import dataclass, field, replace
 from pathlib import PurePath
 
 from invoicebot.config.models import Extraction, MediaLimits
-from invoicebot.extract.ubl import XmlRejected, invoice_currency, parse_invoice_xml
+from invoicebot.extract.ubl import XmlRejected, invoice_currency, invoice_lines, parse_invoice_xml
 from invoicebot.helper import run_helper
-from invoicebot.kernel.files import FileText, MediaFile
+from invoicebot.kernel.files import FileText, InvoiceLine, MediaFile
 from invoicebot.pipeline.extract import extract_helper_env
 
 logger = logging.getLogger(__name__)
@@ -92,6 +92,7 @@ def _from_xml(data: bytes) -> FileText:
         doc=doc,
         issuer=None if issuer is None else issuer.value,
         kind=None if tipo is None else _KINDS.get(tipo.value),
+        lines=tuple(InvoiceLine(*line) for line in invoice_lines(data)),
     )
     currency = invoice_currency(data)
     if currency not in _CURRENCIES:

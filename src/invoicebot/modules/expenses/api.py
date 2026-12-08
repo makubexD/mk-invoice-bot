@@ -31,6 +31,20 @@ from invoicebot.modules.expenses import (
 from invoicebot.modules.expenses.book import Correction, NewIncome
 from invoicebot.modules.expenses.book_load import BookLoad, Difference
 from invoicebot.modules.expenses.book_load import load as load_book
+from invoicebot.modules.expenses.door import (
+    PaymentShown,
+    Standing,
+    changeable,
+    env_from,
+    file_extension,
+    may_change,
+    proof_extension,
+    settle,
+    short_name,
+    shown,
+    standings,
+    sync,
+)
 from invoicebot.modules.expenses.queries import PendingRow
 from invoicebot.modules.expenses.reading import typed_amount, typed_date
 from invoicebot.modules.expenses.records import (
@@ -56,8 +70,15 @@ __all__ = [
     "BookSettings",
     "Correction",
     "Difference",
+    "Expense",
     "ExpensesDenied",
+    "ExpensesEnv",
     "NewIncome",
+    "NewPayment",
+    "Payment",
+    "PaymentShown",
+    "StagedFile",
+    "Standing",
     "StorageUnavailable",
     "account_of",
     "account_of_erp",
@@ -66,14 +87,22 @@ __all__ = [
     "add_refund",
     "correct_income",
     "create_expense",
+    "env_from",
     "file_document",
+    "file_extension",
     "get_expense",
     "income_facts",
     "load_book",
+    "may_change",
     "open_expense",
     "open_expenses",
     "proof_extension",
     "save_once",
+    "settle",
+    "short_name",
+    "shown",
+    "standings",
+    "sync",
     "typed_amount",
     "typed_date",
 ]
@@ -100,21 +129,10 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     _check_ext(payment.proof_ext if payment is not None else None)
 
 
-async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:
-    return (await queries.scope(conn, person, areas)).creators
-
-
 async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
-    expense = await expenses.get(conn, expense_id)
+    expense = await changeable(conn, areas, person, expense_id)
     if expense is None:
-        raise ExpensesDenied("change")  # a missing id answers like an unseen one
-    rights.require(
-        areas,
-        "change",
-        person=person,
-        created_by=expense.created_by,
-        covered=await _covered(conn, person, areas),
-    )
+        raise ExpensesDenied("change")
     return expense
 
 
@@ -367,8 +385,3 @@ async def save_once(folders: Folders, folder_id: str, name: str, data: bytes, ex
     A file of that name with the same content is reused, so a retry saves it once (E-D122).
     """
     return await drive.save_file(folders, folder_id, "", name, data, drive.mime_of(ext))
-
-
-def proof_extension(mime: str) -> str | None:
-    """The extension a payment's evidence of this type is saved with: a photo or a PDF, else None."""
-    return next((ext for ext, known in drive.EXTENSIONS.items() if known == mime and ext != "xml"), None)

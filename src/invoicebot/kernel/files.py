@@ -46,6 +46,15 @@ class MediaFile:
 
 
 @dataclass(frozen=True)
+class InvoiceLine:
+    """One line of an invoice XML; ``amount`` includes IGV, None when the line states no tax."""
+
+    description: str
+    quantity: Decimal
+    amount: Decimal | None
+
+
+@dataclass(frozen=True)
 class FileText:
     """The text of a file; ``doc``, ``total`` and ``currency`` come only from an invoice XML (D11)."""
 
@@ -56,6 +65,7 @@ class FileText:
     #: From an XML only: the issuer's RUC, and "factura" or "boleta" when it is one.
     issuer: str | None = None
     kind: str | None = None
+    lines: tuple[InvoiceLine, ...] = ()
 
 
 class MediaUnavailable(Exception):

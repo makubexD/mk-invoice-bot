@@ -253,7 +253,6 @@ async def _picked_category(ctx: ModuleContext, seams: Seams, msg: InboundMessage
 async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: int) -> None:
     env = seams.env(ctx.timezone)
     payment, proof = (None, None) if draft["proof"] is None else await payment_of(seams, draft)
-    name = draft["payee"].replace("(", "").replace(")", "")
     try:
         async with seams.slots.hold():
             expense, staged = await api.create_expense(
@@ -263,7 +262,7 @@ async def _create(ctx: ModuleContext, seams: Seams, draft: Draft, category_id: i
                 person=ctx.person,
                 opened_at=ctx.now,
                 party_id=draft["party_id"],
-                short_name=names.clean_short_name(name) or name,
+                short_name=api.short_name(draft["payee"]),
                 category_id=category_id,
                 payment=payment,
                 proof=proof,

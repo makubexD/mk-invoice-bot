@@ -4,6 +4,7 @@ Every function takes the caller's areas and checks their rights before it reads 
 (R-C18). None commits: the caller owns the transaction.
 """
 
+import asyncio
 from collections.abc import Iterable, Sequence
 from collections.abc import Set as AbstractSet
 from dataclasses import dataclass, fields, replace
@@ -257,6 +258,25 @@ async def match_names(
         doubted = [doubt.product_id for doubt in found.doubts]
         answers.append(NameMatch(None, await _products_of(conn, doubted, [name])))
     return answers
+
+
+async def exact_products(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], names: Sequence[str], matching: Matching
+) -> list[int | None]:
+    """Return the product each name is by exact name or alias, in a thread: a document has hundreds.
+
+    Raises:
+        CatalogDenied: the areas may not view products.
+    """
+    require(areas, "view_products")
+    known = await products.candidates(conn, matching.dictionary)
+
+    def run() -> list[int | None]:
+        return [
+            match(normalize(name, matching.dictionary), known, matching.settings).product_id for name in names
+        ]
+
+    return await asyncio.to_thread(run)
 
 
 async def similar_products(

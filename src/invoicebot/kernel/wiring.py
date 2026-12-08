@@ -44,6 +44,13 @@ from invoicebot.sunat.port import SunatPort
 logger = logging.getLogger(__name__)
 
 
+@dataclass
+class SeamSlot:
+    """What one module hands another once it is built; the kernel never looks inside."""
+
+    held: object = None
+
+
 @dataclass(frozen=True, slots=True)
 class ModuleDeps:
     """What a module needs from outside the ERP config: SUNAT, the RUC and the file and mail seams."""
@@ -56,6 +63,8 @@ class ModuleDeps:
     media: Media | None = None
     data_dir: Path | None = None
     slots: SlowSlots = field(default_factory=SlowSlots)
+    #: The expenses module's seams, for a module that pays through it (R-Q65).
+    expenses_seams: SeamSlot = field(default_factory=SeamSlot)
     mail: MailSearch | None = None
     pdf_unlocker: PdfUnlocker | None = None
     #: Drive and Sheets of the account that files receipts, which may not be the ERP's (R-U2).

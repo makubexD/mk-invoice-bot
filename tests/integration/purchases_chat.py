@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import AsyncIterator
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
@@ -11,6 +12,9 @@ from psycopg import AsyncConnection
 from psycopg_pool import AsyncConnectionPool
 
 from integration.catalog_chat import OWNER, CatalogChat, Channel
+from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
+from integration.expenses_db import clear_expenses
+from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
 from integration.sales_chat import OPERATIONS, SALES_SECTION, sales_deps, with_data_dir
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -41,3 +45,52 @@ async def revoke(pool: AsyncConnectionPool[AsyncConnection[Any]], person: str) -
     """Take every area from ``person``: the chat's sender starts as a buyer."""
     async with pool.connection() as conn:
         await conn.execute("DELETE FROM k_grants WHERE profile_id = %s", (person,))
+
+
+BANK = {
+    "accounts": [
+        {"code": "BA-PEN", "name": "Banco A", "currency": "PEN", "sheet_code": "A S/"},
+        {"code": "BB-USD", "name": "Banco B", "currency": "USD", "sheet_code": "B $"},
+    ]
+}
+
+
+@dataclass
+class Paying:
+    """A chat with ``expenses`` on, and the fakes its writes land in."""
+
+    pool: Any
+    tmp_path: Path
+    folders: FakeFolders = field(default_factory=lambda: FakeFolders(OPERATIONS))
+    sheet: FakeSheet = field(default_factory=FakeSheet)
+    media: FakeMedia = field(default_factory=FakeMedia)
+    sunat: Any = field(default_factory=catalog_fake_sunat)
+    reader: Any = None
+
+    def chat(self, channel: Channel = "telegram", sender: str = OWNER) -> CatalogChat:
+        """One person chatting with purchases and expenses."""
+        deps = ModuleDeps(
+            sunat=self.sunat,
+            company_ruc=COMPANY_RUC,
+            folders=self.folders,
+            sheets=self.sheet,
+            media=self.media,
+            data_dir=self.tmp_path,
+            reader=self.reader,
+        )
+        factories = {**FACTORIES, "expenses": AVAILABLE["expenses"]}
+        chat = CatalogChat(self.pool, self.tmp_path, channel, factories=factories, deps=deps, sender=sender)
+        chat.erp_modules = {"sales": SALES_SECTION, "expenses": SETTINGS, "bank": BANK}
+        chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
+        self.folders.add_top_folder(SETTINGS["facturas_folder_id"])
+        return chat
+
+
+@pytest_asyncio.fixture(autouse=False, loop_scope="session")
+async def clean_paying(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> AsyncIterator[None]:
+    """No expenses before or after: they point at catalog rows other cleanups remove."""
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
+    yield
+    async with db_pool.connection() as conn:
+        await clear_expenses(conn)
