@@ -51,6 +51,8 @@ REVOKE_SQL = """
     WHERE profile_id = %s AND area = %s AND covers_profile_id = %s
 """
 
+LOCK_GRANT_SQL = "SELECT 1 FROM k_grants WHERE profile_id = %s AND area = %s FOR SHARE"
+
 GRANTED_AREAS_SQL = """
     SELECT DISTINCT area
     FROM k_grants
@@ -299,6 +301,12 @@ async def revoke(conn: AsyncConnection[Any], profile_id: str, area: str) -> bool
     """
     cur = await conn.execute(REVOKE_SQL, (profile_id, area, OWN_GRANT))
     return cur.rowcount > 0
+
+
+async def person_left(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether ``profile_id`` was deactivated; their grants may still be there (R-K19)."""
+    cur = await conn.execute("SELECT 1 FROM k_people WHERE profile_id = %s AND NOT active", (profile_id,))
+    return await cur.fetchone() is not None
 
 
 async def granted_areas(conn: AsyncConnection[Any], profile_id: str, now: datetime) -> frozenset[str]:

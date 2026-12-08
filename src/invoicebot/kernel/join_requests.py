@@ -6,7 +6,7 @@ of the message (R-K31); its name, contact and address are personal data and are 
 
 from __future__ import annotations
 
-from collections.abc import Callable, Iterable
+from collections.abc import Callable, Iterable, Mapping
 from dataclasses import dataclass
 from datetime import datetime
 from typing import Any
@@ -28,7 +28,7 @@ APPROVE_PREFIX = "ad_joinok_"
 REJECT_PREFIX = "ad_joinno_"
 _ANSWER = "K-017"
 _NOTICE = "AD-140"
-_NO_CONTACT = "AD-145"
+NO_CONTACT = "AD-145"
 _APPROVE_TITLE = "AD-143"
 _REJECT_TITLE = "AD-144"
 _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
@@ -48,9 +48,14 @@ _ADD_SQL = """
     VALUES (%s, %s, %s, %s, %s, %s, %s, now() + make_interval(days => %s))
     RETURNING id
 """
-_COLUMNS = "id, channel, telegram_user_id, whatsapp, user_id, name, created_at"
+_COLUMNS = "id, channel, telegram_user_id, whatsapp, user_id, name, contact, created_at"
 _OPEN = "id = %s AND rejected_at IS NULL AND expires_at > now()"
 _PENDING_SQL = f"SELECT {_COLUMNS} FROM k_join_requests WHERE {_OPEN} FOR UPDATE"  # noqa: S608  # nosec B608  # constants
+_WAITING_SQL = f"""
+    SELECT {_COLUMNS} FROM k_join_requests
+    WHERE rejected_at IS NULL AND expires_at > now()
+    ORDER BY created_at, id
+"""  # noqa: S608  # nosec B608  # constants
 _DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
 #: A held notice names the sender, so it goes with its request. Its first button carries the id.
 _DROP_NOTICES_SQL = """
@@ -80,6 +85,7 @@ class Pending:
     whatsapp: str | None
     user_id: str | None
     name: str
+    contact: str
     created_at: datetime
 
 
@@ -126,6 +132,26 @@ async def pending(conn: AsyncConnection[Any], request_id: int) -> Pending | None
     async with conn.cursor(row_factory=class_row(Pending)) as cur:
         await cur.execute(_PENDING_SQL, (request_id,))
         return await cur.fetchone()
+
+
+async def waiting(conn: AsyncConnection[Any]) -> list[Pending]:
+    """Every open request, oldest first; the pending limit keeps them few (R-K32). Does not commit."""
+    async with conn.cursor(row_factory=class_row(Pending)) as cur:
+        await cur.execute(_WAITING_SQL)
+        return await cur.fetchall()
+
+
+def card(
+    texts: Mapping[str, str], request_id: int, who: JoinAsk | Pending
+) -> tuple[dict[str, str], tuple[Button, ...]]:
+    """What AD-140 says about a request, and its "Aprobar" and "Rechazar" (R-K32, R-K33)."""
+    contact = who.contact or texts[NO_CONTACT]
+    values = {"name": who.name or contact, "channel": _CHANNEL_NAMES[who.channel], "contact": contact}
+    buttons = (
+        Button(id=f"{APPROVE_PREFIX}{request_id}", title=texts[_APPROVE_TITLE]),
+        Button(id=f"{REJECT_PREFIX}{request_id}", title=texts[_REJECT_TITLE]),
+    )
+    return values, buttons
 
 
 async def admit(
@@ -199,14 +225,8 @@ async def _tell_owner(
 ) -> None:
     """Queue the owner's notice with "Aprobar" and "Rechazar"; the outbox keeps it free (E-D224)."""
     texts = services.registry.texts
-    contact = ask.contact or texts[_NO_CONTACT]
-    news = texts[_NOTICE].format(
-        name=ask.name or contact, channel=_CHANNEL_NAMES[ask.channel], contact=contact
-    )
-    buttons = (
-        Button(id=f"{APPROVE_PREFIX}{request_id}", title=texts[_APPROVE_TITLE]),
-        Button(id=f"{REJECT_PREFIX}{request_id}", title=texts[_REJECT_TITLE]),
-    )
+    values, buttons = card(texts, request_id, ask)
+    news = texts[_NOTICE].format(**values)
     to = Addressee(services.recipient_channel(owner), owner)
     body = fit(f"{AREA_TITLES[_ADMIN_MODULE]}\n{news}", buttons)
     await queue_message(conn, to, body, rule_id=_NOTICE, buttons=buttons)

@@ -31,3 +31,11 @@ class Roles:
     def of(self, profile_id: str) -> SenderRole:
         """Return the role ``profile_id`` has in capture (R-1.2)."""
         return sender_role(profile_id, self.owner_profile, self.admin_profiles)
+
+    def may_link(self, actor: str, target: str) -> bool:
+        """Whether ``actor`` may give ``target`` a link code (E-D215).
+
+        A link code lets its sender act as the person, so for the owner or a config admin only
+        that person or the owner may make one.
+        """
+        return self.of(target) == "sender" or actor in (target, self.owner_profile)

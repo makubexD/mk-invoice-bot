@@ -112,6 +112,9 @@ from invoicebot.erp_seams import (
     with_receipts,
     with_sales,
 )
+from invoicebot.expenses_load import LoadRun as BookLoadRun
+from invoicebot.expenses_load import google_seams
+from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
@@ -224,7 +227,7 @@ def main(
         return _auth_microsoft(parser, resolved, cfg, args.account, token_provider_factory)
     if args.command == "auth-google":
         return _auth_google(parser, resolved, cfg, args, show, http_transport)
-    if args.command in {"google-setup", "catalog-load"}:
+    if args.command in {"google-setup", "catalog-load", "expenses-book-load"}:
         return _google_command(parser, resolved, cfg, args, show, http_transport)
     if args.command in {"telegram", "whatsapp"}:
         channel_command = _telegram if args.command == "telegram" else _whatsapp
@@ -280,6 +283,11 @@ def _parser() -> argparse.ArgumentParser:
     load.add_argument(
         "--dry-run", action="store_true", help="read and count everything, but save nothing and tell no one"
     )
+    book = subparsers.add_parser(
+        "expenses-book-load", help="load the bank book into the database and compare its totals (first load)"
+    )
+    book.add_argument("--tab", help="another tab of the book's file, such as an older year's")
+    book.add_argument("--dry-run", action="store_true", help="read and count everything, but save nothing")
     setup = subparsers.add_parser(
         "google-setup",
         help="create or check the flow's Drive folder and spreadsheet",
@@ -515,6 +523,8 @@ def _google_command(
     """Dispatch the commands that use a signed-in Google account without signing one in."""
     if args.command == "catalog-load":
         return _catalog_load(parser, settings, cfg, args, show, transport)
+    if args.command == "expenses-book-load":
+        return _book_load(parser, settings, cfg, args, show, transport)
     return _google_setup(parser, settings, cfg, args, transport)
 
 
@@ -545,6 +555,31 @@ def _catalog_load(
     files = partial(google_files, transport=transport)
     run = LoadRun(args.drive, args.dry_run)
     return asyncio.run(run_load(settings, cfg, catalog, run, files=files, show=show))
+
+
+def _book_load(
+    parser: argparse.ArgumentParser,
+    settings: Settings,
+    cfg: Config,
+    args: argparse.Namespace,
+    show: Callable[[str], None],
+    transport: httpx.AsyncBaseTransport | None,
+) -> int:
+    """Run the book's first load (R-G36); exit 2 when it is not configured, 1 when it fails."""
+    try:
+        erp = load_erp_config(settings.config_path.parent)
+        ExpenseSettings.from_erp(erp)
+    except (ValueError, OSError, yaml.YAMLError) as error:
+        parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
+    if cfg.google is None:
+        parser.error("the google settings are missing")
+    if settings.database_url is None:
+        parser.error("DATABASE_URL must be set to load the book")
+    if settings.secrets_path is None or settings.age_identity_path is None:
+        parser.error("SECRETS_PATH and AGE_IDENTITY_PATH must be set to load the book")
+    run = BookLoadRun(args.tab, args.dry_run)
+    opener = partial(google_seams, transport=transport)
+    return asyncio.run(run_book_load(settings, cfg, erp, run, opener=opener, show=show))
 
 
 def _auth_google(

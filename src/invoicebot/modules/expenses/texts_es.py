@@ -44,6 +44,7 @@ EXPENSES = Catalog(
         "GA-025": "Guardado en {path}, sin pago; no se agregó fila al libro de bancos. Falta su factura.",
         "GA-028": "¿Con qué nombre corto lo guardo?",
         "GA-029": 'Encontré estos con "{text}". ¿Cuál es? Si ninguno, escribe otro nombre.',
+        "GA-030": "Libro antiguo y libro nuevo: {state}",
         "GA-033": "Escribe el número del gasto o el nombre del proveedor.",
         "GA-034": "¿Cuál gasto?",
         "GA-035": "No hay gastos pendientes.",
@@ -123,6 +124,8 @@ EXPENSES = Catalog(
         "GA-533": "{doc}: {sender} «{subject}»",
         "GA-534": "remitente desconocido",
         "GA-535": "sin asunto",
+        "GA-549": "coinciden en todos los bancos y monedas",
+        "GA-550": "difieren en {pairs}",
     },
     title=AREA_TITLES["gastos"],
     kinds={
@@ -160,6 +163,7 @@ EXPENSES = Catalog(
         "GA-529": VALUE_WORD,
         "GA-530": VALUE_WORD,
         "GA-531": VALUE_WORD,
+        "GA-549": VALUE_WORD,
         **dict.fromkeys(("GA-536", "GA-537", "GA-538", "GA-539", "GA-545", "GA-546", "GA-547"), LABEL),
         "GA-532": VALUE_WORD,
         "GA-533": VALUE_WORD,
@@ -201,6 +205,7 @@ EXPENSES = Catalog(
             "\n\nDel correo (revise quién lo envió):\nF001-5: someone@example.com «Su factura»",
         ),
         "path": ("la carpeta donde quedó", "Noviembre/12_Taller"),
+        "pairs": ("las cuentas que difieren y por cuánto", "Banco A · PEN (S/ 12.50)"),
         "payee": ("a quién se pagó", "Taller Ejemplo"),
         "payments": ("los pagos registrados", "S/ 250.00 el 05/12 (pagado)"),
         "text": ("lo que escribiste", "taller"),
@@ -276,4 +281,7 @@ PIECES = {
     "doc_invoice": "GA-529",
     "doc_guia": "GA-530",
     "doc_quote": "GA-531",
+    # GA-030's {state}.
+    "books_match": "GA-549",
+    "books_differ": "GA-550",
 }

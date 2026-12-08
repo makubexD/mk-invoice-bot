@@ -170,16 +170,17 @@ def _config_telegram_ids(cfg: Config) -> dict[str, int]:
 
 def _erp_invites(cfg: Config, erp: ErpWiring, pool: Pool, client: TelegramClient) -> InviteHandler:
     """Set the Telegram Menú refresher on the ERP services and return the invite handler (R-K15, E-D011)."""
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
     refresher = TelegramMenuRefresher(
         pool,
         erp.front_door.registry,
-        Roles(cfg.owner.profile, admin_profiles(cfg)),
+        roles,
         erp.services.db_senders,
         _config_telegram_ids(cfg),
         MenuPorts(partial(_base_entries, cfg), partial(_publish_commands, client)),
     )
     erp.services.menu_slot.refresher = refresher
-    return partial(_redeem_start, pool, erp, refresher)
+    return partial(_redeem_start, pool, erp, roles, refresher)
 
 
 def _base_entries(cfg: Config, profile_id: str) -> list[tuple[str, str]]:
@@ -194,7 +195,7 @@ async def _publish_commands(client: TelegramClient, chat_id: int, entries: Seque
 
 
 async def _redeem_start(
-    pool: Pool, erp: ErpWiring, refresher: TelegramMenuRefresher, start: InviteStart
+    pool: Pool, erp: ErpWiring, roles: Roles, refresher: TelegramMenuRefresher, start: InviteStart
 ) -> Redeemed | Refused | None:
     """Redeem ``start`` in its own transaction, then publish the new person's Menú (E-D011, R-K15).
 
@@ -205,7 +206,9 @@ async def _redeem_start(
     outcome: Redeemed | Refused | None = None
     try:
         async with pool.connection() as conn, conn.transaction():
-            outcome = await redeem(conn, start, services=erp.services, registry=erp.front_door.registry)
+            outcome = await redeem(
+                conn, start, services=erp.services, registry=erp.front_door.registry, roles=roles
+            )
     except BaseException:
         if isinstance(outcome, Redeemed):
             erp.services.db_senders.remove(outcome.person.profile_id)

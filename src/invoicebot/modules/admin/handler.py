@@ -45,6 +45,8 @@ from invoicebot.modules.admin import (
     settings_screens,
 )
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
 
@@ -106,10 +108,6 @@ COVER_DATE = re.compile(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?")
 #: How a date is shown: ``dd/mm``.
 SHOWN_DATE = "%d/%m"
 
-#: People rows per page: a list holds at most 10 rows, and the tenth is "Más" (R-K16, R-K18).
-PAGE_ROWS = 9
-#: A button title or list row title is at most 20 characters (R-K16).
-TITLE_MAX_CHARS = 20
 #: Characters of "Personas" lines: text with buttons is at most 1024 (R-K16), and this
 #: leaves room for the heading, the label and the "y N más" line.
 PEOPLE_LINES_MAX_CHARS = 900
@@ -127,7 +125,6 @@ _PERMISSIONS_BUTTONS = (
     (COVER_BUTTON, texts.LEAVE_IN_CHARGE),
     (EXIT_BUTTON, texts.EXIT),
 )
-_CONFIRM_BUTTONS = ((CONFIRM_BUTTON, texts.CONFIRM), (CHANGE_BUTTON, texts.CHANGE))
 
 
 def _named(ctx: ModuleContext, pairs: tuple[tuple[str, str], ...]) -> tuple[Button, ...]:
@@ -193,7 +190,7 @@ class AdminHandler:
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
             HOLDER_MORE_BUTTON: self._next_holder_page,
-            CONFIRM_BUTTON: partial(_start_cover, menu=self._menu),
+            join.LIST_BUTTON: join.show_list,
         }
         self._picks: tuple[tuple[str, _Picked], ...] = (
             (PICK_PREFIX, self._pick),
@@ -203,12 +200,14 @@ class AdminHandler:
             (COVERED_PREFIX, self._pick_covered),
             (HOLDER_PREFIX, self._pick_holder),
             (END_PREFIX, self._end),
+            (CONFIRM_BUTTON, partial(_start_cover, menu=self._menu)),
             (END_PAIR_PREFIX, self._end_pair),
             (EMAIL_PREFIX, self._ask_email),
             (LINK_PREFIX, self._link_whatsapp),
             (UNLINK_PREFIX, self._unlink_whatsapp),
             (join_requests.APPROVE_PREFIX, _approve),
             (join_requests.REJECT_PREFIX, join.reject),
+            (join.ROW_PREFIX, join.show_card),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -308,7 +307,10 @@ class AdminHandler:
                 lines.append("\n" + ctx.texts[texts.MORE_PEOPLE].format(count=len(people) - len(lines)))
                 break
             lines.append(line)
-        await ctx.reply("AD-002", buttons=_named(ctx, _PEOPLE_BUTTONS), lines="".join(lines))
+        invite, leave = _named(ctx, _PEOPLE_BUTTONS)
+        asked = await join.list_button(ctx)
+        buttons = (invite, leave) if asked is None else (invite, asked, leave)
+        await ctx.reply("AD-002", buttons=buttons, lines="".join(lines))
 
     async def _pick(self, ctx: ModuleContext, tag: str) -> None:
         """Select the person the row was for and show their areas (AD-004)."""
@@ -329,7 +331,7 @@ class AdminHandler:
     async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Store a one-use code that links a WhatsApp to the button's person (AD-095, R-K26)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._may_link(ctx.person, person.profile_id):
+        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
             await self._pick(ctx, tag)
             return
         if await store.whatsapp_linked(ctx.conn, person.profile_id):
@@ -345,21 +347,13 @@ class AdminHandler:
     async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._may_link(ctx.person, person.profile_id):
+        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
             await self._pick(ctx, tag)
             return
         await store.unlink_whatsapp(ctx.conn, person.profile_id)
         await ctx.audit("whatsapp_unlinked", person.profile_id, {})
         await ctx.close_focus()
         await ctx.reply("AD-139", name=person.display_name)
-
-    def _may_link(self, actor: str, target: str) -> bool:
-        """Whether ``actor`` may give ``target`` a link code (E-D215).
-
-        A link code lets its sender act as the person, so for the owner or a config admin only
-        that person or the owner may make one.
-        """
-        return self._roles.of(target) == "sender" or actor in (target, self._roles.owner_profile)
 
     async def _take_email(self, ctx: ModuleContext, text: str) -> None:
         state = _step_state(ctx, person_email.STEP)
@@ -398,7 +392,7 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
-        if self._may_link(ctx.person, person.profile_id):
+        if self._roles.may_link(ctx.person, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
             prefix, title = (
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
@@ -639,10 +633,12 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     if chosen is None:
         await ctx.reply("AD-022")
         return
-    await ctx.set_focus(CONFIRM_STEP, {**state, "date": chosen.isoformat()})
+    shown = {**state, "date": chosen.isoformat()}
+    await ctx.set_focus(CONFIRM_STEP, shown)
+    confirm = (marked(CONFIRM_BUTTON, shown), texts.CONFIRM)
     await ctx.reply(
         "AD-023",
-        buttons=_named(ctx, _CONFIRM_BUTTONS),
+        buttons=_named(ctx, (confirm, (CHANGE_BUTTON, texts.CHANGE))),
         holder=state["holder_name"],
         areas=area_list(state["areas"], ctx.texts),
         name=state["name"],
@@ -650,11 +646,16 @@ async def _take_date(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:
     )
 
 
-async def _start_cover(ctx: ModuleContext, *, menu: _Screen) -> None:
-    """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013)."""
+async def _start_cover(ctx: ModuleContext, rest: str, *, menu: _Screen) -> None:
+    """Store the cover and tell the admin, the holder and the covered person (AD-025 to AD-027, E-D013).
+
+    An old "Confirmar" only shows the menu.
+    """
     state = _step_state(ctx, CONFIRM_STEP)
-    if state is None:
+    if state is None or not is_open(ctx, rest.removeprefix(MARK)):
         await menu(ctx)
+        if state is not None:
+            await ctx.set_focus(CONFIRM_STEP, state)  # the newer confirm card keeps waiting
         return
     chosen = date.fromisoformat(state["date"])
     ends_at = cover_end(chosen, ctx.timezone)

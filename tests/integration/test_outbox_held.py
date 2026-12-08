@@ -330,3 +330,34 @@ async def test_a_taken_back_row_goes_out_when_they_wrote_while_it_was_away(
     await sender.send_pending()
 
     assert whatsapp.sent == ["aviso"]
+
+
+async def test_the_sweep_leaves_an_unswept_row_for_the_person_s_own_message(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-Q8, E-D276: a taken-back summary is not released by the sweep, so it cannot skip the check."""
+    await _reset(db_pool)
+    await _queue(db_pool, "resumen", "aviso")
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "UPDATE outbox SET payload_json = jsonb_set(payload_json, '{rule_id}', '\"K-012\"') "
+            "WHERE payload_json->>'text' = 'resumen'"
+        )
+    whatsapp = _WindowedChannel()
+
+    async def refused(_row: OutboxRow) -> str | None:
+        await _writes(db_pool)
+        whatsapp.open = True
+        raise PermanentSendError("gave up")
+
+    sender = OutboxSender(
+        db_pool,
+        {"whatsapp": whatsapp, "telegram": refused},
+        policy=HoldPolicy(reachable={"telegram": {PERSON}}, unswept=("K-012",)),
+    )
+
+    await sender.send_pending()
+    await sender.send_pending()
+
+    assert whatsapp.sent == ["aviso"]
+    assert await _waiting(db_pool) == ["resumen"]

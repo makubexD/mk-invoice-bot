@@ -132,7 +132,7 @@ async def test_telegram_summary_lists_the_pending_expense_and_opens_it(db_pool: 
     card = await run.press(listed.buttons[0].id)
 
     assert "1 gasto sin documento." in summary.payload["text"]
-    assert button["id"] == PENDING_PRESS
+    assert button["id"] == f"{PENDING_PRESS}:gastos,admin"
     assert [row.title for row in listed.buttons] == [expense.number]
     assert [message.rule_id for message in card] == ["GA-009"]
 
@@ -156,11 +156,11 @@ async def test_whatsapp_summary_waits_behind_the_template_then_opens_the_expense
     await _press_template_button(run.chat, NOTICES_PRESS)
     assert len(await _outbox(db_pool, after=queued.id)) == 1
     await sender.send_pending()
-    [listed] = await run.chat.press(PENDING_PRESS)
+    [listed] = await run.chat.press(f"{PENDING_PRESS}:gastos,admin")
     card = await run.press(listed.buttons[0].id)
 
     delivered = meta.sent[-1]["interactive"]
     assert "1 gasto sin documento." in delivered["body"]["text"]
-    assert [row["reply"]["id"] for row in delivered["action"]["buttons"]] == [PENDING_PRESS]
+    assert [row["reply"]["id"] for row in delivered["action"]["buttons"]] == [f"{PENDING_PRESS}:gastos,admin"]
     assert [row.title for row in listed.buttons] == [expense.number]
     assert [message.rule_id for message in card] == ["GA-009"]

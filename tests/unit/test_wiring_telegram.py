@@ -403,7 +403,7 @@ async def _redeem_with_fakes(
         services=SimpleNamespace(db_senders=senders), front_door=SimpleNamespace(registry=None)
     )
     return await telegram_module._redeem_start(
-        cast(Any, pool), cast(Any, erp), cast(Any, refresher), cast(Any, None)
+        cast(Any, pool), cast(Any, erp), cast(Any, None), cast(Any, refresher), cast(Any, None)
     )
 
 

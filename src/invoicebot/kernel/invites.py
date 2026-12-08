@@ -2,9 +2,10 @@
 
 Telegram sends ``/start inv-<code>`` (E-D011); WhatsApp sends ``inv-<code>`` (E-D215).
 
-Everything runs in the caller's transaction. The invite row's lock (``take_invite``) is what
-serializes two taps of one code; a loser re-reads the committed row. Codes are secrets: nothing
-here logs or stores one; the webhook logs the outcome.
+Everything runs in the caller's transaction. A sender's lock serializes their codes, and the invite
+row's lock (``take_invite``) two senders of one code; a loser re-reads the committed row. A code works
+only while its maker is active and holds ``admin``. Codes are secrets: nothing here
+logs or stores one; the webhook logs the outcome.
 """
 
 from __future__ import annotations
@@ -39,6 +40,7 @@ _LINKED_NOTICE = "AD-096"
 _REFUSAL = "K-003"
 #: Wrong codes a sender may send in 24 hours before the rest are ignored (R-K28).
 _MAX_CODE_FAILURES = 5
+_FAILURES_LOCK = "k_code_failures:"
 #: The only text the stored inbound row keeps of the ``/start``: never the code.
 _STORED_START_TEXT = "/start"
 
@@ -77,28 +79,35 @@ class _Arrival:
 
 
 async def redeem(
-    conn: AsyncConnection[Any], start: InviteStart, *, services: KernelServices, registry: Registry
+    conn: AsyncConnection[Any],
+    start: InviteStart,
+    *,
+    services: KernelServices,
+    registry: Registry,
+    roles: Roles,
 ) -> Redeemed | Refused | None:
     """Redeem the invite ``start`` names for its Telegram sender (R-K19).
 
     Return ``Redeemed`` for a fresh invite, ``Refused`` the first time a used or expired code is
-    presented, and None when the start must be ignored: an address already known, an unknown code, a
-    double tap or a redelivery. Does not commit. The new person joins ``services.db_senders`` as
-    the last step, so when the commit fails the caller removes ``Redeemed.person`` again.
+    presented or its maker lost ``admin``, and None when the start must be ignored: an address already
+    known, an unknown code, a double tap or a redelivery. Does not commit. The new person joins
+    ``services.db_senders`` as the last step, so when the commit fails the caller
+    removes ``Redeemed.person`` again.
     """
     sender_id = start.telegram_user_id
     known = await store.person_by_telegram(conn, sender_id)
     if known is not None or services.address_taken(_TELEGRAM, str(sender_id)):
         return None
     sender_key = sender_hash(services.code_key, str(sender_id))
-    if await store.code_failures(conn, sender_key) >= _MAX_CODE_FAILURES:
+    if not await _may_try(conn, sender_key):
         return None
     code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
-    if invite is not None:
+    if invite is None:
+        await store.add_code_failure(conn, sender_key)
+    elif await _maker_may(conn, roles, invite.created_by):
         arrival = _Arrival(_TELEGRAM, start.external_id, start.received_at, telegram_user_id=sender_id)
         return await _admit(conn, arrival, invite, code_hash, services, registry)
-    await store.add_code_failure(conn, sender_key)
     return await _refuse_or_ignore(conn, start, code_hash, registry.texts[_REFUSAL])
 
 
@@ -113,10 +122,11 @@ async def redeem_whatsapp(
     """Redeem an invite or a link code an unknown WhatsApp sender sent (R-K26, E-D215).
 
     A sender without a user id can take an invite with a free number, never a link code (E-D221).
-    None when the code is unknown, used or expired, or its person left. Does not commit; as
+    None when the code is unknown, used or expired, its person left or its maker may no longer
+    give it. Does not commit; as
     in ``redeem``, a new person joins ``services.db_senders`` as the last step.
     """
-    if await store.code_failures(conn, start.digest) >= _MAX_CODE_FAILURES:
+    if not await _may_try(conn, start.digest):
         return None
     number = start.number
     # Held by someone who left: the new person is known by the user id alone, when there is one.
@@ -127,6 +137,8 @@ async def redeem_whatsapp(
     code_hash = hash_code(services.code_key, start.code)
     invite = await store.take_invite(conn, code_hash, start.received_at)
     if invite is not None:
+        if not await _maker_may(conn, roles, invite.created_by):
+            return None
         arrival = _Arrival(
             _WHATSAPP, start.external_id, start.received_at, whatsapp=number, user_id=start.user_id
         )
@@ -139,6 +151,22 @@ async def redeem_whatsapp(
         return None
     binding = Binding(start.user_id, link.profile_id)
     return await _link(conn, start, (binding, link), services=services, registry=registry, roles=roles)
+
+
+async def _may_try(conn: AsyncConnection[Any], sender_key: str) -> bool:
+    """Whether this sender has wrong codes left; locks them, so their codes count one by one (R-K28)."""
+    await conn.execute(store.LOCK_SQL, (_FAILURES_LOCK + sender_key,))
+    return await store.code_failures(conn, sender_key) < _MAX_CODE_FAILURES
+
+
+async def _maker_may(conn: AsyncConnection[Any], roles: Roles, maker: str) -> bool:
+    """Whether whoever made the code is still here and holds ``admin`` now (R-K19, R-K26)."""
+    # Locks the grant first, so a revoke running now is either waited for or waits for this code.
+    await conn.execute(store.LOCK_GRANT_SQL, (maker, _ADMIN_MODULE))
+    if await store.person_left(conn, maker):
+        return False
+    granted = await store.granted_areas(conn, maker, await store.db_now(conn))
+    return _ADMIN_MODULE in areas_for(roles.of(maker), granted)
 
 
 async def _link(
@@ -154,7 +182,9 @@ async def _link(
     binding, link = taken
     people = await store.list_people(conn)
     person = next((p for p in people if p.profile_id == link.profile_id), None)
-    if person is None:
+    if person is None or not (
+        roles.may_link(link.created_by, person.profile_id) and await _maker_may(conn, roles, link.created_by)
+    ):
         return None
     now = await store.db_now(conn)
     await bind(conn, binding)

@@ -1,5 +1,6 @@
 """Integration tests: redeeming invite and link codes from WhatsApp (R-K26, E-D215)."""
 
+import asyncio
 from dataclasses import replace
 from datetime import UTC, datetime, timedelta
 from typing import Any
@@ -25,6 +26,8 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 NOW = datetime(2026, 12, 7, 12, 0, tzinfo=UTC)
 CREATOR = "wa-invite-creator"
 OWNER = "wa-invite-owner"
+LOST = "wa-invite-lost-admin"
+ROLES = Roles(OWNER, frozenset({CREATOR}))
 
 
 async def _noop(*_args: object) -> None:
@@ -58,25 +61,26 @@ def _number() -> str:
     return f"51{uuid4().int % 10**9:09d}"
 
 
-async def _invite(pool: Pool, *, ttl: timedelta = timedelta(hours=24)) -> str:
+async def _invite(pool: Pool, *, ttl: timedelta = timedelta(hours=24), by: str = CREATOR) -> str:
     code = new_invite_code()
-    invite = store.Invite("Ana", frozenset({"ventas"}), CREATOR)
+    invite = store.Invite("Ana", frozenset({"ventas"}), by)
     async with pool.connection() as conn:
         await store.create_invite(conn, hash_code(CODE_KEY, code), invite, NOW - timedelta(days=1), NOW + ttl)
     return code
 
 
-async def _link_code(pool: Pool, profile_id: str) -> str:
+async def _link_code(pool: Pool, profile_id: str, *, by: str = CREATOR) -> str:
     code = new_invite_code()
-    link = store.LinkCode(profile_id, CREATOR)
+    link = store.LinkCode(profile_id, by)
     async with pool.connection() as conn:
         await store.create_link_code(conn, hash_code(CODE_KEY, code), link, NOW, NOW + timedelta(hours=24))
     return code
 
 
-async def _redeem(pool: Pool, start: CodeStart, services: KernelServices) -> Redeemed | Linked | None:
+async def _redeem(
+    pool: Pool, start: CodeStart, services: KernelServices, roles: Roles = ROLES
+) -> Redeemed | Linked | None:
     async with pool.connection() as conn, conn.transaction():
-        roles = Roles(OWNER, frozenset())
         return await redeem_whatsapp(conn, start, services=services, registry=_registry(), roles=roles)
 
 
@@ -217,3 +221,66 @@ async def test_a_taken_number_without_a_user_id_leaves_the_invite_unused(db_pool
         db_pool, "SELECT used_at FROM k_invites WHERE code_hash = %s", hash_code(CODE_KEY, code)
     )
     assert used is None
+
+
+async def _lose_admin(pool: Pool) -> None:
+    async with pool.connection() as conn:
+        await store.grant(conn, LOST, "admin", OWNER, NOW)
+        await store.revoke(conn, LOST, "admin")
+
+
+async def test_an_invite_whose_maker_lost_admin_is_ignored(db_pool: Pool) -> None:
+    """R-K26: no person, no binding and no reply."""
+    await _lose_admin(db_pool)
+    start = _start(await _invite(db_pool, by=LOST))
+    services = _services()
+    before = await _rows(db_pool, "SELECT (SELECT count(*) FROM k_people), (SELECT count(*) FROM outbox)")
+
+    assert await _redeem(db_pool, start, services) is None
+
+    assert await _binding(db_pool, start.user_id) is None
+    after = await _rows(db_pool, "SELECT (SELECT count(*) FROM k_people), (SELECT count(*) FROM outbox)")
+    assert after == before
+
+
+async def test_a_link_code_whose_maker_lost_admin_does_nothing(db_pool: Pool) -> None:
+    """R-K26: no binding, no audit row and no welcome."""
+    await _lose_admin(db_pool)
+    async with db_pool.connection() as conn:
+        person = await store.add_db_person(conn, "Rosa", now=NOW)
+    start = _start(await _link_code(db_pool, person.profile_id, by=LOST))
+
+    assert await _redeem(db_pool, start, _services()) is None
+
+    assert await _binding(db_pool, start.user_id) is None
+    assert await _rows(db_pool, "SELECT 1 FROM k_audit WHERE subject = %s", person.profile_id) == []
+    assert await _rows(db_pool, 'SELECT 1 FROM outbox WHERE "to" = %s', person.profile_id) == []
+
+
+@pytest.mark.parametrize("by_self", [True, False], ids=["the owner", "another admin"])
+async def test_only_the_owner_links_the_owner(db_pool: Pool, by_self: bool) -> None:
+    """E-D215: a link code for the owner works only when the owner made it."""
+    async with db_pool.connection() as conn:
+        person = await store.add_db_person(conn, "Jefa", now=NOW)
+    maker = person.profile_id if by_self else CREATOR
+    start = _start(await _link_code(db_pool, person.profile_id, by=maker))
+    roles = Roles(person.profile_id, frozenset({CREATOR}))
+
+    outcome = await _redeem(db_pool, start, _services(), roles)
+
+    assert outcome == (Linked(person.profile_id) if by_self else None)
+
+
+async def test_two_wrong_codes_of_one_sender_are_counted_one_after_the_other(db_pool: Pool) -> None:
+    """R-K28: the second waits for the first's commit, so both are counted."""
+    start = _start(new_invite_code())
+    async with db_pool.connection() as conn, conn.transaction():
+        await redeem_whatsapp(conn, start, services=_services(), registry=_registry(), roles=ROLES)
+        second = asyncio.create_task(_redeem(db_pool, replace(start, code=new_invite_code()), _services()))
+        done, _pending = await asyncio.wait({second}, timeout=0.5)
+        assert not done
+    await second
+
+    assert await _rows(
+        db_pool, "SELECT count(*) FROM k_code_failures WHERE sender_key = %s", start.digest
+    ) == [(2,)]

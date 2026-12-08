@@ -81,9 +81,12 @@ from invoicebot.fetchers.qr_url import QR_URL_FETCHER, QrUrlFetcher, allowed_hos
 from invoicebot.fetchers.sunat_sol import SECRETS, SOL_HELPER_COMMAND, SunatSolFetcher
 from invoicebot.github.app_token import GitHubApp, GitHubTokenError
 from invoicebot.github.transport import GitHubHooks, TokenSource, make_github_transport
+from invoicebot.kernel.access import Roles
 from invoicebot.kernel.files import ChannelMedia
 from invoicebot.kernel.front_door import FrontDoor
+from invoicebot.kernel.held import CHECKED_ON_RELEASE
 from invoicebot.kernel.people import INVITE_PATTERN
+from invoicebot.kernel.readers import SendCheck
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
@@ -127,6 +130,7 @@ from invoicebot.pipeline.handlers import EXTRACT_STEP, make_download_handler
 from invoicebot.pipeline.intake import DOWNLOAD_STEP
 from invoicebot.pipeline.intake_config import (
     LAPTOP_ADAPTER,
+    admin_profiles,
     intake_settings,
     laptop_flow_ids,
     lists_laptop,
@@ -241,7 +245,14 @@ def _hold_policy(cfg: Config, wirings: Sequence[ChannelWiring], pool: Pool) -> H
         reachable={wiring.name: wiring.anytime for wiring in wirings if wiring.anytime is not None},
         limits=cfg.limits.held_notices,
         on_overflow=partial(alert_held_overflow, pool, cfg),
+        unswept=CHECKED_ON_RELEASE,
     )
+
+
+def _send_check(cfg: Config, erp: ErpWiring | None) -> SendCheck:
+    """Stop a row about an area its person lost; with ERP off the grants still count (E-D277)."""
+    roles = Roles(cfg.owner.profile, admin_profiles(cfg))
+    return SendCheck(roles, () if erp is None else erp.front_door.registry.modules)
 
 
 def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[ChannelBuilder, ...]:
@@ -518,7 +529,9 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             **{wiring.name: wiring.transport for wiring in wirings},
             **_github_transports(cfg, github_app, http, pool),
         }
-        sender = OutboxSender(pool, transports, policy=_hold_policy(cfg, wirings, pool))
+        sender = OutboxSender(
+            pool, transports, policy=_hold_policy(cfg, wirings, pool), may_send=_send_check(cfg, erp)
+        )
         _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(
             cfg,

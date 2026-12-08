@@ -36,6 +36,9 @@ NOW = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)
 CODE = "ABCDEFGH"
 OTHER_CODE = "JKMNPQRS"
 CREATOR = "owner-profile"
+CONFIG_ADMIN = "config-admin"
+DB_ADMIN = "p-admin"
+ROLES = Roles(CREATOR, frozenset({CONFIG_ADMIN}))
 USER = 7001
 OTHER_USER = 7002
 CONFIG_USER = 7003
@@ -101,8 +104,9 @@ async def _open_invite(
     *,
     expires_at: datetime | None = None,
     areas: frozenset[str] = AREAS,
+    by: str = CREATOR,
 ) -> None:
-    invite = store.Invite("Ana", areas, CREATOR)
+    invite = store.Invite("Ana", areas, by)
     async with db_pool.connection() as conn:
         await store.create_invite(
             conn, hash_code(CODE_KEY, code), invite, NOW, expires_at or NOW + timedelta(hours=24)
@@ -117,7 +121,7 @@ async def _redeem(
 ) -> Redeemed | Refused | None:
     """Redeem in its own connection and transaction, as the caller does."""
     async with db_pool.connection() as conn, conn.transaction():
-        return await redeem(conn, start, services=services, registry=registry)
+        return await redeem(conn, start, services=services, registry=registry, roles=ROLES)
 
 
 async def _rows(db_pool: AsyncConnectionPool[AsyncConnection[Any]], query: str, *args: object) -> list[Any]:
@@ -273,7 +277,7 @@ async def test_same_code_from_another_telegram_id_is_refused_once(
 async def test_concurrent_double_tap_redeems_once_and_ignores_the_loser(
     db_pool: AsyncConnectionPool[AsyncConnection[Any]],
 ) -> None:
-    """R-K19 two redeems of one code by one id overlap on the row lock: one Redeemed, one None, no K-003."""
+    """R-K19 one id's two redeems overlap on its lock: one Redeemed, one None, no K-003."""
     await _open_invite(db_pool)
     services_first, services_second = _services(), _services()
 
@@ -283,7 +287,7 @@ async def test_concurrent_double_tap_redeems_once_and_ignores_the_loser(
         first_task = group.create_task(_redeem_and_hold(db_pool, services_first, holding, release))
         await holding.wait()
         second_task = group.create_task(_redeem(db_pool, _start(external_id="tg-start-2"), services_second))
-        await _wait_until_a_take_invite_waits(db_pool)
+        await _wait_until_the_second_redeem_waits(db_pool)
         assert not second_task.done()
         release.set()
 
@@ -302,27 +306,27 @@ async def _redeem_and_hold(
     holding: asyncio.Event,
     release: asyncio.Event,
 ) -> Redeemed | Refused | None:
-    """Redeem, then keep the transaction open (the invite row locked) until ``release`` is set."""
+    """Redeem, then keep the transaction open (the sender locked) until ``release`` is set."""
     async with db_pool.connection() as conn, conn.transaction():
-        result = await redeem(conn, _start(), services=services, registry=REGISTRY)
+        result = await redeem(conn, _start(), services=services, registry=REGISTRY, roles=ROLES)
         holding.set()
         await release.wait()
     return result
 
 
-async def _wait_until_a_take_invite_waits(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
-    """Return once another backend is blocked on a lock inside the take-invite UPDATE."""
+async def _wait_until_the_second_redeem_waits(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) -> None:
+    """Return once another backend is blocked on the sender's advisory lock (R-K28)."""
     for _ in range(BLOCKED_POLLS):
         blocked = await _rows(
             db_pool,
             """SELECT 1 FROM pg_stat_activity
                WHERE datname = current_database() AND pid <> pg_backend_pid()
-                 AND wait_event_type = 'Lock' AND query LIKE '%%UPDATE k_invites%%SET used_at%%'""",
+                 AND wait_event_type = 'Lock' AND query LIKE '%%pg_advisory_xact_lock%%'""",
         )
         if blocked:
             return
         await asyncio.sleep(POLL_S)
-    raise AssertionError("the second redeem never blocked on the invite row")
+    raise AssertionError("the second redeem never blocked on the sender's lock")
 
 
 async def test_expired_code_is_refused_once_then_ignored(
@@ -419,3 +423,51 @@ async def test_after_five_wrong_codes_even_the_right_one_is_ignored_for_a_day(
 
     assert blocked is None
     assert isinstance(later, Redeemed)
+
+
+async def test_a_code_whose_maker_lost_admin_admits_nobody(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19 the code is spent, refused once, and no person or grant is written."""
+    await _open_invite(db_pool, by=DB_ADMIN)
+    async with db_pool.connection() as conn:
+        await store.grant(conn, DB_ADMIN, "admin", CREATOR, NOW)
+        await store.revoke(conn, DB_ADMIN, "admin")
+    services = _services()
+
+    assert await _redeem(db_pool, _start(), services) == Refused(KERNEL.entries["K-003"])
+    assert await _redeem(db_pool, _start(), services) is None
+
+    assert await _counts(db_pool) == (0, 0, 0, 0)
+    assert await _rows(db_pool, "SELECT count(*) FROM k_grants") == [(0,)]
+    assert await _invite_state(db_pool) == (True, True)
+
+
+@pytest.mark.parametrize("maker", [CREATOR, CONFIG_ADMIN, DB_ADMIN], ids=["owner", "config", "granted"])
+async def test_a_code_whose_maker_holds_admin_admits(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]], maker: str
+) -> None:
+    """R-K19 the owner and a config admin need no grant of their own."""
+    await _open_invite(db_pool, by=maker)
+    if maker == DB_ADMIN:
+        async with db_pool.connection() as conn:
+            await store.grant(conn, DB_ADMIN, "admin", CREATOR, NOW)
+
+    assert isinstance(await _redeem(db_pool, _start(), _services()), Redeemed)
+
+
+async def test_a_code_whose_maker_was_deactivated_admits_nobody(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19 a person removed from the config keeps the grant row, and their code no longer works."""
+    await _open_invite(db_pool, by=DB_ADMIN)
+    async with db_pool.connection() as conn:
+        await store.grant(conn, DB_ADMIN, "admin", CREATOR, NOW)
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active) "
+            "VALUES (%s, 'Ana Ejemplo', 'config', false) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = false",
+            (DB_ADMIN,),
+        )
+
+    assert await _redeem(db_pool, _start(), _services()) == Refused(KERNEL.entries["K-003"])

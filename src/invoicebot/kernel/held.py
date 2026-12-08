@@ -5,21 +5,26 @@ What is held, and where, is :mod:`invoicebot.queue.held`'s job.
 
 from __future__ import annotations
 
-from collections.abc import Container
+from collections.abc import Container, Iterable
 from typing import Any, Final
 
 from psycopg import AsyncConnection
 
 from invoicebot.channels.base import InboundMessage, OutboundMessage
 from invoicebot.config.models import HeldNotices
+from invoicebot.kernel import texts_es
 from invoicebot.kernel.config import NoticeTemplate
+from invoicebot.kernel.readers import reader
+from invoicebot.kernel.registry import Module
 from invoicebot.queue import held
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import touch_window, window_open
 
 #: The payload of the template's "Ver avisos" quick reply: the press only has to release.
 NOTICES_PRESS = "k_avisos"
-_CHANNEL: Final = "whatsapp"
+CHANNEL: Final = "whatsapp"
+#: What only the person's own message releases, after ``release`` has checked it (E-D276).
+CHECKED_ON_RELEASE: Final = (texts_es.SUMMARY_TEXT,)
 
 
 class HeldNotice:
@@ -45,7 +50,7 @@ class HeldNotice:
                 "SELECT 1 FROM k_held_template t "
                 "LEFT JOIN channel_windows w ON w.channel = %s AND w.recipient = t.profile_id "
                 "WHERE t.profile_id = %s AND t.sent_at > coalesce(w.last_inbound_at, '-infinity')",
-                (_CHANNEL, recipient),
+                (CHANNEL, recipient),
             )
             return await cur.fetchone() is None
 
@@ -59,14 +64,22 @@ class HeldNotice:
             )
 
 
-async def release(conn: AsyncConnection[Any], message: InboundMessage, limits: HeldNotices) -> None:
+async def release(
+    conn: AsyncConnection[Any],
+    message: InboundMessage,
+    limits: HeldNotices,
+    modules: Iterable[Module],
+) -> None:
     """On a WhatsApp message, open the person's window and queue what was held, oldest first (R-Q8).
 
     One transaction of its own, before the message is handled, so the held messages go out first.
+    What is about an area they no longer hold is dropped first (E-D277). ``modules`` are the enabled ones.
     """
-    if message.channel != _CHANNEL:
+    if message.channel != CHANNEL:
         return
     async with conn.transaction():
-        await touch_window(conn, _CHANNEL, message.profile_id, message.received_at)
-        if await window_open(conn, _CHANNEL, message.profile_id):  # not a late redelivery
+        await touch_window(conn, CHANNEL, message.profile_id, message.received_at)
+        if await window_open(conn, CHANNEL, message.profile_id):  # not a late redelivery
+            now = await reader(conn, message.profile_id, message.sender_role, modules)
+            await held.give_up_unless(conn, message.profile_id, now.may_read, held.AREA_LOST)
             await held.release(conn, limits, message.profile_id)

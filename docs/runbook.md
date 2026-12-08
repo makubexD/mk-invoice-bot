@@ -559,6 +559,7 @@ The ERP modules sit in front of capture; capture works the same with every modul
 **Late WhatsApp notices cost nothing (E-D220).** Keep no payment card on the WhatsApp account. A notice outside the
 24-hour window goes to the person's Telegram, or waits until they write on WhatsApp. If you ever add a card and
 approve the templates, switch them on with `/admin` → **Ajustes** → **WhatsApp** → **Pago de WhatsApp**.
+
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of
@@ -895,6 +896,35 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   To drop the full Drive access too, remove the app in the Google account's security page, then sign in again (§1)
   for what capture needs.
 
+#### Libro de bancos: first load and parallel run (R-G36–R-G38)
+
+The bot builds "Libro de bancos" from its database, one tab per year and `Todos`, while the old book goes on as
+before. Switching over is not built yet (R-G39, E-D041). Gastos must already be on.
+
+1. In the book's Drive folder, signed in as the account of `modules.expenses.account`, create an empty spreadsheet
+   named "Libro de bancos". Leave its tabs to the bot: it never overwrites a tab that already holds data.
+2. In `erp.yaml`, set `modules.expenses.generated_book` to its id. Optionally set `book_totals`: for each bank and
+   currency, the two cells in rows 1 to 6 of the book that total money in and out (`config/erp.example.yaml`). Check
+   the file and restart (§19 step 1).
+3. Dry run, which saves nothing:
+
+   ```bash
+   podman exec "$APP" invoicebot expenses-book-load --dry-run
+   ```
+
+   It prints the rows read and new, the unreadable row numbers, the sums per bank and currency and, with
+   `book_totals`, where they differ from the book's own. Fix an unreadable date or amount in the sheet, and look into
+   each difference (a total formula with a fixed row range may leave rows out), then run it again.
+
+4. Run it without `--dry-run`. Then load each older year's tab, dry run first:
+   `invoicebot expenses-book-load --tab 2025`. Every tab is read from the configured first row. Running a load again
+   adds nothing twice. "a bot row is still being appended" means wait a few minutes.
+5. After `copy_delay_minutes`, check that the new file has the year tabs and `Todos`, and that their totals match
+   the load's sums. A log line `holds data the bot did not write` names a tab to empty or delete.
+
+From then on each monthly check ends with "Libro antiguo y libro nuevo". The bot keeps reading only the configured
+tab: after a change typed in an older one, load that tab again.
+
 ### Estados de cuenta (R-G29–R-G35)
 
 Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `admin`. It is off until you follow
@@ -990,9 +1020,8 @@ factura or boleta to the company's RUC; it is filed in one Drive folder, under `
 row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused. It is off until you turn it on.
 
 - **Turn it on.**
-  1. Make the Drive folder and the spreadsheet tab. Type this header in row 1 of the tab, one cell each; nothing
-     writes it: `Clave`, `Persona`, `Fecha`, `RUC`, `Razón social`, `Tipo`, `Serie-Número`, `Base`, `IGV`, `Total`,
-     `Estado SUNAT`, `Foto`, `PDF`.
+  1. Make the Drive folder and the spreadsheet tab. Leave the tab empty: the bot writes the header in row 1 within a
+     minute of starting, and before it files the first receipt. A tab that already holds anything is left as it is.
   2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
      `config/erp.example.yaml`.
   3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.
@@ -1002,7 +1031,7 @@ row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused
 - **Do not share the sheet or the folder with senders.** Each sender's confirmation carries the row and folder
   links, and the tab holds everyone's receipts: never set it to "anyone with the link".
 - **Read "Estado SUNAT" before you pay one back:** a sender can file a receipt SUNAT does not confirm.
-- **Later changes.** "Ajustes" changes the folder and the sheet. A new tab needs the header too.
+- **Later changes.** "Ajustes" changes the folder and the sheet. On an empty new tab the bot writes the header too.
 - **What the person can do.** `/estado`, `/pendientes`, `/cancelar` and `/reprocesar`, on their own receipts only.
 
 ### Quotations: the proforma template (R-Q30, P5, E-D270)

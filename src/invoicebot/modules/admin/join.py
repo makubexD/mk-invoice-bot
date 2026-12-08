@@ -1,4 +1,4 @@
-"""The admin's side of requests to join: let in or reject (R-K33), and erase the expired ones.
+"""The admin's side of requests to join: list, let in or reject (R-K33), and erase the expired ones.
 
 The requests themselves are the kernel's; the area screen is the invite's.
 """
@@ -9,12 +9,52 @@ from collections.abc import Mapping
 from datetime import time
 from typing import Any
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel import join_requests
 from invoicebot.kernel.registry import ModuleContext, ModuleTask, TaskContext
+from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.texts_es import MORE_PEOPLE
 
 _ANSWERED = "AD-142"
 _REJECTED = "AD-141"
 _ADDED = "AD-017"
+_CARD = "AD-140"
+_LIST_TITLE = "AD-168"
+_LIST = "AD-169"
+LIST_BUTTON = "ad_jlist"
+ROW_PREFIX = "ad_jreq_"
+
+
+async def list_button(ctx: ModuleContext) -> Button | None:
+    """The "Solicitudes (n)" button, or None while nobody is waiting (AD-168)."""
+    count = len(await join_requests.waiting(ctx.conn))
+    return Button(id=LIST_BUTTON, title=ctx.texts[_LIST_TITLE].format(n=count)) if count else None
+
+
+async def show_list(ctx: ModuleContext) -> None:
+    """List the waiting requests, oldest first, one row each (AD-169, R-K33)."""
+    asked = await join_requests.waiting(ctx.conn)
+    if not asked:
+        await ctx.reply(_ANSWERED)
+        return
+    rows = tuple(
+        Button(
+            id=f"{ROW_PREFIX}{one.id}",
+            title=(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS],
+        )
+        for one in asked[:PAGE_ROWS]
+    )
+    rest = len(asked) - len(rows)
+    more = "\n" + ctx.texts[MORE_PEOPLE].format(count=rest) if rest else ""
+    await ctx.reply(_LIST, buttons=rows, more=more)
+
+
+async def show_card(ctx: ModuleContext, raw_id: str) -> None:
+    """Show the picked request with "Aprobar" and "Rechazar" (AD-140)."""
+    if (asked := await open_request(ctx, raw_id)) is None:
+        return
+    values, buttons = join_requests.card(ctx.texts, asked.id, asked)
+    await ctx.reply(_CARD, buttons=buttons, **values)
 
 
 async def open_request(ctx: ModuleContext, raw_id: str) -> join_requests.Pending | None:

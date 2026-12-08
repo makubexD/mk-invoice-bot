@@ -19,7 +19,7 @@ from psycopg.rows import class_row
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.storage import DriveItem
 from invoicebot.modules.bank import api as bank_api
-from invoicebot.modules.expenses import book_owner, changes, drive, expenses, names
+from invoicebot.modules.expenses import book_owner, changes, drive, expenses, names, totals
 from invoicebot.modules.expenses.records import BookRow, Expense
 
 Conn = AsyncConnection[Any]
@@ -90,7 +90,9 @@ async def run(
         shared_numbers=_shared(counted.keys(), counted),
         pending_with_pdf=await _pending_with_pdf(folders_children, counted.values()),
         overpaid=await _overpaid(conn, live),
-        bank=await bank_api.month_lines(conn, erp, year, month, _totals(rows, (year, month)))
+        bank=await bank_api.month_lines(
+            conn, erp, year, month, totals.by_bank(r for r in rows if _in_month(r, (year, month)))
+        )
         if banked
         else (),
     )
@@ -222,20 +224,3 @@ async def _overpaid(conn: Conn, live: Sequence[Expense]) -> tuple[str, ...]:
         if paid.get(expense.invoice_currency, Decimal(0)) > expense.invoice_total:
             found.append(expense.number)
     return tuple(sorted(found))
-
-
-def _totals(rows: Sequence[BookRow], month: Month) -> dict[tuple[str, str], bank_api.BookTotals]:
-    """Sum the month's rows by sheet code and currency."""
-    zero = Decimal(0)
-    totals: dict[tuple[str, str], tuple[Decimal, Decimal]] = {}
-    for row in (r for r in rows if _in_month(r, month)):
-        for currency, money_in, money_out in (
-            ("PEN", row.in_pen, row.out_pen),
-            ("USD", row.in_usd, row.out_usd),
-        ):
-            before = totals.get((row.sheet_code, currency), (zero, zero))
-            totals[(row.sheet_code, currency)] = (
-                before[0] + (money_in or zero),
-                before[1] + (money_out or zero),
-            )
-    return {key: bank_api.BookTotals(total_in, total_out) for key, (total_in, total_out) in totals.items()}

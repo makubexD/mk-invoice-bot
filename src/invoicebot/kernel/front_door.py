@@ -38,7 +38,7 @@ from invoicebot.kernel.registry import (
     area_list,
     command_word,
 )
-from invoicebot.kernel.summary import PENDING_PRESS, answer_pending
+from invoicebot.kernel.summary import answer_pending, is_pending_press
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.pipeline.intake import LOCK_PREFIX
 from invoicebot.pipeline.outgoing import Addressee, queue_message
@@ -106,7 +106,7 @@ def _button_decision(
 ) -> Decision:
     """Decide a button press: a module's by prefix, a file question's by the kernel's ids (D3)."""
     button = msg.button_id or ""
-    if button == PENDING_PRESS:
+    if is_pending_press(button):
         return ShowPending()
     if button == NOTICES_PRESS:
         return Swallow()  # R-Q8: the release before this decision was all it asked for
@@ -204,7 +204,7 @@ class FrontDoor:
 
     async def __call__(self, conn: AsyncConnection[Any], msg: InboundMessage) -> bool:
         """Run ``msg`` through a module and return True, or return False with the connection idle."""
-        await release(conn, msg, self.held_limits)
+        await release(conn, msg, self.held_limits, self.registry.modules)
         async with conn.transaction():
             focus = await store.get_focus(conn, msg.profile_id)
         decision = decide(msg, self.registry, focus, self.focus_timeout, self.registry.bot_commands)

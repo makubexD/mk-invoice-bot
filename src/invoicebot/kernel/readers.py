@@ -1,0 +1,96 @@
+"""Whether a person may still read a message about an area (R-Q8, R-K11, E-D277).
+
+The outbox asks right before a send, and the release of held messages asks before it queues them.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Iterable, Mapping, Sequence
+from dataclasses import dataclass
+from typing import Any, Final
+
+from psycopg import AsyncConnection
+
+from invoicebot.channels.base import SenderRole
+from invoicebot.kernel import store, texts_es
+from invoicebot.kernel.access import Roles, areas_for
+from invoicebot.kernel.registry import BUSINESS_AREAS, Module
+from invoicebot.kernel.summary import may_still_read
+from invoicebot.queue.outbox import OutboxRow
+
+#: The text id prefixes that tell their area, kept here so a switched-off module's rows are checked too.
+_AREAS_BY_PREFIX: Final = {
+    "AD-": "admin",
+    "BA-": "admin",
+    "CA-": "catalogo",
+    "GA-": "gastos",
+    "VE-": "ventas",
+}
+#: What a module's buttons need, for the pending list (K-015), whose rows are records of several areas.
+_AREAS_BY_BUTTON: Final = {"ban_": "admin", "cat_": "catalogo", "gas_": "gastos", "ven_": "ventas"}
+#: Cover and address notices go to people without ``admin``; AD-006 answers taking away one's own.
+_ANYONE: Final = frozenset({"AD-006", "AD-026", "AD-027", "AD-029", "AD-033", "AD-034"})
+#: Module texts that Ajustes answers a refused value with, to someone who may hold only ``admin``.
+ADMIN_ANSWERS: Final = frozenset({"CA-370", "GA-540", "GA-541", "GA-542", "GA-544", "GA-548"})
+
+
+@dataclass(frozen=True)
+class Reader:
+    """What one person holds now, and which text and button id prefixes need which area."""
+
+    role: SenderRole
+    areas: frozenset[str]
+    areas_by_prefix: Mapping[str, str]
+    areas_by_button: Mapping[str, str]
+
+    def may_read(self, rule_id: str, button_ids: Sequence[str]) -> bool:
+        """Whether a message under ``rule_id`` may still reach them; an area-less one always may."""
+        if rule_id == texts_es.SUMMARY_TEXT:
+            return may_still_read(button_ids, self.role, self.areas)
+        if rule_id in _ANYONE:
+            return True
+        if rule_id in ADMIN_ANSWERS:
+            return "admin" in self.areas
+        if rule_id == texts_es.PENDING_LIST:
+            return all(self._holds(button_id, self.areas_by_button) for button_id in button_ids)
+        return self._holds(rule_id, self.areas_by_prefix)
+
+    def _holds(self, ident: str, needed: Mapping[str, str]) -> bool:
+        return all(area in self.areas for prefix, area in needed.items() if ident.startswith(prefix))
+
+
+async def reader(
+    conn: AsyncConnection[Any], profile_id: str, role: SenderRole, modules: Iterable[Module]
+) -> Reader:
+    """Read ``profile_id``'s areas on the database clock; someone deactivated holds none (R-K19).
+
+    ``modules`` are the enabled ones, so a module with no line above is checked too. Does not commit.
+    """
+    if await store.person_left(conn, profile_id):
+        areas: frozenset[str] = frozenset()
+    else:
+        granted = await store.granted_areas(conn, profile_id, await store.db_now(conn))
+        areas = areas_for(role, granted)
+    business = [m for m in modules if m.area in BUSINESS_AREAS]
+    return Reader(
+        role,
+        areas,
+        {**_AREAS_BY_PREFIX, **{m.catalog.prefix: m.area for m in business}},
+        {**_AREAS_BY_BUTTON, **{m.button_prefix: m.area for m in business}},
+    )
+
+
+@dataclass(frozen=True)
+class SendCheck:
+    """The outbox's last question before a row goes out."""
+
+    roles: Roles
+    modules: tuple[Module, ...] = ()
+
+    async def __call__(self, conn: AsyncConnection[Any], row: OutboxRow) -> bool:
+        """Whether the row's person may still read it; a row with no rule id is not about an area."""
+        rule_id = row.payload.get("rule_id")
+        if not rule_id:
+            return True
+        now = await reader(conn, row.to, self.roles.of(row.to), self.modules)
+        return now.may_read(rule_id, [button["id"] for button in row.payload.get("buttons") or []])

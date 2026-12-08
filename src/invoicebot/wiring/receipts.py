@@ -37,6 +37,7 @@ from invoicebot.pipeline.steps import ATTACH_STEP, DELIVER_STEP, FETCH_STEP, SUN
 from invoicebot.pipeline.validate import VALIDATE_STEP
 from invoicebot.queue.jobs import Job
 from invoicebot.queue.worker import Handler
+from invoicebot.states import DELIVERING
 from invoicebot.store.db import Pool
 from invoicebot.store.invoices import load_invoice_head
 from invoicebot.sunat.key_text import parse_key_text
@@ -223,6 +224,7 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
     target = target_of(registry)
     if target is None:
         return dict(handlers)
+    before_filing = next(m.before_filing for m in registry.modules if m.area == RECEIPTS_AREA)
 
     async def run(job: Job) -> None:
         async with jobs.pool.connection() as conn:
@@ -231,6 +233,10 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
         if person is None:
             await handlers[job.step](job)
             return
+        # A stale job is left to the handler (R-9.4): a Google failure here must not kill it.
+        files = job.step == DELIVER_STEP and head is not None and head.state == DELIVERING
+        if files and before_filing is not None:
+            await before_filing()
         await jobs.build(view(jobs.cfg, person, target()))[job.step](job)
 
     return {**handlers, **{step: run for step in VIEW_STEPS if step in handlers}}
