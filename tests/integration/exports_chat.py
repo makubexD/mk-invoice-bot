@@ -100,13 +100,13 @@ async def add_branch(pool: Pool, party_id: int, name: str, anexo: str | None = "
         return (await parties.add_branch(conn, party_id, new, actor="ana", now=_NOW)).id
 
 
-async def run_gate(chat: CatalogChat, pool: Pool) -> None:
-    """Run the module's 5-minute task once; the chat must have had its first message."""
+async def run_gate(chat: CatalogChat, pool: Pool, name: str = "gate") -> None:
+    """Run one of the module's 5-minute tasks once; the chat must have had its first message."""
     door = chat._intake.front_door  # type: ignore[union-attr]  # a message was delivered
     assert door is not None
     exports = door.registry.by_name(module.NAME)
     assert exports is not None
-    [task] = exports.periodic
+    [task] = [each for each in exports.periodic if each.key == name]
     context = task_context(pool, exports, datetime.now(UTC))
     await task.run(replace(context, owner=OWNER))  # the chat's owner, not the example config's
 

@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from functools import partial
+
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
@@ -15,7 +17,7 @@ from invoicebot.kernel.registry import (
 )
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, handler, ids, screens, screens_files
+from invoicebot.modules.exports import gate, handler, ids, reminders, screens, screens_files
 from invoicebot.modules.exports.settings import ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
@@ -69,5 +71,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         catalog=CATALOG,
         settings=settings,
         guest=gate.GUEST,
-        periodic=(PeriodicTask("gate", gate.EVERY, gate.ask),),
+        periodic=(
+            PeriodicTask("gate", gate.EVERY, gate.ask),
+            PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
+        ),
     )

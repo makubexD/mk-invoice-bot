@@ -1,0 +1,108 @@
+"""The loading reminder and the sweep that sends what is due (R-E18, R-E19, mvp3 spec §4)."""
+
+from __future__ import annotations
+
+from dataclasses import dataclass
+from datetime import date, datetime, time, timedelta
+from typing import Any
+from zoneinfo import ZoneInfo
+
+from psycopg import AsyncConnection
+
+from invoicebot.kernel import store
+from invoicebot.kernel.live_settings import LiveSection
+from invoicebot.kernel.registry import TaskContext
+from invoicebot.modules.exports import ids, records
+from invoicebot.modules.exports.screens import button
+from invoicebot.modules.exports.settings import ExportsSettings
+from invoicebot.modules.sales import api as sales_api
+
+#: How often the sweep runs.
+EVERY = timedelta(minutes=5)
+#: How often a reminder comes back on the loading day.
+_ON_THE_DAY = timedelta(hours=1)
+
+
+@dataclass(frozen=True, slots=True)
+class Window:
+    """The hours of a day in which a reminder may be sent."""
+
+    start: time
+    until: time
+
+    def holds(self, moment: datetime) -> bool:
+        """Whether ``moment``, in the owner's time zone, is inside."""
+        return self.start <= moment.time() <= self.until
+
+
+def next_due(now: datetime, loading: date, window: Window) -> datetime:
+    """When to remind after ``now``, both in the owner's time zone.
+
+    Every hour while it is the loading day and inside the window, else at the next ``window.start``.
+    Counted from ``now``, so what was missed while stopped is not sent again.
+    """
+    later = now + _ON_THE_DAY
+    if later.date() == loading and window.holds(later):
+        return later
+    start = datetime.combine(now.date(), window.start, now.tzinfo)
+    return start if start > now else start + timedelta(days=1)
+
+
+async def run(task: TaskContext, settings: LiveSection[ExportsSettings]) -> None:
+    """Plan the new loadings, then send each due reminder in its own transaction."""
+    async with task.transaction() as conn:
+        await records.plan_guide_reminders(conn, task.timezone)
+    while await _one_due(task, settings.current):
+        pass
+
+
+async def _one_due(task: TaskContext, settings: ExportsSettings) -> bool:
+    """Handle one due guide reminder; False when none is left.
+
+    The message and the move to the next time are one transaction, and the time always moves ahead.
+    """
+    async with task.transaction() as conn:
+        if (operation_id := await records.due_reminder(conn, "guide")) is None:
+            return False
+        operation = await records.get_operation(conn, operation_id)
+        unit = await records.get_unit(conn, operation_id)
+        if (
+            operation is None
+            or operation.state != "open"
+            or operation.load_mode != "branch"
+            or operation.load_date is None
+            or (unit is not None and unit.guide_done_at is not None)
+        ):
+            await records.drop_reminder(conn, operation_id, "guide")
+            return True
+        now = (await store.db_now(conn)).astimezone(ZoneInfo(task.timezone))
+        window = Window(time.fromisoformat(settings.guide_from), time.fromisoformat(settings.guide_until))
+        if window.holds(now):
+            await _remind(task, conn, operation, unit)
+        due = next_due(now, operation.load_date, window)
+        await records.move_reminder(conn, operation_id, "guide", due)
+    return True
+
+
+async def _remind(
+    task: TaskContext,
+    conn: AsyncConnection[Any],
+    operation: records.Operation,
+    unit: records.Unit | None,
+) -> None:
+    """EM-027, or EM-028 while the unit is not confirmed, to the load owner; none for a cancelled sale."""
+    sale = await sales_api.sale(conn, operation.quote_id)
+    if sale is None or sale.state == "cancelled":
+        return
+    person = operation.load_owner
+    if person not in await task.holders(conn, ids.AREA):  # none was named, or they lost the area
+        person = task.owner
+    confirmed = unit is not None and unit.confirmed_at is not None
+    do = ("guide", "EM-125") if confirmed else ("unit", "EM-120")
+    buttons = (
+        button(do[0], task.texts[do[1]], operation.id),
+        button("sol", task.texts["EM-127"], operation.id),
+        button("snooze", task.texts["EM-128"], operation.id),
+    )
+    text_id = "EM-027" if confirmed else "EM-028"
+    await task.notify(conn, person, text_id, record=operation.number, buttons=buttons)

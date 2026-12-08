@@ -154,11 +154,12 @@ async def test_only_who_may_change_the_quotation_is_offered_the_new_version(
         "Cambiar proforma",
         "Descartar versión",
         "Cambiar carga",
+        "Encargado de carga",
         "Anular embarque",
         "Volver",
     ]
     less = _one(await worker.press(f"emb_more_{operation_id}"), "EM-109")
-    assert _titles(less) == ["Cambiar carga", "Volver"]
+    assert _titles(less) == ["Cambiar carga", "Encargado de carga", "Volver"]
 
 
 async def test_a_cancelled_sale_offers_only_to_cancel(db_pool: Pool, tmp_path: Path) -> None:

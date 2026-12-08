@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import asdict, dataclass, fields
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 from decimal import Decimal
 from typing import Any, Literal
 
@@ -96,6 +96,9 @@ class File:
 #: What a value is remembered for (R-E14).
 Remembered = Literal["carrier", "vehicle", "driver"]
 
+#: The kinds of reminder (mvp3 spec §4).
+ReminderKind = Literal["guide", "documents", "bl"]
+
 #: The columns :func:`update_operation` may write; the others are set when the row is made or cancelled.
 _OPERATION_FIELDS = frozenset(
     {"load_mode", "branch_id", "contact_id", "booking", "load_date", "load_time"}
@@ -103,6 +106,8 @@ _OPERATION_FIELDS = frozenset(
 )
 #: What the load notice says: changing one makes it due again (R-E11).
 _TOLD = frozenset({"load_date", "load_time", "branch_id", "contact_id"})
+#: What moves the loading reminder: it is planned again from the new loading (R-E18).
+_REPLANS = frozenset({"load_mode", "load_date", "load_time"})
 #: The columns :func:`save_unit` may write; the two times are the database's.
 _UNIT_FIELDS = frozenset(f.name for f in fields(Unit)) - {"operation_id", "confirmed_at", "guide_done_at"}
 
@@ -136,6 +141,21 @@ _FINISH_GUIDE_SQL = """
 INSERT INTO exports_units (operation_id, guide_done_at) VALUES (%s, now())
 ON CONFLICT (operation_id) DO UPDATE SET guide_done_at = now()
 """
+_PLAN_GUIDE_SQL = """
+INSERT INTO exports_reminders (operation_id, kind, due_at)
+SELECT o.id, 'guide', (o.load_date + o.load_time) AT TIME ZONE %s
+FROM exports_operations o LEFT JOIN exports_units u ON u.operation_id = o.id
+WHERE o.state = 'open' AND o.load_mode = 'branch' AND o.load_date IS NOT NULL
+  AND o.load_time IS NOT NULL AND u.guide_done_at IS NULL
+ON CONFLICT DO NOTHING
+"""
+_DUE_SQL = """
+SELECT operation_id FROM exports_reminders WHERE kind = %s AND due_at <= now()
+ORDER BY due_at LIMIT 1 FOR UPDATE SKIP LOCKED
+"""
+_MOVE_SQL = "UPDATE exports_reminders SET due_at = %s WHERE operation_id = %s AND kind = %s"
+_SNOOZE_SQL = "UPDATE exports_reminders SET due_at = now() + %s WHERE operation_id = %s AND kind = %s"
+_DROP_SQL = "DELETE FROM exports_reminders WHERE operation_id = %s AND kind = %s"
 _ADD_FILE_SQL = """
 INSERT INTO exports_files (operation_id, kind, doc, total, file_id, name, added_by, source_message_id)
 VALUES (%(operation_id)s, %(kind)s, %(doc)s, %(total)s, %(file_id)s, %(name)s, %(added_by)s,
@@ -230,6 +250,8 @@ async def update_operation(
     _check(changes, _OPERATION_FIELDS)
     if any(changes[name] != getattr(operation, name) for name in _TOLD & changes.keys()):
         await conn.execute(_NOTICE_SQL, (False, operation.id))  # what the contact was told changed
+    if any(changes[name] != getattr(operation, name) for name in _REPLANS & changes.keys()):
+        await drop_reminder(conn, operation.id, "guide")
     query = sql.SQL("UPDATE exports_operations SET {} WHERE id = {}").format(
         sql.SQL(", ").join(sql.SQL("{} = {}").format(sql.Identifier(c), sql.Placeholder(c)) for c in changes),
         sql.Literal(operation.id),
@@ -293,6 +315,39 @@ async def finish_guide(conn: AsyncConnection[Any], by: By, operation: Operation)
     """The guide step is done (R-E17), with or without its file."""
     await conn.execute(_FINISH_GUIDE_SQL, (operation.id,))
     await audit_change(conn, by, "guide done", operation.number, {"operation": operation.id})
+
+
+async def plan_guide_reminders(conn: AsyncConnection[Any], timezone: str) -> None:
+    """Give each loading that still lacks its guide a reminder at its date and hour (R-E18)."""
+    await conn.execute(_PLAN_GUIDE_SQL, (timezone,))
+
+
+async def due_reminder(conn: AsyncConnection[Any], kind: ReminderKind) -> int | None:
+    """Take one due reminder of ``kind``: its operation, locked until the transaction ends.
+
+    One that another sweep holds is passed over.
+    """
+    row = await (await conn.execute(_DUE_SQL, (kind,))).fetchone()
+    return None if row is None else int(row[0])
+
+
+async def move_reminder(
+    conn: AsyncConnection[Any], operation_id: int, kind: ReminderKind, due_at: datetime
+) -> None:
+    """Set when the reminder is next due."""
+    await conn.execute(_MOVE_SQL, (due_at, operation_id, kind))
+
+
+async def snooze_reminder(
+    conn: AsyncConnection[Any], operation_id: int, kind: ReminderKind, delay: timedelta
+) -> None:
+    """Put the reminder off by ``delay`` from now."""
+    await conn.execute(_SNOOZE_SQL, (delay, operation_id, kind))
+
+
+async def drop_reminder(conn: AsyncConnection[Any], operation_id: int, kind: ReminderKind) -> None:
+    """Forget the reminder."""
+    await conn.execute(_DROP_SQL, (operation_id, kind))
 
 
 async def add_file(conn: AsyncConnection[Any], by: By, operation: Operation, new: NewFile) -> File:

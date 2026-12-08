@@ -2,11 +2,15 @@
 
 from __future__ import annotations
 
+from datetime import timedelta
+
 from invoicebot.channels.base import Button, InboundMessage
+from invoicebot.kernel import store
 from invoicebot.kernel.amounts import money
+from invoicebot.kernel.daily import holders_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import records, rights, steps
+from invoicebot.modules.exports import ids, records, rights, steps
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_home import home
@@ -25,6 +29,12 @@ _LINES = {
 }
 #: The button that does the next step: its screen and label. The later steps have none yet (E6b).
 _DOES = {"load": ("load", "EM-119"), "unit": ("unit", "EM-120"), "guide": ("guide", "EM-125")}
+
+
+#: "Posponer 2 h".
+_SNOOZE = timedelta(hours=2)
+#: The people "Encargado de carga" lists; one more row is "Volver" (P1).
+_PEOPLE_MAX = 9
 
 
 async def card(ctx: ModuleContext, operation_id: int) -> None:
@@ -143,6 +153,7 @@ async def _more(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         if sale.agreed_version is not None and sale.current_version > sale.agreed_version:
             rows.append(button("discard", ctx.texts["EM-179"], operation.id))
     rows.append(button("reload", ctx.texts["EM-111"], operation.id))
+    rows.append(button("boss", ctx.texts["EM-112"], operation.id))
     rows += _cancel_button(ctx, operation)
     rows.append(button("open", ctx.texts["EM-117"], operation.id))
     await ctx.reply("EM-109", record=operation.number, buttons=tuple(rows))
@@ -176,3 +187,48 @@ async def _drop(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: st
         await records.cancel_operation(ctx.conn, By(ctx.person, ctx.now), operation)
         await sales_api.release(ctx.conn, sales_api.By(ctx.person, ctx.now), operation.quote_id)
     await home(ctx)
+
+
+async def _open_one(ctx: ModuleContext, arg: str) -> records.Operation | None:
+    """The open operation, locked, for who may work on it; else None."""
+    if not arg.isdecimal():
+        return None
+    found = await _found(ctx, int(arg), lock=True)
+    return None if found is None or found[0].state != "open" else found[0]
+
+
+@screen("boss")
+async def _boss(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Encargado de carga": who holds ``embarques`` (R-E19)."""
+    if (operation := await _open_one(ctx, arg)) is None:
+        await home(ctx)
+        return
+    names = {p.profile_id: p.display_name for p in await store.list_people(ctx.conn)}
+    holders = await holders_of(ctx.conn, seams.roles, ids.AREA)
+    # shortcut: the first nine by name; a team that large would need "Ver más".
+    people = sorted(holders, key=lambda person: names.get(person, person))[:_PEOPLE_MAX]
+    rows = tuple(button("take", names.get(p, p), f"{operation.id}_{p}") for p in people)
+    back = button("open", ctx.texts["EM-117"], operation.id)
+    await ctx.reply("EM-029", record=operation.number, buttons=(*rows, back))
+
+
+@screen("take")
+async def _take(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    operation_id, _, person = arg.partition("_")
+    if (operation := await _open_one(ctx, operation_id)) is None:
+        await home(ctx)
+        return
+    if person in await holders_of(ctx.conn, seams.roles, ids.AREA):
+        changes = {"load_owner": person}
+        await records.update_operation(ctx.conn, By(ctx.person, ctx.now), operation, changes)
+    await card(ctx, operation.id)
+
+
+@screen("snooze")
+async def _snooze(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """ "Posponer 2 h" on a loading reminder (R-E18)."""
+    if (operation := await _open_one(ctx, arg)) is None:
+        await home(ctx)
+        return
+    await records.snooze_reminder(ctx.conn, operation.id, "guide", _SNOOZE)
+    await card(ctx, operation.id)
