@@ -26,7 +26,7 @@ from invoicebot.kernel.live_settings import (
     Setting,
     TimeKind,
 )
-from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
+from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module, ModuleOff
 from invoicebot.kernel.setting_store import stored_settings
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import ids, intake, store
@@ -99,8 +99,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     Raises:
         ValueError: a seam the module needs is not wired, or ``modules.bank`` is missing or bad.
     """
+    BankSettings.from_erp(erp)  # a bad section is named before what the server lacks
     if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
-        raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
+        raise ModuleOff("bank needs Drive folders, the PDF unlocker and the media seam")
     items = (
         Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
         Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),

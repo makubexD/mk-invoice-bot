@@ -23,7 +23,7 @@ from invoicebot.erp_google.mail import GmailSearch
 from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.fetchers.gmail import GmailMailbox
 from invoicebot.filetext import HelperReader
-from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.config import DRIVE_ACCOUNT_USERS, ErpConfig, load_usable_erp_config
 from invoicebot.kernel.files import Media, MediaSlot
 from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.wiring import ModuleDeps
@@ -93,7 +93,7 @@ def expenses_settings(config_dir: Path) -> ExpenseSettings | None:
     The kernel logs why a bad config turns the modules off, so nothing is logged here.
     """
     try:
-        erp = load_erp_config(config_dir)
+        erp = load_usable_erp_config(config_dir)
         return ExpenseSettings.from_erp(erp) if "expenses" in erp.enabled else None
     except (ValueError, yaml.YAMLError, OSError):
         return None
@@ -125,7 +125,7 @@ def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
 def receipts_settings(config_dir: Path) -> ReceiptSettings | None:
     """Return the settings of an enabled ``receipts``, or None when it is off or its config is bad."""
     try:
-        erp = load_erp_config(config_dir)
+        erp = load_usable_erp_config(config_dir)
         return ReceiptSettings.from_erp(erp) if "receipts" in erp.enabled else None
     except (ValueError, yaml.YAMLError, OSError):
         return None
@@ -152,19 +152,14 @@ _OPERATIONS_MODULES = ("sales", "purchases", "exports")
 
 
 def drive_account(erp: ErpConfig) -> str | None:
-    """Return the ERP's Drive account for ``bank`` or an operations module: ``modules.expenses.account``.
-
-    E-D120 for the bank, E-D269 for sales, purchases and exports.
-    """
-    account = erp.modules.get("expenses", {}).get("account")
-    needed = bool({"bank", *_OPERATIONS_MODULES} & set(erp.enabled))
-    return account if needed and isinstance(account, str) and account else None
+    """Return the ERP's Drive account when ``bank`` or an operations module is on, else None."""
+    return erp.drive_account if set(DRIVE_ACCOUNT_USERS) & set(erp.enabled) else None
 
 
 def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     """Return ``deps`` with Drive and Sheets when an operations module is on (E-D269)."""
     try:
-        erp = load_erp_config(inputs.config_dir)
+        erp = load_usable_erp_config(inputs.config_dir)
     except (ValueError, yaml.YAMLError, OSError):
         return deps
     account = drive_account(erp)
@@ -180,7 +175,7 @@ def with_sales(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
 def company_mail_account(config_dir: Path) -> str | None:
     """Return ``mail.account`` of the file in ``config_dir``, None when there is none to read (R-Q9)."""
     try:
-        mail = load_erp_config(config_dir).mail
+        mail = load_usable_erp_config(config_dir).mail
     except (ValueError, yaml.YAMLError, OSError):
         return None
     return None if mail is None else mail.account
@@ -204,7 +199,7 @@ def with_company_mail(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
 def bank_drive_account(config_dir: Path) -> str | None:
     """Return :func:`drive_account` of the file in ``config_dir``, None when it cannot be read."""
     try:
-        return drive_account(load_erp_config(config_dir))
+        return drive_account(load_usable_erp_config(config_dir))
     except (ValueError, yaml.YAMLError, OSError):
         return None
 
@@ -224,7 +219,7 @@ def with_bank(
     The Menú listing passes ``runs_helper=False``.
     """
     try:
-        erp = load_erp_config(inputs.config_dir)
+        erp = load_usable_erp_config(inputs.config_dir)
         if "bank" not in erp.enabled:
             return deps
         if runs_helper and not inputs.helper_prefix:

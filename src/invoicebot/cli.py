@@ -118,7 +118,7 @@ from invoicebot.expenses_load import run_load as run_book_load
 from invoicebot.fetchers.base import FetchInvoice, FetchReason, FetchResult
 from invoicebot.fetchers.portal import DEFAULT_HELPER_COMMAND, NoLearnedPortals, PortalFetcher
 from invoicebot.kernel.access import Roles
-from invoicebot.kernel.config import ErpConfig, load_erp_config
+from invoicebot.kernel.config import ErpConfig, load_usable_erp_config
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import db_person_menu, menu_extras, with_receipt_entries
 from invoicebot.kernel.registry import Registry
@@ -541,7 +541,7 @@ def _catalog_load(
     Refuses before reading anything when ``modules.catalog.load`` has no account or no sources.
     """
     try:
-        catalog = CatalogSettings.from_erp(load_erp_config(settings.config_path.parent))
+        catalog = CatalogSettings.from_erp(load_usable_erp_config(settings.config_path.parent))
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
     if catalog.load.account is None:
@@ -567,7 +567,7 @@ def _book_load(
 ) -> int:
     """Run the book's first load (R-G36); exit 2 when it is not configured, 1 when it fails."""
     try:
-        erp = load_erp_config(settings.config_path.parent)
+        erp = load_usable_erp_config(settings.config_path.parent)
         ExpenseSettings.from_erp(erp)
     except (ValueError, OSError, yaml.YAMLError) as error:
         parser.error(f"erp.yaml cannot be read for the load ({type(error).__name__})")
@@ -1105,7 +1105,7 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
 
     E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module.
     """
-    erp = load_erp_config(config_dir)
+    erp = load_usable_erp_config(config_dir)
     needs: dict[str, list[str]] = {}
     if "expenses" in erp.enabled:
         expenses = ExpenseSettings.from_erp(erp)

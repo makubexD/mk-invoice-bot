@@ -20,6 +20,7 @@ from invoicebot.kernel.registry import (
     RECEIPTS_AREA,
     Module,
     ModuleContext,
+    ModuleOff,
     PeriodicTask,
     TaskContext,
 )
@@ -89,9 +90,9 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     Raises:
         ValueError: Drive or Sheets is not wired, or ``modules.receipts`` is missing or bad.
     """
+    ReceiptSettings.from_erp(erp)  # a bad section is named before what the server lacks
     if deps is None or deps.receipt_folders is None or deps.receipt_sheets is None:
-        raise ValueError("receipts needs Drive folders and Sheets")
-    ReceiptSettings.from_erp(erp)  # says so when the section is missing
+        raise ModuleOff("receipts needs Drive folders and Sheets")
     items = (
         Setting("receipts.folder_id", FILES, FOLDER_LABEL, FolderKind(deps.receipt_folders.look)),
         Setting(
