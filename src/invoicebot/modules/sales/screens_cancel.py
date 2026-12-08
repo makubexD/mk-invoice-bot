@@ -132,7 +132,7 @@ async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, quote_arg
 async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int) -> None:
     """VE-085: the sale's open purchases, none cancelled by itself (R-Q47, E-D156).
 
-    VE-096 instead for a person who may cancel none of them.
+    VE-097 instead for a person who may cancel none of them.
     """
     if not ctx.module_on("purchases"):
         return
@@ -140,7 +140,7 @@ async def _offer_purchases(ctx: ModuleContext, quote: records.Quote, offset: int
     if not count:
         return
     if not mine:
-        await ctx.reply("VE-096", record=quote.number, number=quote.number, n=count)
+        await ctx.reply("VE-097", record=quote.number, number=quote.number, n=count)
         return
     # shortcut: the offset counts rows of a list read again, so after a cancellation "Más" can skip
     # one; it takes more than nine open purchases of one sale.

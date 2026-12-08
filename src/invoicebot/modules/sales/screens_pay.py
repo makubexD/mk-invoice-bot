@@ -509,7 +509,7 @@ async def _announce(ctx: ModuleContext, seams: Seams, customer: str, new: paymen
 async def _answer_after_commit(
     ctx: ModuleContext, seams: Seams, receipt_id: int, new: payments.NewReceipt
 ) -> None:
-    """One answer per quotation, VE-061, VE-062 or VE-067; VE-095 while Drive refuses the file."""
+    """One answer per quotation, VE-061, VE-062 or VE-067; VE-095 or VE-096 if Drive refuses the file."""
     income = new.income
     book = seams.settings.current.book
     row = drafts.book_line(ctx.texts, income)
@@ -528,9 +528,11 @@ async def _answer_after_commit(
             "tab": "" if book is None else book.tab,
             "row": row,
         }
-        buttons = _owing_buttons(ctx, receipt_id, quote) if text_id == "VE-061" else ()
+        buttons: tuple[Button, ...] = (_fix_button(ctx, receipt_id, quote),)
+        if text_id == "VE-061":
+            buttons = (*_owing_buttons(ctx, quote), *buttons)
         if extra > 0:
-            text_id, buttons = "VE-067", ()
+            text_id = "VE-067"
             values |= {"extra": drafts.money(quote.currency, extra), "number": quote.number}
         answers.append((quote, text_id, f"{quote.number}_{stored.name}", buttons, values))
     person = ctx.person
@@ -542,7 +544,7 @@ async def _answer_after_commit(
             try:
                 name = await evidence.file_share(files, seams.data_dir, receipt_id, quote.id)
             except (StorageUnavailable, StorageRefused):
-                text_id = "VE-095"
+                text_id = "VE-096" if answer == "VE-067" else "VE-095"
             async with task.transaction() as conn:
                 await task.notify(
                     conn, person, text_id, record=quote.number, buttons=buttons, file=name, **values
@@ -551,12 +553,15 @@ async def _answer_after_commit(
     ctx.after_commit(job)
 
 
-def _owing_buttons(ctx: ModuleContext, receipt_id: int, quote: records.Quote) -> tuple[Button, ...]:
+def _owing_buttons(ctx: ModuleContext, quote: records.Quote) -> tuple[Button, ...]:
     return (
         button("owes", ctx.texts["VE-165"], quote.id),
         button("shut", ctx.texts["VE-166"], quote.id),
-        button("fix", ctx.texts["VE-164"], f"{receipt_id}_{quote.id}"),
     )
+
+
+def _fix_button(ctx: ModuleContext, receipt_id: int, quote: records.Quote) -> Button:
+    return button("fix", ctx.texts["VE-164"], f"{receipt_id}_{quote.id}")
 
 
 @screen("owes")

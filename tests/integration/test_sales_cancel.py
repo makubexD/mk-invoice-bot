@@ -206,7 +206,7 @@ async def test_more_than_nine_purchases_are_paged(db_pool: Pool, tmp_path: Path)
 
 
 async def test_a_seller_who_does_not_buy_is_told(db_pool: Pool, tmp_path: Path) -> None:
-    """R-Q47, R-Q77: no rows without ``compras``, and VE-096 says there are purchases."""
+    """R-Q47, R-Q77: no rows without ``compras``, and VE-097 says there are purchases."""
     chat = purchases_chat(db_pool, tmp_path, "telegram", sender="daniel")
     me = await chat.ready()
     await revoke(db_pool, me)
@@ -217,7 +217,7 @@ async def test_a_seller_who_does_not_buy_is_told(db_pool: Pool, tmp_path: Path) 
 
     done = await _cancel_sale(chat, quote)
 
-    assert [r.rule_id for r in done] == ["VE-084", "VE-096"]
+    assert [r.rule_id for r in done] == ["VE-084", "VE-097"]
     assert done[-1].buttons == ()
     assert await rows(db_pool, _REQUESTS) == [("draft",)]
 

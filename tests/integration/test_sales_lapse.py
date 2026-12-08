@@ -11,11 +11,13 @@ import pytest
 
 from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
     CHANNELS,
+    CatalogChat,
     Channel,
     clean_catalog_chat,
 )
 from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autouse once imported
     add_quote,
+    ask_payment,
     clean_payments,
     pay_chat,
     rows,
@@ -28,6 +30,7 @@ pytestmark = pytest.mark.asyncio(loop_scope="session")
 _LAST_DAY = date(2027, 3, 10)
 _STATE = "SELECT state, lapsed_at IS NOT NULL FROM sales_quotes WHERE id = %s"
 _AUDITS = "SELECT count(*) FROM k_audit WHERE action = 'lapse' AND subject = %s"
+_UNLAPSES = "SELECT count(*) FROM k_audit WHERE action = 'unlapse' AND subject = %s"
 
 
 async def _quote(pool: Pool, number: str, state: str = "sent") -> int:
@@ -79,6 +82,36 @@ async def test_opening_a_lapsed_one(db_pool: Pool, tmp_path: Path, channel: Chan
     assert left[-1].rule_id == "VE-051"
     assert "Anular" in [b.title for b in left[-1].buttons]
     assert await rows(db_pool, _STATE, (quote_id,)) == [("lapsed", True)]
+
+
+async def _pay(chat: CatalogChat, quote_id: int, amount: str) -> None:
+    shown = await ask_payment(chat, quote_id, amount)
+    await chat.press(next(b.id for b in shown[-1].buttons if b.title == "Confirmar"))
+
+
+async def test_a_part_paid_one_never_lapses(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q37, E-D340: money received keeps it "Enviada" past its validity."""
+    quote_id = await _quote(db_pool, "COT-2027-001")
+    await _pay(pay_chat(db_pool, tmp_path, "telegram"), quote_id, "100")
+    await _run(db_pool, 11)
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("sent", False)]
+
+
+async def test_paying_a_lapsed_one_takes_it_back(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q37, E-D340: it stops reading "venció sin respuesta" and does not lapse again."""
+    quote_id = await _quote(db_pool, "COT-2027-001")
+    await _run(db_pool, 11)
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM k_audit WHERE subject = 'quote:COT-2027-001'")
+    chat = pay_chat(db_pool, tmp_path, "telegram")
+    await _pay(chat, quote_id, "100")
+    assert await rows(db_pool, _UNLAPSES, ("quote:COT-2027-001",)) == [(1,)]
+    shown = await chat.press(f"ven_open_{quote_id}")
+    assert shown[-1].rule_id == "VE-051"
+    assert "Enviada" in shown[-1].text
+    assert "vence" not in shown[-1].text
+    await _run(db_pool, 12)
+    assert await rows(db_pool, _STATE, (quote_id,)) == [("sent", False)]
 
 
 async def test_sales_lapses_before_the_summary(db_pool: Pool, tmp_path: Path) -> None:

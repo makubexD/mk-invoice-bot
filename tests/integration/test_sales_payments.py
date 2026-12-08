@@ -172,6 +172,21 @@ async def test_drive_down_keeps_the_receipt_and_files_it_later(db_pool: Pool, tm
     assert not _staged(tmp_path)
 
 
+async def test_drive_down_with_money_in_favour_names_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q42, E-D342: VE-096 keeps the favour and "Corregir monto"."""
+    quote = await add_quote(db_pool, "COT-2027-007")
+    folders = _drive()
+    chat = _chat(db_pool, tmp_path, folders)
+    over = await chat.press(_confirm(await ask_payment(chat, quote, "1200")))
+    folders.fail("put_file")
+
+    replies = await chat.press(next(b.id for b in over[-1].buttons if b.title == "Queda a favor"))
+
+    assert replies[-1].rule_id == "VE-096"
+    assert "200.00 a favor en COT-2027-007" in replies[-1].text
+    assert [b.title for b in replies[-1].buttons] == ["Corregir monto"]
+
+
 async def test_a_ventas_holder_registers_and_the_owner_is_told(db_pool: Pool, tmp_path: Path) -> None:
     """E-D154, VE-089: no ``gastos`` is needed; the notice never goes to who registered it."""
     quote = await add_quote(db_pool, "COT-2027-007", by=SENDER)
