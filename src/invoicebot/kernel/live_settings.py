@@ -64,7 +64,12 @@ class NumberKind:
 
 @dataclass(frozen=True)
 class DayKind:
-    """A day of the month every month has; the module's model holds the range."""
+    """A day of the month every month has; the module's model holds the range.
+
+    ``monthly``: its task runs once a month, so a change may wait for the next one (E-D250).
+    """
+
+    monthly: bool = False
 
 
 @dataclass(frozen=True)

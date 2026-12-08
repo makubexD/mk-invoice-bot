@@ -48,6 +48,7 @@ _LABELS = {
     "SH-4": "Código efectivo",
     "SH-5": "Cuenta habitual",
     "SH-6": "Día de cierre",
+    "SH-7": "Día de revisión",
 }
 CATALOG = Catalog("SH-", _LABELS, title="Tienda", kinds=dict.fromkeys(_LABELS, LABEL))
 
@@ -61,6 +62,7 @@ class TradeSettings(BaseModel):
     cash_code: str = "Efectivo"
     account: str | None = None
     close_day: int = Field(3, ge=1, le=28)
+    check_day: int = Field(3, ge=1, le=28)
 
 
 #: Ten made-up accounts, so the list needs a second page.
@@ -79,6 +81,7 @@ def _items() -> tuple[Setting, ...]:
         Setting("shop.cash_code", EXPENSES, "SH-4", TextKind()),
         Setting("shop.account", SALES, "SH-5", ChoiceKind(_accounts)),
         Setting("shop.close_day", SCHEDULES, "SH-6", DayKind()),
+        Setting("shop.check_day", SCHEDULES, "SH-7", DayKind(monthly=True)),
     )
 
 
@@ -117,6 +120,23 @@ async def _save(owner: Owner, key: str, typed: str) -> OutboundMessage:
     assert preview.rule_id == "AD-076", preview.text
     [done] = await owner.press(preview, "Guardar")
     return done
+
+
+@pytest.mark.parametrize(
+    ("key", "saved", "restored"),
+    [("shop.close_day", "AD-084", "AD-085"), ("shop.check_day", "AD-601", "AD-602")],
+)
+async def test_a_day_says_when_it_applies(owner: Owner, key: str, saved: str, restored: str) -> None:
+    """R-A25, E-D250: a daily day may wait for tomorrow, the month's one for next month."""
+    done = await _save(owner, key, "7")
+    assert done.rule_id == saved
+    [card] = await owner.say(button_id=f"ad_s_card_{key}")
+    [question] = await owner.press(card, "Original")
+
+    [back] = await owner.press(question, "Sí, volver")
+
+    assert back.rule_id == restored
+    assert await owner.rows() == {}
 
 
 @pytest.mark.parametrize(

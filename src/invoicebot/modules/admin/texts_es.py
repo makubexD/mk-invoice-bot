@@ -29,6 +29,14 @@ SCHEDULES_GROUP = "AD-129"
 SALES_GROUP = "AD-130"
 PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
+COMPANY_GROUP = "AD-160"
+ACCOUNTS_GROUP = "AD-161"
+MAIL_TEXTS = "AD-162"
+SHEET_TEXTS = "AD-163"
+ACCOUNT_NAME = "AD-164"
+ACCOUNT_CODE = "AD-165"
+TURN_ON = "AD-166"
+TURN_OFF = "AD-167"
 #: The "Avisos" row (R-Q6).
 NOTICES = "AD-101"
 ADD = "AD-133"
@@ -204,6 +212,24 @@ ADMIN_CATALOG = Catalog(
         APPROVE: "Aprobar",
         REJECT: "Rechazar",
         NO_CONTACT: "sin número ni usuario",
+        COMPANY_GROUP: "Empresa",
+        ACCOUNTS_GROUP: "Cuentas",
+        MAIL_TEXTS: "Correos",
+        SHEET_TEXTS: "Hojas",
+        ACCOUNT_NAME: "Nombre",
+        ACCOUNT_CODE: "Código del libro",
+        TURN_ON: "Activar",
+        TURN_OFF: "Desactivar",
+        "AD-510": "activa",
+        "AD-511": "inactiva",
+        "AD-601": "Listo: cambié {setting}. Si la revisión de este mes ya se hizo, vale desde el mes que viene.",
+        "AD-602": (
+            "Listo: {setting} vuelve al original. Si la revisión de este mes ya se hizo, "
+            "vale desde el mes que viene."
+        ),
+        "AD-603": "Escribe el código del anexo: 4 números, como en la Ficha RUC.",
+        "AD-604": "Escribe la dirección del anexo, en una sola línea de hasta {max} letras.",
+        "AD-605": "Nombre: {name}\nCódigo del libro: {sheet_code}\nCuenta {state}",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -252,10 +278,20 @@ ADMIN_CATALOG = Catalog(
                 UNLINK_WHATSAPP,
                 APPROVE,
                 REJECT,
+                COMPANY_GROUP,
+                ACCOUNTS_GROUP,
+                MAIL_TEXTS,
+                SHEET_TEXTS,
+                ACCOUNT_NAME,
+                ACCOUNT_CODE,
+                TURN_ON,
+                TURN_OFF,
             ),
             LABEL,
         ),
         NO_CONTACT: VALUE_WORD,
+        "AD-510": VALUE_WORD,
+        "AD-511": VALUE_WORD,
         MENU_TITLE: MENU_DESCRIPTION,
     },
     samples={
@@ -298,6 +334,10 @@ ADMIN_CATALOG = Catalog(
         "row": ("el par de la lista", "Armado de caja → Caja armada"),
         "AD-037.text": ("lo que escribiste", "ana@ejemplo"),
         "AD-081.max": ("el máximo de letras", "40"),
+        "AD-604.max": ("el máximo de letras", "120"),
+        "AD-605.name": ("el nombre de la cuenta", "Banco A"),
+        "AD-605.state": ("si la cuenta se usa", "activa"),
+        "sheet_code": ("el código de la cuenta en el libro", "BCA"),
         "AD-046.area": ("el área de los mensajes", "Gastos"),
         "AD-047.area": ("el área del mensaje", "Gastos"),
         "AD-052.text": ("el texto original", "Listo: {name} ya está en el bot."),

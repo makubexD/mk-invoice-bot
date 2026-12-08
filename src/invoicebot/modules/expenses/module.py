@@ -80,7 +80,7 @@ def _settings_items(folders: Folders, sheets: SheetValues) -> tuple[Setting, ...
         Setting("expenses.facturas_folder_id", FILES, "GA-539", FolderKind(folders.look)),
         Setting("expenses.cash_sheet_code", live_settings.EXPENSES, "GA-543", TextKind(), "GA-544"),
         Setting("expenses.daily_at", SCHEDULES, "GA-545", TimeKind()),
-        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind()),
+        Setting("expenses.month_check_day", SCHEDULES, "GA-546", DayKind(monthly=True)),
         Setting("expenses.invoice_days_before", live_settings.EXPENSES, "GA-547", NumberKind(), "GA-548"),
     )
 

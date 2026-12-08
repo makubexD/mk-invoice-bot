@@ -68,11 +68,17 @@ _ASK: dict[type[SettingKind], str] = {
     ChoiceKind: "AD-083",
 }
 _NOT_THAT: dict[type[SettingKind], str] = {**_ASK, FolderKind: "AD-070", SheetKind: "AD-071"}
-#: What a saved and a restored value say; today's run of a time or a day may already be done (E-D208).
-_APPLIES: dict[type[SettingKind], tuple[str, str]] = dict.fromkeys((TimeKind, DayKind), ("AD-084", "AD-085"))
-_APPLIES_NOW = ("AD-077", "AD-079")
 #: What :func:`_tried` returns for a refused value; None is a value a choice may hold.
 _REFUSED = object()
+
+
+def _applies(kind: SettingKind) -> tuple[str, str]:
+    """What a saved and a restored value say: this month's or today's run may already be done."""
+    if isinstance(kind, DayKind) and kind.monthly:
+        return "AD-601", "AD-602"  # E-D250
+    if isinstance(kind, TimeKind | DayKind):
+        return "AD-084", "AD-085"  # E-D208
+    return "AD-077", "AD-079"
 
 
 async def _ask(ctx: ModuleContext, key: str) -> None:
@@ -372,7 +378,7 @@ async def _save(ctx: ModuleContext, key: str) -> None:
     original = await _tried(ctx, key, None)
     row = None if after == original else StoredSetting(key, value, ctx.person, ctx.now)
     await step.store(ctx, key, row, "setting_changed", {"before": section.value(key), "after": after})
-    saved = _APPLIES.get(type(setting.kind), _APPLIES_NOW)[0]
+    saved = _applies(setting.kind)[0]
     await ctx.reply(saved, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
 
 
@@ -398,7 +404,7 @@ async def _restore(ctx: ModuleContext, key: str) -> None:
         return
     section, setting = step.of(ctx, key)
     await step.store(ctx, key, None, "setting_restored", {"before": section.value(key), "after": after})
-    restored = _APPLIES.get(type(setting.kind), _APPLIES_NOW)[1]
+    restored = _applies(setting.kind)[1]
     await ctx.reply(restored, buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])
 
 
