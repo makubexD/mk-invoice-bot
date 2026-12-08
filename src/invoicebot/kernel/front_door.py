@@ -20,6 +20,7 @@ from invoicebot.kernel.access import areas_for
 from invoicebot.kernel.after import AfterCommit
 from invoicebot.kernel.context import KernelContext, KernelServices, context_for, fit
 from invoicebot.kernel.file_question import KERNEL_PRESSES
+from invoicebot.kernel.held import CHANNEL as HELD_CHANNEL
 from invoicebot.kernel.held import NOTICES_PRESS, release
 from invoicebot.kernel.menu import module_entries
 from invoicebot.kernel.registry import (
@@ -233,7 +234,7 @@ class FrontDoor:
 
     async def _lost_prefixes(self, conn: AsyncConnection[Any], msg: InboundMessage) -> list[str]:
         """The text id prefixes of the business modules whose area the sender does not hold."""
-        if msg.channel != "whatsapp":  # only WhatsApp holds messages
+        if msg.channel != HELD_CHANNEL:  # only that channel holds messages
             return []
         async with conn.transaction():
             granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)

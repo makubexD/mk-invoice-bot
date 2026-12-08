@@ -120,7 +120,7 @@ that a setting key leaves a marked button id within Telegram's 64 bytes").
 
 Files: `src/invoicebot/modules/admin/messages.py`, `src/invoicebot/modules/admin/handler.py`,
 `tests/integration/test_erp_admin_messages.py`, `tests/integration/test_erp_covers_channels.py`,
-`tests/unit/test_admin_settings.py`.
+`tests/unit/test_admin_setting_ids.py`.
 
 The Mensajes "Guardar" and the cover "Confirmar" carry `settings_step.marked(...)` of the state they were shown
 with, and `_save` and `_start_cover` check `settings_step.is_open`. An older press shows the text's card, or the
@@ -128,7 +128,7 @@ admin menu for a cover, and stores nothing. A new unit test builds every marked 
 setting keys and checks each is at most 64 bytes.
 
 Test:
-`uv run pytest -q tests/integration/test_erp_admin_messages.py tests/integration/test_erp_covers_channels.py tests/unit/test_admin_settings.py`
+`uv run pytest -q tests/integration/test_erp_admin_messages.py tests/integration/test_erp_covers_channels.py tests/unit/test_admin_setting_ids.py`
 
 - Mensajes: preview "Hola A", then type "Hola B", then press the first "Guardar": nothing stored, the card is
   shown; the second "Guardar" stores "Hola B".

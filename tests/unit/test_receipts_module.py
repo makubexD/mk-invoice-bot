@@ -3,7 +3,8 @@
 import logging
 from collections.abc import Sequence
 from datetime import UTC, datetime
-from typing import Any
+from types import SimpleNamespace
+from typing import Any, cast
 
 import pytest
 
@@ -138,3 +139,19 @@ async def test_a_google_failure_warns_once_and_tries_again(
     assert [write[0] for write in sheets.writes] == ["Recibos"]
     [record] = caplog.records
     assert _SECTION["sheet"]["spreadsheet_id"] not in record.getMessage()
+
+
+async def test_the_header_check_before_filing_raises_while_google_does_not_answer() -> None:
+    """R-U2 no row is filed on a tab that could not be looked at; the timer only logs it."""
+
+    class _Down:
+        async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+            raise StorageUnavailable("down")
+
+    sheet = SimpleNamespace(spreadsheet_id="s", tab="t")
+    live = SimpleNamespace(current=SimpleNamespace(sheet=sheet))
+    header = api._HeaderWriter(cast(Any, live), cast(Any, _Down()))
+
+    await header.tick(cast(Any, None))
+    with pytest.raises(StorageUnavailable):
+        await header.check()

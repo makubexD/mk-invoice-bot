@@ -23,7 +23,7 @@ from invoicebot.kernel.registry import (
     PeriodicTask,
     TaskContext,
 )
-from invoicebot.kernel.storage import SheetValues, StorageUnavailable
+from invoicebot.kernel.storage import SheetValues, StorageRefused, StorageUnavailable
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.receipts import settings as receipt_settings
 from invoicebot.modules.receipts.settings import HEADER, ReceiptSettings, ReceiptSheet
@@ -40,6 +40,10 @@ async def _handle(ctx: ModuleContext, msg: InboundMessage) -> None:
     """The module sends no button, so there is nothing a press could mean."""
 
 
+def _warn(error: StorageUnavailable) -> None:
+    logger.warning("receipts header not checked: %s", type(error).__name__)
+
+
 class _HeaderWriter:
     """Write the header on the receipts tab while it is empty, once per tab the settings point at."""
 
@@ -51,10 +55,18 @@ class _HeaderWriter:
 
     async def tick(self, _task: TaskContext) -> None:
         """Run the check on the timer, so a new tab gets its header before any receipt."""
-        await self.check()
+        try:
+            await self.check()
+        except StorageUnavailable as error:
+            _warn(error)
 
     async def check(self) -> None:
-        """Check the tab the settings point at now; after a Google failure, again on the next call."""
+        """Check the tab the settings point at now; after a Google failure, again on the next call.
+
+        Raises:
+            StorageUnavailable: Google did not answer: no row may be filed yet. A refusal that no retry
+                fixes is only logged, so the delivery fails on it and records why.
+        """
         async with self._lock:
             await self._check()
 
@@ -65,8 +77,8 @@ class _HeaderWriter:
         try:
             if await self._sheets.is_empty(target.spreadsheet_id, target.tab):
                 await self._sheets.write(target.spreadsheet_id, target.tab, 1, "A", HEADER)
-        except StorageUnavailable as error:
-            logger.warning("receipts header not checked: %s", type(error).__name__)
+        except StorageRefused as error:
+            _warn(error)
             return
         self._settled = target
 
