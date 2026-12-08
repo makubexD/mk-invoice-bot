@@ -6,7 +6,7 @@ import re
 from collections.abc import Awaitable, Callable, Iterable, Mapping, Sequence
 from contextlib import AbstractAsyncContextManager
 from dataclasses import dataclass, field
-from datetime import datetime, time, timedelta
+from datetime import datetime, timedelta
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -19,6 +19,7 @@ from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
+from invoicebot.ops.daily import DailyTime as DailyTime  # modules name it from here (R-C2)
 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson
@@ -244,7 +245,7 @@ class ModuleTask:
     """A module's task that runs once per local date after ``at`` in the owner's time zone."""
 
     key: str
-    at: time
+    at: DailyTime
     run: Callable[[TaskContext], Awaitable[None]]
 
 

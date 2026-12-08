@@ -8,7 +8,7 @@ from typing import Annotated, Final, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, model_validator
 
-from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.config import ErpConfig, TimeOfDay
 
 #: The picker shows 8 rows beside "Mantener" and "Sin anexo aún" in a list of 10 (R-C22).
 MAX_COMPANY_ANEXOS: Final = 8
@@ -106,7 +106,7 @@ class CatalogSettings(BaseModel):
     doubt_threshold: float = 0.7
     word_threshold: float = 0.9
     dictionary: Path | None = None
-    recheck_at: time = time(7, 0)
+    recheck_at: TimeOfDay = time(7, 0)
     company_anexos: tuple[CompanyAnexo, ...] = ()
     load: LoadSettings = LoadSettings()
 

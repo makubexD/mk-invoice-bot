@@ -4,14 +4,15 @@ from __future__ import annotations
 
 import re
 from collections import Counter
+from datetime import time
 from typing import Annotated, Literal, Self
 
 from pydantic import BaseModel, ConfigDict, Field, StringConstraints, field_validator, model_validator
 
-from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.config import ErpConfig, TimeOfDay
+from invoicebot.kernel.live_settings import DAY_OF_MONTH_MAX
 
 _NAME_MAX = 40
-_REMINDER_DAY_MAX = 28
 
 Folder = Annotated[str, StringConstraints(min_length=1, pattern=r"^[^/]+$")]
 
@@ -61,12 +62,13 @@ class BankAccount(BaseModel):
 
 
 class BankSettings(BaseModel):
-    """The ``modules.bank`` section: the Drive folder, the reminder day and the accounts."""
+    """The ``modules.bank`` section: the Drive folder, when to remind and the accounts."""
 
     model_config = ConfigDict(extra="forbid", frozen=True)
 
     statements_folder_id: str = Field(min_length=1)
-    reminder_day: int = Field(1, ge=1, le=_REMINDER_DAY_MAX)
+    reminder_day: int = Field(1, ge=1, le=DAY_OF_MONTH_MAX)
+    reminder_at: TimeOfDay = time(9, 0)
     accounts: tuple[BankAccount, ...] = Field(min_length=1)
 
     @model_validator(mode="after")

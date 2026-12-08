@@ -17,6 +17,8 @@ from pydantic import BaseModel
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.storage import FileFacts
 
+#: The last day of the month every month has; ``AD-097`` says it too.
+DAY_OF_MONTH_MAX = 28
 #: Sorts a value being tried after every stored one.
 _NEWEST = datetime.max.replace(tzinfo=UTC)
 
@@ -61,6 +63,11 @@ class NumberKind:
 
 
 @dataclass(frozen=True)
+class DayKind:
+    """A day of the month every month has; the module's model holds the range."""
+
+
+@dataclass(frozen=True)
 class PercentKind:
     """A percent, stored as text such as ``"12.5"`` (E-D207)."""
 
@@ -101,7 +108,7 @@ class PairsKind:
 
 
 type SettingKind = (
-    FolderKind | SheetKind | NumberKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
+    FolderKind | SheetKind | NumberKind | DayKind | PercentKind | TextKind | TimeKind | ChoiceKind | PairsKind
 )
 
 

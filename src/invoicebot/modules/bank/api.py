@@ -12,7 +12,15 @@ from collections.abc import Mapping
 from invoicebot.channels.base import Button
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.live_settings import FILES, FolderKind, LiveSection, Setting
+from invoicebot.kernel.live_settings import (
+    FILES,
+    SCHEDULES,
+    DayKind,
+    FolderKind,
+    LiveSection,
+    Setting,
+    TimeKind,
+)
 from invoicebot.kernel.registry import AREA_TITLES, FileSteps, Focus, Module
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank import ids, intake, store
@@ -57,8 +65,12 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
     if deps is None or deps.folders is None or deps.pdf_unlocker is None or deps.media is None:
         raise ValueError("bank needs Drive folders, the PDF unlocker and the media seam")
     BankSettings.from_erp(erp)  # says so when the section is missing
-    folder = Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look))
-    settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, (folder,))
+    items = (
+        Setting("bank.statements_folder_id", FILES, "BA-012", FolderKind(deps.folders.look)),
+        Setting("bank.reminder_day", SCHEDULES, "BA-013", DayKind()),
+        Setting("bank.reminder_at", SCHEDULES, "BA-014", TimeKind()),
+    )
+    settings = LiveSection(erp.modules["bank"], BankSettings.model_validate, items)
     return Module(
         name=NAME,
         area=ids.AREA,

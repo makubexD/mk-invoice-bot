@@ -592,8 +592,12 @@ A change is stored in `k_settings` and wins over `erp.yaml`, so editing the file
 a deploy that tightens a check, a stored value that no longer passes is not used and the log names its key.
 
 Ajustes also edits percentages, short texts, times, choices (an account among them) and lists of pairs, in the groups
-Horarios, Ventas, Compras and Gastos. No module declares one yet, so those groups stay hidden until E5. A time changed
-after today's run applies from tomorrow. A list of pairs is added to and removed from one pair at a time.
+Horarios, Ventas, Compras and Gastos. A group with no setting of an enabled module stays hidden. A time changed after
+today's run applies from tomorrow. A list of pairs is added to and removed from one pair at a time.
+
+Horarios holds the time of the daily expense tasks, of the statements reminder and of the SUNAT recheck, and the days of
+the month of the reminder and of the month check. Gastos holds how many days before an expense its invoice is looked
+for. The values in `erp.yaml` are only the defaults (admin spec R-A25).
 
 ### A person's e-mail (admin spec R-A22)
 
@@ -772,16 +776,17 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
   renames anything it did not create.
 - **Config** is `modules.expenses` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape.
 
-  | Key                  | Value                                                                               |
-  | -------------------- | ----------------------------------------------------------------------------------- |
-  | `facturas_folder_id` | The Drive id of the `Facturas` folder (the end of its URL)                          |
-  | `book`               | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)     |
-  | `accountants_copy`   | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab |
-  | `account`            | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses  |
-  | `mailbox_account`    | The Google account whose mail is searched for supplier invoices                     |
-  | `daily_at`           | Time of the daily tasks, owner's time zone (default `08:00`)                        |
-  | `month_check_day`    | 1 to 28, default 3: the day the month before is checked                             |
-  | `copy_delay_minutes` | 1 to 1440, default 5: how often pending work and the copy are written               |
+  | Key                   | Value                                                                               |
+  | --------------------- | ----------------------------------------------------------------------------------- |
+  | `facturas_folder_id`  | The Drive id of the `Facturas` folder (the end of its URL)                          |
+  | `book`                | `spreadsheet_id` (between `/d/` and `/edit` in its URL), `tab`, `first_row` (7)     |
+  | `accountants_copy`    | `spreadsheet_id` and `tab`; another file than the book. The bot overwrites that tab |
+  | `account`             | The Google account (its name in `config.yaml`) whose Drive and Sheets the bot uses  |
+  | `mailbox_account`     | The Google account whose mail is searched for supplier invoices                     |
+  | `daily_at`            | Time of the daily tasks, owner's time zone (default `08:00`)                        |
+  | `month_check_day`     | 1 to 28, default 3: the day the month before is checked                             |
+  | `invoice_days_before` | 0 to 90, default 15: how far before an expense its invoice is looked for            |
+  | `copy_delay_minutes`  | 1 to 1440, default 5: how often pending work and the copy are written               |
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
@@ -894,6 +899,7 @@ Monthly bank statements, under **Admin → Estados de cuenta**, for holders of `
 - **Config** is `modules.bank` in `$LIVE_ROOT/config/erp.yaml`; `config/erp.example.yaml` shows the shape:
   - `statements_folder_id`: the Drive id of the `EECC` folder.
   - `reminder_day`: 1 to 28, default 1.
+  - `reminder_at`: the time of the reminder, default `09:00`.
   - `accounts`, one entry per account. Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this
     same list (E-D047).
 
