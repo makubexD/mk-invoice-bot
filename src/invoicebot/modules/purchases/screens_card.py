@@ -10,6 +10,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.expenses import api as expenses_api
 from invoicebot.modules.purchases import records, rights
 from invoicebot.modules.purchases.screens import (
+    OPEN_STATES,
     SCREENS,
     Seams,
     button,
@@ -18,7 +19,6 @@ from invoicebot.modules.purchases.screens import (
     supplier_name,
     visible_request,
 )
-from invoicebot.modules.purchases.screens_prices import OPEN_STATES
 
 #: No list is longer, its "Más" row included (R-Q19).
 _ROWS = 10

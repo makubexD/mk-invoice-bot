@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from dataclasses import replace
 from decimal import Decimal
 
 from invoicebot.kernel.igv import igv_pct
@@ -16,8 +17,9 @@ _TOTAL_MAX = Decimal("9999999999.99")
 
 
 def fits(offer: records.Offer, igv_pct: Decimal) -> bool:
-    """Whether the offer's totals can be stored."""
-    totals = money.totals(offer.lines, offer.includes_igv, igv_pct)
+    """Whether the offer's totals can be stored, every REEMPLAZO accepted."""
+    lines = [replace(line, replacement="none") for line in offer.lines]
+    totals = money.totals(lines, offer.includes_igv, igv_pct)
     return max(totals.net, totals.gross) <= _TOTAL_MAX
 
 

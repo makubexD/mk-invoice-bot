@@ -135,6 +135,13 @@ _LINES_SQL = """
     SELECT asked_product_id, product_id, quantity, unit, price, replacement
     FROM purchases_lines WHERE version_id = %s ORDER BY id
 """
+_ANSWER_LINE_SQL = """
+    UPDATE purchases_lines SET replacement = %(answer)s
+    WHERE replacement = 'pending'
+      AND id = (SELECT id FROM purchases_lines WHERE version_id = %(version_id)s
+                ORDER BY id OFFSET %(index)s LIMIT 1)
+"""
+_TOTALS_SQL = "UPDATE purchases_versions SET total_net = %s, total_gross = %s WHERE id = %s"
 _FINAL_VERSION_SQL = """
     UPDATE purchases_versions SET state = 'final'
     WHERE request_id = %s AND version = %s AND version > 0
@@ -323,6 +330,30 @@ async def add_version(
     }
     await audit_change(conn, by, "version", request.number, detail)
     return version
+
+
+async def answer_replacement(
+    conn: AsyncConnection[Any], by: By, request: Request, version: Version, index: int, *, accepted: bool
+) -> bool:
+    """Accept or refuse the pending REEMPLAZO at ``index``; False when it is not pending (R-Q59).
+
+    The caller holds the request's lock and then calls :func:`recount`.
+    """
+    answer = "accepted" if accepted else "rejected"
+    params = {"answer": answer, "version_id": version.id, "index": index}
+    if (await conn.execute(_ANSWER_LINE_SQL, params)).rowcount != 1:
+        return False
+    detail = {"request": request.id, "version": version.version, "line": index, "answer": answer}
+    await audit_change(conn, by, "replacement", request.number, detail)
+    return True
+
+
+async def recount(conn: AsyncConnection[Any], version: Version, igv_pct: Decimal) -> None:
+    """Write the totals again from the version's lines as they stand."""
+    if version.includes_igv is None:
+        raise ValueError(f"version {version.id} holds no prices")
+    totals = money.totals(await version_lines(conn, version.id), version.includes_igv, igv_pct)
+    await conn.execute(_TOTALS_SQL, (totals.net, totals.gross, version.id))
 
 
 async def set_final(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:

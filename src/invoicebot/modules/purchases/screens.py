@@ -27,6 +27,8 @@ _NAME_CHARS = 20
 _DAY = re.compile(r"([0-9]{1,2})/([0-9]{1,2})")
 #: 29/02 comes back within this many years.
 _YEARS_AHEAD = 8
+#: The states that take prices; without mail a request only reaches "Borrador".
+OPEN_STATES = ("draft", "sent")
 
 
 @dataclass(frozen=True)
@@ -141,6 +143,12 @@ def next_day(text: str, start: date) -> date | None:
         if candidate >= start:
             return candidate
     return None
+
+
+async def product_name(ctx: ModuleContext, product_id: int) -> str:
+    """The product's name, empty when it is not shown any more."""
+    product = await catalog_api.get_product(ctx.conn, ctx.areas, product_id)
+    return "" if product is None else product.name
 
 
 async def supplier_name(ctx: ModuleContext, party_id: int) -> str:

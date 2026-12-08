@@ -10,6 +10,7 @@ from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import (
     ids,
     records,
+    replace,  # noqa: F401  registers its screens
     rights,
     screens_card,  # noqa: F401  registers its screens
     screens_new,  # noqa: F401  registers its screens
