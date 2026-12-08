@@ -74,9 +74,12 @@ K-018 and K-019 are the kernel's. The `RC-` texts are the module's and are edite
 | RC-030 | Comprobantes por aprobar: {n}                                                                                                |
 | RC-031 | No se pudo guardar en la carpeta. Inténtalo en un momento.                                                                   |
 | RC-032 | {persona}: {documento} de {proveedor}, {total}. Para: {motivo}\nPaga desde el gasto, con el comprobante de la transferencia. |
-| RC-033 | {documento}: falta tu respuesta                                                                                              |
-| RC-034 | {documento}: en revisión                                                                                                     |
-| RC-035 | {documento}: por reembolsar                                                                                                  |
+| RC-033 | Falta tu respuesta                                                                                                           |
+| RC-034 | En revisión                                                                                                                  |
+| RC-035 | Por reembolsar                                                                                                               |
+| RC-036 | Comprobantes por reembolsar                                                                                                  |
+| RC-037 | Por aprobar                                                                                                                  |
+| RC-038 | Registrar pago                                                                                                               |
 
 Capture's own replies (`BR-`) are not editable in `/admin`, as for everyone.
 

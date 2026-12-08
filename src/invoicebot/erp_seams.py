@@ -14,6 +14,7 @@ from typing import Any
 
 import httpx
 import yaml
+from psycopg import AsyncConnection
 
 from invoicebot.auth.msal_cache import AuthRequired
 from invoicebot.config.models import Config
@@ -29,9 +30,11 @@ from invoicebot.kernel.pdf_unlock import PdfUnlocker
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.bank.settings import BankSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
-from invoicebot.modules.receipts.settings import ReceiptSettings
+from invoicebot.pipeline.questions import RULE_CAP
 from invoicebot.queue.worker import HEAVY
 from invoicebot.sinks.base import TokenSource
+from invoicebot.states import CANCELLED, DONE
+from invoicebot.store.invoices import set_state
 
 logger = logging.getLogger(__name__)
 
@@ -122,29 +125,9 @@ def with_expenses(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
     )
 
 
-def receipts_settings(config_dir: Path) -> ReceiptSettings | None:
-    """Return the settings of an enabled ``receipts``, or None when it is off or its config is bad."""
-    try:
-        erp = load_erp_config(config_dir)
-        return ReceiptSettings.from_erp(erp) if "receipts" in erp.enabled else None
-    except (ValueError, yaml.YAMLError, OSError):
-        return None
-
-
-def with_receipts(deps: ModuleDeps, inputs: SeamInputs) -> ModuleDeps:
-    """Return ``deps`` with Drive and Sheets when ``receipts`` is on, so "Ajustes" can check them (R-U2)."""
-    settings = receipts_settings(inputs.config_dir)
-    if settings is None:
-        return deps
-    if inputs.cfg.google is None:
-        logger.error("receipts needs the google config: its module cannot start")
-        return deps
-    account = settings.account
-    return replace(
-        deps,
-        receipt_folders=GoogleFolders(inputs.http, inputs.tokens(account), account=account),
-        receipt_sheets=GoogleSheetRows(inputs.http, inputs.tokens(account), account=account),
-    )
+async def release_receipt(conn: AsyncConnection[Any], invoice_id: int) -> None:
+    """Cancel the finished capture invoice of a rejected claim, freeing its document (E-D495)."""
+    await set_state(conn, invoice_id, CANCELLED, rule_id=RULE_CAP, expected=DONE)
 
 
 #: The modules that keep their files in the operations folder.

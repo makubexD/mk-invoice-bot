@@ -549,3 +549,19 @@ forbidden_modules =
     mk_sunat
 ignore_imports =
     invoicebot.sunat.mk_adapter -> mk_sunat
+
+[importlinter:contract:receipts-uses-module-apis]
+name = Receipts imports only the catalog's and expenses' apis (R-U13)
+type = forbidden
+allow_indirect_imports = True
+source_modules =
+    invoicebot.modules.receipts
+forbidden_modules =
+    invoicebot.modules.admin
+    invoicebot.modules.bank
+    invoicebot.modules.catalog
+    invoicebot.modules.expenses
+ignore_imports =
+    invoicebot.modules.receipts.** -> invoicebot.modules.catalog.api
+    invoicebot.modules.receipts.** -> invoicebot.modules.expenses.api
+unmatched_ignore_imports_alerting = none

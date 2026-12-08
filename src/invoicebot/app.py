@@ -65,11 +65,10 @@ from invoicebot.erp_seams import (
     bank_drive_account,
     company_mail_account,
     expenses_settings,
-    receipts_settings,
+    release_receipt,
     with_bank,
     with_company_mail,
     with_expenses,
-    with_receipts,
     with_sales,
 )
 from invoicebot.extract.fields import Reading, reading_from_json
@@ -454,6 +453,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     cfg.owner.ruc,
                     media=late.media,
                     data_dir=settings.data_dir,
+                    receipt_release=release_receipt,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                 ),
                 SeamInputs(cfg, settings.config_path.parent, http, late.tokens, prefixes.image),
@@ -636,7 +636,7 @@ def _module_deps(bare: ModuleDeps, seams: SeamInputs, store: SecretStore) -> Mod
     """Add what each enabled ERP module reaches outside with; bank's unlocker holds its passwords."""
     unlocker = partial(build_unlocker, store, helper_prefix=seams.helper_prefix, slot=HEAVY)
     banked = with_bank(with_expenses(bare, seams), seams, unlocker)
-    return with_company_mail(with_sales(with_receipts(banked, seams), seams), seams)
+    return with_company_mail(with_sales(banked, seams), seams)
 
 
 def _mount_routers(app: FastAPI, wirings: list[ChannelWiring]) -> None:
@@ -1205,12 +1205,7 @@ def _erp_google_accounts(settings: Settings) -> tuple[str, ...]:
     expenses = expenses_settings(settings.config_path.parent)
     bank = bank_drive_account(settings.config_path.parent)
     accounts = () if expenses is None else (expenses.account, expenses.mailbox_account)
-    receipt = receipts_settings(settings.config_path.parent)
-    extra = (
-        bank,
-        None if receipt is None else receipt.account,
-        company_mail_account(settings.config_path.parent),
-    )
+    extra = (bank, company_mail_account(settings.config_path.parent))
     return tuple(dict.fromkeys((*accounts, *(account for account in extra if account is not None))))
 
 

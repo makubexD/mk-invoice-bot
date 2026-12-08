@@ -107,9 +107,9 @@ from invoicebot.config.models import (
 from invoicebot.erp_seams import (
     SeamInputs,
     drive_account,
+    release_receipt,
     with_bank,
     with_expenses,
-    with_receipts,
     with_sales,
 )
 from invoicebot.expenses_load import LoadRun as BookLoadRun
@@ -128,7 +128,6 @@ from invoicebot.kernel.wiring import ModuleDeps, erp_registry
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.catalog.api import CatalogSettings
 from invoicebot.modules.expenses.settings import ExpenseSettings
-from invoicebot.modules.receipts.settings import ReceiptSettings
 from invoicebot.ops.forget import ForgetRefused, ForgetRequest, forget
 from invoicebot.ops.reset import reset
 from invoicebot.pdfunlock.unlock import HelperUnlocker
@@ -864,13 +863,15 @@ async def _menu_registry(
 ) -> tuple[Registry, ErpConfig] | None:
     """Return the registry as startup builds it, with seams that exist and are never used (R-K17)."""
     config_dir = settings.config_path.parent
-    deps = ModuleDeps(port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir)
+    deps = ModuleDeps(
+        port, cfg.owner.ruc, media=MediaSlot(), data_dir=settings.data_dir, receipt_release=release_receipt
+    )
     async with httpx.AsyncClient() as http:
         seams = SeamInputs(cfg, config_dir, http, _NoSignIn, ())
         # No password is loaded: the Menús never open a PDF.
         unlocker = HelperUnlocker(passwords=(), slot=HEAVY)
         deps = with_bank(with_expenses(deps, seams), seams, lambda _section: unlocker, runs_helper=False)
-        deps = with_sales(with_receipts(deps, seams), seams)
+        deps = with_sales(deps, seams)
         return erp_registry(config_dir, cfg, AVAILABLE_MODULES, deps=deps)
 
 
@@ -1111,9 +1112,6 @@ def _erp_google_scopes(config_dir: Path) -> dict[str, list[str]]:
         expenses = ExpenseSettings.from_erp(erp)
         needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
         needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
-    if "receipts" in erp.enabled:
-        scopes = needs.setdefault(ReceiptSettings.from_erp(erp).account, [])
-        scopes.extend(scope for scope in (DRIVE_SCOPE, SHEETS_SCOPE) if scope not in scopes)
     bank = drive_account(erp)
     if bank is not None and DRIVE_SCOPE not in needs.setdefault(bank, []):
         needs[bank].append(DRIVE_SCOPE)
