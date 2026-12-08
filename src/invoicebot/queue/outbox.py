@@ -23,7 +23,7 @@ from typing import Any, cast
 from psycopg import AsyncConnection
 from psycopg.types.json import Json
 
-from invoicebot.queue.held import HoldPolicy, park, release
+from invoicebot.queue.held import HoldPolicy, last_inbound, park, release, take_back
 from invoicebot.queue.retry import backoff_minutes, describe_error
 from invoicebot.store.db import Pool
 
@@ -446,6 +446,7 @@ class OutboxSender:
     async def send_pending(self) -> int:
         """Send every due row once and return how many were delivered.
 
+        First releases, in its own transaction, what is held for whoever wrote since.
         Stops at the first moment no row is due. ``asyncio.CancelledError``
         propagates and rolls the in-flight transaction back, leaving its row
         pending.
@@ -471,6 +472,7 @@ class OutboxSender:
                     if raw is None:
                         return sent
                     row = _outbox_row(raw)
+                    wrote_at = await last_inbound(conn, row.channel, row.to)
                     message_id, failure = await self._deliver(row)
                     if failure is None:
                         await conn.execute(
@@ -482,13 +484,14 @@ class OutboxSender:
                             {"id": row.id, "message_id": message_id},
                         )
                         sent += 1
-                    elif failure.outside_window is not None:
+                    elif failure.outside_window is None:
+                        overflowed = await self._record_failure(conn, row, failure)
+                    elif await last_inbound(conn, row.channel, row.to) == wrote_at:
                         announced = failure.outside_window.announced
                         overflowed = await park(
                             conn, row.id, row.channel, row.to, self._policy, announced=announced
                         )
-                    else:
-                        await self._record_failure(conn, row, failure)
+                    # else they wrote during the send: the row stays due and is tried again
                 if overflowed and self._policy.on_overflow is not None:
                     await self._policy.on_overflow()
 
@@ -516,8 +519,12 @@ class OutboxSender:
         conn: AsyncConnection[Any],
         row: OutboxRow,
         failure: _Failure,
-    ) -> None:
-        """Increment ``attempts`` and reschedule the row, or mark it dead."""
+    ) -> bool:
+        """Increment ``attempts`` and reschedule the row, or give it up.
+
+        A row moved from WhatsApp is held again instead of dying. Returns True when that
+        pushed an older held row past the limit.
+        """
         if failure.delay is not None:
             await conn.execute(
                 """
@@ -528,9 +535,15 @@ class OutboxSender:
                 """,
                 {"error": failure.error, "delay": failure.delay.total_seconds(), "id": row.id},
             )
-            return
+            return False
         attempts = row.attempts + 1
         if failure.permanent or attempts >= self._max_attempts:
+            overflowed = await take_back(conn, row.id, row.to, self._policy)
+            if overflowed is not None:
+                logger.warning(
+                    "outbox row %d: %s did not take it, held again: %s", row.id, row.channel, failure.error
+                )
+                return overflowed
             await conn.execute(
                 """
                 UPDATE outbox
@@ -548,7 +561,7 @@ class OutboxSender:
                 attempts,
                 failure.error,
             )
-            return
+            return False
         await conn.execute(
             """
             UPDATE outbox
@@ -564,6 +577,7 @@ class OutboxSender:
                 "id": row.id,
             },
         )
+        return False
 
 
 def _outbox_row(raw: tuple[Any, ...]) -> OutboxRow:

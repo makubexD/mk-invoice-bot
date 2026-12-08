@@ -18,6 +18,8 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Protocol
 
+import psycopg
+
 from invoicebot.channels.base import Document, OutboundMessage
 from invoicebot.channels.documents import read_document
 from invoicebot.channels.whatsapp.client import WhatsAppClient, WhatsAppError, WindowExpired
@@ -215,7 +217,11 @@ async def _send_paid(
                 to, notice.template_name, notice.template_language, [], quick_reply=notice.button_id
             )
             await _send(client, payload, on_token_rejected)
-            await notice.announced(row.to)
+            try:
+                await notice.announced(row.to)
+            except psycopg.Error as exc:
+                # Meta already took the paid template: hold the row, never retry and pay again.
+                logger.warning("outbox row %d: notice not recorded: %s", row.id, type(exc).__name__)
         raise OutsideWindow(announced=True)
     except WhatsAppError as exc:
         if exc.status >= SERVER_ERROR_STATUS or exc.status == RATE_LIMITED_STATUS:

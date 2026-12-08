@@ -25,7 +25,7 @@ from invoicebot.channels.telegram.client import TELEGRAM_SECRETS
 from invoicebot.channels.whatsapp.client import WHATSAPP_SECRETS
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import Config, TelegramChannel
-from invoicebot.kernel import store
+from invoicebot.kernel import join_requests, store
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.modules import AVAILABLE
@@ -476,3 +476,25 @@ async def test_a_late_welcome_on_whatsapp_is_held_unpaid(bot: _Bot) -> None:
     assert [body for body in bot.sent if body.get("type") == "template"] == []
     [(person,)] = await bot.rows("SELECT profile_id FROM k_people WHERE whatsapp = %s", STRANGER_NUMBER)
     assert await bot.rows("SELECT profile_id FROM k_held_messages WHERE released_at IS NULL") == [(person,)]
+
+
+@pytest.mark.parametrize("decision", ["reject", "expire"])
+async def test_a_held_notice_goes_with_its_request(bot: _Bot, decision: str) -> None:
+    """R-K32, R-K33: the held copy of AD-140, with the sender's name, does not outlive the request."""
+    await bot.telegram()
+    await bot.rows(
+        "INSERT INTO k_held_messages (outbox_id, profile_id, body, buttons, rule_id) "
+        "SELECT id, \"to\", payload_json->>'text', payload_json->'buttons', 'AD-140' FROM outbox "
+        "RETURNING 1"
+    )
+    async with bot.pool.connection() as conn:
+        [(request_id,)] = await bot.rows("SELECT id FROM k_join_requests")
+        await join_requests.purge_expired(conn)
+        assert len(await bot.rows("SELECT 1 FROM k_held_messages")) == 1
+        if decision == "reject":
+            await join_requests.reject(conn, request_id, OWNER)
+        else:
+            await conn.execute("UPDATE k_join_requests SET expires_at = now()")
+            await join_requests.purge_expired(conn)
+
+    assert await bot.rows("SELECT 1 FROM k_held_messages") == []

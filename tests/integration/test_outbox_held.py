@@ -9,7 +9,14 @@ from psycopg_pool import AsyncConnectionPool
 
 from invoicebot.config.models import HeldNotices, RetentionDays
 from invoicebot.queue.held import OVERFLOWED, HoldPolicy
-from invoicebot.queue.outbox import OutboxRow, OutboxSender, OutsideWindow, add, has_pending_document
+from invoicebot.queue.outbox import (
+    OutboxRow,
+    OutboxSender,
+    OutsideWindow,
+    PermanentSendError,
+    add,
+    has_pending_document,
+)
 from invoicebot.store.retention import prune
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -252,3 +259,49 @@ async def test_a_held_document_is_kept_and_released_with_its_invoice(
         assert await cur.fetchone() == (0,)
         await conn.execute("DELETE FROM outbox")
         await conn.execute("DELETE FROM invoices WHERE id = %s", (invoice_id,))
+
+
+async def test_a_moved_row_the_other_channel_refuses_is_held_again(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-1.10, E-D220: Telegram refusing for good puts the row back to wait on WhatsApp."""
+    await _reset(db_pool)
+    await _queue(db_pool, "aviso")
+    whatsapp = _WindowedChannel()
+
+    async def refused(_row: OutboxRow) -> str | None:
+        raise PermanentSendError("bot was blocked")
+
+    sender = OutboxSender(
+        db_pool,
+        {"whatsapp": whatsapp, "telegram": refused},
+        policy=HoldPolicy(reachable={"telegram": {PERSON}}),
+    )
+
+    await sender.send_pending()
+
+    assert [row[:3] for row in await _rows(db_pool)] == [("whatsapp", "sent", None)]
+    assert await _waiting(db_pool) == ["aviso"]
+    whatsapp.open = True
+    await _writes(db_pool)
+    assert await sender.send_pending() == 1
+    assert whatsapp.sent == ["aviso"]
+
+
+async def test_a_person_writing_during_the_send_gets_the_row_at_once(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-1.10, E-D220: a late-dated message that arrives mid-send is not answered by a hold."""
+    await _reset(db_pool)
+    await _queue(db_pool, "aviso")
+    calls: list[int] = []
+
+    async def late(row: OutboxRow) -> str | None:
+        calls.append(row.id)
+        if len(calls) == 1:
+            await _writes(db_pool, ago=timedelta(minutes=3))
+            raise OutsideWindow
+        return None
+
+    assert await OutboxSender(db_pool, {"whatsapp": late}).send_pending() == 1
+    assert await _waiting(db_pool) == []

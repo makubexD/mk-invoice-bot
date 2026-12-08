@@ -1,13 +1,14 @@
 """Move or hold the rows a channel cannot send free now, and release held ones (R-Q8, E-D220).
 
 A held row is closed as ``sent`` with no ``sent_at`` and listed in ``k_held_messages``. Releasing
-queues a copy of it, so its document, links and invoice go along. No function here commits: the
-caller owns the transaction.
+queues a copy of it, so its document, links and invoice go along. A row moved to another channel
+leaves an entry already marked released, so it can come back if that channel never takes it. No
+function here commits: the caller owns the transaction.
 """
 
 from collections.abc import Awaitable, Callable, Container, Mapping
 from dataclasses import dataclass, field
-from datetime import timedelta
+from datetime import datetime, timedelta
 from typing import Any
 
 from psycopg import AsyncConnection
@@ -18,13 +19,35 @@ OVERFLOWED = "held limit reached"
 #: WhatsApp dates a message in whole seconds on its own clock, so one written while a send was
 #: deciding to hold can read as slightly older than the hold.
 _CLOCK_SLACK = timedelta(minutes=1)
+#: The one channel with a send window, so where a moved row comes from.
+_WINDOWED = "whatsapp"
 
 _MOVE_SQL = """
+    WITH moved AS (
+        UPDATE outbox
+        SET channel = %(channel)s,
+            payload_json = jsonb_set(payload_json, '{channel}', to_jsonb(%(channel)s::text)),
+            run_after = now(), attempts = 0, last_error = NULL
+        WHERE id = %(id)s
+        RETURNING id, "to", payload_json
+    )
+    INSERT INTO k_held_messages (outbox_id, profile_id, body, buttons, rule_id, released_at)
+    SELECT id, "to", coalesce(payload_json->>'text', ''), coalesce(payload_json->'buttons', '[]'),
+           coalesce(payload_json->>'rule_id', ''), now()
+    FROM moved
+    ON CONFLICT (outbox_id) DO NOTHING
+"""
+_TAKE_BACK_SQL = """
+    WITH unmoved AS (
+        UPDATE k_held_messages SET released_at = NULL, created_at = now()
+        WHERE outbox_id = %(id)s
+        RETURNING outbox_id
+    )
     UPDATE outbox
     SET channel = %(channel)s,
         payload_json = jsonb_set(payload_json, '{channel}', to_jsonb(%(channel)s::text)),
-        run_after = now(), attempts = 0, last_error = NULL
-    WHERE id = %(id)s
+        state = 'sent', last_error = NULL
+    WHERE id IN (SELECT outbox_id FROM unmoved)
 """
 _HOLD_SQL = """
     WITH closed AS (
@@ -102,6 +125,33 @@ async def park(
                 await conn.execute(_MOVE_SQL, {"channel": other, "id": row_id})
                 return False
     await conn.execute(_HOLD_SQL, {"id": row_id})
+    return await _give_up_oldest(conn, recipient, policy)
+
+
+async def take_back(
+    conn: AsyncConnection[Any], row_id: int, recipient: str, policy: HoldPolicy
+) -> bool | None:
+    """Hold again a moved row the other channel will never take (R-1.10, E-D220).
+
+    Returns None when the row was never moved, else what :func:`park` returns.
+    """
+    cur = await conn.execute(_TAKE_BACK_SQL, {"id": row_id, "channel": _WINDOWED})
+    if cur.rowcount == 0:
+        return None
+    return await _give_up_oldest(conn, recipient, policy)
+
+
+async def last_inbound(conn: AsyncConnection[Any], channel: str, recipient: str) -> datetime | None:
+    """When the person last wrote on ``channel``: a change during a send means do not hold yet."""
+    cur = await conn.execute(
+        "SELECT last_inbound_at FROM channel_windows WHERE channel = %s AND recipient = %s",
+        (channel, recipient),
+    )
+    row = await cur.fetchone()
+    return None if row is None else row[0]
+
+
+async def _give_up_oldest(conn: AsyncConnection[Any], recipient: str, policy: HoldPolicy) -> bool:
     cur = await conn.execute(
         _OVERFLOW_SQL,
         {"overflowed": OVERFLOWED, "to": recipient, "keep": policy.limits.max_per_person},

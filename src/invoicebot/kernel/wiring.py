@@ -75,7 +75,7 @@ class ErpWiring:
     services: KernelServices
     daily_tasks: tuple[DailyTask, ...] = ()
     periodic: tuple[Callable[[], Awaitable[None]], ...] = ()
-    #: Keeps module messages WhatsApp cannot take yet; None without a notice template (R-Q8).
+    #: Announces held module messages with the paid template; None without a notice template (R-Q8).
     notice: Notice | None = None
 
 
