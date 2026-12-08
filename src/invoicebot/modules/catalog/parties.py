@@ -511,7 +511,28 @@ async def add_branch(
 async def branches(conn: AsyncConnection[Any], party_id: int) -> list[Branch]:
     """Return a party's visible branches, oldest first (R-C9)."""
     query = _SELECT_BRANCH + sql.SQL("WHERE party_id = %s AND hidden_at IS NULL ORDER BY id")
-    cur = await conn.execute(query, (party_id,))
+    return await _branches(conn, query, (party_id,))
+
+
+async def branches_with_service(conn: AsyncConnection[Any], services: Sequence[str]) -> list[Branch]:
+    """Return the visible branches of visible parties with any of ``services``, by name (R-C9)."""
+    query = _SELECT_BRANCH + sql.SQL(
+        "WHERE hidden_at IS NULL AND services && %s::text[] AND party_id IN "
+        "(SELECT id FROM catalog_parties WHERE hidden_at IS NULL) ORDER BY catalog_fold(name), id"
+    )
+    return await _branches(conn, query, (list(services),))
+
+
+async def get_branch(conn: AsyncConnection[Any], branch_id: int) -> Branch | None:
+    """Return the branch ``branch_id``, hidden or not."""
+    found = await _branches(conn, _SELECT_BRANCH + sql.SQL("WHERE id = %s"), (branch_id,))
+    return found[0] if found else None
+
+
+async def _branches(
+    conn: AsyncConnection[Any], query: sql.Composed, params: tuple[object, ...]
+) -> list[Branch]:
+    cur = await conn.execute(query, params)
     return [
         Branch(
             id=row[0],

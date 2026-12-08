@@ -94,6 +94,7 @@ from invoicebot.modules.catalog.texts_es import (
     ANEXOS_LABEL,
     ANEXOS_REFUSAL,
     CATALOG,
+    DELIVERY_SERVICES,
     LATER,
     LOAD_REVIEW,
     LOAD_SUMMARY,
@@ -383,6 +384,86 @@ _REDUCED_FIELDS = frozenset(
 )
 #: The empty value of a hidden field that is not optional; every other hidden field is None.
 _BLANKS: dict[str, Any] = {"currency": "", "emails": (), "created_at": datetime.min.replace(tzinfo=UTC)}
+
+
+async def search_suppliers(
+    conn: AsyncConnection[Any],
+    areas: AbstractSet[str],
+    text: str,
+    *,
+    offset: int = 0,
+    limit: int = catalog_search.PAGE_SIZE,
+) -> list[Hit]:
+    """Return one page of the suppliers that match ``text`` (R-C4, R-Q18).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    return await catalog_search.search(conn, text, kinds={"supplier"}, offset=offset, limit=limit)
+
+
+async def supplier_contacts(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int
+) -> list[parties.Contact]:
+    """Return a supplier's visible contacts, oldest first; none for any other party (R-Q18, R-Q56).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    if await _party_of_kind(conn, party_id, "supplier") is None:
+        return []
+    return await parties.contacts(conn, party_id)
+
+
+async def party_branches(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], party_id: int
+) -> list[parties.Branch]:
+    """Return a supplier's visible branches, oldest first; none for any other party (R-Q18, R-Q55).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    if await _party_of_kind(conn, party_id, "supplier") is None:
+        return []
+    return await parties.branches(conn, party_id)
+
+
+async def delivery_branches(conn: AsyncConnection[Any], areas: AbstractSet[str]) -> list[parties.Branch]:
+    """Return the branches of any party that stores goods or loads containers (R-Q18, R-Q55).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    return await parties.branches_with_service(conn, DELIVERY_SERVICES)
+
+
+async def get_branch(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], branch_id: int
+) -> parties.Branch | None:
+    """Return one branch, hidden or not, so a stored delivery place still has its name (R-Q18, R-Q55).
+
+    Raises:
+        CatalogDenied: the areas may not view suppliers.
+    """
+    require(areas, "view_suppliers")
+    return await parties.get_branch(conn, branch_id)
+
+
+async def suppliers_in_category(
+    conn: AsyncConnection[Any], areas: AbstractSet[str], category_id: int
+) -> list[Party]:
+    """Return the visible suppliers with a live price in the category, by name (R-Q18, R-Q51).
+
+    Raises:
+        CatalogDenied: the areas may not view prices.
+    """
+    require(areas, "view_prices")
+    party_ids = await prices.suppliers_in_category(conn, category_id)
+    return [await _priced_supplier(conn, party_id) for party_id in party_ids]
 
 
 def _reduced(party: Party) -> Party:
