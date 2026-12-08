@@ -366,7 +366,7 @@ class AdminHandler:
     async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Store a one-use code that links a WhatsApp to the button's person (AD-095, R-K26)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
+        if person is None or not await self._may_link(ctx, person.profile_id):
             await self._pick(ctx, tag)
             return
         if await store.whatsapp_linked(ctx.conn, person.profile_id):
@@ -382,7 +382,7 @@ class AdminHandler:
     async def _unlink_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
         """Forget the person's code-linked WhatsApp and their open link codes (AD-139, R-K29)."""
         person = await _person_by_tag(ctx, tag)
-        if person is None or not self._roles.may_link(ctx.person, person.profile_id):
+        if person is None or not await self._may_link(ctx, person.profile_id):
             await self._pick(ctx, tag)
             return
         await store.unlink_whatsapp(ctx.conn, person.profile_id)
@@ -430,7 +430,7 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
-        if self._roles.may_link(ctx.person, person.profile_id):
+        if await self._may_link(ctx, person.profile_id):
             linked = await store.whatsapp_linked(ctx.conn, person.profile_id)
             prefix, title = (
                 (UNLINK_PREFIX, texts.UNLINK_WHATSAPP) if linked else (LINK_PREFIX, texts.LINK_WHATSAPP)
@@ -460,6 +460,12 @@ class AdminHandler:
             covers=lines,
             **values,
         )
+
+    async def _may_link(self, ctx: ModuleContext, profile_id: str) -> bool:
+        """Who may link or unlink, and never for a person who came by WhatsApp (R-K26, R-K29)."""
+        if not self._roles.may_link(ctx.person, profile_id):
+            return False
+        return not await store.came_by_whatsapp(ctx.conn, profile_id)
 
     async def _held(self, ctx: ModuleContext, profile_id: str) -> frozenset[str]:
         """The person's own areas: their role's and their own grants, never a cover's (R-K23)."""

@@ -525,6 +525,20 @@ async def whatsapp_linked(conn: AsyncConnection[Any], profile_id: str) -> bool:
     return await whatsapp_ids.unnumbered_user_id(conn, profile_id) is not None
 
 
+async def came_by_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> bool:
+    """Whether a person added in chat has no Telegram and has written on WhatsApp (E-D443).
+
+    Does not commit.
+    """
+    cur = await conn.execute(
+        "SELECT 1 FROM k_people p JOIN channel_windows w ON w.recipient = p.profile_id "
+        "AND w.channel = 'whatsapp' "
+        "WHERE p.profile_id = %s AND p.source = 'db' AND p.telegram_user_id IS NULL",
+        (profile_id,),
+    )
+    return await cur.fetchone() is not None
+
+
 async def unlink_whatsapp(conn: AsyncConnection[Any], profile_id: str) -> None:
     """Forget the person's code-linked WhatsApp and end their open link codes (R-K29). Does not commit."""
     await whatsapp_ids.unlink(conn, profile_id)
