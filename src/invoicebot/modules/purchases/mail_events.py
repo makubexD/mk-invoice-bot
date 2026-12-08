@@ -112,4 +112,32 @@ class PurchasesMail:
         """A message of the request's thread."""
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-        """The mail could not be delivered."""
+        """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
+
+        Only the first report of a send counts: a later one must not take back a request that was
+        sent again.
+        """
+        if (about := await _about(conn, send.record)) is None:
+            return
+        request = about.request
+        if await mail_records.has_bounced(conn, send.send_id):
+            return
+        if not await mail_records.set_bounced(conn, request.id):
+            return
+        await mail_records.add_event(conn, request.id, "bounce", send.send_id)
+        buttons = (
+            button("addr", task.texts["CP-155"], request.id),
+            button("card", task.texts["CP-156"], request.id),
+            button("later", task.texts["CP-131"], request.id),
+        )
+        to = "" if about.supplier is None else about.supplier.quote_email or ""
+        for profile_id in dict.fromkeys((send.sent_by, request.created_by)):
+            await task.notify(
+                conn,
+                profile_id,
+                "CP-085",
+                record=about.heading,
+                to=to,
+                reason=task.texts["CP-520"],
+                buttons=buttons,
+            )

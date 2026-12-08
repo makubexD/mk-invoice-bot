@@ -38,6 +38,7 @@ _EVENT_SQL = """
     VALUES (%s, %s, %s, %s, %s)
     RETURNING id
 """
+_HAS_BOUNCE_SQL = "SELECT 1 FROM purchases_events WHERE kind = 'bounce' AND message_id = %s"
 _REPLY_SQL = """
     SELECT snippet, attachments FROM purchases_events
     WHERE id = %s AND request_id = %s AND kind = 'reply'
@@ -68,6 +69,11 @@ async def unstamp(conn: AsyncConnection[Any], request_id: int) -> None:
 async def set_bounced(conn: AsyncConnection[Any], request_id: int) -> bool:
     """Put an "Enviada" request back to "Borrador"; False when it is no longer waiting."""
     return await (await conn.execute(_BOUNCED_SQL, (request_id,))).fetchone() is not None
+
+
+async def has_bounced(conn: AsyncConnection[Any], send_id: str) -> bool:
+    """Whether a bounce of this send is already recorded."""
+    return await (await conn.execute(_HAS_BOUNCE_SQL, (send_id,))).fetchone() is not None
 
 
 async def add_event(

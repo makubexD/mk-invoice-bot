@@ -45,7 +45,7 @@ async def clean_purchases(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) ->
 
 async def mail_tick(chat: CatalogChat) -> None:
     """Run the wiring's mail watch once: waiting sends, then what is new in the mailbox."""
-    (tick,) = [loop.args[2] for loop in chat.periodic if loop.args[:1] == ("mail_watch",)]
+    (tick,) = [loop.args[2] for loop in chat.periodic if getattr(loop, "args", ())[:1] == ("mail_watch",)]
     await tick()
 
 
