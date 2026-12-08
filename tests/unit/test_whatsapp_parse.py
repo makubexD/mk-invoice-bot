@@ -485,7 +485,7 @@ def test_unknown_sender_press_never_asks_to_join(
 ) -> None:
     """R-K30, R-K35: a press is reported to be answered, a message asks to join."""
     erp_index = ProfileIndex.from_config(cfg, invite_pattern=WHATSAPP_CODE_PATTERN)
-    message = _message(sender="51900000999", message_type=message_type, text={"body": "hola"})
+    message = _message(sender=UNKNOWN_NUMBER, message_type=message_type, text={"body": "hola"})
 
     parsed = _parse(_payload(message), erp_index)
 
