@@ -79,6 +79,7 @@ class OrderedLine:
     confirmed_at: datetime
     supplier_id: int
     product_id: int
+    created_by: str
 
 
 @dataclass(frozen=True, slots=True)
@@ -231,7 +232,7 @@ _ACCEPT_SQL = """
 # Oldest confirmation first, so a later one replaces it.
 _ORDERED_SQL = """
     SELECT l.asked_product_id, l.quantity, l.price, l.replacement, v.includes_igv, r.currency,
-           r.confirmed_at, r.supplier_id, l.product_id
+           r.confirmed_at, r.supplier_id, l.product_id, r.created_by
     FROM purchases_requests r
     JOIN purchases_versions v ON v.request_id = r.id AND v.version = r.final_version
     JOIN purchases_lines l ON l.version_id = v.id

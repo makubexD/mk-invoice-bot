@@ -12,7 +12,7 @@ from psycopg import AsyncConnection
 from invoicebot.kernel.igv import igv_pct
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import money, records
+from invoicebot.modules.purchases import money, records, rights
 
 _CENT = Decimal("0.01")
 #: Who reads the catalog for a setting's list, which only /admin opens.
@@ -59,6 +59,7 @@ async def shortfalls(
     if not charged or not pairs:
         return ()
     ordered = await records.ordered_lines(ctx.conn, request.number)
+    visible = await rights.creators(ctx.conn, ctx.person, ctx.areas, ctx.now)
     found = []
     for service_id, assembled_id in ((int(first), int(second)) for first, second in pairs):
         quantity = sum((q for product, q in charged if product == service_id), Decimal(0))
@@ -71,8 +72,11 @@ async def shortfalls(
         assembled = quantity * service.factor
         if bought <= assembled:
             continue
-        suppliers = tuple(dict.fromkeys(line.supplier_id for line in lines))
-        values = _values(lines, (bought - assembled) / bought, igv_pct(ctx.settings))
+        # The counts are the whole sale's; suppliers and money only of requests this person sees.
+        seen = [line for line in lines if rights.allowed(visible, line.created_by)]
+        suppliers = tuple(dict.fromkeys(line.supplier_id for line in seen))
+        whole = len(seen) == len(lines)
+        values = _values(lines, (bought - assembled) / bought, igv_pct(ctx.settings)) if whole else ()
         found.append(Shortfall(assembled_id, bought, assembled, values, suppliers))
     return tuple(found)
 

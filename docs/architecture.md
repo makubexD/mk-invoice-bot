@@ -209,11 +209,11 @@ sequenceDiagram
 A request's states today; sending by mail, later versions and cancelling are not built.
 
 ```mermaid
-stateDiagram-v2
-    [*] --> draft: asked
-    draft --> draft: typed prices (a version)
-    draft --> accepted: "Solo pagar"
-    draft --> rejected: another offer chosen
+flowchart LR
+    asked[asked] --> draft[draft]
+    draft -- "typed prices (a version)" --> draft
+    draft -- "Solo pagar" --> accepted[accepted]
+    draft -- "another offer chosen" --> rejected[rejected]
 ```
 
 A payment or an invoice writes the expense through `expenses.api`, with `expenses`' own settings and locks.

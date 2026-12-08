@@ -51,6 +51,8 @@ _FILE, _DOC, _TOTAL, _SUNAT, _NOTE = "invfile", "invdoc", "invtotal", "invsunat"
 FILE_STEPS = frozenset({_FILE})
 _DOC_NUMBER = re.compile(r"([A-Z0-9]{4})-0*([0-9]{1,8})")
 _NO_NOTE = "-"
+#: In place of what belongs to another person's request (R-Q77).
+_HIDDEN = "—"
 _NOTE_CHARS = 200
 #: SUNAT's type of a factura.
 _FACTURA = "01"
@@ -319,10 +321,10 @@ async def _tell_assembly(
             warehouse=warehouse,
             doc=doc,
             bought=plain(gap.bought),
-            suppliers=", ".join(bought_from),
+            suppliers=", ".join(bought_from) or _HIDDEN,
             assembled=plain(gap.assembled),
             gap=plain(gap.bought - gap.assembled),
-            value=" + ".join(money(amount, currency) for currency, amount in gap.values),
+            value=" + ".join(money(amount, currency) for currency, amount in gap.values) or _HIDDEN,
         )
         name = await product_name(ctx, gap.product_id)
         await _notice(ctx, seams, request, f"{plain(gap.bought)} → {plain(gap.assembled)} · {name}")

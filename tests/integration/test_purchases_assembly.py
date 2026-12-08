@@ -80,3 +80,43 @@ async def test_fewer_assembled_than_bought_is_shown_and_registered(
     await chat.send("faltó")
     rows = await _rows(db_pool, "SELECT assembled, note FROM purchases_merma WHERE assembled IS NOT NULL")
     assert rows == [(Decimal(assembled), "faltó")]
+
+
+async def test_another_buyers_supplier_and_money_are_not_shown(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q77: the units are the whole sale's, but not whose they were or what they cost."""
+    (maker, warehouse), (box, work) = await _seed(
+        db_pool, ["Cajas Uno", "Almacén Sur"], ["Caja de cartón", "Armado de caja"]
+    )
+    line = InvoiceLine("Armado de caja", Decimal(8), None)
+    read = FileText(
+        "",
+        doc="F001-9",
+        total=Decimal("11.80"),
+        currency="PEN",
+        issuer=_ruc(2),
+        kind="factura",
+        lines=(line,),
+    )
+    world = Paying(db_pool, tmp_path, reader=FakeReader({_XML: read}))
+    section = {"assembly": [[str(work), str(box)]]}
+    owner = world.chat()
+    owner.erp_modules["purchases"] = section
+    await _order(owner, db_pool, maker, box, "2")
+    service = await _order(owner, db_pool, warehouse, work, "1")
+    chat = world.chat(sender="daniel")
+    chat.erp_modules["purchases"] = section
+    await chat.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = 'daniel' WHERE id = %s", (service,))
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('daniel', 'gastos', 'o')"
+            " ON CONFLICT DO NOTHING"
+        )
+    await chat.press(f"com_invhave_{service}")
+
+    replies = await chat.send_file("factura.xml", "application/xml", _XML)
+
+    short = next(sent.text for sent in replies if sent.rule_id == "CP-062")
+    assert "Compradas 10 (—)" in short
+    assert "(— con IGV)" in short
+    assert "Cajas Uno" not in short
