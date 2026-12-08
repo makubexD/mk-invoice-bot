@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 from invoicebot.net.guard import GuardReason, Resolver
-from invoicebot.net.http import GuardBlocked, GuardedTransport
+from invoicebot.net.http import GuardBlocked, GuardedTransport, json_or_none
 
 PUBLIC_ADDRESS = "93.184.216.34"
 IPV6_ADDRESS = "2606:2800:220:1:248:1893:25c8:1946"
@@ -115,3 +115,9 @@ async def test_ipv6_address_is_bracketed_in_the_url() -> None:
     assert len(captured) == 1
     assert f"[{IPV6_ADDRESS}]" in str(captured[0].url)
     assert captured[0].url.host == IPV6_ADDRESS
+
+
+@pytest.mark.parametrize(("content", "expected"), [(b'{"a": 1}', {"a": 1}), (b"<html>", None)])
+def test_json_or_none_reads_only_json(content: bytes, expected: object) -> None:
+    """R-9.5: a body that is not JSON reads as None, not an error."""
+    assert json_or_none(httpx.Response(200, content=content)) == expected

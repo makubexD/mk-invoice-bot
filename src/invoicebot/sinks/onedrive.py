@@ -14,6 +14,7 @@ from pathlib import PurePosixPath
 import httpx
 
 from invoicebot.auth.msal_cache import AuthRequired
+from invoicebot.net.http import json_or_none
 from invoicebot.sinks.base import TokenSource
 from invoicebot.text import has_unsafe_char
 
@@ -133,15 +134,6 @@ def _children_url(parent: str) -> str:
     if encoded == "/":
         return "/me/drive/root/children"
     return f"/me/drive/root:{encoded}:/children"
-
-
-def _json_body(response: httpx.Response) -> object:
-    """Return the decoded JSON body, or None when the body is not JSON."""
-    try:
-        body: object = response.json()
-    except ValueError:
-        return None
-    return body
 
 
 def _names(body: object) -> list[str]:
@@ -266,7 +258,7 @@ class GraphDrive:
             if response.status_code == 404:
                 return []
             raise_graph_error(response, self._account)
-            body = _json_body(response)
+            body = json_or_none(response)
             names.extend(_names(body))
             next_url = _next_link(body)
             if next_url is None:
@@ -372,7 +364,7 @@ class GraphDrive:
         if response.status_code == 404:
             raise FolderMissing(404)
         raise_graph_error(response, self._account)
-        body = _json_body(response)
+        body = json_or_none(response)
         url = body.get("webUrl") if isinstance(body, dict) else None
         if not isinstance(url, str):
             raise GraphError(response.status_code)
@@ -438,7 +430,7 @@ class GraphDrive:
             timeout=self._timeout_s,
         )
         raise_graph_error(response, self._account)
-        upload_url = _upload_url(_json_body(response))
+        upload_url = _upload_url(json_or_none(response))
         if upload_url is None:
             raise GraphError(NOT_SENT_STATUS)
         await upload_chunks(self._client, upload_url, data, timeout_s=self._timeout_s, account=self._account)
