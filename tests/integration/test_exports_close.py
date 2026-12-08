@@ -139,3 +139,23 @@ async def test_the_dam_closes_and_a_closed_operation_only_takes_files(db_pool: P
     assert [b.title for b in card.buttons] == ["Archivos"]
     _one(await _upload(chat, operation_id, "bl_draft"), "EM-037")
     assert (await _noted(db_pool, operation_id)).bl_checks is None
+
+
+async def test_whoever_works_on_embarques_may_close(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E30: closing is not the admin's alone."""
+    chat = exports_chat(db_pool, tmp_path, "telegram")
+    operation_id, quote_id = await _operation(db_pool, chat)
+    await _documents_done(db_pool, operation_id, quote_id)
+    other = exports_chat(db_pool, tmp_path, "telegram", sender="daniel")
+    await other.ready()
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by, granted_at) "
+            "VALUES ('daniel', 'embarques', 'o', now())"
+        )
+        await conn.execute("UPDATE exports_documents SET sailed_on = current_date")
+
+    asked = _one(await _upload(other, operation_id, "dam"), "EM-069")
+    _one(await other.press(asked.buttons[0].id), "EM-061")
+
+    assert (await _state(db_pool, operation_id))[0] == "closed"

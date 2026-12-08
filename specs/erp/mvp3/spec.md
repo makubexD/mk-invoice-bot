@@ -78,7 +78,7 @@ Out of scope:
 | R-E22 | Net weight per export unit is a catalog field of the product. A line with no weight, no product, or a unit other than the product's export unit asks EM-043. The answer is saved in the catalog when the line has a product sold in its export unit, else on the operation only. A weight is above 0 and under 1,000 kg; the lines' total net may not exceed the ticket's weight (EM-044).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                       |
 | R-E23 | Packing list: for each line of the agreed version, net = quantity × net weight, and gross = net × (ticket weight ÷ total net), computed per line as `net × ticket ÷ total net` and rounded half up to 2 decimals, the last line taking the difference so the gross total is the ticket weight. The bot writes these into the operation's data Sheet (R-E37), draws the PDF from it (R-E38), saves both in `4_Documentos` and shows EM-045 with their links and "Correcto", "Nuevo PDF" (reads the Sheet again and draws) and "Corregir" (asks each line's net weight again, writes the lines and gross total into the Sheet and draws).                                                                                                                                                                                                                                                                                                                                                                                                          |
 | R-E24 | Export invoice: EM-047 shows what to issue in SOL: customer, tax id, address, currency, the lines exactly as the agreed proforma (one per proforma line), total, IGV 0.00, the observation `{cases} CAJAS -- {incoterm} {port}` and the payment terms (`exports.payment_terms`). Lines past the ninth follow in a message without buttons. "Subir factura" takes the PDF or XML. Checked: customer tax id, currency, total, and each line's quantity and amount on one row (from XML, the line count too). All `✓`: EM-048. Any `✗` or `?`: EM-049 with "Nota de crédito" (R-E25), "Subir otro" and, for the admin only, "Está bien", which is audited.                                                                                                                                                                                                                                                                                                                                                                                          |
-| R-E25 | Correcting an invoice is done in SOL: "Corregir factura" (EM-050) asks for the credit note's PDF, then "¿Hay factura nueva?" (EM-051). The bot reads each document's number and total, else asks, and says whether invoices less notes equal the proforma total (EM-052). From E6d the bot can issue them (R-E36). A total typed by someone other than the admin, of a note or of the invoice after it, does not settle the step: while the sum matches, EM-068 waits for the admin, who gets "Confirmar importes" there and on the card (E-D472).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                               |
+| R-E25 | Correcting an invoice is done in SOL: "Corregir factura" (EM-050) asks for the credit note's PDF, then "¿Hay factura nueva?" (EM-051). The bot reads each document's number and total, else asks, and says whether invoices less notes equal the proforma total (EM-052). From E6d the bot can issue them (R-E36). A number or total typed by someone other than the admin does not settle the step: while the sum matches, EM-068 waits for the admin, who gets "Confirmar importes" there and on the card (E-D472).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                            |
 | R-E26 | Sending packing list and invoice: EM-053 shows the text for the forwarder (EM-203) and the files' links, with "Ya los envié". That closes the quotation's versions (R-E20). While a ticket is filed and they are not sent, the load owner and the admin get EM-054, with "Ver qué falta" (the card), at `exports.documents_at` that day and at `notices.summary_at` each following day. From E6c "Enviar" sends them (R-E32).                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
 | R-E27 | BL draft: "Subir BL" takes it. Checked: consignee (the customer's name), loading and destination ports, container, seals, pallets, total cases, each line's cases next to its description, cargo weight and tare. EM-055 (nothing `✗` and something read), listing the `?` values first, offers "Conforme", "Ver BL", "Pedir corrección"; EM-056 (something `✗`, or nothing read at all) offers "Pedir corrección", "Aprobar igual" (asks once more, EM-057, and is audited), "Ver BL". Only the admin approves; others see the comparison. A new draft is compared again and clears an earlier approval.                                                                                                                                                                                                                                                                                                                                                                                                                                        |
 | R-E28 | Approval answers EM-058 with the reply to copy (EM-204; EM-205 when packing list and invoice were not sent yet, with "Ya los envié"). "Pedir corrección" shows the text built from the `✗` values (EM-206), which the person may edit, with "Ya la pedí". While a draft waits for approval or a correction, the admin gets EM-059 with "Ver comparación" and "Ya lo aprobé" every 4 hours inside `exports.bl_from` to `exports.bl_until`. "Ya lo aprobé" (approved outside the bot), "Zarpó" or filing the final BL stops it.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                    |
@@ -171,88 +171,88 @@ entries, then ` y {n} más`.
 
 ### Chat
 
-| Id     | Text                                                                                                                                     |
-| ------ | ---------------------------------------------------------------------------------------------------------------------------------------- |
-| EM-001 | Embarques abiertos:                                                                                                                      |
-| EM-002 | Cotización aceptada: {cases} cajas, {total}.\n¿Confirmas el contenedor?                                                                  |
-| EM-003 | Proforma v{version} aceptada: {cases} cajas, {total}.\n¿Confirmas el contenedor?                                                         |
-| EM-004 | El contenedor ya fue confirmado el {date}.                                                                                               |
-| EM-005 | De acuerdo. Queda sin confirmar.                                                                                                         |
-| EM-006 | ¿Quién confirma por {customer}?                                                                                                          |
-| EM-007 | Contenedor confirmado. Gracias.                                                                                                          |
-| EM-008 | {person} confirmó el contenedor. Proforma v{version} congelada.\n¿Dónde se carga?                                                        |
-| EM-009 | ⚠ {branch} no figura como anexo de la empresa: no puede ser el punto de partida de la guía.                                              |
-| EM-010 | ¿Quién es el contacto de carga en {supplier}?                                                                                            |
-| EM-011 | {customer} · booking {booking}\n{steps}\n{paid}                                                                                          |
-| EM-012 | ¿Anular este embarque? Los archivos se conservan.                                                                                        |
-| EM-013 | Número de booking:                                                                                                                       |
-| EM-014 | Fecha de carga (dd/mm):                                                                                                                  |
-| EM-015 | ¿Hora de carga?                                                                                                                          |
-| EM-016 | Puerto de destino:                                                                                                                       |
-| EM-017 | Envíame el {kind} (foto o PDF).                                                                                                          |
-| EM-018 | Aviso de carga para {contact} ({supplier}):\n{text}                                                                                      |
-| EM-019 | Unidad asignada:\n{unit}                                                                                                                 |
-| EM-020 | Pégame los datos de la unidad, uno por línea (Contenedor: …, Placa: …).                                                                  |
-| EM-021 | Falta: {field}.                                                                                                                          |
-| EM-022 | Precintos (aduana y línea):                                                                                                              |
-| EM-023 | ¿Cuántos pallets?                                                                                                                        |
-| EM-024 | Datos de la guía\n{guide}\nEmítela en SOL y envíame el PDF.                                                                              |
-| EM-025 | Guía {doc} guardada.\n{checks}                                                                                                           |
-| EM-026 | ⚠ La guía dice {field} {found}; anotado: {expected}.                                                                                     |
-| EM-027 | Hoy se carga. Falta la guía de remisión.                                                                                                 |
-| EM-028 | Hoy se carga. Aún no llegan los datos de la unidad.                                                                                      |
-| EM-029 | ¿Quién se encarga de esta carga?                                                                                                         |
-| EM-030 | La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}.                                                                   |
-| EM-031 | v{version}: {cases} cajas, {total} (antes {old_total})\n{changes}                                                                        |
-| EM-032 | Proforma v{version} en uso.\n{text}                                                                                                      |
-| EM-033 | Venta anulada en Ventas.                                                                                                                 |
-| EM-034 | Eso se hace en Ventas: pídeselo a quien hizo la cotización o al administrador.                                                           |
-| EM-035 | Tipo de contenedor:                                                                                                                      |
-| EM-040 | No pude leer el peso. Escríbelo en kg:                                                                                                   |
-| EM-041 | Ticket de balanza\nPeso de la carga: {weight} kg\n{checks}                                                                               |
-| EM-042 | ⚠ Precinto distinto: ticket {found}, anotado {expected}.                                                                                 |
-| EM-043 | Peso neto por {unit} de "{product}" (kg):                                                                                                |
-| EM-044 | El peso neto total ({net} kg) supera el del ticket ({gross} kg). Revisa los pesos.                                                       |
-| EM-045 | Packing list ({pallets} pallets)\n{lines}\nTotal: {cases} cajas · neto {net} · bruto {gross} kg\n{links}                                 |
-| EM-047 | Factura de exportación\n{invoice}\nEmítela en SOL y envíame el PDF.                                                                      |
-| EM-048 | {doc} leída. ✓ Igual a la proforma v{version}.                                                                                           |
-| EM-049 | ⚠ {doc} no coincide:\n{checks}                                                                                                           |
-| EM-050 | Corrígela en SOL y envíame la nota de crédito.                                                                                           |
-| EM-051 | ¿Hay factura nueva?                                                                                                                      |
-| EM-052 | Facturas menos notas: {sum}. Proforma: {total}. {verdict}                                                                                |
-| EM-053 | Respuesta para la agencia:\n{text}\n{files}                                                                                              |
-| EM-054 | La agencia aún no tiene packing list ni factura.                                                                                         |
-| EM-055 | Borrador del BL\n{checks}                                                                                                                |
-| EM-056 | Borrador del BL. No coincide:\n{checks}                                                                                                  |
-| EM-057 | ¿Aprobar el BL aunque no coincida?                                                                                                       |
-| EM-058 | BL aprobado. Responde en el hilo:\n{text}                                                                                                |
-| EM-059 | El BL sigue sin aprobar. Corregirlo después del zarpe tiene costo.                                                                       |
-| EM-060 | Zarpe: fecha, nave y llegada, uno por línea:                                                                                             |
-| EM-061 | Llegó la DAM regularizada. Operación cerrada.\n{paid}                                                                                    |
-| EM-062 | Nuevo precinto:                                                                                                                          |
-| EM-063 | Precinto cambiado en la hoja. Haz el PDF nuevo, envíalo otra vez y revisa el BL.                                                         |
-| EM-064 | No pude leer o guardar el archivo. Envíalo otra vez.                                                                                     |
-| EM-065 | Número del documento:                                                                                                                    |
-| EM-066 | No entendí el dato. {hint}                                                                                                               |
-| EM-067 | Importe total del documento:                                                                                                             |
-| EM-068 | Con los importes escritos a mano, facturas menos notas dan {total}, como la proforma.\n{typed}\nFalta que el administrador los confirme. |
-| EM-069 | La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.                                                                |
-| EM-070 | Llegó el booking {booking} ({sender}). ¿De qué operación es?                                                                             |
-| EM-071 | Llegó el booking {booking} y ninguna operación espera booking. ¿Confirmo un contenedor y lo uno?                                         |
-| EM-072 | La agencia indica carga el {date}{hour}.                                                                                                 |
-| EM-073 | La agencia cambió la carga: de {old} a {new}.                                                                                            |
-| EM-074 | La agencia avisa inspección en puerto.                                                                                                   |
-| EM-075 | Llegó un archivo en el hilo: {file}. Guardado en Correos.                                                                                |
-| EM-076 | {sender} envió un archivo en el hilo. ¿Es un comprobante de pago?                                                                        |
-| EM-077 | Respondo a todos:\n{recipients}\n"{text}"\n{files}                                                                                       |
-| EM-078 | Enviado.                                                                                                                                 |
-| EM-079 | No pude enviar el correo. Reintenta o envíalo desde Gmail.                                                                               |
-| EM-080 | Escribe el nuevo texto:                                                                                                                  |
-| EM-081 | ⚠ No pude verificar el remitente.                                                                                                        |
-| EM-082 | Llegó {file}. ¿Es el {kind}?                                                                                                             |
-| EM-083 | No hice el PDF. Revisa en la hoja {cell}: {field}.                                                                                       |
-| EM-084 | ⚠ El bruto total ({total} kg) no es la suma de las líneas ({sum} kg).                                                                    |
-| EM-085 | La hoja del packing list tiene las líneas nuevas. Pide el PDF nuevo.                                                                     |
+| Id     | Text                                                                                                                         |
+| ------ | ---------------------------------------------------------------------------------------------------------------------------- |
+| EM-001 | Embarques abiertos:                                                                                                          |
+| EM-002 | Cotización aceptada: {cases} cajas, {total}.\n¿Confirmas el contenedor?                                                      |
+| EM-003 | Proforma v{version} aceptada: {cases} cajas, {total}.\n¿Confirmas el contenedor?                                             |
+| EM-004 | El contenedor ya fue confirmado el {date}.                                                                                   |
+| EM-005 | De acuerdo. Queda sin confirmar.                                                                                             |
+| EM-006 | ¿Quién confirma por {customer}?                                                                                              |
+| EM-007 | Contenedor confirmado. Gracias.                                                                                              |
+| EM-008 | {person} confirmó el contenedor. Proforma v{version} congelada.\n¿Dónde se carga?                                            |
+| EM-009 | ⚠ {branch} no figura como anexo de la empresa: no puede ser el punto de partida de la guía.                                  |
+| EM-010 | ¿Quién es el contacto de carga en {supplier}?                                                                                |
+| EM-011 | {customer} · booking {booking}\n{steps}\n{paid}                                                                              |
+| EM-012 | ¿Anular este embarque? Los archivos se conservan.                                                                            |
+| EM-013 | Número de booking:                                                                                                           |
+| EM-014 | Fecha de carga (dd/mm):                                                                                                      |
+| EM-015 | ¿Hora de carga?                                                                                                              |
+| EM-016 | Puerto de destino:                                                                                                           |
+| EM-017 | Envíame el {kind} (foto o PDF).                                                                                              |
+| EM-018 | Aviso de carga para {contact} ({supplier}):\n{text}                                                                          |
+| EM-019 | Unidad asignada:\n{unit}                                                                                                     |
+| EM-020 | Pégame los datos de la unidad, uno por línea (Contenedor: …, Placa: …).                                                      |
+| EM-021 | Falta: {field}.                                                                                                              |
+| EM-022 | Precintos (aduana y línea):                                                                                                  |
+| EM-023 | ¿Cuántos pallets?                                                                                                            |
+| EM-024 | Datos de la guía\n{guide}\nEmítela en SOL y envíame el PDF.                                                                  |
+| EM-025 | Guía {doc} guardada.\n{checks}                                                                                               |
+| EM-026 | ⚠ La guía dice {field} {found}; anotado: {expected}.                                                                         |
+| EM-027 | Hoy se carga. Falta la guía de remisión.                                                                                     |
+| EM-028 | Hoy se carga. Aún no llegan los datos de la unidad.                                                                          |
+| EM-029 | ¿Quién se encarga de esta carga?                                                                                             |
+| EM-030 | La agencia ya tiene la proforma v{version}. Un cambio crea la v{next}.                                                       |
+| EM-031 | v{version}: {cases} cajas, {total} (antes {old_total})\n{changes}                                                            |
+| EM-032 | Proforma v{version} en uso.\n{text}                                                                                          |
+| EM-033 | Venta anulada en Ventas.                                                                                                     |
+| EM-034 | Eso se hace en Ventas: pídeselo a quien hizo la cotización o al administrador.                                               |
+| EM-035 | Tipo de contenedor:                                                                                                          |
+| EM-040 | No pude leer el peso. Escríbelo en kg:                                                                                       |
+| EM-041 | Ticket de balanza\nPeso de la carga: {weight} kg\n{checks}                                                                   |
+| EM-042 | ⚠ Precinto distinto: ticket {found}, anotado {expected}.                                                                     |
+| EM-043 | Peso neto por {unit} de "{product}" (kg):                                                                                    |
+| EM-044 | El peso neto total ({net} kg) supera el del ticket ({gross} kg). Revisa los pesos.                                           |
+| EM-045 | Packing list ({pallets} pallets)\n{lines}\nTotal: {cases} cajas · neto {net} · bruto {gross} kg\n{links}                     |
+| EM-047 | Factura de exportación\n{invoice}\nEmítela en SOL y envíame el PDF.                                                          |
+| EM-048 | {doc} leída. ✓ Igual a la proforma v{version}.                                                                               |
+| EM-049 | ⚠ {doc} no coincide:\n{checks}                                                                                               |
+| EM-050 | Corrígela en SOL y envíame la nota de crédito.                                                                               |
+| EM-051 | ¿Hay factura nueva?                                                                                                          |
+| EM-052 | Facturas menos notas: {sum}. Proforma: {total}. {verdict}                                                                    |
+| EM-053 | Respuesta para la agencia:\n{text}\n{files}                                                                                  |
+| EM-054 | La agencia aún no tiene packing list ni factura.                                                                             |
+| EM-055 | Borrador del BL\n{checks}                                                                                                    |
+| EM-056 | Borrador del BL. No coincide:\n{checks}                                                                                      |
+| EM-057 | ¿Aprobar el BL aunque no coincida?                                                                                           |
+| EM-058 | BL aprobado. Responde en el hilo:\n{text}                                                                                    |
+| EM-059 | El BL sigue sin aprobar. Corregirlo después del zarpe tiene costo.                                                           |
+| EM-060 | Zarpe: fecha, nave y llegada, uno por línea:                                                                                 |
+| EM-061 | Llegó la DAM regularizada. Operación cerrada.\n{paid}                                                                        |
+| EM-062 | Nuevo precinto:                                                                                                              |
+| EM-063 | Precinto cambiado en la hoja. Haz el PDF nuevo, envíalo otra vez y revisa el BL.                                             |
+| EM-064 | No pude leer o guardar el archivo. Envíalo otra vez.                                                                         |
+| EM-065 | Número del documento:                                                                                                        |
+| EM-066 | No entendí el dato. {hint}                                                                                                   |
+| EM-067 | Importe total del documento:                                                                                                 |
+| EM-068 | Con lo escrito a mano, facturas menos notas dan {total}, como la proforma.\n{typed}\nFalta que el administrador lo confirme. |
+| EM-069 | La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.                                                    |
+| EM-070 | Llegó el booking {booking} ({sender}). ¿De qué operación es?                                                                 |
+| EM-071 | Llegó el booking {booking} y ninguna operación espera booking. ¿Confirmo un contenedor y lo uno?                             |
+| EM-072 | La agencia indica carga el {date}{hour}.                                                                                     |
+| EM-073 | La agencia cambió la carga: de {old} a {new}.                                                                                |
+| EM-074 | La agencia avisa inspección en puerto.                                                                                       |
+| EM-075 | Llegó un archivo en el hilo: {file}. Guardado en Correos.                                                                    |
+| EM-076 | {sender} envió un archivo en el hilo. ¿Es un comprobante de pago?                                                            |
+| EM-077 | Respondo a todos:\n{recipients}\n"{text}"\n{files}                                                                           |
+| EM-078 | Enviado.                                                                                                                     |
+| EM-079 | No pude enviar el correo. Reintenta o envíalo desde Gmail.                                                                   |
+| EM-080 | Escribe el nuevo texto:                                                                                                      |
+| EM-081 | ⚠ No pude verificar el remitente.                                                                                            |
+| EM-082 | Llegó {file}. ¿Es el {kind}?                                                                                                 |
+| EM-083 | No hice el PDF. Revisa en la hoja {cell}: {field}.                                                                           |
+| EM-084 | ⚠ El bruto total ({total} kg) no es la suma de las líneas ({sum} kg).                                                        |
+| EM-085 | La hoja del packing list tiene las líneas nuevas. Pide el PDF nuevo.                                                         |
 
 ### Labels (at most 20 characters)
 
@@ -428,9 +428,9 @@ Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-
 | E-D453 | 2026-12-08. A change by the operation writes only the cells it changes, so what the person typed in the Sheet for one list survives a new seal or new weights.                                                                                                                                                                                                          |
 | E-D454 | 2026-12-08. The Sheet keeps each line's gross weight, not gross per unit, so the lines add up to the ticket exactly and a new list raises no warning of its own.                                                                                                                                                                                                        |
 | E-D455 | 2026-12-08. Adopting a new proforma version drops the weights kept on the operation: they are keyed by line position.                                                                                                                                                                                                                                                   |
-| E-D467 | 2026-12-08. A DAM filed before "Zarpó" is only kept; the one filed after it closes the operation (R-E30). The numbered DAM exists from loading day, and a closed operation cannot be reopened.                                                                                                                                                                          |
+| E-D467 | 2026-12-08. A DAM filed before "Zarpó" is only kept; the one filed after it may close the operation (R-E30, E-D471). The numbered DAM exists from loading day, and a closed operation cannot be reopened.                                                                                                                                                               |
 | E-D468 | 2026-12-08. "Correcto" confirms only the PDF it came with. Another ticket weight, seal or version undoes the confirmation; "Ver packing list" rewrites the lines only after a weight or version change.                                                                                                                                                                 |
 | E-D469 | 2026-12-08. After a new version, the filed invoices and credit notes are compared with its total only (EM-052); their lines are not read again (R-E20).                                                                                                                                                                                                                 |
 | E-D470 | 2026-12-08, owner. A seal change retires every button about the compared BL, "Aprobar igual" and the reminder's "Ya lo aprobé" included: they were offered for a comparison that no longer holds.                                                                                                                                                                       |
 | E-D471 | 2026-12-08, owner. Closing asks first and is not the admin's alone. Filing the DAM keeps the file; the operation closes when "Cerrar operación" is pressed.                                                                                                                                                                                                             |
-| E-D472 | 2026-12-08, owner. A typed total settles nothing without the admin. It covers the new invoice's total too: it is typed in the same step and would settle the sum the same way.                                                                                                                                                                                          |
+| E-D472 | 2026-12-08, owner. A typed total settles nothing without the admin. It covers a typed number too: a number that repeats another's changes the sum the same way. Results show the proforma while it waits (R-W9).                                                                                                                                                        |

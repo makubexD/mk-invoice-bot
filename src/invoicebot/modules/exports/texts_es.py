@@ -80,8 +80,8 @@ EXPORTS = Catalog(
         "EM-066": "No entendí el dato. {hint}",
         "EM-067": "Importe total del documento:",
         "EM-068": (
-            "Con los importes escritos a mano, facturas menos notas dan {total}, como la proforma."
-            "\n{typed}\nFalta que el administrador los confirme."
+            "Con lo escrito a mano, facturas menos notas dan {total}, como la proforma."
+            "\n{typed}\nFalta que el administrador lo confirme."
         ),
         "EM-069": "La DAM quedó guardada. ¿Cerrar la operación? Después no se puede reabrir.",
         "EM-101": "Confirmar",
@@ -421,6 +421,7 @@ EXPORTS = Catalog(
         ),
     },
     samples={
+        "typed": ("lo escrito a mano", "Nota de crédito E001-3: USD 500.00"),
         "lines": ("las líneas", "1200 Producto: 21,600 / 22,100 kg"),
         "cell": ("la celda de la hoja", "B2"),
         "links": ("los enlaces", "https://drive.google.com/file/d/abc/view"),

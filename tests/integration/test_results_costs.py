@@ -113,3 +113,17 @@ async def test_a_gasto_of_a_cancelled_sale_moves_to_another_container(db_pool: P
             "SELECT action FROM k_audit WHERE subject = 'expense:G-2026-12-02' ORDER BY id"
         )
         assert [row[0] for row in await cur.fetchall()] == ["container_unlinked", "container_linked"]
+
+
+async def test_a_gasto_of_a_live_container_does_not_move(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W7: only a cancelled sale's gasto can be moved; a crafted press answers RS-018."""
+    await rs001(db_pool)
+    async with db_pool.connection() as conn:
+        live = await results_db.sale(conn, "COT-2026-099", "100")
+        held = await results_db.gasto(conn, 2, "236", box=(live, "COT-2026-099"))
+        cur = await conn.execute("SELECT id FROM sales_quotes WHERE id <> %s", (live,))
+        first = (await cur.fetchall())[0][0]
+    chat = chat_for(db_pool, tmp_path, "telegram")
+    await _costs(chat)
+
+    assert (await chat.press(f"res_link_{first}_{held}")).texts_with("RS-018")

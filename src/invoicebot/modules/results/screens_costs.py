@@ -144,10 +144,12 @@ async def _link(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     sold, expense_id = opened
     goods = await purchases_api.figures.supplier_expenses(ctx.conn)
     dropped = await sales_api.figures.cancelled(ctx.conn)
-    await expenses_api.containers.release(ctx.conn, expense_id, dropped, actor=ctx.person, now=ctx.now)
-    done = expense_id not in goods and await expenses_api.containers.link(
-        ctx.conn, expense_id, sold.quote_id, sold.number, actor=ctx.person, now=ctx.now
-    )
+    done = expense_id not in goods
+    if done:
+        await expenses_api.containers.release(ctx.conn, expense_id, dropped, actor=ctx.person, now=ctx.now)
+        done = await expenses_api.containers.link(
+            ctx.conn, expense_id, sold.quote_id, sold.number, actor=ctx.person, now=ctx.now
+        )
     if not done:
         await ctx.reply("RS-018")
     await _costs(ctx, sold)

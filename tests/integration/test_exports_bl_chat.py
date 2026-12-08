@@ -196,6 +196,21 @@ async def test_the_admin_is_reminded_every_four_hours(db_pool: Pool, tmp_path: P
     assert await _due_now(db_pool, chat) is None
 
 
+async def test_a_seal_change_retires_ya_lo_aprobe(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: the reminder sent before the change approves nothing."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    await _all_day(db_pool)
+    await _upload(chat, operation_id, _CLEAN)
+    await _due_now(db_pool, chat)
+    [reminder] = await sent(db_pool, "EM-059")
+
+    await chat.press(f"emb_sealof_{operation_id}_seal_line")
+    await chat.send("NUEVO123")
+    await chat.press(reminder.buttons[1].id)
+
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is None
+
+
 async def test_the_final_bl_stops_the_reminder(db_pool: Pool, tmp_path: Path) -> None:
     """R-E28: filing the final BL drops it and nothing is sent."""
     chat, operation_id = await _ready(db_pool, tmp_path)

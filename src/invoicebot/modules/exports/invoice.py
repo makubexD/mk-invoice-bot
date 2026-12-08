@@ -181,4 +181,4 @@ def waiting_totals(filed: Sequence[records.File], total: Decimal) -> list[record
     if any(f.total is None for f in counted):
         return []
     net = export_amounts.net_of((f.kind, f.doc or "", f.total or Decimal(0)) for f in counted)
-    return [f for f in counted if f.total_unconfirmed] if net == total else []
+    return [f for f in counted if f.typed_unconfirmed] if net == total else []

@@ -111,7 +111,8 @@ async def release(
 ) -> None:
     """Take the gasto out of a container that is no longer one, so it can go to another (R-W7)."""
     cur = await conn.execute(
-        "SELECT container_id FROM expenses_containers WHERE expense_id = %s AND container_id = ANY(%s)",
+        "SELECT b.container_id FROM expenses_containers b JOIN expenses_expenses e ON e.id = b.expense_id "
+        "WHERE b.expense_id = %s AND b.container_id = ANY(%s) AND e.cancelled_at IS NULL",
         (expense_id, list(dropped)),
     )
     if row := await cur.fetchone():

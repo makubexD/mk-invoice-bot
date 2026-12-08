@@ -305,10 +305,13 @@ async def _totals_stand(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, 
     filed = await _issued(ctx, operation)
     pending = (await documents.get(ctx.conn, operation.id)).invoice_ok_at is None
     current = bool(filed) and str(filed[-1].id) == file_arg and pending
-    if not current or not rights.allowed(ctx.areas, "accept"):
+    proforma = await agreed_proforma(ctx, operation)
+    waiting = invoice.waiting_totals(filed, proforma.total)
+    if not current or not waiting or not rights.allowed(ctx.areas, "accept"):
         await card(ctx, seams, operation.id)
         return
-    await records.confirm_totals(ctx.conn, By(ctx.person, ctx.now), operation)
+    shown = [f.id for f in waiting]
+    await records.confirm_totals(ctx.conn, By(ctx.person, ctx.now), operation, shown)
     await _sum(ctx, operation, export_amounts.counted(await _issued(ctx, operation)))
 
 
@@ -362,8 +365,8 @@ async def _typed(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, text: 
         hint = ctx.texts["EM-065" if state.get("field") == "doc" else "EM-067"]
         await ctx.reply("EM-066", record=operation.number, hint=hint)
         return
-    typed = total is not None and not rights.allowed(ctx.areas, "accept")
-    await records.set_read(ctx.conn, int(state["file"]), doc, total, unconfirmed=typed)
+    unconfirmed = not rights.allowed(ctx.areas, "accept")  # a typed number changes the sum too
+    await records.set_read(ctx.conn, int(state["file"]), doc, total, unconfirmed=unconfirmed)
     await _settle(ctx, operation)
 
 
@@ -376,5 +379,6 @@ async def _typed_doc(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, te
     if checks.DOC_NUMBER.fullmatch(doc := text.upper()) is None:
         await ctx.reply("EM-066", record=operation.number, hint=ctx.texts["EM-065"])
         return
-    await records.set_read(ctx.conn, int(state["file"]), doc, None)
+    unconfirmed = not rights.allowed(ctx.areas, "accept")
+    await records.set_read(ctx.conn, int(state["file"]), doc, None, unconfirmed=unconfirmed)
     await _accepted(ctx, operation, doc)
