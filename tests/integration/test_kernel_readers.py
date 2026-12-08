@@ -271,7 +271,7 @@ async def test_the_pending_list_needs_the_area_of_each_record(db_pool: Pool, kep
     """R-Q5, E-D277: a delayed K-015 names records, so it needs their areas."""
     if kept:
         await _grant(db_pool)
-    await _queue(db_pool, PENDING_LIST, button_id="gas_open_1")
+    await _queue(db_pool, PENDING_LIST, button_id="gas_card_1")
     whatsapp = Channel()
 
     await _sender(db_pool, whatsapp).send_pending()
