@@ -9,6 +9,7 @@ from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.exports import (
     ids,
     screens_card,  # noqa: F401  registers its screens
+    screens_files,  # noqa: F401  registers its screens
     screens_gate,  # noqa: F401  registers its screens
     screens_load,  # noqa: F401  registers its screens
     screens_place,  # noqa: F401  registers its screens

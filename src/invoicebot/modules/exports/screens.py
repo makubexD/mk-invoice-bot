@@ -7,8 +7,10 @@ from dataclasses import dataclass
 
 from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.access import Roles
+from invoicebot.kernel.files import Media, SlowSlots
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
+from invoicebot.kernel.storage import Folders
 from invoicebot.modules.exports import ids
 from invoicebot.modules.exports.settings import ExportsSettings
 
@@ -19,6 +21,10 @@ class Seams:
 
     roles: Roles
     settings: LiveSection[ExportsSettings]
+    folders: Folders
+    operations_folder_id: str
+    media: Media
+    slots: SlowSlots
 
 
 type Screen = Callable[[ModuleContext, Seams, InboundMessage, str], Awaitable[None]]

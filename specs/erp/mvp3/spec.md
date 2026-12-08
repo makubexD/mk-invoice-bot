@@ -333,6 +333,8 @@ in its order, are EM-184 to EM-193: Hora de carga, Peso bruto en guía, Avisos g
 Added in E6a step 13, the rows of "Cambiar carga" that had no label: EM-195 Fecha de carga, EM-196 Tipo contenedor,
 EM-197 Puerto de destino, EM-198 Lugar de carga, EM-199 Contacto de carga.
 
+Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-038 "Aún no hay archivos.".
+
 ## 6. Decisions
 
 | Id     | Decision                                                                                                                                                                                                                                                                                                                                                                |

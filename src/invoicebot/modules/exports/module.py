@@ -5,10 +5,17 @@ from __future__ import annotations
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import EXPORTS, LiveSection, NumberKind, Setting, TextKind, TimeKind
-from invoicebot.kernel.registry import AREA_TITLES, MenuEntry, Module, ModuleOff, PeriodicTask
+from invoicebot.kernel.registry import (
+    AREA_TITLES,
+    FileSteps,
+    MenuEntry,
+    Module,
+    ModuleOff,
+    PeriodicTask,
+)
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.exports import gate, handler, ids, screens
+from invoicebot.modules.exports import gate, handler, ids, screens, screens_files
 from invoicebot.modules.exports.settings import ExportsSettings, exports_section
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
@@ -44,7 +51,10 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         raise ModuleOff("sales is not enabled")
     if deps is None or deps.folders is None or erp.operations_folder_id is None:
         raise ModuleOff("Drive is not wired")
+    if deps.media is None:
+        raise ModuleOff("the channels' files are not wired")
     settings = _live(erp)
+    seams = screens.Seams(roles, settings, deps.folders, erp.operations_folder_id, deps.media, deps.slots)
     return Module(
         name=NAME,
         area=ids.AREA,
@@ -52,7 +62,8 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         commands=(MenuEntry(ids.COMMAND, "EM-194"),),
         button_prefix=ids.PREFIX,
         text_steps=frozenset(screens.STEPS),
-        handle=handler.ExportsHandler(screens.Seams(roles, settings)),
+        files=FileSteps(frozenset({screens_files.FILE_STEP}), lambda _focus: None, screens_files.FILE_STEP),
+        handle=handler.ExportsHandler(seams),
         catalog=CATALOG,
         settings=settings,
         guest=gate.GUEST,

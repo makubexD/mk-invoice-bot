@@ -12,11 +12,12 @@ import pytest_asyncio
 from integration.catalog_chat import OWNER, CatalogChat, Channel
 from integration.catalog_db import SEEDED_GROUPS
 from integration.sales_chat import FACTORIES as SALES_FACTORIES
-from integration.sales_chat import SALES_SECTION, sales_deps, with_data_dir
+from integration.sales_chat import OPERATIONS, SALES_SECTION, sales_deps, with_data_dir
 from integration.sales_pay_chat import add_quote
 from integration.task_context import task_context
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.kernel import store
+from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.exports import module
 from invoicebot.store.db import Pool
@@ -42,12 +43,14 @@ async def _empty(pool: Pool) -> None:
         )
 
 
-def exports_chat(pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER) -> CatalogChat:
+def exports_chat(
+    pool: Pool, tmp_path: Path, channel: Channel, sender: str = OWNER, deps: ModuleDeps | None = None
+) -> CatalogChat:
     """One person chatting with admin, the catalog, sales and exports."""
-    deps = with_data_dir(sales_deps(), tmp_path)
+    deps = deps or with_data_dir(sales_deps(), tmp_path)
     chat = CatalogChat(pool, tmp_path, channel, factories=FACTORIES, deps=deps, sender=sender)
     chat.erp_modules = {"sales": SALES_SECTION}
-    chat.erp_keys = {"operations_folder_id": "example-operations-folder-id", "mail": {"account": "ejemplo"}}
+    chat.erp_keys = {"operations_folder_id": OPERATIONS, "mail": {"account": "ejemplo"}}
     return chat
 
 
