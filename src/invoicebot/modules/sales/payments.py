@@ -50,7 +50,11 @@ _EVIDENCE_SQL = """
     FROM sales_shares s JOIN sales_receipts r ON r.id = s.receipt_id
     WHERE s.receipt_id = %s AND s.quote_id = %s
 """
-_SET_FILE_SQL = "UPDATE sales_shares SET file_id = %s WHERE receipt_id = %s AND quote_id = %s"
+# Only while the receipt still names the uploaded evidence: a correction may have replaced it.
+_SET_FILE_SQL = """
+    UPDATE sales_shares s SET file_id = %s FROM sales_receipts r
+    WHERE r.id = s.receipt_id AND s.receipt_id = %s AND s.quote_id = %s AND r.evidence_name = %s
+"""
 
 
 @dataclass(frozen=True, slots=True)
@@ -226,6 +230,8 @@ async def evidence(conn: AsyncConnection[Any], receipt_id: int, quote_id: int) -
     return Evidence(row[0], row[1])
 
 
-async def set_evidence_file(conn: AsyncConnection[Any], receipt_id: int, quote_id: int, file_id: str) -> None:
-    """Remember where a share's evidence was saved."""
-    await conn.execute(_SET_FILE_SQL, (file_id, receipt_id, quote_id))
+async def set_evidence_file(
+    conn: AsyncConnection[Any], receipt_id: int, quote_id: int, name: str, file_id: str
+) -> None:
+    """Remember where the evidence ``name`` was saved, unless the share has another one by now."""
+    await conn.execute(_SET_FILE_SQL, (file_id, receipt_id, quote_id, name))

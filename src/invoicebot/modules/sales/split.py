@@ -110,11 +110,20 @@ async def _share(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
     if ctx.focus is None or ctx.focus.step not in (OVER, CHECK) or arg != str(draft["ask"]):
         await screens_pay.ask_again(ctx, seams, msg)
         return
-    await _start(ctx, quote, draft, await _owing(ctx, quote, draft))
+    owing = await _owing(ctx, quote, draft)
+    if not _can_share(owing, draft):  # what is owed changed meanwhile
+        await SCREENS["over"](ctx, seams, msg, "")
+        return
+    await _start(ctx, quote, draft, owing)
+
+
+def _can_share(owing: _Owed, draft: screens_pay.Draft) -> bool:
+    """Whether another quotation is still owed and together they take the whole amount."""
+    return len(owing) > 1 and sum((each for _, each in owing), Decimal(0)) >= Decimal(draft["amount"])
 
 
 async def _start(ctx: ModuleContext, quote: records.Quote, draft: screens_pay.Draft, owing: _Owed) -> None:
-    draft = {**draft, "split": [each.id for each, _ in owing], "parts": []}
+    draft = {**draft, "split": [each.id for each, _ in owing], "parts": [], "ask": screens_pay.new_ask()}
     await _ask_part(ctx, quote, draft, owing)
 
 
@@ -125,7 +134,7 @@ async def _split_again(ctx: ModuleContext, seams: Seams, msg: InboundMessage, ar
         return
     draft, quote = open_
     owing = await _owing(ctx, quote, draft)
-    if len(owing) > 1 and sum((each for _, each in owing), Decimal(0)) >= Decimal(draft["amount"]):
+    if _can_share(owing, draft):
         await _start(ctx, quote, draft, owing)
         return
     await screens_pay.register(ctx, seams, msg, draft, quote)

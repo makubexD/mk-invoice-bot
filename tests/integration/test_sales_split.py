@@ -24,6 +24,7 @@ from integration.sales_pay_chat import (  # noqa: F401  clean_payments is autous
     pay_chat,
     rows,
 )
+from invoicebot.modules.sales import payments
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -153,3 +154,45 @@ async def test_correct_amount_asks_the_amount(db_pool: Pool, tmp_path: Path) -> 
     replies = await chat.press(_press(asked, "Corregir monto"))
 
     assert replies[-1].rule_id == "VE-054"
+
+
+async def test_split_pressed_after_the_other_closed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q42: "Repartir" with nothing else owed any more asks again, without it."""
+    first, second = await _owed(db_pool, "1000", "600")
+    chat = _chat(db_pool, tmp_path)
+    asked = await _over(chat, first, "1600")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_quotes SET pay_state = 'closed' WHERE id = %s", (second,))
+
+    replies = await chat.press(_press(asked, "Repartir"))
+
+    assert replies[-1].rule_id == "VE-063"
+    assert "Repartir" not in [b.title for b in replies[-1].buttons]
+
+
+async def test_confirm_of_an_older_split_writes_nothing(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q42: after "Cambiar", the older "Confirmar" does not confirm the new parts."""
+    first, _ = await _owed(db_pool, "1000", "600")
+    chat = _chat(db_pool, tmp_path)
+    await chat.press(_press(await _over(chat, first, "1600"), "Repartir"))
+    older = await chat.send("1000")
+    await chat.press(_press(older, "Cambiar"))
+    await chat.send("1000")
+
+    await chat.press(_press(older, "Confirmar"))
+
+    assert await rows(db_pool, "SELECT count(*) FROM sales_receipts") == [(0,)]
+
+
+async def test_a_replaced_evidence_is_not_marked_as_saved(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44: an upload that finishes after a correction leaves the new evidence waiting."""
+    [first] = await _owed(db_pool, "1000")
+    chat = _chat(db_pool, tmp_path)
+    await _over(chat, first, "400")
+    [(receipt, name)] = await rows(db_pool, "SELECT id, evidence_name FROM sales_receipts")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE sales_shares SET file_id = NULL")
+        await conn.execute("UPDATE sales_receipts SET evidence_name = 'pago_02.jpg'")
+        await payments.set_evidence_file(conn, receipt, first, name, "old-file")
+
+    assert await rows(db_pool, "SELECT file_id FROM sales_shares") == [(None,)]

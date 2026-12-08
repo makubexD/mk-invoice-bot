@@ -93,9 +93,15 @@ async def _quote(ctx: ModuleContext, quote_id: object, fixing: int | None = None
     return quote
 
 
+def new_ask() -> int:
+    """The token that tells one question's buttons from an older one's."""
+    return secrets.randbelow(_TOKEN_MAX) + 1
+
+
 def restart(draft: Draft) -> Draft:
-    """What stays of a draft when it is asked again from the amount."""
-    return {key: draft[key] for key in ("quote", "ask", "fix", "was", "resplit") if key in draft}
+    """What stays of a draft asked again from the amount; a new token, so older buttons are stale."""
+    kept: Draft = {key: draft[key] for key in ("quote", "fix", "was", "resplit") if key in draft}
+    return {**kept, "ask": new_ask()}
 
 
 async def open_draft(
@@ -120,7 +126,7 @@ async def _pay(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
     if (quote := await _quote(ctx, arg)) is None:
         await SCREENS["open"](ctx, seams, msg, arg)
         return
-    await ask_amount(ctx, quote, {"quote": quote.id, "ask": secrets.randbelow(_TOKEN_MAX) + 1})
+    await ask_amount(ctx, quote, {"quote": quote.id, "ask": new_ask()})
 
 
 async def ask_amount(ctx: ModuleContext, quote: records.Quote, draft: Draft) -> None:
@@ -151,7 +157,7 @@ async def _fix(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
         return
     draft = {
         "quote": quote.id,
-        "ask": secrets.randbelow(_TOKEN_MAX) + 1,
+        "ask": new_ask(),
         "fix": receipt.id,
         "was": [str(receipt.amount), receipt.arrived_on.isoformat()],
         "resplit": len(receipt.shares) > 1,
@@ -435,7 +441,8 @@ async def register(
     else:
         receipt_id = old.id
         await payments.rewrite(ctx.conn, by, old, new)
-    await evidence.stage(seams.data_dir, receipt_id, ext, file.data)
+    stored = await payments.evidence(ctx.conn, receipt_id, shares[0].quote.id)
+    await evidence.stage(seams.data_dir, receipt_id, stored.name, file.data)
     await ctx.close_focus()
     if old is not None:
         correct.answer_after_commit(ctx, seams, old, new)
@@ -456,6 +463,9 @@ async def _locked_shares(
     fixing = None if old is None else old.id
     every = set(ids_) | set(() if old is None else old.shares)
     locked = {i: await records.get_quote(ctx.conn, i, lock=True) for i in sorted(every)}
+    # One cancelled meanwhile keeps its money: a correction takes no share from it (R-Q47).
+    if any(found is None or found.state == "cancelled" for found in locked.values()):
+        return None
     parts = [Decimal(part) for part in draft.get("parts", [])]
     shares = []
     for position, quote_id in enumerate(ids_):

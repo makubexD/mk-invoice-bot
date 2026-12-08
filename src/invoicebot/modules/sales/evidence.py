@@ -3,7 +3,8 @@
 The bytes are staged before the payment commits, so a receipt is never left without its evidence.
 """
 
-# shortcut: a message that fails after staging leaves its file on disk; no receipt takes that id again.
+# shortcut: a message that fails after staging, or a correction made before Drive took the old
+# file, leaves a staged file on disk that nothing reads.
 
 from __future__ import annotations
 
@@ -29,6 +30,11 @@ def _directory(data_dir: Path) -> Path:
     return data_dir / "sales" / "staging"
 
 
+def _staged(data_dir: Path, receipt_id: int, name: str) -> Path:
+    """One file per evidence name, so a correction never writes over the one it replaces."""
+    return _directory(data_dir) / f"{receipt_id}_{name}"
+
+
 def _write(path: Path, data: bytes) -> None:
     path.parent.mkdir(mode=_DIR_MODE, parents=True, exist_ok=True)
     path.parent.chmod(_DIR_MODE)
@@ -43,9 +49,9 @@ def _read(path: Path) -> bytes:
         return handle.read()
 
 
-async def stage(data_dir: Path, receipt_id: int, ext: str, data: bytes) -> None:
+async def stage(data_dir: Path, receipt_id: int, name: str, data: bytes) -> None:
     """Keep a receipt's file, readable by the bot only, until it is in Drive."""
-    await asyncio.to_thread(_write, _directory(data_dir) / f"{receipt_id}.{ext}", data)
+    await asyncio.to_thread(_write, _staged(data_dir, receipt_id, name), data)
 
 
 async def file_share(files: drive.Files, data_dir: Path, receipt_id: int, quote_id: int) -> str:
@@ -69,7 +75,7 @@ async def file_share(files: drive.Files, data_dir: Path, receipt_id: int, quote_
         if found.file_id is not None:
             return name
         ext = Path(found.name).suffix.removeprefix(".")
-        staged = _directory(data_dir) / f"{receipt_id}.{ext}"
+        staged = _staged(data_dir, receipt_id, found.name)
         data = await asyncio.to_thread(_read, staged)
         folder_id = quote.folder_id or await files.folders.ensure_folder(
             files.operations_folder_id,
@@ -79,7 +85,9 @@ async def file_share(files: drive.Files, data_dir: Path, receipt_id: int, quote_
         file_id, saved = await expenses_api.save_once(files.folders, inside, name, data, ext)
         async with files.transaction() as conn:
             await records.set_folder(conn, quote.id, folder_id)
-            await payments.set_evidence_file(conn, receipt_id, quote_id, file_id)
+            await payments.set_evidence_file(conn, receipt_id, quote_id, found.name, file_id)
+        # Read after the commit: of two shares filed at once, one sees that none waits.
+        async with files.transaction() as conn:
             waiting = await payments.waiting_evidence(conn)
         if all(receipt != receipt_id for receipt, _ in waiting):
             await asyncio.to_thread(staged.unlink, missing_ok=True)
