@@ -50,7 +50,7 @@ _ADD_SQL = """
 """
 _COLUMNS = "id, channel, telegram_user_id, whatsapp, user_id, name, created_at"
 _OPEN = "id = %s AND rejected_at IS NULL AND expires_at > now()"
-_PENDING_SQL = f"SELECT {_COLUMNS} FROM k_join_requests WHERE {_OPEN} FOR UPDATE"  # noqa: S608 - constants
+_PENDING_SQL = f"SELECT {_COLUMNS} FROM k_join_requests WHERE {_OPEN} FOR UPDATE"  # noqa: S608  # nosec B608  # constants
 _DELETE_SQL = "DELETE FROM k_join_requests WHERE id = %s"
 _REJECT_SQL = f"""
     UPDATE k_join_requests
@@ -58,7 +58,7 @@ _REJECT_SQL = f"""
         name = NULL, contact = NULL
     WHERE {_OPEN}
     RETURNING 1
-"""  # noqa: S608 - the constant condition above
+"""  # noqa: S608  # nosec B608  # the constant condition above
 
 
 @dataclass(frozen=True)
@@ -101,7 +101,7 @@ async def request(
     row = (ask.channel, keys, ask.telegram_user_id, ask.whatsapp, ask.user_id, ask.name, ask.contact)
     cur = await conn.execute(_ADD_SQL, (*row, limits.expire_days))
     added = await cur.fetchone()
-    assert added is not None  # noqa: S101 - RETURNING always gives the inserted row
+    assert added is not None  # noqa: S101  # nosec B101  # RETURNING always gives the inserted row
     await _tell_owner(conn, ask, int(added[0]), services, owner)
     return services.registry.texts[_ANSWER]
 
