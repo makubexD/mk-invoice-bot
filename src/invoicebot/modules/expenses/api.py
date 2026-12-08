@@ -120,10 +120,6 @@ def _check_proof(payment: NewPayment | None, proof: bytes | None) -> None:
     _check_ext(payment.proof_ext if payment is not None else None)
 
 
-async def _covered(conn: Conn, person: str, areas: Collection[str]) -> frozenset[str]:
-    return (await queries.scope(conn, person, areas)).creators
-
-
 async def _require_change(conn: Conn, areas: Collection[str], person: str, expense_id: int) -> Expense:
     expense = await changeable(conn, areas, person, expense_id)
     if expense is None:

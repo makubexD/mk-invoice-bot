@@ -227,13 +227,14 @@ class _SlowSunat(FakeSunat):
 @pytest.mark.parametrize(
     "change",
     [
+        "SELECT 1",
         "UPDATE purchases_requests SET created_by = 'nadie'",
         "UPDATE purchases_requests SET state = 'cancelled'",
         "DELETE FROM k_grants WHERE profile_id = 'daniel' AND area = 'gastos'",
     ],
-    ids=["no longer seen", "no longer accepted", "no longer may pay"],
+    ids=["unchanged", "no longer seen", "no longer accepted", "no longer may pay"],
 )
-async def test_a_search_answered_after_the_rights_changed_files_nothing(
+async def test_a_search_files_only_if_the_rights_still_hold_when_sunat_answers(
     db_pool: Pool, tmp_path: Path, change: str
 ) -> None:
     """R-Q77: rights and state are checked again when SUNAT has answered."""
@@ -254,8 +255,9 @@ async def test_a_search_answered_after_the_rights_changed_files_nothing(
 
     replies = await chat.send("F001-123")
 
-    assert replies == []
-    assert await _rows(db_pool, "SELECT 1 FROM expenses_documents") == []
+    kept = change == "SELECT 1"
+    assert [sent.rule_id for sent in replies] == (["CP-060"] if kept else [])
+    assert len(await _rows(db_pool, "SELECT 1 FROM expenses_documents")) == (1 if kept else 0)
 
 
 async def test_the_folder_of_an_expense_the_buyer_cannot_see_is_not_linked(
@@ -279,5 +281,5 @@ async def test_the_folder_of_an_expense_the_buyer_cannot_see_is_not_linked(
     replies = await chat.press(f"com_docs_{request}")
 
     assert [sent.rule_id for sent in seen] == ["CP-067"]
-    assert replies
+    assert any("Bebidas Alfa" in sent.text for sent in replies)  # the request's own card
     assert "CP-067" not in [sent.rule_id for sent in replies]
