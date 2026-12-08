@@ -59,6 +59,11 @@ class Paid:
     paid_on: date = date(2026, 12, 3)
 
 
+SALE_TERMS = Terms()
+ORDER = Order()
+PAID = Paid()
+
+
 async def clear_results(conn: Conn) -> None:
     """Empty everything a result is computed from, and the catalog under it."""
     await clear_expenses(conn)
@@ -81,7 +86,7 @@ async def party(conn: Conn, name: str, kind: str = "customer") -> int:
     return int(row[0]) if row else await add_party(conn, name, kind=kind)
 
 
-async def sale(conn: Conn, number: str, total: str, terms: Terms = Terms()) -> int:
+async def sale(conn: Conn, number: str, total: str, terms: Terms = SALE_TERMS) -> int:
     """An accepted quotation with one version, and one receipt when ``received`` is given."""
     customer = await party(conn, "Hostelería Ejemplo")
     quote = await _id(
@@ -110,7 +115,7 @@ async def sale(conn: Conn, number: str, total: str, terms: Terms = Terms()) -> i
     return quote
 
 
-async def purchase(conn: Conn, number: str, net: str, gross: str, order: Order = Order()) -> int:
+async def purchase(conn: Conn, number: str, net: str, gross: str, order: Order = ORDER) -> int:
     """A supplier request of the sale ``number`` with its final order."""
     supplier = await party(conn, "Bebidas Ejemplo", "vendor")
     request = await _id(
@@ -158,7 +163,7 @@ async def export_file(conn: Conn, operation_id: int, kind: str, total: str | Non
 
 
 async def gasto(
-    conn: Conn, nn: int, amount: str, box: tuple[int, str] | None = None, paid: Paid = Paid()
+    conn: Conn, nn: int, amount: str, box: tuple[int, str] | None = None, paid: Paid = PAID
 ) -> int:
     """A paid gasto of December 2026, in the container ``box`` when given."""
     expense = await _id(
