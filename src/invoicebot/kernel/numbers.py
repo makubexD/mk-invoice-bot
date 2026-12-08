@@ -2,7 +2,10 @@
 
 import re
 from collections.abc import Iterable
+from dataclasses import dataclass
+from datetime import datetime
 from typing import Annotated, Any, Final
+from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 from pydantic import StringConstraints
@@ -38,6 +41,24 @@ async def next_number(conn: AsyncConnection[Any], prefix: str, year: int, folder
     if row is None:
         raise RuntimeError("the number series returned no row")
     return f"{prefix}-{year}-{row[0]:03d}"
+
+
+@dataclass(frozen=True, slots=True)
+class Series:
+    """What a new record's number is made of (R-Q22, R-Q51).
+
+    ``folder_names`` are the operations folder's, read before the caller's transaction.
+    """
+
+    prefix: str
+    timezone: str
+    folder_names: Iterable[str]
+
+
+async def next_in(conn: AsyncConnection[Any], series: Series, at: datetime) -> str:
+    """Take the next number of the year ``at`` falls in, in the owner's zone; never commits."""
+    year = at.astimezone(ZoneInfo(series.timezone)).year
+    return await next_number(conn, series.prefix, year, series.folder_names)
 
 
 def host_prefix(erp: ErpConfig) -> str:

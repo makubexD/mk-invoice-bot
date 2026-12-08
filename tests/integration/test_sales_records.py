@@ -10,7 +10,7 @@ from typing import Any
 import pytest
 import pytest_asyncio
 
-from invoicebot.kernel import store
+from invoicebot.kernel import numbers, store
 from invoicebot.modules.sales import records, rights
 from invoicebot.modules.sales.audit import By
 from invoicebot.store.db import Pool
@@ -22,7 +22,7 @@ NEW_YEAR_UTC = datetime(2027, 1, 1, 3, 0, tzinfo=UTC)
 NOW = datetime(2027, 1, 14, 15, 0, tzinfo=UTC)
 BY = By("ana", NOW)
 NEW = records.NewQuote(7, "USD", "es", "Al contado", 2)
-SERIES = records.Series("COT", "America/Lima", ())
+SERIES = numbers.Series("COT", "America/Lima", ())
 
 
 @pytest_asyncio.fixture(autouse=True, loop_scope="session")
@@ -38,7 +38,7 @@ async def clean(db_pool: Pool) -> AsyncIterator[None]:
             await conn.execute(f"DELETE FROM {table}")  # noqa: S608  fixed table names above
 
 
-async def _create(pool: Pool, by: By = BY, series: records.Series = SERIES) -> records.Quote:
+async def _create(pool: Pool, by: By = BY, series: numbers.Series = SERIES) -> records.Quote:
     async with pool.connection() as conn:
         return await records.create_quote(conn, by, NEW, series)
 
@@ -68,7 +68,7 @@ async def test_a_new_quotation_has_its_number_and_version_1(db_pool: Pool) -> No
 
 async def test_the_year_is_the_opening_days_in_the_owners_zone(db_pool: Pool) -> None:
     """R-Q22: the owner's day decides the year, and the folder's numbers are skipped."""
-    series = records.Series("COT", "America/Lima", ("COT-2026-004 Cliente Uno SL",))
+    series = numbers.Series("COT", "America/Lima", ("COT-2026-004 Cliente Uno SL",))
 
     quote = await _create(db_pool, By("ana", NEW_YEAR_UTC), series)
 

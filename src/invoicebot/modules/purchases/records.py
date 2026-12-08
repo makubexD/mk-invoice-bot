@@ -2,17 +2,224 @@
 
 from __future__ import annotations
 
+from collections.abc import Sequence
 from collections.abc import Set as AbstractSet
+from dataclasses import asdict, dataclass
+from datetime import date
+from decimal import Decimal
 from typing import Any
 
 from psycopg import AsyncConnection
+from psycopg.rows import class_row
 
-from invoicebot.kernel import store
+from invoicebot.kernel import numbers, store
+from invoicebot.modules.purchases import money
+from invoicebot.modules.purchases.audit import By, audit_change
 
+
+@dataclass(frozen=True, slots=True)
+class Request:
+    """One request to one supplier; ``from_sale`` means ``number`` is the sale's (R-Q51)."""
+
+    id: int
+    number: str
+    from_sale: bool
+    supplier_id: int
+    currency: str
+    place_branch_id: int | None
+    deliver_on: date | None
+    state: str
+    final_version: int | None
+    folder_id: str | None
+    created_by: str
+
+
+@dataclass(frozen=True, slots=True)
+class Version:
+    """One version of a request, without its lines; version 0 is what was asked."""
+
+    id: int
+    version: int
+    reference: str | None
+    includes_igv: bool | None
+    valid_until: date | None
+    total_net: Decimal | None
+    total_gross: Decimal | None
+    state: str
+
+
+@dataclass(frozen=True, slots=True)
+class Line:
+    """One line of a version, in the purchase unit.
+
+    ``product_id`` differs from ``asked_product_id`` when the supplier offers another (REEMPLAZO).
+    """
+
+    asked_product_id: int
+    product_id: int
+    quantity: Decimal
+    unit: str | None = None
+    price: Decimal | None = None
+    replacement: str = "none"
+
+
+@dataclass(frozen=True, slots=True)
+class NewRequest:
+    """What a request starts with; its lines become version 0."""
+
+    supplier_id: int
+    currency: str
+    lines: tuple[Line, ...]
+    place_branch_id: int | None = None
+    deliver_on: date | None = None
+    folder_id: str | None = None
+
+
+@dataclass(frozen=True, slots=True)
+class Offer:
+    """A supplier's prices as typed (R-Q58)."""
+
+    lines: tuple[Line, ...]
+    includes_igv: bool
+    reference: str | None = None
+    valid_until: date | None = None
+
+
+_INSERT_REQUEST_SQL = """
+    INSERT INTO purchases_requests
+        (number, from_sale, supplier_id, currency, place_branch_id, deliver_on, folder_id, created_by)
+    VALUES (%(number)s, %(from_sale)s, %(supplier_id)s, %(currency)s, %(place_branch_id)s,
+            %(deliver_on)s, %(folder_id)s, %(created_by)s)
+    RETURNING id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
+              final_version, folder_id, created_by
+"""
+_REQUEST_SQL = """
+    SELECT id, number, from_sale, supplier_id, currency, place_branch_id, deliver_on, state,
+              final_version, folder_id, created_by
+    FROM purchases_requests WHERE id = %s
+"""
+_LOCK_REQUEST_SQL = _REQUEST_SQL + " FOR UPDATE"
+_INSERT_VERSION_SQL = """
+    INSERT INTO purchases_versions
+        (request_id, version, reference, includes_igv, valid_until, total_net, total_gross, created_by)
+    SELECT %(request_id)s, coalesce(max(version) + 1, 0), %(reference)s, %(includes_igv)s,
+           %(valid_until)s, %(total_net)s, %(total_gross)s, %(created_by)s
+    FROM purchases_versions WHERE request_id = %(request_id)s
+    RETURNING id, version, reference, includes_igv, valid_until, total_net, total_gross, state
+"""
+_VERSION_SQL = """
+    SELECT id, version, reference, includes_igv, valid_until, total_net, total_gross, state
+    FROM purchases_versions WHERE request_id = %s AND version = %s
+"""
+_INSERT_LINE_SQL = """
+    INSERT INTO purchases_lines
+        (version_id, asked_product_id, product_id, quantity, unit, price, replacement)
+    VALUES (%(version_id)s, %(asked_product_id)s, %(product_id)s, %(quantity)s, %(unit)s,
+            %(price)s, %(replacement)s)
+"""
+_LINES_SQL = """
+    SELECT asked_product_id, product_id, quantity, unit, price, replacement
+    FROM purchases_lines WHERE version_id = %s ORDER BY id
+"""
+_FINAL_VERSION_SQL = """
+    UPDATE purchases_versions SET state = 'final'
+    WHERE request_id = %s AND version = %s AND version > 0
+"""
+_ACCEPT_SQL = """
+    UPDATE purchases_requests SET state = 'accepted', final_version = %s, confirmed_at = now()
+    WHERE id = %s AND state IN ('draft', 'sent')
+"""
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
 """
+
+
+async def create_request(
+    conn: AsyncConnection[Any], by: By, new: NewRequest, number: str | numbers.Series
+) -> Request:
+    """Create a draft with its version 0 (R-Q51).
+
+    ``number`` is the sale's own when the request comes from a sale; a series takes the next one
+    (R-Q22).
+    """
+    from_sale = isinstance(number, str)
+    if isinstance(number, numbers.Series):
+        number = await numbers.next_in(conn, number, by.at)
+    params = {**asdict(new), "number": number, "from_sale": from_sale, "created_by": by.actor}
+    async with conn.cursor(row_factory=class_row(Request)) as cursor:
+        await cursor.execute(_INSERT_REQUEST_SQL, params)
+        request = await cursor.fetchone()
+    if request is None:
+        raise RuntimeError("the new request returned no row")
+    await _insert_version(conn, by, request, new.lines, {})
+    detail = {"request": request.id, "supplier_id": new.supplier_id, "lines": _plain(new.lines)}
+    await audit_change(conn, by, "create", number, detail)
+    return request
+
+
+async def get_request(conn: AsyncConnection[Any], request_id: int, *, lock: bool = False) -> Request | None:
+    """The request, or None; ``lock`` holds its row until the transaction ends."""
+    async with conn.cursor(row_factory=class_row(Request)) as cursor:
+        await cursor.execute(_LOCK_REQUEST_SQL if lock else _REQUEST_SQL, (request_id,))
+        return await cursor.fetchone()
+
+
+async def get_version(conn: AsyncConnection[Any], request_id: int, version: int) -> Version | None:
+    """One version of a request, or None."""
+    async with conn.cursor(row_factory=class_row(Version)) as cursor:
+        await cursor.execute(_VERSION_SQL, (request_id, version))
+        return await cursor.fetchone()
+
+
+async def version_lines(conn: AsyncConnection[Any], version_id: int) -> list[Line]:
+    """The lines of one version, in order."""
+    async with conn.cursor(row_factory=class_row(Line)) as cursor:
+        await cursor.execute(_LINES_SQL, (version_id,))
+        return await cursor.fetchall()
+
+
+async def add_version(
+    conn: AsyncConnection[Any], by: By, request: Request, offer: Offer, igv_pct: Decimal
+) -> Version:
+    """Add the next version with its lines and both totals (R-Q58).
+
+    The caller holds the request's lock.
+    """
+    totals = money.totals(offer.lines, offer.includes_igv, igv_pct)
+    priced = {
+        "reference": offer.reference,
+        "includes_igv": offer.includes_igv,
+        "valid_until": offer.valid_until,
+        "total_net": totals.net,
+        "total_gross": totals.gross,
+    }
+    version = await _insert_version(conn, by, request, offer.lines, priced)
+    detail = {
+        "request": request.id,
+        "version": version.version,
+        "lines": _plain(offer.lines),
+        "total_net": str(totals.net),
+        "total_gross": str(totals.gross),
+    }
+    await audit_change(conn, by, "version", request.number, detail)
+    return version
+
+
+async def set_final(conn: AsyncConnection[Any], by: By, request: Request, version: int) -> None:
+    """Confirm the order: ``version`` is final and the request accepted (R-Q60).
+
+    The caller holds the request's lock.
+
+    Raises:
+        ValueError: ``version`` holds no prices of this request, or the request is not open.
+    """
+    marked = await conn.execute(_FINAL_VERSION_SQL, (request.id, version))
+    accepted = marked.rowcount == 1 and (await conn.execute(_ACCEPT_SQL, (version, request.id))).rowcount == 1
+    if not accepted:
+        raise ValueError(f"request {request.id} cannot be confirmed with version {version}")
+    detail = {"request": request.id, "version": version}
+    await audit_change(conn, by, "confirm", request.number, detail)
 
 
 async def counts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) -> tuple[int, int]:
@@ -25,3 +232,27 @@ async def counts(conn: AsyncConnection[Any], creators: AbstractSet[str] | None) 
 async def people_names(conn: AsyncConnection[Any]) -> dict[str, str]:
     """The name of each active person, by profile id."""
     return {person.profile_id: person.display_name for person in await store.list_people(conn)}
+
+
+async def _insert_version(
+    conn: AsyncConnection[Any], by: By, request: Request, lines: Sequence[Line], priced: dict[str, Any]
+) -> Version:
+    """Insert the next version number; ``priced`` is empty for what was asked."""
+    params = dict.fromkeys(("reference", "includes_igv", "valid_until", "total_net", "total_gross"))
+    params |= {**priced, "request_id": request.id, "created_by": by.actor}
+    async with conn.cursor(row_factory=class_row(Version)) as cursor:
+        await cursor.execute(_INSERT_VERSION_SQL, params)
+        version = await cursor.fetchone()
+    if version is None:
+        raise RuntimeError(f"request {request.id} got no version")
+    for line in lines:
+        await conn.execute(_INSERT_LINE_SQL, {**asdict(line), "version_id": version.id})
+    return version
+
+
+def _plain(lines: Sequence[Line]) -> list[dict[str, Any]]:
+    """The lines as an audit row stores them: decimals as text."""
+    return [
+        {key: str(value) if isinstance(value, Decimal) else value for key, value in asdict(line).items()}
+        for line in lines
+    ]

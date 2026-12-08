@@ -16,10 +16,13 @@ async def creators(
 ) -> frozenset[str] | None:
     """Whose requests ``person`` may see and change; None means everyone's (the admin).
 
-    A person's own, and those of a person they cover for ``compras`` (R-K20).
+    A ``compras`` holder's own, and those of a person they cover for ``compras`` (R-K20);
+    without the area, nobody's.
     """
     if "admin" in areas:
         return None
+    if ids.AREA not in areas:
+        return frozenset()
     covered = (c.covered for c in await store.covers_of(conn, person, now) if ids.AREA in c.areas)
     return frozenset((person, *covered))
 
@@ -27,3 +30,8 @@ async def creators(
 def allowed(visible: frozenset[str] | None, created_by: str) -> bool:
     """Whether a request of ``created_by`` is among ``visible`` (:func:`creators`)."""
     return visible is None or created_by in visible
+
+
+def may_pay(visible: frozenset[str] | None, areas: frozenset[str], created_by: str) -> bool:
+    """Whether paying, refunds and credit notes are open: they also need ``gastos`` (R-Q77)."""
+    return "gastos" in areas and allowed(visible, created_by)

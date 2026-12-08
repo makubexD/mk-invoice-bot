@@ -1,0 +1,52 @@
+"""What a purchase version adds up to, without and with IGV (R-Q58, E-D161)."""
+
+from __future__ import annotations
+
+from collections.abc import Iterable
+from dataclasses import dataclass
+from decimal import ROUND_HALF_UP, Decimal
+from typing import Protocol
+
+_CENT = Decimal("0.01")
+_HUNDRED = Decimal(100)
+#: A REEMPLAZO that is still pending, or refused, is not part of the offer (R-Q59).
+_COUNTED = frozenset({"none", "accepted"})
+
+
+class Priced(Protocol):
+    """A line as the totals read it; no ``price`` means the supplier gave none."""
+
+    @property
+    def quantity(self) -> Decimal: ...
+    @property
+    def price(self) -> Decimal | None: ...
+    @property
+    def replacement(self) -> str: ...
+
+
+@dataclass(frozen=True, slots=True)
+class Totals:
+    """A version's total without IGV (the sale's cost) and with it (what is owed)."""
+
+    net: Decimal
+    gross: Decimal
+
+
+def _cents(amount: Decimal) -> Decimal:
+    return amount.quantize(_CENT, rounding=ROUND_HALF_UP)
+
+
+def totals(lines: Iterable[Priced], includes_igv: bool, igv_pct: Decimal) -> Totals:
+    """Sum the rounded line amounts as typed, and derive the other total from the IGV rate."""
+    typed = sum(
+        (
+            _cents(line.quantity * line.price)
+            for line in lines
+            if line.price is not None and line.replacement in _COUNTED
+        ),
+        Decimal("0.00"),
+    )
+    with_igv = _HUNDRED + igv_pct
+    if includes_igv:
+        return Totals(net=_cents(typed * _HUNDRED / with_igv), gross=typed)
+    return Totals(net=typed, gross=_cents(typed * with_igv / _HUNDRED))

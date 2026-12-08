@@ -7,7 +7,6 @@ from dataclasses import asdict, dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
-from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 from psycopg.rows import class_row
@@ -80,18 +79,6 @@ class NewQuote:
     language: str
     terms: str
     validity_days: int
-
-
-@dataclass(frozen=True, slots=True)
-class Series:
-    """What the number is made of (R-Q22).
-
-    ``folder_names`` are the operations folder's, read before the caller's transaction.
-    """
-
-    prefix: str
-    timezone: str
-    folder_names: Iterable[str]
 
 
 _INSERT_QUOTE_SQL = """
@@ -203,10 +190,9 @@ def total_of(lines: Iterable[Line]) -> Decimal:
     return sum(amounts, Decimal("0.00"))
 
 
-async def create_quote(conn: AsyncConnection[Any], by: By, new: NewQuote, series: Series) -> Quote:
+async def create_quote(conn: AsyncConnection[Any], by: By, new: NewQuote, series: numbers.Series) -> Quote:
     """Take the next number and create the draft with its version 1 (R-Q22)."""
-    year = by.at.astimezone(ZoneInfo(series.timezone)).year
-    number = await numbers.next_number(conn, series.prefix, year, series.folder_names)
+    number = await numbers.next_in(conn, series, by.at)
     async with conn.cursor(row_factory=class_row(Quote)) as cursor:
         await cursor.execute(_INSERT_QUOTE_SQL, (number, new.customer_id, new.currency, by.actor))
         quote = await cursor.fetchone()
