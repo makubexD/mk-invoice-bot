@@ -33,7 +33,7 @@ KINDS = {
 _EXTENSIONS = {"application/pdf": "pdf", "image/jpeg": "jpg", "image/png": "png"}
 #: An invoice may also be its XML (R-E24).
 _INVOICE_EXTENSIONS = _EXTENSIONS | {"application/xml": "xml", "text/xml": "xml"}
-_MAX_BYTES = 10 * 1024 * 1024
+MAX_BYTES = 10 * 1024 * 1024
 # shortcut: the newest files only, so the message stays under P1's 1024 characters.
 _LISTED = 6
 #: Filed without being compared, so never read (E-D410).
@@ -65,7 +65,7 @@ async def _files(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: s
     await show_files(ctx, operation)
 
 
-async def _fileable(ctx: ModuleContext, arg: str) -> records.Operation | None:
+async def fileable(ctx: ModuleContext, arg: str) -> records.Operation | None:
     """The operation that takes a file: one that is workable, or closed (R-E30)."""
     if arg.isdecimal() and rights.allowed(ctx.areas, "work"):
         operation = await records.get_operation(ctx.conn, int(arg), lock=True)
@@ -77,7 +77,7 @@ async def _fileable(ctx: ModuleContext, arg: str) -> records.Operation | None:
 @screen("upload")
 async def _upload(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """Which kind of file."""
-    if (operation := await _fileable(ctx, arg)) is None:
+    if (operation := await fileable(ctx, arg)) is None:
         return
     rows = tuple(button("kind", ctx.texts[label], f"{operation.id}_{kind}") for kind, label in KINDS.items())
     back = button("files", ctx.texts["EM-117"], operation.id)
@@ -87,7 +87,7 @@ async def _upload(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: 
 @screen("kind")
 async def _kind(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     operation_id, _, kind = arg.partition("_")
-    if kind not in KINDS or (operation := await _fileable(ctx, operation_id)) is None:
+    if kind not in KINDS or (operation := await fileable(ctx, operation_id)) is None:
         return
     await ask_file(ctx, operation, kind)
 
@@ -107,7 +107,7 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     """The file belongs to the operation and kind the step was opened for."""
     state = ctx.focus.state if ctx.focus is not None else {}
     kind = str(state.get("kind"))
-    operation = await _fileable(ctx, str(state.get("operation", "")))
+    operation = await fileable(ctx, str(state.get("operation", "")))
     if operation is None or kind not in KINDS:
         await ctx.close_focus()
         return
@@ -115,21 +115,37 @@ async def _file(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
         await _ask(ctx, operation, kind)
         return
     sent = msg.attachments[0]
-    if sent.mime not in _extensions(kind) or sent.size > _MAX_BYTES:
+    if sent.mime not in _extensions(kind) or sent.size > MAX_BYTES:
         await ctx.reply("EM-064", record=operation.number)
         return
-    follow = None if operation.state == "closed" else FILED.get(kind)
     try:
         async with seams.slots.hold():
             media = await seams.media.read(msg.channel, sent)
-            file_id, name = await _save(ctx, seams, operation, kind, media)
-            read = FileText("")
-            if follow is not None and kind not in _UNREAD:
-                read = await _read(seams, media)
+            await take(ctx, seams, operation, kind, media, msg.external_id)
     except (MediaUnavailable, MediaRefused, StorageUnavailable):
         await ctx.reply("EM-064", record=operation.number)  # nothing is recorded; the step stays
-        return
-    new = records.NewFile(kind, file_id, name, source_message_id=msg.external_id)
+
+
+async def take(
+    ctx: ModuleContext,
+    seams: Seams,
+    operation: records.Operation,
+    kind: str,
+    media: MediaFile,
+    source: str,
+) -> None:
+    """Save ``media`` as ``kind``, record it and answer as that kind does (R-E10).
+
+    Raises:
+        MediaRefused: what was read is not a type this kind takes; nothing is recorded.
+        StorageUnavailable: Drive cannot be used now; nothing is recorded.
+    """
+    follow = None if operation.state == "closed" else FILED.get(kind)
+    file_id, name = await _save(ctx, seams, operation, kind, media)
+    read = FileText("")
+    if follow is not None and kind not in _UNREAD:
+        read = await _read(seams, media)
+    new = records.NewFile(kind, file_id, name, source_message_id=source)
     added = await records.add_file(ctx.conn, By(ctx.person, ctx.now), operation, new)
     await ctx.close_focus()
     if follow is None:

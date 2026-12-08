@@ -11,6 +11,8 @@ from invoicebot.modules.sales import api as sales_api
 _LOADING, _DOCUMENTS, _MAIL = "3_Carga", "4_Documentos", "5_Correos"
 #: The kinds that belong to the loading day; every other one is a document.
 _OF_LOADING = frozenset({"booking", "guide", "ticket"})
+#: A file a mail brought and nobody has said what it is.
+MAIL_KIND = "mail"
 
 
 @dataclass(frozen=True, slots=True)
@@ -47,7 +49,8 @@ async def save(folders: Folders, root_id: str, filing: Filing, data: bytes) -> t
     """
     number = filing.sale.number
     made = await _subfolders(folders, root_id, filing.sale, filing.customer)
-    folder_id = made[_LOADING if filing.kind in _OF_LOADING else _DOCUMENTS]
+    folder = _LOADING if filing.kind in _OF_LOADING else _DOCUMENTS
+    folder_id = made[_MAIL if filing.kind == MAIL_KIND else folder]
     taken = {item.name for item in await folders.children(folder_id)}
     stem = f"{number}_{filing.word.replace(' ', '_')}"
     name, place = f"{stem}.{filing.ext}", 1

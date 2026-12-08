@@ -206,6 +206,11 @@ _ADD_MAIL_SQL = """
 INSERT INTO exports_mail (message_id, thread_id, kind, operation_id, booking)
 VALUES (%s, %s, %s, %s, %s) ON CONFLICT DO NOTHING
 """
+_WAITING_MAIL_SQL = """
+SELECT message_id, thread_id, kind, operation_id FROM exports_mail
+WHERE kind IN ('files', 'receipt', 'unread') ORDER BY message_id
+"""
+_SET_MAIL_KIND_SQL = "UPDATE exports_mail SET kind = %s WHERE message_id = %s"
 _THREAD_ASKED_SQL = "SELECT 1 FROM exports_mail WHERE thread_id = %s AND kind = 'ask'"
 _ASKED_MAIL_SQL = """
 SELECT thread_id, booking FROM exports_mail
@@ -218,11 +223,15 @@ UPDATE exports_mail SET operation_id = %s, answered_by = %s, answered_at = now()
 
 @dataclass(frozen=True, slots=True)
 class MailRow:
-    """One mail the module took: linked by itself, or asked about (R-E31)."""
+    """One mail the module took: linked, or asked about (R-E31).
+
+    ``files`` (the forwarder's), ``receipt`` (the customer's) and ``unread`` (linked by an answer, so
+    neither its text nor its files were read) wait to be read after the commit; then ``linked``.
+    """
 
     message_id: str
     thread_id: str
-    kind: Literal["linked", "ask"]
+    kind: Literal["linked", "ask", "files", "receipt", "unread"]
     operation_id: int | None = None
     booking: str | None = None
 
@@ -231,6 +240,18 @@ async def add_mail(conn: AsyncConnection[Any], mail: MailRow) -> None:
     """Record a mail; one already recorded stays as it is."""
     values = (mail.message_id, mail.thread_id, mail.kind, mail.operation_id, mail.booking)
     await conn.execute(_ADD_MAIL_SQL, values)
+
+
+async def waiting_mail(conn: AsyncConnection[Any]) -> list[MailRow]:
+    """The mails whose files, or all of them, are still to be read."""
+    return [MailRow(*row) for row in await (await conn.execute(_WAITING_MAIL_SQL)).fetchall()]
+
+
+async def set_mail_kind(
+    conn: AsyncConnection[Any], message_id: str, kind: Literal["linked", "unread", "files"]
+) -> None:
+    """Mark what is left to do with a recorded mail."""
+    await conn.execute(_SET_MAIL_KIND_SQL, (kind, message_id))
 
 
 async def thread_asked(conn: AsyncConnection[Any], thread_id: str) -> bool:

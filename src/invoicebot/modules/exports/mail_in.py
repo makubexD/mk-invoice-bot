@@ -10,7 +10,7 @@ import re
 from collections.abc import Sequence
 from dataclasses import dataclass
 from datetime import time
-from typing import Any
+from typing import Any, Literal
 from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
@@ -77,6 +77,7 @@ async def link(
     if mail.booking is not None and operation.booking is None:
         await records.update_operation(conn, by, operation, {"booking": mail.booking})
     await records.answer_mail(conn, by, mail.message_id, operation.id)
+    await records.set_mail_kind(conn, mail.message_id, "unread")
 
 
 def _at(hour: time | None) -> str:
@@ -132,7 +133,7 @@ async def _unit_offer(
     return "EM-019", buttons, {"unit": shown}
 
 
-async def _offer(
+async def offer(
     task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, mail: ReadMail
 ) -> None:
     """Tell what the forwarder's mail says; nothing changes until a tap (R-E34)."""
@@ -174,9 +175,7 @@ class ExportsMail:
         named = [o for o in operations if o.booking and _mentions(text, o.booking)]
         if len(named) == 1 and mail.verified:
             await register_thread(conn, mail.thread_id, ids.NAME, str(named[0].id))
-            await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, "linked", named[0].id))
-            await _offer(task, conn, named[0], mail)
-        # shortcut: a mail that is asked about is not read; its text is gone by the time of the answer.
+            await self._take(task, conn, named[0], mail)
         elif not await records.thread_asked(conn, mail.thread_id):
             waiting = [*named, *(o for o in operations if o.booking is None)]
             await _ask(task, conn, mail, waiting[:_ROWS_MAX])
@@ -185,12 +184,23 @@ class ExportsMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """Read a forwarder's message in an open operation's thread (R-E34)."""
-        if mail.sender not in self.settings.current.forwarders:
-            return
+        """A message in an open operation's thread: the forwarder's or the customer's (R-E34, R-E35)."""
         operation = await records.get_operation(conn, int(record))
-        if operation is not None and operation.state == "open":
-            await _offer(task, conn, operation, mail)
+        if operation is None or operation.state != "open":
+            return
+        if mail.sender in self.settings.current.forwarders:
+            await self._take(task, conn, operation, mail)
+        elif mail.attachment_names and await _is_customers(conn, operation, mail.sender):
+            row = records.MailRow(mail.id, mail.thread_id, "receipt", operation.id)
+            await records.add_mail(conn, row)
+
+    async def _take(
+        self, task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation, mail: ReadMail
+    ) -> None:
+        """Offer what the forwarder's text says now; its files are read after the commit."""
+        kind: Literal["files", "linked"] = "files" if mail.attachment_names else "linked"
+        await records.add_mail(conn, records.MailRow(mail.id, mail.thread_id, kind, operation.id))
+        await offer(task, conn, operation, mail)
 
     async def sent(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Exports sends no mail yet."""
@@ -200,6 +210,11 @@ class ExportsMail:
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Exports sends no mail yet."""
+
+
+async def _is_customers(conn: AsyncConnection[Any], operation: records.Operation, sender: str) -> bool:
+    found = await catalog_api.customers_by_email(conn, frozenset({"admin"}), sender)
+    return any(address.customer.id == operation.customer_id for address in found)
 
 
 async def _ask(

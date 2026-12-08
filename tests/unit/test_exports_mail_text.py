@@ -78,3 +78,19 @@ def test_unit_facts_ignore_a_signature() -> None:
 def test_inspection(text: str, found: bool) -> None:
     """R-E34: an announced inspection, not one that will not happen."""
     assert mail_text.inspection(text) is found
+
+
+@pytest.mark.parametrize(
+    ("text", "kind"),
+    [
+        ("BOOKING CONFIRMATION\nBooking 99887766", "booking"),
+        ("BILL OF LADING\nDRAFT\nBooking No 99887766", "bl_draft"),
+        ("Bill of Lading\nShipped on board", "bl_final"),
+        ("Declaración Aduanera de Mercancías\nBill of lading 1", "dam"),
+        ("Ticket de pesaje\nPeso Neto: 20,000", "ticket"),
+        ("Cotización de flete, booking pendiente", None),
+    ],
+)
+def test_document_kind_goes_by_the_files_own_words(text: str, kind: str | None) -> None:
+    """R-E34: booking, ticket, BL draft, BL or DAM; anything else is only announced."""
+    assert mail_text.document_kind(text) == kind

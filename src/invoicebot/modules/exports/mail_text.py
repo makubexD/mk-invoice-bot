@@ -61,6 +61,15 @@ _HOUR = re.compile(
 _INSPECTION = re.compile(r"\b(?:inspeccion\w*|aforo fisico|canal rojo)\b")
 _NO_INSPECTION = re.compile(r"\b(?:sin|no)\b[^.;]{0,30}\b(?:inspeccion\w*|aforo|canal rojo)\b")
 
+#: A document's own words, in the order they are tried: a BL names its booking, a DAM its BL.
+_DOCUMENTS = (
+    ("dam", re.compile(r"declaracion aduanera de mercancias")),
+    ("ticket", re.compile(r"ticket de (?:pesaje|balanza)|\bpeso neto\b")),
+    ("bl", re.compile(r"\bbill of lading\b")),
+    ("booking", re.compile(r"booking confirmation|booking note|confirmacion de (?:booking|reserva)")),
+)
+_DRAFT = re.compile(r"\b(?:draft|borrador)\b")
+
 #: The facts that say a truck was assigned; a signature's RUC and address say nothing of one.
 _TRUCK = frozenset(
     {
@@ -154,3 +163,12 @@ def inspection(text: str) -> bool:
         _INSPECTION.search(words) and not _NO_INSPECTION.search(words)
         for words in map(_plain, text.splitlines())
     )
+
+
+def document_kind(text: str) -> str | None:
+    """Which of booking, ticket, BL draft, BL or DAM the file's words say it is, or None."""
+    words = " ".join(map(_plain, text.splitlines()))
+    kind = next((name for name, pattern in _DOCUMENTS if pattern.search(words)), None)
+    if kind == "bl":
+        return "bl_draft" if _DRAFT.search(words) else "bl_final"
+    return kind

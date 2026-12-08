@@ -1,4 +1,4 @@
-"""The answers to a mail: which operation it is (R-E31), and "yes" to what it says (R-E34).
+"""The answers to a mail: which operation it is (R-E31), and "yes" to what it says or brought (R-E34).
 
 The first answer to "which operation?" wins.
 """
@@ -8,13 +8,25 @@ from __future__ import annotations
 from datetime import date, time
 
 from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import StorageUnavailable
-from invoicebot.modules.exports import gate, mail_in, mail_text, records, rights, screens_unit, unit
+from invoicebot.modules.exports import (
+    drive,
+    gate,
+    mail_files,
+    mail_in,
+    mail_text,
+    records,
+    rights,
+    screens_unit,
+    unit,
+)
 from invoicebot.modules.exports.audit import By
 from invoicebot.modules.exports.notice import offer_notice
 from invoicebot.modules.exports.screens import Seams, screen
 from invoicebot.modules.exports.screens_card import card
+from invoicebot.modules.exports.screens_files import MAX_BYTES, fileable, show_files, take
 from invoicebot.modules.exports.screens_gate import refused, tell_confirmed
 from invoicebot.modules.exports.screens_home import home
 from invoicebot.modules.exports.screens_place import workable
@@ -101,3 +113,27 @@ async def _unit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
         return
     await records.confirm_unit(ctx.conn, By(ctx.person, ctx.now), operation)
     await card(ctx, seams, operation.id)
+
+
+@screen("muse")
+async def _use(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
+    """EM-082's "Usar": ``<operation>_<file>_<kind>``, the same flow as sending the file by hand."""
+    operation_id, _, rest = arg.partition("_")
+    file_id, _, kind = rest.partition("_")
+    if kind not in mail_files.OFFERED or (operation := await fileable(ctx, operation_id)) is None:
+        return
+    filed = await records.files_of(ctx.conn, operation.id)
+    kept = next((f for f in filed if str(f.id) == file_id and f.kind == drive.MAIL_KIND), None)
+    source = f"used:{file_id}"
+    if kept is None or any(f.source_message_id == source for f in filed):
+        await show_files(ctx, operation)
+        return
+    try:
+        async with seams.slots.hold():
+            data = await seams.folders.read_file(kept.file_id, MAX_BYTES)
+            if len(data) > MAX_BYTES or (ext := kind_of(data)) is None:
+                raise MediaRefused("not the file that was saved")
+            media = MediaFile(data, mail_files.MIMES[ext], kept.name)
+            await take(ctx, seams, operation, kind, media, source)
+    except (MediaRefused, StorageUnavailable):
+        await ctx.reply("EM-064", record=operation.number)

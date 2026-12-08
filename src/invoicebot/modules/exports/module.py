@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import timedelta
 from functools import partial
 
 from invoicebot.kernel.access import Roles
@@ -32,6 +33,7 @@ from invoicebot.modules.exports import (
     handler,
     ids,
     images,
+    mail_files,
     mail_in,
     reminders,
     screens,
@@ -41,6 +43,9 @@ from invoicebot.modules.exports.settings import FORWARDERS_MAX_CHARS, ExportsSet
 from invoicebot.modules.exports.texts_es import EXPORTS as CATALOG
 
 NAME = ids.NAME
+
+
+_MAIL_FILES_EVERY = timedelta(minutes=1)
 
 
 def _collected_choices(words: Mapping[str, str]) -> tuple[tuple[str, str], ...]:
@@ -112,6 +117,7 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         mail=mail_in.ExportsMail(settings),
         periodic=(
             PeriodicTask("gate", gate.EVERY, gate.ask),
+            PeriodicTask("mail_files", _MAIL_FILES_EVERY, partial(mail_files.run, seams=seams)),
             PeriodicTask("reminders", reminders.EVERY, partial(reminders.run, settings=settings)),
         ),
     )

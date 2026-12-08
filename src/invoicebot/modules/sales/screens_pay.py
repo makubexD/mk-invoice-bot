@@ -20,7 +20,7 @@ from invoicebot.channels.base import (
     InboundMessage,
 )
 from invoicebot.kernel import notices
-from invoicebot.kernel.files import MediaFile, MediaRefused
+from invoicebot.kernel.files import MediaFile, MediaRefused, kind_of
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.bank import api as bank_api
@@ -316,7 +316,7 @@ async def _proof_bytes(seams: Seams, proof: dict[str, Any]) -> tuple[MediaFile |
     if proof["part"] >= len(found):
         return None, None
     file = found[proof["part"]]
-    return file, reply_files.kind_of(file.data)
+    return file, kind_of(file.data)
 
 
 async def evidence_of(
