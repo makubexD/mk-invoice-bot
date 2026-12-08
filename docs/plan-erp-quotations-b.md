@@ -263,6 +263,11 @@ Files: `src/invoicebot/modules/sales/send.py`, `module.py`, `tests/integration/t
   2 on); `quote_sent` (VE-088) to the admin when someone else sent. The printed validity date stands even when a
   retry sends it the next day: record in §6 as "the printed date wins".
 - No e-mail: VE-039. Export or send failure: stays "Borrador", VE-041.
+- Money in favour (R-Q33, E-D355): the `sent` hook, with the quotation locked and in its own transaction, calls
+  `payments._apply_favor` (make it public); Step 14 does the same for a send made in Gmail. Nothing moves while the
+  draft is edited. Cases: a higher total takes the favour (share grows, `favor_applied` audit row); an equal or lower
+  total moves nothing; a favour larger than the increase keeps the rest; a draft raised and lowered again before
+  sending moves nothing.
 - Cases: new thread and reply; version 2; no e-mail; export fails; refused by Gmail; two presses one mail; hand edit
   both ways; crash after the stamp; the creator in cc, also when the admin sends; notice not sent to the admin who sent it.
 - Case: a slow first job and a second "Enviar" after the stamp went stale → one mail.

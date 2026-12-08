@@ -22,18 +22,15 @@ Say in the PR body:
 - Migration 0039 adds `k_mail_sends.mail` (E-D353).
 - The spike script is deleted.
 
-## Step 1: "Nueva versión" with a higher total uses the money in favour `[inline: money rows, judgment]`
+## Step 1: record when a new version uses the money in favour `[inline: money decision, wording]`
 
-Files: `src/invoicebot/modules/sales/versions.py`, `payments.py`, `specs/erp/mvp2b/spec.md`,
-`tests/integration/test_sales_versions.py`.
+Files: `specs/erp/mvp2b/spec.md`, `docs/plan-erp-quotations-b.md`.
 
-- The coordinator's answer to PR #176's open question: yes. When the new version becomes the one `owed` reads
-  (check `records.current_version` first), apply the favour in the same transaction with the quotation locked, as
-  `payments._apply_favor` does for a correction (E-D343); make it public. Record the decision in §6.
-- Cases: higher total takes the favour (share grows, `favor_applied` audit row, favour reduced); equal or lower
-  total moves nothing; a favour larger than the increase keeps the rest.
+- Coordinator, 2026-12-08: the favour is applied when the new version is sent (total final), never while the draft is
+  edited. No code here: "Enviar" does not exist yet. A decision row, R-Q33, and a requirement on the step that builds
+  "Enviar" (E5b Step 13).
 
-Test: `uv run pytest -q tests/integration/test_sales_versions.py tests/integration/test_sales_correct.py`
+Test: `npx prettier --check specs/erp/mvp2b/spec.md docs/plan-erp-quotations-b.md`
 
 ## Step 2: the missing correction test `[inline: money rows, judgment]`
 
