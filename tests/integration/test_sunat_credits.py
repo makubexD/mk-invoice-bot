@@ -2,7 +2,8 @@
 
 import json
 from collections.abc import AsyncIterator
-from datetime import UTC, datetime, timedelta
+from datetime import UTC, date, datetime, timedelta
+from decimal import Decimal
 from pathlib import Path
 from typing import Any
 
@@ -200,6 +201,9 @@ class _Scripted:
         return Fetched(key, (), "perunio", T0 + timedelta(minutes=minute), left)
 
     async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Any:
+        raise AssertionError("not used")
+
+    async def exchange_rate(self, day: date) -> Decimal:
         raise AssertionError("not used")
 
 

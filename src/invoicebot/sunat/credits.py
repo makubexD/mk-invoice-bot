@@ -10,7 +10,8 @@ import asyncio
 import json
 import logging
 from collections.abc import Coroutine
-from datetime import datetime
+from datetime import date, datetime
+from decimal import Decimal
 from typing import Any
 
 import psycopg
@@ -117,6 +118,10 @@ class RecordingPort:
     async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Taxpayer:
         """Pass the lookup straight through to the inner port."""
         return await self._inner.lookup_ruc(ruc, conn)
+
+    async def exchange_rate(self, day: date) -> Decimal:
+        """Pass the rate straight through to the inner port."""
+        return await self._inner.exchange_rate(day)
 
     async def _read_skip(self) -> BlockKind | None:
         """Return the block that stops Perunio calls, or None; an unreadable flag is a safe retry.

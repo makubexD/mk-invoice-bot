@@ -2,7 +2,7 @@
 
 import asyncio
 import time
-from datetime import UTC, datetime
+from datetime import UTC, date, datetime
 from typing import Any, cast
 
 import httpx
@@ -334,3 +334,10 @@ async def test_lookup_has_its_own_deadline(monkeypatch: pytest.MonkeyPatch) -> N
         await _port().lookup_ruc("20000000001")
 
     assert time.monotonic() - started < 0.5
+
+
+async def test_the_library_gives_no_exchange_rate_yet() -> None:
+    """R-Q15: the real adapter says the rate cannot be read, without a request."""
+    async with httpx.AsyncClient(transport=httpx.MockTransport(_fail_if_called)) as client:
+        with pytest.raises(SunatUnavailable):
+            await _port(client).exchange_rate(date(2027, 1, 4))

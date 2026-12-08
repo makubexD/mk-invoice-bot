@@ -19,7 +19,7 @@ from invoicebot.fetchers.perunio import PAID_DIRECTORY, PerunioFetcher
 from invoicebot.store.db import Pool
 from invoicebot.sunat import credits as credits_module
 from invoicebot.sunat.credits import RecordingPort
-from invoicebot.sunat.fake import FakeSunat
+from invoicebot.sunat.fake import FAKE_RATE, FakeSunat
 from invoicebot.sunat.perunio_state import PerunioEvent, PerunioNotices
 from invoicebot.sunat.port import BlockKind, DocFile, DocKey, SunatBlocked, SunatUnavailable
 
@@ -212,6 +212,9 @@ class _BlockingInner:
     async def lookup_ruc(self, ruc: str, conn: object | None = None) -> Any:
         raise AssertionError("not used")
 
+    async def exchange_rate(self, day: date) -> Decimal:
+        raise AssertionError("not used")
+
 
 async def test_an_inner_block_is_raised_as_it_came_before_the_pool_is_touched() -> None:
     """R-S13, R-S5: the inner SunatBlocked, paid files intact, is raised though the pool never answers."""
@@ -332,3 +335,12 @@ async def test_a_failing_notify_is_logged_by_type_and_settle_returns(
 
     assert "RuntimeError" in caplog.text
     assert "20000000001" not in caplog.text
+
+
+async def test_the_rate_passes_straight_through() -> None:
+    """R-Q15: the recorder hands the day to the inner port and returns its answer."""
+    inner = FakeSunat({}, {})
+    day = date(2027, 1, 4)
+
+    assert await RecordingPort(inner, cast("Pool", None)).exchange_rate(day) == FAKE_RATE
+    assert inner.calls == [("rate", "2027-01-04")]
