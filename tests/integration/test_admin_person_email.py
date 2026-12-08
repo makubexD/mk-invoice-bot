@@ -121,3 +121,59 @@ async def test_a_person_without_admin_cannot_set_an_address(owner: Owner) -> Non
 
     assert await _emails(owner) == []
     assert await _audits(owner) == []
+
+
+async def _add_ana(owner: Owner) -> str:
+    async with owner.chat.pool.connection() as conn:
+        person = await store.add_db_person(conn, "Ana Ejemplo", telegram_user_id=900002, now=_SINCE)
+        await store.grant(conn, person.profile_id, "admin", OWNER, _SINCE)
+    owner.chat.front_door.services.db_senders.add(person)
+    return person.profile_id
+
+
+async def _type_for(owner: Owner, name: str, typed: str) -> list[OutboundMessage]:
+    """Type ``typed`` as the e-mail of the person listed as ``name``."""
+    [people] = await owner.say(button_id="ad_view")
+    [person] = await owner.press(people, name)
+    await owner.press(person, "Correo")
+    return await owner.say(typed)
+
+
+async def test_someone_else_saving_or_removing_it_tells_that_person(owner: Owner) -> None:
+    """R-A22, E-D212: one message to the person, naming who did it; only it holds the address."""
+    ana = await _add_ana(owner)
+
+    reply, notice = sorted(await _type_for(owner, "Ana Ejemplo", ADDRESS), key=lambda m: m.profile_id == ana)
+    assert (reply.profile_id, reply.rule_id) == (OWNER, "AD-038")
+    assert ADDRESS not in reply.text
+    assert (notice.profile_id, notice.rule_id) == (ana, "AD-033")
+    assert ADDRESS in notice.text
+
+    reply, notice = sorted(await _type_for(owner, "Ana Ejemplo", "-"), key=lambda m: m.profile_id == ana)
+    assert (reply.profile_id, reply.rule_id) == (OWNER, "AD-060")
+    assert ADDRESS not in reply.text
+    assert (notice.profile_id, notice.rule_id) == (ana, "AD-034")
+    assert ADDRESS in notice.text
+    assert all(ADDRESS not in detail for _, detail in await _audits(owner))
+
+
+@pytest.mark.parametrize(("first", "again"), [(ADDRESS, ADDRESS), ("-", "-")])
+async def test_a_change_that_changes_nothing_tells_nobody(owner: Owner, first: str, again: str) -> None:
+    """R-A22, E-D212: the same address again, or removing none, sends no notice."""
+    await _add_ana(owner)
+    await _type_for(owner, "Ana Ejemplo", first)
+
+    [reply] = await _type_for(owner, "Ana Ejemplo", again)
+
+    assert reply.profile_id == OWNER
+
+
+async def test_your_own_address_sends_no_notice(owner: Owner) -> None:
+    """R-A22, E-D212: changing your own is answered once and nothing else is sent."""
+    ana = await _add_ana(owner)
+    helper = Owner(Chat(owner.chat.pool, owner.chat.front_door, "telegram", ana), owner.shop)
+
+    [saved] = await _type_for(helper, "Ana Ejemplo", ADDRESS)
+    [removed] = await _type_for(helper, "Ana Ejemplo", "-")
+
+    assert (saved.rule_id, removed.rule_id) == ("AD-038", "AD-060")

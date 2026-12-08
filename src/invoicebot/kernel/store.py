@@ -233,9 +233,15 @@ async def sync_config_people(conn: AsyncConnection[Any], people: Mapping[str, st
     await conn.execute(DEACTIVATE_CONFIG_PEOPLE_SQL, (list(people),))
 
 
-async def set_email(conn: AsyncConnection[Any], profile_id: str, email: str | None) -> None:
-    """Set or remove (None) the person's e-mail (admin spec R-A22). Does not commit."""
+async def set_email(conn: AsyncConnection[Any], profile_id: str, email: str | None) -> str | None:
+    """Set or remove (None) the person's e-mail and return the one before (R-A22). Does not commit.
+
+    The row is locked while it is read, so two changes at once each see what they replaced.
+    """
+    cur = await conn.execute("SELECT email FROM k_people WHERE profile_id = %s FOR UPDATE", (profile_id,))
+    row = await cur.fetchone()
     await conn.execute("UPDATE k_people SET email = %s WHERE profile_id = %s", (email, profile_id))
+    return None if row is None else row[0]
 
 
 async def list_people(conn: AsyncConnection[Any]) -> list[Person]:
