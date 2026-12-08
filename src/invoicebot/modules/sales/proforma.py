@@ -12,8 +12,8 @@ from datetime import date
 from decimal import Decimal
 
 from invoicebot.kernel.storage import Cell, SheetValues
+from invoicebot.kernel.untrusted import has_unsafe_char
 from invoicebot.modules.sales.records import Line, line_amount, total_of
-from invoicebot.text import has_unsafe_char
 
 #: The ranges the template must define (docs/runbook.md, P5).
 NUMBER, DATE, CUSTOMER, LINES = "quote_number", "quote_date", "customer", "lines"

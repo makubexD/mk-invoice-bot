@@ -256,7 +256,7 @@ SALES = Catalog(
         "VE-520": "{customer} · {state}",
         "VE-521": "vence {date}",
         "VE-522": "{customer} · faltan {owed}",
-        "VE-523": "\n{name}, guardado en Drive.",
+        "VE-523": "{name}, guardado en Drive.",
         "VE-524": "enviado desde Gmail directamente",
         "VE-525": "un Excel",
         "VE-526": "este archivo",

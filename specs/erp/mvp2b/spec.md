@@ -490,7 +490,7 @@ The template of R-Q8 is not a text of this table (E-D131).
 | VE-520 | {customer} · {state}                                                                                                                                |
 | VE-521 | vence {date}                                                                                                                                        |
 | VE-522 | {customer} · faltan {owed}                                                                                                                          |
-| VE-523 | \n{name}, guardado en Drive.                                                                                                                        |
+| VE-523 | {name}, guardado en Drive.                                                                                                                          |
 | VE-524 | enviado desde Gmail directamente                                                                                                                    |
 | VE-525 | un Excel                                                                                                                                            |
 | VE-526 | este archivo                                                                                                                                        |
@@ -505,7 +505,7 @@ The template of R-Q8 is not a text of this table (E-D131).
 Values. VE-014 and VE-201 to VE-205: `{contact}` is the name of the customer's contact who wrote, else the customer's
 short name. VE-018 `{prices}` is `Gaseosa A 1.00 · Gaseosa B 2.00 USD`. VE-051 `{valid}` is ` · vence {date}` while
 sent, else empty; `{state}` VE-501 to VE-503, VE-505 or VE-506; `{pay}` VE-507 to VE-510. VE-065 `{split}` is `USD 600.00 a
-COT-2027-009 y USD 400.00 a COT-2027-007`. VE-048 `{what}` is VE-516 to VE-518. VE-044 `{files}` is VE-523 per file, or
+COT-2027-009 y USD 400.00 a COT-2027-007`. VE-048 `{what}` is VE-516 to VE-518. VE-044 `{files}` is VE-523 per file, each on its own line, or
 empty. VE-078 `{kind}` is VE-525 or VE-526. VE-086 `{reason}` is VE-512 or VE-513. VE-083 `{note}` is VE-514, VE-515 or
 the typed note. VE-301 and VE-302 `{numbers}` join the numbers with `, `. VE-405 `{items}` is VE-519 entries joined by
 `, `. VE-406 is left out when the three counts are 0. A book row in VE-061, VE-062, VE-067 and VE-076 is shown as
