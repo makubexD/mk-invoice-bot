@@ -91,6 +91,10 @@ class SheetValues(Protocol):
         """Return the title of every tab, in the spreadsheet's order (R-A20)."""
         ...
 
+    async def add_tab(self, spreadsheet_id: str, tab: str) -> None:
+        """Add an empty tab named ``tab``, which the spreadsheet does not have yet (R-G37)."""
+        ...
+
     async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
         """Return whether no cell of the whole tab holds a value or a formula; never write (R-A20)."""
         ...
