@@ -67,7 +67,9 @@ async def write_file(files: Files, quote_id: int, by: By, customer: Customer) ->
         folder_id = quote.folder_id or await files.folders.ensure_folder(
             files.operations_folder_id, proforma.folder_name(quote.number, customer.short_name)
         )
-        file_id = version.file_id or await _copy_template(files, folder_id, quote, version)
+        file_id = version.file_id or await _copy(
+            files, folder_id, quote, version, await records.earlier_file(conn, quote, version)
+        )
         if version.file_digest is not None:
             found = await proforma.read(files.sheets, file_id)
             if proforma.is_hand_edit(found, version.file_digest, content):
@@ -115,14 +117,17 @@ async def _take_turn(conn: AsyncConnection[Any], quote_id: int) -> records.Quote
     return quote
 
 
-async def _copy_template(files: Files, folder_id: str, quote: records.Quote, version: records.Version) -> str:
+async def _copy(
+    files: Files, folder_id: str, quote: records.Quote, version: records.Version, earlier: str | None
+) -> str:
+    """Copy the earlier version's file, else the template of the language (R-Q30, R-Q36)."""
     templates = files.settings.proforma_templates
-    template = templates.get(version.language) or templates[DEFAULT_LANGUAGE]
+    source = earlier or templates.get(version.language) or templates[DEFAULT_LANGUAGE]
     inside = await files.folders.ensure_folder(folder_id, QUOTE_FOLDER)
     name = proforma.file_name(quote.number, version.version)
     if version.language != DEFAULT_LANGUAGE:  # a copy of its own: same-named files are kept (E-D278)
         name = f"{name}_{version.language}"
-    return await files.folders.copy_file(template, inside, name)
+    return await files.folders.copy_file(source, inside, name)
 
 
 def pdf_link(file_id: str) -> str:

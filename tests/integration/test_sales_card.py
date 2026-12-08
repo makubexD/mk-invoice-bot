@@ -96,9 +96,9 @@ async def test_the_list_pages_newest_first(db_pool: Pool, tmp_path: Path, channe
 @pytest.mark.parametrize(
     ("state", "buttons"),
     [
-        ("draft", ["Editar", "Ver PDF", "Volver"]),
-        ("sent", ["Ver PDF", "Volver"]),
-        ("cancelled", ["Ver PDF", "Volver"]),
+        ("draft", ["Editar", "Ver PDF", "Copiar para otro", "Volver"]),
+        ("sent", ["Ver PDF", "Nueva versión", "Copiar para otro", "Volver"]),
+        ("cancelled", ["Ver PDF", "Copiar para otro", "Volver"]),
     ],
 )
 async def test_the_card_offers_what_fits_the_state(
@@ -146,6 +146,6 @@ async def test_a_seller_sees_only_their_own(db_pool: Pool, tmp_path: Path) -> No
 
     assert _titles(await chat.press("ven_list")) == ["COT-2027-0001", "Volver"]
     assert (await chat.press(f"ven_open_{mine}"))[-1].rule_id == "VE-051"
-    for name in ("open", "seepdf", "resume"):
+    for name in ("open", "seepdf", "resume", "newver", "copy"):
         replies = await chat.press(f"ven_{name}_{theirs}")
         assert not [r for r in replies if (r.rule_id or "").startswith("VE-")]

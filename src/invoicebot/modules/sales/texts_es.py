@@ -139,6 +139,7 @@ SALES = Catalog(
             "El archivo se editó a mano y no puedo leerlo. Corrígelo o deshaz el cambio, "
             "y haz tu cambio otra vez."
         ),
+        "VE-094": "Creé {number} para {customer}, copiada de {source}.",
         "VE-101": "Nueva cotización",
         "VE-102": "Mis cotizaciones",
         "VE-103": "Cotizaciones",
@@ -417,6 +418,7 @@ SALES = Catalog(
     samples={
         "name": ("nombre de la persona", "Daniel"),
         "VE-091.n": ("cuántas caben", "30"),
+        "VE-094.source": ("la cotización copiada", "COT-2027-0001"),
         "VE-523.name": ("nombre del archivo", "pedido.pdf"),
         "n": ("cuántas", "3"),
         "customer": ("cliente", "Cliente Uno SL"),

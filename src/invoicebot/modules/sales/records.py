@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Iterable, Sequence
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import date
 from decimal import ROUND_HALF_UP, Decimal
 from typing import Any
@@ -18,6 +18,10 @@ from invoicebot.modules.sales.audit import By, audit_change
 _CENT = Decimal("0.01")
 #: What the total column holds.
 TOTAL_MAX = Decimal("9999999999.99")
+
+
+#: The states "Nueva versión" applies to (R-Q36).
+REOPENS = frozenset({"sent", "accepted", "lapsed"})
 
 
 @dataclass(frozen=True, slots=True)
@@ -131,6 +135,30 @@ _SET_PDF_SQL = (
     "UPDATE sales_versions SET pdf_file_id = %s, pdf_name = %s WHERE quote_id = %s AND version = %s"
 )
 _SET_TOTAL_SQL = "UPDATE sales_versions SET total = %s WHERE id = %s"
+# R-Q36: what the customer paid stays on the quotation; "Cerrada con nota" is never reopened.
+_SET_PAY_STATE_SQL = """
+    UPDATE sales_quotes q
+    SET pay_state = CASE WHEN p.paid = 0 THEN 'pending' WHEN p.paid < %(total)s THEN 'partial'
+                         ELSE 'paid' END
+    FROM (SELECT coalesce(sum(amount), 0) AS paid FROM sales_shares WHERE quote_id = %(id)s) p
+    WHERE q.id = %(id)s AND q.pay_state <> 'closed'
+"""
+_NEW_VERSION_SQL = """
+    INSERT INTO sales_versions
+        (quote_id, version, language, terms, validity_days, margin_pct, rate, total)
+    SELECT quote_id, version + 1, language, terms, validity_days, margin_pct, rate, total
+    FROM sales_versions WHERE id = %s
+    RETURNING id
+"""
+_COPY_LINES_SQL = """
+    INSERT INTO sales_lines (version_id, position, text, quantity, product_id, unit, price, cost_pen)
+    SELECT %s, position, text, quantity, product_id, unit, price, cost_pen
+    FROM sales_lines WHERE version_id = %s
+"""
+_REOPEN_SQL = "UPDATE sales_quotes SET state = 'draft', current_version = current_version + 1 WHERE id = %s"
+_EARLIER_FILE_SQL = """
+    SELECT file_id FROM sales_versions WHERE quote_id = %s AND version = %s AND language = %s
+"""
 _SET_TERMS_SQL = "UPDATE sales_versions SET terms = %s WHERE quote_id = %s AND version = %s"
 _SET_VALIDITY_SQL = "UPDATE sales_versions SET validity_days = %s WHERE quote_id = %s AND version = %s"
 _SET_LANGUAGE_SQL = """
@@ -237,9 +265,40 @@ async def replace_lines(
         await conn.execute(_INSERT_LINE_SQL, row)
     total = total_of(lines) if total is None else total
     await conn.execute(_SET_TOTAL_SQL, (total, version.id))
+    await conn.execute(_SET_PAY_STATE_SQL, {"total": total, "id": quote.id})
     detail = {"lines": [_plain(asdict(line)) for line in lines], "total": str(total)}
     await audit_change(conn, by, "lines", quote.number, detail)
     return total
+
+
+async def new_version(conn: AsyncConnection[Any], by: By, quote: Quote) -> None:
+    """Copy the current version as n+1, a draft; the older one is not touched (R-Q36).
+
+    The caller holds the quotation's lock.
+    """
+    old = await current_version(conn, quote)
+    row = await (await conn.execute(_NEW_VERSION_SQL, (old.id,))).fetchone()
+    if row is None:
+        raise RuntimeError(f"{quote.number} got no new version")
+    await conn.execute(_COPY_LINES_SQL, (row[0], old.id))
+    await conn.execute(_REOPEN_SQL, (quote.id,))
+    await audit_change(conn, by, "version", quote.number, {"version": old.version + 1})
+
+
+async def earlier_file(conn: AsyncConnection[Any], quote: Quote, version: Version) -> str | None:
+    """The file of the version before ``version``, when it is in the same language."""
+    params = (quote.id, version.version - 1, version.language)
+    row = await (await conn.execute(_EARLIER_FILE_SQL, params)).fetchone()
+    return None if row is None else row[0]
+
+
+async def copy_content(conn: AsyncConnection[Any], by: By, source: Quote, target: Quote) -> None:
+    """Give ``target`` the lines of ``source``; prices and rate only in the same currency (E-D279)."""
+    version = await current_version(conn, source)
+    same = source.currency == target.currency
+    kept = await version_lines(conn, version.id)
+    await replace_lines(conn, by, target, kept if same else [replace(line, price=None) for line in kept])
+    await set_pricing(conn, by, target, version.margin_pct, version.rate if same else None)
 
 
 async def set_terms(conn: AsyncConnection[Any], by: By, quote: Quote, terms: str) -> None:

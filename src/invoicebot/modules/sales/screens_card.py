@@ -69,7 +69,7 @@ async def _until(ctx: ModuleContext, quote: records.Quote) -> str:
     return ctx.texts["VE-521"].format(date=f"{version.valid_until:%d/%m/%Y}")
 
 
-async def _visible(ctx: ModuleContext, arg: str) -> records.Quote | None:
+async def visible_quote(ctx: ModuleContext, arg: str) -> records.Quote | None:
     """The quotation, when this person may see it (R-Q49)."""
     quote = await records.get_quote(ctx.conn, int(arg)) if arg.isdecimal() else None
     if quote is None:
@@ -81,7 +81,7 @@ async def _visible(ctx: ModuleContext, arg: str) -> records.Quote | None:
 @screen("open")
 async def _open(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """VE-051 with what fits the quotation's state (R-Q48)."""
-    if (quote := await _visible(ctx, arg)) is None:
+    if (quote := await visible_quote(ctx, arg)) is None:
         return
     version = await records.current_version(ctx.conn, quote)
     until = await _until(ctx, quote)
@@ -109,6 +109,9 @@ async def _choices(ctx: ModuleContext, quote: records.Quote, version: records.Ve
             rows.append(button("pdf", ctx.texts["VE-133"], quote.id))
     elif version.pdf_file_id is not None:
         rows.append(button("seepdf", ctx.texts["VE-133"], quote.id))
+    if quote.state in records.REOPENS:
+        rows.append(button("newver", ctx.texts["VE-147"], quote.id))
+    rows.append(button("copy", ctx.texts["VE-153"], quote.id))
     rows.append(button("list", ctx.texts["VE-139"]))
     return tuple(rows)
 
@@ -125,7 +128,7 @@ async def _resume(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: s
 @screen("seepdf")
 async def _see_pdf(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """VE-043 for a version that is no longer a draft: its PDF as it was made."""
-    if (quote := await _visible(ctx, arg)) is None or quote.state == "draft":
+    if (quote := await visible_quote(ctx, arg)) is None or quote.state == "draft":
         return
     version = await records.current_version(ctx.conn, quote)
     if version.pdf_file_id is not None:

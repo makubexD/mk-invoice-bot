@@ -11,7 +11,7 @@ from dataclasses import dataclass, replace
 from datetime import date
 from zoneinfo import ZoneInfo
 
-from invoicebot.channels.base import InboundMessage
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
@@ -52,6 +52,23 @@ async def ask_terms(ctx: ModuleContext, quote: records.Quote) -> None:
     await ctx.reply("VE-029", buttons=buttons, terms=drafts.cut(version.terms))
 
 
+def edit_choices(ctx: ModuleContext, seams: Seams, quote: records.Quote) -> tuple[Button, ...]:
+    """What "Editar" lists (R-Q32); the language only with a second template."""
+    choices = [
+        ("typed", "VE-134"),
+        ("qty", "VE-135"),
+        ("terms", "VE-136"),
+        ("validity", "VE-137"),
+        ("lang", "VE-138"),
+        ("card", "VE-139"),
+    ]
+    return tuple(
+        button(name, ctx.texts[title], quote.id)
+        for name, title in choices
+        if name != "lang" or len(seams.settings.current.proforma_templates) > 1
+    )
+
+
 @screen("keep")
 async def _keep(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
     if (quote := await _draft(ctx, arg)) is not None:
@@ -75,20 +92,7 @@ async def _pdf(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) 
 async def _edit(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     if (quote := await _draft(ctx, arg)) is None:
         return
-    choices = [
-        ("typed", "VE-134"),
-        ("qty", "VE-135"),
-        ("terms", "VE-136"),
-        ("validity", "VE-137"),
-        ("lang", "VE-138"),
-        ("card", "VE-139"),
-    ]
-    rows = tuple(
-        button(name, ctx.texts[title], quote.id)
-        for name, title in choices
-        if name != "lang" or len(seams.settings.current.proforma_templates) > 1
-    )
-    await ctx.reply("VE-033", buttons=rows)
+    await ctx.reply("VE-033", buttons=edit_choices(ctx, seams, quote))
 
 
 @screen("terms")
