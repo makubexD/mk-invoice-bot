@@ -19,7 +19,7 @@ from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.text_store import StoredText
 from invoicebot.kernel.texts import Catalog, LiveTexts
 from invoicebot.kernel.texts_es import AND, KERNEL, NO_AREAS
-from invoicebot.ops.daily import DailyTime
+from invoicebot.ops.daily import DailyTime as DailyTime  # modules name it from here (R-C2)
 
 if TYPE_CHECKING:
     from invoicebot.kernel.store import DbPerson

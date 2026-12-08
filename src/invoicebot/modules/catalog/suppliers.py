@@ -12,12 +12,11 @@ from typing import Any, Final, Literal
 
 from psycopg import AsyncConnection
 
-from invoicebot.kernel.registry import ModuleTask, TaskContext
+from invoicebot.kernel.registry import DailyTime, ModuleTask, TaskContext
 from invoicebot.kernel.store import db_now
 from invoicebot.modules.catalog import parties
 from invoicebot.modules.catalog.parties import Party
 from invoicebot.modules.catalog.ruc import RucProblem, ruc_problem
-from invoicebot.ops.daily import DailyTime
 from invoicebot.sunat.port import (
     SunatBlocked,
     SunatInvalid,
