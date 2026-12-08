@@ -589,7 +589,8 @@ after today's run applies from tomorrow. A list of pairs is added to and removed
 ### A person's e-mail (admin spec R-A22)
 
 `/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in
-`k_people.email`; the audit row says the field changed and never holds the address. Nothing sends mail to it yet.
+`k_people.email`; the audit row says the field changed and never holds the address. When you change someone else's, the bot tells them
+who did it and the address (`AD-033`, `AD-034`). Nothing sends mail to it yet.
 
 ### Catálogo (R-C1, R-C21, E-D025, E-D026)
 

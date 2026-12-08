@@ -217,7 +217,7 @@ async def test_a_pair_is_removed_confirmed_and_audited(owner: Owner) -> None:
     await _add(owner, "Armado 2", "Caja 3")
     [which] = await owner.press(await _card(owner), "Quitar")
     assert which.rule_id == "AD-089"
-    [confirm] = await owner.say(button_id="ad_s_row_0")
+    [confirm] = await owner.say(button_id=which.buttons[0].id)
     assert confirm.rule_id == "AD-090"
 
     [done] = await owner.press(confirm, "Sí, quitar")
@@ -239,11 +239,62 @@ async def test_old_buttons_after_cancel_change_nothing(owner: Owner) -> None:
     assert await owner.audits() == []
 
 
+async def test_an_older_button_does_not_act_on_a_newer_preview(owner: Owner) -> None:
+    """R-A21: a "Guardar", a found product or a row of an earlier screen only shows the card."""
+    older = await _pick(owner, "Armado 2", "Caja 3")
+    await _pick(owner, "Armado 2", "Caja 2")
+
+    [card] = await owner.press(older, "Guardar")
+
+    assert card.rule_id == "AD-066"
+    assert await owner.rows() == {}
+
+
+async def test_an_older_row_does_not_pick_from_a_newer_list(owner: Owner) -> None:
+    """R-A21: after the list changed, the old first row does not stand for the new first one."""
+    await _add(owner, "Armado 2", "Caja 3")
+    [old] = await owner.press(await _card(owner), "Quitar")
+    [confirm] = await owner.say(button_id=old.buttons[0].id)
+    await owner.press(confirm, "Sí, quitar")
+    await owner.press(await _card(owner), "Quitar")
+
+    [card] = await owner.say(button_id=old.buttons[0].id)
+
+    assert card.rule_id == "AD-066"
+    assert await owner.rows() == {KEY: [["S2", "P3"]]}
+
+
+async def test_an_older_found_product_does_not_pick_from_a_newer_search(owner: Owner) -> None:
+    """R-A21: a hit of an earlier search only shows the card."""
+    await owner.press(await _card(owner), "Agregar")
+    [older] = await owner.say("Armado 2")
+    await owner.say("Armado 3")
+
+    [card] = await owner.say(button_id=older.buttons[0].id)
+
+    assert card.rule_id == "AD-066"
+
+
+async def test_an_older_si_quitar_does_not_remove_the_newer_pick(owner: Owner) -> None:
+    """R-A21: "Sí, quitar" removes only the pair its own message named."""
+    await _add(owner, "Armado 2", "Caja 3")
+    [which] = await owner.press(await _card(owner), "Quitar")
+    [older] = await owner.say(button_id=which.buttons[0].id)
+    [which] = await owner.press(await _card(owner), "Quitar")
+    await owner.say(button_id=which.buttons[1].id)
+    before = await owner.rows()
+
+    [card] = await owner.press(older, "Sí, quitar")
+
+    assert card.rule_id == "AD-066"
+    assert await owner.rows() == before
+
+
 async def test_a_pair_already_gone_is_not_removed_twice(owner: Owner) -> None:
     """R-A21: the list is read again before it is written."""
     await _add(owner, "Armado 2", "Caja 3")
-    await owner.press(await _card(owner), "Quitar")
-    [confirm] = await owner.say(button_id="ad_s_row_0")
+    [which] = await owner.press(await _card(owner), "Quitar")
+    [confirm] = await owner.say(button_id=which.buttons[0].id)
     async with owner.chat.pool.connection() as conn:
         await conn.execute("""UPDATE k_settings SET value = '[["S2", "P3"]]' WHERE key = %s""", (KEY,))
 
