@@ -220,3 +220,18 @@ async def test_received_junk_is_not_routed(rig: Rig, label: str) -> None:
     await rig.watch.tick()
 
     assert (rig.handler.calls, await rig.seen()) == ([], {})
+
+
+async def test_a_mail_one_claimer_leaves_is_offered_to_the_next(rig: Rig) -> None:
+    """R-E31: a second module may take what the first does not; a module that is off is not there."""
+    exports = Records()
+    exports.claims.add("booking")
+    handlers = {"sales": rig.handler, "exports": exports}
+    tasks = {"sales": rig.task, "exports": sales_task(rig.pool, exports)}
+    both = MailWatch(rig.mail, MailSender(rig.mail, handlers), "company", tasks, handlers)
+    asked = rig.mail.add("t9", subject="booking", sender="carga@ejemplo.pe")
+
+    await both.tick()
+
+    assert exports.calls == [("claim", "carga@ejemplo.pe", "booking")]
+    assert await rig.seen() == {asked.id: "exports"}
