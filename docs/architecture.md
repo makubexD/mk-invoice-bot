@@ -150,7 +150,9 @@ flowchart LR
 
 **Receipt users (E-D240).** A person added in the bot is not in `config.yaml`. For their messages and jobs,
 `wiring/receipts.py` gives capture a copy of the config that holds them and one filing-only flow, so `pipeline/` and
-`rules/` do not know about them.
+`rules/` do not know about them. At capture's filing step
+the wiring keeps the file and the reading as a claim; `modules/receipts/` asks the sender, and an approved claim becomes
+an ordinary expense (E-D490, E-D492).
 
 Two rules shape the arrows:
 

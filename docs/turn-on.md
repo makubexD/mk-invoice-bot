@@ -17,17 +17,17 @@ otherwise); this page says what each step needs. Settings are named, never their
   (`sunat.validez_api.enabled: false`).
 - The live image is one merge behind `main` (the exports follow-ups). Deploy before the first step.
 
-| Order | What               | Why here                                                      |
-| ----- | ------------------ | ------------------------------------------------------------- |
-| 1     | `receipts`         | Needs no other module; writes only to its own folder and tab. |
-| 2     | Real SUNAT lookups | Without them no supplier can be added by RUC.                 |
-| 3     | `catalog`          | Suppliers, customers and products for everything after it.    |
-| 4     | `bank`             | Statements in place before the first month check of Gastos.   |
-| 5     | `expenses`         | The Gastos book; sales and purchases pay into it.             |
-| 6     | `sales`            | Quotations; needs the company mailbox and the proforma.       |
-| 7     | `results`          | Read only; needs `sales`.                                     |
-| 8     | `exports`          | Needs an accepted quotation.                                  |
-| 9     | `purchases`        | Parts of it are not built.                                    |
+| Order | What               | Why here                                                    |
+| ----- | ------------------ | ----------------------------------------------------------- |
+| 1     | Real SUNAT lookups | Without them no supplier can be added by RUC.               |
+| 2     | `catalog`          | Suppliers, customers and products for everything after it.  |
+| 3     | `bank`             | Statements in place before the first month check of Gastos. |
+| 4     | `expenses`         | The Gastos book; sales and purchases pay into it.           |
+| 5     | `receipts`         | Needs `expenses`: an approved receipt is an expense.        |
+| 6     | `sales`            | Quotations; needs the company mailbox and the proforma.     |
+| 7     | `results`          | Read only; needs `sales`.                                   |
+| 8     | `exports`          | Needs an accepted quotation.                                |
+| 9     | `purchases`        | Parts of it are not built.                                  |
 
 ## Every time a module is turned on
 
@@ -52,34 +52,7 @@ where an id belongs is enough). Capture keeps working. Only a _missing_ key in `
 "Ajustes" shows a module's settings only once it is on, so the first values always go in `erp.yaml`. Later changes made
 in "Ajustes" win over the file.
 
-## 1. `receipts` (Recibos)
-
-**Before:** nothing else. The company RUC in `config.yaml` must be right: only receipts bought to it are accepted.
-
-**You provide:**
-
-- A Drive folder for the receipts, and a spreadsheet with an **empty** tab (the bot writes the header).
-- Which Google account owns them.
-- Who may send receipts.
-
-**[server]** `modules.receipts`: `account`, `folder_id`, `sheet.spreadsheet_id`, `sheet.tab`; then the turn-on steps.
-
-**[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Recibos" (or invite them, or approve their request to
-join). Later, the folder and sheet are under "Ajustes" → "Archivos".
-
-**First check:** from a second Telegram account that has only "Recibos" (the owner's own photos follow the owner's
-capture flows), send a factura or boleta made to the company. Expect a confirmation, a new row and a file under
-`<name> (<id>)/<year>/<month>`.
-
-**Know before:**
-
-- The "Estado SUNAT" column stays **blank** while the validity check is off. Check a receipt on SUNAT's site before
-  paying it back, or have the check turned on first (**[server]**: SUNAT API credentials in the secret store and
-  `sunat.validez_api.enabled: true`).
-- Do not share the folder or the sheet with the senders.
-- The same receipt sent by two people is filed twice.
-
-## 2. Real SUNAT lookups (a setting, not a module)
+## 1. Real SUNAT lookups (a setting, not a module)
 
 **Before:** a Perunio API key. Lookups of a RUC come from the local SUNAT list and cost nothing, but the app asks for
 the key to start with the real port.
@@ -94,11 +67,11 @@ SUNAT list refresh with addresses (§9).
 Perunio download, even without the `perunio` fetcher (runbook §20, "Fetch by key"). Add that fetcher only if photos
 should also use paid downloads.
 
-**First check:** in step 3, adding a supplier by RUC shows its legal name.
+**First check:** in step 2, adding a supplier by RUC shows its legal name.
 
-## 3. `catalog` (Catálogo)
+## 2. `catalog` (Catálogo)
 
-**Before:** step 2. Before real data, the runbook's pre-prod gate (§19, "Before real data"): a test bot with its own
+**Before:** step 1. Before real data, the runbook's pre-prod gate (§19, "Before real data"): a test bot with its own
 database, a hand test on the phone of whoever will keep the catalog, one trial load and one merge undone.
 
 **You provide:**
@@ -117,7 +90,7 @@ afterwards.
 
 **First check:** `/catalogo` shows the counts of suppliers, customers, products and doubts. Add one supplier by RUC.
 
-## 4. `bank` (Estados de cuenta)
+## 3. `bank` (Estados de cuenta)
 
 **Before:** nothing else switched on, but it uses the Gastos Google account.
 
@@ -128,7 +101,7 @@ afterwards.
   first month wanted, its code in the Gastos book, and the PDF password if it has one.
 - A list of the old file names, so the bot recognises the months you already have.
 
-**[server]** `modules.bank` (folder and accounts). Also write the **whole** `modules.expenses` section of step 5, but
+**[server]** `modules.bank` (folder and accounts). Also write the **whole** `modules.expenses` section of step 4, but
 leave `expenses` out of `enabled`: the check script refuses a partial one. Store each password as a `bank_…` secret.
 
 **[/admin]** "Ajustes" → "Archivos" → "Carpeta de estados"; "Horarios" → "Aviso estados"; "Cuentas" (name, book code, on
@@ -138,7 +111,7 @@ the new code with old rows (E-D254, still open). Give "Admin" only to people all
 **First check:** `/admin` → "Estados de cuenta" lists the missing months. Send one PDF: it answers with the account, the
 month and the saved name. Have the first real one checked on the server.
 
-## 5. `expenses` (Gastos)
+## 4. `expenses` (Gastos)
 
 **Before:**
 
@@ -167,6 +140,38 @@ the copy macro then.
 
 **Still to decide, not blocking:** who records bank movements that are not expenses (needed only for the later "Libro de
 bancos" switch); the wording of a few Gastos messages.
+
+## 5. `receipts` (Recibos)
+
+A person sends a receipt, you approve it, and you pay it back from the expense it becomes.
+
+**Before:** `expenses` is on. The company RUC in `config.yaml` must be right: only receipts bought to it are accepted.
+
+**You provide:** who may send receipts. There is no folder, tab or other setting of its own.
+
+**[server]** Add `receipts` to `enabled` (no `modules.receipts` section); then the turn-on steps.
+
+**[/admin]** "Permisos" → "Ver permisos" → the person → "Dar Recibos" (or invite them, or approve their request to
+join).
+
+**First live test**, with a second Telegram account that has only "Recibos" (your own photos follow your capture
+flows):
+
+1. From that account, send a factura or boleta made to the company. It is asked "¿La pagaste tú?". Press "Sí, la
+   pagué" and write what it was for in one line.
+2. You get the file and a card. Press "Aprobar" and pick the category. The expense appears with the file as its
+   invoice, and nothing is in the book yet. The sender is told.
+3. `/reembolsos` → the claim → "Registrar pago". On the expense, register the payment and send the transfer proof. Now
+   the book has its row.
+4. Within a minute the sender is told it was repaid, and `/reembolsos` no longer lists it.
+
+**Know before:**
+
+- No SUNAT validity shows on the card while the check is off. Check a receipt on SUNAT's site before approving it, or
+  have the check turned on first (**[server]**: SUNAT API credentials in the secret store and
+  `sunat.validez_api.enabled: true`).
+- A claim is in soles unless the document came with its XML. Compare the card with the file.
+- A part payment leaves the claim open.
 
 ## 6. `sales` (Ventas)
 
