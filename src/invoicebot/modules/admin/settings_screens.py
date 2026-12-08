@@ -255,6 +255,14 @@ async def group_screen(ctx: ModuleContext, group: str) -> None:
     await ctx.reply("AD-065", buttons=(*rows, back(ctx)), group=ctx.texts[_GROUP_LABELS[group]])
 
 
+async def owner_only_refused(ctx: ModuleContext, setting: Setting) -> bool:
+    """Say AD-156 and return True when only the owner may change ``setting`` (R-W5)."""
+    if not setting.owner_only or ctx.role == "owner":
+        return False
+    await ctx.reply("AD-156", buttons=(back(ctx),), setting=ctx.texts[setting.label])
+    return True
+
+
 async def card(ctx: ModuleContext, key: str, page: int = 0, saved: StoredSetting | None = None) -> None:
     """Show one setting: its value and whether it is the original (AD-066).
 

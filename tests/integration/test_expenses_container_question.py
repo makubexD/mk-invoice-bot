@@ -159,6 +159,22 @@ async def test_de_ninguno_links_nothing(db_pool: Pool, tmp_path: Path) -> None:
     assert answered.texts_with("GA-043")
     assert await _linked(db_pool) == []
 
+    late = await chat.press(_press_of(done, "COT-2026-013"))
+    assert not late.texts_with("GA-042")
+    assert await _linked(db_pool) == []
+
+
+async def test_de_ninguno_after_a_pick_does_not_say_there_is_none(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W6: a gasto already in a container is never confirmed as being in none."""
+    chat = _chat(db_pool, tmp_path, "telegram")
+    done = await _register(db_pool, chat, "Transporte")
+    await chat.press(_press_of(done, "COT-2026-013"))
+
+    answered = await chat.press(_press_of(done, "De ninguno"))
+
+    assert not answered.texts_with("GA-043")
+    assert await _linked(db_pool) == ["COT-2026-013"]
+
 
 @pytest.mark.parametrize(
     ("category", "boxes", "results_on"),

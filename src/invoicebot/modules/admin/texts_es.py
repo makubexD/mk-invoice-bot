@@ -221,6 +221,7 @@ ADMIN_CATALOG = Catalog(
         PAID_NO: "No pagar",
         PAID_YES: "Pagar plantillas",
         "AD-154": "Solo el dueño puede activar «{setting}».",
+        "AD-156": "Solo el dueño puede cambiar «{setting}».",
         NOTICES: "Avisos",
         ADD: "Agregar",
         REMOVE: "Quitar",

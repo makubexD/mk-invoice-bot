@@ -113,6 +113,8 @@ async def _say_refused(ctx: ModuleContext, key: str, buttons: tuple[Button, ...]
 async def _owner_refused(ctx: ModuleContext, key: str, value: object) -> bool:
     """Say AD-154 and return True when only the owner may switch to ``value`` (E-D226)."""
     _section, setting = step.of(ctx, key)
+    if await screens.owner_only_refused(ctx, setting):
+        return True
     if setting.owner_value is None or value != setting.owner_value or ctx.role == "owner":
         return False
     await ctx.reply("AD-154", buttons=(screens.back(ctx),), setting=ctx.texts[setting.label])

@@ -30,6 +30,9 @@ async def _december(pool: Pool) -> None:
         await results_db.gasto(conn, 11, "600", paid=results_db.Paid(category="Fumigación"))
         usd = results_db.Paid(category="Pallets", currency="USD")
         await results_db.gasto(conn, 12, "20", paid=usd)
+        # Compras' own gasto waits for the supplier's invoice and is still not one (R-W8).
+        goods = await results_db.gasto(conn, 13, "100", paid=results_db.Paid(invoice_state="missing"))
+        await conn.execute("UPDATE purchases_requests SET expense_id = %s", (goods,))
 
 
 @pytest.mark.parametrize("channel", CHANNELS)

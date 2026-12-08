@@ -77,6 +77,9 @@ async def _asked_expense(ctx: ModuleContext, arg: str) -> Expense | None:
 
 @screen("regno")
 async def _declined(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str) -> None:
+    if seams.registrar is not None:
+        # A "Registrar" job already running finishes first, so "No" never denies what it did.
+        await seams.registrar.lock(ctx.conn, ctx.person)
     expense = await _asked_expense(ctx, arg)
     if expense is None:
         await stale(ctx, seams, msg)
@@ -99,22 +102,27 @@ def _register(seams: Seams, expense: Expense, person: str, channel: ChannelName)
         registrar = seams.registrar
         if registrar is None or expense.invoice_file_id is None:
             return
-        try:
-            pdf = await seams.folders.read_file(expense.invoice_file_id, registrar.max_pdf_bytes)
-        except StorageUnavailable:
-            logger.warning("expenses register: the PDF could not be read from Drive")
+        # One PDF in memory at a time; a second press finds the offer closed and reads nothing.
+        async with seams.search_lock:
             async with task.transaction() as conn:
-                await task.notify(conn, person, "GA-046", record=expense.number)
-            return
-        async with task.transaction() as conn:
-            await registrar.lock(conn, person)
-            if not await _open_for(conn, expense, person):
-                return
+                if not await _open_for(conn, expense, person):
+                    return
             try:
-                # Capture's own acknowledgement answers the press.
-                await registrar.register(conn, person, channel, pdf)
-            except InvoiceRefused:
-                await task.notify(conn, person, "GA-047", record=expense.number)
-            await audit_change(conn, task.now(), person, _CLOSED, expense.number, {})
+                pdf = await seams.folders.read_file(expense.invoice_file_id, registrar.max_pdf_bytes)
+            except StorageUnavailable:
+                logger.warning("expenses register: the PDF could not be read from Drive")
+                async with task.transaction() as conn:
+                    await task.notify(conn, person, "GA-046", record=expense.number)
+                return
+            async with task.transaction() as conn:
+                await registrar.lock(conn, person)
+                if not await _open_for(conn, expense, person):
+                    return
+                try:
+                    # Capture's own acknowledgement answers the press.
+                    await registrar.register(conn, person, channel, pdf)
+                except InvoiceRefused:
+                    await task.notify(conn, person, "GA-047", record=expense.number)
+                await audit_change(conn, task.now(), person, _CLOSED, expense.number, {})
 
     return job

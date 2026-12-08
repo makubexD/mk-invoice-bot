@@ -53,7 +53,11 @@ async def _answered(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: 
         return
     offered = dict(await _offered(ctx, seams, expense.category_id))
     quote_id = int(right)
-    if quote_id == _NONE and offered:
+    if not offered or await containers.answered(ctx.conn, expense.number):
+        await stale(ctx, seams, msg)
+        return
+    if quote_id == _NONE:
+        await containers.say_none(ctx.conn, expense.number, actor=ctx.person, now=ctx.now)
         await ctx.reply("GA-043", record=expense.number)
         return
     number = offered.get(quote_id)

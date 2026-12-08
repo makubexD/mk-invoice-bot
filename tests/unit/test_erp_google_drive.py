@@ -310,3 +310,13 @@ async def test_read_file_that_drive_cannot_serve_is_unavailable() -> None:
     """R-W19: a server error is one a retry may fix."""
     with pytest.raises(StorageUnavailable):
         await _folders(lambda _: httpx.Response(503)).read_file("synthetic-a1", 10)
+
+
+async def test_read_file_that_runs_past_its_deadline_is_unavailable() -> None:
+    """R-W19: a download that never ends is given up, and a retry may fix it."""
+
+    def respond(_: httpx.Request) -> httpx.Response:
+        raise TimeoutError
+
+    with pytest.raises(StorageUnavailable):
+        await _folders(respond).read_file("synthetic-a1", 10)

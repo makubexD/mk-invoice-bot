@@ -98,6 +98,7 @@ async def _month(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
     read = await _read(ctx, first)
     month, notes = read.month, _notes(ctx, read)
     before = (first - timedelta(days=1)).replace(day=1)
+    goods = await purchases_api.figures.supplier_expenses(ctx.conn)
     buttons = (
         screens.button("loose", ctx.texts["RS-109"], _key(first)),
         screens.button("list", ctx.texts["RS-110"], 0),
@@ -118,7 +119,7 @@ async def _month(ctx: ModuleContext, _msg: InboundMessage, arg: str) -> None:
         notes="".join(f"\n{line}" for line in notes),
         collect=_per_currency(await sales_api.figures.to_collect(ctx.conn)),
         pay=_per_currency(await purchases_api.figures.to_pay(ctx.conn)),
-        without=await expenses_api.containers.count_without_invoice(ctx.conn),
+        without=await expenses_api.containers.count_without_invoice(ctx.conn, goods),
     )
 
 

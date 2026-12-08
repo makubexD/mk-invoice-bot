@@ -9,7 +9,7 @@ import pytest_asyncio
 from psycopg import AsyncConnection
 from pydantic import BaseModel, ConfigDict
 
-from integration.admin_chat import OWNER, Pool, titles
+from integration.admin_chat import OWNER, Chat, Pool, titles
 from integration.settings_shop import Shop, start
 from integration.test_admin_settings_change import Owner
 from invoicebot.channels.base import OutboundMessage
@@ -43,6 +43,7 @@ class Picks(Shop):
     """A made-up module with one set of picks whose default is the first class."""
 
     known: dict[int, str]
+    owner_only = False
 
     async def options(self, conn: AsyncConnection[Any]) -> Sequence[tuple[int, str]]:
         return list(self.known.items())
@@ -52,7 +53,8 @@ class Picks(Shop):
 
     def build(self, erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         self.known = dict(NAMES)
-        items = (Setting(KEY, PURCHASES, "SH-1", PicksKind(self.options, self.defaults)),)
+        kind = PicksKind(self.options, self.defaults)
+        items = (Setting(KEY, PURCHASES, "SH-1", kind, owner_only=self.owner_only),)
         self.section = LiveSection(erp.modules["shop"], PickSettings.model_validate, items)
         return Module(
             name="shop",
@@ -121,3 +123,22 @@ async def test_a_pick_that_is_gone_is_dropped_from_the_set(owner: Owner) -> None
     await owner.press(await _card(owner), "Clase 3")
 
     assert await owner.rows() == {KEY: [2, 3]}
+
+
+async def test_another_admin_cannot_change_an_owner_only_set(db_pool: Pool, tmp_path: Path) -> None:
+    """R-W5: only the owner marks the set; another admin's press stores nothing."""
+    shop = Picks()
+    shop.owner_only = True
+    chat = await start(db_pool, tmp_path, shop, yaml_text=YAML)
+    async with db_pool.connection() as conn:
+        await conn.execute(
+            "INSERT INTO k_grants (profile_id, area, granted_by) VALUES ('ana', 'admin', 'yo')"
+        )
+    ana = Owner(Chat(db_pool, chat.front_door, "telegram", person="ana"), shop)
+
+    [refused] = await ana.press(await _card(ana), "Clase 2")
+
+    assert refused.rule_id == "AD-156"
+    assert await ana.rows() == {}
+    async with db_pool.connection() as conn:
+        await conn.execute("DELETE FROM channel_windows WHERE recipient = 'ana'")

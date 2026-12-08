@@ -5,6 +5,7 @@ Nothing here deletes or moves; the one rename is for a folder the bot created (R
 
 from __future__ import annotations
 
+import asyncio
 from urllib.parse import quote
 
 import httpx
@@ -17,6 +18,8 @@ from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, e
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
+#: The whole of one download; the client's own timeout only bounds the gap between two chunks.
+_DOWNLOAD_DEADLINE_S = 120.0
 _FACT_FIELDS = (
     "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
     "contentRestrictions(readOnly)"
@@ -81,6 +84,7 @@ class GoogleFolders:
         body = bytearray()
         async with (
             storage_errors(),
+            asyncio.timeout(_DOWNLOAD_DEADLINE_S),
             self._http.stream(
                 "GET",
                 f"{DRIVE_URL}/files/{quote(file_id, safe='')}",

@@ -168,7 +168,7 @@ class Setting:
     ``key`` is ``<module>.<path>``, ``label`` the text id of its name and ``refusal`` the text id
     that says what the module's model expects (R-A17). ``code`` fills ``{code}`` of the label when
     a module declares one setting per item. ``owner_value`` is the value only the owner may switch
-    to (E-D226).
+    to (E-D226). Only the owner changes an ``owner_only`` setting at all.
     """
 
     key: str
@@ -178,6 +178,7 @@ class Setting:
     refusal: str | None = None
     code: str = ""
     owner_value: str | None = None
+    owner_only: bool = False
 
 
 def _at(data: Any, part: str) -> Any:  # JSON

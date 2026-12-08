@@ -33,6 +33,11 @@ _GASTOS = """
 """
 
 
+_LINKED = "container_linked"
+_UNLINKED = "container_unlinked"
+_NONE_SAID = "container_none"
+
+
 @dataclass(frozen=True)
 class Gasto:
     """A gasto as a container's costs show it; ``paid`` is per currency, refunds taken off."""
@@ -68,8 +73,22 @@ async def link(
     row = await cur.fetchone()
     if row is None:
         return False
-    await audit_change(conn, now, actor, "container_linked", row[0], {"container": number})
+    await audit_change(conn, now, actor, _LINKED, row[0], {"container": number})
     return True
+
+
+async def answered(conn: Conn, number: str) -> bool:
+    """Whether the gasto's container was already decided: picked, taken off or said to be none."""
+    cur = await conn.execute(
+        "SELECT 1 FROM k_audit WHERE module = 'expenses' AND subject = %s AND action = ANY(%s) LIMIT 1",
+        (f"expense:{number}", [_LINKED, _UNLINKED, _NONE_SAID]),
+    )
+    return await cur.fetchone() is not None
+
+
+async def say_none(conn: Conn, number: str, *, actor: str, now: datetime) -> None:
+    """Keep that the gasto belongs to no container, so the question is closed."""
+    await audit_change(conn, now, actor, _NONE_SAID, number, {})
 
 
 async def unlink(conn: Conn, expense_id: int, container_id: int, *, actor: str, now: datetime) -> bool:
@@ -83,7 +102,7 @@ async def unlink(conn: Conn, expense_id: int, container_id: int, *, actor: str, 
     row = await cur.fetchone()
     if row is None:
         return False
-    await audit_change(conn, now, actor, "container_unlinked", row[0], {"container": row[1]})
+    await audit_change(conn, now, actor, _UNLINKED, row[0], {"container": row[1]})
     return True
 
 
@@ -130,10 +149,12 @@ async def spent_without_container(
     return [Spent(*row) for row in await cur.fetchall()]
 
 
-async def count_without_invoice(conn: Conn) -> int:
+async def count_without_invoice(conn: Conn, skip: Collection[int] = ()) -> int:
     """How many gastos still wait for their invoice (R-W18)."""
     cur = await conn.execute(
-        "SELECT count(*) FROM expenses_expenses WHERE cancelled_at IS NULL AND invoice_state = 'missing'"
+        "SELECT count(*) FROM expenses_expenses WHERE cancelled_at IS NULL AND invoice_state = 'missing' "
+        "AND NOT (id = ANY(%s))",
+        (list(skip),),
     )
     row = await cur.fetchone()
     return int(row[0]) if row else 0

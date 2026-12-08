@@ -31,8 +31,8 @@ _SOLD_SQL = """
 class Sold:
     """One accepted quotation's money, in its currency.
 
-    ``rate`` is soles per dollar when the quotation kept one; ``closed`` says its balance was closed
-    with a note.
+    ``rate`` is soles per unit of ``currency`` when the quotation kept one; ``closed`` says its
+    balance was closed with a note.
     """
 
     quote_id: int

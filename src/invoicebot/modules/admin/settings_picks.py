@@ -23,6 +23,8 @@ async def press(ctx: ModuleContext, verb: str, key: str) -> bool:
     if pair is None or not isinstance(pair[1].kind, PicksKind) or not picked.isdecimal():
         return False
     section, setting = pair
+    if await screens.owner_only_refused(ctx, setting):
+        return True
     kind = pair[1].kind
     await lock_settings(ctx.conn)
     stored = await stored_settings(ctx.conn)

@@ -195,6 +195,7 @@ Texts of A4, the value kinds (R-A19, R-A21):
 | AD-152 | No pagar                                                                                                     |
 | AD-153 | Pagar plantillas                                                                                             |
 | AD-154 | Solo el dueño puede activar «{setting}».                                                                     |
+| AD-156 | Solo el dueño puede cambiar «{setting}».                                                                     |
 | AD-155 | Embarques                                                                                                    |
 | AD-509 | ninguno                                                                                                      |
 

@@ -50,7 +50,8 @@ def section(erp: ErpConfig, folders: Folders, sheets: SheetValues) -> LiveSectio
     items = _items(folders, sheets)
     if "results" in erp.enabled:
         picks = PicksKind(containers.category_options, containers.default_categories)
-        items += (Setting("expenses.container_categories", live_settings.EXPENSES, "GA-551", picks),)
+        key = "expenses.container_categories"
+        items += (Setting(key, live_settings.EXPENSES, "GA-551", picks, owner_only=True),)
     return LiveSection(
         ExpenseSettings.section(erp), ExpenseSettings.model_validate, items, follows=bank_api.ACCOUNT_KEYS
     )
