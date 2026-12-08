@@ -5,6 +5,7 @@ Values are read unformatted and written raw, so a number stays a number and no t
 
 from __future__ import annotations
 
+import asyncio
 from collections.abc import Mapping, Sequence
 from decimal import Decimal
 from string import ascii_letters
@@ -35,6 +36,7 @@ _EXPORT_HOST = "docs.google.com"
 #: Where that address may send the download: a signed URL that needs no token.
 _DOWNLOAD_HOST_SUFFIX = ".googleusercontent.com"
 _MAX_REDIRECTS = 3
+_EXPORT_DEADLINE_S = 120
 #: A proforma is a page or two; anything near this is not one.
 MAX_PDF_BYTES = 10 * 1024 * 1024
 
@@ -227,7 +229,7 @@ class GoogleSheetRows:
                 _EXPORT_URL.format(quote(spreadsheet_id, safe="")),
                 params={"format": "pdf", "gid": str(sheet_id_of(json_object(found), tab))},
             )
-            return await self._download(url)
+            return await self._export(url)
 
     async def read_named(self, spreadsheet_id: str, name: str) -> list[list[Cell]]:
         """Return the named range's rows; Google leaves out the empty cells and rows at the end."""
@@ -241,6 +243,14 @@ class GoogleSheetRows:
         if padded:
             async with storage_errors():
                 await self._put(spreadsheet_id, name, padded)
+
+    async def _export(self, url: httpx.URL) -> bytes:
+        """Download the export under one deadline: the client's timeout only bounds each read."""
+        try:
+            async with asyncio.timeout(_EXPORT_DEADLINE_S):
+                return await self._download(url)
+        except TimeoutError as err:
+            raise GoogleTransient() from err
 
     async def _download(self, url: httpx.URL) -> bytes:
         """Follow the export's redirects by hand, so the token never leaves ``_EXPORT_HOST``."""

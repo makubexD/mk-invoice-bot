@@ -600,7 +600,9 @@ remove them before rolling back to such an image.
 
 - `mail.account`: the Google account of the company mailbox. Pin its address in `config.yaml`'s `google.accounts`,
   add the key, then sign the account in again (§1) so the stored token gets the scopes to read, draft and send.
-  `mail.poll_minutes` defaults to 5.
+  `mail.poll_minutes` defaults to 5. If it is also the account of Gastos or the statements, that one stored token
+  can read and send the company's mail as well as use Drive and Sheets. Nothing sends mail yet, so add the key
+  only when you need it.
 - `operations_folder_id`: the Drive folder that holds one folder per quotation and purchase.
 - `notices.whatsapp_template` (`name`, `language`): the template Meta approved for pending notices.
 

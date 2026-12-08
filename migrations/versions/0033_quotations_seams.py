@@ -4,7 +4,8 @@ Revision ID: 0033
 Revises: 0034
 Create Date: 2026-12-07
 
-Expand-only: new tables and defaulted or nullable columns, so the previous image runs unchanged.
+Expand-only: new tables and defaulted or nullable columns, so the previous image runs unchanged,
+except Gastos: it reads those rows whole, so take `expenses` out of `enabled` before rolling back.
 The one constraint replaced is only widened (a bot book row of kind ``income`` has no payment).
 """
 

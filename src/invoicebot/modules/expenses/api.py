@@ -160,7 +160,7 @@ def _check_income(income: NewIncome) -> None:
         raise ValueError("an income needs a concept")
 
 
-async def add_income(  # the same shape as the other door functions (R-G24)
+async def add_income(
     conn: Conn,
     areas: Collection[str],
     income: NewIncome,

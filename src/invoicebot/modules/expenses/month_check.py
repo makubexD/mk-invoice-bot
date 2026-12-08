@@ -196,12 +196,19 @@ def _shared(keys: Iterable[Key], items: dict[Key, _Item]) -> tuple[tuple[int, tu
     return tuple((nn, tuple(sorted(found))) for nn, found in sorted(by_number.items()) if len(found) > 1)
 
 
+def _may_be_invoice(item: DriveItem) -> bool:
+    """Any PDF but a payment or refund proof, which is expected while the invoice is missing."""
+    if item.is_folder or not item.name.lower().endswith(".pdf"):
+        return False
+    return not item.name.startswith(tuple(names.PROOF_PREFIXES.values()))
+
+
 async def _pending_with_pdf(children: Children, items: Iterable[_Item]) -> tuple[str, ...]:
     found = []
     for item in items:
         if item.folder is None or "PENDIENTE" not in item.folder.name.upper():
             continue
-        if any(not f.is_folder and f.name.lower().endswith(".pdf") for f in await children(item.folder.id)):
+        if any(_may_be_invoice(f) for f in await children(item.folder.id)):
             found.append(item.folder.name)
     return tuple(sorted(found))
 
