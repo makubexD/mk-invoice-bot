@@ -2,7 +2,9 @@
 
 An invite asks the person's name, their areas and their channel. By Telegram it answers a
 one-use link (E-D011, E-D012); by WhatsApp it asks the number and adds the person at once
-(E-D010). The code is only ever in the link the admin is sent: never logged or audited.
+(E-D010). Without the number it answers a one-use code the person sends from WhatsApp, and a
+person's screen gives one that links their WhatsApp (R-K26, E-D215). A code is only ever in the
+message the admin is sent: never logged or audited.
 
 A cover leaves one person's own business areas in another's charge until a date (R-K20,
 E-D013). "Dar" and "Quitar" act on own grants only, and a cover can be ended early (R-K23).
@@ -58,6 +60,7 @@ CHOOSE_PREFIX = f"{PREFIX}choose_"
 DONE_BUTTON = f"{PREFIX}done"
 TELEGRAM_BUTTON = f"{PREFIX}tg"
 WHATSAPP_BUTTON = f"{PREFIX}wa"
+NO_NUMBER_BUTTON = f"{PREFIX}nonum"
 VIEW_BUTTON = f"{PREFIX}view"
 COVER_BUTTON = f"{PREFIX}cover"
 COVERED_PREFIX = f"{PREFIX}cw_"
@@ -70,6 +73,7 @@ CHANGE_BUTTON = f"{PREFIX}cchange"
 END_PREFIX = f"{PREFIX}end_"
 END_PAIR_PREFIX = f"{PREFIX}endc_"
 EMAIL_PREFIX = f"{PREFIX}mail_"
+LINK_PREFIX = f"{PREFIX}wlink_"
 
 MENU_STEP = "menu"
 PERMISSIONS_STEP = "permissions"
@@ -83,7 +87,7 @@ HOLDER_STEP = "cov_holder"
 DATE_STEP = "cov_date"
 CONFIRM_STEP = "cov_confirm"
 
-#: How long an invite link works (E-D012).
+#: How long an invite or link code works (E-D012, E-D215).
 INVITE_TTL = timedelta(hours=24)
 #: The length a typed name may have once trimmed.
 NAME_MAX_CHARS = 40
@@ -172,6 +176,7 @@ class AdminHandler:
             DONE_BUTTON: self._areas_done,
             TELEGRAM_BUTTON: self._invite_by_telegram,
             WHATSAPP_BUTTON: partial(_ask_number, menu=self._menu),
+            NO_NUMBER_BUTTON: partial(_invite_by_code, menu=self._menu),
             COVER_BUTTON: lambda ctx: _covered_page(ctx, 0),
             CHANGE_BUTTON: lambda ctx: _covered_page(ctx, 0),
             COVERED_MORE_BUTTON: self._next_covered_page,
@@ -188,6 +193,7 @@ class AdminHandler:
             (END_PREFIX, self._end),
             (END_PAIR_PREFIX, self._end_pair),
             (EMAIL_PREFIX, self._ask_email),
+            (LINK_PREFIX, self._link_whatsapp),
         )
 
     async def __call__(self, ctx: ModuleContext, msg: InboundMessage) -> None:
@@ -265,12 +271,7 @@ class AdminHandler:
         if state is None or self._bot_username is None:
             await self._menu(ctx)
             return
-        code = new_invite_code()
-        invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
-        await store.create_invite(ctx.conn, hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
-        # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
-        await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": "telegram"})
-        await ctx.close_focus()
+        code = await _store_invite(ctx, state, "telegram")
         link = f"https://t.me/{self._bot_username}?start=inv-{code}"
         await ctx.reply("AD-012", name=state["name"], link=link)
 
@@ -302,6 +303,18 @@ class AdminHandler:
             await _people_page(ctx, 0)
             return
         await person_email.ask(ctx, person, _back_to_person(ctx, tag))
+
+    async def _link_whatsapp(self, ctx: ModuleContext, tag: str) -> None:
+        """Store a one-use code that links a WhatsApp to the button's person (AD-095, R-K26)."""
+        if (person := await _person_by_tag(ctx, tag)) is None:
+            await _people_page(ctx, 0)
+            return
+        code = new_invite_code()
+        link = store.LinkCode(person.profile_id, ctx.person)
+        await store.create_link_code(ctx.conn, hash_code(code), link, ctx.now, ctx.now + INVITE_TTL)
+        await ctx.audit("link_code_created", person.profile_id, {})
+        await ctx.close_focus()
+        await ctx.reply("AD-095", name=person.display_name, invite=f"inv-{code}")
 
     async def _take_email(self, ctx: ModuleContext, text: str) -> None:
         state = _step_state(ctx, person_email.STEP)
@@ -340,6 +353,7 @@ class AdminHandler:
         tag = tag_of(person.profile_id)
         rows = [_area_row(ctx.texts, area, tag, held=area in held) for area in AREAS]
         rows.append(Button(id=f"{EMAIL_PREFIX}{tag}", title=ctx.texts[texts.EMAIL]))
+        rows.append(Button(id=f"{LINK_PREFIX}{tag}", title=ctx.texts[texts.LINK_WHATSAPP]))
         covers = await store.covers_of(ctx.conn, person.profile_id, ctx.now)
         if covers:
             rows.append(Button(id=f"{END_PREFIX}{tag}", title=ctx.texts[texts.END_COVER]))
@@ -677,7 +691,29 @@ async def _ask_number(ctx: ModuleContext, *, menu: _Screen) -> None:
         await menu(ctx)
         return
     await ctx.set_focus(INVITE_NUMBER_STEP, state)
-    await ctx.reply("AD-013", name=state["name"])
+    no_number = Button(id=NO_NUMBER_BUTTON, title=ctx.texts[texts.NO_NUMBER])
+    await ctx.reply("AD-013", buttons=(no_number,), name=state["name"])
+
+
+async def _store_invite(ctx: ModuleContext, state: dict[str, Any], channel: str) -> str:
+    """Store a one-use invite, close the focus and return its code; only the hash is kept (E-D012)."""
+    code = new_invite_code()
+    invite = store.Invite(state["name"], frozenset(state["areas"]), ctx.person)
+    await store.create_invite(ctx.conn, hash_code(code), invite, ctx.now, ctx.now + INVITE_TTL)
+    # The subject is the name, not the hash: a 40-bit code's hash is cheap to reverse (E-D012).
+    await ctx.audit("invite_created", state["name"], {"areas": state["areas"], "channel": channel})
+    await ctx.close_focus()
+    return code
+
+
+async def _invite_by_code(ctx: ModuleContext, *, menu: _Screen) -> None:
+    """Invite a person whose number the admin cannot use: answer the code they send (AD-095, R-K26)."""
+    state = _step_state(ctx, INVITE_NUMBER_STEP)
+    if state is None:
+        await menu(ctx)
+        return
+    code = await _store_invite(ctx, state, "whatsapp")
+    await ctx.reply("AD-095", name=state["name"], invite=f"inv-{code}")
 
 
 async def _take_number(ctx: ModuleContext, text: str, *, menu: _Screen) -> None:

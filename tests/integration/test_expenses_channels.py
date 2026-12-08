@@ -31,7 +31,7 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient
-from invoicebot.channels.whatsapp.transport import make_transport
+from invoicebot.channels.whatsapp.transport import address_book, make_transport
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText
@@ -408,7 +408,7 @@ async def send_outside_window(pool: Pool, data_dir: Path, message: OutboundMessa
         transport = make_transport(
             client,
             pool,
-            numbers={message.recipient: "51900000000"},
+            address_of=address_book(pool, {message.recipient: "51900000000"}, lambda _: False),
             data_dir=data_dir,
             channel=channel,
             on_token_rejected=no_alert,
