@@ -21,6 +21,7 @@ from invoicebot.kernel.storage import Folders, SheetValues, StorageUnavailable
 from invoicebot.modules.expenses import (
     book,
     changes,
+    containers,
     drive,
     expenses,
     names,
@@ -87,6 +88,7 @@ __all__ = [
     "add_note",
     "add_payment",
     "add_refund",
+    "containers",
     "correct_income",
     "create_expense",
     "env_from",

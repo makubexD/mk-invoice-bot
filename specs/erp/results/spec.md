@@ -41,14 +41,15 @@ Gastos asks and offers in its own texts (`GA-`, in the expenses spec's table). T
 
 ## 4. Decisions
 
-| ID     | Decision                                                                                                                                                            |
-| ------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| E-D460 | The link is Gastos' own (a table beside the expense), so the question stays in the Gastos area and needs no results rights.                                         |
-| E-D461 | The marked categories are a Gastos setting of a new kind, a set picked from a list. Unset means the four starting names.                                            |
-| E-D462 | The rate asked for is kept by results, never written into the quotation.                                                                                            |
-| E-D463 | Embarques has no public API while E6b is being built, so one read-only lookup in the kernel reads the load date and the invoice totals, as the capture lookup does. |
-| E-D464 | `[Resultado]` on the embarque card waits until E6b is merged: `/resultados` is the way in.                                                                          |
-| E-D465 | A mailed invoice enters capture as a message of the person who pressed, with its file already stored, so capture's pipeline is not changed.                         |
+| ID     | Decision                                                                                                                                                                                     |
+| ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| E-D460 | The link is Gastos' own (a table beside the expense), so the question stays in the Gastos area and needs no results rights.                                                                  |
+| E-D461 | The marked categories are a Gastos setting of a new kind, a set picked from a list. Unset means the four starting names.                                                                     |
+| E-D462 | The rate asked for is kept by results, never written into the quotation.                                                                                                                     |
+| E-D463 | Embarques has no public API while E6b is being built, so one read-only lookup in the kernel reads the load date and the invoice totals, as the capture lookup does.                          |
+| E-D464 | `[Resultado]` on the embarque card waits until E6b is merged: `/resultados` is the way in.                                                                                                   |
+| E-D465 | A mailed invoice enters capture as a message of the person who pressed, with its file already stored, so capture's pipeline is not changed.                                                  |
+| E-D466 | A container has one rate: the quotation's currency in soles, dollars for a quotation in soles. An amount in another foreign currency leaves it with no result; it is named, never converted. |
 
 ## 5. Known limits
 
