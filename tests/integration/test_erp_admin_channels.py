@@ -272,22 +272,29 @@ def bank_enabled() -> bool:
 
 
 async def test_admin_command_shows_the_menu(chats: _Chats) -> None:
-    """R-K18: /admin from the owner replies AD-001 with its four rows and an Admin heading."""
+    """R-K18: /admin from the owner replies AD-001 with its five rows and an Admin heading."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Salir"]
+    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Ajustes", "Salir"]
     assert reply.text.startswith("Admin")
 
 
 @pytest.mark.parametrize("catalog_enabled", [True])
 async def test_menu_with_the_catalog_has_its_row(chats: _Chats) -> None:
-    """R-C3, R-K16: with the catalog enabled AD-001 has five rows, the fourth opening the catalog."""
+    """R-C3, R-K16: with the catalog enabled AD-001 has six rows, the fifth opening the catalog."""
     reply = await chats.send(OWNER, text="/admin")
 
     assert reply.rule_id == "AD-001"
-    assert [b.title for b in reply.buttons] == ["Personas", "Permisos", "Mensajes", "Catálogo", "Salir"]
-    assert reply.buttons[3].id == "cat_open"
+    assert [b.title for b in reply.buttons] == [
+        "Personas",
+        "Permisos",
+        "Mensajes",
+        "Ajustes",
+        "Catálogo",
+        "Salir",
+    ]
+    assert reply.buttons[4].id == "cat_open"
 
 
 @pytest.mark.parametrize("catalog_enabled", [True])

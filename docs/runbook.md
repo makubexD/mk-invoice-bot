@@ -544,8 +544,12 @@ The ERP modules sit in front of capture; capture works the same with every modul
    - **Telegram:** the bot answers with a link. Send it to the person yourself; it works once, for 24 hours. When
      they open it the bot greets them, tells you, and publishes their Menú.
    - **WhatsApp:** type their number with the country code (`51987654321`; a `+` and spaces are fine). The person
-     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it would need an
-     approved template (E-D010). Tell them to send the bot any message; from then on it answers them.
+     exists at once, but the bot does not write to them first: outside WhatsApp's 24-hour window it holds what it
+     has to say (E-D220). Tell them to send the bot any message; from then on it answers them.
+
+**Late WhatsApp notices cost nothing (E-D220).** Keep no payment card on the WhatsApp account. A notice outside the
+24-hour window goes to the person's Telegram, or waits until they write on WhatsApp. If you ever add a card and
+approve the templates, switch them on with `/admin` → **Ajustes** → **Avisos** → **Pago de WhatsApp**.
 7. **Leave someone in charge.** Send `/admin`, tap **Permisos**, then **Dejar a cargo**. Pick whose work it is
    (yours or a person's), then who takes it, then the last day as `dd/mm`. The bot lists the areas that pass over;
    tap **Confirmar**. You, the holder and the person whose work it is each get a notice. The cover ends at 00:00 of

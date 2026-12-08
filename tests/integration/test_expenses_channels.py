@@ -31,7 +31,7 @@ from integration.expenses_db import add_party, category_id, clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeReader, FakeSheet
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient
-from invoicebot.channels.whatsapp.transport import make_transport
+from invoicebot.channels.whatsapp.transport import PaidTemplates, make_transport
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel import store
 from invoicebot.kernel.files import FileText
@@ -40,7 +40,7 @@ from invoicebot.modules import AVAILABLE
 from invoicebot.modules.expenses import expenses
 from invoicebot.modules.expenses.records import Expense, NewExpense, NewPayment
 from invoicebot.modules.expenses.settings import Account
-from invoicebot.queue.outbox import OutboxRow, PermanentSendError
+from invoicebot.queue.outbox import OutboxRow, OutsideWindow
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
 
@@ -410,7 +410,7 @@ async def send_outside_window(pool: Pool, data_dir: Path, message: OutboundMessa
             pool,
             numbers={message.recipient: "51900000000"},
             data_dir=data_dir,
-            channel=channel,
+            paid=PaidTemplates(channel, lambda: False),
             on_token_rejected=no_alert,
         )
         row = OutboxRow(
@@ -422,14 +422,14 @@ async def send_outside_window(pool: Pool, data_dir: Path, message: OutboundMessa
             attempts=0,
             state="pending",
         )
-        with pytest.raises(PermanentSendError, match=message.rule_id):
+        with pytest.raises(OutsideWindow):
             await transport(row)
 
 
-async def test_a_row_question_outside_the_window_fails_and_changes_nothing(
+async def test_a_row_question_outside_the_window_waits_and_changes_nothing(
     db_pool: Pool, tmp_path: Path
 ) -> None:
-    """R-G28: GA-022 has no template, so a closed window fails the send; the expense stays as written."""
+    """R-G28, E-D220: a closed window keeps GA-022 for later; the expense stays as written."""
     expense = await _expense(db_pool, paid=True)
     run = _run(db_pool, tmp_path, "whatsapp")
     await run.press(f"gas_card_{expense.id}")

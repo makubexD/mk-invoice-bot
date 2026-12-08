@@ -29,6 +29,10 @@ SCHEDULES_GROUP = "AD-129"
 SALES_GROUP = "AD-130"
 PURCHASES_GROUP = "AD-131"
 EXPENSES_GROUP = "AD-132"
+MESSAGING_GROUP = "AD-136"
+PAID_TEMPLATES = "AD-137"
+PAID_NO = "AD-138"
+PAID_YES = "AD-139"
 ADD = "AD-133"
 REMOVE = "AD-134"
 YES_REMOVE = "AD-135"
@@ -173,6 +177,10 @@ ADMIN_CATALOG = Catalog(
         SALES_GROUP: "Ventas",
         PURCHASES_GROUP: "Compras",
         EXPENSES_GROUP: "Gastos",
+        MESSAGING_GROUP: "Avisos",
+        PAID_TEMPLATES: "Pago de WhatsApp",
+        PAID_NO: "No pagar",
+        PAID_YES: "Pagar plantillas",
         ADD: "Agregar",
         REMOVE: "Quitar",
         YES_REMOVE: "Sí, quitar",
@@ -215,6 +223,10 @@ ADMIN_CATALOG = Catalog(
                 SALES_GROUP,
                 PURCHASES_GROUP,
                 EXPENSES_GROUP,
+                MESSAGING_GROUP,
+                PAID_TEMPLATES,
+                PAID_NO,
+                PAID_YES,
                 ADD,
                 REMOVE,
                 YES_REMOVE,

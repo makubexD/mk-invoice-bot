@@ -7,12 +7,13 @@ from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules.admin import NAME, messages, settings_change
 from invoicebot.modules.admin import texts_es as texts
 from invoicebot.modules.admin.handler import COMMAND, PREFIX, AdminHandler
+from invoicebot.modules.admin.settings import live_section, paid_templates_on
 
-__all__ = ["NAME", "build"]
+__all__ = ["NAME", "build", "paid_templates_on"]
 
 
 def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
-    """Return the admin module; from ``erp.yaml`` it reads ``telegram_bot_username`` and ``enabled``."""
+    """Return the admin module; from ``erp.yaml`` it reads the bot name, ``enabled`` and its own section."""
     return Module(
         name=NAME,
         area=NAME,
@@ -27,4 +28,5 @@ def build(erp: ErpConfig, roles: Roles, _deps: ModuleDeps | None) -> Module:
         ),
         catalog=texts.ADMIN_CATALOG,
         text_steps=messages.TEXT_STEPS | settings_change.TEXT_STEPS,
+        settings=live_section(erp.modules.get(NAME, {})),
     )

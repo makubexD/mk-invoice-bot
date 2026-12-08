@@ -12,7 +12,7 @@ from integration.admin_chat import OWNER, Channel, Chat, Pool, titles
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from invoicebot.channels.base import OutboundMessage
 from invoicebot.channels.whatsapp.client import WhatsAppClient
-from invoicebot.channels.whatsapp.transport import make_transport
+from invoicebot.channels.whatsapp.transport import PaidTemplates, make_transport
 from invoicebot.config.loader import load_config
 from invoicebot.config.models import ChannelTemplates, WhatsAppChannel
 from invoicebot.kernel.store import Cover, add_cover
@@ -413,7 +413,7 @@ async def _send_on_whatsapp(pool: Pool, data_dir: Path, messages: list[OutboundM
             pool,
             numbers={OWNER: "51900000000"},
             data_dir=data_dir,
-            channel=channel,
+            paid=PaidTemplates(channel, lambda: True),
             on_token_rejected=no_alert,
         )
         for number, message in enumerate(messages, start=1):

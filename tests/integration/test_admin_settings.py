@@ -34,18 +34,21 @@ async def test_the_menu_offers_ajustes_after_mensajes(chat: Chat) -> None:
     assert shown[shown.index("Mensajes") + 1] == "Ajustes"
 
     [home] = await chat.press(menu, "Ajustes")
-    assert titles(home) == ["Archivos", "Volver"]
+    assert titles(home) == ["Archivos", "Avisos", "Volver"]
     [again] = await chat.press(home, "Volver")
     assert again.rule_id == "AD-001"
 
 
-async def test_without_a_declared_setting_there_is_no_ajustes(db_pool: Pool, tmp_path: Path) -> None:
-    """R-A2: an empty screen is not offered."""
+async def test_admin_alone_still_offers_the_switch_for_paid_notices(db_pool: Pool, tmp_path: Path) -> None:
+    """E-D220, R-A2: with no other module, Ajustes holds the paid-template switch, off."""
     chat = await start(db_pool, tmp_path, Shop(), yaml_text="enabled: [admin]\n")
 
     [menu] = await chat.send("/admin")
+    [home] = await chat.press(menu, "Ajustes")
+    [group] = await chat.press(home, "Avisos")
 
-    assert "Ajustes" not in titles(menu)
+    rows = {button.title: button.description for button in group.buttons if button.title != "Volver"}
+    assert rows == {"Pago de WhatsApp": "No pagar"}
 
 
 async def test_each_row_shows_the_current_value(chat: Chat) -> None:

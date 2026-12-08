@@ -8,7 +8,7 @@ secret views are complete (R-1.7, R-9.10, D174).
 from __future__ import annotations
 
 import logging
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from functools import partial
 from pathlib import Path
 
@@ -23,8 +23,8 @@ from invoicebot.channels.whatsapp.client import (
     whatsapp_secrets,
 )
 from invoicebot.channels.whatsapp.media import WhatsAppMediaSource
-from invoicebot.channels.whatsapp.transport import make_transport
-from invoicebot.config.models import Config, WhatsAppChannel, whatsapp_channel
+from invoicebot.channels.whatsapp.transport import PaidTemplates, make_transport
+from invoicebot.config.models import Config, whatsapp_channel
 from invoicebot.queue.outbox import Transport
 from invoicebot.secrets import Secrets, SecretStore
 from invoicebot.store.db import Pool
@@ -45,6 +45,7 @@ class WhatsAppBuilder:
     It is bound to the process's data directory, where the transport reads documents (D194).
     ``sender_fallback`` extends the sender index, and ``extra_addresses`` is the live
     ``{profile id: WhatsApp number}`` map added to the config's (R-K19).
+    ``paid_templates`` says at each send whether a template may be paid for (E-D220).
     """
 
     def __init__(
@@ -53,10 +54,12 @@ class WhatsAppBuilder:
         *,
         sender_fallback: SenderFallback | None = None,
         extra_addresses: Mapping[str, str] | None = None,
+        paid_templates: Callable[[], bool] = lambda: False,
     ) -> None:
         self._data_dir = data_dir
         self._sender_fallback = sender_fallback
         self._extra_addresses = extra_addresses
+        self._paid_templates = paid_templates
 
     def configured(self, cfg: Config) -> bool:
         """Return whether ``cfg`` enables this channel, whatever its secrets (D183)."""
@@ -84,7 +87,12 @@ class WhatsAppBuilder:
         return ChannelWiring(
             name=WHATSAPP_ADAPTER,
             transport=_transport(
-                cfg, channel, client, intake_deps.pool, self._data_dir, self._extra_addresses
+                cfg,
+                PaidTemplates(channel, self._paid_templates),
+                client,
+                intake_deps.pool,
+                self._data_dir,
+                self._extra_addresses,
             ),
             media_source=WhatsAppMediaSource(client),
             router=make_router(
@@ -111,7 +119,7 @@ class WhatsAppBuilder:
 
 def _transport(
     cfg: Config,
-    channel: WhatsAppChannel,
+    paid: PaidTemplates,
     client: WhatsAppClient,
     pool: Pool,
     data_dir: Path,
@@ -128,7 +136,7 @@ def _transport(
         pool,
         numbers=numbers,
         data_dir=data_dir,
-        channel=channel,
+        paid=paid,
         on_token_rejected=partial(alert_channel_token, pool, cfg, "WhatsApp"),
     )
 

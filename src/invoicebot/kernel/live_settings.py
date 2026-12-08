@@ -26,6 +26,7 @@ SCHEDULES = "schedules"
 SALES = "sales"
 PURCHASES = "purchases"
 EXPENSES = "expenses"
+MESSAGING = "messaging"
 
 
 @dataclass(frozen=True)

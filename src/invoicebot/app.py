@@ -84,6 +84,7 @@ from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
+from invoicebot.modules.admin.api import paid_templates_on
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
@@ -152,6 +153,7 @@ from invoicebot.pipeline.steps import (
 from invoicebot.pipeline.sunat_recheck import make_sunat_recheck_handler, skip_recheck
 from invoicebot.pipeline.uploads import make_attach_handler
 from invoicebot.pipeline.validate import VALIDATE_STEP, make_validate_handler
+from invoicebot.queue.held import HoldPolicy
 from invoicebot.queue.outbox import OutboxSender, Transport
 from invoicebot.queue.worker import HEAVY, Handler, Worker
 from invoicebot.reload import reload_config
@@ -187,7 +189,7 @@ from invoicebot.sunat.factory import build_port
 from invoicebot.sunat.perunio_state import PerunioNotices
 from invoicebot.sunat.port import SunatPort
 from invoicebot.sunat_origins import SUNAT_SOL
-from invoicebot.wiring.channels import ChannelBuilder, ChannelWiring
+from invoicebot.wiring.channels import ChannelBuilder, ChannelWiring, alert_held_overflow
 from invoicebot.wiring.console import ConsoleBuilder
 from invoicebot.wiring.telegram import TelegramBuilder
 from invoicebot.wiring.whatsapp import WhatsAppBuilder
@@ -222,6 +224,15 @@ def _build_channels(
     return wirings, None
 
 
+def _hold_policy(cfg: Config, wirings: Sequence[ChannelWiring], pool: Pool) -> HoldPolicy:
+    """Say where a row goes when its channel cannot send it free (R-1.10, E-D220)."""
+    return HoldPolicy(
+        reachable={wiring.name: wiring.anytime for wiring in wirings if wiring.anytime is not None},
+        limits=cfg.limits.held_notices,
+        on_overflow=partial(alert_held_overflow, pool, cfg),
+    )
+
+
 def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[ChannelBuilder, ...]:
     """Return this process's channel builders, each bound to ``data_dir`` (D165, D174, D194).
 
@@ -233,7 +244,12 @@ def _channel_builders(data_dir: Path, erp: ErpWiring | None = None) -> tuple[Cha
         return (WhatsAppBuilder(data_dir), TelegramBuilder(data_dir), ConsoleBuilder(data_dir))
     senders = erp.services.db_senders
     return (
-        WhatsAppBuilder(data_dir, sender_fallback=senders.resolve, extra_addresses=senders.whatsapp_numbers),
+        WhatsAppBuilder(
+            data_dir,
+            sender_fallback=senders.resolve,
+            extra_addresses=senders.whatsapp_numbers,
+            paid_templates=partial(paid_templates_on, erp.services.settings),
+        ),
         TelegramBuilder(
             data_dir,
             sender_fallback=senders.resolve,
@@ -493,7 +509,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
             **{wiring.name: wiring.transport for wiring in wirings},
             **_github_transports(cfg, github_app, http, pool),
         }
-        sender = OutboxSender(pool, transports)
+        sender = OutboxSender(pool, transports, policy=_hold_policy(cfg, wirings, pool))
         _check_dump_url(settings.database_url)
         daily_tasks = _daily_tasks(
             cfg,
