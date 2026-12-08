@@ -1,4 +1,4 @@
-"""What an operation's documents say: one ``exports_documents`` row (mvp3 spec §4).
+"""What an operation's documents say: ``exports_documents`` and ``exports_weights`` (mvp3 spec §4).
 
 Every function takes the caller's connection and never commits; a change writes its audit row.
 """
@@ -76,3 +76,28 @@ async def save(
     await conn.execute(query, dict(changes))
     fields = {name: None if value is None else str(value) for name, value in changes.items()}
     await audit_change(conn, by, "documents", operation.number, fields)
+
+
+async def weights(conn: AsyncConnection[Any], operation_id: int) -> dict[int, Decimal]:
+    """The net weights only the operation holds, by line position (R-E22)."""
+    cur = await conn.execute(
+        "SELECT position, net_kg FROM exports_weights WHERE operation_id = %s", (operation_id,)
+    )
+    return dict(await cur.fetchall())
+
+
+async def save_weight(
+    conn: AsyncConnection[Any], by: By, operation: records.Operation, position: int, net_kg: Decimal
+) -> None:
+    """Keep one line's net weight on the operation."""
+    await conn.execute(
+        "INSERT INTO exports_weights (operation_id, position, net_kg) VALUES (%s, %s, %s) "
+        "ON CONFLICT (operation_id, position) DO UPDATE SET net_kg = excluded.net_kg",
+        (operation.id, position, net_kg),
+    )
+    await audit_change(conn, by, "weight", operation.number, {str(position): str(net_kg)})
+
+
+async def drop_weights(conn: AsyncConnection[Any], operation_id: int) -> None:
+    """Forget the kept weights: they belong to the lines of the version agreed until now (E-D455)."""
+    await conn.execute("DELETE FROM exports_weights WHERE operation_id = %s", (operation_id,))

@@ -51,6 +51,8 @@ EXPORTS = Catalog(
         "EM-040": "No pude leer el peso. Escríbelo en kg:",
         "EM-041": "Ticket de balanza\nPeso de la carga: {weight} kg\n{checks}",
         "EM-042": "⚠ Precinto distinto: ticket {found}, anotado {expected}.",
+        "EM-043": 'Peso neto por {unit} de "{product}" (kg):',
+        "EM-044": "El peso neto total ({net} kg) supera el del ticket ({gross} kg). Revisa los pesos.",
         "EM-064": "No pude leer o guardar el archivo. Envíalo otra vez.",
         "EM-065": "Número del documento:",
         "EM-066": "No entendí el dato. {hint}",
@@ -159,6 +161,7 @@ EXPORTS = Catalog(
         "EM-526": "Solo el admin",
         "EM-527": "Todo Embarques",
         "EM-528": "y {n} más",
+        "EM-529": "unidad",
     },
     kinds={
         **dict.fromkeys(

@@ -105,7 +105,7 @@ from invoicebot.modules.catalog.texts_es import (
 from invoicebot.sunat.port import SunatPort
 
 #: A heavier export unit is a typing mistake (R-E22).
-_NET_WEIGHT_LIMIT_KG = 1000
+NET_WEIGHT_LIMIT_KG = 1000
 
 __all__ = [
     "ANEXOS_KEY",
@@ -113,6 +113,7 @@ __all__ = [
     "LOAD_ACTOR",
     "NAME_MAX",
     "NAME_MIN",
+    "NET_WEIGHT_LIMIT_KG",
     "OPEN_BUTTON_ID",
     "Branch",
     "CatalogDenied",
@@ -608,7 +609,7 @@ async def set_net_weight(
         ValueError: the weight is not above 0 and under 1,000 kg.
     """
     require(areas, "set_net_weight")
-    if not 0 < net_weight_kg < _NET_WEIGHT_LIMIT_KG:
+    if not 0 < net_weight_kg < NET_WEIGHT_LIMIT_KG:
         raise ValueError("a net weight is above 0 and under 1,000 kg")
     product = await products.live_product(conn, product_id)
     if product is None:

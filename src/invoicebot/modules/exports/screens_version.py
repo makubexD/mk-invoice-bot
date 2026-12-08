@@ -9,7 +9,7 @@ from itertools import zip_longest
 from invoicebot.channels.base import InboundMessage
 from invoicebot.kernel.amounts import money, plain
 from invoicebot.kernel.registry import ModuleContext
-from invoicebot.modules.exports import records
+from invoicebot.modules.exports import documents, records
 from invoicebot.modules.exports.screens import Seams, button, screen
 from invoicebot.modules.exports.screens_card import (
     card,
@@ -143,6 +143,7 @@ async def _adopt(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: st
     if not version.isdecimal() or not await sales_api.adopt(ctx.conn, by, sale.id, int(version)):
         await card(ctx, seams, operation.id)
         return
+    await documents.drop_weights(ctx.conn, operation.id)
     versions = await sales_api.sale_versions(ctx.conn, sale.id)
     pdf = next(v.pdf_file_id for v in versions if v.version == int(version))
     if pdf is None:

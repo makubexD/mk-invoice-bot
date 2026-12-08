@@ -381,6 +381,8 @@ and EM-527 "Todo Embarques".
 
 Added in the E6a review: EM-528 "y {n} más", after the nine changed lines EM-031 names.
 
+Added in E6b step 4: EM-529 "unidad", the unit EM-043 names for a line that has none.
+
 Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-038 "Aún no hay archivos.".
 
 ## 6. Decisions
@@ -412,3 +414,4 @@ Added in E6a step 14, the "Archivos" screen: EM-037 "Archivos:\n{files}" and EM-
 | E-D452 | 2026-12-08. The images are kept in the database, not in Drive: three small files, private, in the backup, read without a network call.                                                                                                                                                                                                                                  |
 | E-D453 | 2026-12-08. A change by the operation writes only the cells it changes, so what the person typed in the Sheet for one list survives a new seal or new weights.                                                                                                                                                                                                          |
 | E-D454 | 2026-12-08. The Sheet keeps each line's gross weight, not gross per unit, so the lines add up to the ticket exactly and a new list raises no warning of its own.                                                                                                                                                                                                        |
+| E-D455 | 2026-12-08. Adopting a new proforma version drops the weights kept on the operation: they are keyed by line position.                                                                                                                                                                                                                                                   |
