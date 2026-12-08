@@ -40,6 +40,7 @@ from invoicebot.kernel.registry import (
 from invoicebot.modules.admin import (
     join,
     messages,
+    module_fields,
     module_screens,
     notices,
     person_email,
@@ -156,12 +157,13 @@ _COVERED_LIST = _PeopleList(COVERED_STEP, "AD-019", COVERED_PREFIX, COVERED_MORE
 _HOLDER_LIST = _PeopleList(HOLDER_STEP, "AD-020", HOLDER_PREFIX, HOLDER_MORE_BUTTON)
 
 
-def _section(ctx: ModuleContext, button: str, control: ModuleControl | None) -> _Picked | None:
-    """The screen set with its own buttons that ``button`` belongs to, if any."""
+def _section(ctx: ModuleContext, msg: InboundMessage, control: ModuleControl | None) -> _Picked | None:
+    """The screen set with its own buttons that the pressed one belongs to, if any."""
+    button = msg.button_id or ""
     if button.startswith(messages.PREFIX):
         return messages.press
     if button.startswith(module_screens.PREFIX):
-        return partial(module_screens.press, control=control)
+        return partial(module_screens.press, msg=msg, control=control)
     if button.startswith(notices.PREFIX) and notices.available(ctx):
         return notices.press
     return None
@@ -242,7 +244,7 @@ class AdminHandler:
         if button.startswith(settings_change.PREFIX):
             await settings_change.press(ctx, button, msg)
             return
-        if (section := _section(ctx, button, self._control)) is not None:
+        if (section := _section(ctx, msg, self._control)) is not None:
             await section(ctx, button)
             return
         if (screen := self._screens.get(button)) is not None:
@@ -286,6 +288,8 @@ class AdminHandler:
             await messages.typed(ctx, text)
         elif step in settings_change.TEXT_STEPS:
             await settings_change.typed(ctx, text, msg)
+        elif step in module_fields.TEXT_STEPS and self._control is not None:
+            await module_fields.typed(ctx, text, msg, self._control)
         else:
             await self._menu(ctx)
 

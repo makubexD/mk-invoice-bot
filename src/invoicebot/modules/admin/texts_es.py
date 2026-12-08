@@ -68,6 +68,22 @@ MODULE_ERROR = "AD-177"
 #: The switch on a module's card (R-A32).
 SWITCH_ON = "AD-182"
 SWITCH_OFF = "AD-183"
+#: "Datos" on a card: what a module needs, by name (R-A33).
+MODULE_DATA = "AD-184"
+GOOGLE_ACCOUNT = "AD-185"
+MAILBOX_ACCOUNT = "AD-186"
+RECEIPTS_FOLDER = "AD-187"
+RECEIPTS_SHEET = "AD-188"
+INVOICES_FOLDER = "AD-189"
+EXPENSE_BOOK = "AD-190"
+ACCOUNTANTS_COPY = "AD-191"
+STATEMENTS_FOLDER = "AD-192"
+OPERATIONS_FOLDER = "AD-193"
+COMPANY_MAIL = "AD-194"
+PROFORMA_TEMPLATE = "AD-195"
+VALUE_MISSING = "AD-196"
+VALUE_SET = "AD-197"
+_DATA_LABELS = tuple(f"AD-{number}" for number in range(184, 196))
 MODULE_TITLES = {
     "receipts": "AD-178",
     "catalog": "AD-179",
@@ -288,6 +304,20 @@ ADMIN_CATALOG = Catalog(
         "AD-181": "Resultados",
         SWITCH_ON: "Encender",
         SWITCH_OFF: "Apagar",
+        MODULE_DATA: "Datos",
+        GOOGLE_ACCOUNT: "Cuenta Google",
+        MAILBOX_ACCOUNT: "Correo de facturas",
+        RECEIPTS_FOLDER: "Carpeta de recibos",
+        RECEIPTS_SHEET: "Hoja de recibos",
+        INVOICES_FOLDER: "Carpeta de facturas",
+        EXPENSE_BOOK: "Libro de gastos",
+        ACCOUNTANTS_COPY: "Copia contable",
+        STATEMENTS_FOLDER: "Carpeta de estados",
+        OPERATIONS_FOLDER: "Carpeta operaciones",
+        COMPANY_MAIL: "Correo de la empresa",
+        PROFORMA_TEMPLATE: "Plantilla proforma",
+        VALUE_MISSING: "falta",
+        VALUE_SET: "puesto",
         "AD-610": "¿Qué módulo quieres ver?",
         "AD-611": "{module}: encendido.",
         "AD-612": "{module}: apagado.",
@@ -302,6 +332,15 @@ ADMIN_CATALOG = Catalog(
         "AD-620": "¿Encender {module}? El bot se reinicia y no contesta por un momento.",
         "AD-621": "¿Apagar {module}? El bot se reinicia y no contesta por un momento.",
         "AD-622": "{module}: guardado. El bot se está reiniciando.",
+        "AD-623": "{module}: ¿qué dato quieres poner?",
+        "AD-624": "Pega el enlace de la carpeta de Drive para «{setting}».",
+        "AD-625": "Pega el enlace de la hoja de cálculo para «{setting}».",
+        "AD-626": "¿Qué cuenta Google para «{setting}»?",
+        "AD-627": "Primero elige la cuenta Google de este módulo.",
+        "AD-628": "Falta iniciar la sesión de esa cuenta en el servidor. Cuando esté, pega el enlace "
+        "otra vez.",
+        "AD-629": "Listo: guardé {setting}.",
+        "AD-630": "Listo: guardé {setting}. El bot se está reiniciando.",
     },
     title=AREA_TITLES["admin"],
     kinds={
@@ -369,8 +408,10 @@ ADMIN_CATALOG = Catalog(
             ),
             LABEL,
         ),
-        **dict.fromkeys((MODULES, SWITCH_ON, SWITCH_OFF, "AD-178", "AD-179", "AD-180", "AD-181"), LABEL),
-        **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR), VALUE_WORD),
+        **dict.fromkeys(
+            (MODULES, SWITCH_ON, SWITCH_OFF, "AD-178", "AD-179", "AD-180", "AD-181", *_DATA_LABELS), LABEL
+        ),
+        **dict.fromkeys((MODULE_ON, MODULE_OFF, MODULE_ERROR, VALUE_MISSING, VALUE_SET), VALUE_WORD),
         NO_CONTACT: VALUE_WORD,
         "AD-510": VALUE_WORD,
         "AD-511": VALUE_WORD,

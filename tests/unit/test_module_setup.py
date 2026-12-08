@@ -11,6 +11,8 @@ import pytest
 from fastapi import FastAPI
 
 from invoicebot import app as app_module
+from invoicebot import cli
+from invoicebot.auth.providers import DRIVE_SCOPE, SHEETS_SCOPE
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.live_settings import LiveSettings
@@ -96,7 +98,12 @@ def test_choices_are_not_reported_as_unused_settings() -> None:
 def _control(config_dir: Path) -> app_module._AppModuleControl:
     settings = Settings(config_path=config_dir / "config.yaml", data_dir=config_dir)
     return app_module._AppModuleControl(
-        FastAPI(), load_config(_EXAMPLE_CONFIG), settings, cast(Any, object()), cast(Any, object())
+        FastAPI(),
+        load_config(_EXAMPLE_CONFIG),
+        settings,
+        cast(Any, object()),
+        cast(Any, object()),
+        cast(Any, object()),
     )
 
 
@@ -113,3 +120,11 @@ def test_a_switched_on_module_never_stops_the_others(tmp_path: Path, module: str
 
     assert "admin" not in off
     assert set(off) <= {module}
+
+
+def test_sign_in_covers_a_module_that_is_still_half_filled(tmp_path: Path) -> None:
+    """R-A33: the account saved from /admin can be signed in before its module is on."""
+    (tmp_path / "erp.yaml").write_text("enabled: [admin, receipts]\n", encoding="utf-8")
+    rows = _rows(("setup/modules.receipts.account", "box"))
+
+    assert cli._erp_google_scopes(tmp_path, rows) == {"box": [DRIVE_SCOPE, SHEETS_SCOPE]}

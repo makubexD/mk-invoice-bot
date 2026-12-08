@@ -4,15 +4,51 @@ A choice is stored by the caller and applies at the next start (E-D520). Only th
 the modules are built and how the process restarts, so it implements this.
 """
 
-from collections.abc import Mapping, Sequence
-from typing import Protocol
+from collections.abc import Callable, Mapping, Sequence
+from contextlib import AbstractAsyncContextManager
+from typing import Any, Protocol
 
+from psycopg import AsyncConnection
+
+from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting
+from invoicebot.kernel.storage import FileFacts, StorageRefused
+
+#: Opens a transaction.
+type Tx = Callable[[], AbstractAsyncContextManager[AsyncConnection[Any]]]
+
+
+class SignInNeeded(StorageRefused):
+    """The account has no token: its sign-in is done on the server."""
 
 
 class ModuleControl(Protocol):
-    """What the admin screens ask of the running app about its modules."""
+    """What the admin screens ask of the running app about its modules and their files.
+
+    The file methods raise ``StorageUnavailable``, and ``SignInNeeded`` for an account without
+    a token. They only read.
+    """
+
+    def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig | None:
+        """The ERP config with ``stored`` on top, None when the file cannot be used."""
+        ...
+
+    def accounts(self) -> Sequence[str]:
+        """The Google accounts a setting may name."""
+        ...
+
+    async def look(self, account: str, file_id: str) -> FileFacts | None:
+        """What ``account`` may do with the file, None when it is in the bin."""
+        ...
+
+    async def tabs(self, account: str, spreadsheet_id: str) -> Sequence[str]:
+        """The tabs of a spreadsheet."""
+        ...
+
+    async def copy_tab_refusal(self, account: str, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
+        """The text id that refuses ``tab`` as the accountants' copy, or None."""
+        ...
 
     def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
         """Why each module that ``stored`` enables would not start.

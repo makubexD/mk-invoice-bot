@@ -21,7 +21,7 @@ defaults. Nobody enters the host except for secrets, infrastructure and deploys.
 | A9                      | One small admin web page (§7), only if the chat proves awkward                                                                                                                                                                                                                                                                                   |        |
 
 Stays on the host, and is never edited from /admin: the sheet column maps, path and file-name patterns; the
-reimbursement Excel template, its hash and cell map; WhatsApp template names; accounts, sign-in and secrets; anything
+reimbursement Excel template, its hash and cell map; WhatsApp template names; which Google accounts there are, their sign-in and secrets; anything
 that goes with a deploy or a migration (a module's switch is in /admin, R-A32); store, portal, parsing, routing and matching
 definitions; backups, retention, size and rate limits and other operations settings (business limits, such as amounts and days, are settings); the catalog first load.
 
@@ -67,12 +67,13 @@ definitions; backups, retention, size and rate limits and other operations setti
 
 ### Modules (A10)
 
-| ID    | Requirement                                                                                                                                                                                                                                                                                                                 |
-| ----- | --------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| R-A29 | One module's bad or missing value turns off that module alone (amends R-K17): an unknown or missing key, a bad value, a module it needs that did not start. The reason names keys and modules, never a value. `scripts/check_erp_config.py` builds every enabled module as startup does and prints every problem.           |
-| R-A30 | `/admin` has "Módulos": every module but `admin` with "encendido", "apagado" or "con error". A module's card says why it did not start, by key and module names, never a value. Admin only, both channels; the texts can be changed in Mensajes.                                                                            |
-| R-A31 | The running bot publishes the Telegram Menú once at each start, as `telegram commands` does, so a module turned on or off shows there without that command. A refused chat does not stop the others; a failure that can pass is tried again.                                                                                |
-| R-A32 | A module's card has "Encender" or "Apagar" (amends R-A30), asked again before it counts. "Encender" is refused with the reason while the module would not start, "Apagar" while a running module would stop with it. A switch is stored (E-D520) and audited, and the bot restarts after the commit. `admin` has no switch. |
+| ID    | Requirement                                                                                                                                                                                                                                                                                                                                                                                                                                 |
+| ----- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| R-A29 | One module's bad or missing value turns off that module alone (amends R-K17): an unknown or missing key, a bad value, a module it needs that did not start. The reason names keys and modules, never a value. `scripts/check_erp_config.py` builds every enabled module as startup does and prints every problem.                                                                                                                           |
+| R-A30 | `/admin` has "Módulos": every module but `admin` with "encendido", "apagado" or "con error". A module's card says why it did not start, by key and module names, never a value. Admin only, both channels; the texts can be changed in Mensajes.                                                                                                                                                                                            |
+| R-A31 | The running bot publishes the Telegram Menú once at each start, as `telegram commands` does, so a module turned on or off shows there without that command. A refused chat does not stop the others; a failure that can pass is tried again.                                                                                                                                                                                                |
+| R-A32 | A module's card has "Encender" or "Apagar" (amends R-A30), asked again before it counts. "Encender" is refused with the reason while the module would not start, "Apagar" while a running module would stop with it. A switch is stored (E-D520) and audited, and the bot restarts after the commit. `admin` has no switch.                                                                                                                 |
+| R-A33 | A module's card has "Datos": each setting the module needs, and whether it is there. A Google account is picked from `google.accounts`; a folder or a sheet and its tab are checked as R-A20 says, with the module's account, then previewed and saved (E-D520). Without that account's sign-in the bot says it is done on the server. The bot restarts only when a running module reads the value or a module with an error can now start. |
 
 Other value kinds (amount, e-mail list) get their screen with the first setting of that
 kind.
@@ -253,6 +254,19 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-615 | {module}: con error. La configuración tiene un valor que no sirve en: {keys}                                                   |
 | AD-616 | {module}: con error. Antes tiene que funcionar: {needed}.                                                                      |
 | AD-617 | {module}: con error. Falta algo en el servidor, como una clave o el permiso de Google. El detalle está en el registro del bot. |
+| AD-618 | Todavía no se puede encender {module}.                                                                                         |
+| AD-619 | No se puede apagar {module}: lo necesita {needed}. Apaga eso primero.                                                          |
+| AD-620 | ¿Encender {module}? El bot se reinicia y no contesta por un momento.                                                           |
+| AD-621 | ¿Apagar {module}? El bot se reinicia y no contesta por un momento.                                                             |
+| AD-622 | {module}: guardado. El bot se está reiniciando.                                                                                |
+| AD-623 | {module}: ¿qué dato quieres poner?                                                                                             |
+| AD-624 | Pega el enlace de la carpeta de Drive para «{setting}».                                                                        |
+| AD-625 | Pega el enlace de la hoja de cálculo para «{setting}».                                                                         |
+| AD-626 | ¿Qué cuenta Google para «{setting}»?                                                                                           |
+| AD-627 | Primero elige la cuenta Google de este módulo.                                                                                 |
+| AD-628 | Falta iniciar la sesión de esa cuenta en el servidor. Cuando esté, pega el enlace otra vez.                                    |
+| AD-629 | Listo: guardé {setting}.                                                                                                       |
+| AD-630 | Listo: guardé {setting}. El bot se está reiniciando.                                                                           |
 | AD-174 | Módulos                                                                                                                        |
 | AD-175 | encendido                                                                                                                      |
 | AD-176 | apagado                                                                                                                        |
@@ -261,6 +275,22 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | AD-179 | Catálogo                                                                                                                       |
 | AD-180 | Estados de cuenta                                                                                                              |
 | AD-181 | Resultados                                                                                                                     |
+| AD-182 | Encender                                                                                                                       |
+| AD-183 | Apagar                                                                                                                         |
+| AD-184 | Datos                                                                                                                          |
+| AD-185 | Cuenta Google                                                                                                                  |
+| AD-186 | Correo de facturas                                                                                                             |
+| AD-187 | Carpeta de recibos                                                                                                             |
+| AD-188 | Hoja de recibos                                                                                                                |
+| AD-189 | Carpeta de facturas                                                                                                            |
+| AD-190 | Libro de gastos                                                                                                                |
+| AD-191 | Copia contable                                                                                                                 |
+| AD-192 | Carpeta de estados                                                                                                             |
+| AD-193 | Carpeta operaciones                                                                                                            |
+| AD-194 | Correo de la empresa                                                                                                           |
+| AD-195 | Plantilla proforma                                                                                                             |
+| AD-196 | falta                                                                                                                          |
+| AD-197 | puesto                                                                                                                         |
 
 ## 5. Decisions
 
@@ -303,6 +333,7 @@ account's row name and refusal are `BA-015` and `BA-016` (mvp4a), the anexos' ar
 | E-D480 | 2026-12-08. A module counts as there for another only when it started: `results` and `exports` need `sales` running, not just listed.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                             |
 | E-D520 | 2026-12-08. What the admin chooses for a module is a row of `k_settings`: `switch/<module>` (on or off, over `enabled` of `erp.yaml`) and `setup/<path>` (over the same key of the file). "Original" removes the row. Startup, the seams, the Google accounts and scopes and the CLI read the file with these on top. A value the config refuses is left out.                                                                                                                                                                                                                                                                                                                                                                     |
 | E-D521 | 2026-12-08. Module switches move from the host to `/admin` (amends §1). The check before a switch builds the modules without reaching outside, so what only the server holds (a password, a Google sign-in) shows on the card after the restart. The restart is the SIGHUP reload: a bad `config.yaml` refuses it and the choice waits for the next start.                                                                                                                                                                                                                                                                                                                                                                        |
+| E-D522 | 2026-12-08. The accounts a module uses are set from `/admin` too (amends §1 and E-D251, which kept the mailbox on the host): picked from `google.accounts`, never typed. Signing in stays on the server, and its scopes cover a module with saved settings. A value saved in "Datos" removes the Ajustes change of the same key, which would otherwise stay on top.                                                                                                                                                                                                                                                                                                                                                               |
 
 ## 6. Capture (A7)
 

@@ -28,7 +28,7 @@ from fastapi.responses import JSONResponse
 from invoicebot.api.intake_route import IntakeDeps
 from invoicebot.api.register_invoice import CaptureRegistrar
 from invoicebot.auth.google_oauth import GOOGLE_CLIENT_SECRET, GoogleTokens, google_secrets
-from invoicebot.auth.msal_cache import TokenProvider
+from invoicebot.auth.msal_cache import AuthRequired, TokenProvider
 from invoicebot.auth.providers import (
     MAIL_READWRITE_SCOPE,
     build_token_provider,
@@ -61,6 +61,8 @@ from invoicebot.config.models import (
     SunatSolSite,
     smtp_send_accounts,
 )
+from invoicebot.erp_google.drive import GoogleFolders
+from invoicebot.erp_google.sheets import GoogleSheetRows
 from invoicebot.erp_seams import (
     LateSeams,
     SeamInputs,
@@ -92,16 +94,19 @@ from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import ChannelMedia, MediaSlot
 from invoicebot.kernel.front_door import FrontDoor
 from invoicebot.kernel.held import CHECKED_ON_RELEASE
+from invoicebot.kernel.module_control import SignInNeeded, Tx
 from invoicebot.kernel.module_health import build_modules
 from invoicebot.kernel.module_setup import effective_erp_config
 from invoicebot.kernel.people import INVITE_PATTERN
 from invoicebot.kernel.readers import SendCheck
 from invoicebot.kernel.registry import ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.wiring import ErpWiring, ModuleDeps, erp_wiring
 from invoicebot.logging import configure_logging
 from invoicebot.modules import AVAILABLE as AVAILABLE_MODULES
 from invoicebot.modules.admin.api import paid_templates_on
+from invoicebot.modules.expenses.api import refuse_copy_tab
 from invoicebot.net.graph_timing import TimingTransport
 from invoicebot.net.guard import SystemResolver
 from invoicebot.net.http import GuardedTransport
@@ -190,6 +195,7 @@ from invoicebot.secrets import Secrets, SecretStore, assert_no_plain_secrets, lo
 from invoicebot.settings import Settings
 from invoicebot.sinks import mail_bounce
 from invoicebot.sinks.base import Drive
+from invoicebot.sinks.base import TokenSource as GoogleTokenSource
 from invoicebot.sinks.google_drive import GoogleDrive
 from invoicebot.sinks.google_sheets import GoogleSheets
 from invoicebot.sinks.mail_bounce import Bounce
@@ -465,7 +471,7 @@ async def _runtime(app: FastAPI, settings: Settings, pool: Pool | None) -> Async
                     data_dir=settings.data_dir,
                     invoices=CaptureRegistrar(cfg, settings.data_dir),
                     choices=choices,
-                    control=_AppModuleControl(app, cfg, settings, sunat_port, http),
+                    control=_AppModuleControl(app, cfg, settings, sunat_port, http, late.tokens),
                 ),
                 SeamInputs(
                     cfg,
@@ -661,6 +667,37 @@ class _AppModuleControl:
     settings: Settings
     sunat: SunatPort
     http: httpx.AsyncClient
+    tokens: Callable[[str], GoogleTokenSource]
+
+    def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig | None:
+        """The ERP config with ``stored`` on top."""
+        return _erp_in_use(self.settings.config_path.parent, stored)
+
+    def accounts(self) -> Sequence[str]:
+        """The accounts of ``google.accounts``."""
+        return () if self.cfg.google is None else tuple(sorted(self.cfg.google.accounts))
+
+    async def look(self, account: str, file_id: str) -> FileFacts | None:
+        """What ``account`` may do with the file."""
+        await self._signed_in(account)
+        return await GoogleFolders(self.http, self.tokens(account), account=account).look(file_id)
+
+    async def tabs(self, account: str, spreadsheet_id: str) -> Sequence[str]:
+        """The tabs of a spreadsheet."""
+        await self._signed_in(account)
+        return await GoogleSheetRows(self.http, self.tokens(account), account=account).tabs(spreadsheet_id)
+
+    async def copy_tab_refusal(self, account: str, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
+        """Ask the expenses module whether it may overwrite ``tab``."""
+        await self._signed_in(account)
+        sheets = GoogleSheetRows(self.http, self.tokens(account), account=account)
+        return await refuse_copy_tab(sheets, tx, spreadsheet_id, tab)
+
+    async def _signed_in(self, account: str) -> None:
+        try:
+            await self.tokens(account).token()
+        except AuthRequired as err:
+            raise SignInNeeded(account) from err
 
     def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
         """Build the modules ``stored`` enables, with seams of their own that are never used."""
@@ -1248,7 +1285,8 @@ def _google_tokens(
             identity,
             google.timeout_s,
         )
-        for account in google_accounts(cfg) | set(erp_accounts)
+        # Every listed account: /admin checks a file before its module is on (R-A33).
+        for account in google_accounts(cfg) | set(erp_accounts) | set(google.accounts)
     }
 
 

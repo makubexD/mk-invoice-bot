@@ -27,7 +27,7 @@ import json
 import secrets
 import sys
 import tempfile
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterator, Sequence
 from dataclasses import dataclass
 from functools import partial
 from pathlib import Path
@@ -116,7 +116,7 @@ from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
 from invoicebot.kernel.files import MediaSlot
 from invoicebot.kernel.menu import module_menus
-from invoicebot.kernel.module_setup import effective_erp_config
+from invoicebot.kernel.module_setup import SETUP, effective_erp_config
 from invoicebot.kernel.registry import Registry
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
 from invoicebot.kernel.text_store import stored_texts
@@ -1096,15 +1096,17 @@ def _erp_in_use(settings: Settings) -> ErpConfig:
 def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) -> dict[str, list[str]]:
     """Return what the ERP needs of each Google account: its modules' and the company mailbox's.
 
-    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module.
+    E-D049 for the enabled modules; R-Q9 for ``mail``, which needs no module. A module with
+    settings saved from /admin counts too, so its files can be checked before it is on (R-A33).
     """
     erp = effective_erp_config(config_dir, choices)
     needs: dict[str, list[str]] = {}
-    if "expenses" in erp.enabled:
+    # A half-filled section of an enabled module must not stop the sign-in that completes it.
+    if "expenses" in erp.enabled and _complete(ExpenseSettings, erp):
         expenses = ExpenseSettings.from_erp(erp)
         needs[expenses.account] = [DRIVE_SCOPE, SHEETS_SCOPE]
         needs.setdefault(expenses.mailbox_account, []).append(GMAIL_READ_SCOPE)
-    if "receipts" in erp.enabled:
+    if "receipts" in erp.enabled and _complete(ReceiptSettings, erp):
         scopes = needs.setdefault(ReceiptSettings.from_erp(erp).account, [])
         scopes.extend(scope for scope in (DRIVE_SCOPE, SHEETS_SCOPE) if scope not in scopes)
     bank = drive_account(erp)
@@ -1115,7 +1117,32 @@ def _erp_google_scopes(config_dir: Path, choices: Sequence[StoredSetting] = ()) 
     if erp.mail is not None:
         scopes = needs.setdefault(erp.mail.account, [])
         scopes.extend(scope for scope in (GMAIL_READ_SCOPE, GMAIL_COMPOSE_SCOPE) if scope not in scopes)
+    for account, scope in _setup_scopes(erp, choices):
+        if scope not in needs.setdefault(account, []):
+            needs[account].append(scope)
     return needs
+
+
+def _complete(model: type[ExpenseSettings] | type[ReceiptSettings], erp: ErpConfig) -> bool:
+    try:
+        model.from_erp(erp)
+    except ValueError:
+        return False
+    return True
+
+
+def _setup_scopes(erp: ErpConfig, choices: Sequence[StoredSetting]) -> Iterator[tuple[str, str]]:
+    """Yield what the accounts of a module with saved settings need, complete or not."""
+    paths = [row.key.removeprefix(SETUP).split(".") for row in choices if row.key.startswith(SETUP)]
+    touched = {path[1] for path in paths if path[0] == "modules" and len(path) > 1}
+    if ["operations_folder_id"] in paths:
+        touched.add("expenses")  # its account is the ERP's Drive account
+    for module in touched:
+        section = erp.modules.get(module, {})
+        if account := section.get("account") or erp.drive_account:
+            yield from ((account, DRIVE_SCOPE), (account, SHEETS_SCOPE))
+        if mailbox := section.get("mailbox_account"):
+            yield mailbox, GMAIL_READ_SCOPE
 
 
 async def _google_sign_in(

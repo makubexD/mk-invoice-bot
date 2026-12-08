@@ -14,13 +14,16 @@ from invoicebot.channels.base import OutboundMessage
 from invoicebot.config.loader import load_config
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
-from invoicebot.kernel.module_setup import SWITCH
+from invoicebot.kernel.module_control import SignInNeeded
+from invoicebot.kernel.module_setup import SWITCH, apply
 from invoicebot.kernel.registry import Module, ModuleProblem
 from invoicebot.kernel.setting_store import StoredSetting, stored_settings
+from invoicebot.kernel.storage import FileFacts
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps, ModuleFactory, erp_wiring
 from invoicebot.modules import AVAILABLE
 from invoicebot.modules.admin import texts_es
+from invoicebot.queue.outbox import OutboxSender
 
 pytestmark = pytest.mark.usefixtures("empty_settings")
 _ASYNC = pytest.mark.asyncio(loop_scope="session")
@@ -116,6 +119,26 @@ class _Control:
         self.needs: dict[str, str] = {}
         self.broken: dict[str, ModuleProblem] = {}
         self.restarts = 0
+        self.facts: FileFacts | SignInNeeded | None = FileFacts(
+            "Recibos", is_folder=False, owned=True, writable=True
+        )
+
+    def in_use(self, stored: Sequence[StoredSetting]) -> ErpConfig:
+        return apply(ErpConfig(enabled=("admin", "catalog", "sales")), stored)
+
+    def accounts(self) -> Sequence[str]:
+        return ("owner",)
+
+    async def look(self, account: str, file_id: str) -> FileFacts | None:
+        if isinstance(self.facts, SignInNeeded):
+            raise self.facts
+        return self.facts
+
+    async def tabs(self, account: str, spreadsheet_id: str) -> Sequence[str]:
+        return ("Gastos", "Otra")
+
+    async def copy_tab_refusal(self, account: str, tx: object, spreadsheet_id: str, tab: str) -> str | None:
+        return None
 
     def would_be_off(self, stored: Sequence[StoredSetting]) -> Mapping[str, ModuleProblem]:
         on = {"admin", "catalog", "sales"}
@@ -206,7 +229,7 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
     """R-A32: asked twice, stored with its audit row, then one restart."""
     name, module, button, rule_id, on = case
     card = await _card_of(switching, name)
-    assert titles(card) == [button, "Volver"]
+    assert titles(card) == ["Datos", button, "Volver"]
 
     [question] = await switching.press(card, button)
     assert question.rule_id == rule_id
@@ -214,6 +237,7 @@ async def test_a_confirmed_switch_is_stored_audited_and_restarts(
     assert control.restarts == 0
 
     [done] = await switching.press(question, "Confirmar")
+    await switching.settle()
     assert done.rule_id == "AD-622"
     assert await _stored(db_pool) == {f"switch/{module}": on}
     assert await _audited(db_pool) == [("module_switched", f"switch/{module}")]
@@ -267,6 +291,145 @@ async def test_an_old_confirm_button_changes_nothing(
 async def test_admin_has_no_switch(switching: Chat, control: _Control, db_pool: Pool) -> None:
     """R-A32: a forged button for ``admin`` shows the list."""
     [answer] = await switching.send(button_id="ad_mod_off_admin")
+
+    assert answer.rule_id == "AD-610"
+    assert await _stored(db_pool) == {}
+
+
+_FOLDER_LINK = "https://drive.google.com/drive/folders/folder-1234567890"
+_SHEET_LINK = "https://docs.google.com/spreadsheets/d/sheet-1234567890/edit"
+
+
+async def _checked(chat: Chat, text: str) -> list[OutboundMessage]:
+    """Send a link, let the file check finish and return what was answered."""
+    before = len(chat.fake.sent)
+    await chat.send(text)
+    await chat.settle()
+    await OutboxSender(chat.pool, {chat.channel: chat.fake.transport()}).send_pending()
+    return chat.fake.sent[before:]
+
+
+async def _field(chat: Chat, module: str, label: str) -> OutboundMessage:
+    [data] = await chat.press(await _card_of(chat, module), "Datos")
+    [asked] = await chat.press(data, label)
+    return asked
+
+
+async def _pick_account(chat: Chat, module: str, label: str) -> None:
+    offered = await _field(chat, module, label)
+    [preview] = await chat.press(offered, "owner")
+    await chat.press(preview, "Guardar")
+
+
+@_ASYNC
+async def test_datos_lists_what_the_module_needs(switching: Chat) -> None:
+    """R-A33: each needed setting, saying whether it is there."""
+    [data] = await switching.press(await _card_of(switching, "Recibos"), "Datos")
+
+    assert data.rule_id == "AD-623"
+    assert {b.title: b.description for b in data.buttons[:-1]} == {
+        "Cuenta Google": "falta",
+        "Carpeta de recibos": "falta",
+        "Hoja de recibos": "falta",
+    }
+
+
+@_ASYNC
+async def test_a_picked_account_is_saved_without_a_restart_while_off(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A33: previewed, stored as a ``setup/`` choice and audited; an off module needs no restart."""
+    offered = await _field(switching, "Recibos", "Cuenta Google")
+    [preview] = await switching.press(offered, "owner")
+    assert preview.rule_id == "AD-076"
+    assert await _stored(db_pool) == {}
+
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    assert await _stored(db_pool) == {"setup/modules.receipts.account": "owner"}
+    assert control.restarts == 0
+
+
+@_ASYNC
+async def test_a_file_waits_for_the_account(switching: Chat) -> None:
+    """R-A33: without an account there is nothing to open a file with."""
+    asked = await _field(switching, "Recibos", "Carpeta de recibos")
+
+    assert asked.rule_id == "AD-627"
+
+
+@_ASYNC
+async def test_a_checked_sheet_stores_its_file_and_tab(switching: Chat, db_pool: Pool) -> None:
+    """R-A33, R-A20: the link is checked, the tab picked from the file, then both are saved."""
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    asked = await _field(switching, "Recibos", "Hoja de recibos")
+    assert asked.rule_id == "AD-625"
+
+    [tabs] = await _checked(switching, _SHEET_LINK)
+    assert tabs.rule_id == "AD-074"
+    [preview] = await switching.press(tabs, "Gastos")
+    [saved] = await switching.press(preview, "Guardar")
+
+    assert saved.rule_id == "AD-629"
+    stored = await _stored(db_pool)
+    assert stored["setup/modules.receipts.sheet.spreadsheet_id"] == "sheet-1234567890"
+    assert stored["setup/modules.receipts.sheet.tab"] == "Gastos"
+
+
+@_ASYNC
+@pytest.mark.parametrize(
+    ("facts", "rule_id"),
+    [
+        (FileFacts("Ajena", is_folder=True, owned=False, writable=True), "AD-093"),
+        (FileFacts("Fija", is_folder=True, owned=True, writable=False), "AD-094"),
+        (FileFacts("Hoja", is_folder=False, owned=True, writable=True), "AD-070"),
+        (None, "AD-070"),
+        (SignInNeeded("owner"), "AD-628"),
+    ],
+    ids=["not-owned", "read-only", "not-a-folder", "binned", "no-sign-in"],
+)
+async def test_a_folder_the_bot_may_not_use_is_not_saved(
+    switching: Chat,
+    control: _Control,
+    db_pool: Pool,
+    facts: FileFacts | SignInNeeded | None,
+    rule_id: str,
+) -> None:
+    """R-A20, R-A33: the refusal says why and nothing is stored."""
+    control.facts = facts
+    await _pick_account(switching, "Recibos", "Cuenta Google")
+    await _field(switching, "Recibos", "Carpeta de recibos")
+
+    [refused] = await _checked(switching, _FOLDER_LINK)
+
+    assert refused.rule_id == rule_id
+    assert list(await _stored(db_pool)) == ["setup/modules.receipts.account"]
+
+
+@_ASYNC
+async def test_a_value_a_running_module_reads_restarts_the_bot(
+    switching: Chat, control: _Control, db_pool: Pool
+) -> None:
+    """R-A33: ``sales`` is running, so its folder applies by a restart."""
+    await _pick_account(switching, "Ventas", "Cuenta Google")
+    control.facts = FileFacts("Operaciones", is_folder=True, owned=True, writable=True)
+    await _field(switching, "Ventas", "Carpeta operaciones")
+    [preview] = await _checked(switching, _FOLDER_LINK)
+    restarts = control.restarts
+
+    [saved] = await switching.press(preview, "Guardar")
+    await switching.settle()
+
+    assert saved.rule_id == "AD-630"
+    assert control.restarts == restarts + 1
+    assert (await _stored(db_pool))["setup/operations_folder_id"] == "folder-1234567890"
+
+
+@_ASYNC
+async def test_an_old_save_button_stores_nothing(switching: Chat, db_pool: Pool) -> None:
+    """R-A33: "Guardar" counts only while its preview is the open step."""
+    [answer] = await switching.send(button_id="ad_mod_data_save")
 
     assert answer.rule_id == "AD-610"
     assert await _stored(db_pool) == {}

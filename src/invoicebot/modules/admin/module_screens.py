@@ -6,17 +6,18 @@ as a choice (E-D520) and applied by a restart after the commit.
 
 from collections.abc import Mapping
 
-from invoicebot.channels.base import Button
+from invoicebot.channels.base import Button, InboundMessage
 from invoicebot.kernel.module_control import ModuleControl
 from invoicebot.kernel.module_setup import SWITCH
 from invoicebot.kernel.registry import ModuleContext, ModuleProblem, ModuleState, TaskContext
 from invoicebot.kernel.setting_store import StoredSetting, lock_settings, save_setting, stored_settings
+from invoicebot.modules.admin import module_fields
 from invoicebot.modules.admin import settings_screens as screens
 from invoicebot.modules.admin import texts_es as texts
 
 PREFIX = "ad_mod_"
 HOME = f"{PREFIX}home"
-_CARD = f"{PREFIX}card_"
+_CARD = module_fields.CARD_PREFIX
 #: "Encender" or "Apagar" on a card, then its "Confirmar".
 _ASK = {f"{PREFIX}on_": True, f"{PREFIX}off_": False}
 _DO = {f"{PREFIX}yes_on_": True, f"{PREFIX}yes_off_": False}
@@ -72,6 +73,8 @@ async def _card(ctx: ModuleContext, name: str, state: ModuleState, control: Modu
     if control is not None:
         word, label = ("on", texts.SWITCH_ON) if state == "off" else ("off", texts.SWITCH_OFF)
         buttons = (Button(id=f"{PREFIX}{word}_{name}", title=ctx.texts[label]), *buttons)
+        if (data := module_fields.button(ctx, name)) is not None:
+            buttons = (data, *buttons)
     if isinstance(state, str):
         await ctx.reply("AD-611" if state == "on" else "AD-612", buttons=buttons, module=_name(ctx, name))
         return
@@ -151,11 +154,16 @@ def _is_waiting(ctx: ModuleContext, name: str, on: bool) -> bool:
     return focus is not None and focus.step == _CONFIRM_STEP and focus.state == {"module": name, "on": on}
 
 
-async def press(ctx: ModuleContext, button: str, control: ModuleControl | None = None) -> None:
+async def press(
+    ctx: ModuleContext, button: str, msg: InboundMessage, control: ModuleControl | None = None
+) -> None:
     """Answer a Módulos button; one that names no module shows the list.
 
-    A switch needs ``control``: without it the screens only show.
+    A switch and "Datos" need ``control``: without it the screens only show.
     """
+    is_data = button.startswith(module_fields.PREFIX)
+    if control is not None and is_data and await module_fields.press(ctx, msg, control):
+        return
     states = {n: s for n, s in ctx.module_states().items() if n in texts.MODULE_TITLES}
     if control is not None:
         for prefixes, act in ((_DO, _switch), (_ASK, _ask)):
