@@ -225,6 +225,50 @@ async def test_a_sales_request_never_gets_a_folder_of_its_own(db_pool: Pool, tmp
     assert await folders.child(OPERATIONS, f"{SALE}_Bebidas Alfa") is None
 
 
+@pytest.mark.parametrize("hidden", [["Bebidas Beta"], ["Bebidas Alfa", "Bebidas Beta"]])
+async def test_a_supplier_hidden_meanwhile_gets_no_request_and_is_named(
+    db_pool: Pool, tmp_path: Path, hidden: list[str]
+) -> None:
+    """R-Q54: a save never asks a hidden supplier, and never says nothing."""
+    names = ["Bebidas Alfa", "Bebidas Beta"]
+    parties, (soda,) = await _seed(db_pool, names, ["Gaseosa A"])
+    await _price(db_pool, soda, parties[0], date(2027, 2, 1))
+    await _price(db_pool, soda, parties[1], date(2027, 1, 14))
+    chat = purchases_chat(db_pool, tmp_path, "telegram", deps=sales_deps(FakeFolders(OPERATIONS)))
+    await chat.send("/compras")
+    await chat.press("com_byproduct")
+    await chat.send("Gaseosa A")
+    offered = await chat.send("5")
+    others = await chat.press(_press(offered, "Añadir otro"))
+    chosen = await chat.press(_press(others, "Bebidas Beta"))
+    places = await chat.press(_press(chosen, "Listo"))
+    await chat.press(_press(places, "Sede"))
+    async with db_pool.connection() as conn:
+        for name in hidden:
+            party = parties[names.index(name)]
+            await conn.execute("UPDATE catalog_parties SET hidden_at = now() WHERE id = %s", (party,))
+
+    answered = await chat.send("14/01")
+
+    refused = [sent.text for sent in answered if sent.rule_id == "CP-183"]
+    assert [text.split(" ya no")[0].split("\n")[-1] for text in refused] == hidden
+    assert len(await _requests(db_pool)) == len(names) - len(hidden)
+
+
+async def test_a_supplier_that_can_no_longer_be_read_is_still_said(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q54: with no name to show, the reply still says one supplier was not asked."""
+    alfa, _ = await _one_supplier(db_pool)
+    chat = purchases_chat(db_pool, tmp_path, "telegram", deps=sales_deps(FakeFolders(OPERATIONS)))
+    await _to_place(chat, "Gaseosa A")
+    async with db_pool.connection() as conn:
+        await conn.execute("UPDATE catalog_parties SET kind = 'customer' WHERE id = %s", (alfa,))
+
+    answered = await chat.send("14/01")
+
+    assert "Un proveedor ya no está disponible" in answered[-1].text
+    assert await _requests(db_pool) == []
+
+
 async def test_goods_asked_meanwhile_are_not_asked_twice(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q52: what another request took between the choice and the date is left out."""
     alfa, soda = await _one_supplier(db_pool)

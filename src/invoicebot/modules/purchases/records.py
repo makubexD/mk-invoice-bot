@@ -18,6 +18,9 @@ from invoicebot.kernel.files import InvoiceLine
 from invoicebot.modules.purchases import money
 from invoicebot.modules.purchases.audit import By, audit_change
 
+#: The most a quantity or an amount compared by merma can be, below what ``numeric(14, 4)`` holds.
+QUANTITY_MAX = Decimal(9_999_999_999)
+
 
 @dataclass(frozen=True, slots=True)
 class Request:
@@ -305,10 +308,10 @@ _HAS_MERMA_SQL = "SELECT EXISTS (SELECT 1 FROM purchases_merma WHERE request_id 
 _INSERT_MERMA_SQL = """
     INSERT INTO purchases_merma (request_id, product_id, bought, assembled, invoiced, note, created_by)
     VALUES (%(request_id)s, %(product_id)s,
-            LEAST(%(bought)s::numeric, 9999999999),
+            LEAST(%(bought)s::numeric, %(most)s),
             CASE WHEN %(assembled)s::numeric IS NOT NULL
-                 THEN LEAST(%(assembled)s::numeric, 9999999999) END,
-            LEAST(%(invoiced)s::numeric, 9999999999),
+                 THEN LEAST(%(assembled)s::numeric, %(most)s) END,
+            LEAST(%(invoiced)s::numeric, %(most)s),
             %(note)s, %(created_by)s)
 """
 _DRAFTS_SQL = """
@@ -635,7 +638,7 @@ async def has_merma(conn: AsyncConnection[Any], request_id: int) -> bool:
 
 async def add_merma(conn: AsyncConnection[Any], by: By, request: Request, merma: Merma) -> None:
     """Register one difference with who and when (R-Q68)."""
-    params = {**asdict(merma), "request_id": request.id, "created_by": by.actor}
+    params = {**asdict(merma), "request_id": request.id, "created_by": by.actor, "most": QUANTITY_MAX}
     await conn.execute(_INSERT_MERMA_SQL, params)
     detail = {"request": request.id, "product": merma.product_id, "invoiced": str(merma.invoiced)}
     await audit_change(conn, by, "merma", request.number, detail)

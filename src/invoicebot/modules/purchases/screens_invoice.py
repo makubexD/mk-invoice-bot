@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import logging
 import re
+from contextlib import nullcontext
 from dataclasses import replace
 from decimal import Decimal
 from typing import Any
@@ -121,7 +122,11 @@ async def _sent(ctx: ModuleContext, seams: Seams, msg: InboundMessage, _text: st
     if (found := await _at(ctx, seams, msg, _FILE, lock=True)) is None:
         return
     state, request = found
-    file = await sent_file(seams, msg)
+    try:
+        file = await sent_file(seams, msg)
+    except MediaUnavailable:
+        await ctx.reply("CP-174", record=await _record(ctx, request))
+        return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
         await ctx.reply("CP-075", record=await _record(ctx, request))
         return
@@ -169,7 +174,11 @@ async def _typed_total(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
         return
     attachment = Attachment.model_validate(state["attachment"])
     kept = msg.model_copy(update={"channel": state["channel"], "attachments": [attachment]})
-    file = await sent_file(seams, kept)
+    try:
+        file = await sent_file(seams, kept)
+    except MediaUnavailable:
+        await ctx.reply("CP-180", record=await _record(ctx, request))
+        return
     if file is None or (ext := expenses_api.file_extension(file.mime)) is None:
         await ctx.set_focus(_FILE, {"request": request.id})
         await ctx.reply("CP-075", record=await _record(ctx, request))
@@ -186,7 +195,13 @@ async def _file(
     When nothing could be saved the question stays open and ``retry`` says what to send again.
     """
     env = seams.expenses_env(ctx)
-    said, done = await _filed(ctx, seams, env, request, found, retry)
+    try:
+        # The slot bounds how many wait for expenses' lock with a connection in hand.
+        async with seams.slots.hold():
+            said, done = await _filed(ctx, seams, env, request, found, retry)
+    except MediaUnavailable:
+        await ctx.reply(retry, record=await _record(ctx, request))
+        return
     if done:
         await ctx.close_focus()
     if said is not None:
@@ -207,10 +222,8 @@ async def _filed(  # one filing, and the words for the way it came in
     """
     record = await _record(ctx, request)
     try:
-        # The slot bounds how many wait for expenses' lock with a connection in hand.
-        async with seams.slots.hold():
-            said = await invoice.file(ctx, env, request, found)
-    except (expenses_api.StorageUnavailable, MediaUnavailable):
+        said = await invoice.file(ctx, env, request, found)
+    except expenses_api.StorageUnavailable:
         await ctx.reply(retry, record=record)
         return None, False
     except invoice.AlreadyFiled:
@@ -313,6 +326,9 @@ async def _tell_assembly(
     """CP-062 for each product bought and not assembled, with its notice (R-Q69)."""
     for gap in short:
         bought_from = [await supplier_name(ctx, party) for party in gap.supplier_ids]
+        # No money means some of the purchases are not this person's, so say there are more.
+        if bought_from and not gap.values:
+            bought_from.append(ctx.texts["CP-184"])
         warehouse = await supplier_name(ctx, request.supplier_id)
         await ctx.reply(
             "CP-062",
@@ -380,7 +396,9 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         logger.warning("purchases: SUNAT could not be asked: %s", type(err).__name__)
         failed = "CP-078"
     env, said, person = None, None, ""
-    async with task.transaction() as conn:
+    # A fetched pair is paid for, so it waits its turn instead of being refused.
+    turn = seams.filing if failed is None else nullcontext()
+    async with turn, task.transaction() as conn:
         ctx = await task.message_context(conn, msg)
         # The person's rights and the request may have changed while SUNAT answered.
         request = await visible_request(ctx, str(request_id), lock=True)
@@ -399,7 +417,8 @@ async def _fetch(seams: Seams, task: TaskContext, msg: InboundMessage, request_i
         # The PDF is the document that is filed, as R-G20 files a pair; the XML gives what it says.
         found = replace(read, data=files["pdf"].content, mime="application/pdf", ext="pdf")
         env, person = seams.expenses_env(ctx), ctx.person
-        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again.
+        # shortcut: if Drive is down the fetched pair is dropped and a new search is charged again;
+        # keeping it needs somewhere to store it.
         said, _ = await _filed(ctx, seams, env, request, found, "CP-181")
     if said is not None and env is not None:
         await expenses_api.sync(env, said.expense_id, person=person)(task)

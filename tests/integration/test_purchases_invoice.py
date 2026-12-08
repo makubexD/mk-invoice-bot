@@ -155,6 +155,57 @@ async def test_buscar_en_sunat(db_pool: Pool, tmp_path: Path, failure: str | Non
     assert [name.endswith(".pdf") for (name,) in filed] == ([True] if failure is None else [])
 
 
+async def test_a_search_made_while_both_slots_are_busy_is_filed(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: a paid SUNAT pair is never dropped because other files are being worked on."""
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
+    chat = _world(db_pool, tmp_path, sunat=sunat).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+
+    async with chat.slots.hold(), chat.slots.hold():
+        replies = await chat.send("F001-123")
+
+    assert [sent.rule_id for sent in replies] == ["CP-060"]
+    assert [call for call, _ in sunat.calls] == ["fetch"]
+    assert len(await _rows(db_pool, "SELECT 1 FROM expenses_documents WHERE kind = 'invoice'")) == 1
+
+
+async def test_a_file_or_total_sent_while_both_slots_are_busy_can_be_sent_again(
+    db_pool: Pool, tmp_path: Path
+) -> None:
+    """R-Q67: the invoice question stays open, and no reply blames the file."""
+    chat = _world(db_pool, tmp_path).chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invhave_{request}")
+
+    async with chat.slots.hold(), chat.slots.hold():
+        no_file = await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+    await chat.send_file("factura.pdf", "application/pdf", b"%PDF")
+    await chat.send("F001-123")
+    async with chat.slots.hold(), chat.slots.hold():
+        no_total = await chat.send("23.60")
+    filed = await chat.send("23.60")
+
+    assert [sent.rule_id for sent in no_file] == ["CP-174"]
+    assert [sent.rule_id for sent in no_total] == ["CP-180"]
+    assert filed[-1].rule_id == "CP-060"
+
+
+async def test_a_search_that_drive_cannot_take_says_so(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q67: with Drive down nothing is filed and CP-181 asks to search again."""
+    sunat = FakeSunat({}, {f"{_ruc(1)}-01-F001-123": {"pdf": b"%PDF", "xml": _XML}})
+    world = _world(db_pool, tmp_path, sunat=sunat)
+    chat = world.chat()
+    request = await ordered(chat, db_pool)
+    await chat.press(f"com_invsunat_{request}")
+    world.folders.fail("child")
+
+    replies = await chat.send("F001-123")
+
+    assert [sent.rule_id for sent in replies] == ["CP-181"]
+    assert await _rows(db_pool, "SELECT 1 FROM expenses_documents") == []
+
+
 async def test_without_gastos_nothing_is_filed(db_pool: Pool, tmp_path: Path) -> None:
     """R-Q77: filing writes an expense, so a ``compras``-only person gets the card."""
     world = _world(db_pool, tmp_path)
