@@ -17,9 +17,10 @@ from integration.task_context import task_context
 from integration.test_expenses_book_owner import NOW, _open_expense
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.config import ErpConfig
+from invoicebot.kernel.live_settings import SheetKind
 from invoicebot.kernel.setting_store import StoredSetting
 from invoicebot.kernel.wiring import ModuleDeps
-from invoicebot.modules.expenses import changes, module
+from invoicebot.modules.expenses import changes, copy, module
 from invoicebot.modules.expenses.records import InvoiceFile
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -81,3 +82,45 @@ async def test_changed_book_tab_and_folder_are_used_by_the_next_run(db_pool: Poo
 
     assert {write[1] for write in sheet.writes[written:]} == {"2026", "2027"}
     assert (new_root, "2026") in [args for method, args in folders.calls if method == "ensure_folder"]
+
+
+async def test_the_accountants_copy_takes_only_an_empty_tab_or_its_own(db_pool: Pool, tmp_path: Path) -> None:
+    """R-A20, E-D211: data the bot did not write refuses the tab; checking writes nothing."""
+    folders, sheet = FakeFolders("root"), FakeSheet()
+    deps = ModuleDeps(
+        sunat=catalog_fake_sunat(),
+        company_ruc=COMPANY_RUC,
+        folders=folders,
+        sheets=sheet,
+        media=FakeMedia(),
+        data_dir=tmp_path,
+    )
+    erp = ErpConfig(enabled=("expenses",), modules={"expenses": SETTINGS, "bank": _BANK})
+    expenses = module.build(erp, Roles("ana", frozenset()), deps)
+    live = expenses.settings
+    assert live is not None
+    kinds = {key: item.kind for key, item in live.items.items()}
+    book = kinds["expenses.book"]
+    target = kinds["expenses.accountants_copy"]
+    assert isinstance(book, SheetKind)
+    assert isinstance(target, SheetKind)
+    assert book.tab_refusal is None
+    refusal = target.tab_refusal
+    assert refusal is not None
+    task = task_context(db_pool, expenses, NOW)
+    sheet.seed("book-sheet-id", "2026", 7, ["14/11/2026"])
+    # Column Z: the copy replaces every column, not only the book's.
+    sheet.seed("theirs", "Notas", 3, [None] * 25 + ["x"])
+
+    assert await refusal(task.transaction, "theirs", "Vacia") is None
+    assert await refusal(task.transaction, "theirs", "Notas") == "GA-542"
+
+    settings = live.current
+    await copy.refresh(task.transaction, sheet, settings.book, settings.accountants_copy, NOW)
+    written = settings.accountants_copy
+
+    assert not await sheet.is_empty(written.spreadsheet_id, written.tab)
+    assert await refusal(task.transaction, written.spreadsheet_id, written.tab) is None
+    before = (dict(sheet.grid), list(sheet.writes), list(sheet.hidden))
+    await refusal(task.transaction, "theirs", "Notas")
+    assert (sheet.grid, sheet.writes, sheet.hidden) == before

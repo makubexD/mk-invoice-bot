@@ -328,3 +328,47 @@ async def test_a_check_that_ends_after_admin_was_taken_away_says_nothing(owner: 
     await OutboxSender(helper.chat.pool, {"telegram": helper.chat.fake.transport()}).send_pending()
 
     assert helper.chat.fake.sent[sent:] == []
+
+
+@pytest.mark.parametrize("typed", [False, True], ids=["tapped", "typed"])
+async def test_a_tab_in_use_is_not_taken_for_an_overwritten_setting(owner: Owner, typed: bool) -> None:
+    """R-A20, E-D211: the refusal names the tab, saves nothing and waits for a new address."""
+    owner.shop.drive.used.add("2027")
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+
+    [answer] = await (owner.say("2027") if typed else owner.press(tabs, "2027"))
+
+    assert answer.rule_id == "AD-075"
+    assert "2027" in answer.text
+    assert titles(answer) == ["Cancelar"]
+    assert await owner.rows() == {}
+    owner.shop.drive.used.clear()
+    [tabs] = await owner.say(SHEET_LINK)
+    [preview] = await owner.press(tabs, "2027")
+    await owner.press(preview, "Guardar")
+    assert owner.shop.current.copy_book.spreadsheet_id == SHEET_B
+
+
+async def test_a_tab_that_cannot_be_read_is_not_saved(owner: Owner) -> None:
+    """R-A20: an unchecked tab is never offered to be saved."""
+    await owner.change("shop.copy_book")
+    [tabs] = await owner.say(SHEET_LINK)
+    owner.shop.drive.failure = StorageUnavailable("down")
+
+    [answer] = await owner.press(tabs, "2027")
+
+    assert answer.rule_id == "AD-073"
+    assert await owner.rows() == {}
+
+
+async def test_the_models_refusal_comes_before_the_tabs_content(owner: Owner) -> None:
+    """R-A17, R-A20: the book's own tab is refused as the book, not as a tab in use."""
+    book = owner.shop.current.book.tab
+    owner.shop.drive.used.add(book)
+    await owner.change("shop.copy_book")
+    await owner.say("-")
+
+    [answer] = await owner.say(book)
+
+    assert answer.rule_id == "SH-5"

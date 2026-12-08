@@ -86,6 +86,8 @@ class FakeDrive:
     )
     failure: Exception | None = None
     facts: dict[str, FileFacts | None] = field(default_factory=dict)
+    #: The tabs the copy may not overwrite.
+    used: set[str] = field(default_factory=set)
     #: Clear it to hold a check until the test sets it again.
     answering: asyncio.Event = field(default_factory=asyncio.Event)
 
@@ -105,6 +107,11 @@ class FakeDrive:
             raise StorageRefused("not found")
         return FileFacts(self.folders[file_id], is_folder=True, owned=True, writable=True)
 
+    async def refusal(self, tx: object, spreadsheet_id: str, tab: str) -> str | None:
+        if self.failure is not None:
+            raise self.failure
+        return "AD-075" if tab in self.used else None
+
     async def tabs_of(self, spreadsheet_id: str) -> list[str]:
         if self.failure is not None:
             raise self.failure
@@ -122,11 +129,12 @@ class Shop:
 
     def build(self, erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:
         folder, sheet = FolderKind(self.drive.look), SheetKind(self.drive.tabs_of, self.drive.look)
+        overwritten = SheetKind(self.drive.tabs_of, self.drive.look, self.drive.refusal)
         items = (
             Setting("shop.folder_id", FILES, "SH-1", folder),
             Setting("shop.book", FILES, "SH-2", sheet, "SH-5"),
             Setting("shop.book.first_row", FILES, "SH-3", NumberKind(), "SH-6"),
-            Setting("shop.copy_book", FILES, "SH-4", sheet, "SH-5"),
+            Setting("shop.copy_book", FILES, "SH-4", overwritten, "SH-5"),
         )
         self.section = LiveSection(erp.modules["shop"], ShopSettings.model_validate, items)
         return Module(
