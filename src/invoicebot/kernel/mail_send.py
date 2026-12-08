@@ -107,6 +107,7 @@ def _draft(stored: Mapping[str, Any]) -> MailDraft:
         tuple(stored["cc"]),
         files,
         stored["thread_id"],
+        stored.get("html", ""),
     )
 
 

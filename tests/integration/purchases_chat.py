@@ -15,6 +15,7 @@ from integration.catalog_chat import OWNER, CatalogChat, Channel
 from integration.catalog_db import COMPANY_RUC, catalog_fake_sunat
 from integration.expenses_db import clear_expenses
 from integration.expenses_fakes import SETTINGS, FakeFolders, FakeMedia, FakeSheet
+from integration.mail_rig import FakeMail, clear_mail_tables
 from integration.sales_chat import OPERATIONS, SALES_SECTION, sales_deps, with_data_dir
 from invoicebot.kernel.wiring import ModuleDeps
 from invoicebot.modules import AVAILABLE
@@ -38,7 +39,14 @@ async def clean_purchases(db_pool: AsyncConnectionPool[AsyncConnection[Any]]) ->
     """Give each test no requests and a number series that starts again."""
     async with db_pool.connection() as conn:
         await conn.execute("TRUNCATE purchases_requests, sales_quotes, k_numbers CASCADE")
+    await clear_mail_tables(db_pool)
     yield
+
+
+async def mail_tick(chat: CatalogChat) -> None:
+    """Run the wiring's mail watch once: waiting sends, then what is new in the mailbox."""
+    (tick,) = [loop.args[2] for loop in chat.periodic if loop.args[:1] == ("mail_watch",)]
+    await tick()
 
 
 async def revoke(pool: AsyncConnectionPool[AsyncConnection[Any]], person: str) -> None:
@@ -66,6 +74,7 @@ class Paying:
     media: FakeMedia = field(default_factory=FakeMedia)
     sunat: Any = field(default_factory=catalog_fake_sunat)
     reader: Any = None
+    mail: FakeMail = field(default_factory=FakeMail)
 
     def chat(self, channel: Channel = "telegram", sender: str = OWNER) -> CatalogChat:
         """One person chatting with purchases and expenses."""
@@ -77,6 +86,7 @@ class Paying:
             media=self.media,
             data_dir=self.tmp_path,
             reader=self.reader,
+            company_mail=self.mail,
         )
         factories = {**FACTORIES, "expenses": AVAILABLE["expenses"]}
         chat = CatalogChat(self.pool, self.tmp_path, channel, factories=factories, deps=deps, sender=sender)

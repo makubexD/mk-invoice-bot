@@ -15,13 +15,12 @@ from invoicebot.kernel import numbers
 from invoicebot.kernel.registry import ModuleContext, TaskContext
 from invoicebot.kernel.storage import StorageUnavailable
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import drive, records, suggest
+from invoicebot.modules.purchases import drive, records, send, suggest
 from invoicebot.modules.purchases.audit import By
 from invoicebot.modules.purchases.screens import (
     SCREENS,
     Seams,
     button,
-    listing,
     next_day,
     number_in,
     paged,
@@ -188,29 +187,8 @@ async def _create(
         request = await records.create_request(ctx.conn, by, new, number)
         number = state["number"] or request
         made.append((request, party.short_name))
-        await _ready(ctx, request, party, new.lines)
+        await send.ready(ctx, request, party, new.lines)
     return made
-
-
-async def _ready(
-    ctx: ModuleContext,
-    request: records.Request,
-    party: catalog_api.Party,
-    lines: Sequence[records.Line],
-) -> None:
-    """CP-009; a supplier with no quote e-mail gets CP-012 and "Precio a mano" (R-Q56)."""
-    record = f"{request.number} · {party.short_name}"
-    if not party.quote_email:
-        buttons = (button("price", ctx.texts["CP-117"], request.id),)
-        await ctx.reply("CP-012", buttons=buttons, record=record, supplier=party.short_name)
-        return
-    await ctx.reply(
-        "CP-009",
-        record=record,
-        supplier=party.short_name,
-        lines=await listing(ctx, lines),
-        date=f"{request.deliver_on:%d/%m}",
-    )
 
 
 def _asked(state: dict[str, Any]) -> tuple[str, str | None, list[records.Line], list[int]]:

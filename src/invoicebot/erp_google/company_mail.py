@@ -12,12 +12,13 @@ import logging
 import re
 import unicodedata
 from collections.abc import AsyncIterator, Mapping
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from datetime import UTC, date, datetime, timedelta
 from email import message_from_bytes
 from email.message import EmailMessage, Message
 from email.policy import Policy, default
 from email.utils import parseaddr
+from html import unescape
 from typing import Any
 
 import httpx
@@ -227,6 +228,8 @@ def _mime(draft: MailDraft, send_id: str, thread: list[_Meta]) -> EmailMessage:
     message["Subject"] = subject
     message[SEND_HEADER] = send_id
     message.set_content(draft.body)
+    if draft.html:
+        message.add_alternative(draft.html, subtype="html")
     for file in draft.files:
         maintype, _, subtype = file.mime.partition("/")
         message.add_attachment(file.data, maintype=maintype, subtype=subtype, filename=file.name)
@@ -312,7 +315,8 @@ class GmailCompanyMail:
             try:
                 body = await self._request("GET", f"messages/{_path_id(message_id)}", {"format": "raw"})
                 raw = base64.urlsafe_b64decode(_text(body.get("raw")))
-                return _parsed(_meta(body), raw)
+                snippet = _line(unescape(str(body.get("snippet", ""))))
+                return replace(_parsed(_meta(body), raw), snippet=snippet)
             except _TooLarge:
                 return await self._headers_only(message_id)
             except ValueError as err:

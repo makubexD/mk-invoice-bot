@@ -48,7 +48,8 @@ class HistoryGone(Exception):
 class MailDraft:
     """A mail to write: a new thread under ``subject``, or a reply in ``thread_id``.
 
-    A reply takes its subject from the thread.
+    A reply takes its subject from the thread. ``html`` is the same mail as HTML, shown instead of
+    ``body`` where it can be; whoever builds it escapes it.
     """
 
     to: tuple[str, ...]
@@ -57,6 +58,7 @@ class MailDraft:
     cc: tuple[str, ...] = ()
     files: tuple[MediaFile, ...] = ()
     thread_id: str | None = None
+    html: str = ""
 
 
 @dataclass(frozen=True)
@@ -94,6 +96,8 @@ class ReadMail:
     send_id: str = ""
     report: bool = False
     bounced_id: str = ""
+    #: The start of the text, as one line.
+    snippet: str = ""
 
     @property
     def sent(self) -> bool:

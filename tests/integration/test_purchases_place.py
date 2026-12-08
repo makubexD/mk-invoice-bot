@@ -94,7 +94,7 @@ async def test_the_place_and_date_save_a_draft(db_pool: Pool, tmp_path: Path, ch
 
     assert saved[-1].rule_id == "CP-009"
     assert "5 × Gaseosa A. Entrega 14/01." in saved[-1].text
-    assert saved[-1].buttons == ()
+    assert _titles(saved) == ["Enviar", "Ver correo"]
     [(number, supplier, state, placed, _, folder_id)] = await _requests(db_pool)
     assert (supplier, state, placed) == (alfa, "draft", True)
     assert number.startswith("COT-")
@@ -117,7 +117,7 @@ async def test_no_place_on_record_asks_the_date(db_pool: Pool, tmp_path: Path) -
     saved = await chat.send("14/01")
 
     assert saved[-1].rule_id == "CP-012"
-    assert _titles(saved) == ["Precio a mano"]
+    assert _titles(saved) == ["Escribir correo", "Precio a mano"]
     [(_, _, _, placed, _, _)] = await _requests(db_pool)
     assert not placed
 
