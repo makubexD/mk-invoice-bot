@@ -1021,7 +1021,7 @@ row in one sheet tab. Nothing is fetched or mailed, and another buyer is refused
 
 - **Turn it on.**
   1. Make the Drive folder and the spreadsheet tab. Leave the tab empty: the bot writes the header in row 1 within a
-     minute of starting. A tab that already holds anything is left as it is.
+     minute of starting, and before it files the first receipt. A tab that already holds anything is left as it is.
   2. In `$LIVE_ROOT/config/erp.yaml`, add `receipts` to `enabled` and fill `modules.receipts`, as in
      `config/erp.example.yaml`.
   3. Sign that Google account in again (§1): the module needs the `drive` and `spreadsheets` scopes.

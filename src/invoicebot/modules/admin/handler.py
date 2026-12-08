@@ -45,6 +45,7 @@ from invoicebot.modules.admin import (
     settings_screens,
 )
 from invoicebot.modules.admin import texts_es as texts
+from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
 from invoicebot.modules.bank import api as bank_api
 from invoicebot.modules.catalog import api as catalog_api
@@ -107,10 +108,6 @@ COVER_DATE = re.compile(r"(\d{1,2})/(\d{1,2})(?:/(\d{4}))?")
 #: How a date is shown: ``dd/mm``.
 SHOWN_DATE = "%d/%m"
 
-#: People rows per page: a list holds at most 10 rows, and the tenth is "Más" (R-K16, R-K18).
-PAGE_ROWS = 9
-#: A button title or list row title is at most 20 characters (R-K16).
-TITLE_MAX_CHARS = 20
 #: Characters of "Personas" lines: text with buttons is at most 1024 (R-K16), and this
 #: leaves room for the heading, the label and the "y N más" line.
 PEOPLE_LINES_MAX_CHARS = 900

@@ -12,6 +12,8 @@ from typing import Any
 from invoicebot.channels.base import Button
 from invoicebot.kernel import join_requests
 from invoicebot.kernel.registry import ModuleContext, ModuleTask, TaskContext
+from invoicebot.modules.admin.limits import PAGE_ROWS, TITLE_MAX_CHARS
+from invoicebot.modules.admin.texts_es import MORE_PEOPLE
 
 _ANSWERED = "AD-142"
 _REJECTED = "AD-141"
@@ -19,13 +21,8 @@ _ADDED = "AD-017"
 _CARD = "AD-140"
 _LIST_TITLE = "AD-168"
 _LIST = "AD-169"
-_NO_CONTACT = "AD-145"
-_MORE = "AD-506"
 LIST_BUTTON = "ad_jlist"
 ROW_PREFIX = "ad_jreq_"
-#: A list holds at most 10 rows and a row title 20 characters (R-K16).
-_ROWS = 9
-_TITLE_MAX_CHARS = 20
 
 
 async def list_button(ctx: ModuleContext) -> Button | None:
@@ -43,12 +40,12 @@ async def show_list(ctx: ModuleContext) -> None:
     rows = tuple(
         Button(
             id=f"{ROW_PREFIX}{one.id}",
-            title=(one.name or one.contact or ctx.texts[_NO_CONTACT])[:_TITLE_MAX_CHARS],
+            title=(one.name or one.contact or ctx.texts[join_requests.NO_CONTACT])[:TITLE_MAX_CHARS],
         )
-        for one in asked[:_ROWS]
+        for one in asked[:PAGE_ROWS]
     )
     rest = len(asked) - len(rows)
-    more = "\n" + ctx.texts[_MORE].format(count=rest) if rest else ""
+    more = "\n" + ctx.texts[MORE_PEOPLE].format(count=rest) if rest else ""
     await ctx.reply(_LIST, buttons=rows, more=more)
 
 

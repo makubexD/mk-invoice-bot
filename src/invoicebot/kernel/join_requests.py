@@ -28,7 +28,7 @@ APPROVE_PREFIX = "ad_joinok_"
 REJECT_PREFIX = "ad_joinno_"
 _ANSWER = "K-017"
 _NOTICE = "AD-140"
-_NO_CONTACT = "AD-145"
+NO_CONTACT = "AD-145"
 _APPROVE_TITLE = "AD-143"
 _REJECT_TITLE = "AD-144"
 _CHANNEL_NAMES: dict[ChannelName, str] = {"telegram": "Telegram", "whatsapp": "WhatsApp"}
@@ -145,7 +145,7 @@ def card(
     texts: Mapping[str, str], request_id: int, who: JoinAsk | Pending
 ) -> tuple[dict[str, str], tuple[Button, ...]]:
     """What AD-140 says about a request, and its "Aprobar" and "Rechazar" (R-K32, R-K33)."""
-    contact = who.contact or texts[_NO_CONTACT]
+    contact = who.contact or texts[NO_CONTACT]
     values = {"name": who.name or contact, "channel": _CHANNEL_NAMES[who.channel], "contact": contact}
     buttons = (
         Button(id=f"{APPROVE_PREFIX}{request_id}", title=texts[_APPROVE_TITLE]),

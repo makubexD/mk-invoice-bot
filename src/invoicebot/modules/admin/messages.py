@@ -25,6 +25,7 @@ from invoicebot.kernel.text_check import (
 from invoicebot.kernel.text_store import StoredText, delete_text, lock_texts, save_text, stored_texts
 from invoicebot.kernel.texts import LiveTexts
 from invoicebot.modules.admin import texts_es
+from invoicebot.modules.admin.limits import TITLE_MAX_CHARS
 from invoicebot.modules.admin.message_search import search
 from invoicebot.modules.admin.origin import origin
 from invoicebot.modules.admin.settings_step import MARK, is_open, marked
@@ -57,7 +58,6 @@ TEXT_STEPS = frozenset({SEARCH_STEP, _EDIT_STEP, _CONFIRM_STEP})
 STEPS = TEXT_STEPS | {_RESTORE_STEP, _VIEW_STEP}
 
 _PAGE_ROWS = 8
-_TITLE_MAX_CHARS = 20
 _QUERY_SHOWN_CHARS = 40
 
 
@@ -171,7 +171,7 @@ async def _show_list(ctx: ModuleContext, state: dict[str, object]) -> None:
 
 def _row(ctx: ModuleContext, text_id: str) -> Button:
     """The id and the start of its text, as much as a row title holds."""
-    title = f"{text_id} {' '.join(ctx.texts[text_id].split())}"[:_TITLE_MAX_CHARS]
+    title = f"{text_id} {' '.join(ctx.texts[text_id].split())}"[:TITLE_MAX_CHARS]
     return Button(id=f"{_CARD}{text_id}", title=title.rstrip())
 
 

@@ -233,6 +233,8 @@ class FrontDoor:
 
     async def _lost_prefixes(self, conn: AsyncConnection[Any], msg: InboundMessage) -> list[str]:
         """The text id prefixes of the business modules whose area the sender does not hold."""
+        if msg.channel != "whatsapp":  # only WhatsApp holds messages
+            return []
         async with conn.transaction():
             granted = await store.granted_areas(conn, msg.profile_id, msg.received_at)
         areas = areas_for(msg.sender_role, granted)

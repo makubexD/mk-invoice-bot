@@ -223,6 +223,7 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
     target = target_of(registry)
     if target is None:
         return dict(handlers)
+    before_filing = next(m.before_filing for m in registry.modules if m.area == RECEIPTS_AREA)
 
     async def run(job: Job) -> None:
         async with jobs.pool.connection() as conn:
@@ -231,6 +232,8 @@ def per_person(jobs: PersonJobs, registry: Registry, handlers: Mapping[str, Hand
         if person is None:
             await handlers[job.step](job)
             return
+        if job.step == DELIVER_STEP and before_filing is not None:
+            await before_filing()
         await jobs.build(view(jobs.cfg, person, target()))[job.step](job)
 
     return {**handlers, **{step: run for step in VIEW_STEPS if step in handlers}}

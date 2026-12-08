@@ -454,3 +454,20 @@ async def test_a_code_whose_maker_holds_admin_admits(
             await store.grant(conn, DB_ADMIN, "admin", CREATOR, NOW)
 
     assert isinstance(await _redeem(db_pool, _start(), _services()), Redeemed)
+
+
+async def test_a_code_whose_maker_was_deactivated_admits_nobody(
+    db_pool: AsyncConnectionPool[AsyncConnection[Any]],
+) -> None:
+    """R-K19 a person removed from the config keeps the grant row, and their code no longer works."""
+    await _open_invite(db_pool, by=DB_ADMIN)
+    async with db_pool.connection() as conn:
+        await store.grant(conn, DB_ADMIN, "admin", CREATOR, NOW)
+        await conn.execute(
+            "INSERT INTO k_people (profile_id, display_name, source, active) "
+            "VALUES (%s, 'Ana Ejemplo', 'config', false) "
+            "ON CONFLICT (profile_id) DO UPDATE SET active = false",
+            (DB_ADMIN,),
+        )
+
+    assert await _redeem(db_pool, _start(), _services()) == Refused(KERNEL.entries["K-003"])

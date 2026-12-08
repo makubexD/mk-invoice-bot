@@ -4,7 +4,7 @@ Telegram sends ``/start inv-<code>`` (E-D011); WhatsApp sends ``inv-<code>`` (E-
 
 Everything runs in the caller's transaction. A sender's lock serializes their codes, and the invite
 row's lock (``take_invite``) two senders of one code; a loser re-reads the committed row. A code works
-only while its maker holds ``admin``. Codes are secrets: nothing here
+only while its maker is active and holds ``admin``. Codes are secrets: nothing here
 logs or stores one; the webhook logs the outcome.
 """
 
@@ -160,7 +160,11 @@ async def _may_try(conn: AsyncConnection[Any], sender_key: str) -> bool:
 
 
 async def _maker_may(conn: AsyncConnection[Any], roles: Roles, maker: str) -> bool:
-    """Whether whoever made the code holds ``admin`` now (R-K19, R-K26)."""
+    """Whether whoever made the code is still here and holds ``admin`` now (R-K19, R-K26)."""
+    # Locks the grant first, so a revoke running now is either waited for or waits for this code.
+    await conn.execute(store.LOCK_GRANT_SQL, (maker, _ADMIN_MODULE))
+    if await store.person_left(conn, maker):
+        return False
     granted = await store.granted_areas(conn, maker, await store.db_now(conn))
     return _ADMIN_MODULE in areas_for(roles.of(maker), granted)
 

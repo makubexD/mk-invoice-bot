@@ -7,6 +7,7 @@ editable in ``/admin`` "Ajustes", and the header an empty tab needs before its f
 
 from __future__ import annotations
 
+import asyncio
 import logging
 from datetime import timedelta
 
@@ -46,9 +47,18 @@ class _HeaderWriter:
         self._live = live
         self._sheets = sheets
         self._settled: ReceiptSheet | None = None
+        self._lock = asyncio.Lock()  # a row must not be filed between the empty check and the write
 
-    async def __call__(self, _task: TaskContext) -> None:
-        """Check the tab the settings point at now; after a Google failure, again on the next run."""
+    async def tick(self, _task: TaskContext) -> None:
+        """Run the check on the timer, so a new tab gets its header before any receipt."""
+        await self.check()
+
+    async def check(self) -> None:
+        """Check the tab the settings point at now; after a Google failure, again on the next call."""
+        async with self._lock:
+            await self._check()
+
+    async def _check(self) -> None:
         target = self._live.current.sheet
         if target == self._settled:
             return
@@ -90,5 +100,6 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         handle=_handle,
         catalog=RECEIPTS,
         settings=live,
-        periodic=(PeriodicTask("header", _HEADER_EVERY, header),),
+        periodic=(PeriodicTask("header", _HEADER_EVERY, header.tick),),
+        before_filing=header.check,
     )

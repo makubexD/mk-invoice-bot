@@ -71,7 +71,10 @@ modules:
 
 
 class _Google:
-    """The module's Drive and Sheets checks, which only "Ajustes" calls."""
+    """The module's Drive and Sheets checks: "Ajustes", and the header look before a receipt's row."""
+
+    async def is_empty(self, spreadsheet_id: str, tab: str) -> bool:
+        return False  # the tab already has its header
 
     async def look(self, file_id: str) -> None:
         raise AssertionError(file_id)
