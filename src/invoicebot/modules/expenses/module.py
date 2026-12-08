@@ -126,4 +126,5 @@ def build(erp: ErpConfig, roles: Roles, deps: ModuleDeps | None) -> Module:  # n
         daily=(ModuleTask("daily", live.current.daily_at, partial(_daily, seams, erp)),),
         periodic=(PeriodicTask("sync", every, partial(_sync, seams)),),
         settings=live,
+        summary=daily.MissingSummary(),
     )

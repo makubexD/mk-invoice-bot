@@ -1,11 +1,15 @@
-"""The daily read of the owner's book and the search for invoices and the reminder (R-G17, R-G20, R-G21)."""
+"""The daily work: the owner's book, the invoices that arrived and what is missing (R-G17, R-G20, R-G21)."""
 
 from __future__ import annotations
 
 import logging
 from collections.abc import Mapping, Sequence
+from typing import Any
 
-from invoicebot.kernel.registry import TaskContext
+from psycopg import AsyncConnection
+
+from invoicebot.kernel.notices import SUMMARY, route_of, send_notice
+from invoicebot.kernel.registry import PendingItem, SummaryLine, SummaryScope, TaskContext
 from invoicebot.kernel.storage import StorageRefused, StorageUnavailable
 from invoicebot.modules.expenses import after, book_owner, invoices, queries, rights, screens
 from invoicebot.modules.expenses.format import cut, document_word
@@ -15,6 +19,8 @@ from invoicebot.modules.expenses.texts_es import PIECES
 logger = logging.getLogger(__name__)
 
 _MAX_LINES = 10
+#: The kernel's notice type of the reminder; its route says how it goes out (R-Q3).
+_NOTICE = "expenses_missing"
 
 
 async def run(env: ExpensesEnv, task: TaskContext) -> bool:
@@ -41,7 +47,7 @@ async def run(env: ExpensesEnv, task: TaskContext) -> bool:
 
 
 async def _remind(task: TaskContext) -> None:
-    """Send GA-018 to each creator with their own expenses and to the owner with all of them."""
+    """Send GA-018 on the ``now`` route: each creator their own expenses, the owner all of them."""
     async with task.transaction() as conn:
         by_creator = await queries.missing_by_creator(conn)
         if not by_creator:
@@ -53,10 +59,14 @@ async def _remind(task: TaskContext) -> None:
             key=lambda row: (row.created_at, row.expense_id),
         )
         see_pending = (screens.button("pending", task.texts[PIECES["see_pending"]]),)
-        for person, rows in lists.items():
+
+        async def queue(person: str) -> None:
+            rows = lists[person]
             await task.notify(
                 conn, person, "GA-018", buttons=see_pending, n=len(rows), lines=_lines(rows, task.texts)
             )
+
+        await send_notice(task.settings, _NOTICE, lists, queue)
 
 
 def _lines(rows: Sequence[queries.PendingRow], texts: Mapping[str, str]) -> str:
@@ -71,3 +81,30 @@ def _lines(rows: Sequence[queries.PendingRow], texts: Mapping[str, str]) -> str:
     if len(rows) > _MAX_LINES:
         lines.append(texts[PIECES["and_more"]].format(n=len(rows) - _MAX_LINES))
     return "\n".join(lines)
+
+
+async def _summarised(conn: AsyncConnection[Any], scope: SummaryScope) -> list[queries.PendingRow]:
+    """Return what the daily summary covers: nothing unless the route is ``summary`` (R-Q3, R-Q5)."""
+    if route_of(scope.settings, _NOTICE) != SUMMARY:
+        return []
+    # R-Q5: only what the person created, unlike the lists of the module, which add what they cover.
+    own = queries.Scope(scope.everyone, frozenset({scope.person}))
+    return await queries.pending(conn, own, limit=None)
+
+
+class MissingSummary:
+    """The expenses that lack a document, as the kernel's summary source (R-Q5)."""
+
+    async def lines(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[SummaryLine]:
+        """Return GA-039, GA-040 for a single expense, or nothing."""
+        count = len(await _summarised(conn, scope))
+        if not count:
+            return ()
+        return (SummaryLine("GA-040") if count == 1 else SummaryLine("GA-039", {"n": count}),)
+
+    async def pending(self, conn: AsyncConnection[Any], scope: SummaryScope) -> Sequence[PendingItem]:
+        """Return one row per expense, opening its card."""
+        return [
+            PendingItem(row.number, screens.button(f"card_{row.expense_id}", row.number).id)
+            for row in await _summarised(conn, scope)
+        ]
