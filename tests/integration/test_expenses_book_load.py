@@ -225,6 +225,17 @@ async def test_totals_that_equal_the_sums_report_no_difference(db_pool: Pool) ->
     assert "totales del libro: coinciden" in report_lines(report, dry_run=False)
 
 
+async def test_a_total_with_half_a_cent_rounds_as_its_row_does(db_pool: Pool) -> None:
+    """R-G36: a total cell of 10.125 equals the one row of 10.125."""
+    sheet = FakeSheet()
+    _header(sheet, Decimal("10.125"))
+    _typed(sheet, 7, "Alquiler", amount="10.125")
+
+    report = await _load(db_pool, sheet, _erp(book_totals=TOTALS))
+
+    assert (report.compared, report.differences) == (True, ())
+
+
 @pytest.mark.parametrize(("in_book", "shown"), [(Decimal("25"), "25.00"), ("#REF!", "sin número")])
 async def test_a_total_that_differs_is_printed(db_pool: Pool, in_book: Any, shown: str) -> None:
     """R-G36: any difference is printed with both values."""
