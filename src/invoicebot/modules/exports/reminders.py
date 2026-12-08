@@ -16,7 +16,7 @@ from invoicebot.kernel import store
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.notices import notice_settings
 from invoicebot.kernel.registry import TaskContext
-from invoicebot.modules.exports import documents, ids, records
+from invoicebot.modules.exports import bl, documents, ids, records
 from invoicebot.modules.exports.screens import button
 from invoicebot.modules.exports.settings import ExportsSettings
 from invoicebot.modules.sales import api as sales_api
@@ -108,7 +108,7 @@ async def _one_unapproved(task: TaskContext, settings: ExportsSettings) -> bool:
         if window.holds(now) and sale is not None and sale.state != "cancelled":
             buttons = (
                 button("blsee", task.texts["EM-177"], operation.id),
-                button("blapproved", task.texts["EM-170"], f"{operation.id}_{draft}"),
+                button("blapproved", task.texts["EM-170"], bl.draft_arg(operation.id, draft)),
             )
             await task.notify(conn, task.owner, "EM-059", record=operation.number, buttons=buttons)
         due = next_due(now, now.date(), window, _BL_EVERY)
@@ -116,14 +116,14 @@ async def _one_unapproved(task: TaskContext, settings: ExportsSettings) -> bool:
     return True
 
 
-async def _waiting_draft(conn: AsyncConnection[Any], operation_id: int) -> int | None:
-    """The newest draft's file id; None once approved, sailed or the final BL is filed (R-E28)."""
+async def _waiting_draft(conn: AsyncConnection[Any], operation_id: int) -> dict[str, Any] | None:
+    """The compared draft; None once approved, sailed or the final BL is filed (R-E28)."""
     noted = await documents.get(conn, operation_id)
     filed = await records.files_of(conn, operation_id)
     final = any(file.kind == "bl_final" for file in filed)
     if noted.bl_approved_at is not None or noted.sailed_on is not None or final:
         return None
-    return next((file.id for file in reversed(filed) if file.kind == "bl_draft"), None)
+    return noted.bl_checks
 
 
 async def _load_owner(task: TaskContext, conn: AsyncConnection[Any], operation: records.Operation) -> str:

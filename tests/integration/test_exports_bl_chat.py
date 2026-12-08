@@ -137,6 +137,24 @@ async def test_a_new_draft_clears_the_approval_and_old_buttons(db_pool: Pool, tm
     assert (await _noted(db_pool, operation_id)).bl_approved_at is None
 
 
+async def test_a_seal_change_retires_aprobar_igual(db_pool: Pool, tmp_path: Path) -> None:
+    """R-E29: neither "Aprobar igual" nor its second ask of before the change approves."""
+    chat, operation_id = await _ready(db_pool, tmp_path)
+    shown = _one(await _upload(chat, operation_id, _BLANK), "EM-056")
+    asked = _one(await chat.press(shown.buttons[1].id), "EM-057")
+
+    _one(await chat.press(f"emb_sealof_{operation_id}_seal_line"), "EM-062")
+    await chat.send("NUEVO123")
+    _one(await chat.press(shown.buttons[1].id), "EM-011")
+    _one(await chat.press(asked.buttons[0].id), "EM-011")
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is None
+
+    again = _one(await chat.press(f"emb_blsee_{operation_id}"), "EM-056")
+    sure = _one(await chat.press(again.buttons[1].id), "EM-057")
+    await chat.press(sure.buttons[0].id)
+    assert (await _noted(db_pool, operation_id)).bl_approved_at is not None
+
+
 async def _due_now(pool: Pool, chat: CatalogChat) -> datetime | None:
     """Plan, make it due and run the sweep; the next time, or None when it was dropped."""
     await run_gate(chat, pool, "reminders")

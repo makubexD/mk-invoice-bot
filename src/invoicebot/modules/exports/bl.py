@@ -7,9 +7,10 @@ from __future__ import annotations
 
 import re
 import unicodedata
-from collections.abc import Iterator, Sequence
+from collections.abc import Iterator, Mapping, Sequence
 from dataclasses import dataclass
 from decimal import Decimal
+from typing import Any
 
 from invoicebot.kernel.amounts import plain
 from invoicebot.modules.exports import checks
@@ -154,6 +155,14 @@ def _weights(wanted: Wanted, rows: Sequence[str]) -> Iterator[checks.Check]:
         labelled = _counts(_TARE, "\n".join(rows))
         ok = any(same(read, tare) for read in labelled or _counts(_KILOS, "\n".join(rows)))
         yield _check("tare", tare, ok, next(iter(labelled), None))
+
+
+def draft_arg(operation_id: int, held: Mapping[str, Any]) -> str:
+    """The argument of every button about the compared draft, for as long as it says the same.
+
+    A new file or a changed seal gives another one, so an older button approves nothing (R-E29).
+    """
+    return f"{operation_id}_{held['file']}_{held.get('reseals', 0)}"
 
 
 def compare(text: str, wanted: Wanted) -> list[checks.Check]:
