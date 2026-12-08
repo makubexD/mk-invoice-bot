@@ -151,10 +151,35 @@ async def test_split_receipt_is_asked_again(db_pool: Pool, tmp_path: Path) -> No
     over = await _confirm(chat, await ask_payment(chat, first, "1200"))
     await chat.press(_button(over, "Repartir"))
     answered = await _confirm(chat, await chat.send("1000"))
-    fix = _button(answered, "Corregir monto")
+    fix = _button([reply for reply in answered if reply.rule_id == "VE-061"], "Corregir monto")
     asked = await _confirm(chat, await _again(chat, fix, "900"))
     assert asked[-1].rule_id == "VE-064"
     done = await _confirm(chat, await chat.send("500"))
     assert done[-1].rule_id == "VE-076"
     # The button is under the part-paid second quotation, so it is the one asked first.
     assert await rows(db_pool, _SHARES) == [(first, Decimal(400)), (second, Decimal(500))]
+
+
+async def test_a_payment_that_settles_at_once_is_corrected(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D341: VE-062 carries "Corregir monto" alone."""
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    chat = _chat(db_pool, tmp_path)
+    answered = await _confirm(chat, await ask_payment(chat, quote_id, "1000"))
+    assert answered[-1].rule_id == "VE-062"
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto"]
+    done = await _confirm(chat, await _again(chat, answered[-1].buttons[0].id, "900"))
+    assert done[-1].rule_id == "VE-076"
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [("partial", None)]
+
+
+async def test_a_payment_above_the_total_is_corrected(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q44, E-D341: VE-067 carries it too."""
+    quote_id = await add_quote(db_pool, "COT-2027-001")
+    chat = _chat(db_pool, tmp_path)
+    over = await _confirm(chat, await ask_payment(chat, quote_id, "1200"))
+    answered = await chat.press(_button(over, "Queda a favor"))
+    assert answered[-1].rule_id == "VE-067"
+    assert [b.title for b in answered[-1].buttons] == ["Corregir monto"]
+    done = await _confirm(chat, await _again(chat, answered[-1].buttons[0].id, "1000"))
+    assert done[-1].rule_id == "VE-076"
+    assert await rows(db_pool, _QUOTE, (quote_id,)) == [("paid", None)]

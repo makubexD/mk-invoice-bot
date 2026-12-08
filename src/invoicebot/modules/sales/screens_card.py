@@ -9,7 +9,7 @@ from __future__ import annotations
 from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMessage
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.sales import drafts, drive, payments, records, rights, screens_lines
+from invoicebot.modules.sales import drafts, drive, lapse, payments, records, rights, screens_lines
 from invoicebot.modules.sales.screens import Seams, button, screen
 from invoicebot.modules.sales.screens_new import LINES
 
@@ -60,8 +60,8 @@ async def customer_name(ctx: ModuleContext, quote: records.Quote) -> str:
 
 
 async def _until(ctx: ModuleContext, quote: records.Quote) -> str:
-    """VE-521 while sent, else nothing."""
-    if quote.state != "sent":
+    """VE-521 while it may still lapse, else nothing."""
+    if not lapse.may_lapse(quote):
         return ""
     version = await records.current_version(ctx.conn, quote)
     if version.valid_until is None:
