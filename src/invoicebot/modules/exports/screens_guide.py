@@ -46,8 +46,21 @@ async def _ask(ctx: ModuleContext, operation: records.Operation, wanted: str) ->
     await ctx.reply("EM-021", record=operation.number, field=unit.label(wanted))
 
 
+async def _blocked(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> bool:
+    """Answer EM-009 while the loading branch cannot be the guide's origin (R-E6)."""
+    if operation.load_mode != "branch" or operation.branch_id is None:
+        return False
+    branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
+    if branch is None:
+        raise RuntimeError("an operation without its loading branch")
+    return await refuse_origin(ctx, seams, operation, branch)
+
+
 async def _carry_on(ctx: ModuleContext, seams: Seams, operation: records.Operation) -> None:
     """Ask the first fact still missing, one at a time; when none is, show the guide's data."""
+    if await _blocked(ctx, seams, operation):
+        await ctx.close_focus()
+        return
     noted = await records.get_unit(ctx.conn, operation.id)
     known = await facts(ctx, noted)
     missing = next((name for name in _NEEDED if known[name] is None), None)
@@ -86,8 +99,6 @@ async def _data(
     branch = await catalog_api.get_branch(ctx.conn, ctx.areas, operation.branch_id)
     if branch is None:
         raise RuntimeError("an operation without its loading branch")
-    if await refuse_origin(ctx, seams, operation, branch):
-        return
     gross = noted.gross_kg or Decimal(seams.settings.current.guide_gross_kg)
     seals = f"aduana {noted.seal_customs} · línea {noted.seal_line}"
     if noted.seal_extra:
@@ -195,10 +206,12 @@ def _line(ctx: ModuleContext, check: checks.Check) -> str:
     return f"{check.mark} {unit.label(check.field)}: {check.expected}{unread}"
 
 
-async def _filed(ctx: ModuleContext, _seams: Seams, operation: records.Operation, text: str) -> None:
+async def _filed(ctx: ModuleContext, seams: Seams, operation: records.Operation, text: str) -> None:
     """The check of an uploaded guide: done, or the differences and what to do with them."""
     if operation.load_mode == "port":
         await show_files(ctx, operation)
+        return
+    if await _blocked(ctx, seams, operation):  # the file is kept, the step stays open
         return
     noted = await records.get_unit(ctx.conn, operation.id)
     expected = {name: value for name in _CHECKED if (value := getattr(noted, name, None))}
@@ -278,7 +291,7 @@ async def _redo(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str
 @screen("sol")
 async def _sol(ctx: ModuleContext, seams: Seams, _msg: InboundMessage, arg: str) -> None:
     """ "Ya la hice en SOL": done, with no file."""
-    if (operation := await workable(ctx, arg)) is None:
+    if (operation := await workable(ctx, arg)) is None or await _blocked(ctx, seams, operation):
         return
     await records.finish_guide(ctx.conn, By(ctx.person, ctx.now), operation)
     await ctx.close_focus()
