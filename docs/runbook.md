@@ -615,7 +615,7 @@ the check of a past month compares the new code with them. A new account, and ev
 
 `/admin` → Permisos → Ver permisos → the person → Correo: send one address, or `-` to remove it. It is stored in
 `k_people.email`; the audit row says the field changed and never holds the address. When you change someone else's, the bot tells them
-who did it and the address (`AD-033`, `AD-034`). Nothing sends mail to it yet.
+who did it and the address (`AD-033`, `AD-034`). Quotation mail copies it (R-Q14).
 
 ### Cotizaciones: host settings (mvp2b spec R-Q2)
 
@@ -670,7 +670,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
   120 characters, at most 8 entries and no repeated code. Take the real values from the company's Ficha RUC (SUNAT
   SOL) and put them only in the live `erp.yaml`. An empty or missing list means branches are saved without an anexo.
   `erp.yaml` is read only at startup: after an edit, run `scripts/check_erp_config.py` on the file, then restart. A
-  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns the catalog off.
+  bad list makes `CatalogSettings.from_erp` raise `ValidationError`, and the ERP wiring turns every module off.
 - **Prices are append-only (E-D026):** a correction is a new row. Today the `catalog_prices` triggers enforce this,
   because the bot connects as the Postgres superuser `invoicebot`, and grants don't bind a superuser. Once the bot
   runs as a non-superuser role, the revoked grant refuses changes too. This lists the table's grants (`PG` as in
@@ -682,7 +682,7 @@ Suppliers, customers, categories, products and prices, under **Admin → Catálo
           WHERE c.oid = 'catalog_prices'::regclass ORDER BY 1, 2"
   ```
 
-- **First load.** Importing the existing catalog from the company Drive and mailbox is a later phase (E3b).
+- **First load.** Importing the existing catalog from the company Drive and mailbox: see "Catálogo: primera carga" below.
 
 #### Give or take away "Catálogo" (R-C1, R-C18)
 
@@ -802,8 +802,7 @@ and the monthly check, under the Menú command `/gastos`. It needs the area **Ga
 
 - **Bank accounts** come from `modules.bank.accounts` (E-D047). Gastos reads `code`, `name`, `currency`,
   `sheet_code` (what column A of the book holds for that account) and `active`. Write at least one active account,
-  with only those five keys if you like, and do **not** add `bank` to `enabled` (see "Estados de cuenta"). The
-  monthly check compares banks only once `bank` is on (E-D190).
+  with only those five keys if `bank` is off (`bank` itself needs the full account, see "Estados de cuenta"). The monthly check compares banks only once `bank` is on (E-D190).
 
 - **Check the book first.** The bot reads the book as it is:
   - **Up to date.** Type the missing movements before turning on. On the first day the bot checks the month before,
@@ -1199,7 +1198,7 @@ It answers `{"success": true}`. The same command without `-X POST` lists the sub
 
 ### Compras (`purchases`): keep it off
 
-Do not add `purchases` to the host config yet. What is still to build is listed in [turn-on.md](turn-on.md) (§9).
+Do not add `purchases` to the host config yet. What is still to build is listed in [turn-on.md](turn-on.md), step 9.
 When it is done, turn it on after P1 to P8 of
 `specs/erp/mvp2b/spec.md`; it needs `expenses` and `bank` enabled (P8) and `operations_folder_id` and `mail`.
 
