@@ -25,6 +25,7 @@ from invoicebot.kernel.live_settings import (
 )
 from invoicebot.kernel.registry import Module
 from invoicebot.kernel.setting_store import StoredSetting, save_setting
+from invoicebot.kernel.store import db_now
 from invoicebot.kernel.text_check import LABEL
 from invoicebot.kernel.texts import Catalog
 from invoicebot.kernel.wiring import ModuleDeps
@@ -221,6 +222,20 @@ async def test_an_anexo_is_added_and_removed(company: Owner) -> None:
     await _saved(company, preview)
 
     assert await company.rows() == {}  # the host's list again
+
+
+async def test_a_removal_keeps_an_anexo_added_meanwhile(company: Owner, db_pool: Pool) -> None:
+    """R-A26: "Quitar" works on the list in use, not on the one shown."""
+    first = {"code": "0001", "address": "AV. EJEMPLO 100"}
+    added = {"code": "0002", "address": "JR. EJEMPLO 200"}
+    [which] = await company.press(await _card(company, ANEXOS), "Quitar")
+    async with db_pool.connection() as conn:
+        await save_setting(conn, StoredSetting(ANEXOS, [first, added], OWNER, await db_now(conn)))
+
+    [preview] = await company.press(which, "0001")
+    await _saved(company, preview)
+
+    assert await company.rows() == {ANEXOS: [added]}
 
 
 @pytest.mark.parametrize("code", ["0001", "12", "ABCD"])

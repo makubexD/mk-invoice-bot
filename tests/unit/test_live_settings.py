@@ -221,3 +221,13 @@ def test_a_row_of_an_item_no_longer_listed_changes_nothing() -> None:
 
     assert skipped == []
     assert follower.current == Cash.model_validate(LISTED)
+
+
+def test_a_listed_items_row_changes_only_an_accounts_fields() -> None:
+    """E-D252: a stored row with another key, such as the code, does not reach the item."""
+    owner, follower, settings = _two_readers()
+
+    settings.load([_row(OF_B, {"name": "nuevo", "code": "A"})])
+
+    assert [(i.code, i.name) for i in owner.current.items] == [("A", "uno"), ("B", "nuevo")]
+    assert follower.current.items == owner.current.items

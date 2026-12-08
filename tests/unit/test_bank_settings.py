@@ -130,3 +130,10 @@ def test_two_active_accounts_with_same_sheet_code_and_currency_are_rejected() ->
     twin = {**BA, "code": "BA-2", "last4": "9999"}
     with pytest.raises(ValueError, match="share sheet code BA PEN"):
         BankSettings.from_erp(_erp(BA, twin))
+
+
+def test_sheet_codes_that_differ_only_in_case_are_the_same_code() -> None:
+    """R-G34, R-A27: "ba" and "BA" would split one book line in two."""
+    twin = {**BA, "code": "BA-2", "last4": "9999", "sheet_code": "ba"}
+    with pytest.raises(ValueError, match="share sheet code BA PEN"):
+        BankSettings.from_erp(_erp(BA, twin))

@@ -116,7 +116,7 @@ def test_daily_time_near_midnight_is_refused(tmp_path: Path, name: str, key: str
 
 
 def test_gastos_follows_the_accounts_and_both_check_a_change(tmp_path: Path) -> None:
-    """R-A27, E-D253: a payment gets the new book code, and cash's own code is refused."""
+    """R-A27, E-D253: Gastos holds the new book code, and cash's own code is refused."""
     built = _build(tmp_path)
     bank_section, expense_section = built["bank"].settings, built["expenses"].settings
     assert bank_section is not None

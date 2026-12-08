@@ -181,6 +181,9 @@ def _applied(data: Any, path: Sequence[str], value: Any) -> Any:  # JSON
     if rest:
         value = _applied(old or {}, rest, value)
     elif isinstance(value, Mapping):
+        if not isinstance(data, Mapping):
+            # A list item is an account: a stored row never reaches its other fields (E-D252).
+            value = {name: value[name] for name in ACCOUNT_FIELDS if name in value}
         value = {**(old or {}), **value}
     if isinstance(data, Mapping):
         return {**data, head: value}

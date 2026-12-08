@@ -130,7 +130,11 @@ async def press(ctx: ModuleContext, verb: str, index: str) -> bool:
     anexos, key = focus.state["anexos"], str(focus.state["key"])
     if screens.found(ctx, key) is None or int(index) >= len(anexos):
         return False
-    left = [anexo for number, anexo in enumerate(anexos) if number != int(index)]
+    gone = anexos[int(index)]["code"]
+    now = (await step.current(ctx, key))[1]  # another admin may have changed the list
+    left = [anexo for anexo in now if anexo["code"] != gone]
+    if len(left) == len(now):
+        return False
     await step.confirm(ctx, key, left, "AD-603")
     return True
 
