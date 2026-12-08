@@ -38,7 +38,7 @@ modules: {}
   #   word_threshold: 0.9
   #   # E-D025: the normaliser's words.
   #   dictionary: null  # a YAML file like src/invoicebot/modules/catalog/dictionary.yaml; null = the built-in one
-  #   # R-C21: time of day of the daily recheck of unverified suppliers.
+  #   # R-C21: time of day of the daily recheck of unverified suppliers; /admin changes it (R-A25).
   #   recheck_at: "07:00"
   #   # R-C9: the company's own anexos (branches). Put the real codes and addresses in the live
   #   # erp.yaml only, never in the repo. Empty or missing: branches are saved without an anexo.
@@ -81,6 +81,8 @@ modules: {}
   #   statements_folder_id: "<id of the EECC folder>"
   #   # R-G32: the day of the month from which missing statements are asked for (1 to 28).
   #   reminder_day: 1
+  #   # Time of day of that reminder. /admin changes both (R-A25).
+  #   reminder_at: "09:00"
   #   # E-D047: Gastos reads `code`, `name`, `currency`, `sheet_code` and `active` from this same list.
   #   accounts:
   #     - code: BA-PEN
@@ -123,5 +125,7 @@ modules: {}
   #   # Time of day of the daily tasks, and the day of the month the month before is checked (1-28).
   #   daily_at: "08:00"
   #   month_check_day: 3
+  #   # R-G20: days before an expense from which its invoice is looked for (0-90). /admin changes these three.
+  #   invoice_days_before: 15
   #   # Minutes between two writes of the accountants' copy (1-1440).
   #   copy_delay_minutes: 5
