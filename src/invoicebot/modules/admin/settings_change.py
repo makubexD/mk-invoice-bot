@@ -109,7 +109,7 @@ async def _tried(ctx: ModuleContext, key: str, value: object) -> Any:  # JSON
     """The value of ``key`` with ``value`` saved (None: the original), or _REFUSED (R-A17)."""
     section, _setting = step.of(ctx, key)
     try:
-        settings = section.candidate(await stored_settings(ctx.conn), key, value)
+        settings = ctx.settings.candidate(await stored_settings(ctx.conn), key, value)
     except ValueError:
         return _REFUSED
     return section.value(key, settings)

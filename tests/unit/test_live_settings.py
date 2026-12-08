@@ -153,3 +153,71 @@ def test_two_changes_that_only_fit_together_are_both_used() -> None:
 
     assert skipped == []
     assert (section.current.book.tab, section.current.copy_tab) == ("copy", "2026")
+
+
+class Item(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    code: str
+    name: str
+
+
+class Items(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    items: tuple[Item, ...]
+
+
+class Cash(BaseModel):
+    model_config = ConfigDict(frozen=True)
+
+    items: tuple[Item, ...]
+    cash: str = "Efectivo"
+
+    @model_validator(mode="after")
+    def _cash_is_no_item(self) -> "Cash":
+        if any(item.name == self.cash for item in self.items):
+            raise ValueError("an item is named like cash")
+        return self
+
+
+LISTED: Mapping[str, Any] = {"items": [{"code": "A", "name": "uno"}, {"code": "B", "name": "dos"}]}
+OF_B = "bank.items.B"
+
+
+def _two_readers() -> tuple[LiveSection[Items], LiveSection[Cash], LiveSettings]:
+    owner = LiveSection(LISTED, Items.model_validate, (Setting(OF_B, FILES, "X-1", NumberKind()),))
+    cash = Setting("other.cash", FILES, "X-2", NumberKind())
+    follower = LiveSection(LISTED, Cash.model_validate, (cash,), follows="bank.items.")
+    return owner, follower, LiveSettings((owner, follower))
+
+
+def test_a_listed_item_is_changed_by_its_code_for_every_reader() -> None:
+    """R-A27, E-D253: the follower holds the change too, and removing it restores both."""
+    owner, follower, settings = _two_readers()
+
+    settings.put(OF_B, _row(OF_B, {"name": "nuevo"}))
+
+    assert [item.name for item in owner.current.items] == ["uno", "nuevo"]
+    assert [item.name for item in follower.current.items] == ["uno", "nuevo"]
+    assert owner.value(OF_B) == {"code": "B", "name": "nuevo"}
+    settings.put(OF_B, None)
+    assert follower.current.items[1].name == "dos"
+
+
+def test_a_change_a_follower_refuses_is_refused() -> None:
+    """R-A27: both modules' models check it."""
+    _owner, _follower, settings = _two_readers()
+
+    with pytest.raises(ValueError, match="named like cash"):
+        settings.candidate((), OF_B, {"name": "Efectivo"})
+
+
+def test_a_row_of_an_item_no_longer_listed_changes_nothing() -> None:
+    """R-A7, R-A27: an account taken off the host file leaves its row harmless."""
+    _owner, follower, settings = _two_readers()
+
+    skipped = settings.load([_row("bank.items.Z", {"name": "x"})])
+
+    assert skipped == []
+    assert follower.current == Cash.model_validate(LISTED)
