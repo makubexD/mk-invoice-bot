@@ -3,11 +3,14 @@
 from __future__ import annotations
 
 from dataclasses import replace
+from datetime import UTC, datetime
 from pathlib import Path
 
 import pytest
 
+from integration import test_exports_mail_send as sending
 from integration.catalog_chat import (
+    OWNER,
     CatalogChat,
     Channel,
     Replies,
@@ -21,13 +24,16 @@ from integration.exports_chat import (
     add_supplier,
     clean_exports,  # noqa: F401  autouse once imported
     exports_chat,
+    sent,
 )
 from integration.purchases_chat import clean_purchases  # noqa: F401  autouse once imported
 from integration.sales_chat import OPERATIONS, sales_deps, with_data_dir
 from integration.test_exports_invoice_chat import _matching
+from integration.test_exports_mail_send import Reply
 from integration.test_exports_packing_file import seller  # noqa: F401  autouse once imported
 from invoicebot.kernel.files import FileText
-from invoicebot.modules.exports import records
+from invoicebot.modules.exports import documents, records
+from invoicebot.modules.exports.audit import By
 from invoicebot.store.db import Pool
 
 pytestmark = pytest.mark.asyncio(loop_scope="session")
@@ -37,6 +43,7 @@ _TICKET = b"%PDF-1.4 ticket"
 _XML = b"<Invoice/>"
 _BL = b"%PDF-1.4 bl draft"
 _DAM = b"%PDF-1.4 dam"
+reply = sending.reply  # its fixture: an operation linked by the forwarder's first mail
 
 
 def _one(replies: Replies, text_id: str) -> Sent:
@@ -120,3 +127,33 @@ async def test_a_container_goes_from_confirmation_to_closed(
         closed = await records.get_operation(conn, op)
     assert closed is not None
     assert closed.state == "closed"
+
+
+async def test_a_booking_goes_from_the_first_mail_to_the_approved_bl(reply: Reply) -> None:
+    """R-E31, R-E32, R-E34: linked by its first mail, then dated, documented and approved by mail."""
+    chat, op = reply.rig.chat, reply.operation.id
+    await reply.rig.arrives("t1", "Re", body="La carga es el 5 de marzo a las 19hr", recipients=())
+    offered = (await sent(reply.rig.pool, "EM-072"))[-1]
+    await chat.press(offered.buttons[0].id)
+
+    forwarder = _one(await chat.press(f"emb_send_{op}"), "EM-053")
+    shown = _one(await chat.press(forwarder.buttons[0].id), "EM-077")
+    await chat.press(shown.buttons[0].id)
+
+    async with reply.rig.pool.connection() as conn:
+        checks = {"file": 1, "rows": [{"label": "Cajas", "expected": "10", "mark": "✓"}]}
+        by = By(OWNER, datetime.now(UTC))
+        await documents.save(conn, by, reply.operation, {"bl_checks": checks})
+    approved = _one(await chat.press(f"emb_blok_{op}_1"), "EM-058")
+    shown = _one(await chat.press(approved.buttons[0].id), "EM-077")
+    await chat.press(shown.buttons[0].id)
+
+    assert [d.thread_id for d in reply.rig.mail.sent] == ["t1", "t1"]
+    assert reply.rig.mail.sent[1].body.startswith("Estimados, conforme con el borrador del BL.")
+    async with reply.rig.pool.connection() as conn:
+        noted = await documents.get(conn, op)
+        operation = await records.get_operation(conn, op)
+    assert noted.sent_at is not None
+    assert noted.bl_approved_at is not None
+    assert operation is not None
+    assert operation.load_date is not None
