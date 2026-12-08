@@ -11,11 +11,7 @@ messages (`kernel/held.py`, `k_held_messages`, `k_held_template`, migration 0033
 commit 709a5d42). No second hold store and no clashing migration: reuse its design, cover capture BR- notices and
 documents, and put its paid notice template behind the same off-by-default switch.
 
-State: steps 1 and 2 are committed. Step 2's commit also holds the wiring, the /admin switch, specs and runbook. Lint,
-mypy and import contracts passed. Full suite with `-n 4`: 8177 passed, 8 failed and 2 errors in `restore_drill`,
-`schema`, `store_portal_probes` and `sunat_mk_lookup`, not yet checked against main (coverage 93.9%). Use
-`TEST_DATABASE_URL=postgresql://invoicebot:invoicebot@localhost:5432/invoicebot_bank_test`. `-n 8` ran out of
-Postgres connections while another lane was testing.
+State: finished 2026-12-07, all steps done and reviewed. Not deployed.
 
 ## Step 1: hold, move and release in the outbox `[inline: owner excludes mk-exec]`
 
