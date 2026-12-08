@@ -17,6 +17,7 @@ from zoneinfo import ZoneInfo
 
 from psycopg import AsyncConnection
 
+from invoicebot.kernel import numbers
 from invoicebot.kernel.storage import Folders, SheetValues, StorageRefused
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.audit import By
@@ -92,7 +93,7 @@ async def _bring_up_to_date(
     quote, version = record.quote, record.version
     content = proforma.content_of(record.lines, version.total, version.terms)
     folder_id = quote.folder_id or await files.folders.ensure_folder(
-        files.operations_folder_id, proforma.folder_name(quote.number, customer.short_name)
+        files.operations_folder_id, numbers.folder_name(quote.number, customer.short_name)
     )
     file_id = version.file_id or await _copy(files, folder_id, quote, version, earlier)
     if version.file_digest is not None:

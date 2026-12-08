@@ -174,6 +174,11 @@ _RECENT_SQL = """
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
     ORDER BY id DESC LIMIT %(limit)s OFFSET %(offset)s
 """
+_LAST_PLACE_SQL = """
+    SELECT place_branch_id FROM purchases_requests
+    WHERE supplier_id = %s AND place_branch_id IS NOT NULL ORDER BY id DESC LIMIT 1
+"""
+_FOLDER_SQL = "UPDATE purchases_requests SET folder_id = %s WHERE id = %s AND folder_id IS NULL"
 _COUNT_SQL = """
     SELECT count(*), count(*) FILTER (WHERE state = 'accepted') FROM purchases_requests
     WHERE %(creators)s::text[] IS NULL OR created_by = ANY(%(creators)s::text[])
@@ -210,6 +215,19 @@ async def recent(
     async with conn.cursor(row_factory=class_row(Request)) as cursor:
         await cursor.execute(_RECENT_SQL, params)
         return await cursor.fetchall()
+
+
+async def last_place(conn: AsyncConnection[Any], supplier_id: int) -> int | None:
+    """Where the newest request to this supplier is delivered, or None."""
+    row = await (await conn.execute(_LAST_PLACE_SQL, (supplier_id,))).fetchone()
+    return None if row is None else row[0]
+
+
+async def set_folder(conn: AsyncConnection[Any], by: By, request: Request, folder_id: str) -> None:
+    """Keep the request's folder; one it already has stays."""
+    if (await conn.execute(_FOLDER_SQL, (folder_id, request.id))).rowcount:
+        detail = {"request": request.id, "folder_id": folder_id}
+        await audit_change(conn, by, "folder", request.number, detail)
 
 
 async def create_request(

@@ -49,8 +49,10 @@ def _ruc(number: int) -> str:
     return f"{body}{(11 - total % 11) % 10}"
 
 
-async def _seed(pool: Pool, suppliers: Sequence[str], products: Sequence[str]) -> tuple[list[int], list[int]]:
-    """Add the suppliers and products, with no prices."""
+async def _seed(
+    pool: Pool, suppliers: Sequence[str], products: Sequence[str], *, sites: bool = True
+) -> tuple[list[int], list[int]]:
+    """Add the suppliers and products, with no prices; ``sites`` gives each supplier one place."""
     async with pool.connection() as conn:
         cur = await conn.execute("SELECT id FROM catalog_groups WHERE name = %s", (SEEDED_GROUPS[0],))
         row = await cur.fetchone()
@@ -58,6 +60,9 @@ async def _seed(pool: Pool, suppliers: Sequence[str], products: Sequence[str]) -
         category = (await parties.add_category(conn, row[0], "Bebidas", actor="ana", now=NOW)).id
         made = [await _supplier(conn, category, _ruc(i), name) for i, name in enumerate(suppliers, 1)]
         goods = [await _product(conn, category, name) for name in products]
+        for party in made if sites else ():
+            site = parties.NewBranch("Sede", None, (), None)
+            await parties.add_branch(conn, party, site, actor="ana", now=NOW)
     return made, goods
 
 

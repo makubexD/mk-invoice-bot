@@ -12,6 +12,7 @@ from invoicebot.modules.purchases import (
     records,
     rights,
     screens_new,  # noqa: F401  registers its screens
+    screens_place,  # noqa: F401  registers its screens
     screens_supplier,  # noqa: F401  registers its screens
 )
 from invoicebot.modules.purchases.screens import SCREENS, STEPS, Seams, button, screen

@@ -221,6 +221,8 @@ PURCHASES = Catalog(
         "CP-163": "Más",
         "CP-164": "Son demasiadas líneas: escribe hasta {n}.",
         "CP-165": "Aún no hay compras que copiar.",
+        "CP-166": "No tengo sedes registradas. ¿Fecha de entrega? (dd/mm)",
+        "CP-167": "No pude leer Drive y no guardé la solicitud. Escribe la fecha otra vez en un rato.",
         "CP-201": "Pedido de precios: {group} · {number}",
         "CP-202": (
             "Hola {contact},\n"

@@ -16,6 +16,7 @@ from invoicebot.kernel.config import ErpConfig
 # key, shape and default live here.
 PREFIX_KEY: Final = "sales.number_prefix"
 DEFAULT_PREFIX: Final = "COT"
+_FOLDER_NAME_MAX: Final = 60
 Prefix = Annotated[str, StringConstraints(pattern=r"^[A-Za-z0-9]{1,8}$")]
 
 # The statement locks the year's row until the caller's transaction ends, so two records never
@@ -59,6 +60,12 @@ async def next_in(conn: AsyncConnection[Any], series: Series, at: datetime) -> s
     """Take the next number of the year ``at`` falls in, in the owner's zone; never commits."""
     year = at.astimezone(ZoneInfo(series.timezone)).year
     return await next_number(conn, series.prefix, year, series.folder_names)
+
+
+def folder_name(number: str, short_name: str) -> str:
+    """``<number>_<short name>``, with nothing Drive or a download would trip on."""
+    safe = "".join(c if c.isprintable() and c not in "/\\" else " " for c in short_name)
+    return f"{number}_{' '.join(safe.split())[:_FOLDER_NAME_MAX].rstrip()}"
 
 
 def host_prefix(erp: ErpConfig) -> str:

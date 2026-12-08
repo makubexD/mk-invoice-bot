@@ -9,7 +9,7 @@ from decimal import Decimal
 
 import pytest
 
-from invoicebot.kernel import typed_lines
+from invoicebot.kernel import numbers, typed_lines
 from invoicebot.kernel.storage import Cell
 from invoicebot.modules.sales import proforma, records
 from invoicebot.modules.sales.records import Line
@@ -65,8 +65,8 @@ def _read(sheets: _Sheets) -> proforma.Content:
 
 def test_the_folder_and_file_names_are_clean() -> None:
     """R-Q30: no path separator or control character reaches Drive."""
-    assert proforma.folder_name("COT-2027-007", " Cliente/Uno\n  SL ") == "COT-2027-007_Cliente Uno SL"
-    assert len(proforma.folder_name("COT-2027-007", "x" * 500)) == len("COT-2027-007_") + 60
+    assert numbers.folder_name("COT-2027-007", " Cliente/Uno\n  SL ") == "COT-2027-007_Cliente Uno SL"
+    assert len(numbers.folder_name("COT-2027-007", "x" * 500)) == len("COT-2027-007_") + 60
     assert proforma.file_name("COT-2027-007", 2) == "COT-2027-007_proforma_v2"
 
 

@@ -72,7 +72,7 @@ from invoicebot.modules.catalog.load import (
 )
 from invoicebot.modules.catalog.match import Match, match
 from invoicebot.modules.catalog.normalize import Dictionary, load_dictionary, normalize
-from invoicebot.modules.catalog.parties import NewVendor, Party
+from invoicebot.modules.catalog.parties import Branch, NewVendor, Party
 from invoicebot.modules.catalog.prices import NewPrice, Price
 from invoicebot.modules.catalog.products import Product
 from invoicebot.modules.catalog.rights import Action, CatalogDenied, allowed, require
@@ -109,6 +109,7 @@ __all__ = [
     "NAME_MAX",
     "NAME_MIN",
     "OPEN_BUTTON_ID",
+    "Branch",
     "CatalogDenied",
     "CatalogSettings",
     "CostPrice",

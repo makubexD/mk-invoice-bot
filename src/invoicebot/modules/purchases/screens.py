@@ -2,16 +2,25 @@
 
 from __future__ import annotations
 
-from collections.abc import Awaitable, Callable
+from collections.abc import Awaitable, Callable, Sequence
 from dataclasses import dataclass
+from decimal import Decimal
+from typing import Any
 
 from invoicebot.channels.base import BUTTON_DESCRIPTION_MAX, Button, InboundMessage
+from invoicebot.kernel.amounts import plain
 from invoicebot.kernel.live_settings import LiveSection
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.kernel.storage import Folders
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids
+from invoicebot.modules.purchases import ids, records
 from invoicebot.modules.purchases.settings import PurchasesSettings
+
+#: No list is longer, its fixed rows included (R-Q19).
+_ROWS = 10
+#: A text lists this many lines, then " y {n} más", with names cut (§5).
+_LINES_SHOWN = 9
+_NAME_CHARS = 20
 
 
 @dataclass(frozen=True)
@@ -60,3 +69,42 @@ def button(name: str, title: str, arg: object = "", description: str | None = No
         title=title,
         description=description and description[:BUTTON_DESCRIPTION_MAX],
     )
+
+
+def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
+    """Lines as the focus state keeps them."""
+    return [
+        {"product_id": line.product_id, "quantity": str(line.quantity), "unit": line.unit} for line in lines
+    ]
+
+
+def read_lines(rows: Sequence[dict[str, Any]]) -> list[records.Line]:
+    """The lines :func:`stored` kept."""
+    return [
+        records.Line(row["product_id"], row["product_id"], Decimal(row["quantity"]), row["unit"])
+        for row in rows
+    ]
+
+
+def paged(
+    ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
+) -> tuple[Button, ...]:
+    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
+    room = _ROWS - len(fixed)
+    shown = rows[offset:]
+    if len(shown) > room:
+        room -= 1
+        shown = [*shown[:room], button(more, ctx.texts["CP-163"], offset + room)]
+    return (*shown, *fixed)
+
+
+async def listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
+    """The ``{lines}`` of §5: a quantity and a product name each."""
+    shown = []
+    for line in lines[:_LINES_SHOWN]:
+        product = await catalog_api.get_product(ctx.conn, ctx.areas, line.product_id)
+        name = "" if product is None else product.name[:_NAME_CHARS]
+        shown.append(f"{plain(line.quantity)} × {name}")
+    text = "\n".join(shown)
+    rest = len(lines) - len(shown)
+    return f"{text} y {rest} más" if rest else text

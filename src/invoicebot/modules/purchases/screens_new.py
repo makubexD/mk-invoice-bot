@@ -14,8 +14,8 @@ from invoicebot.channels.base import BUTTONS_LABEL_MAX_CHARS, Button, InboundMes
 from invoicebot.kernel import typed_lines
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, records, rights, screens_supplier, suggest
-from invoicebot.modules.purchases.screens import Seams, button, screen, step
+from invoicebot.modules.purchases import ids, records, rights, screens_place, screens_supplier, suggest
+from invoicebot.modules.purchases.screens import Seams, button, paged, read_lines, screen, step, stored
 
 PRODUCT = "newproduct"
 CATEGORY = "newcategory"
@@ -62,7 +62,7 @@ async def _by_category(ctx: ModuleContext, _seams: Seams, _msg: InboundMessage, 
     rows = [button("newcat", c.name[:BUTTONS_LABEL_MAX_CHARS], c.id, c.group_name) for c in categories]
     await ctx.set_focus(CATEGORY, {})
     offset = int(arg) if arg.isdecimal() else 0
-    await ctx.reply("CP-096", buttons=screens_supplier.paged(ctx, rows, offset, [], "bycategory"))
+    await ctx.reply("CP-096", buttons=paged(ctx, rows, offset, [], "bycategory"))
 
 
 @screen("newcat")
@@ -80,7 +80,7 @@ async def _category_picked(ctx: ModuleContext, seams: Seams, msg: InboundMessage
     rows = [button("newsup", s.short_name[:BUTTONS_LABEL_MAX_CHARS], s.id) for s in sellers]
     await ctx.set_focus(CATEGORY, {"offered": [s.id for s in sellers]})
     start = int(offset) if offset.isdecimal() else 0
-    buttons = screens_supplier.paged(ctx, rows, start, [], f"newcat_{category}")
+    buttons = paged(ctx, rows, start, [], f"newcat_{category}")
     await ctx.reply("CP-097", buttons=buttons, category=named[category])
 
 
@@ -151,7 +151,7 @@ async def _lines_typed(ctx: ModuleContext, seams: Seams, msg: InboundMessage, te
     kept = {
         "product": picked,
         "supplier": state.get("supplier"),
-        "lines": screens_supplier.stored(lines),
+        "lines": stored(lines),
         "pending": pending,
     }
     await _settle(ctx, kept)
@@ -175,10 +175,10 @@ async def _settle(ctx: ModuleContext, state: dict[str, Any]) -> None:
         buttons = _products("newwhich", [p for p in found if p is not None])
         await ctx.reply("CP-100", buttons=buttons, text=asked["text"])
         return
-    lines = screens_supplier.read_lines(state["lines"])
+    lines = read_lines(state["lines"])
     supplier_id = state["supplier"]
     if supplier_id is not None and await suggest.supplier(ctx.conn, ctx.areas, supplier_id):
-        await screens_supplier.ask_place(ctx, "", None, lines, [supplier_id])
+        await screens_place.ask_place(ctx, "", None, lines, [supplier_id])
     else:
         await screens_supplier.choose(ctx, lines)
 
@@ -191,7 +191,7 @@ async def _which(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str
         return
     asked, *rest = state["pending"]
     line = _line(product, Decimal(asked["quantity"]))
-    lines = [*state["lines"], *screens_supplier.stored([line])]
+    lines = [*state["lines"], *stored([line])]
     await _settle(ctx, {**state, "lines": lines, "pending": rest})
 
 
@@ -229,7 +229,7 @@ async def _copy(ctx: ModuleContext, seams: Seams, msg: InboundMessage, arg: str)
         return
     lines = await records.version_lines(ctx.conn, asked.id)
     if await suggest.supplier(ctx.conn, ctx.areas, request.supplier_id):
-        await screens_supplier.ask_place(ctx, "", None, lines, [request.supplier_id])
+        await screens_place.ask_place(ctx, "", None, lines, [request.supplier_id])
     else:
         await screens_supplier.choose(ctx, lines)
 

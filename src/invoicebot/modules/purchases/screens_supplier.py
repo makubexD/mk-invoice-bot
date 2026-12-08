@@ -10,21 +10,27 @@ from collections.abc import Sequence
 from decimal import Decimal
 from typing import Any
 
-from invoicebot.channels.base import Button, InboundMessage
-from invoicebot.kernel.amounts import money, plain
+from invoicebot.channels.base import InboundMessage
+from invoicebot.kernel.amounts import money
 from invoicebot.kernel.registry import ModuleContext
 from invoicebot.modules.catalog import api as catalog_api
-from invoicebot.modules.purchases import ids, records, suggest
-from invoicebot.modules.purchases.screens import SCREENS, Seams, button, screen, step
+from invoicebot.modules.purchases import ids, records, screens_place, suggest
+from invoicebot.modules.purchases.screens import (
+    SCREENS,
+    Seams,
+    button,
+    listing,
+    paged,
+    read_lines,
+    screen,
+    step,
+    stored,
+)
 
 CHOOSE = "supplier"
 SEARCH = "supsearch"
-PLACE = "place"
 #: No list is longer, its fixed rows included (R-Q19).
 _ROWS = 10
-#: A text lists this many lines, then " y {n} más", with names cut (§5).
-_LINES_SHOWN = 9
-_NAME_CHARS = 20
 
 
 async def start(
@@ -64,7 +70,7 @@ async def _first(ctx: ModuleContext, state: dict[str, Any]) -> None:
         "CP-002",
         buttons=rows,
         record=state["number"],
-        lines=await _listing(ctx, suggest.sold_by(lines, offered.get(party.id))),
+        lines=await listing(ctx, suggest.sold_by(lines, offered.get(party.id))),
         supplier=party.short_name,
         month=f"{when:%m/%Y}",
     )
@@ -79,7 +85,7 @@ async def _sellers_list(ctx: ModuleContext, state: dict[str, Any], offset: int) 
         "CP-003",
         buttons=paged(ctx, rows, offset, [button("supother", ctx.texts["CP-111"])]),
         record=state["number"],
-        lines=await _listing(ctx, lines),
+        lines=await listing(ctx, lines),
     )
 
 
@@ -202,22 +208,7 @@ async def _finish(ctx: ModuleContext, state: dict[str, Any]) -> None:
     lines = read_lines(state["lines"])
     offered = await suggest.sellers(ctx.conn, ctx.areas, lines)
     kept = suggest.sold_by(lines, offered.get(state["chosen"][0]))
-    await ask_place(ctx, state["number"], state["folder_id"], kept, state["chosen"])
-
-
-async def ask_place(
-    ctx: ModuleContext,
-    number: str,
-    folder_id: str | None,
-    lines: Sequence[records.Line],
-    suppliers: list[int],
-) -> None:
-    """CP-006 for these lines and suppliers; ``number`` is empty with no sale."""
-    kept = {"number": number, "folder_id": folder_id, "lines": stored(lines), "suppliers": suppliers}
-    await ctx.set_focus(PLACE, kept)
-    name = await _name(ctx, suppliers[0])
-    record = f"{number} · {name}" if number else name
-    await ctx.reply("CP-006", record=record, supplier=name)
+    await screens_place.ask_place(ctx, state["number"], state["folder_id"], kept, state["chosen"])
 
 
 def _state(ctx: ModuleContext) -> dict[str, Any] | None:
@@ -231,48 +222,9 @@ async def _home(ctx: ModuleContext, seams: Seams, msg: InboundMessage) -> None:
     await SCREENS["home"](ctx, seams, msg, "")
 
 
-def stored(lines: Sequence[records.Line]) -> list[dict[str, Any]]:
-    """Lines as the focus state keeps them."""
-    return [
-        {"product_id": line.product_id, "quantity": str(line.quantity), "unit": line.unit} for line in lines
-    ]
-
-
-def read_lines(rows: Sequence[dict[str, Any]]) -> list[records.Line]:
-    """The lines :func:`stored` kept."""
-    return [
-        records.Line(row["product_id"], row["product_id"], Decimal(row["quantity"]), row["unit"])
-        for row in rows
-    ]
-
-
-def paged(
-    ctx: ModuleContext, rows: list[Button], offset: int, fixed: list[Button], more: str = "supmore"
-) -> tuple[Button, ...]:
-    """A page of ``rows`` under the fixed ones, counted first (R-Q19); ``more`` opens the next."""
-    room = _ROWS - len(fixed)
-    shown = rows[offset:]
-    if len(shown) > room:
-        room -= 1
-        shown = [*shown[:room], button(more, ctx.texts["CP-163"], offset + room)]
-    return (*shown, *fixed)
-
-
 async def _name(ctx: ModuleContext, party_id: int) -> str:
     party = await catalog_api.get_supplier(ctx.conn, ctx.areas, party_id)
     return "" if party is None else party.short_name
-
-
-async def _listing(ctx: ModuleContext, lines: Sequence[records.Line]) -> str:
-    """The ``{lines}`` of §5: a quantity and a product name each."""
-    shown = []
-    for line in lines[:_LINES_SHOWN]:
-        product = await catalog_api.get_product(ctx.conn, ctx.areas, line.product_id)
-        name = "" if product is None else product.name[:_NAME_CHARS]
-        shown.append(f"{plain(line.quantity)} × {name}")
-    text = "\n".join(shown)
-    rest = len(lines) - len(shown)
-    return f"{text} y {rest} más" if rest else text
 
 
 async def _price_of(ctx: ModuleContext, party_id: int, lines: Sequence[records.Line]) -> str | None:
