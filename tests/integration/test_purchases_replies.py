@@ -1,0 +1,178 @@
+"""A supplier's reply in the request's thread (R-Q57): kept, told, and never acted on by itself."""
+
+from __future__ import annotations
+
+from pathlib import Path
+from typing import Any
+
+import pytest
+
+from integration.catalog_chat import (  # noqa: F401  clean_catalog_chat is autouse once imported
+    SENDER,
+    CatalogChat,
+    clean_catalog_chat,
+)
+from integration.mail_rig import FakeMail
+from integration.purchases_chat import (  # noqa: F401  clean_purchases is autouse once imported
+    clean_purchases,
+    mail_tick,
+    purchases_chat,
+)
+from integration.test_purchases_send import asking, state_of
+from invoicebot.channels.base import OutboundMessage
+from invoicebot.store.db import Pool
+
+pytestmark = pytest.mark.asyncio(loop_scope="session")
+
+
+async def _sent_request(pool: Pool, tmp_path: Path) -> tuple[CatalogChat, FakeMail, int]:
+    """A request the owner sent and another person created, with the mail watch looking."""
+    chat, mail, request, _ = await asking(pool, tmp_path)
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET created_by = %s WHERE id = %s", (SENDER, request))
+    await chat.press(f"com_send_{request}")
+    await mail_tick(chat)  # the first look
+    return chat, mail, request
+
+
+async def _answered(
+    pool: Pool,
+    chat: CatalogChat,
+    mail: FakeMail,
+    *files: str,
+    snippet: str = "Le escribo mañana",
+    sent: bool = False,
+) -> list[OutboundMessage]:
+    """One more message in the thread; what the bot queued about it."""
+    thread = next(m.thread_id for m in mail.messages.values() if m.sent)
+    labels = ("SENT",) if sent else ()
+    mail.add(thread, *labels, attachment_names=files, snippet=snippet)
+    await mail_tick(chat)
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT payload_json FROM outbox ORDER BY id")
+        queued = [OutboundMessage.model_validate(row[0]) for row in await cur.fetchall()]
+    return [message for message in queued if message.rule_id in ("CP-019", "CP-020")]
+
+
+async def _events(pool: Pool) -> list[tuple[Any, ...]]:
+    async with pool.connection() as conn:
+        cur = await conn.execute("SELECT kind, attachments FROM purchases_events ORDER BY id")
+        return await cur.fetchall()
+
+
+async def _set_state(pool: Pool, request: int, state: str) -> None:
+    async with pool.connection() as conn:
+        await conn.execute("UPDATE purchases_requests SET state = %s WHERE id = %s", (state, request))
+
+
+def _ids(message: OutboundMessage) -> list[str]:
+    return [button.id for button in message.buttons]
+
+
+async def test_a_pdf_is_offered_to_the_creator_and_the_admin(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: CP-019 with the file to each, "Escribir precios" and "No es cotización"."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+
+    told = await _answered(db_pool, chat, mail, "cotizacion.PDF")
+
+    assert [message.rule_id for message in told] == ["CP-019", "CP-019"]
+    assert told[0].text.endswith("cotizacion.PDF")
+    assert _ids(told[0]) == [f"com_price_{request}", f"com_ignore_{request}"]
+    assert await state_of(db_pool, request) == "sent"
+    assert await _events(db_pool) == [("reply", ["cotizacion.PDF"])]
+
+
+async def test_two_pdfs_get_one_message_each(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: each file is offered by itself."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+
+    told = await _answered(db_pool, chat, mail, "a.pdf", "b.pdf")
+
+    assert sorted(message.text.rsplit("\n", 1)[-1] for message in told) == [
+        "a.pdf",
+        "a.pdf",
+        "b.pdf",
+        "b.pdf",
+    ]
+
+
+async def test_text_only_offers_to_wait_or_read_it(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: CP-020 with the snippet; "Ver correo" shows it and nothing changes."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+
+    told = await _answered(db_pool, chat, mail, snippet="x" * 5000)
+
+    assert [message.rule_id for message in told] == ["CP-020", "CP-020"]
+    assert len(told[0].text) <= 1024
+    wait, price, read = _ids(told[0])
+    assert (wait, price) == (f"com_wait_{request}", f"com_price_{request}")
+    assert [s.rule_id for s in await chat.press(wait)] == ["CP-032"]
+    (shown,) = await chat.press(read)
+    assert (shown.rule_id, "xxxx" in shown.text) == ("CP-010", True)
+    assert await state_of(db_pool, request) == "sent"
+
+
+@pytest.mark.parametrize(
+    ("given", "kept", "said"),
+    [
+        ("precios.zip", ["precios.zip"], "CP-020"),
+        ("../../etc/lista.pdf", ["lista.pdf"], "CP-019"),
+        ("..\\..\\lista.pdf", ["lista.pdf"], "CP-019"),
+        ("..", [], "CP-020"),
+        (f"{'a' * 300}.pdf", [f"{'a' * 91}…aaaa.pdf"], "CP-019"),
+    ],
+)
+async def test_a_file_name_is_untrusted(
+    db_pool: Pool, tmp_path: Path, given: str, kept: list[str], said: str
+) -> None:
+    """R-Q57: the base name only, of a bounded length; only a PDF is offered as one."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+
+    told = await _answered(db_pool, chat, mail, given)
+
+    assert told[0].rule_id == said
+    assert await _events(db_pool) == [("reply", kept)]
+
+
+@pytest.mark.parametrize("state", ["cancelled", "rejected"])
+async def test_a_closed_request_gets_no_buttons(db_pool: Pool, tmp_path: Path, state: str) -> None:
+    """R-Q57: the reply is told, with nothing to do about it."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    await _set_state(db_pool, request, state)
+
+    told = await _answered(db_pool, chat, mail, "a.pdf")
+
+    assert len(told) == 2
+    assert not any(message.buttons for message in told)
+
+
+async def test_an_ordered_request_takes_no_prices(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: after an order a PDF offers "Otra cosa" only, which changes nothing."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    await _set_state(db_pool, request, "accepted")
+
+    told = await _answered(db_pool, chat, mail, "a.pdf")
+
+    assert [button.title for button in told[0].buttons] == ["Otra cosa"]
+    assert [s.rule_id for s in await chat.press(f"com_ignore_{request}")] == ["CP-031"]
+    assert await state_of(db_pool, request) == "accepted"
+
+
+async def test_two_people_answer_the_same_reply(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q57: the creator and the admin each get an answer; the request stays as it was."""
+    chat, mail, request = await _sent_request(db_pool, tmp_path)
+    await _answered(db_pool, chat, mail, "a.pdf")
+    creator = purchases_chat(db_pool, tmp_path, "telegram", SENDER)
+    await creator.ready()
+
+    assert [s.rule_id for s in await chat.press(f"com_ignore_{request}")] == ["CP-031"]
+    assert [s.rule_id for s in await creator.press(f"com_ignore_{request}")] == ["CP-031"]
+    assert await state_of(db_pool, request) == "sent"
+
+
+async def test_a_mail_sent_from_gmail_is_only_recorded(db_pool: Pool, tmp_path: Path) -> None:
+    """R-Q11: what a person writes in the thread themselves is not announced."""
+    chat, mail, _ = await _sent_request(db_pool, tmp_path)
+
+    assert not await _answered(db_pool, chat, mail, sent=True)
+    assert await _events(db_pool) == [("gmail_sent", [])]

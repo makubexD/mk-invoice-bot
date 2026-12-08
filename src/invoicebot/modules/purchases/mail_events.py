@@ -10,6 +10,7 @@ from typing import Any
 
 from psycopg import AsyncConnection
 
+from invoicebot.channels.base import Button
 from invoicebot.kernel import notices
 from invoicebot.kernel.access import Roles
 from invoicebot.kernel.mail import ReadMail
@@ -17,9 +18,21 @@ from invoicebot.kernel.registry import MailSend, TaskContext
 from invoicebot.modules.catalog import api as catalog_api
 from invoicebot.modules.purchases import ids, mail_records, records
 from invoicebot.modules.purchases.audit import By, audit_change
-from invoicebot.modules.purchases.screens import button, listing_of
+from invoicebot.modules.purchases.screens import (
+    CLOSED_STATES,
+    OPEN_STATES,
+    button,
+    listing_of,
+)
 
 _AREAS = frozenset({ids.AREA})
+#: A reply's attachment names kept, and the length of each.
+_NAMES_KEPT = 10
+_NAME_CHARS = 100
+#: PDFs of one reply that get their own message.
+_PDFS_SHOWN = 5
+#: Keeps CP-020, with its heading, under 1024 characters.
+_SNIPPET_CHARS = 800
 
 
 def _request_id(record: str) -> int:
@@ -50,6 +63,34 @@ async def _about(conn: AsyncConnection[Any], record: str) -> _About | None:
         return None
     supplier = await catalog_api.get_supplier(conn, _AREAS, request.supplier_id)
     return _About(request, supplier)
+
+
+def _base_name(name: str) -> str:
+    """The file name a sender gave, without any path, cut in the middle so its ending stays."""
+    base = name.replace("\\", "/").rsplit("/", 1)[-1].strip()
+    if base in (".", ".."):
+        return ""
+    if len(base) <= _NAME_CHARS:
+        return base
+    return f"{base[: _NAME_CHARS - 9]}…{base[-8:]}"
+
+
+def _reply_buttons(
+    task: TaskContext, request: records.Request, event_id: int, pdf: bool
+) -> tuple[Button, ...]:
+    """What a person can do about a reply; an ordered request takes no more prices (E-D372)."""
+    if request.state in CLOSED_STATES:
+        return ()
+    texts = task.texts
+    price = (button("price", texts["CP-117"], request.id),) if request.state in OPEN_STATES else ()
+    if pdf:
+        ignore = texts["CP-121" if price else "CP-161"]
+        return (*price, button("ignore", ignore, request.id))
+    return (
+        button("wait", texts["CP-122"], request.id),
+        *price,
+        button("inbox", texts["CP-114"], f"{request.id}_{event_id}"),
+    )
 
 
 @dataclass(frozen=True)
@@ -109,7 +150,40 @@ class PurchasesMail:
     async def message(
         self, task: TaskContext, conn: AsyncConnection[Any], record: str, mail: ReadMail
     ) -> None:
-        """A message of the request's thread."""
+        """A reply: kept, and told to the creator and the admins (R-Q57, E-D372).
+
+        A message someone sent from Gmail is only recorded (R-Q11). The attachments are not
+        downloaded: a file's type is its name's.
+        """
+        if (about := await _about(conn, record)) is None:
+            return
+        request = about.request
+        if mail.sent:
+            await mail_records.add_event(conn, request.id, "gmail_sent", mail.id)
+            return
+        names = [base for name in mail.attachment_names if (base := _base_name(name))]
+        snippet = mail.snippet[:_SNIPPET_CHARS]
+        event_id = await mail_records.add_event(
+            conn, request.id, "reply", mail.id, snippet, names[:_NAMES_KEPT]
+        )
+        pdfs = [name for name in names if name.lower().endswith(".pdf")][:_PDFS_SHOWN]
+        buttons = _reply_buttons(task, request, event_id, bool(pdfs))
+        said = [("CP-019", {"file": name}) for name in pdfs] or [("CP-020", {"snippet": snippet})]
+
+        async def tell(profile_id: str) -> None:
+            for text_id, values in said:
+                await task.notify(
+                    conn,
+                    profile_id,
+                    text_id,
+                    record=about.heading,
+                    supplier=about.name,
+                    buttons=buttons,
+                    **values,
+                )
+
+        recipients = (request.created_by, *self._admins())
+        await notices.send_notice(task.settings, "reply", recipients, tell)
 
     async def bounced(self, task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
         """Back to "Borrador" and CP-085 to who sent and who created (R-Q76, E-D371).
