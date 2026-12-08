@@ -116,7 +116,7 @@ person's role. No sums: R-E41 looks only at who issued each filed document.
 
 Tests, each "not offered": not an admin; kind not listed; issuer lacks the kind; closed, cancelled or sale cancelled;
 guide done, "Va al puerto" or a guide file filed; an invoice made in SOL filed, even with a SOL note for all or part of it; a credit note made in SOL filed (no
-credit note either); an attempt of that kind given up 23 hours ago; terms "Crédito 30 días"; a credit note for an invoice made in
+credit note either); an attempt of that kind given up 23 hours ago, or one ended with EM-555 at any age; terms "Crédito 30 días"; a credit note for an invoice made in
 SOL, of another environment, or already reversed; an unresolved attempt. "Offered": invoice again after the bot's accepted credit note reversed its first, and any kind 25 hours after a given-up
 attempt.
 
@@ -181,8 +181,10 @@ Tests: an attempt left `sent` past the call's time-out becomes `unclear`; asked 
 `rejected`; a ticket is asked each run and is `unclear` after 30 minutes; `absent` before 15 minutes shows nothing new; after 15 minutes
 EM-096 once; unanswerable for 30 minutes, EM-096 once; "Reintentar" sends the same sha256 and number; "Reintentar" after a change of environment is refused;
 a ticket still processing 30 minutes after `unclear` gets
-EM-096; after "already registered", an accepted answer that does not match or cannot be compared files nothing and
-tells EM-555; "La haré en SOL" only stores `giving_up`; the next run files an accepted one, shows EM-093 for a
+EM-096; after "already registered", an accepted answer that does not match or cannot be compared files nothing and tells EM-555;
+without `duplicate`, a status that does not match does the same, also while `giving_up` or in the 24-hour watch; an
+attempt ended with EM-555 is not asked again; after "Reintentar" a second absent or unanswerable send gets a new
+EM-096 (it clears `warned_at`, `unanswered_since` and `unclear_at`); "La haré en SOL" only stores `giving_up`; the next run files an accepted one, shows EM-093 for a
 rejected one, else ends `abandoned` (EM-551 after absent, EM-552 when unanswerable or still processing) and the upload
 works again; a restart while `giving_up` is picked up; an abandoned one that appears within 24 hours is filed with EM-553, after 24 hours it is not asked; retry and giving up
 write audit rows; without a tap, `send` is never called a second time. Move time by
