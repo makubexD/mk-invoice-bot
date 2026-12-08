@@ -280,6 +280,30 @@ async def test_a_bounced_load_notice_is_offered_again(reply: Reply) -> None:
     assert (await _operation(reply)).noticed_at is None
 
 
+async def test_a_bounced_documents_mail_is_offered_again(reply: Reply) -> None:
+    """R-E32: the forwarder did not get the list and the invoice, so "Enviar" is back."""
+    record = mail_out.record_of(reply.operation.id, "documents", letters.stamp(await _noted(reply)))
+    await _hook(reply, mail_out.sent, record)
+    assert (await _noted(reply)).sent_at is not None
+
+    await _hook(reply, mail_out.bounced, record)
+    await reply.rig.chat.press(reply.open_button)
+
+    assert (await _noted(reply)).sent_at is None
+    assert await sent(reply.rig.pool, "EM-077")
+
+
+async def test_a_bounce_of_an_older_list_changes_nothing(reply: Reply) -> None:
+    """R-E32: the list sent since is not undone."""
+    record = mail_out.record_of(reply.operation.id, "documents", letters.stamp(await _noted(reply)))
+    made = datetime.now(UTC)
+    await _note(reply, packing_list_at=made, sent_at=made, sent_by=OWNER)
+
+    await _hook(reply, mail_out.bounced, record)
+
+    assert (await _noted(reply)).sent_at is not None
+
+
 async def test_a_forged_message_leaves_the_address_marked_and_warns(reply: Reply) -> None:
     """R-E32, R-E31: an unverified mail makes no address known, and spam none a recipient."""
     added = "otro@agencia.example"

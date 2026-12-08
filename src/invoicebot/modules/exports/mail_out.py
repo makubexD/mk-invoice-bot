@@ -112,11 +112,23 @@ async def _noted(
 
 
 async def bounced(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
-    """The mail came back: a bounced load notice is offered again, and EM-079."""
+    """The mail came back: what it told is offered again, and EM-079."""
     operation = await records.get_operation(conn, operation_of(send.record), lock=True)
-    if operation is not None and send.record.split(":")[1] == NOTICE:
-        await records.reopen_notice(conn, By(send.sent_by, task.now()), operation)
+    if operation is not None:
+        await _reopen(conn, By(send.sent_by, task.now()), operation, send.record)
     await not_delivered(task, conn, send)
+
+
+async def _reopen(conn: AsyncConnection[Any], by: By, operation: records.Operation, record: str) -> None:
+    """Offer the load notice again, or the documents the mail carried (R-E32, R-E33)."""
+    _, kind, carried = record.split(":")
+    if kind == NOTICE:
+        await records.reopen_notice(conn, by, operation)
+        return
+    noted = await documents.get(conn, operation.id)
+    # A list made since is waiting to be sent already; the quotation's versions stay closed (E-D484).
+    if operation.state == "open" and noted.sent_at is not None and carried == str(letters.stamp(noted)):
+        await documents.save(conn, by, operation, {"sent_at": None, "sent_by": None})
 
 
 async def not_delivered(task: TaskContext, conn: AsyncConnection[Any], send: MailSend) -> None:
