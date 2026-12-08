@@ -31,9 +31,14 @@ Test: `uv run pytest -q tests/integration/test_whatsapp_transport.py`
 
 ## Step 3: build on the quotations branch `[inline: owner excludes mk-exec]`
 
-Wait until `origin/erp/quotations-a` contains main's #157 (it was mid-merge in the `sunat` worktree). Merge main, or
-`origin/erp/quotations-a` if it has not landed yet; the PR cannot merge before it does. Never edit its migration
-0033. `make_transport` now takes `paid: PaidTemplates`, and #157 changed the address lookup.
+**Coordinator, 2026-12-07:** let the `erp/quotations-a` PR land first, then merge `origin/main` and build on it.
+Chain any migration after 0033 (which sits on 0034). Never edit 0033.
+
+A trial merge at 5ec24389 is on the local branch `wip/free-notices-quotations-merge`: take its conflict resolutions
+(`WhatsAppBuilder` now reads the code pattern itself, to stay at 6 arguments), do not merge that branch. On it, ruff,
+mypy and import contracts passed; the full suite had 8387 passed and 18 failed, left for steps 4 and 5:
+`test_kernel_held`, `test_quotations_seams_flow`, `test_expenses_summary` (held path), `test_admin_settings*` and
+`test_kernel_texts` (Avisos menu and texts).
 
 Test: `uv run mypy src && uv run lint-imports`
 
