@@ -3,7 +3,7 @@
 It is written when the book's digest differs from the one last copied there, so owner edits count too, and it
 is never read back. The write replaces the whole tab. The settings refuse the book's own file; a tab with
 recorded book rows, such as an earlier book's, is refused here too. A new target set from the chat must be
-empty or a tab this module wrote before (:func:`tab_refusal`).
+empty or the tab this module wrote last (:func:`tab_refusal`).
 """
 
 from __future__ import annotations
@@ -35,10 +35,10 @@ _LAST_DIGEST_SQL = """
 """
 
 
-_WRITTEN_SQL = """
-    SELECT 1 FROM k_audit
-    WHERE module = 'expenses' AND action = %s AND lower(subject) = lower(%s)
-    LIMIT 1
+_LAST_TARGET_SQL = """
+    SELECT lower(subject) = lower(%s) FROM k_audit
+    WHERE module = 'expenses' AND action = %s
+    ORDER BY id DESC LIMIT 1
 """
 
 
@@ -47,7 +47,9 @@ def _subject(spreadsheet_id: str, tab: str) -> str:
 
 
 async def tab_refusal(sheets: SheetValues, tx: Tx, spreadsheet_id: str, tab: str) -> str | None:
-    """Return GA-542 when the tab holds data the copy would erase and never wrote (R-A20, E-D211).
+    """Return GA-542 when the tab holds data and is not the one written last (R-A20, E-D211).
+
+    An older target does not count: people may have reused it since.
 
     Raises:
         StorageUnavailable: the tab could not be read.
@@ -56,8 +58,8 @@ async def tab_refusal(sheets: SheetValues, tx: Tx, spreadsheet_id: str, tab: str
         return None
     async with tx() as conn:
         subject = _subject(spreadsheet_id, tab)
-        written = await (await conn.execute(_WRITTEN_SQL, (_ACTION, subject))).fetchone()
-    return None if written is not None else "GA-542"
+        last = await (await conn.execute(_LAST_TARGET_SQL, (subject, _ACTION))).fetchone()
+    return None if last is not None and last[0] else "GA-542"
 
 
 async def refresh(

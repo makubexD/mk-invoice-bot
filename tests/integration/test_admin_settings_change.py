@@ -372,3 +372,15 @@ async def test_the_models_refusal_comes_before_the_tabs_content(owner: Owner) ->
     [answer] = await owner.say(book)
 
     assert answer.rule_id == "SH-5"
+
+
+async def test_a_very_long_file_name_is_cut_in_the_answer(owner: Owner) -> None:
+    """R-A20: the answer still fits one message."""
+    long_name = "n" * 5000
+    owner.shop.drive.facts[FOLDER_B] = FileFacts(long_name, is_folder=True, owned=False, writable=True)
+    await owner.change("shop.folder_id")
+
+    [answer] = await owner.say(FOLDER_LINK)
+
+    assert answer.rule_id == "AD-093"
+    assert len(answer.text) < 300

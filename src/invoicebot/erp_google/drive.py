@@ -17,7 +17,10 @@ from invoicebot.sinks.google_drive import DRIVE_URL, FOLDER_MIME, GoogleDrive, e
 
 #: Drive's largest page.
 _PAGE_SIZE = "1000"
-_FACT_FIELDS = "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canAddChildren)"
+_FACT_FIELDS = (
+    "name,mimeType,trashed,ownedByMe,capabilities(canEdit,canModifyContent,canAddChildren),"
+    "contentRestrictions(readOnly)"
+)
 
 
 def _item(raw: object) -> DriveItem:
@@ -31,6 +34,18 @@ def _item(raw: object) -> DriveItem:
         is_folder=raw.get("mimeType") == FOLDER_MIME,
         md5=md5 if isinstance(md5, str) else None,
     )
+
+
+def _writable(body: dict[str, object], *, is_folder: bool) -> bool:
+    """Whether the account may add to the folder, or change the file's content; a locked one is not."""
+    allowed = body.get("capabilities")
+    locks = body.get("contentRestrictions", [])
+    if not isinstance(allowed, dict) or not isinstance(locks, list):
+        return False
+    if any(not isinstance(lock, dict) or lock.get("readOnly") is True for lock in locks):
+        return False
+    rights = ("canAddChildren",) if is_folder else ("canEdit", "canModifyContent")
+    return all(allowed.get(right) is True for right in rights)
 
 
 class GoogleFolders:
@@ -69,7 +84,8 @@ class GoogleFolders:
         async with storage_errors():
             response = await self._http.get(
                 f"{DRIVE_URL}/files/{quote(file_id, safe='')}",
-                params={"fields": _FACT_FIELDS},
+                # Without it a shared drive's file is a 404, and the answer would be "cannot open".
+                params={"fields": _FACT_FIELDS, "supportsAllDrives": "true"},
                 headers=auth_headers(await self._tokens.token()),
                 timeout=TIMEOUT_S,
             )
@@ -80,13 +96,11 @@ class GoogleFolders:
             if not isinstance(name := body.get("name"), str):
                 raise GoogleError()
         is_folder = body.get("mimeType") == FOLDER_MIME
-        allowed = body.get("capabilities")
-        right = "canAddChildren" if is_folder else "canEdit"
         return FileFacts(
             name,
             is_folder=is_folder,
             owned=body.get("ownedByMe") is True,
-            writable=isinstance(allowed, dict) and allowed.get(right) is True,
+            writable=_writable(body, is_folder=is_folder),
         )
 
     async def _list(self, parent_id: str, condition: str) -> list[DriveItem]:

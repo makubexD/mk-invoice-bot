@@ -48,6 +48,8 @@ _PICK_PAGE_ROWS = 8
 _KEEP_FILE = "-"
 #: A row number or a count is far shorter.
 _NUMBER_MAX_CHARS = 6
+#: Drive allows a name too long for one chat message.
+_FILE_NAME_MAX_CHARS = 80
 
 _TEXT_MAX_CHARS = 40
 _PERCENT = re.compile(r"([0-9]{1,3}(?:[.,][0-9]{1,2})?) ?%?")
@@ -239,10 +241,10 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     if facts is None or not facts.is_folder:
         return _ask_again(key, "AD-070")
     if refused := _unusable(facts):
-        return _ask_again(key, refused, name=facts.name)
+        return _ask_again(key, refused, name=facts.name[:_FILE_NAME_MAX_CHARS])
 
     async def answer(ctx: ModuleContext) -> None:
-        await _confirm(ctx, key, new, f"{facts.name}\n{folder_url(new)}")
+        await _confirm(ctx, key, new, f"{facts.name[:_FILE_NAME_MAX_CHARS]}\n{folder_url(new)}")
 
     return answer
 
@@ -254,13 +256,15 @@ async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
         if facts is None:
             return _ask_again(key, "AD-071")
         if refused := _unusable(facts):
-            return _ask_again(key, refused, name=facts.name)
+            return _ask_again(key, refused, name=facts.name[:_FILE_NAME_MAX_CHARS])
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
-        await _show_options(ctx, {"key": key, "id": new, "name": facts.name, "titles": tabs, "page": 0})
+        await _show_options(
+            ctx, {"key": key, "id": new, "name": facts.name[:_FILE_NAME_MAX_CHARS], "titles": tabs, "page": 0}
+        )
 
     return answer
 
@@ -286,7 +290,9 @@ async def _show_options(ctx: ModuleContext, state: dict[str, Any]) -> None:
     key, titles, page = str(state["key"]), list(state["titles"]), int(state["page"])
     if page * _PICK_PAGE_ROWS >= len(titles):
         page = 0
-    await ctx.set_focus(_PICK_STEP, {**state, "page": page})
+    # A page turn forgets a check still running: its preview would arrive over another list.
+    kept = {name: held for name, held in state.items() if name != "check"}
+    await ctx.set_focus(_PICK_STEP, {**kept, "page": page})
     start = page * _PICK_PAGE_ROWS
     rows = [
         Button(id=f"{PREFIX}pick_{index}", title=titles[index])

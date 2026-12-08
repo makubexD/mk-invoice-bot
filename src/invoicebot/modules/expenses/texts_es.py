@@ -109,8 +109,8 @@ EXPENSES = Catalog(
         "GA-539": "Carpeta Facturas",
         "GA-540": "La copia de los contadores no puede estar en el mismo archivo que el libro.",
         "GA-541": "La primera fila es un número desde 7.",
-        "GA-542": "La pestaña «{tab}» ya tiene datos que yo no escribí y la copia los borraría. Crea "
-        "una pestaña vacía y pega el enlace otra vez.",
+        "GA-542": "La pestaña «{tab}» ya tiene datos y la copia los borraría. Crea una pestaña vacía "
+        "y pega el enlace otra vez.",
         "GA-532": "Del correo (revise quién lo envió):",
         "GA-533": "{doc}: {sender} «{subject}»",
         "GA-534": "remitente desconocido",
@@ -186,6 +186,7 @@ EXPENSES = Catalog(
         "paid": ("lo que se pagó", "S/ 250.00"),
         "sender": ("la dirección que envió el correo", "someone@example.com"),
         "subject": ("el asunto del correo", "Su factura"),
+        "tab": ("la pestaña", "2027"),
         "mail": (
             "quién envió por correo cada factura, y su asunto",
             "\n\nDel correo (revise quién lo envió):\nF001-5: someone@example.com «Su factura»",

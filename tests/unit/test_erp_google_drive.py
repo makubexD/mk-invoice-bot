@@ -147,7 +147,8 @@ async def test_a_listed_file_carries_its_checksum() -> None:
     assert found.md5 == "abc"
 
 
-_ALL = {"canEdit": True, "canAddChildren": True}
+_ALL = {"canEdit": True, "canModifyContent": True, "canAddChildren": True}
+_FILE_RIGHTS = {"canEdit": True, "canModifyContent": True}
 
 
 @pytest.mark.parametrize(
@@ -155,12 +156,32 @@ _ALL = {"canEdit": True, "canAddChildren": True}
     [
         ({"mimeType": FOLDER_MIME, "ownedByMe": True, "capabilities": _ALL}, True, True),
         ({"mimeType": FOLDER_MIME, "ownedByMe": True, "capabilities": {"canEdit": True}}, True, False),
-        ({"mimeType": "application/x", "ownedByMe": False, "capabilities": {"canEdit": True}}, False, True),
+        ({"mimeType": "application/x", "ownedByMe": False, "capabilities": _FILE_RIGHTS}, False, True),
+        ({"mimeType": "application/x", "ownedByMe": True, "capabilities": {"canEdit": True}}, True, False),
+        (
+            {
+                "mimeType": "application/x",
+                "ownedByMe": True,
+                "capabilities": _ALL,
+                "contentRestrictions": [{"readOnly": True}],
+            },
+            True,
+            False,
+        ),
         ({"mimeType": "application/x", "capabilities": {"canAddChildren": True}}, False, False),
         ({"mimeType": "application/x", "ownedByMe": "true", "capabilities": ["canEdit"]}, False, False),
         ({"mimeType": "application/x", "ownedByMe": True}, True, False),
     ],
-    ids=["own folder", "locked folder", "shared file", "no owner", "odd shapes", "no capabilities"],
+    ids=[
+        "own folder",
+        "folder closed to adds",
+        "shared file",
+        "content not modifiable",
+        "locked file",
+        "no owner",
+        "odd shapes",
+        "no capabilities",
+    ],
 )
 async def test_look_trusts_only_what_drive_states_as_true(
     body: dict[str, object], owned: bool, writable: bool
@@ -171,6 +192,7 @@ async def test_look_trusts_only_what_drive_states_as_true(
     def respond(request: httpx.Request) -> httpx.Response:
         methods.append(request.method)
         assert "ownedByMe" in request.url.params["fields"]
+        assert request.url.params["supportsAllDrives"] == "true"
         return httpx.Response(200, json={"name": "Facturas", **body})
 
     facts = await _folders(respond).look("synthetic-a1")

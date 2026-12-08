@@ -573,7 +573,7 @@ The Gastos book, its first row, the accountants' copy, the `Facturas` folder and
 `/admin` → Ajustes → Archivos: send the file's or folder's address, and for a spreadsheet pick the tab. The change is
 refused unless the file belongs to the Google account in `erp.yaml` (`modules.expenses.account`, the owner's), so a file
 shared by someone else or kept in a shared drive is not taken, and the bot can write in it. The accountants' copy also
-needs an empty tab, or one the bot wrote before: it replaces that whole tab. Checking only reads. It applies from the
+needs an empty tab, or the one the bot wrote last: it replaces that whole tab. Checking only reads. It applies from the
 next message or run, with no restart; "Original" goes back to the value in `erp.yaml`, which is not checked.
 
 Before changing the `Facturas` folder, move its year folders into the new one: older expenses are looked for under the
