@@ -232,6 +232,10 @@ def _unusable(facts: FileFacts) -> str | None:
     return None if facts.writable else "AD-094"
 
 
+def _shown_name(facts: FileFacts) -> str:
+    return facts.name[:_FILE_NAME_MAX_CHARS]
+
+
 async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     kind = _kind_of(task, key, FolderKind)
     try:
@@ -241,10 +245,10 @@ async def _check_folder(key: str, new: str, task: TaskContext) -> _Answer:
     if facts is None or not facts.is_folder:
         return _ask_again(key, "AD-070")
     if refused := _unusable(facts):
-        return _ask_again(key, refused, name=facts.name[:_FILE_NAME_MAX_CHARS])
+        return _ask_again(key, refused, name=_shown_name(facts))
 
     async def answer(ctx: ModuleContext) -> None:
-        await _confirm(ctx, key, new, f"{facts.name[:_FILE_NAME_MAX_CHARS]}\n{folder_url(new)}")
+        await _confirm(ctx, key, new, f"{_shown_name(facts)}\n{folder_url(new)}")
 
     return answer
 
@@ -256,14 +260,14 @@ async def _check_sheet(key: str, new: str, task: TaskContext) -> _Answer:
         if facts is None:
             return _ask_again(key, "AD-071")
         if refused := _unusable(facts):
-            return _ask_again(key, refused, name=facts.name[:_FILE_NAME_MAX_CHARS])
+            return _ask_again(key, refused, name=_shown_name(facts))
         tabs = list(await kind.tabs_of(new))
     except StorageUnavailable as error:
         return _cannot_open(key, error)
 
     async def answer(ctx: ModuleContext) -> None:
         await _show_options(
-            ctx, {"key": key, "id": new, "name": facts.name[:_FILE_NAME_MAX_CHARS], "titles": tabs, "page": 0}
+            ctx, {"key": key, "id": new, "name": _shown_name(facts), "titles": tabs, "page": 0}
         )
 
     return answer

@@ -405,3 +405,17 @@ async def test_a_page_turn_drops_the_tab_check_still_running(owner: Owner) -> No
     assert titles(second) == ["T9", "T10", "Más", "Cancelar"]
     assert owner.chat.fake.sent[sent:] == []
     assert await owner.rows() == {}
+
+
+async def test_a_tab_list_opened_before_the_file_name_still_previews(owner: Owner) -> None:
+    """R-A20: a list left open across the release shows the tab, with no title line."""
+    await owner.change("shop.book")
+    [tabs] = await owner.say(SHEET_LINK)
+    async with owner.chat.pool.connection() as conn:
+        await conn.execute("UPDATE k_focus SET state = state - 'name'")
+
+    [preview] = await owner.press(tabs, "2027")
+
+    assert preview.rule_id == "AD-076"
+    assert "Hoja ejemplo" not in preview.text
+    assert "Pestaña «2027»" in preview.text
